@@ -30,9 +30,11 @@ __all__ = [
     '_action_hint_for_h3_candidate',
     '_attach_held_action_h3_formal_owner_handoff_to_signals',
     '_build_held_add_experiment_compare_preview',
+    '_resolve_held_add_experiment_context',
     '_should_build_held_add_experiment',
     '_build_held_add_experiment_plan_inputs',
     '_build_held_add_experiment_diagnostics',
+    '_attach_held_add_experiment_runtime_diagnostics',
     '_build_held_add_experiment_full_plan',
 ]
 
@@ -454,6 +456,40 @@ def _should_build_held_add_experiment(
     )
 
 
+def _resolve_held_add_experiment_context(
+    *,
+    plan_inputs: dict[str, Any] | None,
+    trader_type: object,
+) -> dict[str, Any]:
+    tr_type_label = str(trader_type or "").strip()
+    default_payload = (
+        plan_inputs.get("default")
+        if isinstance(plan_inputs, dict) and isinstance(plan_inputs.get("default"), dict)
+        else {}
+    )
+    portfolio_context = (
+        default_payload.get("portfolio_context")
+        if isinstance(default_payload.get("portfolio_context"), dict)
+        else {}
+    )
+    experiment_flags = (
+        portfolio_context.get("experiment_flags")
+        if isinstance(portfolio_context.get("experiment_flags"), dict)
+        else {}
+    )
+    held_add_experiment_flag = f"{tr_type_label}_held_add" if tr_type_label else ""
+    return {
+        "trader_type_label": tr_type_label,
+        "experiment_flags": dict(experiment_flags),
+        "held_add_experiment_flag": held_add_experiment_flag,
+        "should_build": _should_build_held_add_experiment(
+            trader_type_label=tr_type_label,
+            experiment_flags=dict(experiment_flags),
+            held_add_experiment_flag=held_add_experiment_flag,
+        ),
+    }
+
+
 def _build_held_add_experiment_plan_inputs(
     *,
     canonical_plan_inputs: dict[str, Any] | None,
@@ -501,6 +537,25 @@ def _build_held_add_experiment_diagnostics(
         "production_execution_allowed": False,
     }
     return diagnostics
+
+
+def _attach_held_add_experiment_runtime_diagnostics(
+    *,
+    exp_plan_diagnostics: dict[str, Any],
+    baseline_signals_list: list[dict[str, Any]],
+    experiment_signals_list: list[dict[str, Any]],
+    exp_exec_diag: dict[str, Any] | None,
+) -> dict[str, Any]:
+    compare_preview = _build_held_add_experiment_compare_preview(
+        baseline_signals_list=list(baseline_signals_list),
+        experiment_signals_list=list(experiment_signals_list),
+    )
+    exp_plan_diagnostics["held_add_experiment"]["target_position_compare_preview"] = list(compare_preview)
+    try:
+        exp_plan_diagnostics["executable_orders"] = dict(exp_exec_diag or {})
+    except (AttributeError, ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError):
+        pass
+    return exp_plan_diagnostics
 
 
 def _build_held_add_experiment_full_plan(

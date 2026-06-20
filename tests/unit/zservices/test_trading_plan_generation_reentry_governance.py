@@ -367,3 +367,30 @@ def test_sector_reentry_evidence_uses_shared_helper_and_preserves_default_aggreg
     assert out["turnover_ratio"] == 0.9
     assert abs(out["nonzero_ratio"] - 0.6) < 1e-12
     assert out["traders_checked"] == ["stable", "trend", "opportunistic", "explorer"]
+
+
+def test_market_recovery_evidence_uses_shared_helper_and_preserves_thresholds() -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+
+    assert mod._evaluate_market_recovery_evidence is shared.evaluate_market_recovery_evidence
+
+    out = mod._evaluate_market_recovery_evidence(
+        market_env_evidence={
+            "status": "success",
+            "risk_level": "low",
+            "environment": "trend_up",
+            "trend_direction": "up",
+            "confidence": 0.72,
+            "trend_strength": 0.08,
+        }
+    )
+
+    assert out["status"] == "success"
+    assert out["tier"] == "strong"
+    assert out["reason"] == "market_recovery_confirmed"
+    assert out["hard_risk_off_thresholds"] == {
+        "env_confidence_floor": 0.65,
+        "env_trend_strength_floor": 0.03,
+        "trend_confidence_floor": 0.65,
+        "trend_trend_strength_floor": 0.10,
+    }

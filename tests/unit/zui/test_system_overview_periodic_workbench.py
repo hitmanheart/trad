@@ -1,3 +1,6 @@
+import ast
+from pathlib import Path
+
 import zui.pages.system_overview_page as page
 
 
@@ -486,7 +489,7 @@ def test_format_trad_data_asset_index_readout_summary() -> None:
 
 
 def test_load_trad_data_asset_index_readout_uses_redis_cache(monkeypatch) -> None:
-    from zservices.data import trad_data_asset_index_service
+    from zservices.data.trad_data_asset_index import index_service as trad_data_asset_index_service
     from zservices.preflight import redis_readout_cache_service
 
     monkeypatch.setattr(
@@ -507,6 +510,18 @@ def test_load_trad_data_asset_index_readout_uses_redis_cache(monkeypatch) -> Non
     )
 
     assert page._load_trad_data_asset_index_readout()["asset_count"] == 5
+
+
+def test_system_overview_trad_data_asset_index_readout_consumes_canonical_entry() -> None:
+    tree = ast.parse(Path("zui/pages/system_overview_page.py").read_text(encoding="utf-8"))
+    imported_modules = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module is not None
+    }
+
+    assert "zservices.data.trad_data_asset_index.index_service" in imported_modules
+    assert "zservices.data.trad_data_asset_index_service" not in imported_modules
 
 
 def test_build_periodic_non_training_workbench_rows_surfaces_daily_trad_data_index(monkeypatch) -> None:

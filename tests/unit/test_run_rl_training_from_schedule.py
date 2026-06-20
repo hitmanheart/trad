@@ -13,8 +13,8 @@ from tools.run_rl_training_from_schedule import (
     _build_behavior_profile_from_style_metrics,
     _build_behavior_profile_summary_line,
     _build_compare_score_weight_audit,
-    _build_prewarm_trader_symbol_inputs,
     _build_parallel_child_command,
+    _build_prewarm_trader_symbol_inputs,
     _build_reward_candidate_pack_summary,
     _build_stock_selection_quality_quickcheck,
     _build_style_divergence_report,
@@ -253,6 +253,62 @@ def test_build_trader_plan_context_single_repeat_with_explicit_reuse_marks_same_
     assert str(meta.get("compare_baseline_run_id") or "") == "rl_trend_baseline_001"
     assert planned["repeat_plan"][0]["repeat_selection_mode"] == "same_pool"
     assert repeat_plan[0]["repeat_selection_mode"] == "same_pool"
+
+
+def test_build_trader_plan_context_current_formal_baseline_align_forces_scratch_confirm_and_baseline_manifest(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    baseline_manifest = (
+        tmp_path
+        / "runtime_data"
+        / "training_runs"
+        / "rl_explorer_20260620_085646_8276"
+        / "manifest.json"
+    )
+    baseline_manifest.parent.mkdir(parents=True, exist_ok=True)
+    baseline_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_explorer_20260620_085646_8276",
+                "as_of_date": "2026-06-20",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    cfg = {
+        "window_days": 365,
+        "formal_repeat_runs": 2,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+        "disable_incumbent_continue": False,
+        "request_source": "goal_current_formal_baseline_align",
+        "request_purpose": "explorer_same_day_current_formal_baseline_evidence",
+    }
+
+    meta, _planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="explorer",
+        cfg=cfg,
+        args=args,
+        mode="formal",
+        batch_id="batch_explorer_confirm",
+        as_of_date="2026-06-20",
+        reuse_selection_map={},
+        compare_baseline_map={"explorer": "rl_explorer_20260620_085646_8276"},
+    )
+
+    assert meta["disable_incumbent_continue"] is True
+    assert meta["compare_baseline_run_id"] == "rl_explorer_20260620_085646_8276"
+    assert (
+        meta["compare_baseline_manifest_path"]
+        == "/app/runtime_data/training_runs/rl_explorer_20260620_085646_8276/manifest.json"
+    )
+    assert meta["compare_baseline_as_of_date"] == "2026-06-20"
 
 
 def test_build_trader_plan_context_cli_schema_overrides_schedule_profile() -> None:

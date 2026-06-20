@@ -1,5 +1,6 @@
 import argparse
 import json
+import signal
 import sys
 from pathlib import Path
 
@@ -12,28 +13,48 @@ from tools.run_rl_high_budget_training import (
     _build_acceptance_summary,
     _build_continue_overrides_from_continue_source_snapshot,
     _build_continue_overrides_from_trader_reports,
+    _build_continue_source_preflight_payload,
     _build_continue_source_snapshot,
+    _build_high_budget_batch_finished_event_detail,
     _build_high_budget_child_progress_update,
     _build_high_budget_final_execution_summary,
+    _build_high_budget_finish_receipt_payload,
     _build_high_budget_inner_training_command,
+    _build_high_budget_pass_completed_event_detail,
     _build_high_budget_pass_failure_report,
     _build_high_budget_pass_report_entry,
+    _build_high_budget_pass_schedule,
+    _build_high_budget_pass_started_event_detail,
     _build_high_budget_preflight_block_report,
+    _build_high_budget_preflight_passed_event_detail,
     _build_high_budget_profile_from_args,
     _build_high_budget_report_profile_from_args,
+    _build_high_budget_runtime_exception_event_detail,
+    _build_high_budget_runtime_exception_receipt_payload,
     _build_high_budget_schedule,
+    _build_high_budget_screening_schedule,
+    _build_high_budget_start_receipt_payload,
     _build_high_budget_success_report,
+    _build_high_budget_terminal_summary_payload,
+    _build_high_budget_termination_event_detail,
+    _build_high_budget_termination_receipt_payload,
     _build_index_daily_preflight,
     _build_initial_paired_same_pool_diagnostic_summary,
     _build_initial_screening_summary,
+    _build_paired_same_pool_diagnostic_availability,
+    _build_paired_same_pool_diagnostic_command,
     _build_paired_same_pool_diagnostic_run_update,
+    _build_parser,
     _build_pass_search_signature,
     _build_pass_trader_reports,
     _build_per_trader_min_profile_summary,
     _build_progress_payload,
     _build_registry_write_gate_summary_line,
     _build_same_pool_paired_diagnostic_schedule,
+    _build_screening_completion_summary_update,
     _build_screening_profile_from_args,
+    _build_screening_run_summary_update,
+    _build_screening_schedule_command,
     _build_search_reuse_diagnostics,
     _build_trader_report,
     _build_training_vs_live_metric_summary,
@@ -46,6 +67,8 @@ from tools.run_rl_high_budget_training import (
     _merge_best_trader_reports,
     _normalize_traders,
     _parse_batch_stdout,
+    _persist_and_print_screening_failure,
+    _run_schedule_command_once,
     _select_screening_candidates_from_batch,
     _split_csv,
     _summarize_paired_same_pool_diagnostic_batch,
@@ -79,6 +102,50 @@ def test_high_budget_cli_trader_parsing_uses_runtime_helper() -> None:
     assert _normalize_traders is manual_runtime_helpers._normalize_default_traders
 
 
+def test_high_budget_build_parser_uses_runtime_helper_and_preserves_core_defaults() -> None:
+    assert _build_parser is manual_runtime_helpers._build_parser
+
+    defaults = _build_parser().parse_args([])
+    assert defaults.trader_types == "stable,trend,opportunistic,explorer"
+    assert defaults.device == "cpu"
+    assert defaults.base_schedule_path == "config/training_schedule.json"
+    assert defaults.formal_repeat_runs == 1
+    assert defaults.stage1_timesteps == 1000000
+    assert defaults.stage2_timesteps == 400000
+    assert defaults.eval_episodes == 20
+    assert defaults.disable_shadow_reset is True
+    assert defaults.disable_incumbent_continue is True
+    assert defaults.dry_run is False
+
+    parsed = _build_parser().parse_args(
+        [
+            "--trader-types",
+            "stable,trend",
+            "--enable-shadow-reset",
+            "--allow-incumbent-continue",
+            "--screening-formal-repeat-runs",
+            "2",
+            "--screening-stage1-timesteps",
+            "100",
+            "--screening-stage2-timesteps",
+            "50",
+            "--screening-eval-episodes",
+            "6",
+            "--paired-same-pool-diagnostic",
+            "--dry-run",
+        ]
+    )
+    assert parsed.trader_types == "stable,trend"
+    assert parsed.disable_shadow_reset is False
+    assert parsed.disable_incumbent_continue is False
+    assert parsed.screening_formal_repeat_runs == 2
+    assert parsed.screening_stage1_timesteps == 100
+    assert parsed.screening_stage2_timesteps == 50
+    assert parsed.screening_eval_episodes == 6
+    assert parsed.paired_same_pool_diagnostic is True
+    assert parsed.dry_run is True
+
+
 def test_high_budget_initial_summaries_use_runtime_helpers() -> None:
     screening = _build_initial_screening_summary(
         screening_requested=True,
@@ -102,6 +169,86 @@ def test_high_budget_initial_summaries_use_runtime_helpers() -> None:
     assert screening["selected_traders"] == []
     assert paired["status"] == "dry_run_planned"
     assert paired["same_pool_result_is_diagnostic_only"] is True
+
+
+def test_build_screening_completion_summary_update_uses_runtime_helper_and_preserves_fields() -> None:
+    assert _build_screening_completion_summary_update is manual_runtime_helpers._build_screening_completion_summary_update
+
+    out = _build_screening_completion_summary_update(
+        screening_selection={
+            "selected_traders": ["stable", "trend"],
+            "missing_traders": ["explorer"],
+            "by_trader": {
+                "stable": {"status": "selected"},
+                "trend": {"status": "selected"},
+                "explorer": {"status": "missing"},
+            },
+        }
+    )
+
+    assert out == {
+        "status": "completed",
+        "selected_traders": ["stable", "trend"],
+        "missing_traders": ["explorer"],
+        "by_trader": {
+            "stable": {"status": "selected"},
+            "trend": {"status": "selected"},
+            "explorer": {"status": "missing"},
+        },
+        "selected_count": 2,
+    }
+
+
+def test_build_screening_run_summary_update_uses_runtime_helper_and_preserves_fields() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._build_screening_run_summary_update is manual_runtime_helpers._build_screening_run_summary_update
+    assert _build_screening_run_summary_update is manual_runtime_helpers._build_screening_run_summary_update
+
+    out = manual_tool._build_screening_run_summary_update(
+        screening_run={
+            "command": ["python", "tools/run_rl_training_from_schedule.py"],
+            "batch_result_path": "runtime_data/tmp/batch.json",
+            "batch_obj": {"batch_id": "batch_1", "status": "success"},
+        }
+    )
+
+    assert out == {
+        "command": ["python", "tools/run_rl_training_from_schedule.py"],
+        "inner_batch_result_path": "runtime_data/tmp/batch.json",
+        "inner_batch_id": "batch_1",
+    }
+    assert manual_tool._build_screening_run_summary_update(screening_run={}) == {
+        "command": [],
+        "inner_batch_result_path": "",
+        "inner_batch_id": "",
+    }
+
+
+def test_build_paired_same_pool_diagnostic_availability_uses_runtime_helper_and_preserves_summary_update() -> None:
+    assert (
+        _build_paired_same_pool_diagnostic_availability
+        is manual_runtime_helpers._build_paired_same_pool_diagnostic_availability
+    )
+
+    out = _build_paired_same_pool_diagnostic_availability(
+        trader_reports={
+            "trend": {"run_id": "run_trend"},
+            "stable": {"run_id": "run_stable"},
+            "explorer": {"run_id": ""},
+        },
+        traders=["stable", "trend", "opportunistic", "explorer"],
+    )
+
+    assert out["available_compare_run_ids"] == {
+        "stable": "run_stable",
+        "trend": "run_trend",
+    }
+    assert out["diagnostic_traders"] == ["stable", "trend"]
+    assert out["summary_update"] == {
+        "available_traders": ["stable", "trend"],
+        "missing_traders": ["opportunistic", "explorer"],
+    }
 
 
 def test_paired_same_pool_diagnostic_summary_wrapper_preserves_legacy_manifest_patch(monkeypatch) -> None:
@@ -141,15 +288,12 @@ def test_paired_same_pool_diagnostic_summary_wrapper_preserves_legacy_manifest_p
         },
     }
 
-    try:
-        out = _summarize_paired_same_pool_diagnostic_batch(
-            traders=["stable", "trend"],
-            batch_obj=batch_obj,
-            compare_baseline_run_ids_by_trader={"stable": "main_run_stable"},
-            reuse_selection_run_ids_by_trader={"stable": "main_run_stable"},
-        )
-    finally:
-        manual_runtime_helpers._load_manifest_metadata = original_runtime_loader
+    out = _summarize_paired_same_pool_diagnostic_batch(
+        traders=["stable", "trend"],
+        batch_obj=batch_obj,
+        compare_baseline_run_ids_by_trader={"stable": "main_run_stable"},
+        reuse_selection_run_ids_by_trader={"stable": "main_run_stable"},
+    )
 
     assert out["status"] == "completed"
     assert out["completed_traders"] == ["stable"]
@@ -157,9 +301,46 @@ def test_paired_same_pool_diagnostic_summary_wrapper_preserves_legacy_manifest_p
     assert out["by_trader"]["stable"]["selection_reuse_summary_line"] == "reuse=diag_manifest.json"
     assert out["by_trader"]["stable"]["registry_write_allowed"] is False
     assert out["by_trader"]["stable"]["registry_write_reason"] == "diagnostic_only"
+    assert manual_runtime_helpers._load_manifest_metadata is original_runtime_loader
+
+
+def test_paired_same_pool_diagnostic_manifest_loader_wrappers_use_runtime_helpers(monkeypatch) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    calls: list[tuple[str, object]] = []
+
+    def fake_summary(*args, load_manifest_metadata_func, **kwargs):
+        calls.append(("summary", load_manifest_metadata_func))
+        return {"status": "summary_called", "args": list(args), "kwargs": dict(kwargs)}
+
+    def fake_update(*args, load_manifest_metadata_func, **kwargs):
+        calls.append(("update", load_manifest_metadata_func))
+        return {"status": "update_called", "args": list(args), "kwargs": dict(kwargs)}
+
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "_summarize_paired_same_pool_diagnostic_batch_with_manifest_loader",
+        fake_summary,
+    )
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "_build_paired_same_pool_diagnostic_run_update_with_manifest_loader",
+        fake_update,
+    )
+
+    summary = manual_tool._summarize_paired_same_pool_diagnostic_batch(traders=["stable"])
+    update = manual_tool._build_paired_same_pool_diagnostic_run_update(diagnostic_run={})
+
+    assert summary["status"] == "summary_called"
+    assert update["status"] == "update_called"
+    assert calls == [
+        ("summary", manual_tool._load_manifest_metadata),
+        ("update", manual_tool._load_manifest_metadata),
+    ]
 
 
 def test_paired_same_pool_diagnostic_run_update_wrapper_preserves_failure_statuses() -> None:
+    original_runtime_loader = manual_runtime_helpers._load_manifest_metadata
     failed = _build_paired_same_pool_diagnostic_run_update(
         diagnostic_run={
             "command": ["python", "tools/run_rl_training_from_schedule.py"],
@@ -188,6 +369,7 @@ def test_paired_same_pool_diagnostic_run_update_wrapper_preserves_failure_status
     assert failed["status"] == "failed"
     assert failed["execution"] == {"returncode": 2, "stdout": "out", "stderr": "err"}
     assert blocked["status"] == "blocked"
+    assert manual_runtime_helpers._load_manifest_metadata is original_runtime_loader
     assert blocked["inner_batch"] == {"status": "blocked", "batch_id": "diag_batch_001", "reason": "preflight"}
 
 
@@ -279,6 +461,7 @@ def test_build_high_budget_schedule_applies_budget_overrides() -> None:
         pass_seed_stride=1000,
     )
 
+    assert _build_high_budget_schedule is manual_runtime_helpers._build_high_budget_schedule
     assert out["stable"]["formal_repeat_runs"] == 1
     assert out["stable"]["stage1_timesteps"] == 200000
     assert out["stable"]["stage2_timesteps"] == 80000
@@ -294,6 +477,113 @@ def test_build_high_budget_schedule_applies_budget_overrides() -> None:
     assert out["__high_budget_training__"]["selected_traders"] == ["stable"]
     assert out["__high_budget_training__"]["pass_index"] == 2
     assert out["__high_budget_training__"]["pass_seed"] == 1042
+
+
+def test_build_high_budget_pass_schedule_uses_runtime_helper_and_writes_schedule(tmp_path: Path) -> None:
+    args = type(
+        "Args",
+        (),
+        {
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "formal_repeat_runs": 1,
+            "stage1_timesteps": 200000,
+            "stage2_timesteps": 80000,
+            "eval_episodes": 8,
+            "disable_shadow_reset": True,
+            "disable_incumbent_continue": True,
+            "base_seed": 42,
+            "pass_seed_stride": 1000,
+        },
+    )()
+    base = {
+        "stable": {
+            "formal_repeat_runs": 2,
+            "stage1_timesteps": 50000,
+            "stage2_timesteps": 20000,
+            "eval_episodes": 6,
+        }
+    }
+
+    schedule_path, schedule = _build_high_budget_pass_schedule(
+        args=args,
+        report_root=tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training",
+        bid="batch123",
+        base_schedule=base,
+        traders=["stable"],
+        pass_index=2,
+        continue_overrides={
+            "stable": {
+                "force_continue_artifact_id": "artifact_s",
+                "force_continue_manifest_path": "manifest_s.json",
+                "force_continue_source": "best_so_far_pass",
+                "force_continue_signature": "sig_s",
+            }
+        },
+    )
+
+    assert _build_high_budget_pass_schedule is manual_runtime_helpers._build_high_budget_pass_schedule
+    assert schedule_path == (
+        tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training" / "generated_schedules" / "batch123__pass2.json"
+    )
+    assert json.loads(schedule_path.read_text(encoding="utf-8")) == schedule
+    assert schedule["stable"]["stage1_timesteps"] == 200000
+    assert schedule["stable"]["force_continue_artifact_id"] == "artifact_s"
+    assert schedule["stable"]["force_continue_manifest_path"] == "manifest_s.json"
+    assert schedule["__high_budget_training__"]["pass_index"] == 2
+    assert schedule["__high_budget_training__"]["pass_seed"] == 1042
+    assert schedule["__high_budget_training__"]["continue_override_traders"] == ["stable"]
+
+
+def test_build_high_budget_screening_schedule_uses_runtime_helper_and_writes_schedule(tmp_path: Path) -> None:
+    args = type(
+        "Args",
+        (),
+        {
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "screening_formal_repeat_runs": 2,
+            "screening_stage1_timesteps": 100,
+            "screening_stage2_timesteps": 50,
+            "screening_eval_episodes": 6,
+            "disable_shadow_reset": True,
+            "disable_incumbent_continue": True,
+            "base_seed": 42,
+        },
+    )()
+    base = {
+        "stable": {
+            "formal_repeat_runs": 1,
+            "stage1_timesteps": 50000,
+            "stage2_timesteps": 20000,
+            "eval_episodes": 6,
+        }
+    }
+
+    schedule_path, schedule = _build_high_budget_screening_schedule(
+        args=args,
+        report_root=tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training",
+        bid="batch123",
+        base_schedule=base,
+        traders=["stable"],
+    )
+
+    assert _build_high_budget_screening_schedule is manual_runtime_helpers._build_high_budget_screening_schedule
+    assert schedule_path == (
+        tmp_path
+        / "runtime_data"
+        / "tmp"
+        / "rl_high_budget_training"
+        / "generated_schedules"
+        / "batch123__screening.json"
+    )
+    assert json.loads(schedule_path.read_text(encoding="utf-8")) == schedule
+    assert schedule["stable"]["formal_repeat_runs"] == 2
+    assert schedule["stable"]["stage1_timesteps"] == 100
+    assert schedule["stable"]["stage2_timesteps"] == 50
+    assert schedule["stable"]["eval_episodes"] == 6
+    assert schedule["stable"]["shadow_reset_enabled"] is False
+    assert schedule["__high_budget_training__"]["pass_index"] == 1
+    assert schedule["__high_budget_training__"]["pass_seed"] == 42
+    assert schedule["__high_budget_training__"]["pass_seed_stride"] == 0
 
 
 def test_build_high_budget_inner_training_command_uses_regression_for_non_formalized_reward_candidate() -> None:
@@ -356,6 +646,265 @@ def test_build_high_budget_inner_training_command_keeps_formal_for_formalized_re
         seed=42,
     )
     assert command[3] == "formal"
+
+
+def test_build_high_budget_inner_training_command_wrapper_preserves_legacy_regression_patch(monkeypatch) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    args = type(
+        "Args",
+        (),
+        {
+            "device": "cpu",
+            "as_of_date": "",
+            "observation_schema_version": "",
+            "max_parallel_traders": 4,
+            "dry_run": False,
+        },
+    )()
+    original_runtime_selector = manual_runtime_helpers._selected_reward_candidate_traders_requiring_regression
+    monkeypatch.setattr(
+        manual_tool,
+        "_selected_reward_candidate_traders_requiring_regression",
+        lambda *, sched, traders: True,
+    )
+
+    command = _build_high_budget_inner_training_command(
+        args=args,
+        derived_schedule={"stable": {"optimization_lane": "formal"}},
+        generated_schedule_path=Path("runtime_data/tmp/demo.json"),
+        traders=["stable"],
+        seed=42,
+    )
+
+    assert command[3] == "regression"
+    assert manual_runtime_helpers._selected_reward_candidate_traders_requiring_regression is original_runtime_selector
+
+
+def test_build_high_budget_inner_training_command_uses_runtime_helper_hook_wrapper(monkeypatch) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    captured: dict[str, object] = {}
+
+    def fake_command_builder(*, args, derived_schedule, generated_schedule_path, traders, seed, command_hooks):
+        captured["args"] = args
+        captured["derived_schedule"] = derived_schedule
+        captured["generated_schedule_path"] = generated_schedule_path
+        captured["traders"] = traders
+        captured["seed"] = seed
+        captured["command_hooks"] = dict(command_hooks)
+        return ["python", "tools/run_rl_training_from_schedule.py"]
+
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "_build_high_budget_inner_training_command_with_hooks",
+        fake_command_builder,
+    )
+    args = type(
+        "Args",
+        (),
+        {
+            "device": "cpu",
+            "as_of_date": "",
+            "observation_schema_version": "",
+            "max_parallel_traders": 4,
+            "dry_run": False,
+        },
+    )()
+
+    command = manual_tool._build_high_budget_inner_training_command(
+        args=args,
+        derived_schedule={"stable": {"optimization_lane": "formal"}},
+        generated_schedule_path=Path("runtime_data/tmp/demo.json"),
+        traders=["stable"],
+        seed=42,
+    )
+
+    assert command == ["python", "tools/run_rl_training_from_schedule.py"]
+    assert captured["args"] is args
+    assert captured["traders"] == ["stable"]
+    assert captured["seed"] == 42
+    hooks = captured["command_hooks"]
+    assert hooks["_selected_reward_candidate_traders_requiring_regression"] is (
+        manual_tool._selected_reward_candidate_traders_requiring_regression
+    )
+    assert hooks["_ensure_allow_diagnostic_schedule_flag"] is manual_tool._ensure_allow_diagnostic_schedule_flag
+
+
+def test_run_high_budget_screening_stage_uses_runtime_helper_wrapper(monkeypatch) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    captured: dict[str, object] = {}
+
+    def fake_screening_stage(**kwargs):
+        captured.update(kwargs)
+        return {"status": "completed"}, {"stable": {"seed": 1}}, None
+
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "_run_high_budget_screening_stage_with_runtime",
+        fake_screening_stage,
+    )
+    args = type(
+        "Args",
+        (),
+        {
+            "dry_run": False,
+            "device": "cpu",
+            "base_seed": 42,
+            "max_parallel_traders": 1,
+            "as_of_date": "2026-03-22",
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        },
+    )()
+
+    summary, overrides, exit_code = manual_tool._run_high_budget_screening_stage(
+        args=args,
+        bid="bid1",
+        base_schedule={"stable": {}},
+        base_schedule_path=Path("config/training_schedule.json"),
+        generated_schedule_path=Path("runtime_data/tmp/pass1.json"),
+        traders=["stable"],
+        screening_requested=True,
+        screening_enabled=True,
+        screening_profile={"selection_policy": "fee_first_v1"},
+        preflight={"status": "ready"},
+        market_env_preflight={"status": "ready"},
+        plan_input_consistency_preflight={"status": "ready"},
+        selector_quality_quickcheck={"status": "ok"},
+    )
+
+    assert summary == {"status": "completed"}
+    assert overrides == {"stable": {"seed": 1}}
+    assert exit_code is None
+    assert captured["args"] is args
+    runtime = captured["screening_stage_runtime"]
+    assert runtime["_build_initial_screening_summary"] is manual_tool._build_initial_screening_summary
+    assert runtime["_build_high_budget_screening_schedule"] is manual_tool._build_high_budget_screening_schedule
+    assert runtime["_run_screening_schedule_once"] is manual_tool._run_screening_schedule_once
+    assert runtime["_build_screening_failure_report"] is manual_tool._build_screening_failure_report
+    assert runtime["_persist_and_print_screening_failure"] is manual_tool._persist_and_print_screening_failure
+    assert runtime["_select_screening_candidates_from_batch"] is manual_tool._select_screening_candidates_from_batch
+
+
+def test_paired_same_pool_diagnostic_stage_runtime_helper_preserves_legacy_patch_surface(monkeypatch) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    captured: dict[str, object] = {}
+
+    def fake_write_json(path, payload):
+        captured["written_path"] = path
+        captured["written_payload"] = dict(payload)
+
+    def fake_run_diag(**kwargs):
+        captured["diagnostic_run_kwargs"] = dict(kwargs)
+        return {"returncode": 0, "batch_obj": {"status": "success"}}
+
+    args = type(
+        "Args",
+        (),
+        {
+            "paired_same_pool_diagnostic": True,
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "stage1_timesteps": 100,
+            "stage2_timesteps": 50,
+            "eval_episodes": 6,
+            "dry_run": False,
+            "device": "cpu",
+            "base_seed": 42,
+            "max_parallel_traders": 1,
+            "as_of_date": "2026-03-22",
+        },
+    )()
+
+    out = manual_runtime_helpers._run_paired_same_pool_diagnostic_stage_with_runtime(
+        args=args,
+        bid="bid1",
+        base_schedule={"stable": {}},
+        traders=["stable"],
+        trader_reports={"stable": {"run_id": "formal_run_stable"}},
+        initial_continue_overrides={},
+        continue_source_snapshot={
+            "stable": {
+                "compatible": True,
+                "artifact_id": "artifact_s",
+                "manifest_path": "manifest_s.json",
+                "source": "incumbent_registry",
+            }
+        },
+        paired_same_pool_diagnostic_summary={"requested": True, "status": "pending"},
+        paired_same_pool_runtime={
+            "_build_paired_same_pool_diagnostic_availability": (
+                manual_tool._build_paired_same_pool_diagnostic_availability
+            ),
+            "_build_continue_overrides_from_continue_source_snapshot": (
+                manual_tool._build_continue_overrides_from_continue_source_snapshot
+            ),
+            "_build_same_pool_paired_diagnostic_schedule": manual_tool._build_same_pool_paired_diagnostic_schedule,
+            "_GENERATED_SCHEDULE_DIR": Path("runtime_data/tmp/rl_high_budget_training/generated_schedules"),
+            "_write_json": fake_write_json,
+            "_run_paired_same_pool_diagnostic_once": fake_run_diag,
+            "_build_paired_same_pool_diagnostic_run_update": lambda **kwargs: {
+                "status": "completed",
+                "diagnostic_traders": list(kwargs["diagnostic_traders"]),
+            },
+        },
+    )
+
+    assert out["status"] == "completed"
+    assert out["available_traders"] == ["stable"]
+    assert out["diagnostic_traders"] == ["stable"]
+    assert out["generated_schedule_path"].endswith("bid1__paired_same_pool.json")
+    assert out["start_source"] == "original_continue_source"
+    assert captured["diagnostic_run_kwargs"]["reuse_selection_run_ids_by_trader"] == {
+        "stable": "formal_run_stable"
+    }
+    assert captured["diagnostic_run_kwargs"]["compare_baseline_run_ids_by_trader"] == {
+        "stable": "formal_run_stable"
+    }
+    assert captured["written_payload"]["stable"]["request_purpose"] == "same_pool_paired_control"
+    assert captured["written_payload"]["stable"]["registry_write_enabled"] is False
+    assert captured["written_payload"]["stable"]["force_continue_artifact_id"] == "artifact_s"
+    assert captured["written_payload"]["__schedule_meta__"]["diagnostic_only"] is True
+    assert manual_tool._build_paired_same_pool_diagnostic_availability is (
+        manual_runtime_helpers._build_paired_same_pool_diagnostic_availability
+    )
+
+
+def test_terminate_high_budget_active_process_handles_timeout_kill() -> None:
+    class FakeProc:
+        def __init__(self) -> None:
+            self.events: list[tuple[str, float | None]] = []
+            self.wait_calls = 0
+
+        def poll(self):
+            return None
+
+        def terminate(self) -> None:
+            self.events.append(("terminate", None))
+
+        def wait(self, timeout=None) -> None:
+            self.wait_calls += 1
+            self.events.append(("wait", timeout))
+            if self.wait_calls == 1:
+                raise manual_runtime_helpers.subprocess.TimeoutExpired(cmd="fake", timeout=timeout)
+
+        def kill(self) -> None:
+            self.events.append(("kill", None))
+
+    proc = FakeProc()
+
+    manual_runtime_helpers._terminate_high_budget_active_process(
+        proc=proc,
+        process_exceptions=(RuntimeError,),
+    )
+
+    assert proc.events == [
+        ("terminate", None),
+        ("wait", 10.0),
+        ("kill", None),
+        ("wait", 5.0),
+    ]
 
 
 def test_find_matching_active_formal_batch_task_uses_runtime_helper(monkeypatch) -> None:
@@ -451,12 +1000,768 @@ def test_build_same_pool_paired_diagnostic_schedule_disables_registry_write() ->
         },
     )
 
+    assert (
+        _build_same_pool_paired_diagnostic_schedule
+        is manual_runtime_helpers._build_same_pool_paired_diagnostic_schedule
+    )
     assert out["stable"]["formal_repeat_runs"] == 1
     assert out["stable"]["registry_write_enabled"] is False
     assert out["stable"]["shadow_reset_enabled"] is False
     assert out["stable"]["force_continue_artifact_id"] == "artifact_s"
     assert out["__schedule_meta__"]["diagnostic_only"] is True
     assert out["__schedule_meta__"]["diagnostic_kind"] == "same_pool_paired_control"
+
+
+def test_build_paired_same_pool_diagnostic_command_uses_runtime_helper_and_preserves_flags() -> None:
+    command = _build_paired_same_pool_diagnostic_command(
+        device="cpu",
+        generated_schedule_path=Path("runtime_data/tmp/diag.json"),
+        traders=["stable", "trend"],
+        seed=123,
+        max_parallel_traders=2,
+        as_of_date="2026-03-19",
+        observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        reuse_selection_run_ids_by_trader={"trend": "reuse_t", "stable": "reuse_s", "explorer": ""},
+        compare_baseline_run_ids_by_trader={"trend": "base_t", "stable": "base_s"},
+        dry_run=True,
+    )
+
+    assert (
+        _build_paired_same_pool_diagnostic_command
+        is manual_runtime_helpers._build_paired_same_pool_diagnostic_command
+    )
+    assert command == [
+        "python",
+        "tools/run_rl_training_from_schedule.py",
+        "--mode",
+        "formal",
+        "--device",
+        "cpu",
+        "--schedule-path",
+        "runtime_data/tmp/diag.json",
+        "--trader-types",
+        "stable,trend",
+        "--seed",
+        "123",
+        "--max-parallel-traders",
+        "2",
+        "--allow-diagnostic-schedule",
+        "--as-of-date",
+        "2026-03-19",
+        "--observation-schema-version",
+        RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "--reuse-selection-from-run-id",
+        "stable=reuse_s,trend=reuse_t",
+        "--compare-baseline-run-id",
+        "stable=base_s,trend=base_t",
+        "--dry-run",
+    ]
+
+
+def test_build_screening_schedule_command_uses_runtime_helper_and_preserves_flags() -> None:
+    command = _build_screening_schedule_command(
+        device="cpu",
+        generated_schedule_path=Path("runtime_data/tmp/screening.json"),
+        traders=["stable", "trend"],
+        seed=321,
+        max_parallel_traders=2,
+        as_of_date="2026-03-20",
+        observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        dry_run=True,
+    )
+
+    assert _build_screening_schedule_command is manual_runtime_helpers._build_screening_schedule_command
+    assert command == [
+        "python",
+        "tools/run_rl_training_from_schedule.py",
+        "--mode",
+        "formal",
+        "--device",
+        "cpu",
+        "--schedule-path",
+        "runtime_data/tmp/screening.json",
+        "--trader-types",
+        "stable,trend",
+        "--seed",
+        "321",
+        "--max-parallel-traders",
+        "2",
+        "--as-of-date",
+        "2026-03-20",
+        "--observation-schema-version",
+        RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "--allow-diagnostic-schedule",
+        "--dry-run",
+    ]
+
+
+def test_build_invalid_screening_profile_report_uses_runtime_helper_and_preserves_payload() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._build_invalid_screening_profile_report is (
+        manual_runtime_helpers._build_invalid_screening_profile_report
+    )
+
+    out = manual_tool._build_invalid_screening_profile_report(
+        screening_profile={
+            "requested": True,
+            "enabled": False,
+            "formal_repeat_runs": 1,
+        }
+    )
+
+    assert out["status"] == "blocked"
+    assert out["facts_only"] is True
+    assert out["tool"] == "run_rl_high_budget_training"
+    assert out["reason"] == "invalid_screening_profile"
+    assert "--screening-formal-repeat-runs(>=2)" in out["message"]
+    assert out["screening"] == {
+        "requested": True,
+        "enabled": False,
+        "formal_repeat_runs": 1,
+    }
+
+
+def test_exit_invalid_screening_profile_writes_aliases_and_prints_payload(
+    monkeypatch,
+    tmp_path: Path,
+    capsys,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    report = {
+        "status": "blocked",
+        "reason": "invalid_screening_profile",
+        "screening": {"requested": True, "enabled": False},
+    }
+
+    assert manual_runtime_helpers._exit_invalid_screening_profile(report=report) == 2
+
+    manual_last = tmp_path / "runtime_data" / "tmp" / "rl_manual_compat_training_last.json"
+    high_budget_last = tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training_last.json"
+    assert json.loads(manual_last.read_text(encoding="utf-8")) == report
+    assert json.loads(high_budget_last.read_text(encoding="utf-8")) == report
+    assert '"reason": "invalid_screening_profile"' in capsys.readouterr().out
+
+
+def test_build_initial_high_budget_progress_context_uses_runtime_helper_and_preserves_payload() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._build_initial_high_budget_progress_context is (
+        manual_runtime_helpers._build_initial_high_budget_progress_context
+    )
+
+    out = manual_tool._build_initial_high_budget_progress_context(
+        traders=["stable", "trend"],
+        sequential_passes=3,
+    )
+
+    assert out == {
+        "total_units": 6,
+        "progress_state": {
+            "completed_units": 0,
+            "completed_traders": [],
+            "active_traders": [],
+            "current_pass_index": None,
+            "last_completed_trader": "",
+            "last_event": "initialized",
+            "last_event_detail": {},
+        },
+    }
+    assert manual_tool._build_initial_high_budget_progress_context(
+        traders=[],
+        sequential_passes=0,
+    )["total_units"] == 1
+
+
+def test_build_continue_source_preflight_payload_uses_runtime_helper_and_preserves_payload() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._build_continue_source_preflight_payload is (
+        manual_runtime_helpers._build_continue_source_preflight_payload
+    )
+    assert _build_continue_source_preflight_payload is manual_runtime_helpers._build_continue_source_preflight_payload
+
+    out = _build_continue_source_preflight_payload(
+        required=True,
+        observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        blocked_continue_traders=["explorer"],
+        continue_source_snapshot={"stable": {"source": "registry"}},
+    )
+
+    assert out == {
+        "required": True,
+        "requested_observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "blocked_traders": ["explorer"],
+        "traders": {"stable": {"source": "registry"}},
+    }
+
+
+def test_build_high_budget_start_receipt_payload_uses_runtime_helper_and_preserves_payload() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._build_high_budget_start_receipt_payload is (
+        manual_runtime_helpers._build_high_budget_start_receipt_payload
+    )
+    assert _build_high_budget_start_receipt_payload is manual_runtime_helpers._build_high_budget_start_receipt_payload
+
+    out = manual_tool._build_high_budget_start_receipt_payload(
+        batch_id="batch_1",
+        traders=["stable", "trend"],
+        generated_schedule_path=Path("runtime_data/tmp/generated.json"),
+        base_schedule_path=Path("config/training_schedule.json"),
+        command=["python", "tools/run_rl_training_from_schedule.py"],
+        preflight={"status": "passed"},
+        market_env_preflight={"ready": True},
+        plan_input_consistency_preflight={"ready": True},
+        selector_quality_quickcheck={"status": "passed"},
+        screening_summary={"enabled": False},
+        paired_same_pool_diagnostic_summary={"enabled": False},
+        profile={"formal_repeat_runs": 3},
+        require_continue_source=True,
+        observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        blocked_continue_traders=["explorer"],
+        continue_source_snapshot={"stable": {"source": "registry"}},
+    )
+
+    assert out == {
+        "batch_id": "batch_1",
+        "trader_types": ["stable", "trend"],
+        "generated_schedule_path": "runtime_data/tmp/generated.json",
+        "base_schedule_path": "config/training_schedule.json",
+        "command": ["python", "tools/run_rl_training_from_schedule.py"],
+        "preflight": {"status": "passed"},
+        "market_env_daily_facts_preflight": {"ready": True},
+        "plan_input_consistency_preflight": {"ready": True},
+        "stock_selection_quality_quickcheck": {"status": "passed"},
+        "screening": {"enabled": False},
+        "paired_same_pool_diagnostic": {"enabled": False},
+        "profile": {"formal_repeat_runs": 3},
+        "continue_source_preflight": {
+            "required": True,
+            "requested_observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "blocked_traders": ["explorer"],
+            "traders": {"stable": {"source": "registry"}},
+        },
+    }
+
+
+def test_build_high_budget_pass_event_details_use_runtime_helpers_and_preserve_payload() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._build_high_budget_batch_finished_event_detail is (
+        manual_runtime_helpers._build_high_budget_batch_finished_event_detail
+    )
+    assert manual_tool._build_high_budget_termination_event_detail is (
+        manual_runtime_helpers._build_high_budget_termination_event_detail
+    )
+    assert manual_tool._build_high_budget_runtime_exception_event_detail is (
+        manual_runtime_helpers._build_high_budget_runtime_exception_event_detail
+    )
+    assert manual_tool._build_high_budget_preflight_passed_event_detail is (
+        manual_runtime_helpers._build_high_budget_preflight_passed_event_detail
+    )
+    assert manual_tool._build_high_budget_pass_started_event_detail is (
+        manual_runtime_helpers._build_high_budget_pass_started_event_detail
+    )
+    assert manual_tool._build_high_budget_pass_completed_event_detail is (
+        manual_runtime_helpers._build_high_budget_pass_completed_event_detail
+    )
+    assert _build_high_budget_pass_started_event_detail is (
+        manual_runtime_helpers._build_high_budget_pass_started_event_detail
+    )
+    assert _build_high_budget_pass_completed_event_detail is (
+        manual_runtime_helpers._build_high_budget_pass_completed_event_detail
+    )
+
+    batch_finished = _build_high_budget_batch_finished_event_detail(
+        report={"acceptance_summary": {"status": "accepted", "completed_traders": ["stable"]}}
+    )
+    termination = _build_high_budget_termination_event_detail(message="received_SIGTERM")
+    runtime_exception = _build_high_budget_runtime_exception_event_detail(exc=ValueError("bad input"))
+    preflight_passed = _build_high_budget_preflight_passed_event_detail(
+        generated_schedule_path=Path("runtime_data/tmp/pass1.json"),
+        total_units=8,
+    )
+    started = _build_high_budget_pass_started_event_detail(
+        pass_index=2,
+        pass_seed=49,
+        generated_schedule_path=Path("runtime_data/tmp/pass2.json"),
+        continue_overrides={
+            "trend": {"force_continue_artifact_id": "artifact_t"},
+            "stable": {"force_continue_artifact_id": "artifact_s"},
+        },
+    )
+    completed = _build_high_budget_pass_completed_event_detail(
+        pass_index=2,
+        pass_seed=49,
+        non_continue_traders=["explorer"],
+        pass_report={"execution": {"wall_seconds": 12.5}},
+    )
+
+    assert batch_finished == {
+        "acceptance_summary": {"status": "accepted", "completed_traders": ["stable"]},
+    }
+    assert _build_high_budget_batch_finished_event_detail(report={}) == {"acceptance_summary": {}}
+    assert termination == {"message": "received_SIGTERM"}
+    assert _build_high_budget_termination_event_detail(message="") == {"message": "terminated"}
+    assert runtime_exception == {
+        "error_type": "ValueError",
+        "error_message": "bad input",
+    }
+    assert preflight_passed == {
+        "generated_schedule_path": "runtime_data/tmp/pass1.json",
+        "total_units": 8,
+    }
+    assert started == {
+        "pass_index": 2,
+        "pass_seed": 49,
+        "generated_schedule_path": "runtime_data/tmp/pass2.json",
+        "continue_override_traders": ["stable", "trend"],
+        "continue_override_source": "best_so_far_pass",
+        "continue_override_artifacts": {
+            "stable": "artifact_s",
+            "trend": "artifact_t",
+        },
+    }
+    assert completed == {
+        "pass_index": 2,
+        "all_self_bootstrap_continue": False,
+        "non_continue_traders": ["explorer"],
+        "pass_seed": 49,
+        "pass_wall_seconds": 12.5,
+    }
+    assert _build_high_budget_pass_completed_event_detail(
+        pass_index=3,
+        pass_seed=56,
+        non_continue_traders=[],
+        pass_report={},
+    )["all_self_bootstrap_continue"] is True
+
+
+def test_build_high_budget_signal_interrupt_message_preserves_signal_names() -> None:
+    assert manual_runtime_helpers._build_high_budget_signal_interrupt_message(
+        signum=int(signal.SIGTERM),
+        signal_name_exceptions=(ValueError,),
+    ) == "received_SIGTERM"
+    assert manual_runtime_helpers._build_high_budget_signal_interrupt_message(
+        signum=-999,
+        signal_name_exceptions=(ValueError,),
+    ) == "received_signal_-999"
+
+
+def test_high_budget_signal_handler_raises_interrupt_message() -> None:
+    handler = manual_runtime_helpers._build_high_budget_signal_interrupt_handler(
+        signal_name_exceptions=(ValueError,),
+    )
+
+    try:
+        handler(int(signal.SIGTERM), None)
+    except KeyboardInterrupt as exc:
+        assert str(exc) == "received_SIGTERM"
+    else:
+        raise AssertionError("expected KeyboardInterrupt")
+
+
+def test_high_budget_signal_install_and_restore_preserves_previous_handlers() -> None:
+    class FakeSignalModule:
+        SIGINT = "SIGINT"
+        SIGTERM = "SIGTERM"
+
+        def __init__(self) -> None:
+            self.handlers = {"SIGINT": "old_int", "SIGTERM": "old_term"}
+            self.events: list[tuple[str, object]] = []
+
+        def getsignal(self, signum: str) -> object:
+            return self.handlers[signum]
+
+        def signal(self, signum: str, handler: object) -> None:
+            self.events.append((signum, handler))
+            self.handlers[signum] = handler
+
+    fake_signal = FakeSignalModule()
+
+    previous = manual_runtime_helpers._install_high_budget_signal_handlers(
+        signal_module=fake_signal,
+        signal_handler="new_handler",
+        signal_exceptions=(RuntimeError,),
+    )
+    manual_runtime_helpers._restore_high_budget_signal_handlers(
+        signal_module=fake_signal,
+        previous_signal_handlers=previous,
+        signal_exceptions=(RuntimeError,),
+    )
+
+    assert previous == [("SIGINT", "old_int"), ("SIGTERM", "old_term")]
+    assert fake_signal.events == [
+        ("SIGINT", "new_handler"),
+        ("SIGTERM", "new_handler"),
+        ("SIGTERM", "old_term"),
+        ("SIGINT", "old_int"),
+    ]
+    assert fake_signal.handlers == {"SIGINT": "old_int", "SIGTERM": "old_term"}
+
+
+def test_build_high_budget_finish_receipt_payload_uses_runtime_helper_and_preserves_payload() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._build_high_budget_finish_receipt_payload is (
+        manual_runtime_helpers._build_high_budget_finish_receipt_payload
+    )
+    assert _build_high_budget_finish_receipt_payload is manual_runtime_helpers._build_high_budget_finish_receipt_payload
+
+    out = manual_tool._build_high_budget_finish_receipt_payload(
+        batch_id="batch_1",
+        report_path=Path("runtime_data/tmp/report.json"),
+        generated_schedule_path=Path("runtime_data/tmp/generated.json"),
+        inner_batches=[{"inner_batch_result_path": "runtime_data/tmp/inner.json"}],
+        acceptance_summary={"status": "accepted"},
+    )
+
+    assert out == {
+        "batch_id": "batch_1",
+        "report_path": "runtime_data/tmp/report.json",
+        "generated_schedule_path": "runtime_data/tmp/generated.json",
+        "inner_batch_result_path": "runtime_data/tmp/inner.json",
+        "acceptance_summary": {"status": "accepted"},
+    }
+    assert manual_tool._build_high_budget_finish_receipt_payload(
+        batch_id="batch_2",
+        report_path=Path("runtime_data/tmp/report.json"),
+        generated_schedule_path=Path("runtime_data/tmp/generated.json"),
+        inner_batches=[
+            {"inner_batch_result_path": "runtime_data/tmp/inner_a.json"},
+            {"inner_batch_result_path": "runtime_data/tmp/inner_b.json"},
+        ],
+        acceptance_summary={},
+    )["inner_batch_result_path"] == ""
+
+
+def test_build_high_budget_exception_receipt_payloads_use_runtime_helper_and_preserve_payload() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._build_high_budget_termination_receipt_payload is (
+        manual_runtime_helpers._build_high_budget_termination_receipt_payload
+    )
+    assert manual_tool._build_high_budget_runtime_exception_receipt_payload is (
+        manual_runtime_helpers._build_high_budget_runtime_exception_receipt_payload
+    )
+    assert (
+        _build_high_budget_termination_receipt_payload
+        is manual_runtime_helpers._build_high_budget_termination_receipt_payload
+    )
+    assert (
+        _build_high_budget_runtime_exception_receipt_payload
+        is manual_runtime_helpers._build_high_budget_runtime_exception_receipt_payload
+    )
+
+    terminated = manual_tool._build_high_budget_termination_receipt_payload(
+        batch_id="batch_1",
+        message="received_SIGTERM",
+    )
+    failed = manual_tool._build_high_budget_runtime_exception_receipt_payload(
+        batch_id="batch_2",
+        exc=RuntimeError("boom"),
+    )
+
+    assert terminated == {
+        "batch_id": "batch_1",
+        "reason": "terminated_by_signal_or_keyboard_interrupt",
+        "message": "received_SIGTERM",
+    }
+    assert failed == {
+        "batch_id": "batch_2",
+        "reason": "runtime_exception",
+        "error_type": "RuntimeError",
+        "error_message": "boom",
+    }
+
+
+def test_build_high_budget_terminal_summary_payload_uses_runtime_helper_and_preserves_payload() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._build_high_budget_terminal_summary_payload is (
+        manual_runtime_helpers._build_high_budget_terminal_summary_payload
+    )
+    assert _build_high_budget_terminal_summary_payload is manual_runtime_helpers._build_high_budget_terminal_summary_payload
+
+    assert manual_tool._build_high_budget_terminal_summary_payload(
+        status="success",
+        batch_id="batch_1",
+        report_path="runtime_data/tmp/report.json",
+    ) == {
+        "status": "success",
+        "batch_id": "batch_1",
+        "report_path": "runtime_data/tmp/report.json",
+    }
+    assert manual_tool._build_high_budget_terminal_summary_payload(
+        status="terminated",
+        batch_id="batch_2",
+        reason="terminated_by_signal_or_keyboard_interrupt",
+    ) == {
+        "status": "terminated",
+        "batch_id": "batch_2",
+        "reason": "terminated_by_signal_or_keyboard_interrupt",
+    }
+    assert manual_tool._build_high_budget_terminal_summary_payload(
+        status="failed",
+        reason="screening_batch_command_failed",
+        report_path="runtime_data/tmp/report.json",
+    ) == {
+        "status": "failed",
+        "reason": "screening_batch_command_failed",
+        "report_path": "runtime_data/tmp/report.json",
+    }
+
+
+def test_persist_and_print_screening_failure_uses_runtime_helper_and_preserves_outputs(
+    monkeypatch,
+    tmp_path: Path,
+    capsys,
+) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    report_root = tmp_path / "reports"
+    manual_last = tmp_path / "manual_last.json"
+    legacy_last = tmp_path / "legacy_last.json"
+    monkeypatch.setattr(manual_runtime_helpers, "_REPORT_ROOT", report_root)
+    monkeypatch.setattr(manual_runtime_helpers, "_MANUAL_COMPAT_REPORT_LAST_PATH", manual_last)
+    monkeypatch.setattr(manual_runtime_helpers, "_REPORT_LAST_PATH", legacy_last)
+
+    assert manual_tool._persist_and_print_screening_failure is (
+        manual_runtime_helpers._persist_and_print_screening_failure
+    )
+    assert _persist_and_print_screening_failure is manual_runtime_helpers._persist_and_print_screening_failure
+
+    report = {"status": "failed", "reason": "screening_batch_command_failed", "batch_id": "bid_1"}
+    report_path = manual_tool._persist_and_print_screening_failure(
+        bid="bid_1",
+        report=report,
+        status="failed",
+        reason="screening_batch_command_failed",
+    )
+
+    printed = json.loads(capsys.readouterr().out)
+    assert report_path == report_root / "bid_1.json"
+    assert json.loads(report_path.read_text(encoding="utf-8")) == report
+    assert json.loads(manual_last.read_text(encoding="utf-8")) == report
+    assert json.loads(legacy_last.read_text(encoding="utf-8")) == report
+    assert printed == {
+        "status": "failed",
+        "reason": "screening_batch_command_failed",
+        "report_path": report_path.as_posix(),
+    }
+
+
+def test_build_schedule_subprocess_run_result_uses_runtime_helper_and_preserves_payload(tmp_path: Path) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._build_schedule_subprocess_run_result is (
+        manual_runtime_helpers._build_schedule_subprocess_run_result
+    )
+
+    batch_result_path = tmp_path / "batch_result.json"
+    out = manual_tool._build_schedule_subprocess_run_result(
+        command=["python", "tools/run_rl_training_from_schedule.py"],
+        returncode=2,
+        stdout="child stdout",
+        stderr="child stderr",
+        batch_obj={"status": "failed"},
+        batch_result_path=batch_result_path,
+    )
+
+    assert out == {
+        "command": ["python", "tools/run_rl_training_from_schedule.py"],
+        "returncode": 2,
+        "stdout": "child stdout",
+        "stderr": "child stderr",
+        "batch_obj": {"status": "failed"},
+        "batch_result_path": batch_result_path.as_posix(),
+    }
+
+    missing_path = manual_tool._build_schedule_subprocess_run_result(
+        command=[],
+        returncode=0,
+        stdout="",
+        stderr="",
+        batch_obj={},
+        batch_result_path=None,
+    )
+    assert missing_path["batch_result_path"] == ""
+
+
+def test_run_schedule_command_once_uses_runtime_helper_and_preserves_payload(tmp_path: Path) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    class FakeProc:
+        returncode = 0
+        stdout = '{"status":"success"}'
+        stderr = ""
+
+    calls: list[tuple[list[str], bool, bool]] = []
+
+    def fake_run(command: list[str], *, capture_output: bool, text: bool) -> FakeProc:
+        calls.append((list(command), bool(capture_output), bool(text)))
+        return FakeProc()
+
+    batch_result_path = tmp_path / "batch_result.json"
+
+    def fake_extract(child_node: dict[str, str]) -> tuple[dict[str, str], Path]:
+        assert child_node == {"stdout": '{"status":"success"}'}
+        return {"status": "success", "batch_id": "batch_1"}, batch_result_path
+
+    assert manual_tool._run_schedule_command_once is manual_runtime_helpers._run_schedule_command_once
+    assert _run_schedule_command_once is manual_runtime_helpers._run_schedule_command_once
+
+    out = manual_tool._run_schedule_command_once(
+        command=["python", "tools/run_rl_training_from_schedule.py"],
+        run_command=fake_run,
+        extract_child_batch_payload=fake_extract,
+    )
+
+    assert calls == [(["python", "tools/run_rl_training_from_schedule.py"], True, True)]
+    assert out == {
+        "command": ["python", "tools/run_rl_training_from_schedule.py"],
+        "returncode": 0,
+        "stdout": '{"status":"success"}',
+        "stderr": "",
+        "batch_obj": {"status": "success", "batch_id": "batch_1"},
+        "batch_result_path": batch_result_path.as_posix(),
+    }
+
+
+def test_run_screening_schedule_once_uses_runtime_helper_and_preserves_command(tmp_path: Path) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    class FakeProc:
+        returncode = 0
+        stdout = '{"batch_id":"screening_batch"}'
+        stderr = ""
+
+    calls: list[list[str]] = []
+
+    def fake_run(command: list[str], *, capture_output: bool, text: bool) -> FakeProc:
+        assert capture_output is True
+        assert text is True
+        calls.append(list(command))
+        return FakeProc()
+
+    batch_result_path = tmp_path / "screening_batch.json"
+
+    def fake_extract(child_node: dict[str, str]) -> tuple[dict[str, str], Path]:
+        assert child_node == {"stdout": '{"batch_id":"screening_batch"}'}
+        return {"status": "success", "batch_id": "screening_batch"}, batch_result_path
+
+    assert manual_tool._run_screening_schedule_once is manual_runtime_helpers._run_screening_schedule_once
+    out = manual_tool._run_screening_schedule_once(
+        device="cpu",
+        generated_schedule_path=tmp_path / "screening_schedule.json",
+        traders=["stable", "trend"],
+        seed=42,
+        max_parallel_traders=2,
+        as_of_date="2026-06-20",
+        observation_schema_version="d1_observation_v10",
+        dry_run=True,
+        run_command=fake_run,
+        extract_child_batch_payload=fake_extract,
+    )
+
+    assert calls == [
+        [
+            "python",
+            "tools/run_rl_training_from_schedule.py",
+            "--mode",
+            "formal",
+            "--device",
+            "cpu",
+            "--schedule-path",
+            (tmp_path / "screening_schedule.json").as_posix(),
+            "--trader-types",
+            "stable,trend",
+            "--seed",
+            "42",
+            "--max-parallel-traders",
+            "2",
+            "--as-of-date",
+            "2026-06-20",
+            "--observation-schema-version",
+            "d1_observation_v10",
+            "--allow-diagnostic-schedule",
+            "--dry-run",
+        ]
+    ]
+    assert out["batch_obj"] == {"status": "success", "batch_id": "screening_batch"}
+    assert out["batch_result_path"] == batch_result_path.as_posix()
+
+
+def test_run_paired_same_pool_diagnostic_once_uses_runtime_helper_and_preserves_command(tmp_path: Path) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    class FakeProc:
+        returncode = 0
+        stdout = '{"batch_id":"diag_batch"}'
+        stderr = ""
+
+    calls: list[list[str]] = []
+
+    def fake_run(command: list[str], *, capture_output: bool, text: bool) -> FakeProc:
+        assert capture_output is True
+        assert text is True
+        calls.append(list(command))
+        return FakeProc()
+
+    batch_result_path = tmp_path / "diag_batch.json"
+
+    def fake_extract(child_node: dict[str, str]) -> tuple[dict[str, str], Path]:
+        assert child_node == {"stdout": '{"batch_id":"diag_batch"}'}
+        return {"status": "success", "batch_id": "diag_batch"}, batch_result_path
+
+    assert manual_tool._run_paired_same_pool_diagnostic_once is (
+        manual_runtime_helpers._run_paired_same_pool_diagnostic_once
+    )
+    out = manual_tool._run_paired_same_pool_diagnostic_once(
+        device="cpu",
+        generated_schedule_path=tmp_path / "diag_schedule.json",
+        traders=["stable", "trend"],
+        seed=43,
+        max_parallel_traders=1,
+        as_of_date="2026-06-20",
+        observation_schema_version="d1_observation_v10",
+        reuse_selection_run_ids_by_trader={"stable": "reuse_s"},
+        compare_baseline_run_ids_by_trader={"trend": "base_t"},
+        dry_run=False,
+        run_command=fake_run,
+        extract_child_batch_payload=fake_extract,
+    )
+
+    assert calls == [
+        [
+            "python",
+            "tools/run_rl_training_from_schedule.py",
+            "--mode",
+            "formal",
+            "--device",
+            "cpu",
+            "--schedule-path",
+            (tmp_path / "diag_schedule.json").as_posix(),
+            "--trader-types",
+            "stable,trend",
+            "--seed",
+            "43",
+            "--max-parallel-traders",
+            "1",
+            "--allow-diagnostic-schedule",
+            "--as-of-date",
+            "2026-06-20",
+            "--observation-schema-version",
+            "d1_observation_v10",
+            "--reuse-selection-from-run-id",
+            "stable=reuse_s",
+            "--compare-baseline-run-id",
+            "trend=base_t",
+        ]
+    ]
+    assert out["batch_obj"] == {"status": "success", "batch_id": "diag_batch"}
+    assert out["batch_result_path"] == batch_result_path.as_posix()
 
 
 def test_build_continue_source_snapshot_reads_registry_and_bootstrap() -> None:
@@ -687,6 +1992,15 @@ def test_merge_best_trader_reports_preserves_full_formal_report_fields() -> None
 
 
 def test_select_screening_candidates_prefers_profitability_after_fee() -> None:
+    import tools.rl_manual_compat_runtime_helpers as manual_runtime_helpers
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._rank_screening_candidate_report is manual_runtime_helpers._rank_screening_candidate_report
+    assert (
+        manual_tool._select_screening_candidates_from_batch
+        is manual_runtime_helpers._select_screening_candidates_from_batch
+    )
+
     batch_obj = {
         "results_by_trader_type": {
             "stable": {
@@ -946,6 +2260,47 @@ def test_build_pass_trader_reports_uses_runtime_helper_and_preserves_legacy_patc
             "command": ["python", "child.py"],
         }
     ]
+
+
+def test_trader_report_wrappers_use_runtime_helper_specialized_wrappers(monkeypatch) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_trader_report(*args, trader_report_runtime, **kwargs):
+        calls.append(("trader", dict(trader_report_runtime)))
+        return {"status": "trader_called", "args": list(args), "kwargs": dict(kwargs)}
+
+    def fake_pass_reports(*args, trader_report_runtime, **kwargs):
+        calls.append(("pass", dict(trader_report_runtime)))
+        return {"stable": {"status": "pass_called", "kwargs": dict(kwargs)}}, []
+
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "_build_trader_report_with_runtime",
+        fake_trader_report,
+    )
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "_build_pass_trader_reports_with_runtime",
+        fake_pass_reports,
+    )
+
+    trader_report = manual_tool._build_trader_report(trader="stable")
+    pass_reports, inner_batches = manual_tool._build_pass_trader_reports(traders=["stable"])
+
+    assert trader_report["status"] == "trader_called"
+    assert pass_reports["stable"]["status"] == "pass_called"
+    assert inner_batches == []
+    assert calls[0][0] == "trader"
+    assert calls[1][0] == "pass"
+    for _, runtime in calls:
+        assert runtime["_extract_child_batch_payload"] is manual_tool._extract_child_batch_payload
+        assert runtime["_load_manifest_metadata"] is manual_tool._load_manifest_metadata
+        assert runtime["_load_monthly_return_summary_for_trader"] is manual_tool._load_monthly_return_summary_for_trader
+        assert runtime["build_rl_evaluation_p1_facts"] is manual_tool.build_rl_evaluation_p1_facts
+        assert runtime["_extract_registry_incumbent_artifact_id"] is manual_tool._extract_registry_incumbent_artifact_id
+        assert runtime["_extract_bootstrap_incumbent_artifact_id"] is manual_tool._extract_bootstrap_incumbent_artifact_id
 
 
 def test_build_per_trader_min_profile_summary_surfaces_differing_fields() -> None:
@@ -1776,6 +3131,190 @@ def test_build_progress_payload_reports_pct_and_eta() -> None:
     assert out["active_traders"] == ["stable"]
 
 
+def test_high_budget_progress_wrappers_use_runtime_helper_active_task_wrappers(monkeypatch) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_publish(*args, active_task_runtime, **kwargs):
+        calls.append(("publish", dict(active_task_runtime)))
+        return {"status": "publish_called", "args": list(args), "kwargs": dict(kwargs)}
+
+    def fake_finalize(*args, active_task_runtime, **kwargs):
+        calls.append(("finalize", dict(active_task_runtime)))
+        return {"status": "finalize_called", "args": list(args), "kwargs": dict(kwargs)}
+
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "_publish_high_budget_progress_update_with_active_task_runtime",
+        fake_publish,
+    )
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "_finalize_stale_high_budget_progress_with_active_task_runtime",
+        fake_finalize,
+    )
+
+    published = manual_tool._publish_high_budget_progress_update(bid="b1")
+    finalized = manual_tool._finalize_stale_high_budget_progress(bid="b1")
+    runtime = manual_runtime_helpers._build_high_budget_active_task_runtime(
+        remove_active_training_task_func=manual_tool.remove_active_training_task,
+        upsert_active_training_task_func=manual_tool.upsert_active_training_task,
+    )
+
+    assert published["status"] == "publish_called"
+    assert finalized["status"] == "finalize_called"
+    assert runtime == {
+        "remove_active_training_task": manual_tool.remove_active_training_task,
+        "upsert_active_training_task": manual_tool.upsert_active_training_task,
+    }
+    assert calls == [
+        (
+            "publish",
+            runtime,
+        ),
+        (
+            "finalize",
+            runtime,
+        ),
+    ]
+
+
+def test_publish_high_budget_progress_update_from_context_forwards_runtime_fields() -> None:
+    args = argparse.Namespace(
+        sequential_passes=2,
+        max_parallel_traders=3,
+        disable_shadow_reset=True,
+        require_continue_source=False,
+        observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    )
+    progress_state = {
+        "completed_units": 1,
+        "completed_traders": ["stable"],
+        "active_traders": [],
+        "current_pass_index": 1,
+    }
+    calls: list[dict[str, object]] = []
+
+    def fake_publish(**kwargs):
+        calls.append(dict(kwargs))
+        return {"status": "ok", "bid": kwargs["bid"]}
+
+    out = manual_runtime_helpers._publish_high_budget_progress_update_from_context(
+        publish_progress_update=fake_publish,
+        progress_context={
+            "bid": "bid123",
+            "traders": ["stable", "trend"],
+            "args": args,
+            "progress_state": progress_state,
+            "run_started_at": manual_runtime_helpers._utc_now(),
+            "run_started_at_utc": "2026-06-20T00:00:00Z",
+            "total_units": 4,
+        },
+        status="running",
+        current_pass_index=2,
+        active_traders=["trend"],
+        last_event="pass_started",
+        last_event_detail={"pass_index": 2},
+        completed_units_override=2,
+        eta_seconds_override=60.0,
+        effective_max_parallel_traders_override=2,
+        report_path="runtime_data/tmp/report.json",
+    )
+
+    assert out == {"status": "ok", "bid": "bid123"}
+    assert calls[0]["bid"] == "bid123"
+    assert calls[0]["traders"] == ["stable", "trend"]
+    assert calls[0]["args"] is args
+    assert calls[0]["progress_state"] is progress_state
+    assert calls[0]["current_pass_index"] == 2
+    assert calls[0]["active_traders"] == ["trend"]
+    assert calls[0]["last_event_detail"] == {"pass_index": 2}
+    assert calls[0]["completed_units_override"] == 2
+    assert calls[0]["eta_seconds_override"] == 60.0
+    assert calls[0]["effective_max_parallel_traders_override"] == 2
+    assert calls[0]["report_path"] == "runtime_data/tmp/report.json"
+
+
+def test_build_high_budget_progress_updater_forwards_context_and_call_fields() -> None:
+    args = argparse.Namespace(
+        sequential_passes=2,
+        max_parallel_traders=3,
+        disable_shadow_reset=False,
+        require_continue_source=True,
+        observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    )
+    progress_state = {
+        "completed_units": 0,
+        "completed_traders": [],
+        "active_traders": [],
+        "current_pass_index": None,
+    }
+    calls: list[dict[str, object]] = []
+
+    def fake_publish(**kwargs):
+        calls.append(dict(kwargs))
+        return {"status": "ok", "last_event": kwargs["last_event"]}
+
+    updater = manual_runtime_helpers._build_high_budget_progress_updater(
+        publish_progress_update=fake_publish,
+        progress_context={
+            "bid": "b2",
+            "traders": ["stable", "trend"],
+            "args": args,
+            "progress_state": progress_state,
+            "run_started_at": "started",
+            "run_started_at_utc": "2026-01-01T00:00:00Z",
+            "total_units": 4,
+        },
+    )
+
+    out = updater(
+        status="running",
+        current_pass_index=1,
+        active_traders=["stable"],
+        last_event="pass_started",
+        last_event_detail={"pass_index": 1},
+        completed_units_override=1,
+        report_path="runtime_data/tmp/report.json",
+    )
+
+    assert out == {"status": "ok", "last_event": "pass_started"}
+    assert calls[0]["bid"] == "b2"
+    assert calls[0]["traders"] == ["stable", "trend"]
+    assert calls[0]["args"] is args
+    assert calls[0]["progress_state"] is progress_state
+    assert calls[0]["current_pass_index"] == 1
+    assert calls[0]["active_traders"] == ["stable"]
+    assert calls[0]["last_event_detail"] == {"pass_index": 1}
+    assert calls[0]["completed_units_override"] == 1
+    assert calls[0]["report_path"] == "runtime_data/tmp/report.json"
+
+
+def test_build_high_budget_progress_update_context_preserves_mutable_state() -> None:
+    args = argparse.Namespace(sequential_passes=2)
+    progress_state = {"completed_units": 0, "completed_traders": []}
+    run_started_at = manual_runtime_helpers._utc_now()
+
+    out = manual_runtime_helpers._build_high_budget_progress_update_context(
+        bid="bid123",
+        traders=["stable", "trend"],
+        args=args,
+        progress_state=progress_state,
+        run_started_at=run_started_at,
+        run_started_at_utc="2026-06-20T00:00:00Z",
+        total_units=4,
+    )
+
+    assert out["bid"] == "bid123"
+    assert out["traders"] == ["stable", "trend"]
+    assert out["args"] is args
+    assert out["progress_state"] is progress_state
+    assert out["run_started_at"] is run_started_at
+    assert out["run_started_at_utc"] == "2026-06-20T00:00:00Z"
+    assert out["total_units"] == 4
+
+
 def test_finalize_stale_high_budget_progress_writes_terminal_status(monkeypatch, tmp_path: Path) -> None:
     from tools import run_rl_high_budget_training as mod
 
@@ -1792,10 +3331,18 @@ def test_finalize_stale_high_budget_progress_writes_terminal_status(monkeypatch,
         },
     )()
     removed: list[tuple[str, str]] = []
+    upserted: list[tuple[str, str]] = []
+    original_runtime_remove = manual_runtime_helpers.remove_active_training_task
+    original_runtime_upsert = manual_runtime_helpers.upsert_active_training_task
     monkeypatch.setattr(
         mod,
         "remove_active_training_task",
         lambda **kwargs: removed.append((str(kwargs.get("job_key") or ""), str(kwargs.get("task_id") or ""))),
+    )
+    monkeypatch.setattr(
+        mod,
+        "upsert_active_training_task",
+        lambda **kwargs: upserted.append((str(kwargs.get("job_key") or ""), str(kwargs.get("task_id") or ""))),
     )
     run_started_at = mod._utc_now()
 
@@ -1828,7 +3375,10 @@ def test_finalize_stale_high_budget_progress_writes_terminal_status(monkeypatch,
     assert progress_obj["finished_at_utc"]
     assert progress_obj["active_traders"] == []
     assert progress_obj["last_event"] == "termination_requested"
+    assert upserted == [("rl_high_budget_training", "bid123")]
     assert removed == [("rl_high_budget_training", "bid123")]
+    assert manual_runtime_helpers.remove_active_training_task is original_runtime_remove
+    assert manual_runtime_helpers.upsert_active_training_task is original_runtime_upsert
 
 
 def test_estimate_high_budget_eta_from_child_task_adds_future_pass_units() -> None:

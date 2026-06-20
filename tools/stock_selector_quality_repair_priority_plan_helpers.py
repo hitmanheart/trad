@@ -8,17 +8,26 @@ import json
 from pathlib import Path
 from typing import Any
 
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
+)
 from tools.stock_selector_quality_repair_flow_helpers import (
+    _build_priority_repair_summary_line,
     _delta_materiality,
     _extract_final_score_row,
+    _normalize_trader_key,
     _resolve_existing_report_path,
     _weighted_top10_from_quality_payload,
 )
 from tools.stock_selector_quality_repair_presets import (
+    _TRADER_FEATURE_SCOPE_PRIORITY_PRESETS,
     _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS,
     _TRADER_RESEARCH_LABEL_DOMAIN_PRIORITY_PRESETS,
+    FEATURE_SCOPE_EXPERIMENT_PRESETS,
     PAIRED_CONTROL_BASELINE_ROLE,
+    RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS,
     TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS,
+    _normalize_feature_scope_spec_by_trader,
 )
 
 SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD = 0.002
@@ -88,6 +97,67 @@ def _load_priority_repair_record_quality_payload(*, runtime_dir: Path, record: d
     resolved = _resolve_existing_report_path(runtime_dir=runtime_dir, raw_path=raw_path)
     payload = _safe_read_json(resolved) if isinstance(resolved, Path) else None
     return dict(payload or {})
+
+
+def _build_priority_repair_plan(
+    *,
+    runtime_dir: Path,
+    as_of_date: str,
+    rootcause_payload: dict[str, Any] | None,
+    factor_matrix_payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    quality_section = (
+        rootcause_payload.get("quality_section")
+        if isinstance(rootcause_payload, dict) and isinstance(rootcause_payload.get("quality_section"), dict)
+        else {}
+    )
+    priority_payload = (
+        quality_section.get("upstream_selection_repair_priority")
+        if isinstance(quality_section.get("upstream_selection_repair_priority"), dict)
+        else {}
+    )
+    priority_rows = priority_payload.get("priority_rows") if isinstance(priority_payload.get("priority_rows"), list) else []
+    current_scopes, current_label_versions = _resolve_priority_repair_current_production(
+        runtime_dir=runtime_dir,
+        factor_matrix_payload=factor_matrix_payload,
+    )
+    pending_rows = (
+        factor_matrix_payload.get("pending_review_experiments")
+        if isinstance(factor_matrix_payload, dict) and isinstance(factor_matrix_payload.get("pending_review_experiments"), list)
+        else []
+    )
+    raw_experiment_rows = (
+        factor_matrix_payload.get("experiment_records")
+        if isinstance(factor_matrix_payload, dict) and isinstance(factor_matrix_payload.get("experiment_records"), list)
+        else []
+    )
+    experiment_rows = [item for item in raw_experiment_rows if isinstance(item, dict)]
+    recommendations: list[dict[str, Any]] = []
+    focus_order: list[str] = []
+    for row in priority_rows:
+        if not isinstance(row, dict):
+            continue
+        recommendation, focus_trader = _build_priority_repair_recommendation_from_priority_row(
+            runtime_dir=runtime_dir,
+            as_of_date=as_of_date,
+            priority_row=row,
+            current_scopes=current_scopes,
+            current_label_versions=current_label_versions,
+            pending_rows=pending_rows,
+            experiment_rows=experiment_rows,
+        )
+        if recommendation is None:
+            continue
+        recommendations.append(recommendation)
+        if focus_trader:
+            focus_order.append(focus_trader)
+    return {
+        "status": _resolve_priority_repair_plan_status(recommendations),
+        "source": "fix_jiaqiang_stage1_rootcause + stock_selector_factor_matrix",
+        "summary_line": _build_priority_repair_summary_line(recommendations),
+        "focus_order": focus_order,
+        "recommendations": recommendations,
+    }
 
 
 def _build_priority_repair_paired_delta_summary(
@@ -224,6 +294,42 @@ def _build_priority_repair_review_context(
     }
 
 
+def _resolve_priority_repair_status_from_context(
+    *,
+    target_scope_id: str,
+    current_scope_id: str,
+    label_context: dict[str, Any],
+    review_context: dict[str, Any],
+) -> tuple[str, str, list[dict[str, Any]]]:
+    matching_pending = list(review_context.get("matching_pending") or [])
+    matching_label_domain_pending = list(review_context.get("matching_label_domain_pending") or [])
+    latest_scope_summary = dict(review_context.get("latest_scope_summary") or {})
+    review_state = dict(review_context.get("review_state") or {})
+    old_scope_evidence_insufficient = bool(review_state.get("old_scope_evidence_insufficient"))
+    weak_or_noise_label_pending = list(review_state.get("weak_or_noise_label_pending") or [])
+    research_positive_pending = list(review_state.get("research_positive_pending") or [])
+    production_candidate_pending = list(review_state.get("production_candidate_pending") or [])
+    positive_pending = list(review_state.get("positive_pending") or [])
+    recommendation_status = _resolve_priority_repair_recommendation_status(
+        active_scope_match=bool(target_scope_id and current_scope_id == target_scope_id),
+        active_label_match=bool(label_context.get("active_label_match")),
+        latest_scope_summary=latest_scope_summary,
+        production_candidate_pending=production_candidate_pending,
+        research_positive_pending=research_positive_pending,
+        weak_or_noise_label_pending=weak_or_noise_label_pending,
+        positive_pending=positive_pending,
+        old_scope_evidence_insufficient=old_scope_evidence_insufficient,
+        matching_pending=matching_pending,
+        matching_label_domain_pending=matching_label_domain_pending,
+    )
+    old_scope_evidence_status = (
+        "old_pending_evidence_insufficient"
+        if old_scope_evidence_insufficient and recommendation_status != "already_active_in_production"
+        else "usable_or_not_applicable"
+    )
+    return recommendation_status, old_scope_evidence_status, production_candidate_pending
+
+
 def _resolve_priority_repair_current_production(
     *,
     runtime_dir: Path,
@@ -314,6 +420,165 @@ def _build_priority_repair_label_context(*, trader_type: str, current_label_vers
         "current_label_version": current_label_version,
         "active_label_match": active_label_match,
     }
+
+
+def _build_priority_repair_followup_command_context(
+    *,
+    as_of_date: str,
+    trader_type: str,
+    research_label_preset_code: str,
+    recommendation_status: str,
+    production_candidate_pending: list[dict[str, Any]],
+) -> tuple[str, str, dict[str, Any], bool]:
+    alternative_label_preset_code = str(_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS.get(trader_type) or "").strip()
+    alternative_label_preset = dict(TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(alternative_label_preset_code) or {})
+    alternative_label_run_id, _alternative_label_command = _build_priority_repair_command(
+        as_of_date=as_of_date,
+        arg_name="retrain-trader-label-domain-experiment",
+        experiment_code=alternative_label_preset_code,
+    )
+    research_label_preset = dict(
+        RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(research_label_preset_code) or {}
+    )
+    research_label_run_id, _research_label_command = _build_priority_repair_command(
+        as_of_date=as_of_date,
+        arg_name="retrain-research-trader-label-domain-experiment",
+        experiment_code=research_label_preset_code,
+    )
+    followup_fields = _build_priority_repair_followup_fields(
+        recommendation_status=recommendation_status,
+        alternative_label_preset_code=alternative_label_preset_code,
+        alternative_label_preset=alternative_label_preset,
+        alternative_label_run_id=alternative_label_run_id,
+        research_label_preset_code=research_label_preset_code,
+        research_label_preset=research_label_preset,
+        research_label_run_id=research_label_run_id,
+        production_candidate_pending=production_candidate_pending,
+    )
+    return alternative_label_preset_code, alternative_label_run_id, followup_fields, bool(alternative_label_preset_code)
+
+
+def _resolve_priority_repair_recommendation_context(
+    *,
+    runtime_dir: Path,
+    trader_type: str,
+    preset_code: str,
+    current_scopes: dict[str, str],
+    current_label_versions: dict[str, str],
+    pending_rows: list[dict[str, Any]],
+    experiment_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    preset = dict(FEATURE_SCOPE_EXPERIMENT_PRESETS.get(preset_code) or {})
+    preset_scope_spec = _normalize_feature_scope_spec_by_trader(preset.get("feature_scope_spec_by_trader"))
+    trader_scope_spec = (
+        (preset_scope_spec.get("by_trader") or {}).get(trader_type)
+        if isinstance(preset_scope_spec.get("by_trader"), dict)
+        else {}
+    )
+    target_scope_id = str((trader_scope_spec or {}).get("scope_id") or "").strip()
+    current_scope_id = str(current_scopes.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID).strip()
+    label_context = _build_priority_repair_label_context(
+        trader_type=trader_type,
+        current_label_versions=current_label_versions,
+    )
+    review_context = _build_priority_repair_review_context(
+        trader_type=trader_type,
+        preset_code=preset_code,
+        research_label_preset_code=str(label_context.get("research_label_preset_code") or ""),
+        priority_label_preset_code=str(label_context.get("priority_label_preset_code") or ""),
+        pending_rows=pending_rows,
+        experiment_rows=experiment_rows,
+        runtime_dir=runtime_dir,
+    )
+    return {
+        "preset": preset,
+        "trader_scope_spec": trader_scope_spec,
+        "target_scope_id": target_scope_id,
+        "current_scope_id": current_scope_id,
+        "label_context": label_context,
+        "review_context": review_context,
+    }
+
+
+def _build_priority_repair_recommendation_from_priority_row(
+    *,
+    runtime_dir: Path,
+    as_of_date: str,
+    priority_row: dict[str, Any],
+    current_scopes: dict[str, str],
+    current_label_versions: dict[str, str],
+    pending_rows: list[dict[str, Any]],
+    experiment_rows: list[dict[str, Any]],
+) -> tuple[dict[str, Any] | None, str | None]:
+    trader_type = _normalize_trader_key(str(priority_row.get("trader_type") or ""))
+    if not trader_type:
+        return None, None
+    preset_code = str(_TRADER_FEATURE_SCOPE_PRIORITY_PRESETS.get(trader_type) or "").strip()
+    if not preset_code:
+        return None, None
+    context = _resolve_priority_repair_recommendation_context(
+        runtime_dir=runtime_dir,
+        trader_type=trader_type,
+        preset_code=preset_code,
+        current_scopes=current_scopes,
+        current_label_versions=current_label_versions,
+        pending_rows=pending_rows,
+        experiment_rows=experiment_rows,
+    )
+    preset = dict(context.get("preset") or {})
+    trader_scope_spec = dict(context.get("trader_scope_spec") or {})
+    target_scope_id = str(context.get("target_scope_id") or "")
+    current_scope_id = str(context.get("current_scope_id") or "")
+    label_context = dict(context.get("label_context") or {})
+    current_label_version = str(label_context.get("current_label_version") or "")
+    research_label_preset_code = str(label_context.get("research_label_preset_code") or "")
+    priority_label_family = str(label_context.get("priority_label_family") or "")
+    review_context = dict(context.get("review_context") or {})
+    matching_review_records = list(review_context.get("matching_review_records") or [])
+    matching_history = list(review_context.get("matching_history") or [])
+    paired_delta_summaries = list(review_context.get("paired_delta_summaries") or [])
+    recommendation_status, old_scope_evidence_status, production_candidate_pending = (
+        _resolve_priority_repair_status_from_context(
+            target_scope_id=target_scope_id,
+            current_scope_id=current_scope_id,
+            label_context=label_context,
+            review_context=review_context,
+        )
+    )
+    suggested_run_id, suggested_command = _build_priority_repair_command(
+        as_of_date=as_of_date,
+        arg_name="retrain-feature-scope-experiment",
+        experiment_code=preset_code,
+    )
+    _, _, followup_fields, has_alternative_label_preset = _build_priority_repair_followup_command_context(
+        as_of_date=as_of_date,
+        trader_type=trader_type,
+        research_label_preset_code=research_label_preset_code,
+        recommendation_status=recommendation_status,
+        production_candidate_pending=production_candidate_pending,
+    )
+    recommendation = _build_priority_repair_recommendation_row(
+        trader_type=trader_type,
+        priority_row=priority_row,
+        recommendation_status=recommendation_status,
+        preset_code=preset_code,
+        preset=preset,
+        current_scope_id=current_scope_id,
+        target_scope_id=target_scope_id,
+        current_label_version=current_label_version,
+        priority_label_family=priority_label_family,
+        trader_scope_spec=trader_scope_spec,
+        matching_review_records=matching_review_records,
+        old_scope_evidence_status=old_scope_evidence_status,
+        matching_history=matching_history,
+        paired_delta_summaries=paired_delta_summaries,
+        suggested_run_id=suggested_run_id,
+        suggested_command=suggested_command,
+        followup_fields=followup_fields,
+        has_alternative_label_preset=has_alternative_label_preset,
+    )
+    focus_trader = trader_type if _priority_repair_should_focus_row(recommendation_status) else None
+    return recommendation, focus_trader
 
 
 def _resolve_priority_repair_recommendation_status(

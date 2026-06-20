@@ -1,25 +1,45 @@
 # 文件路径：docs/architecture/zservices_three_layer_map.md
 # 文件名：zservices_three_layer_map.md
-# 文件职责：记录 `zservices/preflight` 与 `zservices/trading` 的第一层语义分层地图，供后续入口收口与低风险迁移复用。
+# 文件职责：记录 `zservices` 高集中子域的第一层语义分层地图，供后续入口收口与低风险迁移复用。
 
 ## 第一层分层结论
 
+- 本地图复用既有 `preflight` / `trading` 细分结果，并把 `training` / `jobs` / `data` 纳入同一治理视图；不新增第二套架构地图。
+- 当前治理目标不是机械降低文件数或行数，而是先把服务层从“万能桶”读法收口为：正式 canonical service、只读 readout/diagnostics、research/sandbox、CLI/scheduler adapter。
+- `training`、`jobs`、`data` 已完成第二层只读职责登记；未完成生产者、消费者、latest/history/manifest、调度入口影响面分析前，不做物理迁移。
+
 ## 当前治理状态
+
+- 最新只读规模快照（2026-06-20，北京时间）：
+  - `zservices/preflight`：98 files / 43744 lines。已完成多组 canonical index 收口，后续继续从 readout-only / diagnostics 入口推进。
+  - `zservices/trading`：77 files / 46216 lines。核心交易计划生成链仍偏厚，当前只允许 facts-only diagnostics / metadata / artifact 组装壳下沉。
+  - `zservices/training`：57 files / 35017 lines。涉及训练 runtime、registry-finalization、metadata-schedule、evaluation-diagnostics 与 research-support；任何治理必须先走模型治理检查。
+  - `zservices/jobs`：44 files / 13322 lines。承载 scheduler 与任务编排，正式 request 统一消费者敏感；不自动迁移调度入口。
+  - `zservices/data`：43 files / 16499 lines。承载 download facade/core、gap-analysis、metadata/readiness；数据 SSOT 敏感，不自动迁移下载 Core 行为。
+- 无伤治理边界：
+  - 不为降行数新建模块；
+  - 不改消费者、调度、数据源、schema、latest/history/manifest；
+  - 不把 research/diagnostics 入口接入正式交易、训练、订单、仓位或资金链路。
 
 - 已完成 `preflight` 低风险 canonical 入口收口的契约保护：
   - `asset_manifest`：`zservices/preflight/asset_manifest/index_service.py`
   - `coverage_readiness`：`zservices/preflight/coverage_readiness/index_service.py`
+  - `context_hub_mongo`：`zservices/preflight/context_hub_mongo/index_service.py`
   - `governance_inventory`：`zservices/preflight/governance_inventory/index_service.py`
   - `offline_eval_compare`：`zservices/preflight/offline_eval_compare/index_service.py`
   - `readout`：`zservices/preflight/readout/index_service.py`
   - `research_replay_sandbox`：`zservices/preflight/research_replay_sandbox/index_service.py`（仅覆盖 readout-only 子集）
+  - `scheduler_preflight_guard`：`zservices/preflight/scheduler_preflight_guard/index_service.py`
 - 已补入口回归测试：
   - `tests/unit/zservices/preflight/test_asset_manifest_index_service.py`
   - `tests/unit/zservices/preflight/test_coverage_readiness_index_service.py`
+  - `tests/unit/test_context_hub_mongo_index_service.py`
   - `tests/unit/zservices/preflight/test_governance_inventory_index_service.py`
   - `tests/unit/zservices/preflight/test_offline_eval_compare_index_service.py`
   - `tests/unit/zservices/preflight/test_readout_index_service.py`
   - `tests/unit/zservices/preflight/test_research_replay_sandbox_index_service.py`
+  - `tests/unit/zservices/preflight/test_scheduler_preflight_guard_index_service.py`
+  - `tests/unit/zservices/preflight/test_preflight_canonical_index_consumer_guard.py`
 - 当前仍按低风险路线继续：
   - 只收 import surface 与 dispatcher/shim 契约；
   - 不改任何输出路径、schema、写盘语义、调度入口、latest/history/manifest；
@@ -165,9 +185,198 @@
   - `stock_selector_config_registry.py`
   - `team_gate_long_window_compare_summary_helpers.py`
 
+### training
+
+- `formal_active`
+  - `rl_training_runtime.py`
+  - `rl_training_runtime_finalization.py`
+  - `rl_training_runtime_registry.py`
+  - `rl_training_runtime_schedule.py`
+  - `rl_training_runtime_progress.py`
+  - `rl_serving_runtime.py`
+  - `rl_serving_runtime_observation.py`
+  - `lgbm_training_runtime.py`
+  - `stock_selection_lgbm_ranker_ssot_dataset_service.py`
+  - `stock_selection_quality_service.py`
+  - `stock_selection_factor_governance_service.py`
+  - `training_activity_runtime.py`
+  - `serving_model_snapshots.py`
+- `runtime_helpers`
+  - `rl_training_runtime_broad_attach_helpers.py`
+  - `rl_training_runtime_data.py`
+  - `rl_training_runtime_env.py`
+  - `rl_training_runtime_eval.py`
+  - `rl_training_runtime_eval_flow_helpers.py`
+  - `rl_training_runtime_feature_runtime_helpers.py`
+  - `rl_training_runtime_finalize_helpers.py`
+  - `rl_training_runtime_fine_attach_helpers.py`
+  - `rl_training_runtime_helpers.py`
+  - `rl_training_runtime_incumbent.py`
+  - `rl_training_runtime_incumbent_runtime_helpers.py`
+  - `rl_training_runtime_market_env.py`
+  - `rl_training_runtime_observation.py`
+  - `rl_training_runtime_observation_helpers.py`
+  - `rl_training_runtime_promotion.py`
+  - `rl_training_runtime_reset_helpers.py`
+  - `rl_training_runtime_reward_shaping_helpers.py`
+  - `rl_training_runtime_risk_helpers.py`
+  - `rl_training_runtime_risk_pressure_helpers.py`
+  - `rl_training_runtime_run_context_helpers.py`
+  - `rl_training_runtime_seat_env_support.py`
+  - `rl_training_runtime_selection_helpers.py`
+  - `rl_training_runtime_shadow_helpers.py`
+  - `rl_training_runtime_state_helpers.py`
+  - `rl_training_runtime_step_helpers.py`
+  - `rl_training_runtime_symbol_view_helpers.py`
+  - `rl_training_runtime_tradability_helpers.py`
+  - `rl_training_runtime_training_flow_helpers.py`
+  - `rl_training_runtime_training_setup_helpers.py`
+  - `lgbm_training_runtime_output_helpers.py`
+  - `lgbm_training_runtime_shared_dataset_helpers.py`
+  - `stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers.py`
+- `readout_diagnostics`
+  - `rl_training_runtime_diagnostics_helpers.py`
+  - `rl_training_runtime_eval_diagnostics.py`
+  - `rl_training_runtime_metadata.py`
+  - `stock_selection_quality_regime_slice_service.py`
+  - `stock_selection_quality_weekly_rollup_service.py`
+- `research_shadow`
+  - `held_action_shadow_shared.py`
+  - `held_action_shadow_training_service.py`
+  - `sector_moneyflow_feature_research_service.py`
+  - `style_fit_shadow_training_service.py`
+- `integration_impl`
+  - `model_evaluator_impl.py`
+  - `news_feature_provider_impl.py`
+- `mixed_unclear`
+  - `__init__.py`
+- 本轮治理结论：
+  - 正式训练 canonical 入口仍是 `rl_training_runtime.py` / `lgbm_training_runtime.py` 与 CLI 适配器 `tools/run_rl_training_from_schedule.py`。
+  - `rl_training_runtime_*_helpers.py` 属于同一正式 runtime 的内部拆分，不是第二套训练主链。
+  - `*_shadow_*` 与 `*_research_*` 只能作为 shadow/research，不得接入正式 registry、manifest/latest/history 或 release gate。
+  - 后续只允许优先收 `metadata/eval_diagnostics/progress/readout` 纯壳；reward、observation、action、training params、registry、manifest/latest/history、模型产物默认暂停。
+
+### jobs
+
+- `formal_scheduler`
+  - `data_update_scheduler/scheduler.py`
+  - `data_update_scheduler/runner.py`
+  - `data_update_scheduler/scheduler_core_mixin.py`
+  - `data_update_scheduler/scheduler_handlers_mixin.py`
+  - `data_update_scheduler/scheduler_io_mixin.py`
+  - `data_update_scheduler/scheduler_selection_mixin.py`
+  - `data_update_scheduler/scheduler_training_mixin.py`
+  - `data_update_scheduler/scheduler_config.py`
+  - `data_update_scheduler/defaults.py`
+- `request_state_contract`
+  - `data_update_scheduler/task_defs.py`
+  - `data_update_scheduler/task_request_inbox.py`
+  - `data_update_scheduler/state_store.py`
+  - `data_update_scheduler/scheduler_task_registry.py`
+  - `data_update_scheduler/scheduler_task_state_service.py`
+  - `data_update_scheduler/scheduler_settings_service.py`
+- `scheduler_adapters`
+  - `data_update_scheduler/__main__.py`
+  - `data_update_scheduler/scheduler_workflow_factory.py`
+  - `data_update_scheduler/context_utils.py`
+  - `data_update_scheduler/snapshot_utils.py`
+  - `data_update_scheduler/scheduler_stock_selection.py`
+  - `data_update_scheduler/scheduler_trader_plan_export.py`
+  - `data_update_scheduler/scheduler_trading_account_reset.py`
+  - `task_queue_manager.py`
+  - `unified_data_download_job.py`
+- `training_task_handlers`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_rl_training.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_stock_pool_update.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_market_env_training.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_fundamental_analysis.py`
+- `offline_eval_compare_handlers`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_exit_policy_offline_compare.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_max_position_size_offline_compare.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_phase0_offline_compare.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_position_sizing_mode_offline_compare.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_team_gate_long_window_compare.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trade_gate_offline_compare.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_policy_tuning_batch.py`
+- `readout_diagnostics`
+  - `data_update_scheduler/scheduler_d1d2_evidence_check.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_candidate_generation_governance.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_cognitive.py`
+- `mixed_unclear`
+  - `__init__.py`
+  - `data_update_scheduler/__init__.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/__init__.py`
+  - `data_update_scheduler/scheduler_training_mixin_modules/DOMAIN_BOUNDARIES.md`
+- 本轮治理结论：
+  - 正式 request 统一消费者仍是 `data_update_scheduler/scheduler.py` / `runner.py`，不得把工具脚本或 research 入口绕过 scheduler 接入正式收件箱。
+  - `scheduler_training_mixin_modules/*` 是 scheduler task handler 拆分，不是训练 runtime；后续治理只能拆 handler 内 report/metadata 壳，不改任务入口、写盘顺序或 latest/history。
+  - `task_request_inbox.py`、`task_defs.py`、`state_store.py` 属于调度契约，默认高风险。
+
+### data
+
+- `download_canonical`
+  - `download_facade.py`
+  - `unified_download_service.py`
+  - `core/unified_download_core.py`
+  - `core/download_types.py`
+  - `core/unified_storage_layout.py`
+  - `unified_data_downloader_factory.py`
+  - `data_type_specific_handler.py`
+- `gap_analysis_canonical`
+  - `gap_analysis_service.py`
+  - `gap_analysis/service.py`
+  - `gap_analysis/types.py`
+  - `gap_analysis/defaults.py`
+  - `gap_analysis/mixins/api_mixin.py`
+  - `gap_analysis/mixins/cache_mixin.py`
+  - `gap_analysis/mixins/detection_mixin.py`
+  - `gap_analysis/mixins/gate_mixin.py`
+  - `gap_analysis/mixins/init_config_mixin.py`
+  - `gap_analysis/mixins/mapping_mixin.py`
+- `metadata_baseline_core`
+  - `core/metadata_manager.py`
+  - `core/gap_detector.py`
+  - `data_baseline_service.py`
+  - `unified_symbol_service.py`
+  - `market_data_loader.py`
+- `readout_diagnostics`
+  - `accurate_coverage_analyzer.py`
+  - `download_status_manager.py`
+  - `error_status_handler.py`
+  - `gap_analysis/audit.py`
+  - `trad_data_asset_index/index_service.py`（canonical）
+  - `trad_data_asset_index_service.py`（legacy-compatible implementation/import surface）
+  - `unified_data_status_service.py`
+- `web_async_adapters`
+  - `data_download_web_service.py`
+  - `data_download_web_service_helpers.py`
+  - `data_operation_service.py`
+  - `data_operation_service_orchestration_mixin.py`
+  - `extensions/async_download.py`
+  - `extensions/breakpoint_resume.py`
+  - `extensions/progress_tracking.py`
+  - `extensions/task_management.py`
+  - `extensions/tushare_download_handler.py`
+- `runtime_facts`
+  - `stock_behavior_runtime.py`
+  - `trad_data_snapshot_runtime.py`
+- `mixed_unclear`
+  - `__init__.py`
+  - `core/__init__.py`
+  - `extensions/__init__.py`
+  - `gap_analysis/__init__.py`
+- 本轮治理结论：
+  - 正式下载 canonical 入口仍是 `download_facade.py -> unified_download_service.py -> core/unified_download_core.py`。
+  - GapAnalysis 正式入口仍是 `gap_analysis_service.py` / `gap_analysis/service.py` 与 `gap_analysis/types.py`，mixins 是同一服务实现拆分，不是第二套入口。
+  - 后续只允许优先收 readout/status/audit/web adapter 壳；下载 Core、metadata SSOT、schema、缓存/数据库写入、数据路径默认暂停。
+  - 2026-06-20：`trad_data_asset_index/index_service.py` 已作为 canonical 子域入口；`tools/diagnostics/rebuild_trad_data_asset_index.py`、`tools/diagnostics/query_trad_data_asset_index.py` 与 `zui/pages/system_overview_page.py` 的只读 readout 已改直接消费 canonical，并由 AST 防回流测试保护；scheduler/data web/stock_behavior runtime 暂保留旧 import surface，避免一次性迁移生产链路。
+
 ## 后续治理优先级
 
 1. 先从 `manifest_inventory_coverage` 与 `read_only_review` 做第二层入口收口。
 2. `research_replay_sandbox` 已先完成 readout-only 薄入口收口；后续只读盘点 research write / isolated training / formal candidate adjacent 子车道，不急着扩大入口。
-3. `mixed_unclear` 仅做入口整理，不急着物理迁移。
-4. `formal_active` 与 `promotion_evidence` 默认不碰，除非已有明确低风险局部目标。
+3. `training/jobs/data` 已有第二层只读地图；后续优先从 `readout_diagnostics`、`web_async_adapters`、scheduler task metadata 壳小步收口。
+4. `mixed_unclear` 仅做入口整理，不急着物理迁移。
+5. `formal_active`、`formal_scheduler`、`download_canonical` 与 `promotion_evidence` 默认不碰，除非已有明确低风险局部目标。

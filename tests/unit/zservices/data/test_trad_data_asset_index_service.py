@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from zservices.data.trad_data_asset_index_service import (
+from zservices.data.trad_data_asset_index.index_service import (
     build_trad_data_asset_document_for_path,
     build_trad_data_asset_documents,
     list_trad_data_asset_paths_for_trade_date,
@@ -22,6 +24,8 @@ from zservices.data.trad_data_asset_index_service import (
     upsert_trad_data_asset_index_for_paths,
     upsert_trad_data_asset_index_for_trade_date,
 )
+import zservices.data.trad_data_asset_index.index_service as canonical_index
+import zservices.data.trad_data_asset_index_service as legacy_service
 
 
 class _FakeCollection:
@@ -51,6 +55,83 @@ class _FakeCollection:
         for key, doc in list(self.docs.items()):
             if all(doc.get(k) == v for k, v in filter.items()):
                 self.docs.pop(key, None)
+
+
+def test_trad_data_asset_index_canonical_entry_reuses_legacy_service_surface() -> None:
+    assert canonical_index.build_trad_data_asset_documents is legacy_service.build_trad_data_asset_documents
+    assert canonical_index.query_trad_data_asset_index is legacy_service.query_trad_data_asset_index
+    assert canonical_index.query_trad_data_asset_index_from_files is legacy_service.query_trad_data_asset_index_from_files
+    assert canonical_index.rebuild_trad_data_asset_index is legacy_service.rebuild_trad_data_asset_index
+    assert canonical_index.DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION == (
+        legacy_service.DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION
+    )
+
+
+def test_diagnostics_cli_consumes_canonical_trad_data_asset_index_entry() -> None:
+    cli_paths = [
+        Path("tools/diagnostics/rebuild_trad_data_asset_index.py"),
+        Path("tools/diagnostics/query_trad_data_asset_index.py"),
+    ]
+    canonical_module = "zservices.data.trad_data_asset_index.index_service"
+
+    for cli_path in cli_paths:
+        tree = ast.parse(cli_path.read_text(encoding="utf-8"))
+        imported_modules = {
+            node.module
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module is not None
+        }
+
+        assert canonical_module in imported_modules
+        assert "zservices.data.trad_data_asset_index_service" not in imported_modules
+
+
+def test_legacy_trad_data_asset_index_import_surface_stays_allowlisted() -> None:
+    root = Path(__file__).resolve().parents[4]
+    legacy_module = "zservices.data.trad_data_asset_index_service"
+    allowed_paths = {
+        Path("zservices/data/trad_data_asset_index/index_service.py"),
+        Path("zservices/data/stock_behavior_runtime.py"),
+        Path("zservices/data/data_download_web_service.py"),
+        Path("zservices/jobs/data_update_scheduler/scheduler_handlers_mixin.py"),
+        Path(
+            "zservices/jobs/data_update_scheduler/"
+            "scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py"
+        ),
+    }
+    scan_roots = [
+        root / "tools",
+        root / "zservices",
+        root / "zui",
+    ]
+
+    violations: list[str] = []
+    for scan_root in scan_roots:
+        if not scan_root.exists():
+            continue
+        for path in sorted(scan_root.rglob("*.py")):
+            relative_path = path.relative_to(root)
+            if relative_path in allowed_paths:
+                continue
+
+            src = path.read_text(encoding="utf-8", errors="ignore")
+            if legacy_module not in src:
+                continue
+
+            tree = ast.parse(src, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == legacy_module:
+                            violations.append(f"{relative_path.as_posix()}: import {legacy_module}")
+                elif isinstance(node, ast.ImportFrom) and node.module == legacy_module:
+                    violations.append(f"{relative_path.as_posix()}: from {legacy_module} import ...")
+
+    assert not violations, (
+        "trad_data_asset_index_service 旧入口只允许保留给已评估的生产运行时消费者；"
+        "readout/diagnostics/UI 应直接导入 zservices.data.trad_data_asset_index.index_service。\n"
+        + "\n".join(violations)
+    )
 
 
 def _write_csv(path, rows: list[dict[str, Any]]) -> None:

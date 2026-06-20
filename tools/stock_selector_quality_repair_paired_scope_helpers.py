@@ -23,6 +23,38 @@ from tools.stock_selector_quality_repair_presets import (
 )
 
 
+def _extract_paired_control_identity(report: dict[str, Any] | None) -> tuple[str, str]:
+    payload = report if isinstance(report, dict) else {}
+    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
+    run_id = str(retrain_result.get("paired_control_run_id") or inputs.get("retrain_paired_control_run_id") or "").strip()
+    role = str(retrain_result.get("paired_control_role") or inputs.get("retrain_paired_control_role") or "").strip()
+    return run_id, role
+
+
+def _collect_report_frozen_snapshot_paths(report: dict[str, Any] | None) -> list[str]:
+    payload = report if isinstance(report, dict) else {}
+    refresh_result = (
+        payload.get("refresh_training_manifest_snapshot_result")
+        if isinstance(payload.get("refresh_training_manifest_snapshot_result"), dict)
+        else {}
+    )
+    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
+    candidates = [
+        str(refresh_result.get("stock_selection_quality_history_path") or "").strip(),
+        str(retrain_result.get("stock_selection_quality_frozen_snapshot_path") or "").strip(),
+        str(retrain_result.get("stock_selection_quality_history_path") or "").strip(),
+    ]
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in candidates:
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        out.append(item)
+    return out
+
+
 def _merge_paired_control_metadata(
     *,
     feature_scope_spec_by_trader: dict[str, Any] | None,

@@ -289,7 +289,7 @@ def _load_trad_data_asset_index_readout() -> dict[str, Any]:
             return cached
 
     try:
-        from zservices.data.trad_data_asset_index_service import (
+        from zservices.data.trad_data_asset_index.index_service import (
             get_trad_data_asset_index_collection,
             summarize_trad_data_asset_index,
         )
@@ -314,7 +314,7 @@ def _load_trad_data_asset_index_readout() -> dict[str, Any]:
         pass
 
     try:
-        from zservices.data.trad_data_asset_index_service import build_trad_data_asset_documents
+        from zservices.data.trad_data_asset_index.index_service import build_trad_data_asset_documents
 
         docs = build_trad_data_asset_documents(
             unified_root=Path("trad_data") / "unified",

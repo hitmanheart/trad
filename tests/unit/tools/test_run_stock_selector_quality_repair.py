@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -218,6 +219,33 @@ def test_resolve_paths_uses_flow_helper_and_preserves_runtime_contract(tmp_path:
     assert out["repair_history"] == tmp_path / "stock_selector_quality_repair_history"
     assert out["recent_success_index"] == tmp_path / "stock_selector_quality_repair_recent_success_last.json"
     assert out["factor_matrix"] == tmp_path / "stock_selector_factor_matrix.json"
+
+
+def test_flow_helper_config_does_not_backfill_own_helpers() -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    original_resolve_paths = flow_helpers._resolve_paths
+    original_safe_read_json = flow_helpers._safe_read_json
+    original_normalize_alignment_mode = flow_helpers._normalize_alignment_mode
+    fake_main = type(
+        "FakeMain",
+        (),
+        {
+            "_resolve_paths": staticmethod(lambda runtime_dir: {"wrong": runtime_dir}),
+            "_safe_read_json": staticmethod(lambda path: {"wrong": str(path)}),
+            "_normalize_alignment_mode": staticmethod(lambda raw: "wrong"),
+        },
+    )()
+
+    try:
+        flow_helpers.configure_main_module(fake_main)
+
+        assert flow_helpers._resolve_paths is original_resolve_paths
+        assert flow_helpers._safe_read_json is original_safe_read_json
+        assert flow_helpers._normalize_alignment_mode is original_normalize_alignment_mode
+    finally:
+        flow_helpers.configure_main_module(repair_tool)
 
 
 def test_build_experiment_accounting_domain_note_uses_flow_helper() -> None:
@@ -482,6 +510,90 @@ def test_build_shared_dataset_cache_dir_candidates_skips_kept_run_ids(tmp_path: 
     ]
 
 
+def test_prune_paired_control_history_uses_flow_helper_and_preserves_retention(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+    from tools.stock_selector_quality_repair_presets import PAIRED_CONTROL_BASELINE_ROLE
+
+    runtime_dir = tmp_path / "runtime_data"
+    history_dir = runtime_dir / "selector_quality_repair_history"
+    snapshot_dir = runtime_dir / "stock_selection_quality_history"
+    cache_root = tmp_path / "shared_dataset_cache"
+    history_dir.mkdir(parents=True)
+    snapshot_dir.mkdir(parents=True)
+    cache_root.mkdir(parents=True)
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", cache_root.as_posix())
+
+    kept_snapshot = snapshot_dir / "kept.json"
+    pruned_snapshot = snapshot_dir / "pruned.json"
+    kept_snapshot.write_text("{}", encoding="utf-8")
+    pruned_snapshot.write_text("{}", encoding="utf-8")
+
+    kept_cache_dir = cache_root / repair_tool._safe_path_segment("pair_keep")
+    pruned_cache_dir = cache_root / repair_tool._safe_path_segment("pair_prune")
+    kept_cache_dir.mkdir()
+    pruned_cache_dir.mkdir()
+
+    kept_history = history_dir / "kept.json"
+    pruned_history = history_dir / "pruned.json"
+    _write_json(
+        kept_history,
+        {
+            "inputs": {
+                "retrain_paired_control_run_id": "pair_keep",
+                "retrain_paired_control_role": PAIRED_CONTROL_BASELINE_ROLE,
+            },
+            "retrain_result": {
+                "stock_selection_quality_frozen_snapshot_path": kept_snapshot.relative_to(tmp_path).as_posix(),
+            },
+        },
+    )
+    _write_json(
+        pruned_history,
+        {
+            "inputs": {
+                "retrain_paired_control_run_id": "pair_prune",
+                "retrain_paired_control_role": PAIRED_CONTROL_BASELINE_ROLE,
+            },
+            "retrain_result": {
+                "stock_selection_quality_frozen_snapshot_path": pruned_snapshot.relative_to(tmp_path).as_posix(),
+            },
+        },
+    )
+    os.utime(pruned_history, (1000, 1000))
+    os.utime(kept_history, (2000, 2000))
+
+    assert repair_tool._prune_unreferenced_frozen_snapshots is (
+        flow_helpers._prune_unreferenced_frozen_snapshots
+    )
+    assert repair_tool._prune_shared_dataset_cache_dirs_for_runs is (
+        flow_helpers._prune_shared_dataset_cache_dirs_for_runs
+    )
+    assert repair_tool._prune_paired_control_history is flow_helpers._prune_paired_control_history
+
+    out = repair_tool._prune_paired_control_history(
+        runtime_dir=runtime_dir,
+        repair_history_dir=history_dir,
+        current_report={},
+        keep_run_count=1,
+    )
+
+    assert out["enabled"] is True
+    assert out["kept_paired_control_run_ids"] == ["pair_keep"]
+    assert out["pruned_history_files"] == [pruned_history.as_posix()]
+    assert out["pruned_frozen_snapshot_paths"] == [pruned_snapshot.as_posix()]
+    assert out["pruned_shared_dataset_cache_dirs"] == [pruned_cache_dir.as_posix()]
+    assert kept_history.exists()
+    assert kept_snapshot.exists()
+    assert kept_cache_dir.exists()
+    assert not pruned_history.exists()
+    assert not pruned_snapshot.exists()
+    assert not pruned_cache_dir.exists()
+
+
 def test_split_csv_uses_flow_helper_and_preserves_cli_defaults() -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
@@ -511,7 +623,7 @@ def test_json_io_helpers_use_flow_helper_and_preserve_shell_semantics(tmp_path: 
 
 def test_paired_control_report_extractors_use_flow_helper_and_preserve_payload() -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
-    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers, stock_selector_quality_repair_paired_scope_helpers as scope_helpers
 
     report = {
         "inputs": {
@@ -530,9 +642,14 @@ def test_paired_control_report_extractors_use_flow_helper_and_preserve_payload()
     }
 
     assert repair_tool._extract_paired_control_identity is flow_helpers._extract_paired_control_identity
+    assert flow_helpers._extract_paired_control_identity is scope_helpers._extract_paired_control_identity
     assert (
         repair_tool._collect_report_frozen_snapshot_paths
         is flow_helpers._collect_report_frozen_snapshot_paths
+    )
+    assert (
+        flow_helpers._collect_report_frozen_snapshot_paths
+        is scope_helpers._collect_report_frozen_snapshot_paths
     )
     assert repair_tool._extract_paired_control_identity(report) == (
         "pair_from_retrain",
@@ -742,6 +859,112 @@ def test_load_json_text_or_path_uses_flow_helper_and_preserves_cli_semantics(tmp
     assert repair_tool._load_json_text_or_path("{bad-json") is None
 
 
+def test_build_selector_repair_cli_kwargs_uses_flow_helper_and_preserves_cli_mapping(
+    tmp_path: Path,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    manifest_path = tmp_path / "manifest.json"
+    scope_path = tmp_path / "scope.json"
+    scope_path.write_text('{"stable": {"scope_id": "formal_current"}}', encoding="utf-8")
+    args = argparse.Namespace(
+        trader_types="stable, trend",
+        refresh_training_manifest_snapshot=True,
+        run_retrain=True,
+        auto_adopt=False,
+        env_tag="global",
+        note="manual_review",
+        history_only=True,
+        retrain_exclude_feature_groups="technical,market",
+        retrain_exclude_features="turnover_5d",
+        retrain_feature_scope_by_trader_json=scope_path.as_posix(),
+        retrain_feature_scope_experiment="scope_exp",
+        retrain_feature_set_experiment="feature_set_exp",
+        retrain_feature_set_version="feature_set_v1",
+        retrain_label_spec_overrides_by_trader_json='{"trend": {"label": "x"}}',
+        retrain_shared_label_domain_experiment="shared_label_exp",
+        retrain_trader_label_domain_experiment="trader_label_exp",
+        retrain_research_trader_label_domain_experiment="research_label_exp",
+        retrain_sample_time_decay_half_life_days=45,
+        retrain_paired_control_run_id="pair_1",
+        retrain_paired_control_role="baseline_shared",
+        retrain_new_feature_coverage_gate_mode="strict",
+        retrain_max_date_yyyymmdd="20260619",
+        paired_control_history_keep_runs=0,
+        alignment_mode="formal-current",
+        request_source="cli",
+    )
+
+    assert repair_tool._build_selector_repair_cli_kwargs is flow_helpers._build_selector_repair_cli_kwargs
+    out = repair_tool._build_selector_repair_cli_kwargs(
+        args=args,
+        runtime_dir=tmp_path / "runtime_data",
+        model_dir=tmp_path / "models",
+        as_of_date="2026-06-20",
+        manifest_path=manifest_path,
+        default_paired_control_history_keep_runs=6,
+    )
+
+    assert out["runtime_dir"] == tmp_path / "runtime_data"
+    assert out["model_dir"] == tmp_path / "models"
+    assert out["as_of_date"] == "2026-06-20"
+    assert out["trader_types"] == ["stable", "trend"]
+    assert out["refresh_training_manifest_snapshot"] is True
+    assert out["manifest_path"] == manifest_path
+    assert out["run_retrain"] is True
+    assert out["auto_adopt"] is False
+    assert out["env_tag"] == "global"
+    assert out["note"] == "manual_review"
+    assert out["write"] is False
+    assert out["retrain_exclude_feature_groups"] == ["technical", "market"]
+    assert out["retrain_exclude_features"] == ["turnover_5d"]
+    assert out["retrain_feature_scope_spec_by_trader"] == {"stable": {"scope_id": "formal_current"}}
+    assert out["retrain_feature_scope_experiment"] == "scope_exp"
+    assert out["retrain_feature_set_experiment"] == "feature_set_exp"
+    assert out["retrain_feature_set_version"] == "feature_set_v1"
+    assert out["retrain_label_spec_overrides_by_trader"] == {"trend": {"label": "x"}}
+    assert out["retrain_sample_time_decay_half_life_days"] == 45
+    assert out["retrain_paired_control_run_id"] == "pair_1"
+    assert out["retrain_paired_control_role"] == "baseline_shared"
+    assert out["retrain_new_feature_coverage_gate_mode"] == "strict"
+    assert out["retrain_max_date_yyyymmdd"] == "20260619"
+    assert out["paired_control_history_keep_runs"] == 6
+    assert out["alignment_mode"] == "formal-current"
+    assert out["request_source"] == "cli"
+
+
+def test_build_parser_uses_flow_helper_and_preserves_core_cli_defaults() -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    assert repair_tool._build_parser is flow_helpers._build_parser
+
+    defaults = repair_tool._build_parser().parse_args([])
+    assert defaults.trader_types == "stable,trend,opportunistic,explorer"
+    assert defaults.alignment_mode == "formal-current"
+    assert defaults.paired_control_history_keep_runs == repair_tool.DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS
+    assert defaults.history_only is False
+
+    parsed = repair_tool._build_parser().parse_args(
+        [
+            "--trader-types",
+            "stable,trend",
+            "--alignment-mode",
+            "research-compare",
+            "--run-retrain",
+            "--history-only",
+            "--paired-control-history-keep-runs",
+            "3",
+        ]
+    )
+    assert parsed.trader_types == "stable,trend"
+    assert parsed.alignment_mode == "research-compare"
+    assert parsed.run_retrain is True
+    assert parsed.history_only is True
+    assert parsed.paired_control_history_keep_runs == 3
+
+
 def test_resolve_latest_manifest_path_uses_flow_helper_and_prefers_newest_mtime(tmp_path: Path) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
@@ -774,6 +997,41 @@ def test_normalize_alignment_mode_uses_flow_helper_and_preserves_cli_fallbacks()
     assert repair_tool._normalize_alignment_mode("") == "formal-current"
     assert repair_tool._normalize_alignment_mode(None) == "formal-current"
     assert repair_tool._normalize_alignment_mode("unknown") == "formal-current"
+
+
+def test_apply_selector_quality_repair_request_context_uses_flow_helper_and_preserves_payload() -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    assert (
+        repair_tool._apply_selector_quality_repair_request_context
+        is flow_helpers._apply_selector_quality_repair_request_context
+    )
+
+    report = {"inputs": {"as_of_date": "2026-06-20"}}
+    out = repair_tool._apply_selector_quality_repair_request_context(
+        report=report,
+        alignment_mode=" Research-Compare ",
+        request_source=" api ",
+    )
+
+    assert out is report
+    assert out["alignment_mode"] == "research-compare"
+    assert out["request_source"] == "api"
+    assert out["inputs"] == {
+        "as_of_date": "2026-06-20",
+        "alignment_mode": "research-compare",
+        "request_source": "api",
+    }
+    assert repair_tool._apply_selector_quality_repair_request_context(
+        report={},
+        alignment_mode="unknown",
+        request_source="",
+    ) == {
+        "alignment_mode": "formal-current",
+        "request_source": "cli",
+        "inputs": {"alignment_mode": "formal-current", "request_source": "cli"},
+    }
 
 
 def test_build_effective_paired_control_scope_spec_uses_flow_helper_and_preserves_payload() -> None:
@@ -830,6 +1088,19 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
     assert repair_tool._build_priority_repair_recommendation_row is (
         priority_helpers._build_priority_repair_recommendation_row
     )
+    assert repair_tool._resolve_priority_repair_status_from_context is (
+        priority_helpers._resolve_priority_repair_status_from_context
+    )
+    assert repair_tool._build_priority_repair_followup_command_context is (
+        priority_helpers._build_priority_repair_followup_command_context
+    )
+    assert repair_tool._resolve_priority_repair_recommendation_context is (
+        priority_helpers._resolve_priority_repair_recommendation_context
+    )
+    assert repair_tool._build_priority_repair_recommendation_from_priority_row is (
+        priority_helpers._build_priority_repair_recommendation_from_priority_row
+    )
+    assert repair_tool._build_priority_repair_plan is priority_helpers._build_priority_repair_plan
 
     runtime_dir = tmp_path / "runtime_data"
     plan = _build_priority_repair_scope_delta_plan(
@@ -1116,6 +1387,7 @@ def test_factor_matrix_shell_helpers_use_flow_helper_and_preserve_payload() -> N
         is flow_helpers._extract_factor_matrix_paired_control_identity
     )
     assert repair_tool._build_factor_matrix_final_score_snapshot is flow_helpers._build_factor_matrix_final_score_snapshot
+    assert repair_tool._build_factor_matrix_experiment_record is flow_helpers._build_factor_matrix_experiment_record
 
     assert repair_tool._factor_matrix_record_has_factor_or_label_delta(
         experiment_accounting={"feature_scope_experiment": "fscope_t"},
@@ -1189,6 +1461,63 @@ def test_factor_matrix_shell_helpers_use_flow_helper_and_preserve_payload() -> N
         "ranking": ["trend"],
         "by_trader": [{"trader_type": "trend"}],
     }
+
+
+def test_apply_factor_matrix_experiment_record_uses_flow_helper_and_preserves_payload() -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    assert repair_tool._apply_factor_matrix_experiment_record is (
+        flow_helpers._apply_factor_matrix_experiment_record
+    )
+    assert repair_tool._refresh_factor_matrix_experiment_buckets is (
+        flow_helpers._refresh_factor_matrix_experiment_buckets
+    )
+
+    matrix: dict[str, Any] = {"experiment_records": []}
+    record = repair_tool._apply_factor_matrix_experiment_record(
+        matrix=matrix,
+        report={
+            "run_id": "selector_quality_repair__run_1",
+            "generated_at": "2026-06-20T00:00:00+00:00",
+            "inputs": {"as_of_date": "2026-06-20"},
+            "experiment_accounting": {
+                "experiment_domain": "baseline_or_replay",
+                "feature_delta_summary": {
+                    "effective_scope_delta_traders": [],
+                    "excluded_features": [],
+                    "excluded_feature_groups": [],
+                },
+            },
+            "retrain_result": {
+                "success": True,
+                "manifest_path": "runtime_data/manifest.json",
+                "paired_control_run_id": "pair_1",
+                "paired_control_role": "baseline_shared",
+                "training_profile_id": "profile_a",
+            },
+            "adopt_result": {"success": False},
+            "acceptance_summary": {
+                "status": "accepted",
+                "final_score_layer": {
+                    "status": "accepted",
+                    "overall_mean_score": 0.12,
+                    "ranking": ["stable"],
+                    "by_trader": [{"trader_type": "stable", "weighted_total_score": 0.12}],
+                },
+            },
+        },
+        manifest_payload={},
+        manifest_path="runtime_data/manifest.json",
+    )
+
+    assert record["run_id"] == "selector_quality_repair__run_1"
+    assert record["record_status"] == "retrained_reference"
+    assert record["paired_control_run_id"] == "pair_1"
+    assert record["paired_control_role"] == "baseline_shared"
+    assert matrix["experiment_records"] == [record]
+    assert matrix["pending_review_experiments"] == []
+    assert matrix["rejected_experiments"] == []
 
 
 def test_factor_matrix_manifest_loader_uses_flow_helper_and_preserves_priority(tmp_path: Path) -> None:
@@ -1323,6 +1652,131 @@ def test_factor_matrix_review_read_helpers_use_flow_helper_and_preserve_payload(
     }
 
 
+def test_factor_matrix_review_status_helpers_use_flow_helper_and_preserve_payload() -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    assert (
+        repair_tool._matrix_record_matches_current_production
+        is flow_helpers._matrix_record_matches_current_production
+    )
+    assert repair_tool._matrix_review_record is flow_helpers._matrix_review_record
+
+    current_production = {
+        "label_version_by_trader": {"stable": "prod_selector_stable_quality_v1"},
+        "feature_scope_by_trader": {"trend": "trend_scope_v2"},
+    }
+
+    adopted = repair_tool._matrix_review_record(
+        record={
+            "target_traders": ["stable"],
+            "label_domain_experiment": "selector_stable_quality_v1",
+        },
+        records_by_pair_role={},
+        current_production=current_production,
+    )
+    assert adopted["record_status"] == "adopted_in_current_production"
+    assert adopted["factor_matrix_review_status"] == "adopted_in_current_production"
+    assert adopted["adoption_recommendation"] == "already_adopted_in_current_production"
+
+    missing_pair = repair_tool._matrix_review_record(
+        record={"target_traders": ["stable"]},
+        records_by_pair_role={},
+        current_production={},
+    )
+    assert missing_pair["record_status"] == "old_pending_evidence_insufficient"
+    assert missing_pair["factor_matrix_review_status"] == "old_pending_evidence_insufficient"
+    assert missing_pair["adoption_recommendation"] == "do_not_adopt_until_complete_pair_exists"
+
+    baseline = {
+        "run_id": "baseline_run",
+        "paired_control_run_id": "pair_1",
+        "paired_control_role": "baseline_shared",
+        "final_score_layer": {
+            "by_trader": [
+                {
+                    "trader_type": "stable",
+                    "weighted_top10_avg_return": 0.005,
+                    "weighted_total_score": 0.02,
+                }
+            ]
+        },
+    }
+    records_by_pair_role = {("pair_1", "baseline_shared"): baseline}
+
+    negative = repair_tool._matrix_review_record(
+        record={
+            "run_id": "candidate_negative",
+            "target_traders": ["stable"],
+            "paired_control_run_id": "pair_1",
+            "paired_control_role": "stable_label_delta",
+            "final_score_layer": {
+                "by_trader": [
+                    {
+                        "trader_type": "stable",
+                        "weighted_top10_avg_return": 0.001,
+                        "weighted_total_score": 0.021,
+                    }
+                ]
+            },
+        },
+        records_by_pair_role=records_by_pair_role,
+        current_production={},
+    )
+    assert negative["baseline_run_id"] == "baseline_run"
+    assert negative["top10_delta_materiality"] == "material_negative"
+    assert negative["record_status"] == "tested_rejected_do_not_adopt"
+    assert negative["factor_matrix_review_status"] == "do_not_adopt"
+    assert negative["adoption_recommendation"] == "do_not_adopt"
+
+    weak = repair_tool._matrix_review_record(
+        record={
+            "run_id": "candidate_weak",
+            "target_traders": ["stable"],
+            "paired_control_run_id": "pair_1",
+            "paired_control_role": "stable_label_delta",
+            "final_score_layer": {
+                "by_trader": [
+                    {
+                        "trader_type": "stable",
+                        "weighted_top10_avg_return": 0.006,
+                        "weighted_total_score": 0.0205,
+                    }
+                ]
+            },
+        },
+        records_by_pair_role=records_by_pair_role,
+        current_production={},
+    )
+    assert weak["top10_delta_materiality"] == "noise_band"
+    assert weak["record_status"] == "label_domain_evidence_weak_observe"
+    assert weak["factor_matrix_review_status"] == "label_domain_evidence_weak_observe"
+    assert weak["adoption_recommendation"] == "design_next_hypothesis_or_keep_observing"
+
+    positive = repair_tool._matrix_review_record(
+        record={
+            "run_id": "candidate_positive",
+            "target_traders": ["stable"],
+            "paired_control_run_id": "pair_1",
+            "paired_control_role": "stable_label_delta",
+            "final_score_layer": {
+                "by_trader": [
+                    {
+                        "trader_type": "stable",
+                        "weighted_top10_avg_return": 0.01,
+                        "weighted_total_score": 0.021,
+                    }
+                ]
+            },
+        },
+        records_by_pair_role=records_by_pair_role,
+        current_production={},
+    )
+    assert positive["top10_delta_materiality"] == "material_positive"
+    assert positive["factor_matrix_review_status"] == "positive_pending_review"
+    assert positive["adoption_recommendation"] == "manual_review_required_before_adopt"
+
+
 def test_factor_matrix_header_and_result_helpers_use_flow_helper_and_preserve_payload(tmp_path: Path) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
@@ -1357,6 +1811,167 @@ def test_factor_matrix_header_and_result_helpers_use_flow_helper_and_preserve_pa
         "experiment_record_count": 2,
         "current_production_version_id": "selector_v2",
     }
+
+
+def test_apply_factor_matrix_current_production_uses_flow_helper_and_preserves_payload() -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    assert repair_tool._apply_factor_matrix_current_production is (
+        flow_helpers._apply_factor_matrix_current_production
+    )
+
+    matrix: dict[str, Any] = {}
+    repair_tool._apply_factor_matrix_current_production(
+        matrix=matrix,
+        adopt_result={"version_id_after": "selector_v2"},
+        current={
+            "version_id": "selector_v1",
+            "updated_at": "2026-06-20T00:00:00+00:00",
+        },
+        current_metadata={
+            "manifest_path": "runtime_data/manifest.json",
+            "feature_scope_by_trader": {"stable": "shared_scope_v1", "trend": "trend_scope_v1"},
+            "feature_scope_signature_by_trader": {"stable": "sig_s", "trend": "sig_t"},
+            "label_version_by_trader": {"stable": "label_s"},
+            "scope_evidence_run_ids": ["run_1"],
+            "scope_decision_note": "approved",
+        },
+        manifest_path="fallback_manifest.json",
+        scope_details_by_trader={
+            "stable": {
+                "scope_type": "shared_scope",
+                "scope_id": "shared_scope_v1",
+                "included_features": ["turnover"],
+            },
+            "trend": {
+                "scope_type": "per_trader_scope",
+                "scope_id": "trend_scope_v1",
+                "excluded_features": ["gap_up_freq_20d"],
+            },
+        },
+        generated_at="2026-06-20T01:00:00+00:00",
+    )
+
+    assert matrix["current_production"]["updated_at"] == "2026-06-20T00:00:00+00:00"
+    assert matrix["current_production"]["version_id"] == "selector_v1"
+    assert matrix["current_production"]["manifest_path"] == "runtime_data/manifest.json"
+    assert matrix["current_production"]["feature_scope_by_trader"] == {
+        "stable": "shared_scope_v1",
+        "trend": "trend_scope_v1",
+    }
+    assert matrix["active_scopes_by_trader"]["stable"]["production_version_id"] == "selector_v1"
+    assert matrix["active_scopes_by_trader"]["stable"]["manifest_path"] == "runtime_data/manifest.json"
+    assert matrix["active_scopes_by_trader"]["trend"]["excluded_features"] == ["gap_up_freq_20d"]
+    assert matrix["shared_scopes"] == [
+        {
+            "scope_id": "shared_scope_v1",
+            "status": "active",
+            "traders": ["stable"],
+        }
+    ]
+    assert matrix["per_trader_scopes"]["trend"][0]["scope_id"] == "trend_scope_v1"
+    assert matrix["per_trader_scopes"]["trend"][0]["status"] == "active"
+
+
+def test_apply_factor_matrix_current_production_when_adopted_uses_flow_helper_and_preserves_payload() -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    assert repair_tool._apply_factor_matrix_current_production_when_adopted is (
+        flow_helpers._apply_factor_matrix_current_production_when_adopted
+    )
+
+    skipped_matrix: dict[str, Any] = {}
+    repair_tool._apply_factor_matrix_current_production_when_adopted(
+        matrix=skipped_matrix,
+        context={
+            "adopt_result": {"success": False},
+            "current": {"version_id": "selector_skip"},
+            "current_metadata": {},
+            "manifest_path": "",
+            "scope_details_by_trader": {},
+            "generated_at": "2026-06-20T00:00:00+00:00",
+        },
+    )
+    assert skipped_matrix == {}
+
+    matrix: dict[str, Any] = {}
+    repair_tool._apply_factor_matrix_current_production_when_adopted(
+        matrix=matrix,
+        context={
+            "adopt_result": {"success": True, "version_id_after": "selector_v2"},
+            "current": {"version_id": "selector_v1"},
+            "current_metadata": {"feature_scope_by_trader": {"trend": "trend_scope_v1"}},
+            "manifest_path": "runtime_data/manifest.json",
+            "scope_details_by_trader": {
+                "trend": {
+                    "scope_type": "per_trader_scope",
+                    "scope_id": "trend_scope_v1",
+                }
+            },
+            "generated_at": "2026-06-20T00:00:00+00:00",
+        },
+    )
+
+    assert matrix["current_production"]["version_id"] == "selector_v1"
+    assert matrix["current_production"]["feature_scope_by_trader"] == {"trend": "trend_scope_v1"}
+    assert matrix["active_scopes_by_trader"]["trend"]["scope_id"] == "trend_scope_v1"
+
+
+def test_sync_factor_matrix_current_production_from_registry_uses_flow_helper_and_preserves_payload(
+    tmp_path: Path,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    assert repair_tool._sync_factor_matrix_current_production_from_registry is (
+        flow_helpers._sync_factor_matrix_current_production_from_registry
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    manifest_path = runtime_dir / "selector_manifest.json"
+    _write_json(
+        manifest_path,
+        {
+            "feature_scope_details_by_trader": {
+                "trend": {
+                    "scope_type": "per_trader_scope",
+                    "scope_id": "trend_scope_v1",
+                    "excluded_features": ["gap_up_freq_20d"],
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selector_registry__global.json",
+        {
+            "current": {
+                "version_id": "selector_v3",
+                "updated_at": "2026-06-20T00:00:00+00:00",
+                "metadata": {
+                    "manifest_path": manifest_path.as_posix(),
+                    "feature_scope_by_trader": {"trend": "trend_scope_v1"},
+                    "label_version_by_trader": {"trend": "label_v1"},
+                    "scope_evidence_run_ids": ["run_a"],
+                },
+            }
+        },
+    )
+
+    matrix: dict[str, Any] = {}
+    repair_tool._sync_factor_matrix_current_production_from_registry(
+        matrix=matrix,
+        runtime_dir=runtime_dir,
+        generated_at="2026-06-20T01:00:00+00:00",
+    )
+
+    assert matrix["current_production"]["version_id"] == "selector_v3"
+    assert matrix["current_production"]["manifest_path"] == manifest_path.as_posix()
+    assert matrix["current_production"]["feature_scope_by_trader"] == {"trend": "trend_scope_v1"}
+    assert matrix["active_scopes_by_trader"]["trend"]["scope_id"] == "trend_scope_v1"
+    assert matrix["active_scopes_by_trader"]["trend"]["excluded_features"] == ["gap_up_freq_20d"]
+    assert matrix["per_trader_scopes"]["trend"][0]["production_version_id"] == "selector_v3"
 
 
 def test_factor_matrix_update_context_uses_flow_helper_and_preserves_payload(tmp_path: Path, monkeypatch) -> None:
@@ -1406,6 +2021,98 @@ def test_factor_matrix_update_context_uses_flow_helper_and_preserves_payload(tmp
     assert out["scope_details_by_trader"]["trend"]["scope_id"] == "trend_scope_v1"
     assert out["scope_details_by_trader"]["stable"]["scope_id"] == "stable_scope_v1"
     assert out["generated_at"] == "2026-06-20T00:00:00+00:00"
+
+
+def test_collect_factor_matrix_rebuild_history_rows_uses_flow_helper_and_filters_invalid(
+    tmp_path: Path,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    assert repair_tool._collect_factor_matrix_rebuild_history_rows is (
+        flow_helpers._collect_factor_matrix_rebuild_history_rows
+    )
+
+    history_dir = tmp_path / "stock_selector_quality_repair_history"
+    _write_json(history_dir / "valid_b.json", {"run_id": "run_b", "generated_at": "2026-04-14"})
+    _write_json(history_dir / "missing_run_id.json", {"generated_at": "2026-04-15"})
+    _write_json(history_dir / "valid_a.json", {"run_id": "run_a"})
+    (history_dir / "not_json.json").write_text("{bad json", encoding="utf-8")
+
+    out = repair_tool._collect_factor_matrix_rebuild_history_rows(history_dir)
+
+    assert out == [
+        ("valid_a.json", (history_dir / "valid_a.json").as_posix(), {"run_id": "run_a"}),
+        (
+            "2026-04-14",
+            (history_dir / "valid_b.json").as_posix(),
+            {"run_id": "run_b", "generated_at": "2026-04-14"},
+        ),
+    ]
+
+
+def test_factor_matrix_rebuild_result_helpers_use_flow_helper_and_preserve_payload(
+    tmp_path: Path,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    assert repair_tool._build_factor_matrix_rebuild_no_history_result is (
+        flow_helpers._build_factor_matrix_rebuild_no_history_result
+    )
+    assert repair_tool._build_factor_matrix_rebuild_failed_result is (
+        flow_helpers._build_factor_matrix_rebuild_failed_result
+    )
+    assert repair_tool._build_factor_matrix_rebuild_success_result is (
+        flow_helpers._build_factor_matrix_rebuild_success_result
+    )
+
+    matrix_path = tmp_path / "stock_selector_factor_matrix.json"
+    history_rows = [
+        ("2026-04-13", "runtime_data/history/a.json", {"run_id": "a"}),
+        ("2026-04-14", "runtime_data/history/b.json", {"run_id": "b"}),
+    ]
+
+    assert repair_tool._build_factor_matrix_rebuild_no_history_result(matrix_path=matrix_path) == {
+        "schema_version": "stock_selector_factor_matrix_v1",
+        "path": matrix_path.as_posix(),
+        "status": "no_history",
+        "history_reports_scanned": 0,
+        "experiment_record_count": 0,
+    }
+    assert repair_tool._build_factor_matrix_rebuild_failed_result(
+        matrix_path=matrix_path,
+        history_rows=history_rows,
+    ) == {
+        "schema_version": "stock_selector_factor_matrix_v1",
+        "path": matrix_path.as_posix(),
+        "status": "failed",
+        "history_reports_scanned": 2,
+        "experiment_record_count": 0,
+        "error": "staging_matrix_missing_or_invalid",
+    }
+
+    success = repair_tool._build_factor_matrix_rebuild_success_result(
+        matrix_path=matrix_path,
+        history_rows=history_rows,
+        staging_payload={
+            "experiment_records": [{"run_id": "a"}, {"run_id": "b"}],
+            "pending_review_experiments": [{"run_id": "b"}],
+            "current_production": {"version_id": "selector_v2"},
+        },
+        update_result={"status": "updated"},
+    )
+
+    assert success == {
+        "schema_version": "stock_selector_factor_matrix_v1",
+        "path": matrix_path.as_posix(),
+        "status": "rebuilt",
+        "history_reports_scanned": 2,
+        "experiment_record_count": 2,
+        "pending_review_count": 1,
+        "current_production_version_id": "selector_v2",
+        "last_update_result": {"status": "updated"},
+    }
 
 
 def test_run_stock_selector_quality_repair_can_retrain_and_adopt(tmp_path: Path, monkeypatch) -> None:

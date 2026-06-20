@@ -10,7 +10,7 @@ from typing import Any
 
 import zservices.preflight.context_hub_mongo.index_service as index_service
 import zservices.preflight.context_hub_mongo_index_service as top_level_shim
-from zservices.preflight.context_hub_mongo_index_service import (
+from zservices.preflight.context_hub_mongo.index_service import (
     build_context_hub_mongo_documents,
     mirror_context_hub_manifest_to_mongo,
 )

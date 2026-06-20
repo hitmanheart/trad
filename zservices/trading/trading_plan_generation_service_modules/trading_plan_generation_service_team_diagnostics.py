@@ -7,6 +7,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from zservices.trading.trading_plan_generation_shared import effective_limits_module
+
 _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS = (
     AttributeError,
     ImportError,
@@ -16,6 +18,16 @@ _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+
+
+def _risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> dict[str, Any]:
+    helper = effective_limits_module()._risk_trade_permissions
+    return helper(risk_hard_limits)
+
+
+def _risk_blocks_all_order_building(risk_hard_limits: dict[str, Any] | None) -> bool:
+    helper = effective_limits_module()._risk_blocks_all_order_building
+    return bool(helper(risk_hard_limits))
 
 
 def _build_team_account_exposure_error_diagnostic(exc: object) -> dict[str, Any]:
@@ -44,6 +56,85 @@ def _build_team_seat_budget_error_diagnostic(exc: object) -> dict[str, Any]:
         "global_budget": {},
         "seats": {},
     }
+
+
+def _resolve_team_seat_budget_trader_types(
+    *,
+    plan_diagnostics: dict[str, Any],
+    trader_types: object,
+) -> list[str]:
+    budget_trader_types: list[str] = []
+    per_trader_node = plan_diagnostics.get("per_trader")
+    if isinstance(per_trader_node, dict):
+        budget_trader_types = [
+            str(k) for k in per_trader_node.keys() if str(k) and str(k) != "data_manager"
+        ]
+    if not budget_trader_types and isinstance(trader_types, list):
+        budget_trader_types = [str(x) for x in trader_types if str(x)]
+    return list(budget_trader_types)
+
+
+def _attach_team_account_exposure_and_seat_budget_diagnostics(
+    *,
+    plan_diagnostics: object,
+    account_config: object,
+    trader_type: object,
+    as_of_date: str,
+    signals_list: list[dict[str, Any]],
+    trader_types: object,
+    cfg: object,
+    risk_hard_limits: object,
+) -> None:
+    if not (
+        isinstance(plan_diagnostics, dict)
+        and isinstance(account_config, dict)
+        and (trader_type is None or str(trader_type) == "default")
+    ):
+        return
+
+    account_exposure_snapshot: dict[str, Any] | None = None
+    try:
+        from zservices.trading.team_account_exposure_service import (
+            build_and_persist_team_account_exposure_snapshot,
+        )
+
+        account_exposure_snapshot = build_and_persist_team_account_exposure_snapshot(
+            as_of_date=str(as_of_date),
+            account_config=account_config,
+            signals_list=list(signals_list),
+        )
+        plan_diagnostics["team_account_exposure"] = dict(account_exposure_snapshot)
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
+        plan_diagnostics["team_account_exposure"] = _build_team_account_exposure_error_diagnostic(exc)
+        account_exposure_snapshot = None
+
+    try:
+        from zservices.trading.team_seat_budget_snapshot_service import (
+            build_and_persist_team_seat_budget_snapshot,
+        )
+
+        plan_diagnostics["team_seat_budget"] = build_and_persist_team_seat_budget_snapshot(
+            as_of_date=str(as_of_date),
+            trader_types=_resolve_team_seat_budget_trader_types(
+                plan_diagnostics=plan_diagnostics,
+                trader_types=trader_types,
+            ),
+            signals_list=list(signals_list),
+            account_config=account_config,
+            cfg=cfg,
+            risk_hard_limits=dict(risk_hard_limits or {}),
+            account_exposure=dict(account_exposure_snapshot or {}),
+        )
+        per_trader_node = plan_diagnostics.get("per_trader")
+        if isinstance(per_trader_node, dict):
+            for trader_key, trader_diag_row in list(per_trader_node.items()):
+                trader_name = str(trader_key or "").strip()
+                if not trader_name or trader_name == "data_manager":
+                    continue
+                row = dict(trader_diag_row) if isinstance(trader_diag_row, dict) else {}
+                per_trader_node[trader_name] = row
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
+        plan_diagnostics["team_seat_budget"] = _build_team_seat_budget_error_diagnostic(exc)
 
 
 def _build_market_env_error_diagnostics(*, exc: object, as_of_date: str) -> dict[str, dict[str, Any]]:
@@ -97,12 +188,183 @@ def _build_data_freshness_symbols_source(
     }
 
 
+def _resolve_data_freshness_symbol_sets(
+    *,
+    trading_plan: object,
+    signals: object,
+    shares_by_symbol: object,
+    symbols_for_orders: object,
+    dedup_keep_order_func: Callable[[list[str]], list[str]],
+) -> dict[str, list[str]]:
+    order_symbols: list[str] = []
+    try:
+        orders = (trading_plan or {}).get("orders") or []
+        if isinstance(orders, list):
+            order_symbols = dedup_keep_order_func(
+                [str(o.get("symbol") or "") for o in orders if isinstance(o, dict) and str(o.get("symbol") or "")]
+            )
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
+        order_symbols = []
+    fresh_symbols = dedup_keep_order_func(
+        [str(s) for s in (order_symbols or []) if str(s)]
+        + [str(s) for s in list((signals or {}).keys()) if str(s)]
+        + [str(s) for s in list((shares_by_symbol or {}).keys()) if str(s)]
+        + [str(s) for s in list(symbols_for_orders or []) if str(s)]
+    )
+    return {
+        "order_symbols": list(order_symbols),
+        "fresh_symbols": list(fresh_symbols),
+    }
+
+
+def _attach_data_freshness_diagnostic(
+    *,
+    plan_diagnostics: dict[str, Any] | None,
+    trading_plan: object,
+    signals: object,
+    shares_by_symbol: object,
+    symbols_for_orders: object,
+    data_manager: object,
+    as_of_date: str,
+    lookback_days: int,
+    dedup_keep_order_func: Callable[[list[str]], list[str]],
+    compute_local_ohlcv_freshness: Callable[..., Any],
+) -> dict[str, Any]:
+    out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
+    freshness_symbol_sets = _resolve_data_freshness_symbol_sets(
+        trading_plan=trading_plan,
+        signals=signals,
+        shares_by_symbol=shares_by_symbol,
+        symbols_for_orders=symbols_for_orders,
+        dedup_keep_order_func=dedup_keep_order_func,
+    )
+    order_symbols = list(freshness_symbol_sets.get("order_symbols") or [])
+    fresh_symbols = list(freshness_symbol_sets.get("fresh_symbols") or [])
+    try:
+        df = compute_local_ohlcv_freshness(
+            data_manager=data_manager,
+            symbols=fresh_symbols,
+            as_of_date=str(as_of_date),
+            lookback_days=int(lookback_days),
+        )
+        df = dict(df)
+        df["symbols_source"] = _build_data_freshness_symbols_source(
+            order_symbols=list(order_symbols),
+            signals=signals,
+            shares_by_symbol=shares_by_symbol,
+            symbols_for_orders=symbols_for_orders,
+            fresh_symbols=list(fresh_symbols),
+        )
+        out["data_freshness"] = df
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
+        out["data_freshness"] = _build_data_freshness_error_diagnostic(
+            exc=exc,
+            as_of_date=str(as_of_date),
+            symbol_count=int(len(fresh_symbols)),
+        )
+    return out
+
+
 def _build_position_sizing_preview_error_diagnostic(*, exc: object, as_of_date: str) -> dict[str, Any]:
     return {
         "status": "skipped",
         "reason": f"position_sizing_preview_error: {exc}",
         "as_of_date": str(as_of_date),
     }
+
+
+def _attach_position_sizing_preview_diagnostic(
+    *,
+    plan_diagnostics: dict[str, Any] | None,
+    data_manager: object,
+    signals: object,
+    as_of_date: str,
+    lookback_days: int,
+    compute_local_volatility_evidence: Callable[..., Any],
+) -> dict[str, Any]:
+    out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
+    try:
+        if "position_sizing_preview" not in out:
+            out["position_sizing_preview"] = compute_local_volatility_evidence(
+                data_manager=data_manager,
+                symbols=list((signals or {}).keys()),
+                as_of_date=str(as_of_date),
+                lookback_days=int(lookback_days),
+            )
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
+        out["position_sizing_preview"] = _build_position_sizing_preview_error_diagnostic(
+            exc=exc,
+            as_of_date=str(as_of_date),
+        )
+    return out
+
+
+def _resolve_per_trader_no_signal_reason(
+    *,
+    symbols_for_orders: object,
+    snapshot_path: str,
+    plan_diagnostics: object,
+) -> str:
+    base_reason = "no_trader_signals"
+    try:
+        if not symbols_for_orders and not str(snapshot_path or ""):
+            base_reason = "no_candidates"
+
+        diag_reason: str | None = None
+        if isinstance(plan_diagnostics, dict):
+            trader_diag = plan_diagnostics.get("trader")
+            if isinstance(trader_diag, dict):
+                diag_reason = str(trader_diag.get("reason") or "") or None
+            if diag_reason is None:
+                diag_reason = str(plan_diagnostics.get("reason") or "") or None
+        if diag_reason:
+            base_reason = diag_reason
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
+        pass
+    return str(base_reason)
+
+
+def _build_per_trader_fail_fast_diagnostics(
+    *,
+    has_snapshot: bool,
+    snapshot_path: str,
+    dm_reason: object = None,
+    trader_diag: object = None,
+    excluded_info: object = None,
+    snapshot_universe_exclusions: object = None,
+) -> dict[str, Any]:
+    if bool(has_snapshot):
+        out: dict[str, Any] = {
+            "data_manager": {"reason": dm_reason},
+            "trader": trader_diag,
+        }
+        if snapshot_universe_exclusions:
+            out.setdefault("universe_exclusions", dict(snapshot_universe_exclusions))
+    else:
+        out = {
+            "reason": (
+                "missing_stock_selection_snapshot"
+                if str(snapshot_path or "")
+                else "missing_stock_selection_snapshot_path"
+            )
+        }
+    if excluded_info:
+        out["candidate_pool_exclusions"] = dict(excluded_info)
+    out["fail_fast"] = True
+    return out
+
+
+def _attach_candidate_pool_exclusions_diagnostic(
+    *,
+    plan_diagnostics: object,
+    excluded_info: object,
+) -> object:
+    if not excluded_info:
+        return plan_diagnostics
+    out = {} if plan_diagnostics is None else plan_diagnostics
+    if isinstance(out, dict):
+        out["candidate_pool_exclusions"] = dict(excluded_info)
+    return out
 
 
 def _attach_trade_gate_diagnostic(
@@ -150,6 +412,20 @@ def _attach_apply_mode_diagnostics(
     return out
 
 
+def _attach_risk_context_to_plan_diagnostics(
+    *,
+    plan_diagnostics: dict[str, Any] | None,
+    risk_hard_limits: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    if not isinstance(plan_diagnostics, dict) or not isinstance(risk_hard_limits, dict):
+        return plan_diagnostics
+    plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
+    plan_diagnostics["risk_trade_permissions"] = _risk_trade_permissions(risk_hard_limits)
+    if _risk_blocks_all_order_building(risk_hard_limits):
+        plan_diagnostics["risk_hard_limits_blocked_all_orders"] = True
+    return plan_diagnostics
+
+
 def _build_risk_recommendations_diagnostic(
     *,
     risk_hard_limits: object,
@@ -178,6 +454,32 @@ def _build_risk_recommendations_diagnostic(
         },
         "note": "facts_only; canonical orders unchanged",
     }
+
+
+def _attach_generation_context_diagnostics(
+    *,
+    plan_diagnostics: dict[str, Any] | None,
+    generation_limits_diag: object,
+    market_env_evidence: object,
+    market_env_trader_suggestions: object,
+    risk_hard_limits: object,
+    market_env_cap_factor: float,
+    as_of_date: str,
+) -> dict[str, Any]:
+    try:
+        out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
+        out["generation_limits"] = dict(generation_limits_diag or {})
+        out["market_env"] = dict(market_env_evidence or {})
+        out["market_env_trader_suggestion"] = dict(market_env_trader_suggestions or {})
+        out["risk_recommendations"] = _build_risk_recommendations_diagnostic(
+            risk_hard_limits=risk_hard_limits,
+            market_env_cap_factor=float(market_env_cap_factor),
+        )
+        return out
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
+        out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
+        out.update(_build_market_env_error_diagnostics(exc=exc, as_of_date=str(as_of_date)))
+        return out
 
 
 def _build_executable_orders_diagnostic(

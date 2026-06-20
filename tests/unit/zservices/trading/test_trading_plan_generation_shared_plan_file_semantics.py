@@ -20,7 +20,9 @@ from zservices.trading.trading_plan_generation_shared import (
     is_canonical_default_team_plan,
     positive_min,
     resolve_existing_formal_team_plan_path,
+    resolve_governance_cap_factor,
     safe_float,
+    should_build_governed_plan_artifact,
     snapshot_positions_symbol_count,
     utc_now_iso,
 )
@@ -100,3 +102,25 @@ def test_is_canonical_default_team_plan_keeps_generate_semantics() -> None:
     assert is_canonical_default_team_plan(" default ") is True
     assert is_canonical_default_team_plan("") is False
     assert is_canonical_default_team_plan("stable") is False
+
+
+def test_governance_cap_factor_helpers_keep_generate_fallback_semantics() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    assert gen._resolve_governance_cap_factor is resolve_governance_cap_factor
+    assert gen._should_build_governed_plan_artifact is should_build_governed_plan_artifact
+
+    assert resolve_governance_cap_factor(None) == 1.0
+    assert resolve_governance_cap_factor({"cap_factor": 0.8}) == 0.8
+    assert resolve_governance_cap_factor({"cap_factor": "0.25"}) == 0.25
+    assert resolve_governance_cap_factor({"cap_factor": 0.0}) == 1.0
+    assert resolve_governance_cap_factor({"cap_factor": "bad"}) == 1.0
+
+    assert should_build_governed_plan_artifact(None) is False
+    assert should_build_governed_plan_artifact({"cap_factor": 0.8}) is True
+    assert should_build_governed_plan_artifact({"cap_factor": "0.25"}) is True
+    assert should_build_governed_plan_artifact({"cap_factor": 1.0}) is False
+    assert should_build_governed_plan_artifact({"cap_factor": 0.0}) is False
+    assert should_build_governed_plan_artifact({"cap_factor": "bad"}) is False

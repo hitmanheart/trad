@@ -14,14 +14,19 @@ from zservices.trading.trading_plan_generation_shared import (
     GenerationRuntimeHelpers,
     build_governed_full_plan,
     build_official_full_plan,
+    build_plan_artifact_context,
+    build_plan_artifact_runtime_context,
     build_plan_metadata,
     build_success_trading_plan_result,
     build_trading_plan_result,
     date_minus_days,
     effective_limits_module,
+    evaluate_market_recovery_evidence,
+    extract_cost_price_by_symbol_from_account_config,
     find_stock_selector_registry_entry,
     get_runtime_trading_plan_generation_config,
     is_canonical_default_team_plan,
+    load_plan_artifact_metadata,
     load_recent_account_recovery_evidence,
     load_rl_runtime_plan_metadata,
     load_sector_reentry_evidence_from_snapshot,
@@ -32,11 +37,15 @@ from zservices.trading.trading_plan_generation_shared import (
     position_sizing_module,
     positive_min,
     resolve_generation_runtime_helpers,
+    resolve_governance_cap_factor,
     resolve_plan_generation_targets,
     resolve_plan_output_paths,
     safe_float,
+    should_build_governed_plan_artifact,
     snapshot_positions_symbol_count,
+    unpack_plan_artifact_runtime_context,
     utc_now_iso,
+    write_generated_plan_artifacts,
     write_official_plan_outputs,
     write_plan_json,
 )
@@ -86,29 +95,51 @@ _attach_seat_ownership_summary_diagnostic = _team_diagnostics._attach_seat_owner
 _attach_trade_gate_diagnostic = _team_diagnostics._attach_trade_gate_diagnostic
 _build_data_freshness_error_diagnostic = _team_diagnostics._build_data_freshness_error_diagnostic
 _build_data_freshness_symbols_source = _team_diagnostics._build_data_freshness_symbols_source
+_resolve_data_freshness_symbol_sets = _team_diagnostics._resolve_data_freshness_symbol_sets
+_attach_data_freshness_diagnostic = _team_diagnostics._attach_data_freshness_diagnostic
 _build_executable_orders_diagnostic = _team_diagnostics._build_executable_orders_diagnostic
 _build_market_env_error_diagnostics = _team_diagnostics._build_market_env_error_diagnostics
+_attach_generation_context_diagnostics = _team_diagnostics._attach_generation_context_diagnostics
+_attach_risk_context_to_plan_diagnostics = _team_diagnostics._attach_risk_context_to_plan_diagnostics
 _build_position_sizing_preview_error_diagnostic = _team_diagnostics._build_position_sizing_preview_error_diagnostic
+_attach_position_sizing_preview_diagnostic = _team_diagnostics._attach_position_sizing_preview_diagnostic
 _build_risk_recommendations_diagnostic = _team_diagnostics._build_risk_recommendations_diagnostic
 _build_team_account_exposure_error_diagnostic = _team_diagnostics._build_team_account_exposure_error_diagnostic
 _build_team_seat_budget_error_diagnostic = _team_diagnostics._build_team_seat_budget_error_diagnostic
+_attach_team_account_exposure_and_seat_budget_diagnostics = (
+    _team_diagnostics._attach_team_account_exposure_and_seat_budget_diagnostics
+)
+_risk_trade_permissions = _team_diagnostics._risk_trade_permissions
+_risk_blocks_all_order_building = _team_diagnostics._risk_blocks_all_order_building
+_build_per_trader_fail_fast_diagnostics = _team_diagnostics._build_per_trader_fail_fast_diagnostics
+_attach_candidate_pool_exclusions_diagnostic = _team_diagnostics._attach_candidate_pool_exclusions_diagnostic
 _ensure_plan_diagnostics_dict = _team_diagnostics._ensure_plan_diagnostics_dict
+_resolve_per_trader_no_signal_reason = _team_diagnostics._resolve_per_trader_no_signal_reason
 _surface_rebalance_scheduler_diagnostics = _team_diagnostics._surface_rebalance_scheduler_diagnostics
 _build_governed_full_plan = build_governed_full_plan
 _build_official_full_plan = build_official_full_plan
+_build_plan_artifact_context = build_plan_artifact_context
+_build_plan_artifact_runtime_context = build_plan_artifact_runtime_context
+_unpack_plan_artifact_runtime_context = unpack_plan_artifact_runtime_context
+_resolve_governance_cap_factor = resolve_governance_cap_factor
+_should_build_governed_plan_artifact = should_build_governed_plan_artifact
 _build_plan_metadata = build_plan_metadata
+_load_plan_artifact_metadata = load_plan_artifact_metadata
 _resolve_plan_generation_targets = resolve_plan_generation_targets
 _resolve_plan_output_paths = resolve_plan_output_paths
 _build_trading_plan_result = build_trading_plan_result
 _build_success_trading_plan_result = build_success_trading_plan_result
+_write_generated_plan_artifacts = write_generated_plan_artifacts
 _write_official_plan_outputs = write_official_plan_outputs
 _write_plan_json = write_plan_json
 _find_stock_selector_registry_entry = find_stock_selector_registry_entry
 _get_runtime_trading_plan_generation_config = get_runtime_trading_plan_generation_config
 _load_recent_account_recovery_evidence = load_recent_account_recovery_evidence
 _load_sector_reentry_evidence_from_snapshot = load_sector_reentry_evidence_from_snapshot
+_evaluate_market_recovery_evidence = evaluate_market_recovery_evidence
 _load_rl_runtime_plan_metadata = load_rl_runtime_plan_metadata
 _load_stock_selection_plan_metadata = load_stock_selection_plan_metadata
+_extract_cost_price_by_symbol_from_account_config = extract_cost_price_by_symbol_from_account_config
 _safe_float = safe_float
 _positive_min = positive_min
 _snapshot_positions_symbol_count = snapshot_positions_symbol_count
@@ -121,100 +152,6 @@ _plan_inputs_helper = plan_inputs_helper
 _effective_limits = effective_limits_module
 _market_env = market_env_module
 _position_sizing = position_sizing_module
-
-
-def _risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> dict[str, Any]:
-    helper = _effective_limits()._risk_trade_permissions
-    return helper(risk_hard_limits)
-
-
-def _risk_blocks_all_order_building(risk_hard_limits: dict[str, Any] | None) -> bool:
-    helper = _effective_limits()._risk_blocks_all_order_building
-    return bool(helper(risk_hard_limits))
-
-
-def _evaluate_market_recovery_evidence(
-    *,
-    market_env_evidence: dict[str, Any] | None,
-) -> dict[str, Any]:
-    from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
-
-    evidence = dict(market_env_evidence or {})
-    status = str(evidence.get("status") or "").strip().lower()
-    risk_level = str(evidence.get("risk_level") or "").strip().lower()
-    environment = str(evidence.get("environment") or "").strip().lower()
-    trend_direction = str(evidence.get("trend_direction") or "").strip().lower()
-    confidence = _safe_float(evidence.get("confidence"), 0.0)
-    trend_strength = _safe_float(evidence.get("trend_strength"), 0.0)
-    behavior_gate = evaluate_market_env_behavior_gate(evidence)
-    if status != "success":
-        return {
-            "status": "missing",
-            "tier": "weak",
-            "reason": "market_env_missing_or_failed",
-            "risk_level": risk_level or None,
-            "environment": environment or None,
-            "trend_direction": trend_direction or None,
-        }
-    if behavior_gate.get("allowed") is False:
-        return {
-            "status": "success",
-            "tier": "healing",
-            "reason": str(behavior_gate.get("reason") or "market_env_behavior_gate_noop"),
-            "risk_level": risk_level or None,
-            "environment": environment or None,
-            "trend_direction": trend_direction or None,
-            "confidence": float(confidence),
-            "trend_strength": float(trend_strength),
-            "market_env_behavior_gate": dict(behavior_gate),
-        }
-
-    hard_env_risk_off = (
-        environment in {"trend_down", "panic", "crash"}
-        and confidence >= 0.65
-        and trend_strength >= 0.03
-    )
-    hard_trend_risk_off = (
-        trend_direction in {"down", "downward"}
-        and confidence >= 0.65
-        and trend_strength >= 0.10
-    )
-    severe_down = (
-        risk_level == "high"
-        or hard_env_risk_off
-        or hard_trend_risk_off
-    )
-    if severe_down:
-        tier = "weak"
-        reason = "market_still_risk_off"
-    elif environment in {"trend_down", "panic", "crash"} or trend_direction in {"down", "downward"}:
-        tier = "healing"
-        reason = "risk_off_signal_low_confidence"
-    elif risk_level == "low" and environment not in {"trend_down", "panic", "crash"} and trend_direction not in {"down", "downward"} and confidence >= 0.65:
-        tier = "strong"
-        reason = "market_recovery_confirmed"
-    else:
-        tier = "healing"
-        reason = "market_not_worsening"
-
-    return {
-        "status": "success",
-        "tier": str(tier),
-        "reason": str(reason),
-        "risk_level": risk_level or None,
-        "environment": environment or None,
-        "trend_direction": trend_direction or None,
-        "confidence": float(confidence),
-        "trend_strength": float(trend_strength),
-        "market_env_behavior_gate": dict(behavior_gate),
-        "hard_risk_off_thresholds": {
-            "env_confidence_floor": 0.65,
-            "env_trend_strength_floor": 0.03,
-            "trend_confidence_floor": 0.65,
-            "trend_trend_strength_floor": 0.10,
-        },
-    }
-
 
 def _apply_reentry_governance_to_risk_hard_limits(
     *,
@@ -344,41 +281,6 @@ def _resolve_base_risk_hard_limits(
             "reasons": [f"risk_manager_error:{exc}"],
         }
         return None
-
-
-def _attach_risk_context_to_plan_diagnostics(
-    *,
-    plan_diagnostics: dict[str, Any] | None,
-    risk_hard_limits: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    if not isinstance(plan_diagnostics, dict) or not isinstance(risk_hard_limits, dict):
-        return plan_diagnostics
-    plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
-    plan_diagnostics["risk_trade_permissions"] = _risk_trade_permissions(risk_hard_limits)
-    if _risk_blocks_all_order_building(risk_hard_limits):
-        plan_diagnostics["risk_hard_limits_blocked_all_orders"] = True
-    return plan_diagnostics
-
-
-def _extract_cost_price_by_symbol_from_account_config(
-    account_config: dict[str, Any] | None,
-) -> dict[str, float]:
-    out: dict[str, float] = {}
-    if not isinstance(account_config, dict):
-        return out
-    positions = account_config.get("positions")
-    if not isinstance(positions, dict):
-        return out
-    for symbol, row in positions.items():
-        if not symbol or not isinstance(row, dict) or "cost_price" not in row:
-            continue
-        try:
-            cost_price = float(row.get("cost_price") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            cost_price = 0.0
-        if cost_price > 0.0:
-            out[str(symbol)] = float(cost_price)
-    return out
 
 
 def _try_build_policy_closes_by_symbol(
@@ -873,16 +775,17 @@ def generate_trading_plan_for_date(
                         )
                         if isinstance(preflight_team_diag, dict) and isinstance(team_diagnostics, dict):
                             team_diagnostics.update(preflight_team_diag)
-                        if excluded_info:
-                            if team_diagnostics is None:
-                                team_diagnostics = {}
-                            if isinstance(team_diagnostics, dict):
-                                team_diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
+                        team_diagnostics = _attach_candidate_pool_exclusions_diagnostic(
+                            plan_diagnostics=team_diagnostics,
+                            excluded_info=excluded_info,
+                        )
                     else:
                         team_signals = {}
                         team_diagnostics = {"reason": "missing_stock_selection_snapshot"}
-                        if excluded_info and isinstance(team_diagnostics, dict):
-                            team_diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
+                        team_diagnostics = _attach_candidate_pool_exclusions_diagnostic(
+                            plan_diagnostics=team_diagnostics,
+                            excluded_info=excluded_info,
+                        )
                 else:
                     # Prefer deriving candidates from the already-loaded snapshot to avoid double IO.
                     if snapshot is not None:
@@ -1076,47 +979,32 @@ def generate_trading_plan_for_date(
                     plan_inputs=canonical_plan_inputs,
                     account_config=account_config if isinstance(account_config, dict) else None,
                 )
-                plan_diagnostics = {"data_manager": {"reason": dm_reason}, "trader": trader_diag}
-                if excluded_info and isinstance(plan_diagnostics, dict):
-                    plan_diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
-                if snapshot_universe_exclusions and isinstance(plan_diagnostics, dict):
-                    plan_diagnostics.setdefault(
-                        "universe_exclusions",
-                        dict(snapshot_universe_exclusions),
-                    )
+                plan_diagnostics = _build_per_trader_fail_fast_diagnostics(
+                    has_snapshot=True,
+                    snapshot_path=str(snapshot_path or ""),
+                    dm_reason=dm_reason,
+                    trader_diag=trader_diag,
+                    excluded_info=excluded_info,
+                    snapshot_universe_exclusions=snapshot_universe_exclusions,
+                )
             else:
-                plan_diagnostics = {
-                    "reason": "missing_stock_selection_snapshot" if snapshot_path else "missing_stock_selection_snapshot_path"
-                }
-                if excluded_info and isinstance(plan_diagnostics, dict):
-                    plan_diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
+                plan_diagnostics = _build_per_trader_fail_fast_diagnostics(
+                    has_snapshot=False,
+                    snapshot_path=str(snapshot_path or ""),
+                    excluded_info=excluded_info,
+                )
 
             # C1 fail-fast: do NOT synthesize signals from candidate scores.
             # If we cannot derive trader signals from local SSOT (snapshot + local OHLCV),
             # output `no_signals`/`error` and record diagnostics; avoid generating tradable-looking plans.
-            if plan_diagnostics is None:
-                plan_diagnostics = {}
-            plan_diagnostics["fail_fast"] = True
-
             if not signals:
                 # Prefer a precise, stable reason code from diagnostics when we fail-fast
                 # (C1): avoid emitting tradable-looking outputs without evidence.
-                base_reason = "no_trader_signals"
-                try:
-                    if not symbols_for_orders and not str(snapshot_path or ""):
-                        base_reason = "no_candidates"
-
-                    diag_reason: str | None = None
-                    if isinstance(plan_diagnostics, dict):
-                        trader_diag = plan_diagnostics.get("trader")
-                        if isinstance(trader_diag, dict):
-                            diag_reason = str(trader_diag.get("reason") or "") or None
-                        if diag_reason is None:
-                            diag_reason = str(plan_diagnostics.get("reason") or "") or None
-                    if diag_reason:
-                        base_reason = diag_reason
-                except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
-                    pass
+                base_reason = _resolve_per_trader_no_signal_reason(
+                    symbols_for_orders=symbols_for_orders,
+                    snapshot_path=str(snapshot_path or ""),
+                    plan_diagnostics=plan_diagnostics,
+                )
                 result = _build_trading_plan_result(
                     cfg_effective=cfg_effective,
                     status="no_signals",
@@ -1266,55 +1154,16 @@ def generate_trading_plan_for_date(
             ),
         )
 
-        if isinstance(plan_diagnostics, dict) and isinstance(account_config, dict) and (tr_type is None or str(tr_type) == "default"):
-            account_exposure_snapshot: dict[str, Any] | None = None
-            try:
-                from zservices.trading.team_account_exposure_service import (
-                    build_and_persist_team_account_exposure_snapshot,
-                )
-
-                account_exposure_snapshot = build_and_persist_team_account_exposure_snapshot(
-                    as_of_date=str(as_of_date),
-                    account_config=account_config,
-                    signals_list=list(signals_list),
-                )
-                plan_diagnostics["team_account_exposure"] = dict(account_exposure_snapshot)
-            except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
-                plan_diagnostics["team_account_exposure"] = _build_team_account_exposure_error_diagnostic(exc)
-                account_exposure_snapshot = None
-
-            try:
-                budget_trader_types: list[str] = []
-                per_trader_node = plan_diagnostics.get("per_trader")
-                if isinstance(per_trader_node, dict):
-                    budget_trader_types = [
-                        str(k) for k in per_trader_node.keys() if str(k) and str(k) != "data_manager"
-                    ]
-                if not budget_trader_types and isinstance(trader_types, list):
-                    budget_trader_types = [str(x) for x in trader_types if str(x)]
-                from zservices.trading.team_seat_budget_snapshot_service import (
-                    build_and_persist_team_seat_budget_snapshot,
-                )
-
-                plan_diagnostics["team_seat_budget"] = build_and_persist_team_seat_budget_snapshot(
-                    as_of_date=str(as_of_date),
-                    trader_types=list(budget_trader_types),
-                    signals_list=list(signals_list),
-                    account_config=account_config,
-                    cfg=cfg_effective,
-                    risk_hard_limits=dict(risk_hard_limits or {}),
-                    account_exposure=dict(account_exposure_snapshot or {}),
-                )
-                per_trader_node = plan_diagnostics.get("per_trader")
-                if isinstance(per_trader_node, dict):
-                    for trader_key, trader_diag_row in list(per_trader_node.items()):
-                        trader_name = str(trader_key or "").strip()
-                        if not trader_name or trader_name == "data_manager":
-                            continue
-                        row = dict(trader_diag_row) if isinstance(trader_diag_row, dict) else {}
-                        per_trader_node[trader_name] = row
-            except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
-                plan_diagnostics["team_seat_budget"] = _build_team_seat_budget_error_diagnostic(exc)
+        _attach_team_account_exposure_and_seat_budget_diagnostics(
+            plan_diagnostics=plan_diagnostics,
+            account_config=account_config,
+            trader_type=tr_type,
+            as_of_date=str(as_of_date),
+            signals_list=list(signals_list),
+            trader_types=trader_types,
+            cfg=cfg_effective,
+            risk_hard_limits=risk_hard_limits,
+        )
 
         trade_gate = _build_trade_gate_fact(
             as_of_date=str(as_of_date),
@@ -1329,23 +1178,15 @@ def generate_trading_plan_for_date(
         )
 
         # Evidence: MarketEnvJudge output (local SSOT only). Does not change execution.
-        if plan_diagnostics is None:
-            plan_diagnostics = {}
-        try:
-            plan_diagnostics = dict(plan_diagnostics)
-            plan_diagnostics["generation_limits"] = dict(generation_limits_diag or {})
-            plan_diagnostics["market_env"] = dict(market_env_evidence or {})
-            plan_diagnostics["market_env_trader_suggestion"] = dict(
-                market_env_trader_suggestions or {}
-            )
-            # Facts-only: surface risk baseline and conservative suggestions without
-            # changing canonical orders. Governed artifacts may choose to consume them.
-            plan_diagnostics["risk_recommendations"] = _build_risk_recommendations_diagnostic(
-                risk_hard_limits=risk_hard_limits,
-                market_env_cap_factor=float(market_env_cap_factor),
-            )
-        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
-            plan_diagnostics.update(_build_market_env_error_diagnostics(exc=exc, as_of_date=str(as_of_date)))
+        plan_diagnostics = _attach_generation_context_diagnostics(
+            plan_diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
+            generation_limits_diag=generation_limits_diag,
+            market_env_evidence=market_env_evidence,
+            market_env_trader_suggestions=market_env_trader_suggestions,
+            risk_hard_limits=risk_hard_limits,
+            market_env_cap_factor=float(market_env_cap_factor),
+            as_of_date=str(as_of_date),
+        )
 
         # Phase B3: MarketEnv may suggest a conservative cap_factor for governed artifacts.
         # IMPORTANT: do not override canonical output; only generate governed artifacts.
@@ -1371,61 +1212,28 @@ def generate_trading_plan_for_date(
                     governance["sources"].append("market_env")
 
         # Evidence: local OHLCV freshness for order symbols (local SSOT only).
-        order_symbols: list[str] = []
-        try:
-            orders = (trading_plan or {}).get("orders") or []
-            if isinstance(orders, list):
-                order_symbols = dedup_keep_order(
-                    [str(o.get("symbol") or "") for o in orders if isinstance(o, dict) and str(o.get("symbol") or "")]
-                )
-        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
-            order_symbols = []
-        # Strengthen evidence coverage: include symbols from signals / candidate pool / holdings,
-        # so "no_orders/no_signals" cases still surface local SSOT freshness deterministically.
-        fresh_symbols = dedup_keep_order(
-            [str(s) for s in (order_symbols or []) if str(s)]
-            + [str(s) for s in list((signals or {}).keys()) if str(s)]
-            + [str(s) for s in list((shares_by_symbol or {}).keys()) if str(s)]
-            + [str(s) for s in list(symbols_for_orders or []) if str(s)]
+        plan_diagnostics = _attach_data_freshness_diagnostic(
+            plan_diagnostics=plan_diagnostics,
+            trading_plan=trading_plan,
+            signals=signals,
+            shares_by_symbol=shares_by_symbol,
+            symbols_for_orders=symbols_for_orders,
+            data_manager=dm_for_fresh,
+            as_of_date=str(as_of_date),
+            lookback_days=int(cfg.candidate_ohlcv_lookback_days),
+            dedup_keep_order_func=dedup_keep_order,
+            compute_local_ohlcv_freshness=_compute_local_ohlcv_freshness,
         )
-        try:
-            df = _compute_local_ohlcv_freshness(
-                data_manager=dm_for_fresh,
-                symbols=fresh_symbols,
-                as_of_date=str(as_of_date),
-                lookback_days=int(cfg.candidate_ohlcv_lookback_days),
-            )
-            df = dict(df)
-            df["symbols_source"] = _build_data_freshness_symbols_source(
-                order_symbols=list(order_symbols),
-                signals=signals,
-                shares_by_symbol=shares_by_symbol,
-                symbols_for_orders=symbols_for_orders,
-                fresh_symbols=list(fresh_symbols),
-            )
-            plan_diagnostics["data_freshness"] = df
-        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
-            plan_diagnostics["data_freshness"] = _build_data_freshness_error_diagnostic(
-                exc=exc,
-                as_of_date=str(as_of_date),
-                symbol_count=int(len(fresh_symbols)),
-            )
 
         # Evidence: local volatility preview for selected symbols (local SSOT only).
-        try:
-            # Avoid double IO: Phase 0 PositionSizer may already attach this evidence earlier.
-            if "position_sizing_preview" not in plan_diagnostics:
-                plan_diagnostics["position_sizing_preview"] = _compute_local_volatility_evidence(
-                    data_manager=dm_for_fresh,
-                    symbols=list((signals or {}).keys()),
-                    as_of_date=str(as_of_date),
-                    lookback_days=int(cfg.candidate_ohlcv_lookback_days),
-                )
-        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
-            plan_diagnostics["position_sizing_preview"] = _build_position_sizing_preview_error_diagnostic(
-                exc=exc,
-                as_of_date=str(as_of_date),
-            )
+        plan_diagnostics = _attach_position_sizing_preview_diagnostic(
+            plan_diagnostics=plan_diagnostics,
+            data_manager=dm_for_fresh,
+            signals=signals,
+            as_of_date=str(as_of_date),
+            lookback_days=int(cfg.candidate_ohlcv_lookback_days),
+            compute_local_volatility_evidence=_compute_local_volatility_evidence,
+        )
 
         plan_inputs_effective = _plan_inputs().with_plan_input_seat_state_snapshot(
             plan_inputs=canonical_plan_inputs,
@@ -1435,16 +1243,23 @@ def generate_trading_plan_for_date(
             diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
             load_json=try_load_json,
         )
-        plan_generated_at = _utc_now_iso()
-        trader_type_label = str(tr_type) if tr_type else "default"
-        market_env_metadata = _market_env()._load_market_env_plan_metadata(
-            market_env_evidence=market_env_evidence
-        )
-        stock_selection_metadata = _load_stock_selection_plan_metadata(
+        plan_artifact_context = _build_plan_artifact_runtime_context(
+            output_dir=output_dir,
+            trader_type=tr_type,
+            utc_now_func=_utc_now_iso,
+            market_env_evidence=market_env_evidence,
             snapshot=snapshot if isinstance(snapshot, dict) else None,
             snapshot_path=snapshot_path,
+            load_market_env_plan_metadata=_market_env()._load_market_env_plan_metadata,
+            load_stock_selection_plan_metadata=_load_stock_selection_plan_metadata,
+            load_rl_runtime_plan_metadata=_load_rl_runtime_plan_metadata,
         )
-        rl_runtime_metadata = _load_rl_runtime_plan_metadata(trader_type=trader_type_label)
+        plan_artifact_fields = _unpack_plan_artifact_runtime_context(plan_artifact_context)
+        plan_generated_at = str(plan_artifact_fields["generated_at"])
+        trader_type_label = str(plan_artifact_fields["trader_type_label"])
+        market_env_metadata = dict(plan_artifact_fields["market_env_metadata"])
+        stock_selection_metadata = dict(plan_artifact_fields["stock_selection_metadata"])
+        rl_runtime_metadata = dict(plan_artifact_fields["rl_runtime_metadata"])
 
         full_plan = _build_official_full_plan(
             as_of_date=str(as_of_date),
@@ -1465,33 +1280,23 @@ def generate_trading_plan_for_date(
             attach_contract_validation_func=attach_contract_validation,
         )
 
-        plan_output_paths = _resolve_plan_output_paths(output_dir, tr_type)
-        canonical_path = str(plan_output_paths["canonical_path"])
-        governed_path = str(plan_output_paths["governed_path"])
-        formal_baseline_path = str(plan_output_paths["formal_baseline_path"])
-        formal_default_entry_path = str(plan_output_paths["formal_default_entry_path"])
+        canonical_path = str(plan_artifact_fields["canonical_path"])
+        governed_path = str(plan_artifact_fields["governed_path"])
+        formal_baseline_path = str(plan_artifact_fields["formal_baseline_path"])
+        formal_default_entry_path = str(plan_artifact_fields["formal_default_entry_path"])
 
-        cap: float = 1.0
-        if governance is not None:
-            try:
-                cap = float(governance.get("cap_factor", 1.0) or 1.0)
-            except (TypeError, ValueError, OverflowError):
-                cap = 1.0
-
-        should_govern = bool(governance is not None and cap > 0.0 and cap < 1.0)
+        cap = _resolve_governance_cap_factor(governance)
+        should_govern = _should_build_governed_plan_artifact(governance)
 
         held_add_experiment_full_plan: dict[str, Any] | None = None
         held_add_experiment_path: str | None = None
-        tr_type_label = str(tr_type or "").strip()
-        default_payload = plan_inputs.get("default") if isinstance(plan_inputs, dict) and isinstance(plan_inputs.get("default"), dict) else {}
-        portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
-        experiment_flags = portfolio_context.get("experiment_flags") if isinstance(portfolio_context.get("experiment_flags"), dict) else {}
-        held_add_experiment_flag = f"{tr_type_label}_held_add" if tr_type_label else ""
-        should_build_held_add_experiment = _should_build_held_add_experiment(
-            trader_type_label=tr_type_label,
-            experiment_flags=experiment_flags,
-            held_add_experiment_flag=held_add_experiment_flag,
+        held_add_context = _resolve_held_add_experiment_context(
+            plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
+            trader_type=tr_type,
         )
+        tr_type_label = str(held_add_context.get("trader_type_label") or "")
+        held_add_experiment_flag = str(held_add_context.get("held_add_experiment_flag") or "")
+        should_build_held_add_experiment = bool(held_add_context.get("should_build"))
         if should_build_held_add_experiment and snapshot is not None and dm is not None:
             held_add_experiment_path = held_add_experiment_plan_path_for(output_dir, tr_type_label)
             exp_plan_inputs = _build_held_add_experiment_plan_inputs(
@@ -1556,15 +1361,12 @@ def generate_trading_plan_for_date(
                         source="signal_converter",
                     )["trading_plan"]
             exp_signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (exp_signals or {}).items()]
-            compare_preview = _build_held_add_experiment_compare_preview(
+            exp_plan_diagnostics = _attach_held_add_experiment_runtime_diagnostics(
+                exp_plan_diagnostics=exp_plan_diagnostics,
                 baseline_signals_list=list(signals_list),
                 experiment_signals_list=list(exp_signals_list),
+                exp_exec_diag=exp_exec_diag,
             )
-            exp_plan_diagnostics["held_add_experiment"]["target_position_compare_preview"] = list(compare_preview)
-            try:
-                exp_plan_diagnostics["executable_orders"] = dict(exp_exec_diag or {})
-            except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
-                pass
             held_add_experiment_full_plan = _build_held_add_experiment_full_plan(
                 as_of_date=str(as_of_date),
                 trader_type_label=tr_type_label,
@@ -1756,19 +1558,17 @@ def generate_trading_plan_for_date(
                 to_jsonable_func=to_jsonable,
                 attach_contract_validation_func=attach_contract_validation,
             )
-            _write_plan_json(governed_path, governed_full_plan)
-
         # Team plan只保留 baseline -> final 两层：baseline 保留前夜原稿，final 写入正式采用结果。
-        _write_official_plan_outputs(
+        _write_generated_plan_artifacts(
             full_plan=full_plan,
             canonical_path=canonical_path,
             formal_baseline_path=formal_baseline_path,
             formal_default_entry_path=formal_default_entry_path,
             prefer_governed_output=bool(prefer_governed_output),
+            governed_path=governed_path,
             governed_full_plan=governed_full_plan,
+            held_add_experiment_path=held_add_experiment_path,
+            held_add_experiment_full_plan=held_add_experiment_full_plan,
         )
-
-        if held_add_experiment_full_plan is not None and held_add_experiment_path:
-            _write_plan_json(held_add_experiment_path, held_add_experiment_full_plan)
 
 

@@ -16,7 +16,7 @@ from typing import Any
 
 from pymongo.errors import PyMongoError
 
-from zservices.data.trad_data_asset_index_service import (
+from zservices.data.trad_data_asset_index.index_service import (
     DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION,
     get_trad_data_asset_index_collection,
     query_trad_data_asset_index,

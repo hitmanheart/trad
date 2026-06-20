@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -273,7 +274,10 @@ def test_build_local_market_data_preflight_team_diagnostics_returns_trimmed_payl
 def test_attach_risk_context_to_plan_diagnostics_adds_permissions_and_block_flag() -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_team_diagnostics as diag,
     )
+
+    assert gen._attach_risk_context_to_plan_diagnostics is diag._attach_risk_context_to_plan_diagnostics
 
     out = gen._attach_risk_context_to_plan_diagnostics(
         plan_diagnostics={"status": "ok"},
@@ -594,6 +598,68 @@ def test_build_team_seat_budget_error_diagnostic_keeps_contract() -> None:
     }
 
 
+def test_attach_team_account_exposure_and_seat_budget_diagnostics_keeps_contract(monkeypatch) -> None:
+    import zservices.trading.team_account_exposure_service as exposure_mod
+    import zservices.trading.team_seat_budget_snapshot_service as budget_mod
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_team_diagnostics as diag,
+    )
+
+    calls: dict[str, Any] = {}
+
+    def _fake_exposure(**kwargs: Any) -> dict[str, Any]:
+        calls["exposure"] = dict(kwargs)
+        return {
+            "status": "success",
+            "exposure_version": "team_account_exposure_v1",
+            "summary": {"symbol_count": 1},
+        }
+
+    def _fake_budget(**kwargs: Any) -> dict[str, Any]:
+        calls["budget"] = dict(kwargs)
+        return {
+            "status": "success",
+            "budget_version": "team_seat_budget_v1",
+            "trader_types": list(kwargs.get("trader_types") or []),
+            "account_exposure": dict(kwargs.get("account_exposure") or {}),
+        }
+
+    monkeypatch.setattr(exposure_mod, "build_and_persist_team_account_exposure_snapshot", _fake_exposure)
+    monkeypatch.setattr(budget_mod, "build_and_persist_team_seat_budget_snapshot", _fake_budget)
+
+    diagnostics = {"per_trader": {"stable": {"before": True}, "data_manager": {"skip": True}}}
+    signals = [{"symbol": "000001.SZ", "target_position": 0.1}]
+    account_config = {"accounts": {"stable": {}}}
+    cfg = object()
+
+    gen._attach_team_account_exposure_and_seat_budget_diagnostics(
+        plan_diagnostics=diagnostics,
+        account_config=account_config,
+        trader_type=None,
+        as_of_date="2026-01-08",
+        signals_list=signals,
+        trader_types=["fallback"],
+        cfg=cfg,
+        risk_hard_limits={"status": "ok"},
+    )
+
+    assert gen._attach_team_account_exposure_and_seat_budget_diagnostics is (
+        diag._attach_team_account_exposure_and_seat_budget_diagnostics
+    )
+    assert diagnostics["team_account_exposure"]["exposure_version"] == "team_account_exposure_v1"
+    assert diagnostics["team_seat_budget"]["budget_version"] == "team_seat_budget_v1"
+    assert diagnostics["team_seat_budget"]["trader_types"] == ["stable"]
+    assert calls["exposure"] == {
+        "as_of_date": "2026-01-08",
+        "account_config": account_config,
+        "signals_list": signals,
+    }
+    assert calls["budget"]["account_exposure"]["exposure_version"] == "team_account_exposure_v1"
+    assert calls["budget"]["risk_hard_limits"] == {"status": "ok"}
+    assert calls["budget"]["cfg"] is cfg
+
+
 def test_build_market_env_error_diagnostics_keeps_contract() -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,
@@ -659,6 +725,62 @@ def test_build_risk_recommendations_diagnostic_marks_missing_without_thresholds(
     assert out["suggested_thresholds_after_cap"] == {"max_position_size": 0.0}
 
 
+def test_attach_generation_context_diagnostics_keeps_facts_only_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_team_diagnostics as diag,
+    )
+
+    out = gen._attach_generation_context_diagnostics(
+        plan_diagnostics={"status": "ready"},
+        generation_limits_diag={"limit": 3},
+        market_env_evidence={"regime": "normal"},
+        market_env_trader_suggestions={"stable": {"bias": "hold"}},
+        risk_hard_limits={"evidence": {"thresholds": {"max_position_size": 0.2}}},
+        market_env_cap_factor=0.5,
+        as_of_date="2026-01-02",
+    )
+
+    assert gen._attach_generation_context_diagnostics is diag._attach_generation_context_diagnostics
+    assert out["status"] == "ready"
+    assert out["generation_limits"] == {"limit": 3}
+    assert out["market_env"] == {"regime": "normal"}
+    assert out["market_env_trader_suggestion"] == {"stable": {"bias": "hold"}}
+    assert out["risk_recommendations"]["mode"] == "facts_only"
+    assert out["risk_recommendations"]["effective_max_position_size_after_cap"] == 0.1
+
+
+def test_attach_generation_context_diagnostics_returns_error_buckets_on_bad_payload() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    class BadPayload:
+        def __iter__(self):
+            raise RuntimeError("limits_down")
+
+    out = gen._attach_generation_context_diagnostics(
+        plan_diagnostics={"status": "ready"},
+        generation_limits_diag=BadPayload(),
+        market_env_evidence={"regime": "normal"},
+        market_env_trader_suggestions={"stable": {"bias": "hold"}},
+        risk_hard_limits={},
+        market_env_cap_factor=1.0,
+        as_of_date="2026-01-02",
+    )
+
+    assert out["status"] == "ready"
+    assert out["market_env"] == {
+        "status": "skipped",
+        "reason": "market_env_evidence_error: limits_down",
+        "as_of_date": "2026-01-02",
+    }
+    assert out["market_env_trader_suggestion"]["reason"] == (
+        "market_env_trader_suggestion_error: limits_down"
+    )
+    assert out["risk_recommendations"]["reason"] == "risk_recommendations_error: limits_down"
+
+
 def test_build_data_freshness_error_diagnostic_keeps_contract() -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,
@@ -700,6 +822,115 @@ def test_build_data_freshness_symbols_source_keeps_count_contract() -> None:
     }
 
 
+def test_resolve_data_freshness_symbol_sets_uses_diagnostics_helper_and_preserves_order() -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_team_diagnostics as diag,
+    )
+
+    assert gen._resolve_data_freshness_symbol_sets is diag._resolve_data_freshness_symbol_sets
+
+    out = gen._resolve_data_freshness_symbol_sets(
+        trading_plan={
+            "orders": [
+                {"symbol": "000001.SZ"},
+                {"symbol": ""},
+                {"symbol": "000002.SZ"},
+                {"symbol": "000001.SZ"},
+            ]
+        },
+        signals={"000003.SZ": {}, "000001.SZ": {}},
+        shares_by_symbol={"000004.SZ": 100, "000002.SZ": 200},
+        symbols_for_orders=["000005.SZ", "000003.SZ", ""],
+        dedup_keep_order_func=shared.dedup_keep_order,
+    )
+
+    assert out == {
+        "order_symbols": ["000001.SZ", "000002.SZ"],
+        "fresh_symbols": ["000001.SZ", "000002.SZ", "000003.SZ", "000004.SZ", "000005.SZ"],
+    }
+
+
+def test_attach_data_freshness_diagnostic_keeps_facts_only_contract() -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_team_diagnostics as diag,
+    )
+
+    calls: list[dict[str, object]] = []
+
+    def fake_compute(**kwargs):
+        calls.append(dict(kwargs))
+        return {"status": "success", "symbol_count": len(kwargs["symbols"])}
+
+    out = gen._attach_data_freshness_diagnostic(
+        plan_diagnostics={"status": "ready"},
+        trading_plan={"orders": [{"symbol": "000001.SZ"}, {"symbol": "000002.SZ"}]},
+        signals={"000003.SZ": {}, "000001.SZ": {}},
+        shares_by_symbol={"000004.SZ": 100},
+        symbols_for_orders=["000005.SZ", "000003.SZ"],
+        data_manager=object(),
+        as_of_date="2026-01-02",
+        lookback_days=20,
+        dedup_keep_order_func=shared.dedup_keep_order,
+        compute_local_ohlcv_freshness=fake_compute,
+    )
+
+    assert gen._attach_data_freshness_diagnostic is diag._attach_data_freshness_diagnostic
+    assert out["status"] == "ready"
+    assert calls[0]["symbols"] == [
+        "000001.SZ",
+        "000002.SZ",
+        "000003.SZ",
+        "000004.SZ",
+        "000005.SZ",
+    ]
+    assert calls[0]["as_of_date"] == "2026-01-02"
+    assert calls[0]["lookback_days"] == 20
+    assert out["data_freshness"]["status"] == "success"
+    assert out["data_freshness"]["symbol_count"] == 5
+    assert out["data_freshness"]["symbols_source"] == {
+        "orders": 2,
+        "signals": 2,
+        "holdings": 1,
+        "candidates": 2,
+        "total_deduped": 5,
+    }
+
+
+def test_attach_data_freshness_diagnostic_keeps_error_contract() -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    def fake_compute(**_kwargs):
+        raise RuntimeError("local_data_down")
+
+    out = gen._attach_data_freshness_diagnostic(
+        plan_diagnostics={"status": "ready"},
+        trading_plan={"orders": [{"symbol": "000001.SZ"}]},
+        signals={"000002.SZ": {}},
+        shares_by_symbol={},
+        symbols_for_orders=[],
+        data_manager=object(),
+        as_of_date="2026-01-02",
+        lookback_days=20,
+        dedup_keep_order_func=shared.dedup_keep_order,
+        compute_local_ohlcv_freshness=fake_compute,
+    )
+
+    assert out["status"] == "ready"
+    assert out["data_freshness"] == {
+        "status": "skipped",
+        "reason": "data_freshness_error: local_data_down",
+        "as_of_date": "2026-01-02",
+        "symbol_count": 2,
+    }
+
+
 def test_build_position_sizing_preview_error_diagnostic_keeps_contract() -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,
@@ -715,6 +946,200 @@ def test_build_position_sizing_preview_error_diagnostic_keeps_contract() -> None
         "reason": "position_sizing_preview_error: vol_error",
         "as_of_date": "2026-01-02",
     }
+
+
+def test_attach_position_sizing_preview_diagnostic_keeps_facts_only_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_team_diagnostics as diag,
+    )
+
+    calls: list[dict[str, object]] = []
+
+    def fake_compute(**kwargs):
+        calls.append(dict(kwargs))
+        return {"status": "success", "symbol_count": len(kwargs["symbols"])}
+
+    out = gen._attach_position_sizing_preview_diagnostic(
+        plan_diagnostics={"status": "ready"},
+        data_manager=object(),
+        signals={"000001.SZ": {}, "000002.SZ": {}},
+        as_of_date="2026-01-02",
+        lookback_days=20,
+        compute_local_volatility_evidence=fake_compute,
+    )
+
+    assert gen._attach_position_sizing_preview_diagnostic is diag._attach_position_sizing_preview_diagnostic
+    assert out["status"] == "ready"
+    assert calls[0]["symbols"] == ["000001.SZ", "000002.SZ"]
+    assert calls[0]["as_of_date"] == "2026-01-02"
+    assert calls[0]["lookback_days"] == 20
+    assert out["position_sizing_preview"] == {"status": "success", "symbol_count": 2}
+
+
+def test_attach_position_sizing_preview_diagnostic_keeps_existing_preview() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    def fail_if_called(**_kwargs):
+        raise AssertionError("compute should not be called when preview already exists")
+
+    out = gen._attach_position_sizing_preview_diagnostic(
+        plan_diagnostics={"position_sizing_preview": {"status": "existing"}},
+        data_manager=object(),
+        signals={"000001.SZ": {}},
+        as_of_date="2026-01-02",
+        lookback_days=20,
+        compute_local_volatility_evidence=fail_if_called,
+    )
+
+    assert out == {"position_sizing_preview": {"status": "existing"}}
+
+
+def test_attach_position_sizing_preview_diagnostic_keeps_error_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    def fake_compute(**_kwargs):
+        raise RuntimeError("vol_down")
+
+    out = gen._attach_position_sizing_preview_diagnostic(
+        plan_diagnostics={"status": "ready"},
+        data_manager=object(),
+        signals={"000001.SZ": {}},
+        as_of_date="2026-01-02",
+        lookback_days=20,
+        compute_local_volatility_evidence=fake_compute,
+    )
+
+    assert out["status"] == "ready"
+    assert out["position_sizing_preview"] == {
+        "status": "skipped",
+        "reason": "position_sizing_preview_error: vol_down",
+        "as_of_date": "2026-01-02",
+    }
+
+
+def test_resolve_per_trader_no_signal_reason_keeps_fallback_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_team_diagnostics as diag,
+    )
+
+    assert gen._resolve_per_trader_no_signal_reason is diag._resolve_per_trader_no_signal_reason
+    assert (
+        gen._resolve_per_trader_no_signal_reason(
+            symbols_for_orders=[],
+            snapshot_path="",
+            plan_diagnostics={},
+        )
+        == "no_candidates"
+    )
+    assert (
+        gen._resolve_per_trader_no_signal_reason(
+            symbols_for_orders=["000001.SZ"],
+            snapshot_path="runtime_data/snapshot.json",
+            plan_diagnostics={"trader": {"reason": "rl_error"}},
+        )
+        == "rl_error"
+    )
+    assert (
+        gen._resolve_per_trader_no_signal_reason(
+            symbols_for_orders=["000001.SZ"],
+            snapshot_path="runtime_data/snapshot.json",
+            plan_diagnostics={"reason": "missing_stock_selection_snapshot"},
+        )
+        == "missing_stock_selection_snapshot"
+    )
+
+
+def test_build_per_trader_fail_fast_diagnostics_keeps_shell_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_team_diagnostics as diag,
+    )
+
+    assert gen._build_per_trader_fail_fast_diagnostics is diag._build_per_trader_fail_fast_diagnostics
+
+    with_snapshot = gen._build_per_trader_fail_fast_diagnostics(
+        has_snapshot=True,
+        snapshot_path="runtime_data/snapshot.json",
+        dm_reason="ok",
+        trader_diag={"reason": "no_local_ohlcv"},
+        excluded_info={"excluded": ["000001.SZ"]},
+        snapshot_universe_exclusions={"stale": ["000002.SZ"]},
+    )
+
+    assert with_snapshot == {
+        "data_manager": {"reason": "ok"},
+        "trader": {"reason": "no_local_ohlcv"},
+        "universe_exclusions": {"stale": ["000002.SZ"]},
+        "candidate_pool_exclusions": {"excluded": ["000001.SZ"]},
+        "fail_fast": True,
+    }
+
+    missing_snapshot = gen._build_per_trader_fail_fast_diagnostics(
+        has_snapshot=False,
+        snapshot_path="runtime_data/missing_snapshot.json",
+        excluded_info={"excluded": ["000003.SZ"]},
+    )
+
+    assert missing_snapshot == {
+        "reason": "missing_stock_selection_snapshot",
+        "candidate_pool_exclusions": {"excluded": ["000003.SZ"]},
+        "fail_fast": True,
+    }
+
+    missing_path = gen._build_per_trader_fail_fast_diagnostics(
+        has_snapshot=False,
+        snapshot_path="",
+    )
+
+    assert missing_path == {
+        "reason": "missing_stock_selection_snapshot_path",
+        "fail_fast": True,
+    }
+
+
+def test_attach_candidate_pool_exclusions_diagnostic_keeps_shell_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_team_diagnostics as diag,
+    )
+
+    assert (
+        gen._attach_candidate_pool_exclusions_diagnostic
+        is diag._attach_candidate_pool_exclusions_diagnostic
+    )
+
+    created = gen._attach_candidate_pool_exclusions_diagnostic(
+        plan_diagnostics=None,
+        excluded_info={"excluded": ["000001.SZ"]},
+    )
+    assert created == {"candidate_pool_exclusions": {"excluded": ["000001.SZ"]}}
+
+    existing = {"status": "ready"}
+    out = gen._attach_candidate_pool_exclusions_diagnostic(
+        plan_diagnostics=existing,
+        excluded_info={"blocked": ["000002.SZ"]},
+    )
+    assert out is existing
+    assert existing == {
+        "status": "ready",
+        "candidate_pool_exclusions": {"blocked": ["000002.SZ"]},
+    }
+
+    unchanged = {"status": "ready"}
+    assert (
+        gen._attach_candidate_pool_exclusions_diagnostic(
+            plan_diagnostics=unchanged,
+            excluded_info={},
+        )
+        is unchanged
+    )
+    assert unchanged == {"status": "ready"}
 
 
 def test_attach_trade_gate_diagnostic_keeps_copy_contract() -> None:
@@ -800,8 +1225,46 @@ def test_plan_metadata_loaders_keep_shared_shell_contract() -> None:
     )
 
     assert gen._find_stock_selector_registry_entry is shared.find_stock_selector_registry_entry
+    assert gen._load_plan_artifact_metadata is shared.load_plan_artifact_metadata
     assert gen._load_stock_selection_plan_metadata is shared.load_stock_selection_plan_metadata
     assert gen._load_rl_runtime_plan_metadata is shared.load_rl_runtime_plan_metadata
+
+    calls: dict[str, dict] = {}
+
+    def _load_market_env_plan_metadata(**kwargs):  # noqa: ANN003
+        calls["market_env"] = dict(kwargs)
+        return {"market_env_status": "ready"}
+
+    def _load_stock_selection_plan_metadata(**kwargs):  # noqa: ANN003
+        calls["stock_selection"] = dict(kwargs)
+        return {"stock_selection_status": "ready"}
+
+    def _load_rl_runtime_plan_metadata(**kwargs):  # noqa: ANN003
+        calls["rl_runtime"] = dict(kwargs)
+        return {"rl_runtime_status": "ready"}
+
+    snapshot = {"snapshot_id": "snap_1"}
+    out = gen._load_plan_artifact_metadata(
+        market_env_evidence={"regime": "risk_on"},
+        snapshot=snapshot,
+        snapshot_path="runtime_data/snapshot.json",
+        trader_type_label="stable",
+        load_market_env_plan_metadata=_load_market_env_plan_metadata,
+        load_stock_selection_plan_metadata=_load_stock_selection_plan_metadata,
+        load_rl_runtime_plan_metadata=_load_rl_runtime_plan_metadata,
+    )
+
+    assert out == {
+        "market_env_metadata": {"market_env_status": "ready"},
+        "stock_selection_metadata": {"stock_selection_status": "ready"},
+        "rl_runtime_metadata": {"rl_runtime_status": "ready"},
+    }
+    assert calls["market_env"] == {"market_env_evidence": {"regime": "risk_on"}}
+    assert calls["stock_selection"] == {
+        "snapshot": snapshot,
+        "snapshot_path": "runtime_data/snapshot.json",
+    }
+    assert calls["rl_runtime"] == {"trader_type": "stable"}
 
 
 def test_generate_module_lazy_import_helpers_keep_shared_shell_contract() -> None:
@@ -859,6 +1322,122 @@ def test_resolve_plan_output_paths_keeps_formal_and_trader_artifact_contract(tmp
         "formal_default_entry_path": "",
     }
     assert gen._resolve_plan_output_paths is shared.resolve_plan_output_paths
+
+
+def test_build_plan_artifact_context_uses_shared_helper_and_preserves_paths(tmp_path: Path) -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    out = gen._build_plan_artifact_context(
+        output_dir=tmp_path.as_posix(),
+        trader_type=None,
+        utc_now_func=lambda: "2026-06-20T01:50:00Z",
+    )
+
+    assert gen._build_plan_artifact_context is shared.build_plan_artifact_context
+    assert out == {
+        "generated_at": "2026-06-20T01:50:00Z",
+        "trader_type_label": "default",
+        "plan_output_paths": {
+            "canonical_path": (tmp_path / "trading_plan_final.json").as_posix(),
+            "governed_path": (tmp_path / "trading_plan_governed_final.json").as_posix(),
+            "formal_baseline_path": (tmp_path / "trading_plan_baseline.json").as_posix(),
+            "formal_default_entry_path": (tmp_path / "trading_plan_default.json").as_posix(),
+        },
+        "canonical_path": (tmp_path / "trading_plan_final.json").as_posix(),
+        "governed_path": (tmp_path / "trading_plan_governed_final.json").as_posix(),
+        "formal_baseline_path": (tmp_path / "trading_plan_baseline.json").as_posix(),
+        "formal_default_entry_path": (tmp_path / "trading_plan_default.json").as_posix(),
+    }
+
+    stable = gen._build_plan_artifact_context(
+        output_dir=tmp_path.as_posix(),
+        trader_type="stable",
+        utc_now_func=lambda: "2026-06-20T01:51:00Z",
+    )
+    assert stable["generated_at"] == "2026-06-20T01:51:00Z"
+    assert stable["trader_type_label"] == "stable"
+    assert stable["canonical_path"] == (tmp_path / "trading_plan_stable.json").as_posix()
+    assert stable["governed_path"] == (tmp_path / "trading_plan_governed_stable.json").as_posix()
+    assert stable["formal_baseline_path"] == ""
+    assert stable["formal_default_entry_path"] == ""
+
+
+def test_build_plan_artifact_runtime_context_uses_shared_helper_and_preserves_metadata(tmp_path: Path) -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    def load_market_env_plan_metadata(**kwargs):  # noqa: ANN003
+        assert kwargs["market_env_evidence"] == {"status": "ready"}
+        return {"market_env_status": "ready"}
+
+    def load_stock_selection_plan_metadata(**kwargs):  # noqa: ANN003
+        assert kwargs["snapshot"] == {"symbols": ["000001.SZ"]}
+        assert kwargs["snapshot_path"] == "runtime_data/snapshot.json"
+        return {"stock_selection_status": "ready"}
+
+    def load_rl_runtime_plan_metadata(**kwargs):  # noqa: ANN003
+        assert kwargs["trader_type"] == "stable"
+        return {"rl_runtime_status": "ready"}
+
+    out = gen._build_plan_artifact_runtime_context(
+        output_dir=tmp_path.as_posix(),
+        trader_type="stable",
+        utc_now_func=lambda: "2026-06-20T01:52:00Z",
+        market_env_evidence={"status": "ready"},
+        snapshot={"symbols": ["000001.SZ"]},
+        snapshot_path="runtime_data/snapshot.json",
+        load_market_env_plan_metadata=load_market_env_plan_metadata,
+        load_stock_selection_plan_metadata=load_stock_selection_plan_metadata,
+        load_rl_runtime_plan_metadata=load_rl_runtime_plan_metadata,
+    )
+
+    assert gen._build_plan_artifact_runtime_context is shared.build_plan_artifact_runtime_context
+    assert out["generated_at"] == "2026-06-20T01:52:00Z"
+    assert out["trader_type_label"] == "stable"
+    assert out["canonical_path"] == (tmp_path / "trading_plan_stable.json").as_posix()
+    assert out["governed_path"] == (tmp_path / "trading_plan_governed_stable.json").as_posix()
+    assert out["formal_baseline_path"] == ""
+    assert out["formal_default_entry_path"] == ""
+    assert out["market_env_metadata"] == {"market_env_status": "ready"}
+    assert out["stock_selection_metadata"] == {"stock_selection_status": "ready"}
+    assert out["rl_runtime_metadata"] == {"rl_runtime_status": "ready"}
+
+
+def test_unpack_plan_artifact_runtime_context_uses_shared_helper_and_coerces_fields() -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    out = gen._unpack_plan_artifact_runtime_context(
+        {
+            "generated_at": 123,
+            "trader_type_label": "default",
+            "market_env_metadata": {"status": "ready"},
+            "stock_selection_metadata": None,
+            "rl_runtime_metadata": {"version": "v1"},
+            "canonical_path": Path("reports/trader_plans/2026-06-20/trading_plan_default.json"),
+            "governed_path": "reports/trader_plans/2026-06-20/trading_plan_governed.json",
+            "formal_baseline_path": "",
+            "formal_default_entry_path": Path("reports/trader_plans/2026-06-20/trading_plan_default.json"),
+        }
+    )
+
+    assert gen._unpack_plan_artifact_runtime_context is shared.unpack_plan_artifact_runtime_context
+    assert out["generated_at"] == "123"
+    assert out["trader_type_label"] == "default"
+    assert out["market_env_metadata"] == {"status": "ready"}
+    assert out["stock_selection_metadata"] == {}
+    assert out["rl_runtime_metadata"] == {"version": "v1"}
+    assert out["canonical_path"] == "reports/trader_plans/2026-06-20/trading_plan_default.json"
+    assert out["governed_path"] == "reports/trader_plans/2026-06-20/trading_plan_governed.json"
+    assert out["formal_baseline_path"] == ""
+    assert out["formal_default_entry_path"] == "reports/trader_plans/2026-06-20/trading_plan_default.json"
 
 
 def test_build_held_add_experiment_compare_preview_keeps_order_and_limit() -> None:
@@ -938,6 +1517,58 @@ def test_should_build_held_add_experiment_keeps_trigger_contract() -> None:
     assert gen._should_build_held_add_experiment is held_helpers._should_build_held_add_experiment
 
 
+def test_resolve_held_add_experiment_context_uses_helper_and_preserves_trigger_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_held_action_helpers as held_helpers,
+    )
+
+    assert gen._resolve_held_add_experiment_context is held_helpers._resolve_held_add_experiment_context
+
+    explorer = gen._resolve_held_add_experiment_context(
+        plan_inputs={},
+        trader_type="explorer",
+    )
+    stable_enabled = gen._resolve_held_add_experiment_context(
+        plan_inputs={
+            "default": {
+                "portfolio_context": {
+                    "experiment_flags": {"stable_held_add": True, "other_flag": True},
+                }
+            }
+        },
+        trader_type="stable",
+    )
+    stable_disabled = gen._resolve_held_add_experiment_context(
+        plan_inputs={"default": {"portfolio_context": {"experiment_flags": {"stable_held_add": False}}}},
+        trader_type="stable",
+    )
+    default_context = gen._resolve_held_add_experiment_context(
+        plan_inputs={"default": {"portfolio_context": {"experiment_flags": {"_held_add": True}}}},
+        trader_type=None,
+    )
+
+    assert explorer == {
+        "trader_type_label": "explorer",
+        "experiment_flags": {},
+        "held_add_experiment_flag": "explorer_held_add",
+        "should_build": True,
+    }
+    assert stable_enabled == {
+        "trader_type_label": "stable",
+        "experiment_flags": {"stable_held_add": True, "other_flag": True},
+        "held_add_experiment_flag": "stable_held_add",
+        "should_build": True,
+    }
+    assert stable_disabled["should_build"] is False
+    assert default_context == {
+        "trader_type_label": "",
+        "experiment_flags": {"_held_add": True},
+        "held_add_experiment_flag": "",
+        "should_build": False,
+    }
+
+
 def test_build_held_add_experiment_plan_inputs_sets_flag_without_mutating_source() -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,
@@ -1001,6 +1632,47 @@ def test_build_held_add_experiment_diagnostics_keeps_shell_contract() -> None:
         "production_execution_allowed": False,
     }
     assert gen._build_held_add_experiment_diagnostics is held_helpers._build_held_add_experiment_diagnostics
+
+
+def test_attach_held_add_experiment_runtime_diagnostics_keeps_facts_only_fields() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_held_action_helpers as held_helpers,
+    )
+
+    diagnostics = {
+        "held_add_experiment": {
+            "enabled": True,
+            "scope": "explorer_minimal_held_add",
+        }
+    }
+
+    out = gen._attach_held_add_experiment_runtime_diagnostics(
+        exp_plan_diagnostics=diagnostics,
+        baseline_signals_list=[
+            {"symbol": "000001.SZ", "target_position": 0.1, "seat_action_mode": "held_reduce"},
+        ],
+        experiment_signals_list=[
+            {"symbol": "000001.SZ", "target_position": 0.25, "seat_action_mode": "active_buy"},
+        ],
+        exp_exec_diag={"status": "ready", "order_count": 1},
+    )
+
+    assert gen._attach_held_add_experiment_runtime_diagnostics is (
+        held_helpers._attach_held_add_experiment_runtime_diagnostics
+    )
+    assert out is diagnostics
+    assert out["held_add_experiment"]["target_position_compare_preview"] == [
+        {
+            "symbol": "000001.SZ",
+            "baseline_action": "sell",
+            "experiment_action": "buy",
+            "baseline_target_position": 0.1,
+            "experiment_target_position": 0.25,
+            "delta_target_position": 0.15,
+        }
+    ]
+    assert out["executable_orders"] == {"status": "ready", "order_count": 1}
 
 
 def test_build_held_add_experiment_full_plan_keeps_shell_contract() -> None:
@@ -1213,6 +1885,44 @@ def test_write_official_plan_outputs_keeps_full_plan_when_governed_not_preferred
     assert json.loads(canonical_path.read_text(encoding="utf-8")) == full_plan
 
 
+def test_write_generated_plan_artifacts_preserves_write_targets(tmp_path: Path) -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    full_plan = {"plan_metadata": {"plan_type": "official"}, "trading_plan": {"status": "baseline"}}
+    governed_plan = {"plan_metadata": {"plan_type": "governed"}, "trading_plan": {"status": "governed"}}
+    experiment_plan = {
+        "plan_metadata": {"plan_type": "held_add_experiment"},
+        "trading_plan": {"status": "experiment"},
+    }
+    canonical_path = tmp_path / "trading_plan_final.json"
+    baseline_path = tmp_path / "trading_plan_baseline.json"
+    default_path = tmp_path / "trading_plan_default.json"
+    governed_path = tmp_path / "trading_plan_governed_final.json"
+    experiment_path = tmp_path / "trading_plan_held_add_experiment_explorer.json"
+
+    gen._write_generated_plan_artifacts(
+        full_plan=full_plan,
+        canonical_path=canonical_path,
+        formal_baseline_path=baseline_path,
+        formal_default_entry_path=default_path,
+        prefer_governed_output=True,
+        governed_path=governed_path,
+        governed_full_plan=governed_plan,
+        held_add_experiment_path=experiment_path,
+        held_add_experiment_full_plan=experiment_plan,
+    )
+
+    assert gen._write_generated_plan_artifacts is shared.write_generated_plan_artifacts
+    assert json.loads(governed_path.read_text(encoding="utf-8")) == governed_plan
+    assert json.loads(baseline_path.read_text(encoding="utf-8")) == full_plan
+    assert json.loads(canonical_path.read_text(encoding="utf-8")) == governed_plan
+    assert json.loads(default_path.read_text(encoding="utf-8")) == governed_plan
+    assert json.loads(experiment_path.read_text(encoding="utf-8")) == experiment_plan
+
+
 def test_load_market_env_plan_metadata_prefers_pointer_values(tmp_path: Path, monkeypatch) -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_market_env as mod,
@@ -1243,6 +1953,33 @@ def test_load_market_env_plan_metadata_prefers_pointer_values(tmp_path: Path, mo
     assert out["pointer_generated_at"] == "2026-01-08T00:00:00+00:00"
 
 
+def test_extract_cost_price_by_symbol_from_account_config_uses_shared_helper() -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    assert (
+        gen._extract_cost_price_by_symbol_from_account_config
+        is shared.extract_cost_price_by_symbol_from_account_config
+    )
+    assert gen._extract_cost_price_by_symbol_from_account_config(
+        {
+            "positions": {
+                "000001.SZ": {"shares": 100, "cost_price": "12.3"},
+                "000002.SZ": {"shares": 50, "cost_price": 0},
+                "000003.SZ": {"shares": 20, "cost_price": -1},
+                "000004.SZ": {"shares": 10, "cost_price": "bad"},
+                "000005.SZ": {"shares": 1},
+                "000006.SZ": 1.0,
+                "": {"cost_price": 9.9},
+            }
+        }
+    ) == {"000001.SZ": 12.3}
+    assert gen._extract_cost_price_by_symbol_from_account_config({"positions": []}) == {}
+    assert gen._extract_cost_price_by_symbol_from_account_config(None) == {}
+
+
 def test_risk_trade_permissions_fills_defaults_from_status() -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_effective_limits as mod,
@@ -1254,6 +1991,16 @@ def test_risk_trade_permissions_fills_defaults_from_status() -> None:
     assert out["allow_reduce_sell"] is True
     assert out["allow_hold"] is True
     assert out["permission_mode"] == "sell_only"
+
+
+def test_generate_risk_permission_helpers_use_team_diagnostics_surface() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_team_diagnostics as diag,
+    )
+
+    assert gen._risk_trade_permissions is diag._risk_trade_permissions
+    assert gen._risk_blocks_all_order_building is diag._risk_blocks_all_order_building
 
 
 def test_risk_blocks_all_order_building_uses_permissions() -> None:

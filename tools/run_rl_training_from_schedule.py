@@ -452,6 +452,21 @@ def _safe_float(v: object) -> float | None:
         return None
 
 
+def _resolve_compare_baseline_manifest_metadata_from_run_id(run_id: str) -> tuple[str, str]:
+    run_id_text = str(run_id or "").strip()
+    if not run_id_text:
+        return "", ""
+    manifest_path = Path("runtime_data") / "training_runs" / run_id_text / "manifest.json"
+    if not manifest_path.exists():
+        return "", ""
+    try:
+        manifest = _read_json(manifest_path)
+    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
+        return "", ""
+    as_of_date = str(manifest.get("as_of_date") or "").strip()
+    return f"/app/{manifest_path.as_posix()}", as_of_date
+
+
 from tools import rl_training_schedule_audit_helpers as _rl_training_schedule_audit_helpers
 
 _rl_training_schedule_audit_helpers.configure_main_module(sys.modules[__name__])
@@ -544,7 +559,23 @@ def _build_trader_plan_context(
         meta.setdefault("selection_reuse_required", False)
         meta.setdefault("selection_reuse_summary_line", _build_selection_reuse_summary_line(run_id=""))
     if str(trader_type) in compare_baseline_map:
-        meta["compare_baseline_run_id"] = str(compare_baseline_map[str(trader_type)])
+        compare_baseline_run_id = str(compare_baseline_map[str(trader_type)])
+        meta["compare_baseline_run_id"] = compare_baseline_run_id
+        if not str(meta.get("compare_baseline_manifest_path") or "").strip():
+            baseline_manifest_path, baseline_as_of_date = _resolve_compare_baseline_manifest_metadata_from_run_id(
+                compare_baseline_run_id
+            )
+            if baseline_manifest_path:
+                meta["compare_baseline_manifest_path"] = baseline_manifest_path
+            if baseline_as_of_date and not str(meta.get("compare_baseline_as_of_date") or "").strip():
+                meta["compare_baseline_as_of_date"] = baseline_as_of_date
+    request_source = str(meta.get("request_source") or "").strip().lower()
+    request_purpose = str(meta.get("request_purpose") or "").strip().lower()
+    if (
+        request_source == "goal_current_formal_baseline_align"
+        or request_purpose.endswith("_same_day_current_formal_baseline_evidence")
+    ):
+        meta["disable_incumbent_continue"] = True
     if bool(args.force_disable_fundamental):
         meta["enable_fundamental"] = False
         meta.setdefault("fundamental_config", {})

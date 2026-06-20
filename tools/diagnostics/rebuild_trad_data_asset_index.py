@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from zservices.data.trad_data_asset_index_service import (
+from zservices.data.trad_data_asset_index.index_service import (
     DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION,
     get_trad_data_asset_index_collection,
     rebuild_trad_data_asset_index,

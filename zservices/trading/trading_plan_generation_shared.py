@@ -233,6 +233,27 @@ def snapshot_positions_symbol_count(snapshot: dict[str, Any] | None) -> int | No
         return None
 
 
+def extract_cost_price_by_symbol_from_account_config(
+    account_config: dict[str, Any] | None,
+) -> dict[str, float]:
+    out: dict[str, float] = {}
+    if not isinstance(account_config, dict):
+        return out
+    positions = account_config.get("positions")
+    if not isinstance(positions, dict):
+        return out
+    for symbol, row in positions.items():
+        if not symbol or not isinstance(row, dict) or "cost_price" not in row:
+            continue
+        try:
+            cost_price = float(row.get("cost_price") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            cost_price = 0.0
+        if cost_price > 0.0:
+            out[str(symbol)] = float(cost_price)
+    return out
+
+
 def load_recent_account_recovery_evidence(
     *,
     as_of_date: str,
@@ -466,6 +487,90 @@ def load_sector_reentry_evidence_from_snapshot(
     }
 
 
+def evaluate_market_recovery_evidence(
+    *,
+    market_env_evidence: dict[str, Any] | None,
+) -> dict[str, Any]:
+    from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
+
+    evidence = dict(market_env_evidence or {})
+    status = str(evidence.get("status") or "").strip().lower()
+    risk_level = str(evidence.get("risk_level") or "").strip().lower()
+    environment = str(evidence.get("environment") or "").strip().lower()
+    trend_direction = str(evidence.get("trend_direction") or "").strip().lower()
+    confidence = safe_float(evidence.get("confidence"), 0.0)
+    trend_strength = safe_float(evidence.get("trend_strength"), 0.0)
+    behavior_gate = evaluate_market_env_behavior_gate(evidence)
+    if status != "success":
+        return {
+            "status": "missing",
+            "tier": "weak",
+            "reason": "market_env_missing_or_failed",
+            "risk_level": risk_level or None,
+            "environment": environment or None,
+            "trend_direction": trend_direction or None,
+        }
+    if behavior_gate.get("allowed") is False:
+        return {
+            "status": "success",
+            "tier": "healing",
+            "reason": str(behavior_gate.get("reason") or "market_env_behavior_gate_noop"),
+            "risk_level": risk_level or None,
+            "environment": environment or None,
+            "trend_direction": trend_direction or None,
+            "confidence": float(confidence),
+            "trend_strength": float(trend_strength),
+            "market_env_behavior_gate": dict(behavior_gate),
+        }
+
+    hard_env_risk_off = (
+        environment in {"trend_down", "panic", "crash"}
+        and confidence >= 0.65
+        and trend_strength >= 0.03
+    )
+    hard_trend_risk_off = (
+        trend_direction in {"down", "downward"}
+        and confidence >= 0.65
+        and trend_strength >= 0.10
+    )
+    severe_down = risk_level == "high" or hard_env_risk_off or hard_trend_risk_off
+    if severe_down:
+        tier = "weak"
+        reason = "market_still_risk_off"
+    elif environment in {"trend_down", "panic", "crash"} or trend_direction in {"down", "downward"}:
+        tier = "healing"
+        reason = "risk_off_signal_low_confidence"
+    elif (
+        risk_level == "low"
+        and environment not in {"trend_down", "panic", "crash"}
+        and trend_direction not in {"down", "downward"}
+        and confidence >= 0.65
+    ):
+        tier = "strong"
+        reason = "market_recovery_confirmed"
+    else:
+        tier = "healing"
+        reason = "market_not_worsening"
+
+    return {
+        "status": "success",
+        "tier": str(tier),
+        "reason": str(reason),
+        "risk_level": risk_level or None,
+        "environment": environment or None,
+        "trend_direction": trend_direction or None,
+        "confidence": float(confidence),
+        "trend_strength": float(trend_strength),
+        "market_env_behavior_gate": dict(behavior_gate),
+        "hard_risk_off_thresholds": {
+            "env_confidence_floor": 0.65,
+            "env_trend_strength_floor": 0.03,
+            "trend_confidence_floor": 0.65,
+            "trend_trend_strength_floor": 0.10,
+        },
+    }
+
+
 def utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
@@ -473,6 +578,20 @@ def utc_now_iso() -> str:
 def is_canonical_default_team_plan(trader_type: str | None) -> bool:
     label = str(trader_type or "").strip()
     return trader_type is None or label == "default"
+
+
+def resolve_governance_cap_factor(governance: dict[str, Any] | None) -> float:
+    if governance is None:
+        return 1.0
+    try:
+        return float(governance.get("cap_factor", 1.0) or 1.0)
+    except (TypeError, ValueError, OverflowError):
+        return 1.0
+
+
+def should_build_governed_plan_artifact(governance: dict[str, Any] | None) -> bool:
+    cap = resolve_governance_cap_factor(governance)
+    return bool(governance is not None and cap > 0.0 and cap < 1.0)
 
 
 def build_plan_metadata(
@@ -505,6 +624,28 @@ def build_plan_metadata(
     if held_add_experiment:
         out["held_add_experiment"] = True
     return out
+
+
+def load_plan_artifact_metadata(
+    *,
+    market_env_evidence: dict[str, Any] | None,
+    snapshot: dict[str, Any] | None,
+    snapshot_path: str,
+    trader_type_label: str,
+    load_market_env_plan_metadata: Callable[..., dict[str, Any]],
+    load_stock_selection_plan_metadata: Callable[..., dict[str, Any]],
+    load_rl_runtime_plan_metadata: Callable[..., dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    return {
+        "market_env_metadata": load_market_env_plan_metadata(
+            market_env_evidence=market_env_evidence,
+        ),
+        "stock_selection_metadata": load_stock_selection_plan_metadata(
+            snapshot=snapshot if isinstance(snapshot, dict) else None,
+            snapshot_path=str(snapshot_path or ""),
+        ),
+        "rl_runtime_metadata": load_rl_runtime_plan_metadata(trader_type=str(trader_type_label or "default")),
+    }
 
 
 def build_official_full_plan(
@@ -710,6 +851,73 @@ def resolve_plan_output_paths(output_dir: str, trader_type: str | None) -> dict[
     }
 
 
+def build_plan_artifact_context(
+    *,
+    output_dir: str,
+    trader_type: str | None,
+    utc_now_func: Callable[[], str],
+) -> dict[str, Any]:
+    plan_output_paths = resolve_plan_output_paths(output_dir, trader_type)
+    return {
+        "generated_at": str(utc_now_func()),
+        "trader_type_label": str(trader_type) if trader_type else "default",
+        "plan_output_paths": dict(plan_output_paths),
+        "canonical_path": str(plan_output_paths["canonical_path"]),
+        "governed_path": str(plan_output_paths["governed_path"]),
+        "formal_baseline_path": str(plan_output_paths["formal_baseline_path"]),
+        "formal_default_entry_path": str(plan_output_paths["formal_default_entry_path"]),
+    }
+
+
+def build_plan_artifact_runtime_context(
+    *,
+    output_dir: str,
+    trader_type: str | None,
+    utc_now_func: Callable[[], str],
+    market_env_evidence: dict[str, Any] | None,
+    snapshot: dict[str, Any] | None,
+    snapshot_path: str,
+    load_market_env_plan_metadata: Callable[..., dict[str, Any]],
+    load_stock_selection_plan_metadata: Callable[..., dict[str, Any]],
+    load_rl_runtime_plan_metadata: Callable[..., dict[str, Any]],
+) -> dict[str, Any]:
+    artifact_context = build_plan_artifact_context(
+        output_dir=output_dir,
+        trader_type=trader_type,
+        utc_now_func=utc_now_func,
+    )
+    trader_type_label = str(artifact_context["trader_type_label"])
+    artifact_metadata = load_plan_artifact_metadata(
+        market_env_evidence=market_env_evidence,
+        snapshot=snapshot if isinstance(snapshot, dict) else None,
+        snapshot_path=snapshot_path,
+        trader_type_label=trader_type_label,
+        load_market_env_plan_metadata=load_market_env_plan_metadata,
+        load_stock_selection_plan_metadata=load_stock_selection_plan_metadata,
+        load_rl_runtime_plan_metadata=load_rl_runtime_plan_metadata,
+    )
+    return {
+        **dict(artifact_context),
+        "market_env_metadata": dict(artifact_metadata.get("market_env_metadata") or {}),
+        "stock_selection_metadata": dict(artifact_metadata.get("stock_selection_metadata") or {}),
+        "rl_runtime_metadata": dict(artifact_metadata.get("rl_runtime_metadata") or {}),
+    }
+
+
+def unpack_plan_artifact_runtime_context(context: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "generated_at": str(context["generated_at"]),
+        "trader_type_label": str(context["trader_type_label"]),
+        "market_env_metadata": dict(context.get("market_env_metadata") or {}),
+        "stock_selection_metadata": dict(context.get("stock_selection_metadata") or {}),
+        "rl_runtime_metadata": dict(context.get("rl_runtime_metadata") or {}),
+        "canonical_path": str(context["canonical_path"]),
+        "governed_path": str(context["governed_path"]),
+        "formal_baseline_path": str(context["formal_baseline_path"]),
+        "formal_default_entry_path": str(context["formal_default_entry_path"]),
+    }
+
+
 def write_plan_json(path: str | Path, payload: dict[str, Any]) -> None:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
@@ -730,6 +938,32 @@ def write_official_plan_outputs(
     write_plan_json(canonical_path, adopted_plan)
     if formal_default_entry_path:
         write_plan_json(formal_default_entry_path, adopted_plan)
+
+
+def write_generated_plan_artifacts(
+    *,
+    full_plan: dict[str, Any],
+    canonical_path: str | Path,
+    formal_baseline_path: str | Path | None,
+    formal_default_entry_path: str | Path | None,
+    prefer_governed_output: bool,
+    governed_path: str | Path,
+    governed_full_plan: dict[str, Any] | None,
+    held_add_experiment_path: str | Path | None,
+    held_add_experiment_full_plan: dict[str, Any] | None,
+) -> None:
+    if governed_full_plan is not None:
+        write_plan_json(governed_path, governed_full_plan)
+    write_official_plan_outputs(
+        full_plan=full_plan,
+        canonical_path=canonical_path,
+        formal_baseline_path=formal_baseline_path,
+        formal_default_entry_path=formal_default_entry_path,
+        prefer_governed_output=bool(prefer_governed_output),
+        governed_full_plan=governed_full_plan,
+    )
+    if held_add_experiment_full_plan is not None and held_add_experiment_path:
+        write_plan_json(held_add_experiment_path, held_add_experiment_full_plan)
 
 
 def build_trading_plan_result(
@@ -1274,9 +1508,16 @@ _resolve_cost_model = resolve_cost_model
 _build_cost_model_snapshot = build_cost_model_snapshot
 _build_governed_full_plan = build_governed_full_plan
 _build_official_full_plan = build_official_full_plan
+_resolve_governance_cap_factor = resolve_governance_cap_factor
+_should_build_governed_plan_artifact = should_build_governed_plan_artifact
+_build_plan_artifact_context = build_plan_artifact_context
+_build_plan_artifact_runtime_context = build_plan_artifact_runtime_context
+_unpack_plan_artifact_runtime_context = unpack_plan_artifact_runtime_context
 _build_plan_metadata = build_plan_metadata
+_load_plan_artifact_metadata = load_plan_artifact_metadata
 _build_trading_plan_result = build_trading_plan_result
 _build_success_trading_plan_result = build_success_trading_plan_result
+_write_generated_plan_artifacts = write_generated_plan_artifacts
 _ensure_dir = ensure_dir
 _date_minus_days = date_minus_days
 _find_stock_selector_registry_entry = find_stock_selector_registry_entry
@@ -1302,6 +1543,8 @@ _build_signals_summary = build_signals_summary
 _build_plan_summary = build_plan_summary
 _extract_stock_selection_snapshot_path = extract_stock_selection_snapshot_path
 _extract_excluded_symbols_from_plan_inputs_payload = extract_excluded_symbols_from_plan_inputs_payload
+_extract_cost_price_by_symbol_from_account_config = extract_cost_price_by_symbol_from_account_config
+_evaluate_market_recovery_evidence = evaluate_market_recovery_evidence
 _attach_contract_validation = attach_contract_validation
 _attach_snapshot_universe_exclusions_to_plan_diagnostics = (
     attach_snapshot_universe_exclusions_to_plan_diagnostics
@@ -1315,6 +1558,9 @@ __all__ = [
     "build_cost_model_snapshot",
     "build_governed_full_plan",
     "build_official_full_plan",
+    "build_plan_artifact_context",
+    "build_plan_artifact_runtime_context",
+    "unpack_plan_artifact_runtime_context",
     "build_plan_metadata",
     "build_plan_summary",
     "build_signals_summary",
@@ -1324,7 +1570,9 @@ __all__ = [
     "dedup_keep_order",
     "effective_limits_module",
     "ensure_dir",
+    "evaluate_market_recovery_evidence",
     "extract_excluded_symbols_from_plan_inputs_payload",
+    "extract_cost_price_by_symbol_from_account_config",
     "extract_stock_selection_snapshot_path",
     "filter_stock_selection_snapshot_excluding_symbols",
     "find_stock_selector_registry_entry",
@@ -1335,6 +1583,7 @@ __all__ = [
     "governed_plan_path_for",
     "held_add_experiment_plan_path_for",
     "load_rl_runtime_plan_metadata",
+    "load_plan_artifact_metadata",
     "load_stock_selection_plan_metadata",
     "market_env_module",
     "norm_path",
@@ -1346,35 +1595,47 @@ __all__ = [
     "resolve_existing_formal_team_plan_path",
     "resolve_cost_model",
     "resolve_generation_runtime_helpers",
+    "resolve_governance_cap_factor",
     "resolve_plan_output_paths",
     "resolve_plan_generation_targets",
     "safe_float",
+    "should_build_governed_plan_artifact",
     "snapshot_positions_symbol_count",
     "to_jsonable",
     "trading_plan_generation_service_module",
     "try_load_json",
     "try_read_json_dict",
     "utc_now_iso",
+    "write_generated_plan_artifacts",
     "_attach_contract_validation",
     "_attach_snapshot_universe_exclusions_to_plan_diagnostics",
     "_build_cost_model_snapshot",
     "_build_governed_full_plan",
     "_build_official_full_plan",
+    "_resolve_governance_cap_factor",
+    "_should_build_governed_plan_artifact",
+    "_build_plan_artifact_context",
+    "_build_plan_artifact_runtime_context",
+    "_unpack_plan_artifact_runtime_context",
     "_build_plan_metadata",
     "_build_plan_summary",
     "_build_signals_summary",
     "_build_success_trading_plan_result",
     "_build_trading_plan_result",
+    "_write_generated_plan_artifacts",
     "_date_minus_days",
     "_dedup_keep_order",
     "_effective_limits",
     "_ensure_dir",
     "_extract_excluded_symbols_from_plan_inputs_payload",
+    "_extract_cost_price_by_symbol_from_account_config",
+    "_evaluate_market_recovery_evidence",
     "_extract_stock_selection_snapshot_path",
     "_filter_stock_selection_snapshot_excluding_symbols",
     "_find_stock_selector_registry_entry",
     "_GenerationRuntimeHelpers",
     "_load_rl_runtime_plan_metadata",
+    "_load_plan_artifact_metadata",
     "_load_stock_selection_plan_metadata",
     "_market_env",
     "_norm_path",
