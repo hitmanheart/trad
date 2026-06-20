@@ -24,19 +24,22 @@ from pathlib import Path
 from typing import Any
 
 from tools import rl_manual_compat_registry_helpers as _registry_helpers, rl_manual_compat_runtime_helpers as _runtime_helpers
-from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
-from tools.rl_formal_batch_runner import _ensure_allow_diagnostic_schedule_flag
+from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts  # noqa: F401 - used by manual runtime hooks.
+from tools.rl_formal_batch_runner import (  # noqa: F401 - used by inner-command module hooks.
+    _ensure_allow_diagnostic_schedule_flag,
+)
 from tools.rl_manual_compat_runtime_helpers import (
     _REPORT_ROOT,
     _build_high_budget_batch_finished_event_detail,
     _build_high_budget_child_progress_update,
     _build_high_budget_pass_completed_event_detail,
-    _build_high_budget_pass_failure_report,
+    _build_high_budget_pass_failure_exit_kwargs,
+    _build_high_budget_pass_failure_report,  # noqa: F401 - kept for legacy high-budget import surface.
     _build_high_budget_pass_report_entry,
     _build_high_budget_pass_started_event_detail,
-    _build_high_budget_preflight_block_report,
+    _build_high_budget_preflight_block_exit_kwargs_from_args,
+    _build_high_budget_preflight_block_report_from_args,  # noqa: F401 - kept for legacy high-budget import surface.
     _build_high_budget_preflight_passed_event_detail,
-    _build_high_budget_profile_from_args,
     _build_high_budget_report_profile_from_args,
     _build_high_budget_runtime_exception_event_detail,
     _build_high_budget_success_report,
@@ -44,7 +47,7 @@ from tools.rl_manual_compat_runtime_helpers import (
     _build_legacy_release_gate_summary,  # noqa: F401 - kept for legacy high-budget import surface.
     _build_per_trader_min_profile_summary,
     _build_registry_write_gate_summary_line,  # noqa: F401 - kept for legacy high-budget import surface.
-    _build_screening_failure_report,
+    _build_screening_failure_report,  # noqa: F401 - used by manual runtime hooks.
     _build_screening_profile_from_args,
     _estimate_high_budget_eta_from_child_task,  # noqa: F401 - kept for legacy high-budget import surface.
     _exit_pass_failure,
@@ -52,9 +55,9 @@ from tools.rl_manual_compat_runtime_helpers import (
     _extract_child_batch_payload,
     _extract_profitability_after_fee,  # noqa: F401 - kept for legacy high-budget import surface.
     _extract_turnover_cost_ratio,  # noqa: F401 - kept for legacy high-budget import surface.
-    _load_monthly_return_summary_for_trader,
+    _load_monthly_return_summary_for_trader,  # noqa: F401 - used by manual runtime hooks.
     _parse_batch_stdout,  # noqa: F401 - kept for legacy high-budget import surface.
-    _persist_and_print_screening_failure,
+    _persist_and_print_screening_failure,  # noqa: F401 - used by manual runtime hooks.
     _persist_high_budget_report,
     _print_terminal_summary,
     _read_json,
@@ -63,7 +66,7 @@ from tools.rl_manual_compat_runtime_helpers import (
     _write_high_budget_receipt,
     _write_json,
 )
-from tools.rl_training_schedule_audit_helpers import (
+from tools.rl_training_schedule_audit_helpers import (  # noqa: F401 - used by inner-command module hooks.
     _selected_reward_candidate_traders_requiring_regression,
 )
 from tools.run_rl_training_from_schedule import (
@@ -74,7 +77,7 @@ from zinfra.utils import run_receipts as _run_receipts
 from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
 from zservices.training.training_activity_runtime import (
     remove_active_training_task,
-    upsert_active_training_task,
+    upsert_active_training_task,  # noqa: F401 - used by active-task module hooks.
 )
 
 best_effort_write_run_receipt = _run_receipts.best_effort_write_run_receipt
@@ -104,6 +107,12 @@ _build_initial_paired_same_pool_diagnostic_summary = _runtime_helpers._build_ini
 _build_paired_same_pool_diagnostic_availability = _runtime_helpers._build_paired_same_pool_diagnostic_availability
 _rank_screening_candidate_report = _runtime_helpers._rank_screening_candidate_report
 _select_screening_candidates_from_batch = _runtime_helpers._select_screening_candidates_from_batch
+_build_high_budget_profile_from_args = (  # noqa: F401 - kept for legacy high-budget import surface.
+    _runtime_helpers._build_high_budget_profile_from_args
+)
+_build_high_budget_preflight_block_report = (  # noqa: F401 - kept for legacy high-budget import surface.
+    _runtime_helpers._build_high_budget_preflight_block_report
+)
 _build_pass_search_signature = _runtime_helpers._build_pass_search_signature  # noqa: F401 - legacy import surface.
 _build_high_budget_final_execution_summary = _runtime_helpers._build_high_budget_final_execution_summary  # noqa: F401 - legacy import surface.
 _build_search_reuse_diagnostics = _runtime_helpers._build_search_reuse_diagnostics  # noqa: F401 - legacy import surface.
@@ -169,24 +178,14 @@ HIGH_BUDGET_TOPLEVEL_EXCEPTIONS = (
 
 
 def _publish_high_budget_progress_update(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    return _runtime_helpers._publish_high_budget_progress_update_with_active_task_runtime(
-        *args,
-        active_task_runtime=_runtime_helpers._build_high_budget_active_task_runtime(
-            remove_active_training_task_func=remove_active_training_task,
-            upsert_active_training_task_func=upsert_active_training_task,
-        ),
-        **kwargs,
+    return _runtime_helpers._publish_high_budget_progress_update_with_module_hooks(
+        *args, module_hooks=globals(), **kwargs
     )
 
 
 def _finalize_stale_high_budget_progress(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    return _runtime_helpers._finalize_stale_high_budget_progress_with_active_task_runtime(
-        *args,
-        active_task_runtime=_runtime_helpers._build_high_budget_active_task_runtime(
-            remove_active_training_task_func=remove_active_training_task,
-            upsert_active_training_task_func=upsert_active_training_task,
-        ),
-        **kwargs,
+    return _runtime_helpers._finalize_stale_high_budget_progress_with_module_hooks(
+        *args, module_hooks=globals(), **kwargs
     )
 
 
@@ -194,6 +193,18 @@ _build_high_budget_schedule = _runtime_helpers._build_high_budget_schedule
 _build_high_budget_pass_schedule = _runtime_helpers._build_high_budget_pass_schedule
 _run_screening_schedule_once = _runtime_helpers._run_screening_schedule_once
 _run_paired_same_pool_diagnostic_once = _runtime_helpers._run_paired_same_pool_diagnostic_once
+
+
+def _build_manual_trader_report_runtime() -> dict[str, Any]:
+    return _runtime_helpers._build_manual_trader_report_runtime_from_module_hooks(globals())
+
+
+def _build_manual_paired_same_pool_diagnostic_runtime() -> dict[str, Any]:
+    return _runtime_helpers._build_manual_paired_same_pool_diagnostic_runtime_from_module_hooks(globals())
+
+
+def _build_manual_high_budget_screening_stage_runtime() -> dict[str, Any]:
+    return _runtime_helpers._build_manual_high_budget_screening_stage_runtime_from_module_hooks(globals())
 
 
 def _summarize_paired_same_pool_diagnostic_batch(
@@ -224,14 +235,7 @@ def _build_pass_trader_reports(
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
     return _runtime_helpers._build_pass_trader_reports_with_runtime(
         *args,
-        trader_report_runtime={
-            "_extract_child_batch_payload": _extract_child_batch_payload,
-            "_load_manifest_metadata": _load_manifest_metadata,
-            "_load_monthly_return_summary_for_trader": _load_monthly_return_summary_for_trader,
-            "build_rl_evaluation_p1_facts": build_rl_evaluation_p1_facts,
-            "_extract_registry_incumbent_artifact_id": _extract_registry_incumbent_artifact_id,
-            "_extract_bootstrap_incumbent_artifact_id": _extract_bootstrap_incumbent_artifact_id,
-        },
+        trader_report_runtime=_build_manual_trader_report_runtime(),
         **kwargs,
     )
 
@@ -242,14 +246,7 @@ def _build_trader_report(
 ) -> dict[str, Any]:
     return _runtime_helpers._build_trader_report_with_runtime(
         *args,
-        trader_report_runtime={
-            "_load_manifest_metadata": _load_manifest_metadata,
-            "_extract_child_batch_payload": _extract_child_batch_payload,
-            "_load_monthly_return_summary_for_trader": _load_monthly_return_summary_for_trader,
-            "build_rl_evaluation_p1_facts": build_rl_evaluation_p1_facts,
-            "_extract_registry_incumbent_artifact_id": _extract_registry_incumbent_artifact_id,
-            "_extract_bootstrap_incumbent_artifact_id": _extract_bootstrap_incumbent_artifact_id,
-        },
+        trader_report_runtime=_build_manual_trader_report_runtime(),
         **kwargs,
     )
 
@@ -262,18 +259,13 @@ def _build_high_budget_inner_training_command(
     traders: list[str],
     seed: int,
 ) -> list[str]:
-    return _runtime_helpers._build_high_budget_inner_training_command_with_hooks(
+    return _runtime_helpers._build_high_budget_inner_training_command_with_module_hooks(
         args=args,
         derived_schedule=derived_schedule,
         generated_schedule_path=generated_schedule_path,
         traders=traders,
         seed=seed,
-        command_hooks={
-            "_selected_reward_candidate_traders_requiring_regression": (
-                _selected_reward_candidate_traders_requiring_regression
-            ),
-            "_ensure_allow_diagnostic_schedule_flag": _ensure_allow_diagnostic_schedule_flag,
-        },
+        module_hooks=globals(),
     )
 
 
@@ -307,18 +299,7 @@ def _run_high_budget_screening_stage(
         market_env_preflight=market_env_preflight,
         plan_input_consistency_preflight=plan_input_consistency_preflight,
         selector_quality_quickcheck=selector_quality_quickcheck,
-        screening_stage_runtime={
-            "_build_initial_screening_summary": _build_initial_screening_summary,
-            "_build_high_budget_screening_schedule": _build_high_budget_screening_schedule,
-            "_REPORT_ROOT": _REPORT_ROOT,
-            "_run_screening_schedule_once": _run_screening_schedule_once,
-            "_build_screening_run_summary_update": _build_screening_run_summary_update,
-            "_build_screening_failure_report": _build_screening_failure_report,
-            "_persist_and_print_screening_failure": _persist_and_print_screening_failure,
-            "_select_screening_candidates_from_batch": _select_screening_candidates_from_batch,
-            "_build_continue_overrides_from_trader_reports": _build_continue_overrides_from_trader_reports,
-            "_build_screening_completion_summary_update": _build_screening_completion_summary_update,
-        },
+        screening_stage_runtime=_build_manual_high_budget_screening_stage_runtime(),
     )
 
 
@@ -334,23 +315,15 @@ def main() -> int:
     receipt_id = f"rl_high_budget_training_{bid}"
     base_schedule_path = Path(str(args.base_schedule_path))
     base_schedule = _read_json(base_schedule_path)
-    derived_schedule = _build_high_budget_schedule(
+    generated_schedule_path, derived_schedule = _build_high_budget_pass_schedule(
+        args=args,
+        report_root=_REPORT_ROOT,
+        bid=bid,
         base_schedule=base_schedule,
         traders=traders,
-        observation_schema_version=str(args.observation_schema_version or "").strip() or None,
-        formal_repeat_runs=int(args.formal_repeat_runs),
-        stage1_timesteps=int(args.stage1_timesteps),
-        stage2_timesteps=int(args.stage2_timesteps),
-        eval_episodes=int(args.eval_episodes),
-        disable_shadow_reset=bool(args.disable_shadow_reset),
-        disable_incumbent_continue=bool(args.disable_incumbent_continue),
-        base_seed=int(args.base_seed),
         pass_index=1,
-        pass_seed_stride=int(args.pass_seed_stride),
-        continue_overrides_by_trader={},
+        continue_overrides={},
     )
-    _GENERATED_SCHEDULE_DIR.mkdir(parents=True, exist_ok=True)
-    generated_schedule_path = _GENERATED_SCHEDULE_DIR / f"{bid}__pass1.json"
 
     coverage = _collect_local_index_daily_coverage(dataset_dir=Path("trad_data/unified/raw/index/daily"))
     preflight = _build_index_daily_preflight(coverage=coverage, as_of_date=str(args.as_of_date or "").strip())
@@ -384,140 +357,114 @@ def main() -> int:
     _write_json(generated_schedule_path, derived_schedule)
 
     if str(preflight.get("status") or "") != "ready" and not bool(args.allow_index_daily_attention):
-        report = _build_high_budget_preflight_block_report(
-            bid=bid,
-            reason="index_daily_not_ready",
-            traders=traders,
-            base_schedule_path=base_schedule_path,
-            generated_schedule_path=generated_schedule_path,
-            preflight=preflight,
-            market_env_preflight=market_env_preflight,
-            plan_input_consistency_preflight=plan_input_consistency_preflight,
-            selector_quality_quickcheck=selector_quality_quickcheck,
-            profile=_build_high_budget_profile_from_args(args),
-        )
         return _exit_preflight_block(
-            bid=bid,
-            report=report,
-            traders=traders,
-            args=args,
-            receipt_id=receipt_id,
-            generated_schedule_path=generated_schedule_path,
-            reason="index_daily_not_ready",
-            last_event="index_daily_not_ready",
-            last_event_detail={"preflight": dict(preflight)},
-            started_at_utc="",
-            current_pass_index=None,
-            total_units=len(traders) * max(1, int(args.sequential_passes)),
-            receipt_payload_extra={
-                "preflight": dict(preflight),
-                "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
-            },
-            emit_receipt=True,
-            emit_summary=True,
+            **_build_high_budget_preflight_block_exit_kwargs_from_args(
+                bid=bid,
+                reason="index_daily_not_ready",
+                traders=traders,
+                base_schedule_path=base_schedule_path,
+                generated_schedule_path=generated_schedule_path,
+                preflight=preflight,
+                market_env_preflight=market_env_preflight,
+                plan_input_consistency_preflight=plan_input_consistency_preflight,
+                selector_quality_quickcheck=selector_quality_quickcheck,
+                args=args,
+                receipt_id=receipt_id,
+                last_event="index_daily_not_ready",
+                last_event_detail={"preflight": dict(preflight)},
+                started_at_utc="",
+                current_pass_index=None,
+                receipt_payload_extra={
+                    "preflight": dict(preflight),
+                    "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
+                },
+                emit_receipt=True,
+                emit_summary=True,
+            )
         )
 
     if bool(plan_input_consistency_preflight.get("blocked")):
-        report = _build_high_budget_preflight_block_report(
-            bid=bid,
-            reason=str(plan_input_consistency_preflight.get("reason") or "stale_plan_inputs_after_refresh"),
-            message=str(plan_input_consistency_preflight.get("summary_line") or ""),
-            traders=traders,
-            base_schedule_path=base_schedule_path,
-            generated_schedule_path=generated_schedule_path,
-            preflight=preflight,
-            market_env_preflight=market_env_preflight,
-            plan_input_consistency_preflight=plan_input_consistency_preflight,
-            selector_quality_quickcheck=selector_quality_quickcheck,
-            profile=_build_high_budget_profile_from_args(args),
-        )
         return _exit_preflight_block(
-            bid=bid,
-            report=report,
-            traders=traders,
-            args=args,
-            receipt_id=receipt_id,
-            generated_schedule_path=generated_schedule_path,
-            reason=str(report.get("reason") or ""),
-            last_event="blocked",
-            last_event_detail={"reason": str(report.get("reason") or "")},
-            started_at_utc=_utc_now_iso(),
-            current_pass_index=1,
-            total_units=len(traders) * max(1, int(args.sequential_passes)),
+            **_build_high_budget_preflight_block_exit_kwargs_from_args(
+                bid=bid,
+                reason=str(plan_input_consistency_preflight.get("reason") or "stale_plan_inputs_after_refresh"),
+                message=str(plan_input_consistency_preflight.get("summary_line") or ""),
+                traders=traders,
+                base_schedule_path=base_schedule_path,
+                generated_schedule_path=generated_schedule_path,
+                preflight=preflight,
+                market_env_preflight=market_env_preflight,
+                plan_input_consistency_preflight=plan_input_consistency_preflight,
+                selector_quality_quickcheck=selector_quality_quickcheck,
+                args=args,
+                receipt_id=receipt_id,
+                last_event="blocked",
+                last_event_detail={
+                    "reason": str(plan_input_consistency_preflight.get("reason") or "stale_plan_inputs_after_refresh")
+                },
+                started_at_utc=_utc_now_iso(),
+                current_pass_index=1,
+            )
         )
 
     if bool(selector_quality_quickcheck.get("stop_training_recommended")) and not bool(args.allow_selector_quality_risk):
-        report = _build_high_budget_preflight_block_report(
-            bid=bid,
-            reason="selector_quality_pause_recommended",
-            message=str(selector_quality_quickcheck.get("summary_line") or ""),
-            traders=traders,
-            base_schedule_path=base_schedule_path,
-            generated_schedule_path=generated_schedule_path,
-            preflight=preflight,
-            market_env_preflight=market_env_preflight,
-            plan_input_consistency_preflight=plan_input_consistency_preflight,
-            selector_quality_quickcheck=selector_quality_quickcheck,
-            profile=_build_high_budget_profile_from_args(args),
-            extra_fields={"override_hint": "--allow-selector-quality-risk"},
-        )
         return _exit_preflight_block(
-            bid=bid,
-            report=report,
-            traders=traders,
-            args=args,
-            receipt_id=receipt_id,
-            generated_schedule_path=generated_schedule_path,
-            reason="selector_quality_pause_recommended",
-            last_event="selector_quality_pause_recommended",
-            last_event_detail={"summary_line": str(selector_quality_quickcheck.get("summary_line") or "")},
-            started_at_utc=_utc_now_iso(),
-            current_pass_index=1,
-            total_units=len(traders) * max(1, int(args.sequential_passes)),
-            receipt_payload_extra={
-                "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
-            },
-            emit_receipt=True,
-            emit_summary=True,
+            **_build_high_budget_preflight_block_exit_kwargs_from_args(
+                bid=bid,
+                reason="selector_quality_pause_recommended",
+                message=str(selector_quality_quickcheck.get("summary_line") or ""),
+                traders=traders,
+                base_schedule_path=base_schedule_path,
+                generated_schedule_path=generated_schedule_path,
+                preflight=preflight,
+                market_env_preflight=market_env_preflight,
+                plan_input_consistency_preflight=plan_input_consistency_preflight,
+                selector_quality_quickcheck=selector_quality_quickcheck,
+                args=args,
+                receipt_id=receipt_id,
+                last_event="selector_quality_pause_recommended",
+                last_event_detail={"summary_line": str(selector_quality_quickcheck.get("summary_line") or "")},
+                started_at_utc=_utc_now_iso(),
+                current_pass_index=1,
+                extra_fields={"override_hint": "--allow-selector-quality-risk"},
+                receipt_payload_extra={
+                    "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
+                },
+                emit_receipt=True,
+                emit_summary=True,
+            )
         )
 
     if bool(args.require_continue_source) and blocked_continue_traders:
-        report = _build_high_budget_preflight_block_report(
-            bid=bid,
-            reason="continue_source_not_ready",
-            traders=traders,
-            base_schedule_path=base_schedule_path,
-            generated_schedule_path=generated_schedule_path,
-            preflight=preflight,
-            market_env_preflight=market_env_preflight,
-            plan_input_consistency_preflight=plan_input_consistency_preflight,
-            selector_quality_quickcheck=selector_quality_quickcheck,
-            profile=_build_high_budget_profile_from_args(args),
-            extra_fields={
-                "continue_source_preflight": _build_continue_source_preflight_payload(
-                    required=True,
-                    observation_schema_version=str(args.observation_schema_version or ""),
-                    blocked_continue_traders=blocked_continue_traders,
-                    continue_source_snapshot=continue_source_snapshot,
-                ),
-            },
-        )
         return _exit_preflight_block(
-            bid=bid,
-            report=report,
-            traders=traders,
-            args=args,
-            receipt_id=receipt_id,
-            generated_schedule_path=generated_schedule_path,
-            reason="continue_source_not_ready",
-            last_event="continue_source_not_ready",
-            last_event_detail={"blocked_traders": list(blocked_continue_traders)},
-            started_at_utc="",
-            current_pass_index=None,
-            total_units=len(traders) * max(1, int(args.sequential_passes)),
-            receipt_payload_extra={"blocked_traders": list(blocked_continue_traders)},
-            emit_receipt=True,
-            emit_summary=True,
+            **_build_high_budget_preflight_block_exit_kwargs_from_args(
+                bid=bid,
+                reason="continue_source_not_ready",
+                traders=traders,
+                base_schedule_path=base_schedule_path,
+                generated_schedule_path=generated_schedule_path,
+                preflight=preflight,
+                market_env_preflight=market_env_preflight,
+                plan_input_consistency_preflight=plan_input_consistency_preflight,
+                selector_quality_quickcheck=selector_quality_quickcheck,
+                args=args,
+                receipt_id=receipt_id,
+                last_event="continue_source_not_ready",
+                last_event_detail={"blocked_traders": list(blocked_continue_traders)},
+                started_at_utc="",
+                current_pass_index=None,
+                extra_fields={
+                    "continue_source_preflight": _build_continue_source_preflight_payload(
+                        required=True,
+                        observation_schema_version=str(args.observation_schema_version or ""),
+                        blocked_continue_traders=blocked_continue_traders,
+                        continue_source_snapshot=continue_source_snapshot,
+                    ),
+                },
+                receipt_payload_extra={"blocked_traders": list(blocked_continue_traders)},
+                emit_receipt=True,
+                emit_summary=True,
+            )
         )
 
     paired_same_pool_diagnostic_summary: dict[str, Any] = _build_initial_paired_same_pool_diagnostic_summary(
@@ -542,22 +489,15 @@ def main() -> int:
     if screening_exit_code is not None:
         return int(screening_exit_code)
 
-    derived_schedule = _build_high_budget_schedule(
+    generated_schedule_path, derived_schedule = _build_high_budget_pass_schedule(
+        args=args,
+        report_root=_REPORT_ROOT,
+        bid=bid,
         base_schedule=base_schedule,
         traders=traders,
-        observation_schema_version=str(args.observation_schema_version or "").strip() or None,
-        formal_repeat_runs=int(args.formal_repeat_runs),
-        stage1_timesteps=int(args.stage1_timesteps),
-        stage2_timesteps=int(args.stage2_timesteps),
-        eval_episodes=int(args.eval_episodes),
-        disable_shadow_reset=bool(args.disable_shadow_reset),
-        disable_incumbent_continue=bool(args.disable_incumbent_continue),
-        base_seed=int(args.base_seed),
         pass_index=1,
-        pass_seed_stride=int(args.pass_seed_stride),
-        continue_overrides_by_trader=initial_continue_overrides,
+        continue_overrides=initial_continue_overrides,
     )
-    _write_json(generated_schedule_path, derived_schedule)
 
     command = _build_high_budget_inner_training_command(
         args=args,
@@ -729,72 +669,63 @@ def main() -> int:
             stdout, stderr = proc.communicate()
             active_proc = None
             if int(proc.returncode) != 0:
-                report = _build_high_budget_pass_failure_report(
-                    status="failed",
-                    bid=bid,
-                    reason="batch_command_failed",
-                    pass_index=int(pass_index),
-                    traders=traders,
-                    base_schedule_path=base_schedule_path,
-                    generated_schedule_path=generated_schedule_path,
-                    preflight=preflight,
-                    market_env_preflight=market_env_preflight,
-                    plan_input_consistency_preflight=plan_input_consistency_preflight,
-                    pass_reports=pass_reports,
-                    execution={
-                        "returncode": int(proc.returncode),
-                        "stdout": str(stdout or ""),
-                        "stderr": str(stderr or ""),
-                        "requested_max_parallel_traders": int(args.max_parallel_traders),
-                    },
-                )
                 return _exit_pass_failure(
-                    bid=bid,
-                    report=report,
-                    pass_index=int(pass_index),
-                    reason="batch_command_failed",
-                    status="failed",
-                    generated_schedule_path=generated_schedule_path,
-                    receipt_id=receipt_id,
-                    update_progress=_update_progress,
-                    last_event="batch_command_failed",
-                    last_event_detail={
-                        "pass_index": int(pass_index),
-                        "returncode": int(proc.returncode),
-                    },
-                    exit_code=int(proc.returncode) or 1,
-                    emit_receipt=True,
+                    **_build_high_budget_pass_failure_exit_kwargs(
+                        status="failed",
+                        bid=bid,
+                        reason="batch_command_failed",
+                        pass_index=int(pass_index),
+                        traders=traders,
+                        base_schedule_path=base_schedule_path,
+                        generated_schedule_path=generated_schedule_path,
+                        preflight=preflight,
+                        market_env_preflight=market_env_preflight,
+                        plan_input_consistency_preflight=plan_input_consistency_preflight,
+                        pass_reports=pass_reports,
+                        receipt_id=receipt_id,
+                        update_progress=_update_progress,
+                        last_event="batch_command_failed",
+                        last_event_detail={
+                            "pass_index": int(pass_index),
+                            "returncode": int(proc.returncode),
+                        },
+                        exit_code=int(proc.returncode) or 1,
+                        execution={
+                            "returncode": int(proc.returncode),
+                            "stdout": str(stdout or ""),
+                            "stderr": str(stderr or ""),
+                            "requested_max_parallel_traders": int(args.max_parallel_traders),
+                        },
+                        emit_receipt=True,
+                    )
                 )
             batch_obj, batch_result_path = _extract_child_batch_payload({"stdout": str(stdout or "")})
             if str(batch_obj.get("status") or "").strip().lower() in {"skipped", "blocked", "failed"}:
-                report = _build_high_budget_pass_failure_report(
-                    status=str(batch_obj.get("status") or "blocked"),
-                    bid=bid,
-                    reason=str(batch_obj.get("reason") or "inner_batch_not_success"),
-                    pass_index=int(pass_index),
-                    traders=traders,
-                    base_schedule_path=base_schedule_path,
-                    generated_schedule_path=generated_schedule_path,
-                    preflight=preflight,
-                    market_env_preflight=market_env_preflight,
-                    plan_input_consistency_preflight=plan_input_consistency_preflight,
-                    pass_reports=pass_reports,
-                    inner_batch_result_path=batch_result_path if isinstance(batch_result_path, Path) else None,
-                    inner_batch=batch_obj,
-                )
                 return _exit_pass_failure(
-                    bid=bid,
-                    report=report,
-                    pass_index=int(pass_index),
-                    reason=str(batch_obj.get("reason") or "inner_batch_not_success"),
-                    status=str(batch_obj.get("status") or "blocked"),
-                    generated_schedule_path=generated_schedule_path,
-                    receipt_id=receipt_id,
-                    update_progress=_update_progress,
-                    last_event="inner_batch_not_success",
-                    last_event_detail={"pass_index": int(pass_index), "reason": str(batch_obj.get("reason") or "")},
-                    exit_code=2,
-                    emit_summary=True,
+                    **_build_high_budget_pass_failure_exit_kwargs(
+                        status=str(batch_obj.get("status") or "blocked"),
+                        bid=bid,
+                        reason=str(batch_obj.get("reason") or "inner_batch_not_success"),
+                        pass_index=int(pass_index),
+                        traders=traders,
+                        base_schedule_path=base_schedule_path,
+                        generated_schedule_path=generated_schedule_path,
+                        preflight=preflight,
+                        market_env_preflight=market_env_preflight,
+                        plan_input_consistency_preflight=plan_input_consistency_preflight,
+                        pass_reports=pass_reports,
+                        receipt_id=receipt_id,
+                        update_progress=_update_progress,
+                        last_event="inner_batch_not_success",
+                        last_event_detail={
+                            "pass_index": int(pass_index),
+                            "reason": str(batch_obj.get("reason") or ""),
+                        },
+                        exit_code=2,
+                        inner_batch_result_path=batch_result_path if isinstance(batch_result_path, Path) else None,
+                        inner_batch=batch_obj,
+                        emit_summary=True,
+                    )
                 )
             registry_after = _load_registry_snapshot()
             bootstrap_registry_after = _load_bootstrap_registry_snapshot()
@@ -851,37 +782,31 @@ def main() -> int:
             registry_before = dict(registry_after)
             bootstrap_registry_before = dict(bootstrap_registry_after)
             if bool(args.require_continue_source) and not bool(args.dry_run) and non_continue_traders:
-                report = _build_high_budget_pass_failure_report(
-                    status="failed",
-                    bid=bid,
-                    reason="continue_training_not_used",
-                    pass_index=int(pass_index),
-                    traders=traders,
-                    base_schedule_path=base_schedule_path,
-                    generated_schedule_path=generated_schedule_path,
-                    preflight=preflight,
-                    market_env_preflight=market_env_preflight,
-                    plan_input_consistency_preflight=plan_input_consistency_preflight,
-                    pass_reports=pass_reports,
-                )
                 return _exit_pass_failure(
-                    bid=bid,
-                    report=report,
-                    pass_index=int(pass_index),
-                    reason="continue_training_not_used",
-                    status="failed",
-                    generated_schedule_path=generated_schedule_path,
-                    receipt_id=receipt_id,
-                    update_progress=_update_progress,
-                    last_event="continue_training_not_used",
-                    last_event_detail={
-                        "pass_index": int(pass_index),
-                        "non_continue_traders": list(non_continue_traders),
-                    },
-                    exit_code=3,
-                    receipt_payload_extra={"non_continue_traders": list(non_continue_traders)},
-                    emit_receipt=True,
-                    emit_summary=True,
+                    **_build_high_budget_pass_failure_exit_kwargs(
+                        status="failed",
+                        bid=bid,
+                        reason="continue_training_not_used",
+                        pass_index=int(pass_index),
+                        traders=traders,
+                        base_schedule_path=base_schedule_path,
+                        generated_schedule_path=generated_schedule_path,
+                        preflight=preflight,
+                        market_env_preflight=market_env_preflight,
+                        plan_input_consistency_preflight=plan_input_consistency_preflight,
+                        pass_reports=pass_reports,
+                        receipt_id=receipt_id,
+                        update_progress=_update_progress,
+                        last_event="continue_training_not_used",
+                        last_event_detail={
+                            "pass_index": int(pass_index),
+                            "non_continue_traders": list(non_continue_traders),
+                        },
+                        exit_code=3,
+                        receipt_payload_extra={"non_continue_traders": list(non_continue_traders)},
+                        emit_receipt=True,
+                        emit_summary=True,
+                    )
                 )
         trader_reports = dict(last_pass_trader_reports)
         inner_batches = list((pass_reports[-1] or {}).get("inner_batches") or []) if pass_reports else []
@@ -895,21 +820,7 @@ def main() -> int:
                 initial_continue_overrides=initial_continue_overrides,
                 continue_source_snapshot=continue_source_snapshot,
                 paired_same_pool_diagnostic_summary=paired_same_pool_diagnostic_summary,
-                paired_same_pool_runtime={
-                    "_build_paired_same_pool_diagnostic_availability": (
-                        _build_paired_same_pool_diagnostic_availability
-                    ),
-                    "_build_continue_overrides_from_continue_source_snapshot": (
-                        _build_continue_overrides_from_continue_source_snapshot
-                    ),
-                    "_build_same_pool_paired_diagnostic_schedule": _build_same_pool_paired_diagnostic_schedule,
-                    "_GENERATED_SCHEDULE_DIR": _GENERATED_SCHEDULE_DIR,
-                    "_write_json": _write_json,
-                    "_run_paired_same_pool_diagnostic_once": _run_paired_same_pool_diagnostic_once,
-                    "_build_paired_same_pool_diagnostic_run_update": (
-                        _build_paired_same_pool_diagnostic_run_update
-                    ),
-                },
+                paired_same_pool_runtime=_build_manual_paired_same_pool_diagnostic_runtime(),
             )
         )
         per_trader_min_profile, training_schedule_profile_audit = _build_per_trader_min_profile_summary(

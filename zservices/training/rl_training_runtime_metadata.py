@@ -380,6 +380,20 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
     return obj if isinstance(obj, dict) else None
 
 
+def _resolve_training_run_manifest_path_from_run_id(run_id: str) -> str:
+    normalized_run_id = _safe_str(run_id)
+    if not normalized_run_id:
+        return ""
+    candidate_paths = [
+        Path("runtime_data") / "training_runs" / normalized_run_id / "manifest.json",
+        Path("/app/runtime_data") / "training_runs" / normalized_run_id / "manifest.json",
+    ]
+    for candidate in candidate_paths:
+        if candidate.exists():
+            return str(candidate)
+    return ""
+
+
 def _resolve_baseline_identity_from_manifest(
     *,
     baseline_manifest_path: str,
@@ -1418,6 +1432,8 @@ def _resolve_optimization_context(
             and selection_reuse_run_id == baseline_run_id
         ):
             baseline_source = "selection_reuse_control"
+        if not baseline_manifest_path and baseline_run_id:
+            baseline_manifest_path = _resolve_training_run_manifest_path_from_run_id(baseline_run_id)
         baseline_manifest = _read_json_dict(Path(baseline_manifest_path)) if baseline_manifest_path else None
         baseline_as_of_date = _safe_str((baseline_manifest or {}).get("as_of_date"))
     else:

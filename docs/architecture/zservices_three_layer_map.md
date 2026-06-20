@@ -12,10 +12,10 @@
 
 - 最新只读规模快照（2026-06-20，北京时间）：
   - `zservices/preflight`：98 files / 43744 lines。已完成多组 canonical index 收口，后续继续从 readout-only / diagnostics 入口推进。
-  - `zservices/trading`：77 files / 46216 lines。核心交易计划生成链仍偏厚，当前只允许 facts-only diagnostics / metadata / artifact 组装壳下沉。
-  - `zservices/training`：57 files / 35017 lines。涉及训练 runtime、registry-finalization、metadata-schedule、evaluation-diagnostics 与 research-support；任何治理必须先走模型治理检查。
-  - `zservices/jobs`：44 files / 13322 lines。承载 scheduler 与任务编排，正式 request 统一消费者敏感；不自动迁移调度入口。
-  - `zservices/data`：43 files / 16499 lines。承载 download facade/core、gap-analysis、metadata/readiness；数据 SSOT 敏感，不自动迁移下载 Core 行为。
+  - `zservices/trading`：75 files / 46280 lines。核心交易计划生成链仍偏厚，当前只允许 facts-only diagnostics / metadata / artifact 组装壳下沉。
+  - `zservices/training`：57 files / 35040 lines。涉及训练 runtime、registry-finalization、metadata-schedule、evaluation-diagnostics 与 research-support；任何治理必须先走模型治理检查。
+  - `zservices/jobs`：43 files / 13291 lines。承载 scheduler 与任务编排，正式 request 统一消费者敏感；不自动迁移调度入口。
+  - `zservices/data`：45 files / 16508 lines。承载 download facade/core、gap-analysis、metadata/readiness；数据 SSOT 敏感，不自动迁移下载 Core 行为。
 - 无伤治理边界：
   - 不为降行数新建模块；
   - 不改消费者、调度、数据源、schema、latest/history/manifest；
@@ -184,6 +184,13 @@
   - `stock_selection_service.py`
   - `stock_selector_config_registry.py`
   - `team_gate_long_window_compare_summary_helpers.py`
+- 本轮治理结论：
+  - `trading_plan_generation_service_generate.py` 当前剩余 10 个顶层函数已完成只读复核，均进入 reentry/risk/policy/position-sizing/exit-policy/order-builder/main-flow 暂停区。
+  - 后续不得为了降低行数继续机械拆 `_generate.py`；只有新增事实证明某段仍是 facts-only diagnostics、metadata/artifact 组装或输出包装纯壳时，才允许小步下沉。
+  - `trading_plan_generation_service_team_signals.py` 当前已完成只读复核：verify/readout 真实 helper 已由 `team_signals_verify.py` 承接，剩余主体进入 Team Signals 融合语义暂停区。
+  - 后续不得直接拆 owner/supporting trader、action 融合、target_position、local intent 或 RL metadata 透传；若继续治理，只允许先评估 readout/verify 代理壳的消费者迁移。
+  - `trading_plan_generation_service_position_sizing.py` 当前已完成只读复核：剩余顶层函数连接 volatility cap、market regime cap、Bayes/posterior shrink、learning-intent guard 与正式 `target_position` apply。
+  - 后续不得直接拆 `_apply_position_sizing_to_signals`、market regime cap、posterior horizon/shrink、mode policy 或 learning-intent guarded apply；若继续治理，只允许先评估不参与仓位行为的 readout-only 壳。
 
 ### training
 
@@ -255,6 +262,7 @@
   - `rl_training_runtime_*_helpers.py` 属于同一正式 runtime 的内部拆分，不是第二套训练主链。
   - `*_shadow_*` 与 `*_research_*` 只能作为 shadow/research，不得接入正式 registry、manifest/latest/history 或 release gate。
   - 后续只允许优先收 `metadata/eval_diagnostics/progress/readout` 纯壳；reward、observation、action、training params、registry、manifest/latest/history、模型产物默认暂停。
+  - 2026-06-20：`training_activity_runtime.py` 已明确为 `runtime_data/tmp/active_training_tasks.json` 的 facts-only 运行态状态入口，只允许训练 CLI/progress helper 与 UI/readout 消费；已由 AST 防回流测试保护，禁止误接正式调度裁决、模型发布或交易链路。
 
 ### jobs
 
@@ -313,6 +321,7 @@
   - 正式 request 统一消费者仍是 `data_update_scheduler/scheduler.py` / `runner.py`，不得把工具脚本或 research 入口绕过 scheduler 接入正式收件箱。
   - `scheduler_training_mixin_modules/*` 是 scheduler task handler 拆分，不是训练 runtime；后续治理只能拆 handler 内 report/metadata 壳，不改任务入口、写盘顺序或 latest/history。
   - `task_request_inbox.py`、`task_defs.py`、`state_store.py` 属于调度契约，默认高风险。
+  - 2026-06-20：`scheduler_d1d2_evidence_check.py`、`scheduler_training_mixin_candidate_generation_governance.py`、`scheduler_training_mixin_cognitive.py` 的直接 import surface 已由 AST 防回流测试保护；只允许 scheduler thin wrapper 接入，禁止工具、UI 或其它服务绕过正式 scheduler 直接调用 handler。
 
 ### data
 
@@ -371,7 +380,12 @@
   - 正式下载 canonical 入口仍是 `download_facade.py -> unified_download_service.py -> core/unified_download_core.py`。
   - GapAnalysis 正式入口仍是 `gap_analysis_service.py` / `gap_analysis/service.py` 与 `gap_analysis/types.py`，mixins 是同一服务实现拆分，不是第二套入口。
   - 后续只允许优先收 readout/status/audit/web adapter 壳；下载 Core、metadata SSOT、schema、缓存/数据库写入、数据路径默认暂停。
-  - 2026-06-20：`trad_data_asset_index/index_service.py` 已作为 canonical 子域入口；`tools/diagnostics/rebuild_trad_data_asset_index.py`、`tools/diagnostics/query_trad_data_asset_index.py` 与 `zui/pages/system_overview_page.py` 的只读 readout 已改直接消费 canonical，并由 AST 防回流测试保护；scheduler/data web/stock_behavior runtime 暂保留旧 import surface，避免一次性迁移生产链路。
+  - 2026-06-20：`trad_data_asset_index/index_service.py` 已作为 canonical 子域入口；`tools/diagnostics/rebuild_trad_data_asset_index.py`、`tools/diagnostics/query_trad_data_asset_index.py`、`zui/pages/system_overview_page.py` 的只读 readout，`zservices/data/data_download_web_service.py`、`zservices/data/stock_behavior_runtime.py` 的 best-effort asset-index refresh，以及 scheduler/training handler 的 best-effort asset-index 维护已改直接消费 canonical，并由 AST 防回流测试保护；旧 service 仅作为 canonical re-export 的兼容实现面保留。
+  - 2026-06-20：`data_download_web_service_helpers.py` 已确认只有 `data_download_web_service.py` 一个生产消费者；它是 `DataDownloadWebService` 内部 web adapter helper，不是新的下载入口，已由 AST 防回流测试保护。
+  - 2026-06-20：`gap_analysis/audit.py` 已确认只被 `GapAnalysisService` 与 `gap_analysis/mixins/*` 内部消费；它是 GapAnalysis 内部审计 logger，不是外部 readout/service 入口，已由 AST 防回流测试保护。
+  - 2026-06-20：`unified_data_status_service.py` 已确认当前生产消费面为 data web、data operation orchestration 与 UI readout；它是状态/缺口读板服务，不是 scheduler 或下载 Core 的替代入口，已由 AST 防回流测试保护。
+  - 2026-06-20：`download_status_manager.py` 已确认当前生产消费面为 data web 与正式 scheduler handler；它管理 `runtime_data/download_status.db` 的下载状态历史，不是工具/UI/其它服务的通用写入口，已由 AST 防回流测试保护。
+  - 2026-06-20：`data_operation_service_orchestration_mixin.py` 已确认只有 `data_operation_service.py` 一个生产组合入口；它是 `DataOperationService` 的同层拆分，不是跨层公共入口，已由 AST 防回流测试保护。
 
 ## 后续治理优先级
 

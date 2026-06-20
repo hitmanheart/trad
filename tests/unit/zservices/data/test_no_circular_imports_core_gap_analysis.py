@@ -8,6 +8,9 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 
 def test_import_gap_analysis_service_does_not_crash() -> None:
     # Should not raise ImportError due to circular imports.
@@ -19,3 +22,53 @@ def test_import_core_and_lazy_unified_download_core_does_not_crash() -> None:
     from zservices.data import core as core_mod
 
     _ = core_mod.UnifiedDataDownloadCore  # triggers __getattr__
+
+
+def test_gap_analysis_audit_import_surface_stays_internal() -> None:
+    root = Path(__file__).resolve().parents[4]
+    allowed_paths = {
+        Path("zservices/data/gap_analysis_service.py"),
+        Path("zservices/data/gap_analysis/mixins/api_mixin.py"),
+        Path("zservices/data/gap_analysis/mixins/cache_mixin.py"),
+        Path("zservices/data/gap_analysis/mixins/detection_mixin.py"),
+        Path("zservices/data/gap_analysis/mixins/gate_mixin.py"),
+        Path("zservices/data/gap_analysis/mixins/init_config_mixin.py"),
+        Path("zservices/data/gap_analysis/mixins/mapping_mixin.py"),
+    }
+    scan_roots = [
+        root / "tools",
+        root / "zservices",
+        root / "zui",
+    ]
+
+    violations: list[str] = []
+    for scan_root in scan_roots:
+        if not scan_root.exists():
+            continue
+        for path in sorted(scan_root.rglob("*.py")):
+            relative_path = path.relative_to(root)
+            if relative_path in allowed_paths:
+                continue
+
+            src = path.read_text(encoding="utf-8", errors="ignore")
+            if "gap_analysis.audit" not in src:
+                continue
+
+            tree = ast.parse(src, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == "zservices.data.gap_analysis.audit":
+                            violations.append(
+                                f"{relative_path.as_posix()}: import zservices.data.gap_analysis.audit"
+                            )
+                elif isinstance(node, ast.ImportFrom) and node.module == "zservices.data.gap_analysis.audit":
+                    violations.append(
+                        f"{relative_path.as_posix()}: from zservices.data.gap_analysis.audit import ..."
+                    )
+
+    assert not violations, (
+        "gap_analysis/audit.py 只允许 GapAnalysisService 与其 mixins 内部消费；"
+        "外部消费者应通过 GapAnalysisService 或正式 data facade/service 入口接入。\n"
+        + "\n".join(violations)
+    )

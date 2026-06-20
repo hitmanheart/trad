@@ -136,6 +136,7 @@ __all__ = [
     '_load_report_manifest_for_factor_matrix',
     '_extract_scope_details_by_trader',
     '_run_selector_quality_repair_execution',
+    '_run_selector_quality_repair_guarded_execution_with_hooks',
     '_run_selector_quality_repair_retrain_step',
     '_run_selector_quality_repair_adopt_step',
     '_build_selector_report_label_domain_input_fields',
@@ -191,6 +192,7 @@ __all__ = [
     '_collect_priority_repair_summary_groups',
     '_append_priority_repair_summary_part',
     '_build_priority_repair_summary_line',
+    '_run_stock_selector_quality_repair_with_hooks',
     '_persist_selector_quality_repair_report',
     '_build_selector_quality_repair_report',
 ]
@@ -3709,6 +3711,62 @@ def _run_selector_quality_repair_execution(
     return retrain_result, adopt_result
 
 
+def _run_selector_quality_repair_guarded_execution_with_hooks(
+    *,
+    runtime_dir: Path,
+    model_dir: Path,
+    manifest_path: Path | None,
+    as_of_date: str,
+    trader_types: list[str],
+    run_retrain: bool,
+    auto_adopt: bool,
+    env_tag: str,
+    note: str,
+    retrain_exclude_feature_groups: list[str] | None,
+    retrain_exclude_features: list[str] | None,
+    retrain_new_feature_coverage_gate_mode: str,
+    retrain_max_date_yyyymmdd: str,
+    retrain_context: dict[str, Any],
+    report_context: dict[str, Any],
+    build_paired_control_baseline_guard_func: Any,
+    build_paired_control_baseline_guard_failure_result_func: Any,
+    run_selector_quality_repair_execution_func: Any,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    paired_control_baseline_guard = build_paired_control_baseline_guard_func(
+        runtime_dir=runtime_dir,
+        factor_matrix_payload=report_context["factor_matrix_payload"],
+        paired_control_plan=dict(retrain_context.get("paired_control_plan") or {}),
+    )
+    if bool(run_retrain or auto_adopt) and not bool(paired_control_baseline_guard.get("allowed")):
+        retrain_result = (
+            build_paired_control_baseline_guard_failure_result_func(guard=paired_control_baseline_guard)
+            if bool(run_retrain)
+            else None
+        )
+        adopt_result = (
+            build_paired_control_baseline_guard_failure_result_func(guard=paired_control_baseline_guard)
+            if bool(auto_adopt)
+            else None
+        )
+        return retrain_result, adopt_result
+    return run_selector_quality_repair_execution_func(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        manifest_path=manifest_path,
+        as_of_date=str(as_of_date),
+        trader_types=list(trader_types),
+        run_retrain=bool(run_retrain),
+        auto_adopt=bool(auto_adopt),
+        env_tag=str(env_tag or "global"),
+        note=str(note or "selector_quality_repair"),
+        retrain_exclude_feature_groups=retrain_exclude_feature_groups,
+        retrain_exclude_features=retrain_exclude_features,
+        retrain_new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
+        retrain_max_date_yyyymmdd=str(retrain_max_date_yyyymmdd or ""),
+        retrain_context=retrain_context,
+    )
+
+
 def _run_selector_quality_repair_retrain_step(
     *,
     runtime_dir: Path,
@@ -4484,6 +4542,131 @@ def _build_selector_quality_repair_report(
         refresh_result=refresh_result,
         retrain_result=retrain_result,
         adopt_result=adopt_result,
+    )
+
+
+def _run_stock_selector_quality_repair_with_hooks(
+    *,
+    runtime_dir: Path,
+    model_dir: Path,
+    as_of_date: str,
+    trader_types: list[str],
+    refresh_training_manifest_snapshot: bool,
+    manifest_path: Path | None,
+    run_retrain: bool,
+    auto_adopt: bool,
+    env_tag: str,
+    note: str,
+    write: bool,
+    retrain_exclude_feature_groups: list[str] | None = None,
+    retrain_exclude_features: list[str] | None = None,
+    retrain_feature_scope_spec_by_trader: dict[str, Any] | None = None,
+    retrain_feature_scope_experiment: str = "",
+    retrain_feature_set_experiment: str = "",
+    retrain_feature_set_version: str = "",
+    retrain_label_spec_overrides_by_trader: dict[str, Any] | None = None,
+    retrain_shared_label_domain_experiment: str = "",
+    retrain_trader_label_domain_experiment: str = "",
+    retrain_research_trader_label_domain_experiment: str = "",
+    retrain_sample_time_decay_half_life_days: int | None = None,
+    retrain_paired_control_run_id: str = "",
+    retrain_paired_control_role: str = "",
+    retrain_new_feature_coverage_gate_mode: str = "repair_soft_drop",
+    retrain_max_date_yyyymmdd: str = "",
+    paired_control_history_keep_runs: int = DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS,
+    alignment_mode: str = "formal-current",
+    request_source: str = "cli",
+    guarded_execution_func: Any,
+) -> dict[str, Any]:
+    paths = _resolve_paths(runtime_dir)
+    normalized_request_source = str(request_source or "cli").strip() or "cli"
+    run_id = f"selector_quality_repair__{datetime.now(tz=timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    refresh_result = _resolve_training_manifest_snapshot_step(
+        runtime_dir=runtime_dir,
+        manifest_path=manifest_path,
+        trader_types=list(trader_types),
+        refresh_training_manifest_snapshot=bool(refresh_training_manifest_snapshot),
+        job_id=run_id,
+    )
+    report_context = _build_selector_quality_repair_context(
+        paths=paths,
+        refresh_result=refresh_result if isinstance(refresh_result, dict) else None,
+    )
+    retrain_context = _resolve_selector_quality_repair_retrain_context(
+        trader_types=list(trader_types),
+        auto_adopt=bool(auto_adopt),
+        retrain_feature_scope_spec_by_trader=retrain_feature_scope_spec_by_trader,
+        retrain_feature_scope_experiment=str(retrain_feature_scope_experiment or ""),
+        retrain_feature_set_experiment=str(retrain_feature_set_experiment or ""),
+        retrain_feature_set_version=str(retrain_feature_set_version or ""),
+        retrain_label_spec_overrides_by_trader=retrain_label_spec_overrides_by_trader,
+        retrain_shared_label_domain_experiment=str(retrain_shared_label_domain_experiment or ""),
+        retrain_trader_label_domain_experiment=str(retrain_trader_label_domain_experiment or ""),
+        retrain_research_trader_label_domain_experiment=str(retrain_research_trader_label_domain_experiment or ""),
+        retrain_sample_time_decay_half_life_days=retrain_sample_time_decay_half_life_days,
+        retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
+        retrain_paired_control_role=str(retrain_paired_control_role or ""),
+    )
+    retrain_result, adopt_result = guarded_execution_func(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        manifest_path=manifest_path,
+        as_of_date=str(as_of_date),
+        trader_types=list(trader_types),
+        run_retrain=bool(run_retrain),
+        auto_adopt=bool(auto_adopt),
+        env_tag=str(env_tag or "global"),
+        note=str(note or "selector_quality_repair"),
+        retrain_exclude_feature_groups=retrain_exclude_feature_groups,
+        retrain_exclude_features=retrain_exclude_features,
+        retrain_new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
+        retrain_max_date_yyyymmdd=str(retrain_max_date_yyyymmdd or ""),
+        retrain_context=retrain_context,
+        report_context=report_context,
+    )
+    report = _build_selector_quality_repair_report(
+        run_id=run_id,
+        as_of_date=str(as_of_date),
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        trader_types=list(trader_types),
+        paths=paths,
+        manifest_path=manifest_path,
+        run_retrain=bool(run_retrain),
+        auto_adopt=bool(auto_adopt),
+        retrain_exclude_feature_groups=retrain_exclude_feature_groups,
+        retrain_exclude_features=retrain_exclude_features,
+        retrain_new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
+        retrain_max_date_yyyymmdd=str(retrain_max_date_yyyymmdd or ""),
+        paired_control_history_keep_runs=int(paired_control_history_keep_runs),
+        retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
+        retrain_context=retrain_context,
+        refresh_result=refresh_result,
+        retrain_result=retrain_result,
+        adopt_result=adopt_result,
+        quality_payload=report_context["quality_payload"],
+        weekly_rollup_payload=report_context["weekly_rollup_payload"],
+        factor_governance_payload=report_context["factor_governance_payload"],
+        rootcause_payload=report_context["rootcause_payload"],
+        factor_matrix_payload=report_context["factor_matrix_payload"],
+        weak_traders=report_context["weak_traders"],
+        global_group_candidates=report_context["global_group_candidates"],
+        training_group_candidates=report_context["training_group_candidates"],
+        group_candidates=report_context["group_candidates"],
+        profitability_gate=report_context["profitability_gate"],
+    )
+    report = _apply_selector_quality_repair_request_context(
+        report=report,
+        alignment_mode=str(alignment_mode or "formal-current"),
+        request_source=normalized_request_source,
+    )
+    return _persist_selector_quality_repair_report(
+        report=report,
+        write=bool(write),
+        paths=paths,
+        runtime_dir=runtime_dir,
+        as_of_date=str(as_of_date),
+        paired_control_history_keep_runs=int(paired_control_history_keep_runs),
     )
 
 

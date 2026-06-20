@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import pathlib
 import sys
 import types
@@ -8,10 +9,64 @@ from pathlib import Path
 import pandas as pd
 
 import trad_data.stock_pool_factory as stock_pool_factory_mod
-from share.types import DataType
 from config.data_download_config import INDEX_MINUTE_30M_SYMBOLS
+from share.types import DataType
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.data_download_web_service import DataDownloadWebService
+
+
+def test_data_download_web_service_helpers_import_surface_stays_allowlisted() -> None:
+    root = Path(__file__).resolve().parents[3]
+    allowed_paths = {
+        Path("zservices/data/data_download_web_service.py"),
+    }
+    scan_roots = [
+        root / "tools",
+        root / "zservices",
+        root / "zui",
+    ]
+
+    violations: list[str] = []
+    for scan_root in scan_roots:
+        if not scan_root.exists():
+            continue
+        for path in sorted(scan_root.rglob("*.py")):
+            relative_path = path.relative_to(root)
+            if relative_path in allowed_paths:
+                continue
+
+            src = path.read_text(encoding="utf-8", errors="ignore")
+            if "data_download_web_service_helpers" not in src:
+                continue
+
+            tree = ast.parse(src, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == "zservices.data.data_download_web_service_helpers":
+                            violations.append(
+                                f"{relative_path.as_posix()}: import "
+                                "zservices.data.data_download_web_service_helpers"
+                            )
+                elif isinstance(node, ast.ImportFrom):
+                    if node.module == "zservices.data.data_download_web_service_helpers":
+                        violations.append(
+                            f"{relative_path.as_posix()}: from "
+                            "zservices.data.data_download_web_service_helpers import ..."
+                        )
+                    if node.module == "zservices.data":
+                        for alias in node.names:
+                            if alias.name == "data_download_web_service_helpers":
+                                violations.append(
+                                    f"{relative_path.as_posix()}: from zservices.data import "
+                                    "data_download_web_service_helpers"
+                                )
+
+    assert not violations, (
+        "data_download_web_service_helpers 只允许作为 DataDownloadWebService 内部 web adapter helper；"
+        "新消费者应通过 DataDownloadWebService、DataDownloadFacade 或正式 download service 入口接入。\n"
+        + "\n".join(violations)
+    )
 
 
 def _empty_glob(self: pathlib.Path, _pattern: str):
@@ -250,7 +305,7 @@ def _stub_asset_index_refresh(monkeypatch) -> list[str]:
 
 
 def test_refresh_trad_data_asset_index_for_trade_date_upserts_existing_day(monkeypatch) -> None:
-    import zservices.data.trad_data_asset_index_service as index_service
+    import zservices.data.trad_data_asset_index.index_service as index_service
 
     class _Client:
         def __init__(self) -> None:

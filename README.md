@@ -379,36 +379,11 @@
 - 兼容面清单（非迁移 shim）
   - `trad_data/loader/data_loader.py`（生产仍在用）
 ## 5) 质量闸门（容器内执行）
-- 语法闸门（无产物，不生成 `*.pyc`）
-  - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
-- ruff
-  - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
-- 已修改文件代码卫生闸门（推荐用于“新增不恶化”）
-  - `docker compose exec -T app sh -lc "cd /app && python tools/checks/changed_files_hygiene_gate.py"`
-  - 当前阻断范围：已修改或新建的生产 Python 文件中的 `print`、生产 `assert`、`logging f-string`；`ANN001 / ANN201 / ANN401 / SLF001` 先只提醒不阻断；测试、`tools/checks`、`tools/diagnostics`、`tools/dev`、`tools/benchmarks`、`tools/git`、`tools/pytest`、root 级 `show_/report_/render_/replay_/export_/audit_/submit_` support 脚本、两条 formal-vs-raw compare CLI、临时探针和显式 `research-only` 脚本只提醒不阻断。
-  - 当前定位：开发期自查工具，用于“控新增、不恶化”；暂不作为全仓 CI 硬门禁。
-- mypy（迁移期弱门禁）
-  - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
-  - 当前根目录 `mypy.ini` 仍设置 `ignore_errors = True` 并临时禁用部分错误码，因此该命令不能视为全仓 strict 类型质量证明；后续收敛以 `mypy.ini` 的局部严格白名单与 `disable_error_code` 列表为准。
-- pytest（全量）
-  - `docker compose exec -T app sh -lc "cd /app && pytest -q"`
-  - 人话：这是唯一正式默认验收口径，保留 `pytest.ini` 里的 timeout / coverage / branch 统计。
-- pytest（子集快速验收，推荐小改动先用）
-  - 直接命令：`docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_conftest_coverage_fragment_guard.py tests/unit/test_trading_plan_page_cognitive_readout.py tests/unit/test_system_overview_cognitive_readout.py tests/unit/test_promotion_review_cognitive_readout.py"`
-  - 可选别名：若环境里装了 `make`，也可用 `make unit-fast TESTS='tests/unit/test_conftest_coverage_fragment_guard.py tests/unit/test_trading_plan_page_cognitive_readout.py tests/unit/test_system_overview_cognitive_readout.py tests/unit/test_promotion_review_cognitive_readout.py'`
-  - 人话说明：这条命令仍在 Docker 容器里跑正式 pytest，只是对"小批量子集验证"关闭覆盖率总账，避免被 `reports/coverage/.coverage*` 收尾拖慢或卡住。
-  - 适用场景：交易计划页 / 系统总览 / 晋升审核页的页面文案、契约 helper、局部服务的小步修改验证。
-  - 不适用场景：全量质量闸门、覆盖率基线验收、CI 级总体验收。
-- 周末证据链快速自检（facts-only；用于验证 offline_eval -> promotion_evidence -> paper lane 建议链路）
-  - `docker compose exec -T app sh -lc "cd /app && python tools/run_weekend_offline_eval_once.py"`
-- 如何确认"分批执行器（rebalance_scheduler）"真的在工作（不要靠猜）
-  - 我们想做什么（目标）：确认 `trading_plan_default.json` 的"目标仓位->今日订单"是按分批/约束生成的，而不是一次性全冲进去。
-  - 为什么要做（贴近炒股赚钱）：分批能显著减少换手与成本、降低追涨杀跌导致的回撤，整体更容易把"扣费后净收益"留住；它只决定已批准目标今天执行多少，不负责判断"为了买新票强制卖旧票"。
-  - 做完如何判断有没有用（可执行验收）：生成当日计划后，打开 `reports/trader_plans/<YYYY-MM-DD>/trading_plan_default.json`，检查：
-    - `diagnostics.rebalance_scheduler.mode_effective` 是当前正式默认 `static_urgency_v1`，`apply_mode_effective` 能区分 enforce/shadow。
-    - `diagnostics.rebalance_scheduler.per_symbol[*].scheduled_delta_today` 能说明今日实际推进多少，`target_position_source` 仍应指向上游治理后的安全目标。
-    - 若请求 enforce 但未生效：必须在 `diagnostics.degradation_events` 里看到原因（避免"悄悄降级你不知情"）
-    - 持仓卖出必须来自显式卖出/减仓目标，TradingPolicy 只能记录账户级约束原因；详细原因码、历史兼容字段和审计读法看 `docs/architecture/PROJECT_CONTRACTS.md`。
+- 正式默认验收：Docker/app 内 `pytest -q`，保留 `pytest.ini` 的 timeout / coverage / branch 统计；小改动可先跑目标 ruff、目标 pytest 子集与 diff-check，但不能把子集冒充全量质量闸门。
+- 代码卫生：语法、ruff、changed-files hygiene、mypy 迁移期口径和 coverage/shadow 细则以 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 为准；README 不再重复维护长命令。
+- mypy 当前仍是迁移期弱门禁：根目录 `mypy.ini` 仍设置 `ignore_errors = True` 并临时禁用部分错误码，因此不能把 `mypy --strict .` 视为全仓 strict 类型质量证明。
+- 周末证据链快速自检是 facts-only，用于验证 `offline_eval -> promotion_evidence -> paper lane` 建议链路；具体入口看 `tools/readme-tools.md`。
+- RebalanceScheduler / 分批执行器的正式默认、diagnostics 字段、降级留痕和“只推进上游安全目标”的边界，统一看 `docs/architecture/PROJECT_CONTRACTS.md`；README 不再重复维护字段级验收清单。
 - TradeGate 离线对照快速自检（facts-only）
   - `docker compose exec -T app sh -lc "cd /app && python tools/trade_gate/offline_compare.py --window-mode trading_days --window-days 20"`
 - 质量门禁 SSOT（coverage/shadow 等）

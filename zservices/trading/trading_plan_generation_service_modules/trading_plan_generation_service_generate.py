@@ -16,6 +16,7 @@ from zservices.trading.trading_plan_generation_shared import (
     build_official_full_plan,
     build_plan_artifact_context,
     build_plan_artifact_runtime_context,
+    build_plan_artifact_runtime_fields,
     build_plan_metadata,
     build_success_trading_plan_result,
     build_trading_plan_result,
@@ -91,6 +92,8 @@ _attach_apply_mode_diagnostics = _team_diagnostics._attach_apply_mode_diagnostic
 _attach_base_plan_diagnostics = _team_diagnostics._attach_base_plan_diagnostics
 _attach_held_action_summary_diagnostics = _team_diagnostics._attach_held_action_summary_diagnostics
 _attach_mainline_execution_diagnostics = _team_diagnostics._attach_mainline_execution_diagnostics
+_attach_governed_artifact_facts_only_diagnostics = _team_diagnostics._attach_governed_artifact_facts_only_diagnostics
+_attach_post_plan_facts_only_diagnostics = _team_diagnostics._attach_post_plan_facts_only_diagnostics
 _attach_seat_ownership_summary_diagnostic = _team_diagnostics._attach_seat_ownership_summary_diagnostic
 _attach_trade_gate_diagnostic = _team_diagnostics._attach_trade_gate_diagnostic
 _build_data_freshness_error_diagnostic = _team_diagnostics._build_data_freshness_error_diagnostic
@@ -120,6 +123,7 @@ _build_governed_full_plan = build_governed_full_plan
 _build_official_full_plan = build_official_full_plan
 _build_plan_artifact_context = build_plan_artifact_context
 _build_plan_artifact_runtime_context = build_plan_artifact_runtime_context
+_build_plan_artifact_runtime_fields = build_plan_artifact_runtime_fields
 _unpack_plan_artifact_runtime_context = unpack_plan_artifact_runtime_context
 _resolve_governance_cap_factor = resolve_governance_cap_factor
 _should_build_governed_plan_artifact = should_build_governed_plan_artifact
@@ -1130,63 +1134,43 @@ def generate_trading_plan_for_date(
             build_executable_orders_summary=_build_executable_orders_summary,
         )
 
-        signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
-        signals_list, held_action_same_direction_assist_summary = _attach_held_action_same_direction_assist_to_signals(
-            signals_list=list(signals_list),
-            trader_type=str(tr_type) if tr_type else "default",
-        )
-        signals_list, held_action_h3_formal_owner_handoff_summary = (
-            _attach_held_action_h3_formal_owner_handoff_to_signals(
-                signals_list=list(signals_list),
-                h3_formal_apply_mode=str(getattr(cfg_effective, "h3_formal_apply_mode", "off") or "off"),
-            )
-        )
-        _attach_held_action_summary_diagnostics(
-            plan_diagnostics=plan_diagnostics,
-            held_action_same_direction_assist_summary=held_action_same_direction_assist_summary,
-            held_action_h3_formal_owner_handoff_summary=held_action_h3_formal_owner_handoff_summary,
-        )
-        _attach_seat_ownership_summary_diagnostic(
-            plan_diagnostics=plan_diagnostics,
-            signals_list=list(signals_list),
-            build_seat_ownership_summary_from_signals_list=(
-                _plan_inputs().build_seat_ownership_summary_from_signals_list
-            ),
-        )
-
-        _attach_team_account_exposure_and_seat_budget_diagnostics(
-            plan_diagnostics=plan_diagnostics,
+        post_plan_diagnostics = _attach_post_plan_facts_only_diagnostics(
+            plan_diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
+            signals=dict(signals or {}),
+            trading_plan=trading_plan,
             account_config=account_config,
             trader_type=tr_type,
             as_of_date=str(as_of_date),
-            signals_list=list(signals_list),
             trader_types=trader_types,
             cfg=cfg_effective,
             risk_hard_limits=risk_hard_limits,
-        )
-
-        trade_gate = _build_trade_gate_fact(
-            as_of_date=str(as_of_date),
-            trader_type=str(tr_type) if tr_type else "default",
-            selected_symbols=list((signals or {}).keys()),
-            signals_summary=build_signals_summary(signals),
-            plan_summary=build_plan_summary(trading_plan),
-        )
-        plan_diagnostics = _attach_trade_gate_diagnostic(
-            plan_diagnostics=plan_diagnostics,
-            trade_gate=trade_gate,
-        )
-
-        # Evidence: MarketEnvJudge output (local SSOT only). Does not change execution.
-        plan_diagnostics = _attach_generation_context_diagnostics(
-            plan_diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
             generation_limits_diag=generation_limits_diag,
             market_env_evidence=market_env_evidence,
             market_env_trader_suggestions=market_env_trader_suggestions,
-            risk_hard_limits=risk_hard_limits,
             market_env_cap_factor=float(market_env_cap_factor),
-            as_of_date=str(as_of_date),
+            shares_by_symbol=shares_by_symbol,
+            symbols_for_orders=symbols_for_orders,
+            data_manager=dm_for_fresh,
+            lookback_days=int(cfg.candidate_ohlcv_lookback_days),
+            attach_held_action_same_direction_assist_to_signals=(
+                _attach_held_action_same_direction_assist_to_signals
+            ),
+            attach_held_action_h3_formal_owner_handoff_to_signals=(
+                _attach_held_action_h3_formal_owner_handoff_to_signals
+            ),
+            build_seat_ownership_summary_from_signals_list=(
+                _plan_inputs().build_seat_ownership_summary_from_signals_list
+            ),
+            build_trade_gate_fact=_build_trade_gate_fact,
+            build_signals_summary=build_signals_summary,
+            build_plan_summary=build_plan_summary,
+            dedup_keep_order_func=dedup_keep_order,
+            compute_local_ohlcv_freshness=_compute_local_ohlcv_freshness,
+            compute_local_volatility_evidence=_compute_local_volatility_evidence,
         )
+        plan_diagnostics = dict(post_plan_diagnostics.get("plan_diagnostics") or {})
+        signals_list = list(post_plan_diagnostics.get("signals_list") or [])
+        trade_gate = post_plan_diagnostics.get("trade_gate")
 
         # Phase B3: MarketEnv may suggest a conservative cap_factor for governed artifacts.
         # IMPORTANT: do not override canonical output; only generate governed artifacts.
@@ -1211,30 +1195,6 @@ def generate_trading_plan_for_date(
                 if isinstance(governance.get("sources"), list):
                     governance["sources"].append("market_env")
 
-        # Evidence: local OHLCV freshness for order symbols (local SSOT only).
-        plan_diagnostics = _attach_data_freshness_diagnostic(
-            plan_diagnostics=plan_diagnostics,
-            trading_plan=trading_plan,
-            signals=signals,
-            shares_by_symbol=shares_by_symbol,
-            symbols_for_orders=symbols_for_orders,
-            data_manager=dm_for_fresh,
-            as_of_date=str(as_of_date),
-            lookback_days=int(cfg.candidate_ohlcv_lookback_days),
-            dedup_keep_order_func=dedup_keep_order,
-            compute_local_ohlcv_freshness=_compute_local_ohlcv_freshness,
-        )
-
-        # Evidence: local volatility preview for selected symbols (local SSOT only).
-        plan_diagnostics = _attach_position_sizing_preview_diagnostic(
-            plan_diagnostics=plan_diagnostics,
-            data_manager=dm_for_fresh,
-            signals=signals,
-            as_of_date=str(as_of_date),
-            lookback_days=int(cfg.candidate_ohlcv_lookback_days),
-            compute_local_volatility_evidence=_compute_local_volatility_evidence,
-        )
-
         plan_inputs_effective = _plan_inputs().with_plan_input_seat_state_snapshot(
             plan_inputs=canonical_plan_inputs,
             as_of_date=str(as_of_date),
@@ -1243,7 +1203,7 @@ def generate_trading_plan_for_date(
             diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
             load_json=try_load_json,
         )
-        plan_artifact_context = _build_plan_artifact_runtime_context(
+        plan_artifact_fields = _build_plan_artifact_runtime_fields(
             output_dir=output_dir,
             trader_type=tr_type,
             utc_now_func=_utc_now_iso,
@@ -1254,7 +1214,6 @@ def generate_trading_plan_for_date(
             load_stock_selection_plan_metadata=_load_stock_selection_plan_metadata,
             load_rl_runtime_plan_metadata=_load_rl_runtime_plan_metadata,
         )
-        plan_artifact_fields = _unpack_plan_artifact_runtime_context(plan_artifact_context)
         plan_generated_at = str(plan_artifact_fields["generated_at"])
         trader_type_label = str(plan_artifact_fields["trader_type_label"])
         market_env_metadata = dict(plan_artifact_fields["market_env_metadata"])
@@ -1509,33 +1468,24 @@ def generate_trading_plan_for_date(
                             source="signal_converter",
                         )["trading_plan"]
 
-            gov_signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()]
-            gov_plan_diagnostics: dict[str, Any] = dict(plan_diagnostics or {})
-            gov_signals_list, gov_held_action_same_direction_assist_summary = _attach_held_action_same_direction_assist_to_signals(
-                signals_list=list(gov_signals_list),
-                trader_type=str(tr_type) if tr_type else "default",
+            governed_diagnostics = _attach_governed_artifact_facts_only_diagnostics(
+                plan_diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
+                gov_signals=dict(gov_signals or {}),
+                gov_exec_diag=gov_exec_diag,
+                trader_type=tr_type,
+                cfg=gov_cfg,
+                attach_held_action_same_direction_assist_to_signals=(
+                    _attach_held_action_same_direction_assist_to_signals
+                ),
+                attach_held_action_h3_formal_owner_handoff_to_signals=(
+                    _attach_held_action_h3_formal_owner_handoff_to_signals
+                ),
+                build_seat_ownership_summary_from_signals_list=(
+                    _plan_inputs().build_seat_ownership_summary_from_signals_list
+                ),
             )
-            gov_signals_list, gov_held_action_h3_formal_owner_handoff_summary = (
-                _attach_held_action_h3_formal_owner_handoff_to_signals(
-                    signals_list=list(gov_signals_list),
-                    h3_formal_apply_mode=str(getattr(gov_cfg, "h3_formal_apply_mode", "off") or "off"),
-                )
-            )
-            gov_plan_diagnostics["held_action_same_direction_assist"] = dict(
-                gov_held_action_same_direction_assist_summary
-            )
-            gov_plan_diagnostics["held_action_h3_formal_owner_handoff"] = dict(
-                gov_held_action_h3_formal_owner_handoff_summary
-            )
-            if "seat_ownership_summary" not in gov_plan_diagnostics:
-                gov_seat_summary = _plan_inputs().build_seat_ownership_summary_from_signals_list(gov_signals_list)
-                if isinstance(gov_seat_summary, dict) and gov_seat_summary:
-                    gov_plan_diagnostics["seat_ownership_summary"] = dict(gov_seat_summary)
-            try:
-                gov_plan_diagnostics["executable_orders"] = dict(gov_exec_diag or {})
-                gov_plan_diagnostics["governed"] = True
-            except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
-                pass
+            gov_signals_list = list(governed_diagnostics.get("signals_list") or [])
+            gov_plan_diagnostics = dict(governed_diagnostics.get("plan_diagnostics") or {})
 
             governed_full_plan = _build_governed_full_plan(
                 as_of_date=str(as_of_date),

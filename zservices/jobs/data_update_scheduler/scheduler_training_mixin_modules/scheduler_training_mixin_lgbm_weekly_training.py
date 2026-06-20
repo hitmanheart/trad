@@ -82,7 +82,7 @@ def _to_iso_date(yyyymmdd: str) -> str:
 
 def _reconcile_trad_data_asset_index_best_effort() -> dict[str, Any]:
     try:
-        from zservices.data.trad_data_asset_index_service import (
+        from zservices.data.trad_data_asset_index.index_service import (
             get_trad_data_asset_index_collection,
             reconcile_trad_data_asset_index,
         )

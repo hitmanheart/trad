@@ -179,7 +179,7 @@ def test_stock_price_handler_syncs_snapshot_after_success(monkeypatch) -> None:
 
 def test_stock_price_asset_index_refresh_is_best_effort(monkeypatch) -> None:
     monkeypatch.setattr(
-        "zservices.data.trad_data_asset_index_service.get_trad_data_asset_index_collection",
+        "zservices.data.trad_data_asset_index.index_service.get_trad_data_asset_index_collection",
         lambda **kwargs: (_ for _ in ()).throw(RuntimeError("mongo_down")),
     )
     task = DataUpdateTask(

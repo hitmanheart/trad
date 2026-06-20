@@ -918,6 +918,33 @@ def unpack_plan_artifact_runtime_context(context: dict[str, Any]) -> dict[str, A
     }
 
 
+def build_plan_artifact_runtime_fields(
+    *,
+    output_dir: str,
+    trader_type: str | None,
+    utc_now_func: Callable[[], str],
+    market_env_evidence: dict[str, Any] | None,
+    snapshot: dict[str, Any] | None,
+    snapshot_path: str,
+    load_market_env_plan_metadata: Callable[..., dict[str, Any]],
+    load_stock_selection_plan_metadata: Callable[..., dict[str, Any]],
+    load_rl_runtime_plan_metadata: Callable[..., dict[str, Any]],
+) -> dict[str, Any]:
+    return unpack_plan_artifact_runtime_context(
+        build_plan_artifact_runtime_context(
+            output_dir=output_dir,
+            trader_type=trader_type,
+            utc_now_func=utc_now_func,
+            market_env_evidence=market_env_evidence,
+            snapshot=snapshot,
+            snapshot_path=snapshot_path,
+            load_market_env_plan_metadata=load_market_env_plan_metadata,
+            load_stock_selection_plan_metadata=load_stock_selection_plan_metadata,
+            load_rl_runtime_plan_metadata=load_rl_runtime_plan_metadata,
+        )
+    )
+
+
 def write_plan_json(path: str | Path, payload: dict[str, Any]) -> None:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
@@ -1512,6 +1539,7 @@ _resolve_governance_cap_factor = resolve_governance_cap_factor
 _should_build_governed_plan_artifact = should_build_governed_plan_artifact
 _build_plan_artifact_context = build_plan_artifact_context
 _build_plan_artifact_runtime_context = build_plan_artifact_runtime_context
+_build_plan_artifact_runtime_fields = build_plan_artifact_runtime_fields
 _unpack_plan_artifact_runtime_context = unpack_plan_artifact_runtime_context
 _build_plan_metadata = build_plan_metadata
 _load_plan_artifact_metadata = load_plan_artifact_metadata
@@ -1560,6 +1588,7 @@ __all__ = [
     "build_official_full_plan",
     "build_plan_artifact_context",
     "build_plan_artifact_runtime_context",
+    "build_plan_artifact_runtime_fields",
     "unpack_plan_artifact_runtime_context",
     "build_plan_metadata",
     "build_plan_summary",
@@ -1616,6 +1645,7 @@ __all__ = [
     "_should_build_governed_plan_artifact",
     "_build_plan_artifact_context",
     "_build_plan_artifact_runtime_context",
+    "_build_plan_artifact_runtime_fields",
     "_unpack_plan_artifact_runtime_context",
     "_build_plan_metadata",
     "_build_plan_summary",

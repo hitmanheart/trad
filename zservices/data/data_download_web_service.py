@@ -1117,7 +1117,7 @@ class DataDownloadWebService:
         trade_date = str(date).replace("-", "")[:8]
         client = None
         try:
-            from zservices.data.trad_data_asset_index_service import (
+            from zservices.data.trad_data_asset_index.index_service import (
                 get_trad_data_asset_index_collection,
                 upsert_trad_data_asset_index_for_trade_date,
             )

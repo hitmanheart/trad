@@ -86,18 +86,117 @@ def test_diagnostics_cli_consumes_canonical_trad_data_asset_index_entry() -> Non
         assert "zservices.data.trad_data_asset_index_service" not in imported_modules
 
 
-def test_legacy_trad_data_asset_index_import_surface_stays_allowlisted() -> None:
-    root = Path(__file__).resolve().parents[4]
-    legacy_module = "zservices.data.trad_data_asset_index_service"
-    allowed_paths = {
-        Path("zservices/data/trad_data_asset_index/index_service.py"),
-        Path("zservices/data/stock_behavior_runtime.py"),
-        Path("zservices/data/data_download_web_service.py"),
+def test_data_download_web_service_consumes_canonical_trad_data_asset_index_entry() -> None:
+    path = Path("zservices/data/data_download_web_service.py")
+    canonical_module = "zservices.data.trad_data_asset_index.index_service"
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imported_modules = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module is not None
+    }
+
+    assert canonical_module in imported_modules
+    assert "zservices.data.trad_data_asset_index_service" not in imported_modules
+
+
+def test_stock_behavior_runtime_consumes_canonical_trad_data_asset_index_entry() -> None:
+    path = Path("zservices/data/stock_behavior_runtime.py")
+    canonical_module = "zservices.data.trad_data_asset_index.index_service"
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imported_modules = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module is not None
+    }
+
+    assert canonical_module in imported_modules
+    assert "zservices.data.trad_data_asset_index_service" not in imported_modules
+
+
+def test_scheduler_runtime_consumes_canonical_trad_data_asset_index_entry() -> None:
+    paths = [
         Path("zservices/jobs/data_update_scheduler/scheduler_handlers_mixin.py"),
         Path(
             "zservices/jobs/data_update_scheduler/"
             "scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py"
         ),
+    ]
+    canonical_module = "zservices.data.trad_data_asset_index.index_service"
+
+    for path in paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        imported_modules = {
+            node.module
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module is not None
+        }
+
+        assert canonical_module in imported_modules
+        assert "zservices.data.trad_data_asset_index_service" not in imported_modules
+
+
+def test_stock_behavior_asset_index_refresh_uses_canonical_runtime(monkeypatch, tmp_path) -> None:
+    import zservices.data.stock_behavior_runtime as runtime
+
+    calls: dict[str, Any] = {}
+
+    class _FakeClient:
+        def close(self) -> None:
+            calls["closed"] = True
+
+    class _FakeCollection:
+        pass
+
+    collection = _FakeCollection()
+    daily_path = tmp_path / "derived" / "stock_behavior" / "daily" / "20260519_stock_behavior.csv"
+    manifest_path = tmp_path / "derived" / "stock_behavior" / "manifest" / "20260519_stock_behavior_manifest.json"
+
+    def _fake_get_collection():
+        calls["get_collection"] = True
+        return _FakeClient(), collection
+
+    def _fake_upsert(*, collection: object, paths: list[Path], unified_root: Path) -> dict[str, Any]:
+        calls["collection"] = collection
+        calls["paths"] = paths
+        calls["unified_root"] = unified_root
+        return {
+            "status": "ok",
+            "upserted_count": 2,
+            "indexed_files": 2,
+            "collection": "trad_data_asset_index",
+        }
+
+    monkeypatch.setattr(canonical_index, "get_trad_data_asset_index_collection", _fake_get_collection)
+    monkeypatch.setattr(canonical_index, "upsert_trad_data_asset_index_for_paths", _fake_upsert)
+    monkeypatch.setattr(runtime, "_unified_root", lambda: tmp_path)
+
+    out = runtime._refresh_stock_behavior_asset_index_best_effort(
+        daily_path=daily_path,
+        manifest_path=manifest_path,
+    )
+
+    assert out == {
+        "status": "ok",
+        "upserted_count": 2,
+        "indexed_files": 2,
+        "collection": "trad_data_asset_index",
+        "formal_consumer_changed": False,
+    }
+    assert calls["get_collection"] is True
+    assert calls["collection"] is collection
+    assert calls["paths"] == [daily_path, manifest_path]
+    assert calls["unified_root"] == tmp_path
+    assert calls["closed"] is True
+
+
+def test_legacy_trad_data_asset_index_import_surface_stays_allowlisted() -> None:
+    root = Path(__file__).resolve().parents[4]
+    legacy_module = "zservices.data.trad_data_asset_index_service"
+    allowed_paths = {
+        Path("zservices/data/trad_data_asset_index/index_service.py"),
     }
     scan_roots = [
         root / "tools",

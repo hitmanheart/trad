@@ -391,6 +391,16 @@ def _build_batch_success_payload(*, batch_id: str, results: dict[str, Any]) -> d
     )
 
 
+def _repeat_continue_allowed_for_repeat_meta(repeat_meta: dict[str, Any]) -> bool:
+    request_source = str(repeat_meta.get("request_source") or "").strip().lower()
+    request_purpose = str(repeat_meta.get("request_purpose") or "").strip().lower()
+    if request_source == "goal_current_formal_baseline_align":
+        return False
+    if request_purpose.endswith("_same_day_current_formal_baseline_evidence"):
+        return False
+    return True
+
+
 def _write_style_divergence_for_batch(
     *,
     sched: dict[str, Any],
@@ -468,8 +478,27 @@ def _run_serial_trader_training_batches(
         for repeat_item in repeat_plan:
             repeat_meta = dict(repeat_item.get("extra_metadata") or {})
             repeat_index = int(repeat_item.get("repeat_index") or 0)
+            if callable(publish_active_training_task_update):
+                publish_active_training_task_update(
+                    status="running",
+                    completed_units=len(completed_traders),
+                    active_traders=[str(tt)],
+                    last_event="repeat_started",
+                    last_event_detail={
+                        "trader": str(tt),
+                        "repeat_index": repeat_index,
+                        "repeat_total": int(len(repeat_plan)),
+                        "repeat_selection_mode": str(repeat_item.get("repeat_selection_mode") or ""),
+                        "completed_repeats": int(len(repeat_results)),
+                        "remaining_repeats": max(int(len(repeat_plan)) - int(len(repeat_results)) - 1, 0),
+                        "completed_traders": list(completed_traders),
+                        "remaining_traders": [
+                            str(x) for x in traders if str(x) not in completed_traders and str(x) != str(tt)
+                        ],
+                    },
+                )
             continue_overrides: dict[str, dict[str, Any]] = {}
-            if repeat_index > 1:
+            if repeat_index > 1 and _repeat_continue_allowed_for_repeat_meta(repeat_meta):
                 continue_overrides = build_continue_overrides_from_candidate_reports(
                     trader_reports=best_repeat_candidate_reports,
                     repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
@@ -522,6 +551,25 @@ def _run_serial_trader_training_batches(
                 ),
             }
             write_results()
+            if callable(publish_active_training_task_update):
+                publish_active_training_task_update(
+                    status="running",
+                    completed_units=len(completed_traders),
+                    active_traders=[str(tt)],
+                    last_event="repeat_completed",
+                    last_event_detail={
+                        "trader": str(tt),
+                        "repeat_index": repeat_index,
+                        "repeat_total": int(len(repeat_plan)),
+                        "repeat_selection_mode": str(repeat_item.get("repeat_selection_mode") or ""),
+                        "completed_repeats": int(len(repeat_results)),
+                        "remaining_repeats": max(int(len(repeat_plan)) - int(len(repeat_results)), 0),
+                        "completed_traders": list(completed_traders),
+                        "remaining_traders": [
+                            str(x) for x in traders if str(x) not in completed_traders and str(x) != str(tt)
+                        ],
+                    },
+                )
         completed_traders.append(str(tt))
         if callable(publish_active_training_task_update):
             publish_active_training_task_update(

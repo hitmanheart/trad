@@ -159,7 +159,7 @@ class DataUpdateSchedulerHandlersMixin:
         today: str,
     ) -> dict[str, Any]:
         try:
-            from zservices.data.trad_data_asset_index_service import (
+            from zservices.data.trad_data_asset_index.index_service import (
                 get_trad_data_asset_index_collection,
                 upsert_trad_data_asset_index_for_trade_date,
             )

@@ -1,10 +1,53 @@
 from __future__ import annotations
 
+import ast
 from datetime import datetime
 from pathlib import Path
 
 from share.types import DataType
 from zservices.data.download_status_manager import DownloadStatusManager
+
+
+def test_download_status_manager_import_surface_stays_allowlisted() -> None:
+    root = Path(__file__).resolve().parents[2]
+    manager_module = "zservices.data.download_status_manager"
+    allowed_paths = {
+        Path("zservices/data/data_download_web_service.py"),
+        Path("zservices/jobs/data_update_scheduler/scheduler_handlers_mixin.py"),
+    }
+    scan_roots = [
+        root / "tools",
+        root / "zservices",
+        root / "zui",
+    ]
+
+    violations: list[str] = []
+    for scan_root in scan_roots:
+        if not scan_root.exists():
+            continue
+        for path in sorted(scan_root.rglob("*.py")):
+            relative_path = path.relative_to(root)
+            if relative_path in allowed_paths:
+                continue
+
+            src = path.read_text(encoding="utf-8", errors="ignore")
+            if "download_status_manager" not in src:
+                continue
+
+            tree = ast.parse(src, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == manager_module:
+                            violations.append(f"{relative_path.as_posix()}: import {manager_module}")
+                elif isinstance(node, ast.ImportFrom) and node.module == manager_module:
+                    violations.append(f"{relative_path.as_posix()}: from {manager_module} import ...")
+
+    assert not violations, (
+        "download_status_manager 只允许 data web 与正式 scheduler handler 直接消费；"
+        "新消费者应通过 DataDownloadWebService、scheduler handler 或明确 readout adapter 接入。\n"
+        + "\n".join(violations)
+    )
 
 
 def test_download_status_manager_batch_summary(tmp_path: Path) -> None:

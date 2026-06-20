@@ -2263,8 +2263,16 @@ def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(
     assert "选股池=复用" in str(meta_b.get("selection_reuse_summary_line") or "")
     assert str(meta_b.get("compare_baseline_run_id") or "") == run_id_a
     assert str(meta_b.get("compare_baseline_source") or "") == "selection_reuse_control"
+    assert str(meta_b.get("compare_baseline_manifest_path") or "").endswith(
+        f"runtime_data/training_runs/{run_id_a}/manifest.json"
+    )
+    assert str(meta_b.get("compare_baseline_as_of_date") or "") == "2026-04-18"
     assert str(optimization_context_b.get("selection_reuse_run_id") or "") == run_id_a
     assert bool(optimization_context_b.get("selection_reuse_required")) is True
+    assert str(optimization_context_b.get("compare_baseline_manifest_path") or "").endswith(
+        f"runtime_data/training_runs/{run_id_a}/manifest.json"
+    )
+    assert str(optimization_context_b.get("compare_baseline_as_of_date") or "") == "2026-04-18"
 
 
 def test_rl_training_runtime_prioritizes_trader_candidate_order_for_stage2(tmp_path: Path, monkeypatch) -> None:

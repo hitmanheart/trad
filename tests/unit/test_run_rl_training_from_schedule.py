@@ -1310,22 +1310,278 @@ def test_main_serial_parent_publishes_live_active_task_updates(monkeypatch, tmp_
     assert mod.main() == 0
     capsys.readouterr()
 
-    assert len(upserts) >= 5
-    batch_started_payload = dict(upserts[0].get("payload") or {})
+    events = [dict(item.get("payload") or {}) for item in upserts]
+    event_names = [str(item.get("last_event") or "") for item in events]
+    assert event_names == [
+        "batch_started",
+        "trader_started",
+        "repeat_started",
+        "repeat_completed",
+        "trader_completed",
+        "trader_started",
+        "repeat_started",
+        "repeat_completed",
+        "trader_completed",
+    ]
+    batch_started_payload = events[0]
     assert batch_started_payload["last_event"] == "batch_started"
-    stable_started_payload = dict(upserts[1].get("payload") or {})
+    stable_started_payload = events[1]
     assert stable_started_payload["last_event"] == "trader_started"
     assert stable_started_payload["active_traders"] == ["stable"]
     assert stable_started_payload["completed_units"] == 0
-    stable_completed_payload = dict(upserts[2].get("payload") or {})
+    stable_repeat_started_payload = events[2]
+    assert stable_repeat_started_payload["last_event"] == "repeat_started"
+    stable_completed_payload = events[4]
     assert stable_completed_payload["last_event"] == "trader_completed"
     assert stable_completed_payload["active_traders"] == ["trend"]
     assert stable_completed_payload["completed_units"] == 1
-    trend_completed_payload = dict(upserts[4].get("payload") or {})
+    trend_completed_payload = events[8]
     assert trend_completed_payload["last_event"] == "trader_completed"
     assert trend_completed_payload["active_traders"] == []
     assert trend_completed_payload["completed_units"] == 2
     assert len(removes) == 1
+
+
+def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypatch, tmp_path, capsys) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        (
+            '{"stable":{"window_days":365,"formal_repeat_runs":2,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500}}\n'
+        ),
+        encoding="utf-8",
+    )
+
+    upserts: list[dict[str, object]] = []
+    removes: list[dict[str, object]] = []
+
+    monkeypatch.setattr(
+        mod,
+        "upsert_active_training_task",
+        lambda **kwargs: upserts.append(dict(kwargs)) or dict(kwargs.get("payload") or {}),
+    )
+    monkeypatch.setattr(
+        mod,
+        "remove_active_training_task",
+        lambda **kwargs: removes.append(dict(kwargs)),
+    )
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
+    monkeypatch.setattr(mod, "_acquire_trader_locks", lambda **kwargs: ([], {}, None))
+    monkeypatch.setattr(
+        mod,
+        "_collect_local_index_daily_coverage",
+        lambda **kwargs: {
+            "dataset_dir": "trad_data/unified/raw/index/daily",
+            "exists": True,
+            "snapshot_file_count": 3,
+            "oldest_trade_date": "20260320",
+            "latest_trade_date": "20260322",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"ready": True, "status": "ready", "effective_source": "cache_hit"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_prewarm_ohlcv_cache_for_batch",
+        lambda **kwargs: {
+            "status": "ready",
+            "requested_symbols": 240,
+            "loaded_symbols": 235,
+            "missing_symbols": 5,
+            "wall_seconds": 4.5,
+            "per_trader": {},
+        },
+    )
+    call_log: list[dict[str, object]] = []
+
+    def _fake_run_scheduled_trader_rl_training_job(**kwargs):
+        call_log.append(dict(kwargs))
+        trader_type = str(kwargs["trader_type"])
+        repeat_index = int((kwargs.get("extra_metadata") or {}).get("repeat_index") or len(call_log))
+        return {
+            "success": True,
+            "run_id": f"rl_{trader_type}_repeat_{repeat_index}",
+            "manifest_path": f"runtime_data/training_runs/rl_{trader_type}_repeat_{repeat_index}/manifest.json",
+            "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
+            "evidence_gate": {"passed": True},
+            "promotion_decision": {"decision": "keep_incumbent"},
+        }
+
+    monkeypatch.setattr(mod, "run_scheduled_trader_rl_training_job", _fake_run_scheduled_trader_rl_training_job)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "stable",
+            "--max-parallel-traders",
+            "1",
+            "--as-of-date",
+            "2026-03-22",
+        ],
+    )
+
+    assert mod.main() == 0
+    capsys.readouterr()
+
+    events = [dict(item.get("payload") or {}) for item in upserts]
+    event_names = [str(item.get("last_event") or "") for item in events]
+    assert event_names == [
+        "batch_started",
+        "trader_started",
+        "repeat_started",
+        "repeat_completed",
+        "repeat_started",
+        "repeat_completed",
+        "trader_completed",
+    ]
+    first_repeat_started = events[2]
+    assert first_repeat_started["active_traders"] == ["stable"]
+    first_repeat_detail = dict(first_repeat_started.get("last_event_detail") or {})
+    assert first_repeat_detail["repeat_index"] == 1
+    assert first_repeat_detail["repeat_total"] == 2
+    assert first_repeat_detail["completed_repeats"] == 0
+    assert first_repeat_detail["remaining_repeats"] == 1
+    second_repeat_completed = events[5]
+    second_repeat_completed_detail = dict(second_repeat_completed.get("last_event_detail") or {})
+    assert second_repeat_completed_detail["repeat_index"] == 2
+    assert second_repeat_completed_detail["completed_repeats"] == 2
+    assert second_repeat_completed_detail["remaining_repeats"] == 0
+    trader_completed_payload = events[6]
+    assert trader_completed_payload["completed_units"] == 1
+    assert trader_completed_payload["active_traders"] == []
+    assert len(removes) == 1
+
+
+def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_continue_model(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        (
+            '{"explorer":{"window_days":365,"formal_repeat_runs":2,"repeat_seed_stride":1,'
+            '"formal_repeat_selection_mode":"same_pool","stage1_timesteps":1000,"stage2_timesteps":500,'
+            '"request_source":"goal_current_formal_baseline_align",'
+            '"request_purpose":"explorer_same_day_current_formal_baseline_evidence"}}\n'
+        ),
+        encoding="utf-8",
+    )
+    baseline_manifest = (
+        tmp_path
+        / "runtime_data"
+        / "training_runs"
+        / "rl_explorer_20260620_085646_8276"
+        / "manifest.json"
+    )
+    baseline_manifest.parent.mkdir(parents=True, exist_ok=True)
+    baseline_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_explorer_20260620_085646_8276",
+                "as_of_date": "2026-06-20",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(mod, "upsert_active_training_task", lambda **kwargs: dict(kwargs.get("payload") or {}))
+    monkeypatch.setattr(mod, "remove_active_training_task", lambda **kwargs: None)
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
+    monkeypatch.setattr(mod, "_acquire_trader_locks", lambda **kwargs: ([], {}, None))
+    monkeypatch.setattr(
+        mod,
+        "_collect_local_index_daily_coverage",
+        lambda **kwargs: {
+            "dataset_dir": "trad_data/unified/raw/index/daily",
+            "exists": True,
+            "snapshot_file_count": 3,
+            "oldest_trade_date": "20260320",
+            "latest_trade_date": "20260322",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"ready": True, "status": "ready", "effective_source": "cache_hit"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_prewarm_ohlcv_cache_for_batch",
+        lambda **kwargs: {
+            "status": "ready",
+            "requested_symbols": 240,
+            "loaded_symbols": 235,
+            "missing_symbols": 5,
+            "wall_seconds": 4.5,
+            "per_trader": {},
+        },
+    )
+    call_log: list[dict[str, object]] = []
+
+    def _fake_run_scheduled_trader_rl_training_job(**kwargs):
+        call_log.append(dict(kwargs))
+        repeat_meta = dict(kwargs.get("extra_metadata") or {})
+        repeat_index = int(repeat_meta.get("repeat_index") or len(call_log))
+        trader_type = str(kwargs["trader_type"])
+        return {
+            "success": True,
+            "run_id": f"rl_{trader_type}_repeat_{repeat_index}",
+            "artifact_id": f"artifact_{repeat_index}",
+            "manifest_path": f"runtime_data/training_runs/rl_{trader_type}_repeat_{repeat_index}/manifest.json",
+            "selection_artifact_path": f"runtime_data/training_runs/rl_{trader_type}_repeat_{repeat_index}/selection_symbols.json",
+            "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
+            "evidence_gate": {"passed": True},
+            "promotion_decision": {"decision": "keep_incumbent"},
+        }
+
+    monkeypatch.setattr(mod, "run_scheduled_trader_rl_training_job", _fake_run_scheduled_trader_rl_training_job)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "explorer",
+            "--max-parallel-traders",
+            "1",
+            "--as-of-date",
+            "2026-06-20",
+            "--reuse-selection-from-run-id",
+            "rl_explorer_20260620_085646_8276",
+            "--compare-baseline-run-id",
+            "rl_explorer_20260620_085646_8276",
+        ],
+    )
+
+    assert mod.main() == 0
+    capsys.readouterr()
+
+    assert len(call_log) == 2
+    first_meta = dict(call_log[0].get("extra_metadata") or {})
+    second_meta = dict(call_log[1].get("extra_metadata") or {})
+    assert bool(first_meta.get("disable_incumbent_continue")) is True
+    assert bool(second_meta.get("disable_incumbent_continue")) is True
+    assert str(first_meta.get("selection_reuse_run_id") or "") == "rl_explorer_20260620_085646_8276"
+    assert str(second_meta.get("selection_reuse_run_id") or "") == "rl_explorer_20260620_085646_8276"
+    assert "force_continue_artifact_id" not in second_meta
+    assert "force_continue_manifest_path" not in second_meta
+    assert "force_continue_source" not in second_meta
 
 
 def test_main_inner_child_run_does_not_publish_active_task(monkeypatch, tmp_path, capsys) -> None:

@@ -1,4 +1,5 @@
 import argparse
+import ast
 import json
 import signal
 import sys
@@ -21,11 +22,14 @@ from tools.run_rl_high_budget_training import (
     _build_high_budget_finish_receipt_payload,
     _build_high_budget_inner_training_command,
     _build_high_budget_pass_completed_event_detail,
+    _build_high_budget_pass_failure_exit_kwargs,
     _build_high_budget_pass_failure_report,
     _build_high_budget_pass_report_entry,
     _build_high_budget_pass_schedule,
     _build_high_budget_pass_started_event_detail,
+    _build_high_budget_preflight_block_exit_kwargs_from_args,
     _build_high_budget_preflight_block_report,
+    _build_high_budget_preflight_block_report_from_args,
     _build_high_budget_preflight_passed_event_detail,
     _build_high_budget_profile_from_args,
     _build_high_budget_report_profile_from_args,
@@ -93,6 +97,31 @@ from tools.write_rl_training_handoff import (
     _build_role_behavior_summary as build_handoff_role_behavior_summary,
     _build_sector_env_summary as build_handoff_sector_env_summary,
 )
+
+
+def test_run_rl_manual_compat_training_cli_top_level_functions_stay_allowlisted() -> None:
+    path = Path("tools/run_rl_manual_compat_training.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    functions = [
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+    ]
+
+    assert functions == [
+        "_publish_high_budget_progress_update",
+        "_finalize_stale_high_budget_progress",
+        "_build_manual_trader_report_runtime",
+        "_build_manual_paired_same_pool_diagnostic_runtime",
+        "_build_manual_high_budget_screening_stage_runtime",
+        "_summarize_paired_same_pool_diagnostic_batch",
+        "_build_paired_same_pool_diagnostic_run_update",
+        "_build_pass_trader_reports",
+        "_build_trader_report",
+        "_build_high_budget_inner_training_command",
+        "_run_high_budget_screening_stage",
+        "main",
+    ]
 
 
 def test_high_budget_cli_trader_parsing_uses_runtime_helper() -> None:
@@ -731,6 +760,28 @@ def test_build_high_budget_inner_training_command_uses_runtime_helper_hook_wrapp
     assert hooks["_ensure_allow_diagnostic_schedule_flag"] is manual_tool._ensure_allow_diagnostic_schedule_flag
 
 
+def test_build_high_budget_inner_training_command_hooks_preserve_manual_hook_refs() -> None:
+    def fake_selected_reward_candidate_traders_requiring_regression() -> None:
+        return None
+
+    def fake_ensure_allow_diagnostic_schedule_flag() -> None:
+        return None
+
+    hooks = manual_runtime_helpers._build_high_budget_inner_training_command_hooks(
+        selected_reward_candidate_traders_requiring_regression_func=(
+            fake_selected_reward_candidate_traders_requiring_regression
+        ),
+        ensure_allow_diagnostic_schedule_flag_func=fake_ensure_allow_diagnostic_schedule_flag,
+    )
+
+    assert hooks == {
+        "_selected_reward_candidate_traders_requiring_regression": (
+            fake_selected_reward_candidate_traders_requiring_regression
+        ),
+        "_ensure_allow_diagnostic_schedule_flag": fake_ensure_allow_diagnostic_schedule_flag,
+    }
+
+
 def test_run_high_budget_screening_stage_uses_runtime_helper_wrapper(monkeypatch) -> None:
     import tools.run_rl_manual_compat_training as manual_tool
 
@@ -785,6 +836,82 @@ def test_run_high_budget_screening_stage_uses_runtime_helper_wrapper(monkeypatch
     assert runtime["_build_screening_failure_report"] is manual_tool._build_screening_failure_report
     assert runtime["_persist_and_print_screening_failure"] is manual_tool._persist_and_print_screening_failure
     assert runtime["_select_screening_candidates_from_batch"] is manual_tool._select_screening_candidates_from_batch
+
+
+def test_build_high_budget_screening_stage_runtime_preserves_manual_runtime_hooks(tmp_path: Path) -> None:
+    def fake_build_initial_screening_summary() -> None:
+        return None
+
+    def fake_build_high_budget_screening_schedule() -> None:
+        return None
+
+    def fake_run_screening_schedule_once() -> None:
+        return None
+
+    def fake_build_screening_run_summary_update() -> None:
+        return None
+
+    def fake_build_screening_failure_report() -> None:
+        return None
+
+    def fake_persist_and_print_screening_failure() -> None:
+        return None
+
+    def fake_select_screening_candidates_from_batch() -> None:
+        return None
+
+    def fake_build_continue_overrides_from_trader_reports() -> None:
+        return None
+
+    def fake_build_screening_completion_summary_update() -> None:
+        return None
+
+    runtime = manual_runtime_helpers._build_high_budget_screening_stage_runtime(
+        build_initial_screening_summary_func=fake_build_initial_screening_summary,
+        build_high_budget_screening_schedule_func=fake_build_high_budget_screening_schedule,
+        report_root=tmp_path,
+        run_screening_schedule_once_func=fake_run_screening_schedule_once,
+        build_screening_run_summary_update_func=fake_build_screening_run_summary_update,
+        build_screening_failure_report_func=fake_build_screening_failure_report,
+        persist_and_print_screening_failure_func=fake_persist_and_print_screening_failure,
+        select_screening_candidates_from_batch_func=fake_select_screening_candidates_from_batch,
+        build_continue_overrides_from_trader_reports_func=fake_build_continue_overrides_from_trader_reports,
+        build_screening_completion_summary_update_func=fake_build_screening_completion_summary_update,
+    )
+
+    assert runtime == {
+        "_build_initial_screening_summary": fake_build_initial_screening_summary,
+        "_build_high_budget_screening_schedule": fake_build_high_budget_screening_schedule,
+        "_REPORT_ROOT": tmp_path,
+        "_run_screening_schedule_once": fake_run_screening_schedule_once,
+        "_build_screening_run_summary_update": fake_build_screening_run_summary_update,
+        "_build_screening_failure_report": fake_build_screening_failure_report,
+        "_persist_and_print_screening_failure": fake_persist_and_print_screening_failure,
+        "_select_screening_candidates_from_batch": fake_select_screening_candidates_from_batch,
+        "_build_continue_overrides_from_trader_reports": fake_build_continue_overrides_from_trader_reports,
+        "_build_screening_completion_summary_update": fake_build_screening_completion_summary_update,
+    }
+
+
+def test_build_manual_high_budget_screening_stage_runtime_preserves_manual_hooks() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    runtime = manual_tool._build_manual_high_budget_screening_stage_runtime()
+
+    assert runtime["_build_initial_screening_summary"] is manual_tool._build_initial_screening_summary
+    assert runtime["_build_high_budget_screening_schedule"] is manual_tool._build_high_budget_screening_schedule
+    assert runtime["_REPORT_ROOT"] == manual_tool._REPORT_ROOT
+    assert runtime["_run_screening_schedule_once"] is manual_tool._run_screening_schedule_once
+    assert runtime["_build_screening_run_summary_update"] is manual_tool._build_screening_run_summary_update
+    assert runtime["_build_screening_failure_report"] is manual_tool._build_screening_failure_report
+    assert runtime["_persist_and_print_screening_failure"] is manual_tool._persist_and_print_screening_failure
+    assert runtime["_select_screening_candidates_from_batch"] is manual_tool._select_screening_candidates_from_batch
+    assert runtime["_build_continue_overrides_from_trader_reports"] is (
+        manual_tool._build_continue_overrides_from_trader_reports
+    )
+    assert runtime["_build_screening_completion_summary_update"] is (
+        manual_tool._build_screening_completion_summary_update
+    )
 
 
 def test_paired_same_pool_diagnostic_stage_runtime_helper_preserves_legacy_patch_surface(monkeypatch) -> None:
@@ -868,6 +995,78 @@ def test_paired_same_pool_diagnostic_stage_runtime_helper_preserves_legacy_patch
     assert captured["written_payload"]["__schedule_meta__"]["diagnostic_only"] is True
     assert manual_tool._build_paired_same_pool_diagnostic_availability is (
         manual_runtime_helpers._build_paired_same_pool_diagnostic_availability
+    )
+
+
+def test_build_paired_same_pool_diagnostic_runtime_preserves_manual_runtime_hooks(
+    tmp_path: Path,
+) -> None:
+    def fake_build_paired_same_pool_diagnostic_availability() -> None:
+        return None
+
+    def fake_build_continue_overrides_from_continue_source_snapshot() -> None:
+        return None
+
+    def fake_build_same_pool_paired_diagnostic_schedule() -> None:
+        return None
+
+    def fake_write_json() -> None:
+        return None
+
+    def fake_run_paired_same_pool_diagnostic_once() -> None:
+        return None
+
+    def fake_build_paired_same_pool_diagnostic_run_update() -> None:
+        return None
+
+    runtime = manual_runtime_helpers._build_paired_same_pool_diagnostic_runtime(
+        build_paired_same_pool_diagnostic_availability_func=(
+            fake_build_paired_same_pool_diagnostic_availability
+        ),
+        build_continue_overrides_from_continue_source_snapshot_func=(
+            fake_build_continue_overrides_from_continue_source_snapshot
+        ),
+        build_same_pool_paired_diagnostic_schedule_func=fake_build_same_pool_paired_diagnostic_schedule,
+        generated_schedule_dir=tmp_path,
+        write_json_func=fake_write_json,
+        run_paired_same_pool_diagnostic_once_func=fake_run_paired_same_pool_diagnostic_once,
+        build_paired_same_pool_diagnostic_run_update_func=fake_build_paired_same_pool_diagnostic_run_update,
+    )
+
+    assert runtime == {
+        "_build_paired_same_pool_diagnostic_availability": (
+            fake_build_paired_same_pool_diagnostic_availability
+        ),
+        "_build_continue_overrides_from_continue_source_snapshot": (
+            fake_build_continue_overrides_from_continue_source_snapshot
+        ),
+        "_build_same_pool_paired_diagnostic_schedule": fake_build_same_pool_paired_diagnostic_schedule,
+        "_GENERATED_SCHEDULE_DIR": tmp_path,
+        "_write_json": fake_write_json,
+        "_run_paired_same_pool_diagnostic_once": fake_run_paired_same_pool_diagnostic_once,
+        "_build_paired_same_pool_diagnostic_run_update": fake_build_paired_same_pool_diagnostic_run_update,
+    }
+
+
+def test_build_manual_paired_same_pool_diagnostic_runtime_preserves_manual_hooks() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    runtime = manual_tool._build_manual_paired_same_pool_diagnostic_runtime()
+
+    assert runtime["_build_paired_same_pool_diagnostic_availability"] is (
+        manual_tool._build_paired_same_pool_diagnostic_availability
+    )
+    assert runtime["_build_continue_overrides_from_continue_source_snapshot"] is (
+        manual_tool._build_continue_overrides_from_continue_source_snapshot
+    )
+    assert runtime["_build_same_pool_paired_diagnostic_schedule"] is (
+        manual_tool._build_same_pool_paired_diagnostic_schedule
+    )
+    assert runtime["_GENERATED_SCHEDULE_DIR"] == manual_tool._GENERATED_SCHEDULE_DIR
+    assert runtime["_write_json"] is manual_tool._write_json
+    assert runtime["_run_paired_same_pool_diagnostic_once"] is manual_tool._run_paired_same_pool_diagnostic_once
+    assert runtime["_build_paired_same_pool_diagnostic_run_update"] is (
+        manual_tool._build_paired_same_pool_diagnostic_run_update
     )
 
 
@@ -2303,6 +2502,57 @@ def test_trader_report_wrappers_use_runtime_helper_specialized_wrappers(monkeypa
         assert runtime["_extract_bootstrap_incumbent_artifact_id"] is manual_tool._extract_bootstrap_incumbent_artifact_id
 
 
+def test_build_manual_trader_report_runtime_preserves_manual_hooks() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    runtime = manual_tool._build_manual_trader_report_runtime()
+
+    assert runtime["_extract_child_batch_payload"] is manual_tool._extract_child_batch_payload
+    assert runtime["_load_manifest_metadata"] is manual_tool._load_manifest_metadata
+    assert runtime["_load_monthly_return_summary_for_trader"] is manual_tool._load_monthly_return_summary_for_trader
+    assert runtime["build_rl_evaluation_p1_facts"] is manual_tool.build_rl_evaluation_p1_facts
+    assert runtime["_extract_registry_incumbent_artifact_id"] is manual_tool._extract_registry_incumbent_artifact_id
+    assert runtime["_extract_bootstrap_incumbent_artifact_id"] is manual_tool._extract_bootstrap_incumbent_artifact_id
+
+
+def test_build_trader_report_runtime_preserves_manual_runtime_hooks() -> None:
+    def fake_extract_child_batch_payload() -> None:
+        return None
+
+    def fake_load_manifest_metadata() -> None:
+        return None
+
+    def fake_load_monthly_return_summary_for_trader() -> None:
+        return None
+
+    def fake_build_rl_evaluation_p1_facts() -> None:
+        return None
+
+    def fake_extract_registry_incumbent_artifact_id() -> None:
+        return None
+
+    def fake_extract_bootstrap_incumbent_artifact_id() -> None:
+        return None
+
+    runtime = manual_runtime_helpers._build_trader_report_runtime(
+        extract_child_batch_payload_func=fake_extract_child_batch_payload,
+        load_manifest_metadata_func=fake_load_manifest_metadata,
+        load_monthly_return_summary_for_trader_func=fake_load_monthly_return_summary_for_trader,
+        build_rl_evaluation_p1_facts_func=fake_build_rl_evaluation_p1_facts,
+        extract_registry_incumbent_artifact_id_func=fake_extract_registry_incumbent_artifact_id,
+        extract_bootstrap_incumbent_artifact_id_func=fake_extract_bootstrap_incumbent_artifact_id,
+    )
+
+    assert runtime == {
+        "_extract_child_batch_payload": fake_extract_child_batch_payload,
+        "_load_manifest_metadata": fake_load_manifest_metadata,
+        "_load_monthly_return_summary_for_trader": fake_load_monthly_return_summary_for_trader,
+        "build_rl_evaluation_p1_facts": fake_build_rl_evaluation_p1_facts,
+        "_extract_registry_incumbent_artifact_id": fake_extract_registry_incumbent_artifact_id,
+        "_extract_bootstrap_incumbent_artifact_id": fake_extract_bootstrap_incumbent_artifact_id,
+    }
+
+
 def test_build_per_trader_min_profile_summary_surfaces_differing_fields() -> None:
     assert _build_per_trader_min_profile_summary is manual_runtime_helpers._build_per_trader_min_profile_summary
 
@@ -3178,6 +3428,56 @@ def test_high_budget_progress_wrappers_use_runtime_helper_active_task_wrappers(m
             runtime,
         ),
     ]
+
+
+def test_high_budget_active_task_hook_wrappers_build_runtime_and_preserve_payload(monkeypatch) -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_remove_active_training_task() -> None:
+        return None
+
+    def fake_upsert_active_training_task() -> None:
+        return None
+
+    def fake_publish(*args, active_task_runtime, **kwargs):
+        calls.append(("publish", dict(active_task_runtime)))
+        return {"status": "publish_called", "args": list(args), "kwargs": dict(kwargs)}
+
+    def fake_finalize(*args, active_task_runtime, **kwargs):
+        calls.append(("finalize", dict(active_task_runtime)))
+        return {"status": "finalize_called", "args": list(args), "kwargs": dict(kwargs)}
+
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "_publish_high_budget_progress_update_with_active_task_runtime",
+        fake_publish,
+    )
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "_finalize_stale_high_budget_progress_with_active_task_runtime",
+        fake_finalize,
+    )
+
+    published = manual_runtime_helpers._publish_high_budget_progress_update_with_active_task_hooks(
+        "arg1",
+        bid="b1",
+        remove_active_training_task_func=fake_remove_active_training_task,
+        upsert_active_training_task_func=fake_upsert_active_training_task,
+    )
+    finalized = manual_runtime_helpers._finalize_stale_high_budget_progress_with_active_task_hooks(
+        "arg2",
+        bid="b2",
+        remove_active_training_task_func=fake_remove_active_training_task,
+        upsert_active_training_task_func=fake_upsert_active_training_task,
+    )
+
+    runtime = {
+        "remove_active_training_task": fake_remove_active_training_task,
+        "upsert_active_training_task": fake_upsert_active_training_task,
+    }
+    assert published == {"status": "publish_called", "args": ["arg1"], "kwargs": {"bid": "b1"}}
+    assert finalized == {"status": "finalize_called", "args": ["arg2"], "kwargs": {"bid": "b2"}}
+    assert calls == [("publish", runtime), ("finalize", runtime)]
 
 
 def test_publish_high_budget_progress_update_from_context_forwards_runtime_fields() -> None:
@@ -4374,6 +4674,55 @@ def test_build_high_budget_pass_failure_report_uses_runtime_helper_and_preserves
     assert out["inner_batch"] == {"status": "failed"}
 
 
+def test_build_high_budget_pass_failure_exit_kwargs_preserves_payload(tmp_path: Path) -> None:
+    assert (
+        _build_high_budget_pass_failure_exit_kwargs
+        is manual_runtime_helpers._build_high_budget_pass_failure_exit_kwargs
+    )
+
+    def fake_update_progress(**kwargs):
+        return kwargs
+
+    out = _build_high_budget_pass_failure_exit_kwargs(
+        status="failed",
+        bid="bid_1",
+        reason="child_failed",
+        pass_index=3,
+        traders=["stable", "trend"],
+        base_schedule_path=tmp_path / "base.json",
+        generated_schedule_path=tmp_path / "generated.json",
+        preflight={"status": "ok"},
+        market_env_preflight={"ready": True},
+        plan_input_consistency_preflight={"status": "ready"},
+        pass_reports=[{"pass_index": 1}],
+        receipt_id="receipt_1",
+        update_progress=fake_update_progress,
+        last_event="batch_command_failed",
+        last_event_detail={"returncode": 2},
+        exit_code=2,
+        execution={"returncode": 2},
+        receipt_payload_extra={"non_continue_traders": ["trend"]},
+        emit_receipt=True,
+        emit_summary=True,
+    )
+
+    assert out["bid"] == "bid_1"
+    assert out["report"]["reason"] == "child_failed"
+    assert out["report"]["execution"] == {"returncode": 2}
+    assert out["pass_index"] == 3
+    assert out["reason"] == "child_failed"
+    assert out["status"] == "failed"
+    assert out["generated_schedule_path"] == tmp_path / "generated.json"
+    assert out["receipt_id"] == "receipt_1"
+    assert out["update_progress"] is fake_update_progress
+    assert out["last_event"] == "batch_command_failed"
+    assert out["last_event_detail"] == {"returncode": 2}
+    assert out["exit_code"] == 2
+    assert out["receipt_payload_extra"] == {"non_continue_traders": ["trend"]}
+    assert out["emit_receipt"] is True
+    assert out["emit_summary"] is True
+
+
 def test_build_high_budget_preflight_block_report_uses_runtime_helper_and_preserves_payload(tmp_path: Path) -> None:
     assert (
         _build_high_budget_preflight_block_report
@@ -4409,6 +4758,122 @@ def test_build_high_budget_preflight_block_report_uses_runtime_helper_and_preser
     assert out["profile"] == {"formal_repeat_runs": 2}
     assert out["message"] == "blocked message"
     assert out["extra"] == {"ok": True}
+
+
+def test_build_high_budget_preflight_block_report_from_args_uses_runtime_helper(tmp_path: Path) -> None:
+    assert (
+        _build_high_budget_preflight_block_report_from_args
+        is manual_runtime_helpers._build_high_budget_preflight_block_report_from_args
+    )
+    args = argparse.Namespace(
+        dry_run=True,
+        observation_schema_version="obs_v1",
+        formal_repeat_runs=2,
+        stage1_timesteps=100,
+        stage2_timesteps=50,
+        eval_episodes=3,
+        base_seed=42,
+        pass_seed_stride=7,
+        max_parallel_traders=2,
+        sequential_passes=2,
+        disable_shadow_reset=False,
+        disable_incumbent_continue=True,
+        require_continue_source=True,
+        screening_formal_repeat_runs=1,
+        screening_stage1_timesteps=10,
+        screening_stage2_timesteps=5,
+        screening_eval_episodes=1,
+        paired_same_pool_diagnostic=False,
+    )
+
+    out = _build_high_budget_preflight_block_report_from_args(
+        bid="bid_blocked",
+        reason="preflight_blocked",
+        traders=["explorer"],
+        base_schedule_path=tmp_path / "base.json",
+        generated_schedule_path=tmp_path / "generated.json",
+        preflight={"status": "blocked"},
+        market_env_preflight={"ready": False},
+        plan_input_consistency_preflight={"status": "blocked"},
+        selector_quality_quickcheck={"status": "pause_recommended"},
+        args=args,
+        message="blocked message",
+        extra_fields={"extra": {"ok": True}},
+    )
+
+    assert out["status"] == "blocked"
+    assert out["reason"] == "preflight_blocked"
+    assert out["profile"]["formal_repeat_runs"] == 2
+    assert out["profile"]["require_continue_source"] is True
+    assert out["message"] == "blocked message"
+    assert out["extra"] == {"ok": True}
+
+
+def test_build_high_budget_preflight_block_exit_kwargs_from_args_preserves_payload(tmp_path: Path) -> None:
+    assert (
+        _build_high_budget_preflight_block_exit_kwargs_from_args
+        is manual_runtime_helpers._build_high_budget_preflight_block_exit_kwargs_from_args
+    )
+    args = argparse.Namespace(
+        dry_run=True,
+        observation_schema_version="obs_v1",
+        formal_repeat_runs=2,
+        stage1_timesteps=100,
+        stage2_timesteps=50,
+        eval_episodes=3,
+        base_seed=42,
+        pass_seed_stride=7,
+        max_parallel_traders=2,
+        sequential_passes=3,
+        disable_shadow_reset=False,
+        disable_incumbent_continue=True,
+        require_continue_source=True,
+        screening_formal_repeat_runs=1,
+        screening_stage1_timesteps=10,
+        screening_stage2_timesteps=5,
+        screening_eval_episodes=1,
+        paired_same_pool_diagnostic=False,
+    )
+
+    out = _build_high_budget_preflight_block_exit_kwargs_from_args(
+        bid="bid_blocked",
+        reason="preflight_blocked",
+        traders=["stable", "explorer"],
+        base_schedule_path=tmp_path / "base.json",
+        generated_schedule_path=tmp_path / "generated.json",
+        preflight={"status": "blocked"},
+        market_env_preflight={"ready": False},
+        plan_input_consistency_preflight={"status": "blocked"},
+        selector_quality_quickcheck={"status": "pause_recommended"},
+        args=args,
+        receipt_id="receipt_1",
+        last_event="blocked",
+        last_event_detail={"reason": "preflight_blocked"},
+        started_at_utc="2026-06-20T01:02:03Z",
+        current_pass_index=1,
+        message="blocked message",
+        extra_fields={"extra": {"ok": True}},
+        receipt_payload_extra={"preflight": {"status": "blocked"}},
+        emit_receipt=True,
+        emit_summary=True,
+    )
+
+    assert out["bid"] == "bid_blocked"
+    assert out["report"]["reason"] == "preflight_blocked"
+    assert out["report"]["message"] == "blocked message"
+    assert out["report"]["extra"] == {"ok": True}
+    assert out["receipt_id"] == "receipt_1"
+    assert out["generated_schedule_path"] == tmp_path / "generated.json"
+    assert out["reason"] == "preflight_blocked"
+    assert out["last_event"] == "blocked"
+    assert out["last_event_detail"] == {"reason": "preflight_blocked"}
+    assert out["started_at_utc"] == "2026-06-20T01:02:03Z"
+    assert out["current_pass_index"] == 1
+    assert out["total_units"] == 6
+    assert out["receipt_payload_extra"] == {"preflight": {"status": "blocked"}}
+    assert out["emit_receipt"] is True
+    assert out["emit_summary"] is True
+    assert out["exit_code"] == 2
 
 
 def test_build_high_budget_success_report_uses_runtime_helper_and_preserves_payload(monkeypatch, tmp_path: Path) -> None:

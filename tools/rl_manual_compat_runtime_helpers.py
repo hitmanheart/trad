@@ -176,6 +176,64 @@ def _finalize_stale_high_budget_progress_with_active_task_runtime(
     )
 
 
+def _publish_high_budget_progress_update_with_active_task_hooks(
+    *args: Any,
+    remove_active_training_task_func: Any,
+    upsert_active_training_task_func: Any,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    return _publish_high_budget_progress_update_with_active_task_runtime(
+        *args,
+        active_task_runtime=_build_high_budget_active_task_runtime(
+            remove_active_training_task_func=remove_active_training_task_func,
+            upsert_active_training_task_func=upsert_active_training_task_func,
+        ),
+        **kwargs,
+    )
+
+
+def _finalize_stale_high_budget_progress_with_active_task_hooks(
+    *args: Any,
+    remove_active_training_task_func: Any,
+    upsert_active_training_task_func: Any,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    return _finalize_stale_high_budget_progress_with_active_task_runtime(
+        *args,
+        active_task_runtime=_build_high_budget_active_task_runtime(
+            remove_active_training_task_func=remove_active_training_task_func,
+            upsert_active_training_task_func=upsert_active_training_task_func,
+        ),
+        **kwargs,
+    )
+
+
+def _publish_high_budget_progress_update_with_module_hooks(
+    *args: Any,
+    module_hooks: dict[str, Any],
+    **kwargs: Any,
+) -> dict[str, Any]:
+    return _publish_high_budget_progress_update_with_active_task_hooks(
+        *args,
+        remove_active_training_task_func=module_hooks["remove_active_training_task"],
+        upsert_active_training_task_func=module_hooks["upsert_active_training_task"],
+        **kwargs,
+    )
+
+
+def _finalize_stale_high_budget_progress_with_module_hooks(
+    *args: Any,
+    module_hooks: dict[str, Any],
+    **kwargs: Any,
+) -> dict[str, Any]:
+    return _finalize_stale_high_budget_progress_with_active_task_hooks(
+        *args,
+        remove_active_training_task_func=module_hooks["remove_active_training_task"],
+        upsert_active_training_task_func=module_hooks["upsert_active_training_task"],
+        **kwargs,
+    )
+
+
 def _build_high_budget_progress_update_context(
     *,
     bid: str,
@@ -344,6 +402,63 @@ def _call_with_trader_report_runtime_patches(
     )
 
 
+def _build_trader_report_runtime(
+    *,
+    extract_child_batch_payload_func: Any,
+    load_manifest_metadata_func: Any,
+    load_monthly_return_summary_for_trader_func: Any,
+    build_rl_evaluation_p1_facts_func: Any,
+    extract_registry_incumbent_artifact_id_func: Any,
+    extract_bootstrap_incumbent_artifact_id_func: Any,
+) -> dict[str, Any]:
+    return {
+        "_extract_child_batch_payload": extract_child_batch_payload_func,
+        "_load_manifest_metadata": load_manifest_metadata_func,
+        "_load_monthly_return_summary_for_trader": load_monthly_return_summary_for_trader_func,
+        "build_rl_evaluation_p1_facts": build_rl_evaluation_p1_facts_func,
+        "_extract_registry_incumbent_artifact_id": extract_registry_incumbent_artifact_id_func,
+        "_extract_bootstrap_incumbent_artifact_id": extract_bootstrap_incumbent_artifact_id_func,
+    }
+
+
+def _build_trader_report_runtime_with_hooks(runtime_hooks: dict[str, Any]) -> dict[str, Any]:
+    return _build_trader_report_runtime(
+        extract_child_batch_payload_func=runtime_hooks["_extract_child_batch_payload"],
+        load_manifest_metadata_func=runtime_hooks["_load_manifest_metadata"],
+        load_monthly_return_summary_for_trader_func=runtime_hooks[
+            "_load_monthly_return_summary_for_trader"
+        ],
+        build_rl_evaluation_p1_facts_func=runtime_hooks["build_rl_evaluation_p1_facts"],
+        extract_registry_incumbent_artifact_id_func=runtime_hooks[
+            "_extract_registry_incumbent_artifact_id"
+        ],
+        extract_bootstrap_incumbent_artifact_id_func=runtime_hooks[
+            "_extract_bootstrap_incumbent_artifact_id"
+        ],
+    )
+
+
+def _build_manual_trader_report_runtime_from_module_hooks(
+    module_hooks: dict[str, Any],
+) -> dict[str, Any]:
+    return _build_trader_report_runtime_with_hooks(
+        {
+            "_extract_child_batch_payload": module_hooks["_extract_child_batch_payload"],
+            "_load_manifest_metadata": module_hooks["_load_manifest_metadata"],
+            "_load_monthly_return_summary_for_trader": module_hooks[
+                "_load_monthly_return_summary_for_trader"
+            ],
+            "build_rl_evaluation_p1_facts": module_hooks["build_rl_evaluation_p1_facts"],
+            "_extract_registry_incumbent_artifact_id": module_hooks[
+                "_extract_registry_incumbent_artifact_id"
+            ],
+            "_extract_bootstrap_incumbent_artifact_id": module_hooks[
+                "_extract_bootstrap_incumbent_artifact_id"
+            ],
+        }
+    )
+
+
 def _build_trader_report_with_runtime(
     *args: Any,
     trader_report_runtime: dict[str, Any],
@@ -396,6 +511,19 @@ def _build_high_budget_inner_training_command_with_runtime_patches(
     )
 
 
+def _build_high_budget_inner_training_command_hooks(
+    *,
+    selected_reward_candidate_traders_requiring_regression_func: Any,
+    ensure_allow_diagnostic_schedule_flag_func: Any,
+) -> dict[str, Any]:
+    return {
+        "_selected_reward_candidate_traders_requiring_regression": (
+            selected_reward_candidate_traders_requiring_regression_func
+        ),
+        "_ensure_allow_diagnostic_schedule_flag": ensure_allow_diagnostic_schedule_flag_func,
+    }
+
+
 def _build_high_budget_inner_training_command_with_hooks(
     *,
     args: argparse.Namespace,
@@ -417,6 +545,105 @@ def _build_high_budget_inner_training_command_with_hooks(
         ensure_allow_diagnostic_schedule_flag_func=command_hooks[
             "_ensure_allow_diagnostic_schedule_flag"
         ],
+    )
+
+
+def _build_high_budget_inner_training_command_with_module_hooks(
+    *,
+    args: argparse.Namespace,
+    derived_schedule: dict[str, Any],
+    generated_schedule_path: Path,
+    traders: list[str],
+    seed: int,
+    module_hooks: dict[str, Any],
+) -> list[str]:
+    return _build_high_budget_inner_training_command_with_hooks(
+        args=args,
+        derived_schedule=derived_schedule,
+        generated_schedule_path=generated_schedule_path,
+        traders=traders,
+        seed=seed,
+        command_hooks=_build_high_budget_inner_training_command_hooks(
+            selected_reward_candidate_traders_requiring_regression_func=module_hooks[
+                "_selected_reward_candidate_traders_requiring_regression"
+            ],
+            ensure_allow_diagnostic_schedule_flag_func=module_hooks[
+                "_ensure_allow_diagnostic_schedule_flag"
+            ],
+        ),
+    )
+
+
+def _build_high_budget_screening_stage_runtime(
+    *,
+    build_initial_screening_summary_func: Any,
+    build_high_budget_screening_schedule_func: Any,
+    report_root: Path,
+    run_screening_schedule_once_func: Any,
+    build_screening_run_summary_update_func: Any,
+    build_screening_failure_report_func: Any,
+    persist_and_print_screening_failure_func: Any,
+    select_screening_candidates_from_batch_func: Any,
+    build_continue_overrides_from_trader_reports_func: Any,
+    build_screening_completion_summary_update_func: Any,
+) -> dict[str, Any]:
+    return {
+        "_build_initial_screening_summary": build_initial_screening_summary_func,
+        "_build_high_budget_screening_schedule": build_high_budget_screening_schedule_func,
+        "_REPORT_ROOT": report_root,
+        "_run_screening_schedule_once": run_screening_schedule_once_func,
+        "_build_screening_run_summary_update": build_screening_run_summary_update_func,
+        "_build_screening_failure_report": build_screening_failure_report_func,
+        "_persist_and_print_screening_failure": persist_and_print_screening_failure_func,
+        "_select_screening_candidates_from_batch": select_screening_candidates_from_batch_func,
+        "_build_continue_overrides_from_trader_reports": build_continue_overrides_from_trader_reports_func,
+        "_build_screening_completion_summary_update": build_screening_completion_summary_update_func,
+    }
+
+
+def _build_high_budget_screening_stage_runtime_with_hooks(runtime_hooks: dict[str, Any]) -> dict[str, Any]:
+    return _build_high_budget_screening_stage_runtime(
+        build_initial_screening_summary_func=runtime_hooks["_build_initial_screening_summary"],
+        build_high_budget_screening_schedule_func=runtime_hooks["_build_high_budget_screening_schedule"],
+        report_root=runtime_hooks["_REPORT_ROOT"],
+        run_screening_schedule_once_func=runtime_hooks["_run_screening_schedule_once"],
+        build_screening_run_summary_update_func=runtime_hooks["_build_screening_run_summary_update"],
+        build_screening_failure_report_func=runtime_hooks["_build_screening_failure_report"],
+        persist_and_print_screening_failure_func=runtime_hooks["_persist_and_print_screening_failure"],
+        select_screening_candidates_from_batch_func=runtime_hooks["_select_screening_candidates_from_batch"],
+        build_continue_overrides_from_trader_reports_func=runtime_hooks[
+            "_build_continue_overrides_from_trader_reports"
+        ],
+        build_screening_completion_summary_update_func=runtime_hooks[
+            "_build_screening_completion_summary_update"
+        ],
+    )
+
+
+def _build_manual_high_budget_screening_stage_runtime_from_module_hooks(
+    module_hooks: dict[str, Any],
+) -> dict[str, Any]:
+    return _build_high_budget_screening_stage_runtime_with_hooks(
+        {
+            "_build_initial_screening_summary": module_hooks["_build_initial_screening_summary"],
+            "_build_high_budget_screening_schedule": module_hooks[
+                "_build_high_budget_screening_schedule"
+            ],
+            "_REPORT_ROOT": module_hooks["_REPORT_ROOT"],
+            "_run_screening_schedule_once": module_hooks["_run_screening_schedule_once"],
+            "_build_screening_run_summary_update": module_hooks["_build_screening_run_summary_update"],
+            "_build_screening_failure_report": module_hooks["_build_screening_failure_report"],
+            "_persist_and_print_screening_failure": module_hooks["_persist_and_print_screening_failure"],
+            "_select_screening_candidates_from_batch": module_hooks[
+                "_select_screening_candidates_from_batch"
+            ],
+            "_build_continue_overrides_from_trader_reports": module_hooks[
+                "_build_continue_overrides_from_trader_reports"
+            ],
+            "_build_screening_completion_summary_update": module_hooks[
+                "_build_screening_completion_summary_update"
+            ],
+        }
     )
 
 
@@ -550,6 +777,77 @@ def _run_high_budget_screening_stage_with_runtime(
         )
     )
     return screening_summary, initial_continue_overrides, None
+
+
+def _build_paired_same_pool_diagnostic_runtime(
+    *,
+    build_paired_same_pool_diagnostic_availability_func: Any,
+    build_continue_overrides_from_continue_source_snapshot_func: Any,
+    build_same_pool_paired_diagnostic_schedule_func: Any,
+    generated_schedule_dir: Path,
+    write_json_func: Any,
+    run_paired_same_pool_diagnostic_once_func: Any,
+    build_paired_same_pool_diagnostic_run_update_func: Any,
+) -> dict[str, Any]:
+    return {
+        "_build_paired_same_pool_diagnostic_availability": build_paired_same_pool_diagnostic_availability_func,
+        "_build_continue_overrides_from_continue_source_snapshot": (
+            build_continue_overrides_from_continue_source_snapshot_func
+        ),
+        "_build_same_pool_paired_diagnostic_schedule": build_same_pool_paired_diagnostic_schedule_func,
+        "_GENERATED_SCHEDULE_DIR": generated_schedule_dir,
+        "_write_json": write_json_func,
+        "_run_paired_same_pool_diagnostic_once": run_paired_same_pool_diagnostic_once_func,
+        "_build_paired_same_pool_diagnostic_run_update": build_paired_same_pool_diagnostic_run_update_func,
+    }
+
+
+def _build_paired_same_pool_diagnostic_runtime_with_hooks(runtime_hooks: dict[str, Any]) -> dict[str, Any]:
+    return _build_paired_same_pool_diagnostic_runtime(
+        build_paired_same_pool_diagnostic_availability_func=runtime_hooks[
+            "_build_paired_same_pool_diagnostic_availability"
+        ],
+        build_continue_overrides_from_continue_source_snapshot_func=runtime_hooks[
+            "_build_continue_overrides_from_continue_source_snapshot"
+        ],
+        build_same_pool_paired_diagnostic_schedule_func=runtime_hooks[
+            "_build_same_pool_paired_diagnostic_schedule"
+        ],
+        generated_schedule_dir=runtime_hooks["_GENERATED_SCHEDULE_DIR"],
+        write_json_func=runtime_hooks["_write_json"],
+        run_paired_same_pool_diagnostic_once_func=runtime_hooks[
+            "_run_paired_same_pool_diagnostic_once"
+        ],
+        build_paired_same_pool_diagnostic_run_update_func=runtime_hooks[
+            "_build_paired_same_pool_diagnostic_run_update"
+        ],
+    )
+
+
+def _build_manual_paired_same_pool_diagnostic_runtime_from_module_hooks(
+    module_hooks: dict[str, Any],
+) -> dict[str, Any]:
+    return _build_paired_same_pool_diagnostic_runtime_with_hooks(
+        {
+            "_build_paired_same_pool_diagnostic_availability": module_hooks[
+                "_build_paired_same_pool_diagnostic_availability"
+            ],
+            "_build_continue_overrides_from_continue_source_snapshot": module_hooks[
+                "_build_continue_overrides_from_continue_source_snapshot"
+            ],
+            "_build_same_pool_paired_diagnostic_schedule": module_hooks[
+                "_build_same_pool_paired_diagnostic_schedule"
+            ],
+            "_GENERATED_SCHEDULE_DIR": module_hooks["_GENERATED_SCHEDULE_DIR"],
+            "_write_json": module_hooks["_write_json"],
+            "_run_paired_same_pool_diagnostic_once": module_hooks[
+                "_run_paired_same_pool_diagnostic_once"
+            ],
+            "_build_paired_same_pool_diagnostic_run_update": module_hooks[
+                "_build_paired_same_pool_diagnostic_run_update"
+            ],
+        }
+    )
 
 
 def _run_paired_same_pool_diagnostic_stage_with_runtime(
@@ -2185,6 +2483,65 @@ def _build_high_budget_pass_failure_report(
     return report
 
 
+def _build_high_budget_pass_failure_exit_kwargs(
+    *,
+    status: str,
+    bid: str,
+    reason: str,
+    pass_index: int,
+    traders: list[str],
+    base_schedule_path: Path,
+    generated_schedule_path: Path,
+    preflight: dict[str, Any],
+    market_env_preflight: dict[str, Any],
+    plan_input_consistency_preflight: dict[str, Any],
+    pass_reports: list[dict[str, Any]],
+    receipt_id: str,
+    update_progress: Any,
+    last_event: str,
+    last_event_detail: dict[str, Any],
+    exit_code: int,
+    execution: dict[str, Any] | None = None,
+    inner_batch_result_path: Path | None = None,
+    inner_batch: dict[str, Any] | None = None,
+    receipt_payload_extra: dict[str, Any] | None = None,
+    emit_receipt: bool = False,
+    emit_summary: bool = False,
+) -> dict[str, Any]:
+    report = _build_high_budget_pass_failure_report(
+        status=status,
+        bid=bid,
+        reason=reason,
+        pass_index=pass_index,
+        traders=traders,
+        base_schedule_path=base_schedule_path,
+        generated_schedule_path=generated_schedule_path,
+        preflight=preflight,
+        market_env_preflight=market_env_preflight,
+        plan_input_consistency_preflight=plan_input_consistency_preflight,
+        pass_reports=pass_reports,
+        execution=execution,
+        inner_batch_result_path=inner_batch_result_path,
+        inner_batch=inner_batch,
+    )
+    return {
+        "bid": bid,
+        "report": report,
+        "pass_index": int(pass_index),
+        "reason": str(reason),
+        "status": str(status),
+        "generated_schedule_path": generated_schedule_path,
+        "receipt_id": str(receipt_id),
+        "update_progress": update_progress,
+        "last_event": str(last_event),
+        "last_event_detail": dict(last_event_detail),
+        "exit_code": int(exit_code),
+        "receipt_payload_extra": dict(receipt_payload_extra or {}),
+        "emit_receipt": bool(emit_receipt),
+        "emit_summary": bool(emit_summary),
+    }
+
+
 def _build_high_budget_preflight_block_report(
     *,
     bid: str,
@@ -2220,6 +2577,96 @@ def _build_high_budget_preflight_block_report(
     if extra_fields:
         report.update(dict(extra_fields))
     return report
+
+
+def _build_high_budget_preflight_block_report_from_args(
+    *,
+    bid: str,
+    reason: str,
+    traders: list[str],
+    base_schedule_path: Path,
+    generated_schedule_path: Path,
+    preflight: dict[str, Any],
+    market_env_preflight: dict[str, Any],
+    plan_input_consistency_preflight: dict[str, Any],
+    selector_quality_quickcheck: dict[str, Any],
+    args: argparse.Namespace,
+    message: str = "",
+    extra_fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return _build_high_budget_preflight_block_report(
+        bid=bid,
+        reason=reason,
+        traders=traders,
+        base_schedule_path=base_schedule_path,
+        generated_schedule_path=generated_schedule_path,
+        preflight=preflight,
+        market_env_preflight=market_env_preflight,
+        plan_input_consistency_preflight=plan_input_consistency_preflight,
+        selector_quality_quickcheck=selector_quality_quickcheck,
+        profile=_build_high_budget_profile_from_args(args),
+        message=message,
+        extra_fields=extra_fields,
+    )
+
+
+def _build_high_budget_preflight_block_exit_kwargs_from_args(
+    *,
+    bid: str,
+    reason: str,
+    traders: list[str],
+    base_schedule_path: Path,
+    generated_schedule_path: Path,
+    preflight: dict[str, Any],
+    market_env_preflight: dict[str, Any],
+    plan_input_consistency_preflight: dict[str, Any],
+    selector_quality_quickcheck: dict[str, Any],
+    args: argparse.Namespace,
+    receipt_id: str,
+    last_event: str,
+    last_event_detail: dict[str, Any],
+    started_at_utc: str,
+    current_pass_index: int | None,
+    message: str = "",
+    extra_fields: dict[str, Any] | None = None,
+    exit_reason: str | None = None,
+    receipt_payload_extra: dict[str, Any] | None = None,
+    emit_receipt: bool = False,
+    emit_summary: bool = False,
+    exit_code: int = 2,
+) -> dict[str, Any]:
+    report = _build_high_budget_preflight_block_report_from_args(
+        bid=bid,
+        reason=reason,
+        traders=traders,
+        base_schedule_path=base_schedule_path,
+        generated_schedule_path=generated_schedule_path,
+        preflight=preflight,
+        market_env_preflight=market_env_preflight,
+        plan_input_consistency_preflight=plan_input_consistency_preflight,
+        selector_quality_quickcheck=selector_quality_quickcheck,
+        args=args,
+        message=message,
+        extra_fields=extra_fields,
+    )
+    return {
+        "bid": bid,
+        "report": report,
+        "traders": list(traders),
+        "args": args,
+        "receipt_id": str(receipt_id),
+        "generated_schedule_path": generated_schedule_path,
+        "reason": str(exit_reason if exit_reason is not None else report.get("reason") or reason),
+        "last_event": str(last_event),
+        "last_event_detail": dict(last_event_detail),
+        "started_at_utc": str(started_at_utc),
+        "current_pass_index": current_pass_index,
+        "total_units": len(traders) * max(1, int(args.sequential_passes)),
+        "receipt_payload_extra": dict(receipt_payload_extra or {}),
+        "emit_receipt": bool(emit_receipt),
+        "emit_summary": bool(emit_summary),
+        "exit_code": int(exit_code),
+    }
 
 
 def _build_high_budget_success_report(

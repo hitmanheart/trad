@@ -74,7 +74,7 @@ def _stock_behavior_last_path() -> Path:
 
 def _refresh_stock_behavior_asset_index_best_effort(*, daily_path: Path, manifest_path: Path) -> dict[str, Any]:
     try:
-        from zservices.data.trad_data_asset_index_service import (
+        from zservices.data.trad_data_asset_index.index_service import (
             get_trad_data_asset_index_collection,
             upsert_trad_data_asset_index_for_paths,
         )

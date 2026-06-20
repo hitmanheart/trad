@@ -25,7 +25,7 @@
 ## `zservices` 五域职责地图（2026-06-20，北京时间）
 
 - 本段只记录当前代码事实与下一步治理边界，不新增第二套架构，不以“行数下降”作为单独目标。
-- 当前规模快照：`zservices=435 Python files / 200995 Python lines`，占排除 tests/runtime_data/trad_data/logs/htmlcov 后 Python 约 `51.7%`；按 `rg --files zservices` 统计为 `438 files / 201100 lines`，五个最大子域为 `trading=77 / 46216`、`preflight=98 / 43744`、`training=57 / 35017`、`data=43 / 16499`、`jobs=44 / 13322`。
+- 当前规模快照：排除 tests/runtime_data/trad_data/logs/htmlcov 后，全仓 Python 约 `1184 files / 389594 lines`；按 `rg --files zservices -g '*.py'` 统计，`zservices=437 files / 201165 lines`，约占 `51.6%`。五个最大子域为 `trading=75 / 46280`、`preflight=98 / 43744`、`training=57 / 35040`、`data=45 / 16508`、`jobs=43 / 13291`。
 - 治理目标：把 `zservices` 从“万能桶”读法收口为 `canonical service / readout diagnostics / research sandbox / cli-scheduler adapter` 四类，后续每次只选一个低风险边界迁移。
 - 2026-06-20 复核结论：问题仍存在，但治理方式应继续采用“小步迁移 + 兼容 shim + 回归测试”，不做跨域搬家或一次性目录重构。
 - 2026-06-20 二次地图补齐：`docs/architecture/zservices_three_layer_map.md` 已补 `training/jobs/data` 第二层只读职责地图，明确 training runtime/helper/readout/shadow、jobs scheduler/request/handler/readout、data download/gap-analysis/readout/web-adapter 边界；本次不做物理迁移。
@@ -38,9 +38,9 @@
 
 ### 四类集中问题复核结论（2026-06-20，北京时间）
 
-- 核心链路文件过度集中：问题存在，且仍需要治理。当前 `trading_plan_generation_service_generate.py=1567` 行、`trading_plan_generation_service_team_signals.py=1733` 行、`trading_plan_generation_service_position_sizing.py=1658` 行；虽然较早期已拆薄，但交易计划链仍是正式交易语义最密集区域。治理方式只允许先抽 facts-only diagnostics、metadata/artifact 组装、输出包装纯壳；Team Signals、Position Sizing、订单、资金、仓位、风控裁决仍列为暂停区。
-- README 靠文档补设计：问题已显著缓解，但仍需要保持治理纪律。当前 `README.md=459` 行，已从长篇动态流水压缩为入口、事实和红线；后续不得把一次性命令、字段流水、实验结果重新写回 README，应放到专题 howto、架构契约、模型版本账本或 runtime 读板。
-- 工具脚本承载业务逻辑：问题已阶段性缓解，但不能宣称结束。当前 `tools/run_stock_selector_quality_repair.py=402` 行、`tools/run_rl_manual_compat_training.py=1038` 行；剩余厚度靠近训练子进程、registry、repair 写盘、selector 矩阵和推荐状态，继续治理必须只选 report/progress/context 等薄壳，不碰训练参数、registry、manifest/latest/history、adopt、delete/rebuild。
+- 核心链路文件过度集中：问题存在，且仍需要治理。当前 `trading_plan_generation_service_generate.py=1524` 行、`trading_plan_generation_service_team_signals.py=1865` 行、`trading_plan_generation_service_position_sizing.py=1776` 行；虽然较早期已拆薄，但交易计划链仍是正式交易语义最密集区域。治理方式只允许先抽 facts-only diagnostics、metadata/artifact 组装、输出包装纯壳；Team Signals、Position Sizing、订单、资金、仓位、风控裁决仍列为暂停区。
+- README 靠文档补设计：问题已显著缓解，但仍需要保持治理纪律。当前 `README.md=434` 行，已从长篇动态流水压缩为入口、事实和红线；后续不得把一次性命令、字段流水、实验结果重新写回 README，应放到专题 howto、架构契约、模型版本账本或 runtime 读板。
+- 工具脚本承载业务逻辑：问题已阶段性缓解，但不能宣称结束。当前 `tools/run_stock_selector_quality_repair.py=358` 行、`tools/run_rl_manual_compat_training.py=957` 行；剩余厚度靠近训练子进程、registry、repair 写盘、selector 矩阵和推荐状态，继续治理必须只选 report/progress/context 等薄壳，不碰训练参数、registry、manifest/latest/history、adopt、delete/rebuild。
 - `zservices` 万能桶：问题存在，且是中期治理主线。当前五个最大子域仍承载正式服务、只读诊断、研究回放、promotion evidence、CLI/scheduler 适配等多类职责；治理目标不是机械搬目录，而是让消费者读到明确 canonical 入口，让 shim 只服务兼容，避免正式链路和研究/诊断链路互相脑裂。
 
 - 是否需要治理：需要，但按低风险小步治理，不做一次性重构。直接大搬家会伤到交易计划、训练产物、数据 SSOT、调度入口和最新产物指针，业务风险高于收益。
@@ -48,6 +48,278 @@
 - 可用性收益：新人和新 AI 更容易找到正式入口，工具脚本更像 thin CLI wrapper，README 不再混入动态流水，preflight/trading/training/data/jobs 的职责读法更稳定。
 - 可维护性收益：减少重复入口和隐性业务逻辑，降低改一处漏一处的概率；通过防回流测试把“不能再接 shim”变成可执行约束。
 - 剩余工作量粗估：README 入口治理已完成大半；两个点名工具脚本已完成主要薄壳迁移但仍需谨慎收尾；交易计划链和 `zservices` 五域属于中期治理，建议继续按每轮 1 个低风险边界推进，避免跨域重构。
+
+### 四类集中问题最终治理报告（2026-06-20，北京时间）
+
+- 已完成项：
+  - 交易计划生成主链：`trading_plan_generation_service_generate.py` 已完成多轮 facts-only diagnostics、metadata/artifact、输出路径与写盘 helper 下沉；当前剩余顶层函数进入 reentry/risk/policy/position-sizing/exit-policy/order-builder/main-flow 暂停区，并有 AST allowlist 与文档覆盖测试。
+  - 工具脚本：`tools/run_stock_selector_quality_repair.py` 已降到 `358` 行，主 flow 编排转发到 flow helper；`tools/run_rl_manual_compat_training.py` 已降到 `957` 行，report/progress/screening/paired diagnostic/runtime hooks/pass schedule/exit kwargs 等薄壳下沉到 runtime helper。
+  - README：当前 `README.md=434` 行，已从动态流水压缩为正式入口、禁止误读和权威文档链接；后续重复口径不得回流 README。
+  - `zservices` 五域：`docs/architecture/zservices_three_layer_map.md` 已覆盖 preflight/trading/training/jobs/data 职责地图；preflight 已完成多组 canonical index 入口收口，data/jobs asset-index 消费者已收口到 canonical 入口。
+- 验证项：
+  - trading boundary：`tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py`、`tests/unit/zservices/trading/test_trading_plan_generation_team_signals_boundary.py`、`tests/unit/zservices/trading/test_trading_plan_generation_position_sizing_boundary.py`。
+  - tools thin-wrapper：`tests/unit/tools/test_run_stock_selector_quality_repair.py`、`tests/unit/test_run_rl_high_budget_training.py`。
+  - zservices canonical：preflight canonical/shim、防回流、data asset-index canonical 消费者与 jobs asset-index refresh 目标测试。
+  - 质量检查：Docker/app 目标 ruff passed；trading boundary `74 passed`；tools thin-wrapper `165 passed`；preflight/data/jobs canonical 入口 `51 passed`；目标 `git diff --check` passed，仅既有 CRLF/LF warning。
+- 未动高风险项：
+  - 不动订单、资金、仓位、`risk_hard_limits`、governance cap、Team Signals 正常路径、Position Sizing 正常路径。
+  - 不动 selector factor matrix rebuild/retrain/adopt、registry、manifest/latest/history。
+  - 不动 RL training subprocess、reward/observation/action、训练参数、registry snapshot、manifest/latest/history、模型产物。
+  - 不动 data 下载 Core、schema、缓存/数据库写入、jobs 正式 request 消费者和调度入口。
+- 后续建议：
+  - 本阶段目标以“可控治理完成”收口，不再为降行数硬拆。
+  - 下一阶段若继续治理，应单独选一个边界做高风险评估；优先候选是只读 report/context/facts-only helper，禁止直接跨入正式交易、训练或数据写入语义。
+
+### 四类集中问题阶段完成审计（2026-06-20，北京时间）
+
+- 当前结论：四类问题均真实存在；本阶段已从“无边界堆叠”推进到“有 canonical 入口、有暂停区、有防回流测试”的可控治理状态，但不应宣称全部技术债清零。
+- 已完成状态变化：
+  - `README.md` 当前 `434` 行，入口文档已从动态流水压缩为正式入口、事实和红线。
+  - `tools/run_stock_selector_quality_repair.py` 当前 `358` 行，主 flow 编排已下沉，旧 CLI/API 入口保留为兼容转发壳。
+  - `tools/run_rl_manual_compat_training.py` 当前 `957` 行，report/progress/screening/paired diagnostic/runtime hooks/pass schedule/exit kwargs 等薄壳已下沉，训练参数、registry、manifest/latest/history 未动。
+  - `preflight` 已有 `asset_manifest`、`coverage_readiness`、`context_hub_mongo`、`governance_inventory`、`offline_eval_compare`、`readout`、`research_replay_sandbox`、`scheduler_preflight_guard` canonical index 入口，并有消费者防回流测试。
+- 已锁定暂停区：
+  - 交易计划剩余逻辑进入 reentry/risk/policy/Team Signals/Position Sizing/order-builder/写盘语义，不为降行数硬拆。
+  - selector repair 剩余逻辑靠近 factor matrix、history rebuild、LGBM retrain、auto adopt、registry、manifest/latest/history，不在本阶段继续迁移。
+  - RL manual compat 剩余逻辑靠近 training subprocess、registry snapshot、progress timing、manifest/latest/history、训练参数，不在本阶段继续迁移。
+  - `data` canonical 实现归属反转、`jobs` 正式调度入口迁移、`training` 模型产物治理均需单独高风险评估。
+- 本阶段验证结果：
+  - Docker/app：目标 ruff passed。
+  - Docker/app：trading boundary 测试 `74 passed`。
+  - Docker/app：tools thin-wrapper 测试 `165 passed`。
+  - Docker/app：preflight/data/jobs canonical 入口测试 `51 passed`。
+  - Docker/app：目标 `git diff --check` passed，仅既有 CRLF/LF warning。
+- 后续治理建议：下一轮只选一个低风险边界继续推进，不做跨域搬家或一次性大拆。
+
+### `run_rl_manual_compat_training.py` manual runtime hooks 字典下沉（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `_build_manual_trader_report_runtime()`、`_build_manual_paired_same_pool_diagnostic_runtime()`、`_build_manual_high_budget_screening_stage_runtime()` 中维护的 hook 字典，下沉到 `tools/rl_manual_compat_runtime_helpers.py`；主脚本只通过 `globals()` 转发旧私有入口上下文。
+- 为什么要做
+  - 这三个函数只负责把已有依赖函数打包给 trader report、paired same-pool diagnostic、screening stage runtime，不改变训练命令、筛选规则、registry snapshot、manifest/latest/history、模型产物或正式训练参数。下沉后主脚本从 `1009` 行降到 `981` 行，继续靠近 thin CLI/runtime wrapper。
+- 做完如何判断有没有用
+  - 旧 `tools.run_rl_manual_compat_training._build_manual_*_runtime` 入口仍可调用；
+  - runtime 字典仍从主模块 `globals()` 读取，保留既有 monkeypatch/import surface；
+  - Docker/app 目标 ruff 与 `tests/unit/test_run_rl_high_budget_training.py` 通过。
+- 影响面结论
+  - 数据源：无新增数据源；不读写业务数据。
+  - 消费者：`run_rl_manual_compat_training.py` 的 trader report、paired same-pool diagnostic、screening stage runtime 组装；旧 `run_rl_high_budget_training.py` 兼容导入面；相关单测。
+  - 确认不受影响：训练 subprocess、候选选择、continue source、registry 写入、manifest/latest/history、模型产物、正式训练参数、调度入口均不变。
+  - 回滚方式：还原 `tools/run_rl_manual_compat_training.py`、`tools/rl_manual_compat_runtime_helpers.py` 与本记录即可；不需要回滚业务数据或模型产物。
+- 本轮验证结果
+  - Docker/app：目标 ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 为 `110 passed`。
+
+### `run_rl_manual_compat_training.py` inner training command hook 构造下沉（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `_build_high_budget_inner_training_command()` 中的 command hooks 构造，下沉到 `tools/rl_manual_compat_runtime_helpers.py::_build_high_budget_inner_training_command_with_module_hooks()`；主脚本只传 `globals()` 与原始命令参数。
+- 为什么要做
+  - 这段逻辑只负责把 `_selected_reward_candidate_traders_requiring_regression` 与 `_ensure_allow_diagnostic_schedule_flag` 两个既有 hook 传入 runtime helper，不改变训练命令生成规则、schedule、seed、trader 列表、subprocess、registry、manifest/latest/history 或模型产物。
+- 做完如何判断有没有用
+  - 旧 `tools.run_rl_manual_compat_training._build_high_budget_inner_training_command` 入口仍可调用；
+  - 旧 monkeypatch 面仍从主模块 `globals()` 读取；
+  - Docker/app 目标 ruff 与 `tests/unit/test_run_rl_high_budget_training.py` 通过。
+- 影响面结论
+  - 数据源：无新增数据源；不读写业务数据。
+  - 消费者：high-budget pass/screening 执行前的 inner training command 组装、旧 `run_rl_high_budget_training.py` 兼容导入面、相关单测。
+  - 确认不受影响：训练执行命令的字段语义、candidate regression 判定、diagnostic schedule flag、训练参数、registry、manifest/latest/history、模型产物、调度入口均不变。
+  - 回滚方式：还原 `tools/run_rl_manual_compat_training.py`、`tools/rl_manual_compat_runtime_helpers.py` 与本记录即可；不需要回滚业务数据或模型产物。
+- 本轮验证结果
+  - Docker/app：目标 ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 为 `110 passed`。
+
+### `run_rl_manual_compat_training.py` active-task module hooks 下沉（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `_publish_high_budget_progress_update()` 与 `_finalize_stale_high_budget_progress()` 中的 active-task hook 组装，下沉到 `tools/rl_manual_compat_runtime_helpers.py::_publish_high_budget_progress_update_with_module_hooks()` 与 `_finalize_stale_high_budget_progress_with_module_hooks()`；主脚本只传 `globals()`。
+- 为什么要做
+  - 这两个 wrapper 只负责 progress 写盘时临时注入 `remove_active_training_task / upsert_active_training_task`，不改变训练命令、子进程、registry、manifest/latest/history、模型产物或正式训练参数。下沉后主脚本从 `978` 行降到 `972` 行。
+- 做完如何判断有没有用
+  - 旧 `tools.run_rl_manual_compat_training._publish_high_budget_progress_update` 与 `_finalize_stale_high_budget_progress` 入口仍可调用；
+  - 旧 monkeypatch 面仍从主模块 `globals()` 读取；
+  - Docker/app 目标 ruff 与 `tests/unit/test_run_rl_high_budget_training.py` 通过。
+- 影响面结论
+  - 数据源：无新增数据源；只影响 runtime progress/active-task 留痕 wrapper。
+  - 消费者：high-budget progress 写盘、终态 stale progress finalize、旧 `run_rl_high_budget_training.py` 兼容导入面、相关单测。
+  - 确认不受影响：训练 subprocess、候选选择、continue source、registry 写入、manifest/latest/history、模型产物、正式训练参数、调度入口均不变。
+  - 回滚方式：还原 `tools/run_rl_manual_compat_training.py`、`tools/rl_manual_compat_runtime_helpers.py` 与本记录即可；不需要回滚业务数据或模型产物。
+- 本轮验证结果
+  - Docker/app：目标 ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 为 `110 passed`。
+
+### `run_rl_manual_compat_training.py` pass1 schedule helper 复用（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `main()` 里两段 pass1 schedule 手写组装，改为复用既有 `tools/rl_manual_compat_runtime_helpers.py::_build_high_budget_pass_schedule()`；第一次无 continue override，screening 后第二次带 `initial_continue_overrides`。
+- 为什么要做
+  - 这是已有 runtime helper 的复用，不新增入口、不改变 schedule 字段、文件名、写盘路径、seed、trader 列表或训练参数。它减少主脚本重复参数映射，让 CLI 主流程更薄。
+- 做完如何判断有没有用
+  - 既有 `_build_high_budget_pass_schedule` 单测继续覆盖写盘路径和 schedule 字段；
+  - `main()` 的 screening-selected artifact 注入 pass1 schedule 测试继续通过；
+  - Docker/app 目标 ruff 与 `tests/unit/test_run_rl_high_budget_training.py` 通过。
+- 影响面结论
+  - 数据源：无新增数据源；仍读取同一份 base schedule，写同一路径 `runtime_data/tmp/rl_high_budget_training/generated_schedules/<bid>__pass1.json`。
+  - 消费者：手工正式训练兼容入口的 pass1 schedule、inner training command、screening 后 continue override 注入、相关单测。
+  - 确认不受影响：训练 subprocess、candidate selection、registry、manifest/latest/history、模型产物、正式训练参数、调度入口均不变。
+  - 回滚方式：还原 `tools/run_rl_manual_compat_training.py` 与本记录即可；不需要回滚业务数据或模型产物。
+- 本轮验证结果
+  - Docker/app：目标 ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 为 `110 passed`。
+
+### RL manual compat preflight 阻断报告薄壳下沉（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `tools/run_rl_manual_compat_training.py` 中重复的 high-budget preflight 阻断报告 profile 包装，下沉为 `tools/rl_manual_compat_runtime_helpers.py::_build_high_budget_preflight_block_report_from_args()`；主脚本只保留“何时阻断、用哪个 reason 退出”的编排。
+- 为什么要做
+  - 这是 report/context 纯壳，属于工具脚本 thin-wrapper 化的低风险边界；不触碰训练命令、子进程循环、registry snapshot、continue override、manifest/latest/history、模型产物或正式训练参数。
+- 做完如何判断有没有用
+  - 旧 `_build_high_budget_preflight_block_report` import surface 仍保留；
+  - 新 helper 由单测确认继续复用 runtime helper，并保持 profile、message、extra_fields payload 兼容；
+  - Docker/app 目标 ruff 与 `tests/unit/test_run_rl_high_budget_training.py` 通过。
+- 回滚方式
+  - 还原 `run_rl_manual_compat_training.py` 中 4 处 preflight report 构造为直接调用旧 builder，并删除 `_build_high_budget_preflight_block_report_from_args()` 与对应单测；不需要回滚业务数据或模型产物。
+- 本轮追加收口
+  - 将 4 个 preflight block 里重复的 `_exit_preflight_block` 参数组装，下沉为 `tools/rl_manual_compat_runtime_helpers.py::_build_high_budget_preflight_block_exit_kwargs_from_args()`；`main()` 仍保留原阻断条件和阻断顺序。
+  - 将 3 个 pass failure 里重复的 `_build_high_budget_pass_failure_report + _exit_pass_failure` 参数组装，下沉为 `tools/rl_manual_compat_runtime_helpers.py::_build_high_budget_pass_failure_exit_kwargs()`；子进程执行、batch payload 解析、continue-source 强制检查仍留在原主流程。
+  - 不改变训练命令、筛选阶段、registry snapshot、continue source 判断、manifest/latest/history、模型产物或正式训练参数。
+- 本轮验证结果
+  - Docker/app：目标 ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 为 `110 passed`。
+
+### `generate.py` post-plan facts-only diagnostics 编排壳收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `trading_plan_generation_service_generate.py` 尾段中 held-action summary、seat ownership、team exposure/seat budget、trade gate、generation context、data freshness、position sizing preview 的 facts-only 诊断编排，下沉到既有 `trading_plan_generation_service_team_diagnostics.py::_attach_post_plan_facts_only_diagnostics()`。
+- 为什么要做
+  - 这些步骤只附加诊断字段和只读解释，不生成订单、不改 signals、不计算仓位、不改变 `risk_hard_limits` 裁决、不改 governed artifact 生效、不改写盘路径。下沉后 `_generate.py` 更聚焦“生成计划主流程”，诊断字段由 diagnostics 模块统一维护。
+- 做完如何判断有没有用
+  - 旧 `gen._attach_post_plan_facts_only_diagnostics` 下划线入口指向 diagnostics helper；
+  - 单测确认 helper 返回 `plan_diagnostics / signals_list / trade_gate`，并保持 held-action、seat ownership、trade gate、generation_limits、data_freshness、position_sizing_preview 字段；
+  - Docker/app 目标 ruff 与交易计划生成 helper 单测通过。
+- 影响面结论
+  - 数据源：无新增数据源；继续使用内存中的 `signals/trading_plan/risk_hard_limits/market_env` 与既有 local freshness / volatility 计算函数。
+  - 消费者：`generate_trading_plan_for_date()` 的 plan diagnostics、交易计划读板、相关单测。
+  - 确认不受影响：正式订单构建、资金、仓位、Team Signals、Position Sizing 正常路径、`risk_hard_limits` 计算/裁决、schema、latest/history/manifest、正式计划文件路径均不变。
+  - 回滚方式：还原 `trading_plan_generation_service_generate.py`、`trading_plan_generation_service_team_diagnostics.py`、`tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py` 与本记录即可；不需要回滚业务数据。
+
+### `generate.py` governed artifact facts-only diagnostics 壳收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `trading_plan_generation_service_generate.py` governed artifact 分支中 held-action summary、seat ownership、`executable_orders` 与 `governed=True` 的诊断字段组装，下沉到 `trading_plan_generation_service_team_diagnostics.py::_attach_governed_artifact_facts_only_diagnostics()`。
+- 为什么要做
+  - 这段逻辑发生在 governed signals、governed orders 与 `gov_exec_diag` 已经生成之后，只整理 governed artifact 的 facts-only diagnostics 和 signals_list 展示字段。它不生成订单、不计算仓位、不改变 `risk_hard_limits`、不改变 governance cap 生效、不改 official/canonical/governed 写盘路径。
+- 做完如何判断有没有用
+  - 旧 `gen._attach_governed_artifact_facts_only_diagnostics` 下划线入口指向 diagnostics helper；
+  - 单测确认 helper 保持 governed signals 顺序，附加 held-action / seat ownership / executable_orders / governed 字段，并且不覆盖已有 seat ownership summary；
+  - Docker/app 目标 ruff 与交易计划生成 helper 单测通过。
+- 影响面结论
+  - 数据源：无新增数据源；只处理内存中的 `gov_signals`、`gov_exec_diag` 与已有 `plan_diagnostics`。
+  - 消费者：governed artifact 的 diagnostics、交易计划读板、相关单测。
+  - 确认不受影响：正式订单构建、资金、仓位、Team Signals、Position Sizing 正常路径、`risk_hard_limits` 计算/裁决、governance cap 计算、schema、latest/history/manifest、正式计划文件路径均不变。
+  - 回滚方式：还原 `trading_plan_generation_service_generate.py`、`trading_plan_generation_service_team_diagnostics.py`、`tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py` 与本记录即可；不需要回滚业务数据。
+- 本轮验证结果
+  - Docker/app：目标 ruff passed。
+  - Docker/app：`tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py` 为 `68 passed`。
+  - Docker/app：target diff-check passed，仅 CRLF/LF warning。
+
+### `generate.py` 顶层函数防回流护栏（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 在 `tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py` 增加 AST allowlist 测试，固定 `trading_plan_generation_service_generate.py` 当前允许保留的顶层函数清单。
+- 为什么要做
+  - `_generate.py` 的低风险 facts-only diagnostics、metadata/artifact 组装、输出路径与写盘 helper 已完成多轮下沉；当前剩余顶层函数已进入 reentry governance、risk manager、trading policy、position sizing、order-builder plan inputs 与主生成流程。与其继续为了行数硬拆，不如先防止新业务 helper 回流到主生成文件。
+- 做完如何判断有没有用
+  - 未来若在 `_generate.py` 新增顶层函数，目标测试会失败，要求先复用 shared/diagnostics/helper，或按高风险边界重新评估；
+  - 不改变 `generate_trading_plan_for_date()` 行为，不改订单构建、资金、仓位、`risk_hard_limits`、governance cap、Team Signals、Position Sizing、schema、latest/history/manifest 或写盘路径。
+- 影响面结论
+  - 数据源：无新增数据源；测试只读源码 AST。
+  - 消费者：交易计划生成治理测试本身。
+  - 确认不受影响：正式交易计划生成、正式订单构建、资金、仓位、风控裁决、模型产物、调度入口、latest/history/manifest 均不变。
+  - 回滚方式：还原 `tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py` 与本记录即可；业务运行状态不需要回滚。
+- 本轮验证结果
+  - Docker/app：`python -m ruff check tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py` passed。
+  - Docker/app：`tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py` 为 `69 passed`。
+  - Docker/app：target diff-check passed。
+
+### README 质量闸门段 docs-only 瘦身（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 README `质量闸门（容器内执行）` 中直接维护的语法、ruff、changed-files hygiene、mypy、pytest 子集和周末自检长命令，压缩为正式默认验收口径、红线说明和权威文档指针。
+- 为什么要做
+  - 质量门禁细则已由 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 承接；README 继续维护长命令会重新变成第二套操作手册，后续容易与真实门禁漂移。
+- 做完如何判断有没有用
+  - README 仍保留 Docker/app `pytest -q` 是正式默认验收、子集不能冒充全量、mypy 仍是迁移期弱门禁、周末证据链是 facts-only；
+  - README 不再重复维护具体长命令、阻断白名单和子集测试列表；
+  - 不改代码、不改测试、不改 CI、不改训练、交易、数据、调度、schema、latest/history/manifest。
+- 回滚方式
+  - 还原 README `质量闸门（容器内执行）` 段落与本治理记录即可；业务运行状态不需要回滚。
+
+### README RebalanceScheduler 字段级验收 docs-only 瘦身（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 README `质量闸门（容器内执行）` 中关于 RebalanceScheduler / 分批执行器的字段级验收清单，压缩为 `docs/architecture/PROJECT_CONTRACTS.md` 的权威入口指针。
+- 为什么要做
+  - RebalanceScheduler 的正式默认 `static_urgency_v1(enforce)`、`diagnostics.rebalance_scheduler` 最小字段、`degradation_events` 降级留痕和 `target_position_source` 边界已经由 `PROJECT_CONTRACTS.md` 承接，并有交易计划相关单测保护。README 继续重复字段清单会重新变成第二套验收说明，后续容易与契约漂移。
+- 做完如何判断有没有用
+  - README 仍保留 RebalanceScheduler 的入口和“不要靠猜”的方向；
+  - 字段级检查、原因码和历史兼容读法只认 `PROJECT_CONTRACTS.md`；
+  - 不改代码、不改测试、不改交易计划、订单、仓位、schema、latest/history/manifest。
+- 回滚方式
+  - 还原 README 中 RebalanceScheduler 字段级验收段落与本治理记录即可；业务运行状态不需要回滚。
+- 本轮验证结果
+  - Docker/app：README RebalanceScheduler docs-only 窄检查 passed。
+  - Docker/app：target diff-check passed。
+  - Docker/app：`tests/test_rl_mainline_boundary_guard.py` 当前为 `19 passed / 4 failed`；失败点涉及 `config/training_schedule.json` 的既有 `optimization_lane`、缺失 `docs/architecture/CONFIG_INVENTORY.md`、README 既有缺少 `正式默认只认` 字样、以及 `tools/run_rl_training_from_schedule.py` 既有缺少 `_normalize_optimization_lane`，与本次 README 字段级清单瘦身无直接关系，本轮不扩面修复。
+
+### 工具脚本顶层函数防回流护栏（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 为 `tools/run_stock_selector_quality_repair.py` 与 `tools/run_rl_manual_compat_training.py` 增加 AST allowlist 测试，固定当前允许留在 CLI 壳里的顶层函数清单。
+- 为什么要做
+  - 两个工具脚本已经完成多轮 thin-wrapper 化；当前剩余函数要么是 CLI 入口 / 兼容 wrapper，要么靠近 factor matrix 写盘、history rebuild、retrain/adopt、训练 subprocess、registry、manifest/latest/history 等高风险边界。与其继续硬拆，不如先防止后续业务规则重新回流到 CLI。
+- 做完如何判断有没有用
+  - 若未来新增顶层业务 helper 到两个脚本，目标单测会失败，要求先下沉到已有 helper/service 或单独评估高风险边界；
+  - 不改变 CLI 参数、输出、训练命令、selector registry、factor matrix、manifest/latest/history 或任何模型产物。
+- 影响面结论
+  - 数据源：无新增数据源；测试只读 Python AST。
+  - 消费者：工具脚本治理测试本身。
+  - 确认不受影响：正式 selector 产物、factor matrix 写盘、history rebuild、LGBM retrain/adopt、RL subprocess、registry、manifest/latest/history、模型产物均不变。
+  - 回滚方式：还原 `tests/unit/tools/test_run_stock_selector_quality_repair.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本记录即可；业务运行状态不需要回滚。
+- 本轮验证结果
+  - Docker/app：目标 ruff passed。
+  - Docker/app：`tests/unit/tools/test_run_stock_selector_quality_repair.py`、`tests/unit/test_run_rl_high_budget_training.py` 为 `162 passed`。
+  - Docker/app：target diff-check passed，仅 CRLF/LF warning。
+
+### training activity runtime facts-only import surface 护栏（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 在 `tests/unit/zservices/test_training_activity_runtime.py` 增加 AST allowlist 测试，固定 `zservices.training.training_activity_runtime` 当前允许的直接消费者。
+- 为什么要做
+  - `training_activity_runtime.py` 只维护 `runtime_data/tmp/active_training_tasks.json` 运行态事实，供训练 CLI/progress helper 与 UI/readout 展示“当前训练是否还在跑”。它不是训练 runtime 主链、不是 scheduler 正式 request、不是模型发布门禁，也不应被交易或资金链路消费。
+- 做完如何判断有没有用
+  - 允许消费者限定为 `tools/run_rl_training_from_schedule.py`、`tools/run_rl_manual_compat_training.py`、`tools/rl_manual_compat_runtime_helpers.py`、训练进度诊断工具、`zui` 训练/系统读板；
+  - 若未来把 active training facts-only 状态直接接入正式调度裁决、模型发布或交易链路，测试会失败，要求先做高风险影响面评估。
+- 影响面结论
+  - 数据源：只读源码 AST；运行时代码仍只写/读 `runtime_data/tmp/active_training_tasks.json`。
+  - 消费者：训练进度 CLI/high-budget helper、RL training UI data service、system overview readout、相关单测。
+  - 确认不受影响：reward、observation、action、training params、registry、manifest/latest/history、模型产物、scheduler 正式 request、交易计划、订单、仓位均不变。
+  - 回滚方式：还原 `tests/unit/zservices/test_training_activity_runtime.py`、`docs/architecture/zservices_three_layer_map.md` 与本记录即可；业务运行状态不需要回滚。
+
+### jobs scheduler readout handler import surface 护栏（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 在 `tests/unit/zservices/jobs/test_scheduler_task_registry.py` 增加 AST allowlist 测试，固定 `scheduler_d1d2_evidence_check.py`、`scheduler_training_mixin_candidate_generation_governance.py`、`scheduler_training_mixin_cognitive.py` 的直接导入面。
+- 为什么要做
+  - 这三类文件是 scheduler 内部 handler / readout diagnostics 拆分实现。它们应由 `scheduler_selection_mixin.py` 或 `scheduler_training_mixin.py` 的 thin wrapper 接入，再由 `SchedulerTaskRegistry` 统一分发；工具、UI 或其它服务不应绕过正式 scheduler 直接调用 handler，否则会形成第二套调度入口。
+- 做完如何判断有没有用
+  - 若未来 `tools / zservices / zui` 中新增直接导入这些 handler 模块，目标测试会失败；
+  - 不改变 task registry、不改 task request inbox、不改 task_defs、不改 state_store、不改任务入口、不改写盘顺序、不改 latest/history/manifest。
+- 影响面结论
+  - 数据源：只读源码 AST。
+  - 消费者：scheduler task registry / training mixin / selection mixin 的边界测试。
+  - 确认不受影响：正式 scheduler request 消费者、任务注册表语义、D1/D2 证据链执行、cognitive readout、candidate generation governance 任务、调度状态存储均不变。
+  - 回滚方式：还原 `tests/unit/zservices/jobs/test_scheduler_task_registry.py`、`docs/architecture/zservices_three_layer_map.md` 与本记录即可；业务运行状态不需要回滚。
 
 ### README THS 板块 SSOT 段 docs-only 瘦身（2026-06-20，北京时间）
 
@@ -358,19 +630,237 @@
 ### 当前剩余函数暂停 / 继续清单（2026-06-20，北京时间）
 
 - `tools/run_rl_manual_compat_training.py`
-  - 当前规模：`1038` 行，剩余顶层 helper 主要是 runtime helper 兼容 wrapper、paired diagnostic 子进程 wrapper 与 `main()` 长编排。
-  - 可继续候选：只读 `summary/update/report payload`、兼容 alias、stdout/batch payload 标准化、不会改变 subprocess / candidate selection / registry 语义的 runtime 注入壳；临时 patch 生命周期、screening stage、paired same-pool diagnostic stage、active process termination helper 与 progress context 转发壳已收口到 runtime helper 专用 wrapper。
+  - 当前规模：`1048` 行，剩余顶层 helper 主要是 runtime helper 兼容 wrapper、paired diagnostic 子进程 wrapper 与 `main()` 长编排。
+  - 可继续候选：只读 `summary/update/report payload`、兼容 alias、stdout/batch payload 标准化、不会改变 subprocess / candidate selection / registry 语义的 runtime 注入壳；临时 patch 生命周期、screening stage、paired same-pool diagnostic stage、active process termination helper、progress context 转发壳、trader-report runtime hook 共享壳、paired diagnostic runtime hook 共享壳与 screening runtime hook 共享壳已收口到 runtime/helper wrapper。
   - 暂停边界：训练 subprocess 命令语义、screening candidate 选择口径、continue overrides、receipt/progress 写入时机、registry 写入、manifest/latest/history、reward/observation/action/training params。
 - `tools/run_stock_selector_quality_repair.py`
-  - 当前规模：`402` 行，剩余本地函数主要是 `_update_stock_selector_factor_matrix`、`_rebuild_stock_selector_factor_matrix_from_history`、`_run_selector_quality_repair_guarded_execution`。
+  - 当前规模：`358` 行，剩余本地函数主要是 `_update_stock_selector_factor_matrix`、`_rebuild_stock_selector_factor_matrix_from_history`、`_run_selector_quality_repair_guarded_execution` 兼容 wrapper、旧 `run_stock_selector_quality_repair` 入口壳与 `main`。
   - 可继续候选：仅在确认不写盘、不删除、不 replace staging、不触发 retrain/adopt 的前提下，处理返回值摘要、只读 context 壳或 CLI 兼容别名。
-  - 2026-06-20 复核：剩余本地函数已基本贴近 prune/delete、factor matrix 写盘、history rebuild、retrain/adopt guard；本轮不继续强拆，避免把零行为治理推进到正式 selector 产物或推荐状态语义。
+  - 2026-06-20 复核：`_run_selector_quality_repair_guarded_execution` 的 paired-control baseline guard 编排已下沉到 flow helper，旧入口只保留函数引用转发；剩余真实逻辑已基本贴近 prune/delete、factor matrix 写盘、history rebuild、retrain/adopt guard；本轮不继续强拆，避免把零行为治理推进到正式 selector 产物或推荐状态语义。
   - 暂停边界：prune/delete、factor matrix 写盘、staging replace、history rebuild、LGBM retrain、auto adopt、selector registry、manifest/latest/history、`recommendation_status`、`next_action`、训练参数。
 - `zservices/trading/.../trading_plan_generation_service_generate.py`
-  - 当前规模：`1491` 行，剩余本地函数集中在 reentry governance、risk manager、policy close、market regime、TradingPolicy、Position Sizing、canonical/governed/held_add order builder plan inputs。
-  - 2026-06-20 三次复核：`_evaluate_market_recovery_evidence`、account/sector recovery evidence、artifact runtime context、final artifact 写盘顺序、held-add runtime diagnostics、governed cap fallback、team exposure/seat budget diagnostics 等低风险壳已下沉并保留旧入口别名；剩余 `_apply_reentry_governance_to_risk_hard_limits`、`_resolve_base_risk_hard_limits`、`_try_build_policy_closes_by_symbol`、`_resolve_per_name_cap_from_risk_hard_limits`、`_resolve_market_regime_evidence_for_trading_policy`、`_apply_trading_policy_to_canonical_default_team_signals`、`_apply_position_sizing_and_exit_policy_to_canonical_default_team_signals`、`_build_canonical_order_builder_plan_inputs` 与 `generate_trading_plan_for_date` 均会进入正式 reentry/risk/policy/sizing/order builder/写盘语义，本轮不继续强拆。
+  - 当前规模：`1446` 行，剩余本地函数集中在 reentry governance、risk manager、policy close、market regime、TradingPolicy、Position Sizing、canonical/governed/held_add order builder plan inputs。
+  - 2026-06-20 五次复核：`_evaluate_market_recovery_evidence`、account/sector recovery evidence、artifact runtime context、artifact runtime fields、final artifact 写盘顺序、held-add runtime diagnostics、governed cap fallback、team exposure/seat budget diagnostics、post-plan facts-only diagnostics 编排、governed artifact facts-only diagnostics 等低风险壳已下沉并保留旧入口别名；剩余 `_apply_reentry_governance_to_risk_hard_limits`、`_resolve_base_risk_hard_limits`、`_try_build_policy_closes_by_symbol`、`_resolve_per_name_cap_from_risk_hard_limits`、`_resolve_market_regime_evidence_for_trading_policy`、`_apply_trading_policy_to_canonical_default_team_signals`、`_apply_position_sizing_and_exit_policy_to_canonical_default_team_signals`、`_build_canonical_order_builder_plan_inputs` 与 `generate_trading_plan_for_date` 均会进入正式 reentry/risk/policy/sizing/order builder/写盘语义，不为降行数继续强拆。
   - 可继续候选：仅限 facts-only diagnostics、metadata/artifact 组装、输出路径与写盘 helper 的纯壳；进入前必须证明不改变正式订单/仓位/资金/风控语义。
   - 暂停边界：订单构建、资金、仓位、`risk_hard_limits` 计算/裁决、governance cap 生效、Team Signals 正常路径、Position Sizing 正常路径、reentry 风控行为、正式计划写盘链。
+
+### `generate.py` plan artifact runtime fields 组合壳收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 在 `trading_plan_generation_shared.py` 新增 `build_plan_artifact_runtime_fields()`，把既有 `build_plan_artifact_runtime_context()` 与 `unpack_plan_artifact_runtime_context()` 串成一个 shared artifact helper；`_generate.py` 主流程改为调用该组合 helper，并保留旧 `_build_plan_artifact_runtime_fields` 下划线入口。
+- 为什么要做
+  - 这段逻辑只负责生成 `generated_at / trader_type_label / MarketEnv metadata / StockSelection metadata / RL runtime metadata / canonical-governed-baseline-default paths` 的内存字段。它不读取或写入计划文件、不生成订单、不计算仓位、不决定 governed 是否采用、不修改 `risk_hard_limits`、不进入 Team Signals 或 Position Sizing 正常路径。
+- 做完如何判断有没有用
+  - 旧 `build_plan_artifact_runtime_context()` 与 `unpack_plan_artifact_runtime_context()` 仍保留；
+  - 单测确认新 helper 等价于原 context + unpack 两步组合；
+  - `_generate.py` 的下划线入口真实指向 shared helper。
+- 影响面结论
+  - 数据源：无新增数据源；仍只读已有入参和三个 metadata loader 的返回值。
+  - 消费者：`generate_trading_plan_for_date()` 的 plan artifact metadata/path 字段组装、相关 shared helper 单测。
+  - 确认不受影响：正式订单、资金、仓位、`risk_hard_limits`、governance cap 生效、Team Signals、Position Sizing、正式计划写盘选择、schema、latest/history/manifest 均不变。
+  - 回滚方式：还原 `zservices/trading/trading_plan_generation_shared.py`、`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py`、`tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：ruff passed。
+  - Docker/app：`tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py` 65 passed。
+
+### `run_stock_selector_quality_repair.py` guarded execution 编排壳收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `_run_selector_quality_repair_guarded_execution` 中 paired-control baseline guard 的编排逻辑，下沉到 `tools/stock_selector_quality_repair_flow_helpers.py::_run_selector_quality_repair_guarded_execution_with_hooks`；主脚本保留旧函数名，只负责传入现有 guard、failure-result 与 execution 函数引用。
+- 为什么要做
+  - 这层逻辑只决定“guard 不通过时返回失败结果、guard 通过时调用既有 execution”。下沉后 CLI 文件更像 thin wrapper，但仍复用原 `_build_paired_control_baseline_guard`、`_build_paired_control_baseline_guard_failure_result` 与 `_run_selector_quality_repair_execution`，不改 paired-control 规则、不触发额外 retrain/adopt。
+- 做完如何判断有没有用
+  - 旧 `_run_selector_quality_repair_guarded_execution` 仍可调用；
+  - 单测确认 wrapper 传入的是主脚本当前函数引用，旧 monkeypatch 路径仍有效；
+  - baseline 不完整时仍不会调用 retrain。
+- 影响面结论
+  - 数据源：无新增数据源；仍只读取入参中的 `report_context["factor_matrix_payload"]` 与 `retrain_context["paired_control_plan"]`。
+  - 消费者：`run_stock_selector_quality_repair()` 的 retrain/adopt 前置保护、相关工具单测。
+  - 确认不受影响：CLI 参数、factor matrix 写盘、history rebuild、LGBM retrain 实现、auto adopt 实现、selector registry、manifest/latest/history、recommendation_status、next_action、训练参数均不变。
+  - 回滚方式：还原 `tools/run_stock_selector_quality_repair.py`、`tools/stock_selector_quality_repair_flow_helpers.py`、`tests/unit/tools/test_run_stock_selector_quality_repair.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：ruff passed。
+  - Docker/app：`tests/unit/tools/test_run_stock_selector_quality_repair.py` 为 `54 passed`。
+  - Docker/app：target diff-check passed，仅 CRLF/LF warning。
+
+### `run_stock_selector_quality_repair.py` 主 flow 编排壳下沉（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将旧 `run_stock_selector_quality_repair(...)` 中串联 paths、manifest refresh、report context、retrain context、guarded execution、report build、request context 与 persist 的 flow 编排，下沉到已有 `tools/stock_selector_quality_repair_flow_helpers.py::_run_stock_selector_quality_repair_with_hooks()`；主脚本保留旧同名入口和 guarded execution hook。
+- 为什么要做
+  - 这层是工具脚本到 flow helper 的编排壳，真正的 retrain/adopt、paired-control guard、factor matrix 写盘、history rebuild、registry/manifest 语义仍由既有 helper 承接。下沉后 CLI 文件更接近 thin wrapper，旧 monkeypatch/import surface 仍可用。
+- 做完如何判断有没有用
+  - 单测确认旧 `run_stock_selector_quality_repair(...)` 会把全部 CLI/API 参数和 `_run_selector_quality_repair_guarded_execution` hook 转给 flow helper；
+  - 原有 review report、retrain/adopt、factor matrix、paired-control guard 回归测试继续通过；
+  - `tools/run_stock_selector_quality_repair.py` 当前约 `358` 行。
+- 影响面结论
+  - 数据源：无新增数据源；仍读取同一 runtime report/manifest/quality/factor matrix 输入。
+  - 消费者：`tools.run_stock_selector_quality_repair.run_stock_selector_quality_repair`、CLI `main()`、旧私有 helper monkeypatch 测试。
+  - 确认不受影响：CLI 参数名、report schema、LGBM retrain、auto adopt、selector registry、manifest/latest/history、factor matrix 写盘、history rebuild、paired-control guard、`recommendation_status`、`next_action` 和训练参数均不变。
+  - 回滚方式：还原 `tools/run_stock_selector_quality_repair.py`、`tools/stock_selector_quality_repair_flow_helpers.py`、`tests/unit/tools/test_run_stock_selector_quality_repair.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：目标 ruff passed。
+  - Docker/app：`tests/unit/tools/test_run_stock_selector_quality_repair.py` 为 `55 passed`。
+
+### `run_rl_manual_compat_training.py` trader-report runtime 注入壳收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `_build_pass_trader_reports` 与 `_build_trader_report` 中重复的 trader-report runtime 依赖字典构造，下沉到 `tools/rl_manual_compat_runtime_helpers.py::_build_trader_report_runtime`。
+- 为什么要做
+  - 这层逻辑只负责把 manifest loader、child batch payload extractor、monthly return summary、P1 facts 与 incumbent artifact id extractor 作为函数引用传给既有 runtime wrapper。它不读取或写入 registry、不改 manifest/latest/history、不启动训练 subprocess、不改变 reward、observation、action、training params 或 report payload 字段。
+- 做完如何判断有没有用
+  - 旧 `tools.run_rl_manual_compat_training._build_trader_report` 与 `_build_pass_trader_reports` 仍可调用；
+  - 单测确认 runtime dict 中的函数引用保持原样；
+  - 既有 trader report / pass report wrapper 测试继续通过。
+- 影响面结论
+  - 数据源：无新增数据源；只处理内存中的函数对象引用。
+  - 消费者：手工正式训练兼容入口的 trader report 与 pass report 汇总、旧 `run_rl_high_budget_training.py` 兼容导入面、`tests/unit/test_run_rl_high_budget_training.py`。
+  - 确认不受影响：CLI 参数、训练 subprocess、screening candidate、continue overrides、registry 写入、manifest/latest/history、模型产物、训练参数、reward、observation、action 均不变。
+  - 回滚方式：还原 `tools/run_rl_manual_compat_training.py`、`tools/rl_manual_compat_runtime_helpers.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 99 passed。
+  - Docker/app：diff check passed。
+
+### `run_rl_manual_compat_training.py` trader-report runtime hook 共享壳收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 在主脚本中新增 `_build_manual_trader_report_runtime()`，让 `_build_trader_report` 与 `_build_pass_trader_reports` 共享同一套 trader-report runtime hook 组装，避免两个 wrapper 继续重复维护同一批函数引用。
+- 为什么要做
+  - 这层逻辑仍只负责传递 manifest loader、child batch payload extractor、monthly return summary、P1 facts 与 registry/bootstrap artifact id extractor。它不读取或写入 registry、不改 manifest/latest/history、不启动训练 subprocess、不改变 reward、observation、action、training params 或 report payload 字段。
+- 做完如何判断有没有用
+  - 旧 `_build_trader_report` 与 `_build_pass_trader_reports` 仍调用既有 runtime helper wrapper；
+  - 单测确认 `_build_manual_trader_report_runtime()` 绑定的仍是主脚本当前函数引用；
+  - 旧 monkeypatch / 兼容导入路径不丢。
+- 影响面结论
+  - 数据源：无新增数据源；只处理内存函数对象引用。
+  - 消费者：手工正式训练兼容入口的 trader report 与 pass report 汇总、旧 `run_rl_high_budget_training.py` 兼容导入面、`tests/unit/test_run_rl_high_budget_training.py`。
+  - 确认不受影响：CLI 参数、训练 subprocess、screening candidate、paired diagnostic subprocess、continue overrides、registry 写入、manifest/latest/history、模型产物、训练参数、reward、observation、action 均不变。
+  - 回滚方式：还原 `tools/run_rl_manual_compat_training.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 108 passed。
+  - Docker/app：target diff-check passed。
+
+### `run_rl_manual_compat_training.py` paired diagnostic runtime hook 共享壳收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 在主脚本中新增 `_build_manual_paired_same_pool_diagnostic_runtime()`，把 `main()` 末尾 paired same-pool diagnostic 的 runtime 依赖字典组装收为本地薄壳。
+- 为什么要做
+  - 这层逻辑只负责把 availability、continue override、same-pool schedule builder、JSON writer、diagnostic runner 与 run-update helper 作为函数引用交给既有 runtime wrapper。它不改 diagnostic schedule 契约、不改 `diagnostic_only / registry_write_enabled=False` 约束、不启动额外训练、不写 registry、不改 manifest/latest/history，也不改变 reward、observation、action 或 training params。
+- 做完如何判断有没有用
+  - `main()` 仍调用既有 `_run_paired_same_pool_diagnostic_stage_with_runtime`；
+  - 单测确认 `_build_manual_paired_same_pool_diagnostic_runtime()` 绑定的仍是主脚本当前函数引用与生成目录；
+  - paired same-pool diagnostic 的控制变量约束测试继续通过。
+- 影响面结论
+  - 数据源：无新增数据源；只处理内存函数对象引用。
+  - 消费者：手工正式训练兼容入口的 paired same-pool diagnostic 阶段、旧 `run_rl_high_budget_training.py` 兼容导入面、`tests/unit/test_run_rl_high_budget_training.py`。
+  - 确认不受影响：CLI 参数、训练 subprocess、screening candidate、paired diagnostic subprocess 命令构造、continue overrides、registry 写入、manifest/latest/history、模型产物、训练参数、reward、observation、action 均不变。
+  - 回滚方式：还原 `tools/run_rl_manual_compat_training.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 108 passed。
+  - Docker/app：target diff-check passed。
+
+### `run_rl_manual_compat_training.py` screening runtime hook 共享壳收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 在主脚本中新增 `_build_manual_high_budget_screening_stage_runtime()`，把 `_run_high_budget_screening_stage` 中 screening stage runtime 依赖字典组装收为本地薄壳。
+- 为什么要做
+  - 这层逻辑只负责把 screening summary、schedule builder、screening runner、failure report、candidate selection 与 continue override helper 作为函数引用交给既有 runtime wrapper。它不改 screening candidate 排序/选择、不改子进程命令、不改 continue overrides 字段、不写 registry、不改 manifest/latest/history，也不改变 reward、observation、action 或 training params。
+- 做完如何判断有没有用
+  - 旧 `_run_high_budget_screening_stage` 仍调用既有 `_run_high_budget_screening_stage_with_runtime`；
+  - 单测确认 `_build_manual_high_budget_screening_stage_runtime()` 绑定的仍是主脚本当前函数引用与 `_REPORT_ROOT`；
+  - 旧 monkeypatch / 兼容导入路径不丢。
+- 影响面结论
+  - 数据源：无新增数据源；只处理内存函数对象引用。
+  - 消费者：手工正式训练兼容入口的 screening stage、旧 `run_rl_high_budget_training.py` 兼容导入面、`tests/unit/test_run_rl_high_budget_training.py`。
+  - 确认不受影响：CLI 参数、训练 subprocess、screening candidate、paired diagnostic subprocess、continue overrides、registry 写入、manifest/latest/history、模型产物、训练参数、reward、observation、action 均不变。
+  - 回滚方式：还原 `tools/run_rl_manual_compat_training.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 108 passed。
+  - Docker/app：target diff-check passed。
+
+### `run_rl_manual_compat_training.py` inner command hook 注入壳收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `_build_high_budget_inner_training_command` 中的 `command_hooks` 函数引用字典构造，下沉到 `tools/rl_manual_compat_runtime_helpers.py::_build_high_budget_inner_training_command_hooks`。
+- 为什么要做
+  - 这层逻辑只负责把 reward-candidate regression 判断函数与 diagnostic schedule flag 函数传给既有 command wrapper。它不改命令参数、不改 schedule 内容、不启动训练 subprocess、不写 registry、不改 manifest/latest/history，也不改变 reward、observation、action 或 training params。
+- 做完如何判断有没有用
+  - 旧 `_build_high_budget_inner_training_command` 仍可调用；
+  - 旧 monkeypatch 路径仍通过函数引用注入生效；
+  - 单测确认 hooks 字典中的函数引用保持原样。
+- 影响面结论
+  - 数据源：无新增数据源；只处理内存函数对象引用。
+  - 消费者：手工正式训练兼容入口的 inner training command wrapper、旧 `run_rl_high_budget_training.py` 兼容导入面、`tests/unit/test_run_rl_high_budget_training.py`。
+  - 确认不受影响：CLI 参数、训练 subprocess、screening candidate、continue overrides、registry 写入、manifest/latest/history、模型产物、训练参数、reward、observation、action 均不变。
+  - 回滚方式：还原 `tools/run_rl_manual_compat_training.py`、`tools/rl_manual_compat_runtime_helpers.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 100 passed。
+  - Docker/app：diff check passed。
+
+### `run_rl_manual_compat_training.py` screening stage runtime 注入壳收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `_run_high_budget_screening_stage` 中的 screening stage runtime 依赖字典构造，下沉到 `tools/rl_manual_compat_runtime_helpers.py::_build_high_budget_screening_stage_runtime`。
+- 为什么要做
+  - 这层逻辑只负责把 screening summary、schedule builder、screening runner、failure report、candidate selection 与 continue override helper 作为函数引用传给既有 runtime wrapper。它不改 screening candidate 排序/选择、不改子进程命令、不改 continue overrides 字段、不写 registry、不改 manifest/latest/history，也不改变 reward、observation、action 或 training params。
+- 做完如何判断有没有用
+  - 旧 `_run_high_budget_screening_stage` 仍可调用；
+  - 旧 monkeypatch 路径仍通过函数引用注入生效；
+  - 单测确认 runtime dict 中的函数引用保持原样。
+- 影响面结论
+  - 数据源：无新增数据源；只处理内存函数对象引用。
+  - 消费者：手工正式训练兼容入口的 screening stage wrapper、旧 `run_rl_high_budget_training.py` 兼容导入面、`tests/unit/test_run_rl_high_budget_training.py`。
+  - 确认不受影响：CLI 参数、训练 subprocess、screening candidate、continue overrides、registry 写入、manifest/latest/history、模型产物、训练参数、reward、observation、action 均不变。
+  - 回滚方式：还原 `tools/run_rl_manual_compat_training.py`、`tools/rl_manual_compat_runtime_helpers.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 101 passed。
+  - Docker/app：diff check passed。
+
+### `run_rl_manual_compat_training.py` paired diagnostic runtime 注入壳收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `main()` 中 paired same-pool diagnostic 的 runtime 依赖字典构造，下沉到 `tools/rl_manual_compat_runtime_helpers.py::_build_paired_same_pool_diagnostic_runtime`。
+- 为什么要做
+  - 这层逻辑只负责把 availability、continue override、diagnostic schedule builder、diagnostic runner、JSON writer 与 run update helper 作为函数引用传给既有 diagnostic runtime wrapper。它不改 diagnostic schedule 契约、不改 `diagnostic_only / registry_write_enabled=False` 约束、不改正式训练成绩、不写 registry、不改 manifest/latest/history，也不改变 reward、observation、action 或 training params。
+- 做完如何判断有没有用
+  - 旧 paired same-pool diagnostic stage 仍走既有 runtime wrapper；
+  - 单测确认 runtime dict 中的函数引用保持原样；
+  - 既有 paired diagnostic stage 测试继续确认 `request_purpose=same_pool_paired_control`、`registry_write_enabled=False`、`__schedule_meta__.diagnostic_only=True`。
+- 影响面结论
+  - 数据源：无新增数据源；只处理内存函数对象引用。
+  - 消费者：手工正式训练兼容入口的 paired same-pool diagnostic 阶段、旧 `run_rl_high_budget_training.py` 兼容导入面、`tests/unit/test_run_rl_high_budget_training.py`。
+  - 确认不受影响：正式训练成绩、CLI 参数、训练 subprocess、screening candidate、continue overrides、registry 写入、manifest/latest/history、模型产物、训练参数、reward、observation、action 均不变。
+  - 回滚方式：还原 `tools/run_rl_manual_compat_training.py`、`tools/rl_manual_compat_runtime_helpers.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 102 passed。
+  - Docker/app：diff check passed。
+
+### `run_rl_manual_compat_training.py` active-task runtime hook 转发壳收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `_publish_high_budget_progress_update` 与 `_finalize_stale_high_budget_progress` 中 active-task runtime 构造和转发样板，下沉到 `tools/rl_manual_compat_runtime_helpers.py::_publish_high_budget_progress_update_with_active_task_hooks` 与 `_finalize_stale_high_budget_progress_with_active_task_hooks`。
+- 为什么要做
+  - 这层逻辑只负责把 `remove_active_training_task / upsert_active_training_task` 两个函数引用组合成 runtime dict，并继续调用既有 `_with_active_task_runtime` wrapper。它不改变 progress payload、不改变 active task 写入/删除语义、不启动训练 subprocess、不写 registry、不改 manifest/latest/history，也不改变 reward、observation、action 或 training params。
+- 做完如何判断有没有用
+  - 旧 `_publish_high_budget_progress_update` 与 `_finalize_stale_high_budget_progress` 仍可调用；
+  - 旧 monkeypatch 路径仍通过既有 `_with_active_task_runtime` wrapper 生效；
+  - 单测确认 hooks wrapper 构造的 active-task 函数引用保持原样。
+- 影响面结论
+  - 数据源：无新增数据源；只处理内存函数对象引用和 progress 参数。
+  - 消费者：手工正式训练兼容入口的 progress 发布/终态清理、active training task 留痕、旧 `run_rl_high_budget_training.py` 兼容导入面、`tests/unit/test_run_rl_high_budget_training.py`。
+  - 确认不受影响：CLI 参数、训练 subprocess、screening candidate、continue overrides、registry 写入、manifest/latest/history、模型产物、训练参数、reward、observation、action 均不变。
+  - 回滚方式：还原 `tools/run_rl_manual_compat_training.py`、`tools/rl_manual_compat_runtime_helpers.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：ruff passed。
+  - Docker/app：`tests/unit/test_run_rl_high_budget_training.py` 103 passed。
+  - Docker/app：diff check passed。
 
 ### `generate.py` market recovery facts-only 评估下沉（2026-06-20，北京时间）
 
@@ -405,11 +895,11 @@
   - `tests/unit/zservices/data/test_trad_data_asset_index_service.py` 已补 AST 防回流测试，确认两个 diagnostics CLI 不再直接导入旧 `trad_data_asset_index_service`；
   - `tests/unit/zservices/data/test_trad_data_asset_index_service.py` 的主行为测试已直接导入 canonical，旧 service 只保留 import surface 等价断言；
   - `zui/pages/system_overview_page.py` 的只读周期工作台 readout 已改直接消费 canonical，并由 UI 单测保护不回流旧 service；
-  - 旧 `zservices.data.trad_data_asset_index_service` 仍保留，scheduler/data web/stock_behavior runtime 暂不迁移，避免一次性改动生产链路；新增 allowlist 防回流测试，确保其它 `tools/zui/zservices` 消费者不再直接接旧入口。
+  - 旧 `zservices.data.trad_data_asset_index_service` 仍保留为 canonical re-export 的兼容实现面；新增 allowlist 防回流测试，确保其它 `tools/zui/zservices` 消费者不再直接接旧入口。
 - 影响面结论
   - 数据源：无新增数据源；仍只扫描 `trad_data/unified` 文件路径与可重建元数据。
   - 消费者：两个 diagnostics CLI、系统概览页只读 readout、`tests/unit/zservices/data/test_trad_data_asset_index_service.py`、CLI 单测、UI 单测。
-  - 确认不受影响：下载 Core、GapAnalysis、metadata SSOT、schema、缓存/数据库写入、正式 scheduler、data web、stock_behavior runtime、训练/模型产物、latest/history/manifest 均不变。
+  - 确认不受影响：下载 Core、GapAnalysis、metadata SSOT、schema、缓存/数据库写入、正式 scheduler、训练/模型产物、latest/history/manifest 均不变。
   - 回滚方式：还原新增 `zservices/data/trad_data_asset_index/`、两个 diagnostics CLI import、相关单测与本记录即可。
 - 本轮验证结果
   - Docker/app：ruff passed。
@@ -420,20 +910,174 @@
 - 我们想做什么
   - 在 `tests/unit/zservices/data/test_trad_data_asset_index_service.py` 增加 AST 防回流测试，扫描 `tools / zui / zservices`，要求旧 `zservices.data.trad_data_asset_index_service` 只出现在已评估的 allowlist 文件里。
 - 为什么要做
-  - 当前 data readout/diagnostics/UI 已改走 canonical 子域入口，但 scheduler、data web、stock_behavior runtime 暂时保留旧 import surface 以避免一次性迁移生产链路。allowlist 测试把“哪些 legacy import 是刻意暂留”固定下来，防止后续新代码把旧 service 当普通入口继续扩散。
+  - 当前 data readout/diagnostics/UI、web/stock_behavior best-effort refresh、scheduler/training handler asset-index 维护已改走 canonical 子域入口。allowlist 测试把 legacy import 限定在 canonical re-export 兼容层，防止后续新代码把旧 service 当普通入口继续扩散。
 - 做完如何判断有没有用
   - diagnostics CLI 和系统概览页继续走 canonical；
-  - 旧 service 只允许出现在 canonical re-export 和已评估生产运行时消费者；
+  - 旧 service 只允许出现在 canonical re-export；
   - 若新增 tools/zui/readout 代码直接导入旧 service，测试会失败。
 
 - 影响面结论
   - 数据源：无新增数据源；测试只读源码 AST。
-  - 消费者：测试护栏本身；不迁移 scheduler、data web、stock_behavior runtime。
-  - 确认不受影响：下载 Core、GapAnalysis、metadata SSOT、schema、缓存/数据库写入、正式 scheduler、data web、stock_behavior runtime、训练/模型产物、latest/history/manifest 均不变。
+  - 消费者：测试护栏本身。
+  - 确认不受影响：下载 Core、GapAnalysis、metadata SSOT、schema、缓存/数据库写入、正式 scheduler、训练/模型产物、latest/history/manifest 均不变。
   - 回滚方式：还原 `tests/unit/zservices/data/test_trad_data_asset_index_service.py` 与本记录即可。
 - 本轮验证结果
   - Docker/app：ruff passed。
   - Docker/app：`tests/unit/zservices/data/test_trad_data_asset_index_service.py`、`tests/unit/test_query_trad_data_asset_index_cli.py`、`tests/unit/test_rebuild_trad_data_asset_index_cli.py` 为 `17 passed`。
+  - Docker/app：target diff-check passed。
+
+### zservices/data：data web asset-index refresh canonical import 收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `zservices/data/data_download_web_service.py::_refresh_trad_data_asset_index_for_trade_date()` 的 `trad_data_asset_index` 导入面，从旧 `zservices.data.trad_data_asset_index_service` 收口到 canonical 子域入口 `zservices.data.trad_data_asset_index.index_service`。
+- 为什么要做
+  - `data_download_web_service.py` 是 web adapter；该函数只是下载后 best-effort 刷新同一 trad_data 文件资产索引。改 import surface 能继续减少 `zservices.data.trad_data_asset_index_service` 的直接消费者，但不改索引函数、参数、Mongo collection、`trad_data/unified` 路径或下载 Core 行为。
+- 做完如何判断有没有用
+  - 单测 patch 目标同步到 canonical module；
+  - AST 防回流测试要求 `data_download_web_service.py` 直接导入 canonical；
+  - legacy allowlist 移除 `zservices/data/data_download_web_service.py`。
+- 影响面结论
+  - 数据源：无新增数据源；仍只按 trade_date 扫描 `trad_data/unified` 的 raw/derived 文件。
+  - 生产者：`DataDownloadWebService._refresh_trad_data_asset_index_for_trade_date()`。
+  - 消费者：data management web 下载流程的 best-effort asset-index refresh、相关 web service 单测、asset-index 防回流测试。
+  - 确认不受影响：下载 Core、GapAnalysis、metadata SSOT、schema、正式 scheduler、stock_behavior runtime、训练/模型产物、latest/history/manifest 均不变；索引写入函数与参数不变。
+  - 回滚方式：还原 `zservices/data/data_download_web_service.py`、`tests/zservices/data/test_data_download_web_service_symbol_universe_contract.py`、`tests/unit/zservices/data/test_trad_data_asset_index_service.py` 与本记录即可。
+
+### zservices/data：data download web helper 内部边界护栏（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 为 `zservices/data/data_download_web_service_helpers.py` 增加 import surface 防回流测试，固定它只能被 `zservices/data/data_download_web_service.py` 直接消费。
+- 为什么要做
+  - 该 helper 承载 symbol universe 解析、交易日派生、CSV 写入等 web adapter 内部壳逻辑；它不是下载 canonical service，也不应被 scheduler、UI 或工具脚本绕过 `DataDownloadWebService` / `DataDownloadFacade` 直接调用。
+- 做完如何判断有没有用
+  - 若后续新代码直接导入 `data_download_web_service_helpers.py`，目标测试会失败，要求改走正式 web/facade/service 入口或单独评估边界。
+  - 不改 `DataDownloadWebService` 行为，不改下载 Core、metadata SSOT、schema、缓存/数据库写入、调度入口、latest/history/manifest。
+- 影响面结论
+  - 数据源：无新增数据源；测试只读源码 AST。
+  - 消费者：测试护栏本身；正式生产消费者仍只有 `DataDownloadWebService`。
+  - 确认不受影响：下载 Core、GapAnalysis、UnifiedDataStatusService、DownloadStatusManager、scheduler、UI、训练/模型产物、latest/history/manifest 均不变。
+  - 回滚方式：还原 `tests/zservices/data/test_data_download_web_service_symbol_universe_contract.py`、`docs/architecture/zservices_three_layer_map.md` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：target ruff passed。
+  - Docker/app：`tests/zservices/data/test_data_download_web_service_symbol_universe_contract.py` 为 `20 passed`。
+  - Docker/app：target diff-check passed。
+
+### zservices/data：GapAnalysis audit 内部边界护栏（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 为 `zservices/data/gap_analysis/audit.py` 增加 import surface 防回流测试，固定它只能被 `GapAnalysisService` 与 `zservices/data/gap_analysis/mixins/*` 内部消费。
+- 为什么要做
+  - `audit.py` 只是 GapAnalysis 内部最小审计 logger，主要服务运行时日志与测试 monkeypatch。它不应成为工具、UI、scheduler 或其它服务绕过 `GapAnalysisService` 的公共入口。
+- 做完如何判断有没有用
+  - 若后续新代码直接导入 `zservices.data.gap_analysis.audit`，目标测试会失败，要求改走 `GapAnalysisService`、download facade/service 或单独评估边界。
+  - 不改缺口分析算法、不改 metadata SSOT、不改缓存/数据库写入、不改下载 Core、不改 schema、latest/history/manifest。
+- 影响面结论
+  - 数据源：无新增数据源；测试只读源码 AST。
+  - 消费者：测试护栏本身；正式生产消费者仍是 GapAnalysis service 内部实现。
+  - 确认不受影响：GapAnalysis API、unified download core、UnifiedDataStatusService、DataDownloadFacade、scheduler、UI、训练/模型产物、latest/history/manifest 均不变。
+  - 回滚方式：还原 `tests/unit/zservices/data/test_no_circular_imports_core_gap_analysis.py`、`docs/architecture/zservices_three_layer_map.md` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：target ruff passed。
+  - Docker/app：`tests/unit/zservices/data/test_no_circular_imports_core_gap_analysis.py` 为 `3 passed`。
+  - Docker/app：target diff-check passed。
+
+### zservices/data：UnifiedDataStatusService readout 边界护栏（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 为 `zservices/data/unified_data_status_service.py` 增加 import surface 防回流测试，固定它当前只允许 data web、data operation orchestration 与 UI readout 直接消费。
+- 为什么要做
+  - 该服务承载数据状态、缺口摘要、metadata 状态展示和缓存清理等 readout/status 能力；它不应被工具脚本、scheduler 或其它服务绕过下载 facade / web service 当作新的数据主入口。
+- 做完如何判断有没有用
+  - 若后续新代码直接导入 `zservices.data.unified_data_status_service`，目标测试会失败，要求改走 `DataDownloadFacade`、`DataDownloadWebService` 或明确 readout adapter。
+  - 不改状态计算、不改缺口分析、不改 metadata SSOT、不改下载 Core、不改 schema、缓存/数据库写入、调度入口、latest/history/manifest。
+- 影响面结论
+  - 数据源：无新增数据源；测试只读源码 AST。
+  - 消费者：测试护栏本身；允许的生产消费者仍是 data web、data operation orchestration 与 UI readout。
+  - 确认不受影响：DataDownloadFacade、UnifiedDownloadCore、GapAnalysisService、DownloadStatusManager、scheduler、训练/模型产物、latest/history/manifest 均不变。
+  - 回滚方式：还原 `tests/unit/zservices/data/test_unified_data_status_service_index_minute_30m.py`、`docs/architecture/zservices_three_layer_map.md` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：target ruff passed。
+  - Docker/app：`tests/unit/zservices/data/test_unified_data_status_service_index_minute_30m.py` 为 `7 passed`。
+  - Docker/app：target diff-check passed。
+
+### zservices/data：DownloadStatusManager 状态库写入口护栏（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 为 `zservices/data/download_status_manager.py` 增加 import surface 防回流测试，固定它当前只允许 `DataDownloadWebService` 与正式 scheduler handler 直接消费。
+- 为什么要做
+  - `DownloadStatusManager` 管理 `runtime_data/download_status.db` 的下载历史和每日更新状态，属于状态记录器。若工具、UI 或其它服务直接写它，容易绕过 data web / scheduler 的正式更新流程，造成状态库和真实下载链路脱节。
+- 做完如何判断有没有用
+  - 若后续新代码直接导入 `zservices.data.download_status_manager`，目标测试会失败，要求改走 `DataDownloadWebService`、scheduler handler 或明确 readout adapter。
+  - 不改 SQLite schema、不改状态写入逻辑、不改下载 Core、不改 raw coverage audit、不改调度入口、latest/history/manifest。
+- 影响面结论
+  - 数据源：无新增数据源；测试只读源码 AST。
+  - 消费者：测试护栏本身；允许的生产消费者仍是 data web 和正式 scheduler handler。
+  - 确认不受影响：DataDownloadWebService、scheduler stock price update、raw snapshot coverage audit、UnifiedDownloadCore、GapAnalysisService、UI、训练/模型产物、latest/history/manifest 均不变。
+  - 回滚方式：还原 `tests/unit/test_download_status_manager_batch_summary.py`、`docs/architecture/zservices_three_layer_map.md` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：target ruff passed。
+  - Docker/app：`tests/unit/test_download_status_manager_batch_summary.py` 为 `4 passed`。
+  - Docker/app：target diff-check passed。
+
+### zservices/data：DataOperationService orchestration mixin 内部边界护栏（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 为 `zservices/data/data_operation_service_orchestration_mixin.py` 增加 import surface 防回流测试，固定它只能被 `zservices/data/data_operation_service.py` 组合。
+- 为什么要做
+  - 该 mixin 是 `DataOperationService` 的同层拆分，承载编排/下载相关重方法。若 UI、scheduler、工具或治理 adapter 直接导入 mixin，就会绕开 `DataOperationService` 的正式初始化、接口契约和后续治理边界。
+- 做完如何判断有没有用
+  - 若后续新代码直接导入 `zservices.data.data_operation_service_orchestration_mixin`，目标测试会失败，要求改走 `DataOperationService` 或单独评估边界。
+  - 不改编排逻辑、不改下载 facade、不改缺口分析、不改 metadata SSOT、不改任务调度、不改 schema、缓存/数据库写入、latest/history/manifest。
+- 影响面结论
+  - 数据源：无新增数据源；测试只读源码 AST。
+  - 消费者：测试护栏本身；允许的生产消费者仍只有 `DataOperationService`。
+  - 确认不受影响：DataOperationService 对外 API、UI data management、unified data download job、governance adapter、UnifiedDownloadCore、GapAnalysisService、训练/模型产物、latest/history/manifest 均不变。
+  - 回滚方式：还原 `tests/zservices/data/test_data_operation_service_orchestration_mixin_recommendations.py`、`docs/architecture/zservices_three_layer_map.md` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：target ruff passed。
+  - Docker/app：`tests/zservices/data/test_data_operation_service_orchestration_mixin_recommendations.py` 为 `3 passed`。
+  - Docker/app：target diff-check passed。
+
+### zservices/data：stock_behavior asset-index refresh canonical import 收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `zservices/data/stock_behavior_runtime.py::_refresh_stock_behavior_asset_index_best_effort()` 的 `trad_data_asset_index` 导入面，从旧 `zservices.data.trad_data_asset_index_service` 收口到 canonical 子域入口 `zservices.data.trad_data_asset_index.index_service`。
+- 为什么要做
+  - `stock_behavior_runtime.py` 在生成 stock_behavior daily/manifest 后，只 best-effort 刷新同一份 trad_data 文件资产索引。改 import surface 能继续减少旧 service 直接消费者，但不改 stock_behavior 特征计算、daily/manifest/last pointer 路径、Mongo collection、`trad_data/unified` 路径或训练消费口径。
+- 做完如何判断有没有用
+  - AST 防回流测试要求 `stock_behavior_runtime.py` 直接导入 canonical；
+  - legacy allowlist 移除 `zservices/data/stock_behavior_runtime.py`；
+  - scheduler/training handler 不再保留在 legacy allowlist。
+- 影响面结论
+  - 数据源：无新增数据源；仍只把已生成的 stock_behavior daily/manifest 文件路径交给 asset-index upsert。
+  - 生产者：`refresh_stock_behavior_for_date()` 末尾的 best-effort asset-index refresh。
+  - 消费者：stock_behavior runtime 输出 metadata 中的 `trad_data_asset_index_refresh`、asset-index 防回流测试。
+  - 确认不受影响：stock_behavior 特征计算、daily/manifest/last pointer 写入、训练/模型产物、registry、latest/history/manifest、正式 scheduler、下载 Core、schema 均不变；索引写入函数与参数不变。
+  - 回滚方式：还原 `zservices/data/stock_behavior_runtime.py`、`tests/unit/zservices/data/test_trad_data_asset_index_service.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：目标 ruff passed。
+  - Docker/app：与 scheduler 收口合并验证，`tests/unit/zservices/data/test_trad_data_asset_index_service.py`、`tests/unit/zservices/jobs/test_scheduler_snapshot_sync_hooks.py` 为 `21 passed`。
+  - Docker/app：target diff-check passed。
+
+### zservices/jobs：scheduler asset-index refresh canonical import 收口（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 将 `zservices/jobs/data_update_scheduler/scheduler_handlers_mixin.py::_refresh_trad_data_asset_index_after_stock_price_update()` 与 `scheduler_training_mixin_lgbm_weekly_training.py::_reconcile_trad_data_asset_index_best_effort()` 的导入面，从旧 `zservices.data.trad_data_asset_index_service` 收口到 canonical 子域入口 `zservices.data.trad_data_asset_index.index_service`。
+- 为什么要做
+  - 两处都是 scheduler 内的 best-effort asset-index 维护：一个在 stock price 更新后按 trade_date upsert，另一个在 LGBM weekly prepare 前 reconcile 可重建文件索引。改 import surface 能完成 data asset-index 消费者收口，但不改 scheduler 正式 request 入口、任务类型、训练参数、registry、manifest/latest/history 或 Mongo 写入函数参数。
+- 做完如何判断有没有用
+  - scheduler 相关 AST 防回流测试要求两处直接导入 canonical；
+  - scheduler best-effort 异常测试的 monkeypatch 目标同步到 canonical；
+  - legacy allowlist 只剩 canonical re-export。
+- 影响面结论
+  - 数据源：无新增数据源；仍只扫描 `trad_data/unified` 文件路径与可重建元数据。
+  - 生产者：stock price update 后的 best-effort asset-index refresh、LGBM weekly prepare 的 best-effort reconcile。
+  - 消费者：scheduler task metadata 中的 `trad_data_asset_index_refresh` / reconcile payload、相关 scheduler 单测、asset-index 防回流测试。
+  - 确认不受影响：scheduler 正式 request 收件口径、任务注册、下载 Core、stock_behavior 特征计算、训练参数、registry、模型产物、latest/history/manifest、schema 均不变；索引写入/校验函数与参数不变。
+  - 回滚方式：还原 `zservices/jobs/data_update_scheduler/scheduler_handlers_mixin.py`、`zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py`、`tests/unit/zservices/jobs/test_scheduler_snapshot_sync_hooks.py`、`tests/unit/zservices/data/test_trad_data_asset_index_service.py` 与本记录即可。
+- 本轮验证结果
+  - Docker/app：目标 ruff passed。
+  - Docker/app：`tests/unit/zservices/data/test_trad_data_asset_index_service.py`、`tests/unit/zservices/jobs/test_scheduler_snapshot_sync_hooks.py` 为 `21 passed`。
   - Docker/app：target diff-check passed。
 
 ### zui 系统概览 trad_data index readout canonical 收口（2026-06-20，北京时间）
@@ -473,6 +1117,7 @@
   - `zservices/preflight/scheduler_preflight_guard/index_service.py` 是 scheduler preflight guard canonical 入口；`data_update_scheduler_preflight.py` 仅为兼容 shim，生产消费者 `zservices/jobs/data_update_scheduler/runner.py` 已直接消费 canonical 子域入口。
   - 当前复核未发现 `tools`、`zservices`、`zui` 生产/UI 代码继续消费 preflight 顶层 index shim；新增 `tests/unit/zservices/preflight/test_preflight_canonical_index_consumer_guard.py` 防止回流。
   - 回归测试：`tests/unit/zservices/preflight/test_preflight_canonical_index_consumer_guard.py`、`test_offline_eval_compare_index_service.py`、`test_research_replay_sandbox_index_service.py`、`test_readout_index_service.py`、`test_asset_manifest_index_service.py`、`test_coverage_readiness_index_service.py`、`test_governance_inventory_index_service.py`、`tests/unit/test_context_hub_mongo_index_service.py`、`test_scheduler_preflight_guard_index_service.py`。
+  - 2026-06-20 当前工作区复验：Docker/app 目标 ruff passed；preflight canonical/shim、防回流、data asset-index canonical 消费者、jobs asset-index refresh 目标回归 `51 passed`。
 
 ### README 认知层长段落 docs-only 瘦身（2026-06-20，北京时间）
 
@@ -4543,19 +5188,18 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 - 我们想做什么
   - 对 `trading_plan_generation_service_generate.py` 现存剩余块做只读边界复核，明确哪些对象已经不再属于低风险壳逻辑，后续不得为了降行数继续机械下沉。
 - 为什么要做
-  - 当前 `_generate.py` 已从三千行级别降到 `1491` 行；剩余主体多数连接 risk hard limits、reentry governance、TradingPolicy、Position Sizing、order builder、held_add/governed 执行路径。继续拆这些块会从“解释壳整理”进入“正式交易行为改动”，必须升级为高风险任务。
+  - 当前 `_generate.py` 已从三千行级别降到 `1446` 行；剩余顶层函数已收敛到 10 个，分别连接 risk hard limits、reentry governance、TradingPolicy、Position Sizing、ExitPolicy、order builder 与主生成流程。继续拆这些块会从“解释壳整理”进入“正式交易行为改动”，必须升级为高风险任务。
 - 当前暂停区
   - reentry governance 裁决本体：
     - `_apply_reentry_governance_to_risk_hard_limits`
     - 暂停原因：会改变买入权限、分层 cap 与 `risk_hard_limits.evidence` 解释，可能影响正式是否允许重入。
     - 已处理例外：`_load_recent_account_recovery_evidence`、`_load_sector_reentry_evidence_from_snapshot`、`_evaluate_market_recovery_evidence` 已作为 facts-only evidence helper 下沉到 shared；不改变 reentry 阶段判断。
   - risk hard limits / trade permissions / risk context：
+    - `_get_shared_risk_manager`
     - `_resolve_base_risk_hard_limits`
-    - `_attach_risk_context_to_plan_diagnostics`
-    - `_risk_trade_permissions`
-    - `_risk_blocks_all_order_building`
     - `_resolve_per_name_cap_from_risk_hard_limits`
-    - 暂停原因：直接关系正式风控裁决、是否阻断全部订单、单名仓位上限和诊断一致性。
+    - 暂停原因：直接关系正式风控裁决、RiskManager 实例、是否阻断全部订单、单名仓位上限和诊断一致性。
+    - 已处理例外：`_risk_trade_permissions`、`_risk_blocks_all_order_building` 已下沉为 diagnostics/effective-limits 读取壳；`_attach_risk_context_to_plan_diagnostics` 已下沉到 facts-only diagnostics。
   - trading policy / market regime / policy closes：
     - `_resolve_market_regime_evidence_for_trading_policy`
     - `_try_build_policy_closes_by_symbol`
@@ -4573,6 +5217,7 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
     - `generate_trading_plan_for_date`
     - 暂停原因：当前仍承担正式计划分支编排、artifact 写盘顺序、diagnostics 聚合、governed/held_add 分支；若拆，需要先做生产者/消费者/产物路径/回滚方式完整影响面分析。
 - 本轮额外确认
+  - `tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py` 已补文档覆盖测试：当前 `_generate.py` allowlist 函数必须逐项出现在本暂停区说明中。
   - `_HELD_ACTION_FORMAL_CANDIDATE_EVIDENCE_LAST`、`_HELD_ACTION_SAME_DIRECTION_ASSIST_APPLY_CANDIDATE_COMPARE_LAST`、`_HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST`、`_PROMOTION_EVIDENCE_LAST` 仍由 `trading_plan_generation_service_held_action_helpers.py` 通过 `configure_main_module` 使用；不是无消费者常量，不删除。
   - `_write_generated_plan_artifacts`、`_write_official_plan_outputs`、`_write_plan_json` 已是 shared helper 别名，并有写盘顺序/official 输出测试保护；继续迁移会触碰正式 artifact 写盘链，本轮不动。
 - 后续若要继续治理的前置条件
@@ -4581,8 +5226,124 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 必须跑 Docker/app 交易生成目标回归，并按候选扩大到正式计划 artifact/contract 相关测试；
   - 若候选会改变订单、资金、仓位、`risk_hard_limits`、governance cap、Team Signals 正常路径或 Position Sizing 正常路径，停止本轮低风险治理，改为高风险设计任务。
 - 本轮验证结果
-  - 只读复核 + 文档记录；不改代码、配置、schema、latest/history/manifest、模型产物或调度入口。
+  - Docker/app：target ruff passed。
+  - Docker/app：`tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py` 为 `70 passed`。
   - Docker/app：target diff-check passed。
+  - 不改生产代码、配置、schema、latest/history/manifest、模型产物或调度入口。
+
+### `team_signals.py` 剩余暂停区只读复核（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 对 `trading_plan_generation_service_team_signals.py` 做只读边界复核，明确哪些函数已经进入 Team Signals 正常融合路径，后续不得为了降行数继续机械下沉。
+- 为什么要做
+  - 当前文件已经把训练充分性、shadow 验收、promotion 与 offline eval 读板类 helper 下沉到 `trading_plan_generation_service_team_signals_verify.py`，主文件顶部保留旧下划线代理壳以维持测试与私有 import surface。剩余主体仍连接 trader signals、arbitration weights、owner/supporting traders、seat ownership、RL metadata 透传、sell/reduce/keep/buy 融合和最终 team signals 输出；继续拆这些块会进入正式 Team Signals 决策语义。
+- 当前暂停区
+  - verify/readout 代理壳：
+    - `_verify_module`
+    - `_load_team_learned_fields_verify_summary`
+    - `_attach_phase25_observation_context`
+    - `_extract_phase25_observation_note`
+    - `_append_business_note`
+    - `_build_phase25_verify_business_readout`
+    - `_load_team_promotion_verify_summary`
+    - `_build_promotion_verify_readout`
+    - `_load_team_training_sufficiency_summary`
+    - `_build_training_sufficiency_readout`
+    - `_build_verify_business_readout_from_counts`
+    - `_read_json_dict`
+    - 暂停原因：真实实现已在 `team_signals_verify.py`；这些函数只是兼容代理壳。后续可删除或改名前必须先确认无测试/旧私有 import surface 依赖。
+  - facts-only 统计 / readout 组装：
+    - `_quantile_nearest_rank`
+    - `_raw_strength_stats_from_signals`
+    - `_aggregate_team_learned_fields_summary`
+    - `_build_offline_eval_verify_readout`
+    - `_trader_held_add_label`
+    - `_load_trader_c2_gate_snapshot`
+    - `_resolve_promotion_evidence_path_from_offline_eval`
+    - `_resolve_trader_c2_gate_readout`
+    - `_build_trader_held_add_compare_note`
+    - `_build_offline_eval_trader_verify_readout`
+    - `_extract_trader_bucket_contract_context`
+    - `_extract_trader_action_space_context`
+    - `_extract_trader_optimization_context`
+    - `_build_d1_v2_gate_context`
+    - `_load_team_offline_eval_verify_summary`
+    - `_load_team_phase25_verify_summary`
+    - `_extract_trader_rl_serving_context`
+    - `_build_trader_rl_serving_summary`
+    - 暂停原因：这些函数大多 facts-only，但多处与 P2.5 / offline eval / promotion / D1-V2 读板契约相连；若继续迁移，必须先确认 `team_signals_verify.py` 是否能承接且不破坏旧 monkeypatch/import surface。
+  - Team Signals 正常融合路径：
+    - `_is_rank_based_effective_score_signal`
+    - `_resolve_team_behavior_strength`
+    - `_resolve_team_policy_entry_score`
+    - `_pick_owner_and_supporting_traders`
+    - `_build_seat_ownership_summary`
+    - `_copy_rl_owner_metadata`
+    - `_ensure_team_local_intent_for_owner_action`
+    - `_build_team_signals_from_trader_models`
+    - 暂停原因：这些函数直接影响 owner/supporting trader、raw_strength/effective score、sell/reduce/keep/buy 融合、目标仓位意图、RL metadata 透传和最终 team signals 输出；不属于低风险壳。
+- 本轮额外确认
+  - `tests/unit/zservices/trading/test_trading_plan_generation_team_signals_boundary.py` 已补顶层函数 allowlist 与文档覆盖测试，防止新业务 helper 继续回流到 `team_signals.py`。
+  - 后续若要继续治理，应优先从 readout/verify 代理壳做消费者迁移评估；涉及 `_build_team_signals_from_trader_models`、owner/supporting trader、signal_action、target_position 或 local intent 字段时，必须升级为高风险任务。
+- 本轮验证结果
+  - Docker/app：target ruff passed。
+  - Docker/app：`tests/unit/zservices/trading/test_trading_plan_generation_team_signals_boundary.py` 为 `2 passed`。
+  - Docker/app：target diff-check passed。
+  - 不改生产代码、配置、schema、latest/history/manifest、模型产物或调度入口。
+
+### `position_sizing.py` 剩余暂停区只读复核（2026-06-20，北京时间）
+
+- 我们想做什么
+  - 对 `trading_plan_generation_service_position_sizing.py` 做只读边界复核，明确哪些函数已经进入正式仓位 cap / shrink / fail-closed 语义，后续不得为了降行数继续机械下沉。
+- 为什么要做
+  - 当前文件直接承接 `TradingPlanGenerationService` 的 Position Sizing wrapper 与 `position_sizing_mode_offline_compare_service`，并被大量仓位语义测试覆盖。主函数 `_apply_position_sizing_to_signals` 会读 volatility evidence、mode policy、score-return calibration、posterior、market regime cap、learning intent shadow trace，并在 enforce 模式改写 `target_position`。这些都不是普通 readout 壳。
+- 当前暂停区
+  - 基础数值 / 读取工具：
+    - `_median`
+    - `_try_float`
+    - `_clamp01`
+    - `_load_json_dict`
+    - 暂停原因：这些是仓位计算链共用基础函数；若迁移，必须先确认 monkeypatch/import surface 与异常降级语义不变。
+  - market breadth / stock price overlay evidence：
+    - `_score_threshold_for_overlay_exposure`
+    - `_load_market_breadth_overlay_fact`
+    - `_stock_daily_paths_until`
+    - `_load_price_overlay_facts`
+    - `_price_overlay_flags`
+    - `_apply_sizing_overlay_v0`
+    - 暂停原因：虽然带有 facts/readout 字段，但会参与 `bayes_kelly_sizing_overlay_v0` 的 cap/scale/cash_cap 决策；不能按普通 diagnostics helper 低风险拆。
+  - learning intent 只读 trace / governed apply guard：
+    - `_strength_explanation_contract_from_signal`
+    - `_learning_intent_candidate_readonly_trace_from_signal`
+    - `_learning_intent_independent_shadow_trace_from_signal`
+    - `_learning_intent_successor_outputs_from_signal`
+    - `_learning_intent_governed_apply_guard`
+    - `_should_allow_scoped_new_buy_entry_guard_relaxation`
+    - 暂停原因：这些函数既输出 diagnostics，也承担“不让 shadow / successor intent 接管正式 target_position”的硬边界；继续迁移必须先确认正式字段、legacy 字段删除、guard reason 和 no-behavior-change 语义不变。
+  - market regime cap：
+    - `_load_index_close_rows`
+    - `_market_regime_return_before_asof`
+    - `_resolve_market_regime_position_cap`
+    - `resolve_market_regime_position_cap_for_trading_policy`
+    - 暂停原因：这组函数给 Position Sizing 与 TradingPolicy 共用同一份 market-regime cap 事实；改动会影响正式单票 cap、TradingPolicy 早期风险读法和缺失数据 fail-closed 行为。
+  - Bayes / calibration / posterior 分桶：
+    - `_bucket_id`
+    - `_find_bucket`
+    - `_bucket_shrink_from_expected_p10`
+    - `_select_bayes_edge_horizon`
+    - 暂停原因：这些函数决定 calibration bucket、posterior horizon 和 shrink 因子；迁移错误会直接改变仓位收缩和 diagnostics 解释。
+  - Position Sizing 正常 apply 路径：
+    - `_apply_position_sizing_to_signals`
+    - 暂停原因：这是正式仓位主入口，会在 enforce 模式改写 `target_position`，并处理 auto policy、candidate mode block、market regime overlay、Bayes degrade、volatility cap 和 per-symbol diagnostics；不属于低风险壳。
+- 本轮额外确认
+  - `tests/unit/zservices/trading/test_trading_plan_generation_position_sizing_boundary.py` 已补顶层函数 allowlist 与文档覆盖测试，防止新业务 helper 继续回流到 `position_sizing.py`。
+  - 现有 `tests/unit/zservices/test_downstream_module_inventory_guard.py` 已限制 `_apply_position_sizing_to_signals` 的生产消费面：只能在 canonical wrapper、offline compare service 和本模块内部出现；本轮不改消费者。
+  - 后续若要继续治理，应优先找不参与 `target_position`、cap、posterior shrink、market regime cap、mode policy 或 learning-intent guard 的纯 readout 壳；涉及上述任一项必须升级为高风险任务。
+- 本轮验证结果
+  - Docker/app：target ruff passed。
+  - Docker/app：`tests/unit/zservices/trading/test_trading_plan_generation_position_sizing_boundary.py` 为 `2 passed`。
+  - Docker/app：target diff-check passed。
+  - 不改生产代码、配置、schema、latest/history/manifest、模型产物或调度入口。
 
 ### `generate.py` team exposure / seat budget 诊断壳下沉（2026-06-20，北京时间）
 

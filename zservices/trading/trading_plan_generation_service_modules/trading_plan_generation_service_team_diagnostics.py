@@ -558,6 +558,162 @@ def _attach_seat_ownership_summary_diagnostic(
             plan_diagnostics["seat_ownership_summary"] = dict(seat_summary)
 
 
+def _attach_post_plan_facts_only_diagnostics(
+    *,
+    plan_diagnostics: dict[str, Any] | None,
+    signals: dict[str, dict[str, Any]],
+    trading_plan: dict[str, Any],
+    account_config: object,
+    trader_type: object,
+    as_of_date: str,
+    trader_types: object,
+    cfg: object,
+    risk_hard_limits: object,
+    generation_limits_diag: object,
+    market_env_evidence: object,
+    market_env_trader_suggestions: object,
+    market_env_cap_factor: float,
+    shares_by_symbol: object,
+    symbols_for_orders: object,
+    data_manager: object,
+    lookback_days: int,
+    attach_held_action_same_direction_assist_to_signals: Callable[..., Any],
+    attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., Any],
+    build_seat_ownership_summary_from_signals_list: Callable[..., Any],
+    build_trade_gate_fact: Callable[..., Any],
+    build_signals_summary: Callable[..., Any],
+    build_plan_summary: Callable[..., Any],
+    dedup_keep_order_func: Callable[[list[str]], list[str]],
+    compute_local_ohlcv_freshness: Callable[..., Any],
+    compute_local_volatility_evidence: Callable[..., Any],
+) -> dict[str, Any]:
+    signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
+    signals_list, held_action_same_direction_assist_summary = attach_held_action_same_direction_assist_to_signals(
+        signals_list=list(signals_list),
+        trader_type=str(trader_type) if trader_type else "default",
+    )
+    signals_list, held_action_h3_formal_owner_handoff_summary = (
+        attach_held_action_h3_formal_owner_handoff_to_signals(
+            signals_list=list(signals_list),
+            h3_formal_apply_mode=str(getattr(cfg, "h3_formal_apply_mode", "off") or "off"),
+        )
+    )
+    _attach_held_action_summary_diagnostics(
+        plan_diagnostics=plan_diagnostics,
+        held_action_same_direction_assist_summary=held_action_same_direction_assist_summary,
+        held_action_h3_formal_owner_handoff_summary=held_action_h3_formal_owner_handoff_summary,
+    )
+    _attach_seat_ownership_summary_diagnostic(
+        plan_diagnostics=plan_diagnostics,
+        signals_list=list(signals_list),
+        build_seat_ownership_summary_from_signals_list=build_seat_ownership_summary_from_signals_list,
+    )
+
+    _attach_team_account_exposure_and_seat_budget_diagnostics(
+        plan_diagnostics=plan_diagnostics,
+        account_config=account_config,
+        trader_type=trader_type,
+        as_of_date=str(as_of_date),
+        signals_list=list(signals_list),
+        trader_types=trader_types,
+        cfg=cfg,
+        risk_hard_limits=risk_hard_limits,
+    )
+
+    trade_gate = build_trade_gate_fact(
+        as_of_date=str(as_of_date),
+        trader_type=str(trader_type) if trader_type else "default",
+        selected_symbols=list((signals or {}).keys()),
+        signals_summary=build_signals_summary(signals),
+        plan_summary=build_plan_summary(trading_plan),
+    )
+    out_diagnostics = _attach_trade_gate_diagnostic(
+        plan_diagnostics=plan_diagnostics,
+        trade_gate=trade_gate,
+    )
+
+    out_diagnostics = _attach_generation_context_diagnostics(
+        plan_diagnostics=out_diagnostics if isinstance(out_diagnostics, dict) else None,
+        generation_limits_diag=generation_limits_diag,
+        market_env_evidence=market_env_evidence,
+        market_env_trader_suggestions=market_env_trader_suggestions,
+        risk_hard_limits=risk_hard_limits,
+        market_env_cap_factor=float(market_env_cap_factor),
+        as_of_date=str(as_of_date),
+    )
+    out_diagnostics = _attach_data_freshness_diagnostic(
+        plan_diagnostics=out_diagnostics,
+        trading_plan=trading_plan,
+        signals=signals,
+        shares_by_symbol=shares_by_symbol,
+        symbols_for_orders=symbols_for_orders,
+        data_manager=data_manager,
+        as_of_date=str(as_of_date),
+        lookback_days=int(lookback_days),
+        dedup_keep_order_func=dedup_keep_order_func,
+        compute_local_ohlcv_freshness=compute_local_ohlcv_freshness,
+    )
+    out_diagnostics = _attach_position_sizing_preview_diagnostic(
+        plan_diagnostics=out_diagnostics,
+        data_manager=data_manager,
+        signals=signals,
+        as_of_date=str(as_of_date),
+        lookback_days=int(lookback_days),
+        compute_local_volatility_evidence=compute_local_volatility_evidence,
+    )
+    return {
+        "plan_diagnostics": out_diagnostics,
+        "signals_list": list(signals_list),
+        "trade_gate": dict(trade_gate) if isinstance(trade_gate, dict) else trade_gate,
+    }
+
+
+def _attach_governed_artifact_facts_only_diagnostics(
+    *,
+    plan_diagnostics: dict[str, Any] | None,
+    gov_signals: dict[str, dict[str, Any]],
+    gov_exec_diag: object,
+    trader_type: object,
+    cfg: object,
+    attach_held_action_same_direction_assist_to_signals: Callable[..., Any],
+    attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., Any],
+    build_seat_ownership_summary_from_signals_list: Callable[..., Any],
+) -> dict[str, Any]:
+    gov_signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()]
+    gov_plan_diagnostics: dict[str, Any] = dict(plan_diagnostics or {})
+    gov_signals_list, gov_held_action_same_direction_assist_summary = (
+        attach_held_action_same_direction_assist_to_signals(
+            signals_list=list(gov_signals_list),
+            trader_type=str(trader_type) if trader_type else "default",
+        )
+    )
+    gov_signals_list, gov_held_action_h3_formal_owner_handoff_summary = (
+        attach_held_action_h3_formal_owner_handoff_to_signals(
+            signals_list=list(gov_signals_list),
+            h3_formal_apply_mode=str(getattr(cfg, "h3_formal_apply_mode", "off") or "off"),
+        )
+    )
+    _attach_held_action_summary_diagnostics(
+        plan_diagnostics=gov_plan_diagnostics,
+        held_action_same_direction_assist_summary=gov_held_action_same_direction_assist_summary,
+        held_action_h3_formal_owner_handoff_summary=gov_held_action_h3_formal_owner_handoff_summary,
+    )
+    _attach_seat_ownership_summary_diagnostic(
+        plan_diagnostics=gov_plan_diagnostics,
+        signals_list=list(gov_signals_list),
+        build_seat_ownership_summary_from_signals_list=build_seat_ownership_summary_from_signals_list,
+    )
+    try:
+        gov_plan_diagnostics["executable_orders"] = dict(gov_exec_diag or {})
+        gov_plan_diagnostics["governed"] = True
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
+        pass
+    return {
+        "signals_list": list(gov_signals_list),
+        "plan_diagnostics": gov_plan_diagnostics,
+    }
+
+
 def _surface_rebalance_scheduler_diagnostics(
     *,
     plan_diagnostics: dict[str, Any] | None,

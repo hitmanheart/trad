@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +22,47 @@ class _GapResult:
 
 class _Mixin(DataOperationServiceOrchestrationMixin):
     pass
+
+
+def test_data_operation_orchestration_mixin_import_surface_stays_internal() -> None:
+    root = Path(__file__).resolve().parents[3]
+    mixin_module = "zservices.data.data_operation_service_orchestration_mixin"
+    allowed_paths = {
+        Path("zservices/data/data_operation_service.py"),
+    }
+    scan_roots = [
+        root / "tools",
+        root / "zservices",
+        root / "zui",
+    ]
+
+    violations: list[str] = []
+    for scan_root in scan_roots:
+        if not scan_root.exists():
+            continue
+        for path in sorted(scan_root.rglob("*.py")):
+            relative_path = path.relative_to(root)
+            if relative_path in allowed_paths:
+                continue
+
+            src = path.read_text(encoding="utf-8", errors="ignore")
+            if "data_operation_service_orchestration_mixin" not in src:
+                continue
+
+            tree = ast.parse(src, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == mixin_module:
+                            violations.append(f"{relative_path.as_posix()}: import {mixin_module}")
+                elif isinstance(node, ast.ImportFrom) and node.module == mixin_module:
+                    violations.append(f"{relative_path.as_posix()}: from {mixin_module} import ...")
+
+    assert not violations, (
+        "data_operation_service_orchestration_mixin 只允许 DataOperationService 内部组合；"
+        "外部消费者应通过 zservices.data.data_operation_service.DataOperationService 接入。\n"
+        + "\n".join(violations)
+    )
 
 
 def test_generate_recommendations_includes_metadata_and_high_gap_guidance(

@@ -548,6 +548,7 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
         "challenger_total_score_min": 56.0,
         "score_delta_min": 1.5,
         "profitability_after_fee_delta_min": 0.0,
+        "recent_profitability_after_fee_severe_floor": -0.10,
         "win_rate_delta_floor": -0.03,
     }
     profile_map = {
@@ -1730,6 +1731,7 @@ def _apply_training_release_gate(
     profitability_after_fee, _ = _resolve_compare_profitability_metric(challenger_summary)
     incumbent_profitability_after_fee, _ = _resolve_compare_profitability_metric(incumbent_summary)
     profitability_delta = float(profitability_after_fee - incumbent_profitability_after_fee)
+    challenger_absolute_recent_profitability_after_fee, _ = _resolve_recent_profitability_metric(challenger_summary)
     rolling_20d_profitability_after_fee, rolling_20d_profitability_after_fee_source = (
         _resolve_gate_rolling_20d_profitability_after_fee(challenger_summary)
     )
@@ -2012,6 +2014,13 @@ def _apply_training_release_gate(
             and rolling_20d_profitability_after_fee_delta < _safe_float(eval_equivalent_delta_min, -999.0)
         ):
             _append_unique_reason(hard_failures, "rolling_20d_profitability_after_fee_delta_negative")
+        recent_severe_floor = thresholds.get("recent_profitability_after_fee_severe_floor")
+        if (
+            recent_severe_floor is not None
+            and profitability_after_fee < 0.0
+            and challenger_absolute_recent_profitability_after_fee < _safe_float(recent_severe_floor, -999.0)
+        ):
+            _append_unique_reason(hard_failures, "profitability_after_fee_negative_with_recent_cliff")
         if win_rate_delta <= _safe_float(thresholds.get("win_rate_delta_floor"), -0.03):
             _append_unique_reason(diagnostic_flags, "win_rate_delta_below_floor")
     else:

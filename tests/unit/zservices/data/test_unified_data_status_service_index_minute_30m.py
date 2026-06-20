@@ -4,20 +4,63 @@
 文件职责：验证 INDEX_MINUTE_30M 只读 metadata 状态可见性。
 """
 
+import ast
 from pathlib import Path
 from typing import Any, cast
 
-import pytest
-
 from config.data_download_config import (
-    DAILY_UPDATE_DATA_TYPES,
     D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
     D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
+    DAILY_UPDATE_DATA_TYPES,
 )
 from share.types import DataType
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.data_download_web_service import DataDownloadWebService
 from zservices.data.unified_data_status_service import UnifiedDataStatusService
+
+
+def test_unified_data_status_service_import_surface_stays_readout_scoped() -> None:
+    root = Path(__file__).resolve().parents[4]
+    service_module = "zservices.data.unified_data_status_service"
+    allowed_paths = {
+        Path("zservices/data/data_download_web_service.py"),
+        Path("zservices/data/data_operation_service_orchestration_mixin.py"),
+        Path("zui/components/data_status_display.py"),
+        Path("zui/mixins/download_mixin.py"),
+    }
+    scan_roots = [
+        root / "tools",
+        root / "zservices",
+        root / "zui",
+    ]
+
+    violations: list[str] = []
+    for scan_root in scan_roots:
+        if not scan_root.exists():
+            continue
+        for path in sorted(scan_root.rglob("*.py")):
+            relative_path = path.relative_to(root)
+            if relative_path in allowed_paths:
+                continue
+
+            src = path.read_text(encoding="utf-8", errors="ignore")
+            if "unified_data_status_service" not in src:
+                continue
+
+            tree = ast.parse(src, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == service_module:
+                            violations.append(f"{relative_path.as_posix()}: import {service_module}")
+                elif isinstance(node, ast.ImportFrom) and node.module == service_module:
+                    violations.append(f"{relative_path.as_posix()}: from {service_module} import ...")
+
+    assert not violations, (
+        "unified_data_status_service 只允许 data web / data operation / UI readout 消费；"
+        "新消费者应优先通过 DataDownloadFacade、DataDownloadWebService 或明确 readout adapter 接入。\n"
+        + "\n".join(violations)
+    )
 
 
 def test_metadata_status_summary_default_excludes_retired_index_minute_30m(tmp_path: Path) -> None:

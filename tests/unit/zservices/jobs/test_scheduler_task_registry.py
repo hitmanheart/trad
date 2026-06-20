@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -144,6 +145,63 @@ def test_candidate_generation_governance_registry_and_wrapper_use_new_module_nam
     assert "_execute_candidate_generation_governance" in scheduler_training_mixin
     assert "scheduler_training_mixin_candidate_generation_governance" in scheduler_training_mixin
     assert "scheduler_training_mixin_moe_training" not in scheduler_training_mixin
+
+
+def test_scheduler_readout_handler_import_surface_stays_allowlisted() -> None:
+    root = Path(__file__).resolve().parents[4]
+    allowed_by_module = {
+        "zservices.jobs.data_update_scheduler.scheduler_d1d2_evidence_check": {
+            Path("zservices/jobs/data_update_scheduler/scheduler_d1d2_evidence_check.py"),
+            Path("zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py"),
+        },
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_candidate_generation_governance": {
+            Path(
+                "zservices/jobs/data_update_scheduler/"
+                "scheduler_training_mixin_modules/scheduler_training_mixin_candidate_generation_governance.py"
+            ),
+            Path("zservices/jobs/data_update_scheduler/scheduler_training_mixin.py"),
+        },
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_cognitive": {
+            Path(
+                "zservices/jobs/data_update_scheduler/"
+                "scheduler_training_mixin_modules/scheduler_training_mixin_cognitive.py"
+            ),
+            Path("zservices/jobs/data_update_scheduler/scheduler_training_mixin.py"),
+        },
+    }
+    scan_roots = [
+        root / "tools",
+        root / "zservices",
+        root / "zui",
+    ]
+
+    violations: list[str] = []
+    for scan_root in scan_roots:
+        if not scan_root.exists():
+            continue
+        for path in sorted(scan_root.rglob("*.py")):
+            relative_path = path.relative_to(root)
+            src = path.read_text(encoding="utf-8", errors="ignore")
+            if not any(module in src for module in allowed_by_module):
+                continue
+
+            tree = ast.parse(src, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        module = alias.name
+                        if module in allowed_by_module and relative_path not in allowed_by_module[module]:
+                            violations.append(f"{relative_path.as_posix()}: import {module}")
+                elif isinstance(node, ast.ImportFrom) and node.module in allowed_by_module:
+                    module = str(node.module)
+                    if relative_path not in allowed_by_module[module]:
+                        violations.append(f"{relative_path.as_posix()}: from {module} import ...")
+
+    assert not violations, (
+        "scheduler readout/diagnostics handlers 只能由 scheduler thin wrapper 接入；"
+        "工具、UI 或其它服务不得绕过正式 scheduler 直接调用这些 handler。\n"
+        + "\n".join(violations)
+    )
 
 
 def test_task_registry_business_handler_raises_when_execute_returns_false() -> None:

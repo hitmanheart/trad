@@ -464,3 +464,167 @@ def test_replay_manifest_hydrates_incumbent_summary_from_manifest_path(tmp_path:
     assert "incumbent_primary_window_missing" not in hard_failures
     interpret = ((row.get("new_model_gate_breakdown") or {}).get("interpretability") or {})
     assert "incumbent_fixed_window_profitability_after_fee_20d" not in interpret
+
+
+def test_replay_manifest_blocks_negative_after_fee_with_recent_cliff(tmp_path: Path) -> None:
+    import tools.replay_model_gate_v3 as replay_tool
+
+    incumbent_manifest_path = tmp_path / "runtime_data" / "training_runs" / "incumbent3" / "manifest.json"
+    challenger_manifest_path = tmp_path / "runtime_data" / "training_runs" / "challenger3" / "manifest.json"
+
+    incumbent_summary = {
+        "trader_type": "opportunistic",
+        "status": "ready",
+        "quality_gate_passed": True,
+        "evidence_gate_passed": True,
+        "rolling_20d_profitability_after_fee_p50": 0.03,
+        "rolling_20d_profitability_after_fee": {"mean": 0.04},
+        "profitability_after_fee": 0.08,
+        "recent_profitability_after_fee": 0.02,
+        "risk_adjusted_return_mean": 0.80,
+        "max_drawdown_mean": -0.12,
+        "win_rate_mean": 0.54,
+        "turnover_cost_ratio": 0.001,
+        "trader_window_eval_summaries": {
+            "window_5d": {"profitability_after_fee": 0.03},
+            "window_10d": {"profitability_after_fee": 0.05},
+            "window_20d": {"profitability_after_fee": 0.04},
+        },
+        "trader_window_band_eval_summaries": {
+            "band_5d": {
+                "profitability_after_fee": 0.03,
+                "risk_adjusted_return_mean": 0.72,
+                "max_drawdown_mean": 0.09,
+                "win_rate_mean": 0.53,
+            },
+            "band_10d": {
+                "profitability_after_fee": 0.05,
+                "risk_adjusted_return_mean": 0.78,
+                "max_drawdown_mean": 0.10,
+                "win_rate_mean": 0.54,
+            },
+            "band_20d": {
+                "profitability_after_fee": 0.04,
+                "risk_adjusted_return_mean": 0.75,
+                "max_drawdown_mean": 0.11,
+                "win_rate_mean": 0.54,
+            },
+        },
+    }
+    challenger_summary = {
+        "trader_type": "opportunistic",
+        "status": "ready",
+        "quality_gate_passed": True,
+        "evidence_gate_passed": True,
+        "rolling_20d_profitability_after_fee_p50": 0.06,
+        "rolling_20d_profitability_after_fee": {"mean": 0.07},
+        "profitability_after_fee": -0.03,
+        "recent_profitability_after_fee": -0.12,
+        "risk_adjusted_return_mean": 1.05,
+        "max_drawdown_mean": -0.11,
+        "win_rate_mean": 0.58,
+        "turnover_cost_ratio": 0.001,
+        "trader_window_eval_summaries": {
+            "window_5d": {"profitability_after_fee": 0.04},
+            "window_10d": {"profitability_after_fee": 0.07},
+            "window_20d": {"profitability_after_fee": 0.05},
+        },
+        "trader_window_band_eval_summaries": {
+            "band_5d": {
+                "profitability_after_fee": 0.04,
+                "risk_adjusted_return_mean": 0.88,
+                "max_drawdown_mean": 0.09,
+                "win_rate_mean": 0.57,
+            },
+            "band_10d": {
+                "profitability_after_fee": 0.07,
+                "risk_adjusted_return_mean": 0.92,
+                "max_drawdown_mean": 0.10,
+                "win_rate_mean": 0.58,
+            },
+            "band_20d": {
+                "profitability_after_fee": 0.05,
+                "risk_adjusted_return_mean": 0.90,
+                "max_drawdown_mean": 0.11,
+                "win_rate_mean": 0.58,
+            },
+        },
+    }
+
+    _write_json(
+        incumbent_manifest_path,
+        {
+            "run_id": "incumbent_run_3",
+            "trader_type": "opportunistic",
+            "metadata": {"compare_summary": incumbent_summary},
+        },
+    )
+    _write_json(
+        challenger_manifest_path,
+        {
+            "run_id": "challenger_run_3",
+            "trader_type": "opportunistic",
+            "metadata": {
+                "compare_config_effective": {
+                    "weights": {
+                        "profitability": 0.55,
+                        "risk_adjusted_return": 0.15,
+                        "max_drawdown": 0.10,
+                        "win_rate": 0.05,
+                        "trade_win_rate": 0.10,
+                        "turnover_cost": 0.05,
+                    },
+                    "min_improvement_threshold": 0.0,
+                    "max_drawdown_degrade_tolerance": 0.03,
+                    "turnover_cost_degrade_tolerance": 0.003,
+                }
+            },
+            "metrics": {
+                "compare": {
+                    "challenger_summary": challenger_summary,
+                    "incumbent_candidate": {
+                        "artifact_id": "incumbent_3",
+                        "manifest_path": str(incumbent_manifest_path),
+                        "summary": incumbent_summary,
+                        "compare_score": 0.10,
+                    },
+                    "optimization_context": {
+                        "training_release_lane": "periodic_scratch_challenger",
+                        "scratch_challenger_replace_gate_version": "unified_champion_replace_gate_v1",
+                    },
+                    "promotion_decision": {
+                        "decision": "promote",
+                        "promoted": True,
+                        "reason": "model_gate_passed",
+                        "model_gate_version": "rl_model_gate_v2",
+                        "model_gate_profile_id": "opportunistic_model_gate_v2",
+                        "model_gate_passed": True,
+                        "challenger_artifact_id": "challenger_3",
+                        "incumbent_artifact_id": "incumbent_3",
+                        "challenger_compare_summary": challenger_summary,
+                        "compare_score_formula": {
+                            "weights": {
+                                "profitability": 0.55,
+                                "risk_adjusted_return": 0.15,
+                                "max_drawdown": 0.10,
+                                "win_rate": 0.05,
+                                "trade_win_rate": 0.10,
+                                "turnover_cost": 0.05,
+                            },
+                            "min_improvement_threshold": 0.0,
+                            "max_drawdown_degrade_tolerance": 0.03,
+                            "turnover_cost_degrade_tolerance": 0.003,
+                        },
+                    },
+                }
+            },
+        },
+    )
+
+    row = replay_tool.replay_manifest(challenger_manifest_path)
+
+    assert row["new"]["model_gate_passed"] is False
+    assert row["new"]["promoted"] is False
+    assert row["new"]["reason"] == "profitability_after_fee_negative_with_recent_cliff"
+    hard_failures = list((row.get("new_model_gate_breakdown") or {}).get("hard_failures") or [])
+    assert "profitability_after_fee_negative_with_recent_cliff" in hard_failures

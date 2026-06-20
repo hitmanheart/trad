@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,53 @@ from zservices.training.training_activity_runtime import (
     prune_stale_active_training_tasks,
     upsert_active_training_task,
 )
+
+
+def test_training_activity_runtime_import_surface_stays_allowlisted() -> None:
+    root = Path(__file__).resolve().parents[3]
+    runtime_module = "zservices.training.training_activity_runtime"
+    allowed_paths = {
+        Path("tools/diagnostics/show_rl_optuna_batch_progress.py"),
+        Path("tools/rl_manual_compat_runtime_helpers.py"),
+        Path("tools/run_rl_manual_compat_training.py"),
+        Path("tools/run_rl_training_from_schedule.py"),
+        Path("tools/show_rl_training_progress.py"),
+        Path("zui/pages/system_overview_page.py"),
+        Path("zui/services/rl_training_data_service.py"),
+    }
+    scan_roots = [
+        root / "tools",
+        root / "zservices",
+        root / "zui",
+    ]
+
+    violations: list[str] = []
+    for scan_root in scan_roots:
+        if not scan_root.exists():
+            continue
+        for path in sorted(scan_root.rglob("*.py")):
+            relative_path = path.relative_to(root)
+            if relative_path in allowed_paths:
+                continue
+
+            src = path.read_text(encoding="utf-8", errors="ignore")
+            if runtime_module not in src:
+                continue
+
+            tree = ast.parse(src, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == runtime_module:
+                            violations.append(f"{relative_path.as_posix()}: import {runtime_module}")
+                elif isinstance(node, ast.ImportFrom) and node.module == runtime_module:
+                    violations.append(f"{relative_path.as_posix()}: from {runtime_module} import ...")
+
+    assert not violations, (
+        "training_activity_runtime 只允许训练 CLI/progress helper 与 UI/readout 消费；"
+        "不得把 active_training_tasks facts-only 状态接入正式调度裁决、模型发布或交易链路。\n"
+        + "\n".join(violations)
+    )
 
 
 def test_prune_stale_active_training_tasks_removes_finished_batch(

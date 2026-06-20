@@ -6,14 +6,51 @@
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 from typing import Any
+
+_GENERATE_TOP_LEVEL_FUNCTIONS = [
+    "_apply_reentry_governance_to_risk_hard_limits",
+    "_get_shared_risk_manager",
+    "_resolve_base_risk_hard_limits",
+    "_try_build_policy_closes_by_symbol",
+    "_resolve_per_name_cap_from_risk_hard_limits",
+    "_resolve_market_regime_evidence_for_trading_policy",
+    "_apply_trading_policy_to_canonical_default_team_signals",
+    "_apply_position_sizing_and_exit_policy_to_canonical_default_team_signals",
+    "_build_canonical_order_builder_plan_inputs",
+    "generate_trading_plan_for_date",
+]
 
 
 def _write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def test_trading_plan_generation_generate_top_level_functions_stay_allowlisted() -> None:
+    path = Path("zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    functions = [
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+    ]
+
+    assert functions == _GENERATE_TOP_LEVEL_FUNCTIONS
+
+
+def test_trading_plan_generation_generate_pause_boundary_documents_current_allowlist() -> None:
+    path = Path("docs/tech_debt_governance.md")
+    text = path.read_text(encoding="utf-8")
+    section_marker = "### `generate.py` 剩余暂停区只读复核（2026-06-20，北京时间）"
+    assert section_marker in text
+    section = text.split(section_marker, 1)[1].split("\n### ", 1)[0]
+
+    missing = [name for name in _GENERATE_TOP_LEVEL_FUNCTIONS if name not in section]
+    assert not missing, "当前 _generate.py allowlist 函数必须在剩余暂停区说明中逐项归类: " + ", ".join(missing)
 
 
 def test_extract_plan_input_seat_state_snapshot_prefers_target_then_default() -> None:
@@ -556,6 +593,104 @@ def test_attach_seat_ownership_summary_diagnostic_keeps_existing_summary() -> No
     assert diagnostics_with_existing["seat_ownership_summary"] == {"seat_count": 9}
     assert len(calls) == 1
     assert gen._attach_seat_ownership_summary_diagnostic is diag._attach_seat_ownership_summary_diagnostic
+
+
+def test_attach_governed_artifact_facts_only_diagnostics_keeps_shell_contract() -> None:
+    from types import SimpleNamespace
+
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_team_diagnostics as diag,
+    )
+
+    calls: dict[str, object] = {}
+
+    def _same_direction(*, signals_list: list[dict[str, object]], trader_type: str):
+        calls["same_direction"] = {"signals": list(signals_list), "trader_type": trader_type}
+        return [dict(row, same_direction=True) for row in signals_list], {"enabled": True}
+
+    def _h3_handoff(*, signals_list: list[dict[str, object]], h3_formal_apply_mode: str):
+        calls["h3_handoff"] = {"signals": list(signals_list), "mode": h3_formal_apply_mode}
+        return [dict(row, h3=True) for row in signals_list], {"mode": h3_formal_apply_mode}
+
+    def _seat_summary(signals_list: list[dict[str, object]]) -> dict[str, object]:
+        calls["seat_summary"] = list(signals_list)
+        return {"seat_count": len(signals_list)}
+
+    out = gen._attach_governed_artifact_facts_only_diagnostics(
+        plan_diagnostics={"status": "ready"},
+        gov_signals={
+            "000001.SZ": {"target_position": 0.1},
+            "000002.SZ": {"target_position": 0.2},
+        },
+        gov_exec_diag={"status": "ready", "order_count": 2},
+        trader_type="stable",
+        cfg=SimpleNamespace(h3_formal_apply_mode="observe"),
+        attach_held_action_same_direction_assist_to_signals=_same_direction,
+        attach_held_action_h3_formal_owner_handoff_to_signals=_h3_handoff,
+        build_seat_ownership_summary_from_signals_list=_seat_summary,
+    )
+
+    assert gen._attach_governed_artifact_facts_only_diagnostics is (
+        diag._attach_governed_artifact_facts_only_diagnostics
+    )
+    assert [row["symbol"] for row in out["signals_list"]] == ["000001.SZ", "000002.SZ"]
+    assert out["signals_list"][0]["same_direction"] is True
+    assert out["signals_list"][0]["h3"] is True
+    assert out["plan_diagnostics"]["status"] == "ready"
+    assert out["plan_diagnostics"]["held_action_same_direction_assist"] == {"enabled": True}
+    assert out["plan_diagnostics"]["held_action_h3_formal_owner_handoff"] == {"mode": "observe"}
+    assert out["plan_diagnostics"]["seat_ownership_summary"] == {"seat_count": 2}
+    assert out["plan_diagnostics"]["executable_orders"] == {"status": "ready", "order_count": 2}
+    assert out["plan_diagnostics"]["governed"] is True
+    assert calls["same_direction"] == {
+        "signals": [
+            {"symbol": "000001.SZ", "target_position": 0.1},
+            {"symbol": "000002.SZ", "target_position": 0.2},
+        ],
+        "trader_type": "stable",
+    }
+    assert calls["h3_handoff"] == {
+        "signals": [
+            {"symbol": "000001.SZ", "target_position": 0.1, "same_direction": True},
+            {"symbol": "000002.SZ", "target_position": 0.2, "same_direction": True},
+        ],
+        "mode": "observe",
+    }
+
+
+def test_attach_governed_artifact_facts_only_diagnostics_keeps_existing_seat_summary() -> None:
+    from types import SimpleNamespace
+
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    calls: list[object] = []
+
+    def _same_direction(*, signals_list: list[dict[str, object]], trader_type: str):
+        return list(signals_list), {}
+
+    def _h3_handoff(*, signals_list: list[dict[str, object]], h3_formal_apply_mode: str):
+        return list(signals_list), {}
+
+    def _seat_summary(signals_list: list[dict[str, object]]) -> dict[str, object]:
+        calls.append(list(signals_list))
+        return {"seat_count": 1}
+
+    out = gen._attach_governed_artifact_facts_only_diagnostics(
+        plan_diagnostics={"seat_ownership_summary": {"seat_count": 9}},
+        gov_signals={"000001.SZ": {"target_position": 0.1}},
+        gov_exec_diag={"status": "ready"},
+        trader_type=None,
+        cfg=SimpleNamespace(h3_formal_apply_mode="off"),
+        attach_held_action_same_direction_assist_to_signals=_same_direction,
+        attach_held_action_h3_formal_owner_handoff_to_signals=_h3_handoff,
+        build_seat_ownership_summary_from_signals_list=_seat_summary,
+    )
+
+    assert out["plan_diagnostics"]["seat_ownership_summary"] == {"seat_count": 9}
+    assert calls == []
 
 
 def test_build_team_account_exposure_error_diagnostic_keeps_contract() -> None:
@@ -1159,6 +1294,77 @@ def test_attach_trade_gate_diagnostic_keeps_copy_contract() -> None:
     assert gen._attach_trade_gate_diagnostic(plan_diagnostics=None, trade_gate=trade_gate) is None
 
 
+def test_attach_post_plan_facts_only_diagnostics_keeps_shell_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+        trading_plan_generation_service_team_diagnostics as diag,
+    )
+
+    cfg = type("Cfg", (), {"h3_formal_apply_mode": "off"})()
+
+    def _same_direction(**kwargs: object) -> tuple[list[dict[str, object]], dict[str, object]]:
+        rows = list(kwargs["signals_list"])  # type: ignore[index]
+        rows.append({"symbol": "000002.SZ", "held_action": "assist"})
+        return rows, {"enabled": True}
+
+    def _h3_handoff(**kwargs: object) -> tuple[list[dict[str, object]], dict[str, object]]:
+        return list(kwargs["signals_list"]), {"mode": kwargs["h3_formal_apply_mode"]}  # type: ignore[index]
+
+    def _seat_summary(rows: list[dict[str, object]]) -> dict[str, object]:
+        return {"seat_count": len(rows)}
+
+    def _trade_gate(**kwargs: object) -> dict[str, object]:
+        return {"gate_version_id": "gate_v0", "kwargs": dict(kwargs)}
+
+    out = gen._attach_post_plan_facts_only_diagnostics(
+        plan_diagnostics={"status": "ready"},
+        signals={"000001.SZ": {"target_position": 0.1}},
+        trading_plan={"orders": [{"symbol": "000001.SZ"}], "status": "success"},
+        account_config=None,
+        trader_type=None,
+        as_of_date="2026-01-02",
+        trader_types=["stable"],
+        cfg=cfg,
+        risk_hard_limits={"status": "ok", "evidence": {"thresholds": {"max_position_size": 0.2}}},
+        generation_limits_diag={"status": "ready"},
+        market_env_evidence={"bucket": "normal"},
+        market_env_trader_suggestions={"stable": {"cap_factor": 1.0}},
+        market_env_cap_factor=0.8,
+        shares_by_symbol={"000003.SZ": 100},
+        symbols_for_orders=["000004.SZ"],
+        data_manager=object(),
+        lookback_days=20,
+        attach_held_action_same_direction_assist_to_signals=_same_direction,
+        attach_held_action_h3_formal_owner_handoff_to_signals=_h3_handoff,
+        build_seat_ownership_summary_from_signals_list=_seat_summary,
+        build_trade_gate_fact=_trade_gate,
+        build_signals_summary=lambda signals: {"symbol_count": len(signals)},
+        build_plan_summary=lambda plan: {"status": plan.get("status")},
+        dedup_keep_order_func=lambda rows: list(dict.fromkeys(rows)),
+        compute_local_ohlcv_freshness=lambda **kwargs: {"status": "success", "symbols": kwargs["symbols"]},
+        compute_local_volatility_evidence=lambda **kwargs: {
+            "status": "success",
+            "symbol_count": len(kwargs["symbols"]),
+        },
+    )
+
+    assert gen._attach_post_plan_facts_only_diagnostics is diag._attach_post_plan_facts_only_diagnostics
+    assert out["signals_list"] == [
+        {"symbol": "000001.SZ", "target_position": 0.1},
+        {"symbol": "000002.SZ", "held_action": "assist"},
+    ]
+    diagnostics = out["plan_diagnostics"]
+    assert diagnostics["held_action_same_direction_assist"] == {"enabled": True}
+    assert diagnostics["held_action_h3_formal_owner_handoff"] == {"mode": "off"}
+    assert diagnostics["seat_ownership_summary"] == {"seat_count": 2}
+    assert diagnostics["trade_gate"]["gate_version_id"] == "gate_v0"
+    assert diagnostics["generation_limits"] == {"status": "ready"}
+    assert diagnostics["risk_recommendations"]["effective_max_position_size_after_cap"] == 0.16000000000000003
+    assert diagnostics["data_freshness"]["status"] == "success"
+    assert diagnostics["position_sizing_preview"] == {"status": "success", "symbol_count": 1}
+    assert out["trade_gate"]["kwargs"]["selected_symbols"] == ["000001.SZ"]
+
+
 def test_build_official_full_plan_keeps_shell_contract() -> None:
     from zservices.trading import trading_plan_generation_shared as shared
     from zservices.trading.trading_plan_generation_service_modules import (
@@ -1438,6 +1644,51 @@ def test_unpack_plan_artifact_runtime_context_uses_shared_helper_and_coerces_fie
     assert out["governed_path"] == "reports/trader_plans/2026-06-20/trading_plan_governed.json"
     assert out["formal_baseline_path"] == ""
     assert out["formal_default_entry_path"] == "reports/trader_plans/2026-06-20/trading_plan_default.json"
+
+
+def test_build_plan_artifact_runtime_fields_uses_shared_helper_and_matches_context_unpack(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    def load_market_env_plan_metadata(**kwargs):  # noqa: ANN003
+        assert kwargs["market_env_evidence"] == {"status": "ready"}
+        return {"market_env_status": "ready"}
+
+    def load_stock_selection_plan_metadata(**kwargs):  # noqa: ANN003
+        assert kwargs["snapshot"] == {"symbols": ["000001.SZ"]}
+        assert kwargs["snapshot_path"] == "runtime_data/snapshot.json"
+        return {"stock_selection_status": "ready"}
+
+    def load_rl_runtime_plan_metadata(**kwargs):  # noqa: ANN003
+        assert kwargs["trader_type"] == "stable"
+        return {"rl_runtime_status": "ready"}
+
+    kwargs = {
+        "output_dir": tmp_path.as_posix(),
+        "trader_type": "stable",
+        "utc_now_func": lambda: "2026-06-20T01:53:00Z",
+        "market_env_evidence": {"status": "ready"},
+        "snapshot": {"symbols": ["000001.SZ"]},
+        "snapshot_path": "runtime_data/snapshot.json",
+        "load_market_env_plan_metadata": load_market_env_plan_metadata,
+        "load_stock_selection_plan_metadata": load_stock_selection_plan_metadata,
+        "load_rl_runtime_plan_metadata": load_rl_runtime_plan_metadata,
+    }
+
+    out = gen._build_plan_artifact_runtime_fields(**kwargs)
+    expected = shared.unpack_plan_artifact_runtime_context(shared.build_plan_artifact_runtime_context(**kwargs))
+
+    assert gen._build_plan_artifact_runtime_fields is shared.build_plan_artifact_runtime_fields
+    assert out == expected
+    assert out["generated_at"] == "2026-06-20T01:53:00Z"
+    assert out["canonical_path"] == (tmp_path / "trading_plan_stable.json").as_posix()
+    assert out["market_env_metadata"] == {"market_env_status": "ready"}
+    assert out["stock_selection_metadata"] == {"stock_selection_status": "ready"}
+    assert out["rl_runtime_metadata"] == {"rl_runtime_status": "ready"}
 
 
 def test_build_held_add_experiment_compare_preview_keeps_order_and_limit() -> None:

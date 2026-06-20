@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,24 @@ from tests.unit.tools.stock_selector_quality_repair_test_helpers import (
     _write_priority_rootcause_rows,
     _write_quality_history,
 )
+
+
+def test_stock_selector_quality_repair_cli_top_level_functions_stay_allowlisted() -> None:
+    path = Path("tools/run_stock_selector_quality_repair.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    functions = [
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+    ]
+
+    assert functions == [
+        "_update_stock_selector_factor_matrix",
+        "_rebuild_stock_selector_factor_matrix_from_history",
+        "_run_selector_quality_repair_guarded_execution",
+        "run_stock_selector_quality_repair",
+        "main",
+    ]
 
 
 def test_run_stock_selector_quality_repair_builds_review_report(tmp_path: Path) -> None:
@@ -2720,6 +2739,114 @@ def test_run_stock_selector_quality_repair_blocks_candidate_when_baseline_incomp
         "baseline_quality_snapshot_missing",
         "baseline_final_score_missing",
     ]
+
+
+def test_run_selector_quality_repair_guarded_execution_uses_flow_helper_hooks(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    captured: dict[str, Any] = {}
+
+    def _fake_guarded_execution_with_hooks(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return {"success": True, "source": "retrain"}, {"success": True, "source": "adopt"}
+
+    monkeypatch.setattr(
+        repair_tool._selector_quality_repair_flow_helpers,
+        "_run_selector_quality_repair_guarded_execution_with_hooks",
+        _fake_guarded_execution_with_hooks,
+    )
+
+    retrain_result, adopt_result = repair_tool._run_selector_quality_repair_guarded_execution(
+        runtime_dir=tmp_path / "runtime_data",
+        model_dir=tmp_path / "models",
+        manifest_path=None,
+        as_of_date="2026-04-13",
+        trader_types=["stable"],
+        run_retrain=True,
+        auto_adopt=True,
+        env_tag="global",
+        note="demo",
+        retrain_exclude_feature_groups=["g1"],
+        retrain_exclude_features=["f1"],
+        retrain_new_feature_coverage_gate_mode="repair_soft_drop",
+        retrain_max_date_yyyymmdd="20260413",
+        retrain_context={"paired_control_plan": {"paired_control_run_id": "pair_demo"}},
+        report_context={"factor_matrix_payload": {"schema_version": "demo"}},
+    )
+
+    assert retrain_result == {"success": True, "source": "retrain"}
+    assert adopt_result == {"success": True, "source": "adopt"}
+    assert captured["build_paired_control_baseline_guard_func"] is repair_tool._build_paired_control_baseline_guard
+    assert captured["build_paired_control_baseline_guard_failure_result_func"] is (
+        repair_tool._build_paired_control_baseline_guard_failure_result
+    )
+    assert captured["run_selector_quality_repair_execution_func"] is repair_tool._run_selector_quality_repair_execution
+    assert captured["report_context"] == {"factor_matrix_payload": {"schema_version": "demo"}}
+
+
+def test_run_stock_selector_quality_repair_uses_flow_helper_hook(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    captured: dict[str, Any] = {}
+
+    def _fake_run_with_hooks(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return {"status": "ok", "source": "flow_helper"}
+
+    monkeypatch.setattr(
+        repair_tool._selector_quality_repair_flow_helpers,
+        "_run_stock_selector_quality_repair_with_hooks",
+        _fake_run_with_hooks,
+    )
+
+    out = repair_tool.run_stock_selector_quality_repair(
+        runtime_dir=tmp_path / "runtime_data",
+        model_dir=tmp_path / "models",
+        as_of_date="2026-04-13",
+        trader_types=["stable"],
+        refresh_training_manifest_snapshot=False,
+        manifest_path=None,
+        run_retrain=False,
+        auto_adopt=False,
+        env_tag="global",
+        note="demo",
+        write=False,
+        retrain_exclude_feature_groups=["g1"],
+        retrain_exclude_features=["f1"],
+        retrain_feature_scope_spec_by_trader={"stable": {"include": ["a"]}},
+        retrain_feature_scope_experiment="stable_plus",
+        retrain_feature_set_experiment="demo_feature_set",
+        retrain_feature_set_version="v1",
+        retrain_label_spec_overrides_by_trader={"stable": {"label": "demo"}},
+        retrain_shared_label_domain_experiment="shared_demo",
+        retrain_trader_label_domain_experiment="trader_demo",
+        retrain_research_trader_label_domain_experiment="research_demo",
+        retrain_sample_time_decay_half_life_days=30,
+        retrain_paired_control_run_id="pair_demo",
+        retrain_paired_control_role="candidate",
+        retrain_new_feature_coverage_gate_mode="repair_soft_drop",
+        retrain_max_date_yyyymmdd="20260413",
+        paired_control_history_keep_runs=3,
+        alignment_mode="research-compare",
+        request_source="unit-test",
+    )
+
+    assert out == {"status": "ok", "source": "flow_helper"}
+    assert captured["runtime_dir"] == tmp_path / "runtime_data"
+    assert captured["model_dir"] == tmp_path / "models"
+    assert captured["trader_types"] == ["stable"]
+    assert captured["retrain_feature_scope_spec_by_trader"] == {"stable": {"include": ["a"]}}
+    assert captured["retrain_paired_control_run_id"] == "pair_demo"
+    assert captured["paired_control_history_keep_runs"] == 3
+    assert captured["alignment_mode"] == "research-compare"
+    assert captured["request_source"] == "unit-test"
+    assert captured["guarded_execution_func"] is repair_tool._run_selector_quality_repair_guarded_execution
 
 
 def test_run_selector_quality_repair_adopt_step_passes_target_trader_types(tmp_path: Path, monkeypatch) -> None:
