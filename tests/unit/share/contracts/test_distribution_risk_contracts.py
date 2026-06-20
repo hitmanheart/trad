@@ -15,6 +15,7 @@ from share.contracts import (
     DISTRIBUTION_RISK_FACT_SCHEMA_VERSION,
 )
 from share.contracts.distribution_risk_contracts import (
+    DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS,
     DistributionPlanAdjustment,
     DistributionRiskFact,
 )
@@ -23,6 +24,17 @@ from share.contracts.distribution_risk_contracts import (
 def test_distribution_risk_schema_versions_are_stable() -> None:
     assert DISTRIBUTION_RISK_FACT_SCHEMA_VERSION == "distribution_risk_fact_v1"
     assert DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION == "distribution_plan_adjustment_v1"
+
+
+def test_distribution_risk_observation_feature_columns_are_contract_owned() -> None:
+    assert DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS == (
+        "distribution_risk_score",
+        "confidence_score",
+        "rolling_3d_distribution_risk_score_mean",
+        "rolling_3d_distribution_risk_score_max",
+        "rolling_3d_confidence_score_mean",
+        "rolling_3d_high_or_critical_days",
+    )
 
 
 def test_distribution_risk_fact_round_trip_preserves_core_fields() -> None:

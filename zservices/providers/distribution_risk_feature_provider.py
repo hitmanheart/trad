@@ -15,6 +15,10 @@ from typing import Any
 
 import pandas as pd
 
+from share.contracts.distribution_risk_contracts import (
+    DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS,
+)
+
 READONLY_DISTRIBUTION_RISK_ATTACH_EXCEPTIONS = (
     OSError,
     UnicodeDecodeError,
@@ -23,15 +27,6 @@ READONLY_DISTRIBUTION_RISK_ATTACH_EXCEPTIONS = (
     ValueError,
     AttributeError,
     KeyError,
-)
-
-DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS: tuple[str, ...] = (
-    "distribution_risk_score",
-    "confidence_score",
-    "rolling_3d_distribution_risk_score_mean",
-    "rolling_3d_distribution_risk_score_max",
-    "rolling_3d_confidence_score_mean",
-    "rolling_3d_high_or_critical_days",
 )
 
 _OPTIONAL_FACT_COLUMNS: tuple[str, ...] = (

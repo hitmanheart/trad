@@ -19,13 +19,24 @@
 
 - 佣金口径 SSOT：用户明确口径为 万分之 1.2 = 0.00012（注意不是 0.0012）。
 - 清债原则：优先删迁移入口与双入口；宁可显式 status=error/no_data，也不产出“看起来像真的结果”。
+- Import Linter 硬阻断（2026-06-20，北京时间）：`DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS` 已从 `zservices.providers.distribution_risk_feature_provider` 收口到 `share.contracts.distribution_risk_contracts`，`strategies.ai_traders.trader_stable_observation` 不再反向导入 `zservices`；Docker/app `lint-imports --config pyproject.toml` 已从 2 broken contracts 修复为 8 kept / 0 broken，主 CI 使用同一条命令 fail-fast。
+- Local import inventory（2026-06-20，北京时间）：新增只读工具 `tools/checks/local_import_inventory.py --summary-only`，当前固定口径扫描 `bootstrap_app_services.py/share/tools/zservices/zui` 得到函数/方法内 import `895` 条，其中 `composition_or_di_bootstrap=18`、`optional_or_heavy_dependency=52`、`zservices_business_or_scheduler_local_import=393`；本工具只做分类和盘点，不写运行态产物，不作为业务入口。本轮已将 `zui/services/system_tools_data_service.py` 中 scheduler defaults 的 2 个函数内 import 顶层化为可恢复导入，并用 AST 边界测试防回流。
+- 顶层 index shim 薄壳护栏（2026-06-20，北京时间）：新增 `tests/unit/zservices/test_legacy_index_shims_are_thin.py`，要求已分类为兼容面的 preflight 顶层 index shim 只能保持 docstring / import re-export，不得回流函数、类或业务赋值；`zservices/trading/replay_tool_index_service.py` 已按 runtime 零消费者证据删除，并由 AST 测试禁止回流；`zservices/data/trad_data_asset_index_service.py` 当前仍是 legacy-compatible implementation，不纳入纯 shim 护栏。
 - 第一批 tests-only 清理（2026-04-26，北京时间）：`zcore/domain/environment_data_partitioner.py` 与 `zservices/data/core/metadata_fallback_logger.py` 已按“无生产消费者 + 替代入口清楚 + Docker 子集验证通过”完成退役；后续扫描不应再把这两条作为待办。
 - Top10 清理第一至第三批（2026-04-26，北京时间）：日志旧导入面 `zservices/monitoring/logging/*`、无实际业务消费者的 `zinfra/persistence/services/base_data_download_service.py`、旧通用训练服务链 `zservices/training/training_service.py` + `zcore/training/model_selector.py` 已退役；正式日志入口为 `zinfra.logging.log_config`，正式下载入口为 `zservices.data.unified_download_service.UnifiedDataDownloadService`，正式训练入口以 RL/LGBM runtime 与 shadow training service 为准。
+
+### index shim 三分类验收快照（2026-06-20，北京时间）
+
+| 分类 | 当前对象 | 治理状态 | 后续动作 |
+| --- | --- | --- | --- |
+| 保留兼容薄 shim | `zservices/preflight/*_index_service.py`、`zservices/preflight/data_update_scheduler_preflight.py`、`zservices/preflight/review_readout_index_service.py` | 已有 canonical 子域入口、消费者防回流测试与薄 re-export 护栏 | 只允许纯 re-export，不得新增业务逻辑 |
+| 已删除 | `zservices/trading/replay_tool_index_service.py` | 用户已确认删除；删除前 runtime 零消费者，删除后由 AST 测试禁止回流 | 如需恢复，只能恢复为纯 re-export，并重新复核消费者 |
+| 暂不删除 / 待迁移 | `zservices/data/trad_data_asset_index_service.py` | 仍是 legacy-compatible implementation，canonical 子域当前反向 re-export 旧实现 | 后续若要删除，必须先把实现迁入 `zservices/data/trad_data_asset_index/index_service.py` 并复核消费者 |
 
 ## `zservices` 五域职责地图（2026-06-20，北京时间）
 
 - 本段只记录当前代码事实与下一步治理边界，不新增第二套架构，不以“行数下降”作为单独目标。
-- 当前规模快照：排除 tests/runtime_data/trad_data/logs/htmlcov 后，全仓 Python 约 `1184 files / 389594 lines`；按 `rg --files zservices -g '*.py'` 统计，`zservices=437 files / 201165 lines`，约占 `51.6%`。五个最大子域为 `trading=75 / 46280`、`preflight=98 / 43744`、`training=57 / 35040`、`data=45 / 16508`、`jobs=43 / 13291`。
+- 当前规模快照：排除 tests/runtime_data/trad_data/logs/htmlcov 后，全仓 Python `1184 files / 440745 lines`；`zservices=436 files / 220511 lines`，约占 `50.0%`。五个最大子域为 `trading=74 / 50854`、`preflight=98 / 46837`、`training=57 / 37610`、`data=45 / 18847`、`jobs=43 / 14939`。
 - 治理目标：把 `zservices` 从“万能桶”读法收口为 `canonical service / readout diagnostics / research sandbox / cli-scheduler adapter` 四类，后续每次只选一个低风险边界迁移。
 - 2026-06-20 复核结论：问题仍存在，但治理方式应继续采用“小步迁移 + 兼容 shim + 回归测试”，不做跨域搬家或一次性目录重构。
 - 2026-06-20 二次地图补齐：`docs/architecture/zservices_three_layer_map.md` 已补 `training/jobs/data` 第二层只读职责地图，明确 training runtime/helper/readout/shadow、jobs scheduler/request/handler/readout、data download/gap-analysis/readout/web-adapter 边界；本次不做物理迁移。

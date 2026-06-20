@@ -14,6 +14,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from share.contracts.distribution_risk_contracts import (
+    DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS,
+)
 from share.contracts.market_env_contracts import (
     D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
     D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES,
@@ -34,9 +37,6 @@ from share.contracts.sector_moneyflow_feature_contracts import (
     SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
     SECTOR_WEAK_MONEYFLOW_RATE_FEATURE_NAMES,
     SECTOR_WEAK_MONEYFLOW_STRENGTH_FEATURE_NAMES,
-)
-from zservices.providers.distribution_risk_feature_provider import (
-    DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS,
 )
 
 TRADING_ENV_OBSERVATION_SCHEMA_VERSION = RL_OBSERVATION_SCHEMA_VERSION_FORMAL

@@ -11,7 +11,11 @@ from pathlib import Path
 
 import pandas as pd
 
+from share.contracts.distribution_risk_contracts import (
+    DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS as CONTRACT_DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS,
+)
 from zservices.providers.distribution_risk_feature_provider import (
+    DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS,
     DistributionRiskFeatureProvider,
 )
 
@@ -35,6 +39,10 @@ def _write_fact(path: Path, *, trade_date: str, symbol: str, risk_score: float, 
         ),
         encoding="utf-8",
     )
+
+
+def test_distribution_risk_feature_provider_re_exports_contract_columns() -> None:
+    assert DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS == CONTRACT_DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS
 
 
 def test_distribution_risk_feature_provider_attaches_history_features(tmp_path: Path) -> None:

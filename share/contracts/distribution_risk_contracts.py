@@ -37,6 +37,15 @@ _ADJUSTMENT_STATUSES = {
     "failed_closed_to_baseline",
 }
 
+DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS: tuple[str, ...] = (
+    "distribution_risk_score",
+    "confidence_score",
+    "rolling_3d_distribution_risk_score_mean",
+    "rolling_3d_distribution_risk_score_max",
+    "rolling_3d_confidence_score_mean",
+    "rolling_3d_high_or_critical_days",
+)
+
 
 class DistributionRiskSourceDatesDict(TypedDict, total=False):
     structure_trade_date: str | None
@@ -297,6 +306,7 @@ class DistributionPlanAdjustment:
 
 __all__ = [
     "DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION",
+    "DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS",
     "DISTRIBUTION_RISK_FACT_SCHEMA_VERSION",
     "DistributionAdjustmentStatus",
     "DistributionConfidenceLevel",

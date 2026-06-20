@@ -10,12 +10,12 @@
 
 ## 当前治理状态
 
-- 最新只读规模快照（2026-06-20，北京时间）：
-  - `zservices/preflight`：98 files / 43744 lines。已完成多组 canonical index 收口，后续继续从 readout-only / diagnostics 入口推进。
-  - `zservices/trading`：75 files / 46280 lines。核心交易计划生成链仍偏厚，当前只允许 facts-only diagnostics / metadata / artifact 组装壳下沉。
-  - `zservices/training`：57 files / 35040 lines。涉及训练 runtime、registry-finalization、metadata-schedule、evaluation-diagnostics 与 research-support；任何治理必须先走模型治理检查。
-  - `zservices/jobs`：43 files / 13291 lines。承载 scheduler 与任务编排，正式 request 统一消费者敏感；不自动迁移调度入口。
-  - `zservices/data`：45 files / 16508 lines。承载 download facade/core、gap-analysis、metadata/readiness；数据 SSOT 敏感，不自动迁移下载 Core 行为。
+- 最新只读规模快照（2026-06-20，北京时间）：排除 tests/runtime_data/trad_data/logs/htmlcov 后，全仓 Python `1184 files / 440745 lines`；`zservices=436 files / 220511 lines`，约占 `50.0%`。
+  - `zservices/preflight`：98 files / 46837 lines。已完成多组 canonical index 收口，后续继续从 readout-only / diagnostics 入口推进。
+  - `zservices/trading`：74 files / 50854 lines。核心交易计划生成链仍偏厚，当前只允许 facts-only diagnostics / metadata / artifact 组装壳下沉。
+  - `zservices/training`：57 files / 37610 lines。涉及训练 runtime、registry-finalization、metadata-schedule、evaluation-diagnostics 与 research-support；任何治理必须先走模型治理检查。
+  - `zservices/jobs`：43 files / 14939 lines。承载 scheduler 与任务编排，正式 request 统一消费者敏感；不自动迁移调度入口。
+  - `zservices/data`：45 files / 18847 lines。承载 download facade/core、gap-analysis、metadata/readiness；数据 SSOT 敏感，不自动迁移下载 Core 行为。
 - 无伤治理边界：
   - 不为降行数新建模块；
   - 不改消费者、调度、数据源、schema、latest/history/manifest；

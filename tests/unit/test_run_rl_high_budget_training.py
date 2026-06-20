@@ -1,5 +1,6 @@
 import argparse
 import ast
+import io
 import json
 import signal
 import sys
@@ -87,6 +88,16 @@ from tools.show_rl_training_batch_summary import (
     _build_role_behavior_summary as build_batch_role_behavior_summary,
     _build_sector_env_summary as build_batch_sector_env_summary,
 )
+
+
+def test_consume_subprocess_text_stream_drains_all_text() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    sink: list[str] = []
+    thread = manual_tool._consume_subprocess_text_stream(io.StringIO("line1\nline2\n"), sink)
+    thread.join(timeout=1.0)
+
+    assert "".join(sink) == "line1\nline2\n"
 from tools.write_rl_training_handoff import (
     _build_fundamental_runtime_summary as build_handoff_fundamental_runtime_summary,
     _build_market_env_summary as build_handoff_market_env_summary,

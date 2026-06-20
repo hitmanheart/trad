@@ -25,6 +25,15 @@ from share.utils.structure_intent_runtime_resolver import (
     resolve_structure_intent_input_root_from_report_path,
 )
 
+try:
+    from zservices.jobs.data_update_scheduler.defaults import (
+        DEFAULT_SCHEDULE_CONFIG as _SCHEDULER_DEFAULT_SCHEDULE_CONFIG,
+        resolve_history_dir as _resolve_scheduler_history_dir,
+    )
+except ImportError:
+    _SCHEDULER_DEFAULT_SCHEDULE_CONFIG = None
+    _resolve_scheduler_history_dir = None
+
 
 class ServiceStatusRow(TypedDict, total=False):
     service_id: str
@@ -368,25 +377,18 @@ def get_background_services_status() -> list[ServiceStatusRow]:
 
 def get_data_update_schedule_config() -> dict[str, str]:
     """返回 DataUpdateScheduler 的 cron 配置（配置事实，不代表已执行）。"""
-    try:
-        from zservices.jobs.data_update_scheduler.defaults import DEFAULT_SCHEDULE_CONFIG
-
-        if isinstance(DEFAULT_SCHEDULE_CONFIG, dict):
-            return {str(k): str(v) for k, v in DEFAULT_SCHEDULE_CONFIG.items()}
-    except ImportError:
-        pass
+    if isinstance(_SCHEDULER_DEFAULT_SCHEDULE_CONFIG, dict):
+        return {str(k): str(v) for k, v in _SCHEDULER_DEFAULT_SCHEDULE_CONFIG.items()}
     return {}
 
 
 def get_data_update_history_entries(*, limit: int = 20) -> list[dict[str, Any]]:
     """读取 data_update_history 目录中的任务落盘记录（真实；解析失败会标注 error）。"""
-    try:
-        from zservices.jobs.data_update_scheduler.defaults import resolve_history_dir
-
-        history_dir = Path(str(resolve_history_dir())).expanduser()
+    if _resolve_scheduler_history_dir is not None:
+        history_dir = Path(str(_resolve_scheduler_history_dir())).expanduser()
         if not history_dir.is_absolute():
             history_dir = (Path("/app") / history_dir).resolve()
-    except ImportError:
+    else:
         history_dir = Path("/app/data_cache/data_update_history")
 
     if not history_dir.exists() or not history_dir.is_dir():

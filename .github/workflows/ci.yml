@@ -104,7 +104,7 @@ jobs:
 
       - name: Import architecture contracts
         run: |
-          docker compose exec -T app sh -lc "import-linter || true"
+          docker compose exec -T app sh -lc "lint-imports --config pyproject.toml"
 
       # P2: 测试后主动回收 docker 空间，降低后续 job/step 在同一 runner 上爆盘的概率
       - name: Cleanup docker (runner)

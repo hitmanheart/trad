@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import signal
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -175,6 +176,27 @@ HIGH_BUDGET_TOPLEVEL_EXCEPTIONS = (
     json.JSONDecodeError,
     subprocess.SubprocessError,
 )
+
+
+def _consume_subprocess_text_stream(stream: Any, sink: list[str]) -> threading.Thread:
+    """Drain child stdout/stderr incrementally to avoid PIPE backpressure deadlocks."""
+
+    def _reader() -> None:
+        try:
+            while True:
+                chunk = stream.read(4096)
+                if not chunk:
+                    break
+                sink.append(str(chunk))
+        finally:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    thread = threading.Thread(target=_reader, daemon=True)
+    thread.start()
+    return thread
 
 
 def _publish_high_budget_progress_update(*args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -631,6 +653,18 @@ def main() -> int:
 
             completed_before_pass = int(progress_state["completed_units"] or 0)
             active_proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            stdout_chunks: list[str] = []
+            stderr_chunks: list[str] = []
+            stdout_thread = (
+                _consume_subprocess_text_stream(active_proc.stdout, stdout_chunks)
+                if getattr(active_proc, "stdout", None) is not None
+                else None
+            )
+            stderr_thread = (
+                _consume_subprocess_text_stream(active_proc.stderr, stderr_chunks)
+                if getattr(active_proc, "stderr", None) is not None
+                else None
+            )
             last_child_sync_monotonic = 0.0
             while True:
                 returncode = active_proc.poll()
@@ -666,7 +700,15 @@ def main() -> int:
                     break
                 time.sleep(1.0)
             proc = active_proc
-            stdout, stderr = proc.communicate()
+            if stdout_thread is not None or stderr_thread is not None:
+                if stdout_thread is not None:
+                    stdout_thread.join(timeout=5.0)
+                if stderr_thread is not None:
+                    stderr_thread.join(timeout=5.0)
+                stdout = "".join(stdout_chunks)
+                stderr = "".join(stderr_chunks)
+            else:
+                stdout, stderr = proc.communicate()
             active_proc = None
             if int(proc.returncode) != 0:
                 return _exit_pass_failure(
