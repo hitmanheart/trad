@@ -210,6 +210,16 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
             {"zservices.preflight.held_action_score_report_service"},
         ),
         (
+            "tools/diagnostics/read_redis_readout_cache_status.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.redis_readout_cache_service"},
+        ),
+        (
+            "zui/services/catalog_cache.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.redis_readout_cache_service"},
+        ),
+        (
             "tools/diagnostics/build_profit_path_diagnostics.py",
             "zservices.preflight.offline_eval_compare.index_service",
             {"zservices.preflight.profit_path_diagnostics_service"},

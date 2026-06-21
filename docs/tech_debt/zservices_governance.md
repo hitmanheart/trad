@@ -31,6 +31,7 @@
 
 - 已补 `docs/architecture/zservices_three_layer_map.md` 作为五域职责地图。
 - preflight 已完成多批 canonical consumer 收口与防回流护栏。
+- 2026-06-21 追加：`redis_readout_cache_service` 已纳入 `zservices.preflight.readout.index_service` canonical 导出；`zui/services/catalog_cache.py` 与 `tools/diagnostics/read_redis_readout_cache_status.py` 已迁移到 canonical 入口。`zui/pages/system_overview_page.py` 仍保留可选模块级降级导入，原因是页面层依赖 Redis 不可用时的 None 降级语义，后续若迁移必须单独验证 UI fallback。
 - data/jobs/trading replay 已完成部分 canonical import surface 收口或 guard。
 - trading plan 生成链已锁定暂停区，防止为了降行数继续拆正式语义。
 

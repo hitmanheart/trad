@@ -45,3 +45,15 @@ def test_generate_review_readout_artifact_dispatches_to_requested_generator(
 def test_generate_review_readout_artifact_rejects_unknown_kind() -> None:
     with pytest.raises(ValueError, match="unsupported_review_readout_artifact_kind"):
         index_service.generate_review_readout_artifact(artifact_kind="unknown")
+
+
+def test_readout_index_reexports_redis_readout_cache_surface(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(index_service, "readout_cache_get_json", lambda _key: {"status": "cached"})
+
+    assert index_service.CATALOG_UI_MODEL_KEY_PREFIX.startswith("trad:readout_cache_v1:")
+    assert index_service.readout_cache_get_json("demo") == {"status": "cached"}
+    assert callable(index_service.readout_cache_set_json)
+    assert callable(index_service.readout_cache_delete)
+    assert callable(index_service.probe_readout_cache_keys)

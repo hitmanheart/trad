@@ -52,6 +52,7 @@
 - 2026-06-21 追加收口 4：出货风险 `D/R轨` 先从 Phase 5 活跃门槛、RL research 主页面和人工审核待办降级为 retired-candidate 历史证据，随后继续清理简报、case pack 与 promotion review 等消费面。
 - 2026-06-21 追加收口 5：出货风险 `D/R轨` 已继续从 `trading_plan_brief`、`review_case_pack`、`promotion review`、`cloud_review_payload` 与 `offline_eval_compare/index_service.py` canonical dispatcher 移除，为后续物理删除完成消费者清零。
 - 2026-06-21 追加收口 6：出货风险 `D/R轨` 已完成消费者复核、Git 追踪确认与回滚说明；D轨 producer/backfill/formal pre-review、R轨 producer/runner/readout、手动 runner 与专属测试已物理删除。当前仅保留历史 runtime JSON 与研究卡追溯，不得作为当前入口。
+- 2026-06-21 追加收口 7：`redis_readout_cache_service.py` 已纳入 `readout/index_service.py` canonical 导出；`zui/services/catalog_cache.py` 与 `tools/diagnostics/read_redis_readout_cache_status.py` 已迁移到 canonical 入口，并由 canonical consumer guard 防回流。`zui/pages/system_overview_page.py` 暂保留可选模块级降级导入，避免改变 Redis 不可用时的 UI fallback。
 - 停止条件：
   - 需要移动正式消费者、修改调度主链、改变模型产物、改变数据 SSOT、改变交易/资金/仓位语义时，必须先单独做高风险方案与用户确认。
 
