@@ -15,9 +15,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.distribution_d_track_formal_pre_review_service import (
-    build_distribution_d_track_formal_pre_review_summary,
-)
 from zservices.preflight.distribution_phase5_gate_review_service import (
     build_distribution_phase5_gate_review_summary,
 )
@@ -236,16 +233,6 @@ _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
         "usage_boundary": "只读 pre-review，不得直接替代正式人工签出、default 切换或 formal_active 放行结论。",
         "owner_layer": "formal_evaluation",
         "owner_module": "zservices/preflight/distribution_t_track_formal_pre_review_service.py",
-        "rl_feedback_policy": "forbid_direct_feedback",
-    },
-    {
-        "key": "distribution_d_track_formal_pre_review",
-        "relative_path": "research/distribution_d_track/distribution_d_track_formal_pre_review_last.json",
-        "category": "training_explainer",
-        "summary": "D轨正式化前复核卡；用于判断当前是否已具备进入人工正式复核的只读条件。",
-        "usage_boundary": "只读 pre-review，不得直接替代正式 held/exit 签出、减仓执行或退出放行结论。",
-        "owner_layer": "formal_evaluation",
-        "owner_module": "zservices/preflight/distribution_d_track_formal_pre_review_service.py",
         "rl_feedback_policy": "forbid_direct_feedback",
     },
     {
@@ -944,10 +931,6 @@ def generate_review_case_pack_report(
         relative_path=Path("research") / "distribution_phase5" / "distribution_phase5_gate_review_last.json",
         preferred_root=out_root,
     )
-    distribution_d_track_formal_pre_review = _try_read_runtime_json(
-        relative_path=Path("research") / "distribution_d_track" / "distribution_d_track_formal_pre_review_last.json",
-        preferred_root=out_root,
-    )
     held_action_score_report = _try_read_runtime_json(
         relative_path=HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
         preferred_root=out_root,
@@ -1168,16 +1151,6 @@ def generate_review_case_pack_report(
                 if isinstance(distribution_phase5_gate_review, dict)
                 else None
             ),
-            "distribution_d_track_formal_pre_review_last": (
-                (
-                    _RUNTIME_ROOT
-                    / "research"
-                    / "distribution_d_track"
-                    / "distribution_d_track_formal_pre_review_last.json"
-                ).as_posix()
-                if isinstance(distribution_d_track_formal_pre_review, dict)
-                else None
-            ),
             "held_action_formal_candidate_evidence_last": (
                 (_RUNTIME_ROOT / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json").as_posix()
                 if isinstance(held_action_formal_candidate_evidence, dict)
@@ -1254,9 +1227,6 @@ def generate_review_case_pack_report(
             ),
             "distribution_t_track_formal_pre_review": build_distribution_t_track_formal_pre_review_summary(
                 distribution_t_track_formal_pre_review
-            ),
-            "distribution_d_track_formal_pre_review": build_distribution_d_track_formal_pre_review_summary(
-                distribution_d_track_formal_pre_review
             ),
             "held_action_same_direction_assist": held_action_same_direction_assist,
             "held_action_same_direction_assist_gate": held_action_same_direction_assist_gate,

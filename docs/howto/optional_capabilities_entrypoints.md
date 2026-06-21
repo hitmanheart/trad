@@ -28,7 +28,7 @@
 - 2026-06-04 当前 RL Optuna readiness 补充结论：
   - 最近一次 4-trader 对齐 smoke：`optuna_batch_schedule_seed_4t_smoke_realign_20260604_024358`
   - `stable / trend / opportunistic / explorer` 已全部 `aligned_to_registry`
-  - `stable.enable_distribution_risk_candidate_features` 已回收为 `false`；原因是 `R轨 / drisk6` 当前仍冻结在 `research-only`，不应继续从正式 `training_schedule` 漂进默认训练口径
+  - `stable.enable_distribution_risk_candidate_features` 已回收为 `false`；原因是 `R轨 / drisk6` 已退役归档且实现入口已删除，不应继续从正式 `training_schedule` 漂进默认训练口径
   - 当前唯一 blocker 是 `scheduler_iofast_busy_with_conflicting_tasks`；也就是在冲突长跑结束前，不要启动高预算 4-trader RL Optuna batch
 - 这份入口文档只负责"发现、边界、查看命令、产物路径"。
   - 它不是新的运行时平台；

@@ -156,9 +156,16 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     }
 
     persisted = json.loads(summary_path.read_text(encoding="utf-8"))
+    last_payload = json.loads(last_path.read_text(encoding="utf-8"))
     assert persisted["aggregate"]["aligned_best_trial_count"] == 1
     assert persisted["trader_runs"][0]["requested_child_study_tag"] == persisted["study_tag"]
     assert str((persisted.get("artifacts") or {}).get("algo_overrides_path") or "").endswith("algo_overrides_by_trader.json")
+    assert last_payload["batch_id"] == persisted["batch_id"]
+    assert last_payload["_pointer_kind"] == "latest_pointer"
+    assert last_payload["_pointer_scope"] == "optuna_batch"
+    assert last_payload["_pointer_target_id"] == persisted["batch_id"]
+    assert last_payload["_pointer_target_path"] == str(summary_path).replace("\\", "/")
+    assert isinstance(last_payload["_pointer_written_at_utc"], str)
 
 
 def test_run_optuna_research_batch_skip_last_pointer_and_failure_trace(tmp_path: Path, monkeypatch) -> None:

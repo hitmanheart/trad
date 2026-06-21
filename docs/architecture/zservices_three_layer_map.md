@@ -48,6 +48,10 @@
   - `research_replay_sandbox` 当前只收 `structure_intent_research_readout`、`theme_structure_research_readout`、`theme_structure_forward_validation` 三个 readout-only 入口；`distribution_*_backfill`、`distribution_r_track_isolated_training_*`、`distribution_t_track_plan_adjustment` 暂不纳入。
 - 2026-06-21 追加收口：`cloud_review_settings_page`、context_hub UI/diagnostics 与三个 research-only diagnostics CLI 已直接消费上述 canonical 子域入口；`tools/checks/no_scripts_imports_gate.py`、`build_structure_intent_phase1a_probe.py`、`build_weekly_s1_s3_readonly_probe.py` 的低风险 local import 已顶层化并由 AST 测试防回流。
 - 2026-06-21 追加收口 2：证据链新鲜度、D1/D2 证据链、fix-jiaqiang rootcause、held-quality shadow、style-fit shadow、weekly S1/S3 probe 等只读 diagnostics CLI 已收口到 `readout/index_service.py`；`build_structure_intent_phase1a_probe.py` 已收口到 `research_replay_sandbox/index_service.py` 的 public generator，不公开 phase1a 私有 helper。
+- 2026-06-21 追加收口 3：出货风险 `S轨` 已从 Phase 5 / RL research UI 的活跃消费面移除，并删除 `distribution_s_track_selector_compare_service.py`、`distribution_s_track_backfill_service.py` 及专属测试；当前只保留 `optional_retired_candidate_tracks=["s_track"]` 与 archive 历史卡。
+- 2026-06-21 追加收口 4：出货风险 `D/R轨` 先从 Phase 5 活跃门槛、RL research 主页面和人工审核待办降级为 retired-candidate 历史证据，随后继续清理简报、case pack 与 promotion review 等消费面。
+- 2026-06-21 追加收口 5：出货风险 `D/R轨` 已继续从 `trading_plan_brief`、`review_case_pack`、`promotion review`、`cloud_review_payload` 与 `offline_eval_compare/index_service.py` canonical dispatcher 移除，为后续物理删除完成消费者清零。
+- 2026-06-21 追加收口 6：出货风险 `D/R轨` 已完成消费者复核、Git 追踪确认与回滚说明；D轨 producer/backfill/formal pre-review、R轨 producer/runner/readout、手动 runner 与专属测试已物理删除。当前仅保留历史 runtime JSON 与研究卡追溯，不得作为当前入口。
 - 停止条件：
   - 需要移动正式消费者、修改调度主链、改变模型产物、改变数据 SSOT、改变交易/资金/仓位语义时，必须先单独做高风险方案与用户确认。
 
@@ -75,25 +79,13 @@
   - `weekly_governance_review_service.py`
   - `weekly_s1_s3_readonly_probe_service.py`
 - `offline_eval_compare`
-  - `distribution_d_track_exit_compare_service.py`
-  - `distribution_r_track_baseline_compare_readout_service.py`
   - `held_action_same_direction_assist_apply_candidate_compare_service.py`
   - `profit_path_diagnostics_result_builders.py`
   - `profit_path_diagnostics_service.py`
 - `research_replay_sandbox`
-  - `distribution_d_track_backfill_service.py`
-  - `distribution_r_track_backfill_service.py`
-  - `distribution_r_track_isolated_ablation_pre_review_service.py`
-  - `distribution_r_track_isolated_training_result_readout_service.py`
-  - `distribution_r_track_isolated_training_runtime_service.py`
-  - `distribution_r_track_isolated_training_spec_review_service.py`
-  - `distribution_r_track_no_write_ablation_readout_service.py`
-  - `distribution_r_track_observation_candidate_service.py`
   - `distribution_risk_daily_snapshot_service.py`
   - `distribution_risk_fact_service.py`
   - `distribution_risk_shared_loader.py`
-  - `distribution_s_track_backfill_service.py`
-  - `distribution_s_track_selector_compare_service.py`
   - `distribution_t_track_backfill_service.py`
   - `distribution_t_track_long_window_eval_service.py`
   - `distribution_t_track_plan_adjustment_service.py`
@@ -103,7 +95,6 @@
   - `theme_structure_forward_validation_service.py`
   - `theme_structure_research_readout_service.py`
 - `promotion_evidence`
-  - `distribution_d_track_formal_pre_review_service.py`
   - `distribution_phase5_gate_review_service.py`
   - `distribution_t_track_formal_pre_review_service.py`
   - `held_action_formal_candidate_evidence_service.py`

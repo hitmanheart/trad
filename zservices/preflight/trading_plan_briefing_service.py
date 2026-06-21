@@ -15,9 +15,6 @@ from pathlib import Path
 from typing import Any
 
 from share.utils.structure_intent_runtime_resolver import load_structure_intent_live_latest
-from zservices.preflight.distribution_d_track_formal_pre_review_service import (
-    build_distribution_d_track_formal_pre_review_summary,
-)
 from zservices.preflight.distribution_t_track_formal_pre_review_service import (
     build_distribution_t_track_formal_pre_review_summary,
 )
@@ -196,13 +193,6 @@ def generate_trading_plan_briefing_report(
     distribution_t_track_formal_pre_review, distribution_t_track_formal_pre_review_path = _load_runtime_artifact_snapshot(
         relative_last_path=Path("research") / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json",
         history_dir_name=str(Path("research") / "distribution_t_track" / "distribution_t_track_formal_pre_review_history"),
-        as_of_date=resolved_as_of,
-        preferred_root=out_root,
-        try_read_json=_try_read_json,
-    )
-    distribution_d_track_formal_pre_review, distribution_d_track_formal_pre_review_path = _load_runtime_artifact_snapshot(
-        relative_last_path=Path("research") / "distribution_d_track" / "distribution_d_track_formal_pre_review_last.json",
-        history_dir_name=str(Path("research") / "distribution_d_track" / "distribution_d_track_formal_pre_review_history"),
         as_of_date=resolved_as_of,
         preferred_root=out_root,
         try_read_json=_try_read_json,
@@ -489,11 +479,6 @@ def generate_trading_plan_briefing_report(
                 if distribution_t_track_formal_pre_review is not None
                 else None
             ),
-            "distribution_d_track_formal_pre_review": (
-                str(distribution_d_track_formal_pre_review_path or "")
-                if distribution_d_track_formal_pre_review is not None
-                else None
-            ),
             "trading_plan_offline_eval": (
                 (_RUNTIME_ROOT / "trading_plan_offline_eval_last.json").as_posix()
                 if isinstance(offline_eval, dict)
@@ -609,9 +594,6 @@ def generate_trading_plan_briefing_report(
         "theme_structure_brief": _build_theme_structure_brief(theme_structure_research_readout),
         "distribution_t_track_formal_pre_review": build_distribution_t_track_formal_pre_review_summary(
             distribution_t_track_formal_pre_review
-        ),
-        "distribution_d_track_formal_pre_review": build_distribution_d_track_formal_pre_review_summary(
-            distribution_d_track_formal_pre_review
         ),
         "active_experience_warnings": _build_active_experience_warnings(review_memory),
         "posterior_evidence": _build_position_sizing_posterior_brief(posterior_evidence),

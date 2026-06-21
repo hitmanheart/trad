@@ -740,17 +740,15 @@
   - 模型：由 `ModelArtifactStore` 落盘（SSOT）
   - 正式冠军：`runtime_data/trader_rl_incumbent_registry.json`
   - 训练历史：`runtime_data/training_history.json`（审计追溯；非加载 SSOT；`current baseline reset` 后默认只保留当前冠军链所需记录与最近必要运行记录）
-  - `R轨` 隔离训练规格读板（research-only）：`runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_spec_review_last.json`（+ history）
-  - `R轨` 手动隔离训练入口（research-only）：`tools/run_distribution_r_track_isolated_training.py`
-  - `R轨` 隔离训练结果读板（research-only）：`runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_last.json`（+ history）
-  - `D轨` 正式化前复核读板（research-only）：`runtime_data/research/distribution_d_track/distribution_d_track_formal_pre_review_last.json`（+ history）
+  - `R轨` 隔离训练规格 / 结果旧读板：实现与手动 runner 已删除；`runtime_data/research/distribution_r_track/*` 仅允许历史追溯。
+  - `D轨` 正式化前复核旧读板：实现已删除；`runtime_data/research/distribution_d_track/*` 仅允许历史追溯。
 - 口径边界：
   - 必须带 `quality_gate` 元数据；不通过也要留痕（训练记录不能丢）
   - 当前正式冠军选择口径：优先读 `trader_rl_incumbent_registry.json`，缺失时才允许从历史 artifact 兜底挑兼容冠军；不再按"最新模型"理解正式加载口径
-  - `distribution_r_track_isolated_training_spec_review_last.json` 只回答"未来若显式批准 `R轨` 隔离训练实验，应如何定义候选 observation、隔离写路径、验证指标和 rollback"；不得读成训练已启动、candidate manifest 已写、runtime profile 已注册或正式 observation 已切换
-  - `tools/run_distribution_r_track_isolated_training.py` 只允许在用户显式批准后手动发起首轮 `stable + trend` 隔离对照；训练 run / model / receipt / history 必须都留在 `runtime_data/tmp/rl_distribution_risk_isolated_training/`，不得写正式 `training_history / rl_training_batch_last / incumbent registry / serving snapshot`
-  - `distribution_r_track_isolated_training_result_readout_last.json` 只回答"首轮 stable+trend 隔离训练是否完成、隔离边界是否仍成立、当前是否值得进入人工结果复核/扩圈讨论"；不得读成正式 RL promotion、serving cutover 或正式 observation adopt
-  - `distribution_d_track_formal_pre_review_last.json` 只回答"当前 `D轨` 长窗证据是否已具备进入人工正式复核的条件"；不得读成正式减仓/退出策略已接线、正式执行已放行或 held 动作已被自动覆盖
+  - `distribution_r_track_isolated_training_spec_review_last.json` 只作为历史追溯；当前没有 R轨训练规格生成入口，不得读成训练已启动、candidate manifest 已写、runtime profile 已注册或正式 observation 已切换
+  - 旧 `tools/run_distribution_r_track_isolated_training.py` 已删除；未来若要重开 R轨 隔离训练，必须重新立题、重新定义隔离写路径、验证指标和 rollback，不得恢复旧 runner 作为当前入口
+  - `distribution_r_track_isolated_training_result_readout_last.json` 只作为历史追溯；不得读成当前 training_post_eval 提示、正式 RL promotion、serving cutover 或正式 observation adopt
+  - `distribution_d_track_formal_pre_review_last.json` 只作为历史追溯；不得读成当前人工审核待办、正式减仓/退出策略已接线、正式执行已放行或 held 动作已被自动覆盖
   - 当前常规正式训练模式：`scratch / self_bootstrap_continue`
   - 当前正式训练安排：`config/training_schedule.json` 允许按 trader 写 `formal_repeat_runs / smoke_repeat_runs / repeat_seed_stride`
     - runner 编排外壳：`tools/run_rl_training_from_schedule.py`

@@ -7,7 +7,7 @@ from typing import Protocol, cast
 
 import streamlit as st
 
-from zservices.preflight.redis_readout_cache_service import (
+from zservices.preflight.readout.index_service import (
     CATALOG_UI_MODEL_KEY_PREFIX,
     readout_cache_delete,
     readout_cache_get_json,

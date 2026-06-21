@@ -10,10 +10,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from typing import Mapping
 
 from zservices.preflight.formal_evidence_summary_service import build_formal_evidence_summary
 from zservices.preflight.held_action_score_report_service import (
@@ -143,10 +143,6 @@ def _scene_artifact_paths(input_root: Path) -> dict[str, Path]:
         "rl_high_budget_training_last": input_root / _RUNTIME_TMP_DIR / "rl_high_budget_training_last.json",
         "rl_manual_compat_training_last": input_root / _RUNTIME_TMP_DIR / "rl_manual_compat_training_last.json",
         "rl_training_batch_last": input_root / _RUNTIME_TMP_DIR / "rl_training_batch_last.json",
-        "distribution_r_track_isolated_training_result_readout_last": input_root
-        / "research"
-        / "distribution_r_track"
-        / "distribution_r_track_isolated_training_result_readout_last.json",
         "paper_trading_last": input_root / "paper_trading_last.json",
         "paper_auto_evolution_last": input_root / "paper_active" / "paper_auto_evolution_last.json",
         "training_history": input_root / "training_history.json",
@@ -692,46 +688,6 @@ def _load_training_batch_compact(path: Path) -> dict[str, Any] | None:
     }
 
 
-def _load_distribution_r_track_training_readout_compact(path: Path) -> dict[str, Any] | None:
-    payload = _try_read_json(path)
-    if not isinstance(payload, dict):
-        return None
-    first_pass = payload.get("first_pass_result_summary") if isinstance(payload.get("first_pass_result_summary"), dict) else {}
-    return {
-        "status": str(payload.get("status") or ""),
-        "generated_at": str(payload.get("generated_at") or ""),
-        "as_of_date": str(payload.get("as_of_date") or ""),
-        "research_only": bool(payload.get("research_only", True)),
-        "formal_use_allowed": bool(payload.get("formal_use_allowed", False)),
-        "usage_boundary": str(payload.get("usage_boundary") or ""),
-        "requested_traders": [
-            str(item) for item in list(first_pass.get("requested_traders") or []) if str(item).strip()
-        ],
-        "completed_traders": [
-            str(item) for item in list(first_pass.get("completed_traders") or []) if str(item).strip()
-        ],
-        "completed_trader_count": int(first_pass.get("completed_trader_count") or 0),
-        "failed_trader_count": int(first_pass.get("failed_trader_count") or 0),
-    }
-
-
-def _is_later_iso(left: str, right: str) -> bool:
-    left_text = str(left or "").strip()
-    right_text = str(right or "").strip()
-    if not left_text or not right_text:
-        return False
-    try:
-        left_dt = datetime.fromisoformat(left_text.replace("Z", "+00:00"))
-        right_dt = datetime.fromisoformat(right_text.replace("Z", "+00:00"))
-        if left_dt.tzinfo is None:
-            left_dt = left_dt.replace(tzinfo=timezone.utc)
-        if right_dt.tzinfo is None:
-            right_dt = right_dt.replace(tzinfo=timezone.utc)
-        return left_dt > right_dt
-    except ValueError:
-        return left_text > right_text
-
-
 def _infer_review_scene(
     *,
     requested_scene: str,
@@ -778,11 +734,6 @@ def _build_scene_metadata(
 
     if review_scene == "training_post_eval":
         training_last, training_source_key = _select_training_post_eval_artifact(scene_artifacts)
-        research_training = (
-            scene_artifacts.get("distribution_r_track_isolated_training_result_readout_last")
-            if isinstance(scene_artifacts.get("distribution_r_track_isolated_training_result_readout_last"), dict)
-            else {}
-        )
         training_history = scene_artifacts.get("training_history_latest") if isinstance(scene_artifacts.get("training_history_latest"), dict) else {}
         window_start = str(training_last.get("started_at_utc") or "")
         window_end = str(training_last.get("finished_at_utc") or as_of_date or "")
@@ -791,8 +742,6 @@ def _build_scene_metadata(
             or (scene_artifacts.get("_paths") or {}).get(training_source_key)
             or ""
         )
-        research_generated_at = str(research_training.get("generated_at") or "")
-        research_is_newer = bool(research_training) and _is_later_iso(research_generated_at, window_end)
         scene_context.update(
             {
                 "training_status": str(training_last.get("status") or ""),
@@ -808,25 +757,6 @@ def _build_scene_metadata(
                 },
             }
         )
-        if research_training:
-            scene_context["latest_research_training_hint"] = {
-                "source_key": "distribution_r_track_isolated_training_result_readout_last",
-                "source_path": str(
-                    (scene_artifacts.get("_paths") or {}).get(
-                        "distribution_r_track_isolated_training_result_readout_last"
-                    )
-                    or ""
-                ),
-                "generated_at": research_generated_at,
-                "as_of_date": str(research_training.get("as_of_date") or ""),
-                "status": str(research_training.get("status") or ""),
-                "research_only": bool(research_training.get("research_only", True)),
-                "formal_use_allowed": bool(research_training.get("formal_use_allowed", False)),
-                "requested_traders": list(research_training.get("requested_traders") or []),
-                "completed_traders": list(research_training.get("completed_traders") or []),
-                "is_newer_than_reviewed_training": research_is_newer,
-                "summary_line": "发现更新的 R轨 research-only 隔离训练结果；它不是本次 training_post_eval 的正式复盘对象。",
-            }
         model_context["latest_training_by_trader"] = training_history.get("latest_by_trader") if isinstance(training_history.get("latest_by_trader"), list) else []
     elif review_scene == "paper_trading_window":
         paper_last = scene_artifacts.get("paper_trading_last") if isinstance(scene_artifacts.get("paper_trading_last"), dict) else {}
@@ -883,9 +813,6 @@ def generate_cloud_review_payload(
         "rl_high_budget_training_last": _try_read_json(scene_paths["rl_high_budget_training_last"]),
         "rl_manual_compat_training_last": _try_read_json(scene_paths["rl_manual_compat_training_last"]),
         "rl_training_batch_last": _load_training_batch_compact(scene_paths["rl_training_batch_last"]),
-        "distribution_r_track_isolated_training_result_readout_last": _load_distribution_r_track_training_readout_compact(
-            scene_paths["distribution_r_track_isolated_training_result_readout_last"]
-        ),
         "paper_trading_last": _try_read_json(scene_paths["paper_trading_last"]),
         "paper_auto_evolution_last": _try_read_json(scene_paths["paper_auto_evolution_last"]),
         "training_history_latest": _load_training_history_compact(scene_paths["training_history"]),

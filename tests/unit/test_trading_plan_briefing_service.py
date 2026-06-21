@@ -796,18 +796,8 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert str(out["input_sources"]["distribution_t_track_formal_pre_review"]).endswith(
         "runtime_data/test/research/distribution_t_track/distribution_t_track_formal_pre_review_last.json"
     )
-    d_track_pre_review = out["distribution_d_track_formal_pre_review"]
-    assert d_track_pre_review["review_status"] == "ready_for_manual_formal_explanation_review"
-    assert d_track_pre_review["ready_for_manual_formal_review"] is True
-    assert d_track_pre_review["ready_for_formal_execution"] is False
-    assert d_track_pre_review["manual_signoff_required"] is True
-    assert d_track_pre_review["phase5_promotion_view"] == "positive_research_signal_with_long_window_support"
-    assert d_track_pre_review["replayed_window_count"] == 120
-    assert d_track_pre_review["actionable_window_count"] == 59
-    assert d_track_pre_review["medium_reduce_hint_dominant"] is True
-    assert str(out["input_sources"]["distribution_d_track_formal_pre_review"]).endswith(
-        "runtime_data/test/research/distribution_d_track/distribution_d_track_formal_pre_review_last.json"
-    )
+    assert "distribution_d_track_formal_pre_review" not in out
+    assert "distribution_d_track_formal_pre_review" not in out["input_sources"]
     repair_priority = out["upstream_selection_repair_priority_summary"]
     assert repair_priority["status"] == "ready"
     assert repair_priority["priority_rows"][0]["trader_type"] == "trend"

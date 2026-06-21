@@ -130,11 +130,12 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
             "status": "ready",
             "summary": {
                 "summary_line": "Phase 5 当前只做 research-only 分轨门槛读板。",
-                "positive_tracks": ["s_track", "r_track"],
-                "insufficient_tracks": ["t_track", "d_track"],
-                "blocker_tracks": ["d_track"],
-                "caution_tracks": ["t_track", "s_track"],
-                "ready_for_manual_review_tracks": ["r_track"],
+                "positive_tracks": [],
+                "insufficient_tracks": ["t_track"],
+                "blocker_tracks": [],
+                "caution_tracks": ["t_track"],
+                "ready_for_manual_review_tracks": [],
+                "optional_retired_candidate_tracks": ["s_track", "r_track", "d_track"],
                 "formal_promotion_allowed": False,
                 "decision_hint": "still_research_only_blockers_present",
             },
@@ -145,26 +146,8 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
                     "summary_line": "T轨缺长窗 replay。",
                     "key_metrics": {"adjusted_count": 2},
                 },
-                "s_track": {
-                    "status": "ready",
-                    "promotion_view": "positive_research_signal_but_sample_thin",
-                    "summary_line": "S轨方向为正。",
-                    "key_metrics": {"delta_future_return_5d_mean": 0.03},
-                },
-                "r_track": {
-                    "status": "ready",
-                    "promotion_view": "candidate_ready_for_isolated_ablation",
-                    "summary_line": "R轨可进隔离 ablation。",
-                    "key_metrics": {"row_count_total": 5},
-                },
-                "d_track": {
-                    "status": "ready",
-                    "promotion_view": "insufficient_evidence",
-                    "summary_line": "D轨样本不足。",
-                    "key_metrics": {"held_exit_candidate_count": 1},
-                },
             },
-            "next_actions": ["先补 T轨 replay", "再扩 D轨 样本"],
+            "next_actions": ["先补 T轨 replay"],
         },
     )
     _write_json(
@@ -491,7 +474,7 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert out["rl_input_boundary"]["retained_now"] == ["held_keep", "held_reduce"]
 
     whitelist_rows = out["whitelist_rows"]
-    assert len(whitelist_rows) == 13
+    assert len(whitelist_rows) == 7
     assert whitelist_rows[0]["来源"] == "review_case_pack"
     assert whitelist_rows[0]["边界"] == "research_only"
     assert whitelist_rows[0]["Owner"] == "zservices/preflight/review_case_pack_service.py"
@@ -502,18 +485,8 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert whitelist_rows[5]["Owner"] == "zservices/preflight/distribution_phase5_gate_review_service.py"
     assert whitelist_rows[6]["来源"] == "distribution T-track formal pre-review"
     assert whitelist_rows[6]["边界"] == "research_only/pre_review"
-    assert whitelist_rows[7]["来源"] == "distribution R-track isolated ablation pre-review"
-    assert whitelist_rows[7]["边界"] == "research_only/pre_review"
-    assert whitelist_rows[8]["来源"] == "distribution R-track no-write ablation readout"
-    assert whitelist_rows[8]["边界"] == "research_only/no_write_ablation"
-    assert whitelist_rows[9]["来源"] == "distribution R-track isolated training spec review"
-    assert whitelist_rows[9]["边界"] == "research_only/spec_review"
-    assert whitelist_rows[10]["来源"] == "distribution R-track isolated training result readout"
-    assert whitelist_rows[10]["边界"] == "research_only/isolated_training_result_readout"
-    assert whitelist_rows[11]["来源"] == "distribution R-track baseline compare readout"
-    assert whitelist_rows[11]["边界"] == "research_only/baseline_compare"
-    assert whitelist_rows[12]["来源"] == "distribution D-track formal pre-review"
-    assert whitelist_rows[12]["边界"] == "research_only/pre_review"
+    assert all("R-track" not in row["来源"] for row in whitelist_rows)
+    assert all("D-track" not in row["来源"] for row in whitelist_rows)
 
     review_rows = out["step_c_review_rows"]
     assert [row["字段"] for row in review_rows] == [
@@ -540,15 +513,16 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
 
     phase5_cards = out["distribution_phase5_cards"]
     assert len(phase5_cards) == 1
-    assert phase5_cards[0]["positive_tracks"] == "s_track、r_track"
-    assert phase5_cards[0]["insufficient_tracks"] == "t_track、d_track"
-    assert phase5_cards[0]["blocker_tracks"] == "d_track"
-    assert phase5_cards[0]["caution_tracks"] == "t_track、s_track"
-    assert phase5_cards[0]["ready_for_manual_review_tracks"] == "r_track"
+    assert phase5_cards[0]["positive_tracks"] == "-"
+    assert phase5_cards[0]["insufficient_tracks"] == "t_track"
+    assert phase5_cards[0]["blocker_tracks"] == "-"
+    assert phase5_cards[0]["caution_tracks"] == "t_track"
+    assert phase5_cards[0]["ready_for_manual_review_tracks"] == "-"
+    assert phase5_cards[0]["optional_retired_candidate_tracks"] == "s_track、r_track、d_track"
     assert phase5_cards[0]["formal_promotion_allowed"] is False
     assert phase5_cards[0]["decision_hint"] == "still_research_only_blockers_present"
     assert phase5_cards[0]["track_cards"][0]["track_id"] == "t_track"
-    assert phase5_cards[0]["track_cards"][1]["promotion_view"] == "positive_research_signal_but_sample_thin"
+    assert len(phase5_cards[0]["track_cards"]) == 1
 
     pre_review_cards = out["distribution_t_track_pre_review_cards"]
     assert len(pre_review_cards) == 1
@@ -563,59 +537,9 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
         "distribution_plan_adjustment_input_snapshots/distribution_risk_fact/2026-05-30__demo.json"
     )
 
-    r_pre_review_cards = out["distribution_r_track_pre_review_cards"]
-    assert len(r_pre_review_cards) == 1
-    assert r_pre_review_cards[0]["review_status"] == "ready_for_isolated_ablation_design"
-    assert r_pre_review_cards[0]["recommended_feature_pack"] == "distribution_risk_score、confidence_score"
-    assert r_pre_review_cards[0]["deferred_features"] == "dragon_tiger_sell_pressure_score"
-    r_no_write_cards = out["distribution_r_track_no_write_ablation_cards"]
-    assert len(r_no_write_cards) == 1
-    assert r_no_write_cards[0]["verdict_status"] == "worth_isolated_training_experiment"
-    assert r_no_write_cards[0]["worth_isolated_training_experiment"] is True
-    assert r_no_write_cards[0]["readout_is_formal_ablation_result"] is False
-    assert r_no_write_cards[0]["training_started"] is False
-    assert r_no_write_cards[0]["runtime_profile_registered"] is False
-    r_spec_cards = out["distribution_r_track_isolated_training_spec_cards"]
-    assert len(r_spec_cards) == 1
-    assert r_spec_cards[0]["status"] == "isolated_training_spec_ready"
-    assert r_spec_cards[0]["preflight_status"] == "design_ready_pending_candidate_runtime"
-    assert r_spec_cards[0]["ready_for_isolated_training_spec"] is True
-    assert r_spec_cards[0]["ready_for_training_run"] is False
-    assert r_spec_cards[0]["first_pass_traders"] == "stable、trend"
-    assert r_spec_cards[0]["expansion_traders"] == "opportunistic、explorer"
-    assert r_spec_cards[0]["candidate_implementation_ready"] is False
-    r_result_cards = out["distribution_r_track_isolated_training_result_cards"]
-    assert len(r_result_cards) == 1
-    assert r_result_cards[0]["status"] == "ready_for_manual_result_review"
-    assert r_result_cards[0]["ready_for_manual_result_review"] is True
-    assert r_result_cards[0]["ready_for_expansion_discussion"] is False
-    assert r_result_cards[0]["formal_use_allowed"] is False
-    assert r_result_cards[0]["requested_traders"] == "stable、trend"
-    assert r_result_cards[0]["minimum_pass_traders"] == "stable"
-    assert r_result_cards[0]["must_not_read_as"] == "formal_rl_promotion_decision、formal_rl_cutover"
-    trader_rows = r_result_cards[0]["trader_rows"]
-    assert len(trader_rows) == 2
-    assert trader_rows[0]["trader_type"] == "stable"
-    assert trader_rows[0]["quality_gate_passed"] == "是"
-    assert trader_rows[0]["profitability_after_fee"] == "0.0180"
-    assert trader_rows[1]["trader_type"] == "trend"
-    assert trader_rows[1]["compare_quality_gate_passed"] == "否"
-    assert trader_rows[1]["minimum_pass_conditions_met"] == "否"
-    r_compare_cards = out["distribution_r_track_baseline_compare_cards"]
-    assert len(r_compare_cards) == 1
-    assert r_compare_cards[0]["status"] == "ready_for_manual_baseline_compare_review"
-    assert r_compare_cards[0]["ready_for_manual_review"] is True
-    assert r_compare_cards[0]["candidate_better_count"] == "1"
-    assert r_compare_cards[0]["baseline_available_trader_count"] == "2"
-    assert r_compare_cards[0]["all_baseline_available"] == "是"
-    compare_rows = r_compare_cards[0]["compare_rows"]
-    assert len(compare_rows) == 1
-    assert compare_rows[0]["trader_type"] == "stable"
-    assert compare_rows[0]["verdict"] == "candidate_better"
-    assert compare_rows[0]["delta_profitability_after_fee"] == "0.0080"
-    d_pre_review_cards = out["distribution_d_track_formal_pre_review_cards"]
-    assert len(d_pre_review_cards) == 1
-    assert d_pre_review_cards[0]["review_status"] == "ready_for_manual_formal_explanation_review"
-    assert d_pre_review_cards[0]["ready_for_manual_formal_review"] is True
-    assert d_pre_review_cards[0]["manual_signoff_required"] is True
-    assert d_pre_review_cards[0]["recommended_usage_boundary"] == "manual_formal_review_only"
+    assert "distribution_r_track_pre_review_cards" not in out
+    assert "distribution_r_track_no_write_ablation_cards" not in out
+    assert "distribution_r_track_isolated_training_spec_cards" not in out
+    assert "distribution_r_track_isolated_training_result_cards" not in out
+    assert "distribution_r_track_baseline_compare_cards" not in out
+    assert "distribution_d_track_formal_pre_review_cards" not in out

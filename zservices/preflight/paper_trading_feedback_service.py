@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -82,8 +82,6 @@ def _try_compute_recent_plan_coverage(
         return None
 
     try:
-        from datetime import date, timedelta
-
         try:
             end_d = date.fromisoformat(we)
         except ValueError:

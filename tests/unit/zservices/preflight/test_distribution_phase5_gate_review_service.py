@@ -45,18 +45,6 @@ def test_generate_distribution_phase5_gate_review_summarizes_current_track_signa
         },
     )
     _write_json(
-        _track_root_under(runtime_root, "s") / "distribution_s_track_selector_compare_last.json",
-        {
-            "as_of_date": as_of,
-            "status": "ready",
-            "summary": {
-                "baseline_candidate_count": 4,
-                "dropped_high_risk_count": 2,
-                "delta_future_return_5d_mean": 0.03,
-            },
-        },
-    )
-    _write_json(
         _track_root_under(runtime_root, "r") / "distribution_r_track_observation_candidate_last.json",
         {
             "as_of_date": as_of,
@@ -92,17 +80,18 @@ def test_generate_distribution_phase5_gate_review_summarizes_current_track_signa
     assert out["producer_version"] == PRODUCER_VERSION
     assert out["status"] == "ready"
     assert out["formal_use_allowed"] is False
-    assert "s_track" in out["summary"]["positive_tracks"]
-    assert "r_track" in out["summary"]["positive_tracks"]
-    assert "d_track" in out["summary"]["positive_tracks"]
+    assert "s_track" not in out["summary"]["positive_tracks"]
+    assert "r_track" not in out["summary"]["positive_tracks"]
+    assert "d_track" not in out["summary"]["positive_tracks"]
     assert out["summary"]["blocker_tracks"] == []
-    assert set(out["summary"]["caution_tracks"]) == {"t_track", "s_track", "r_track", "d_track"}
+    assert out["summary"]["caution_tracks"] == ["t_track"]
     assert out["summary"]["ready_for_manual_review_tracks"] == []
+    assert out["summary"]["optional_retired_candidate_tracks"] == ["s_track", "r_track", "d_track"]
     assert out["summary"]["decision_hint"] == "still_research_only_wait_more_evidence"
     assert out["track_reviews"]["t_track"]["promotion_view"] == "needs_long_window_replay"
-    assert out["track_reviews"]["s_track"]["promotion_view"] == "positive_research_signal_but_sample_thin"
-    assert out["track_reviews"]["r_track"]["promotion_view"] == "candidate_ready_for_isolated_ablation"
-    assert out["track_reviews"]["d_track"]["promotion_view"] == "positive_research_signal_but_sample_thin"
+    assert "s_track" not in out["track_reviews"]
+    assert "r_track" not in out["track_reviews"]
+    assert "d_track" not in out["track_reviews"]
     assert (runtime_root / "research" / "distribution_phase5" / "distribution_phase5_gate_review_last.json").exists()
     assert any((runtime_root / "research" / "distribution_phase5" / "distribution_phase5_gate_review_history").glob("*.json"))
 
@@ -118,14 +107,15 @@ def test_generate_distribution_phase5_gate_review_marks_missing_tracks_as_insuff
     )
 
     assert out["status"] == "ready"
-    assert set(out["summary"]["insufficient_tracks"]) == {"t_track", "s_track", "r_track", "d_track"}
-    assert set(out["summary"]["blocker_tracks"]) == {"t_track", "s_track", "r_track", "d_track"}
+    assert out["summary"]["insufficient_tracks"] == ["t_track"]
+    assert out["summary"]["blocker_tracks"] == ["t_track"]
     assert out["summary"]["caution_tracks"] == []
     assert out["summary"]["ready_for_manual_review_tracks"] == []
+    assert out["summary"]["optional_retired_candidate_tracks"] == ["s_track", "r_track", "d_track"]
     assert out["summary"]["decision_hint"] == "still_research_only_blockers_present"
-    assert out["track_reviews"]["s_track"]["promotion_view"] == "insufficient_evidence"
-    assert out["track_reviews"]["r_track"]["promotion_view"] == "insufficient_evidence"
-    assert out["track_reviews"]["d_track"]["promotion_view"] == "insufficient_evidence"
+    assert "s_track" not in out["track_reviews"]
+    assert "r_track" not in out["track_reviews"]
+    assert "d_track" not in out["track_reviews"]
 
 
 def test_build_distribution_phase5_gate_review_summary_extracts_manual_review_tracks() -> None:
@@ -138,19 +128,16 @@ def test_build_distribution_phase5_gate_review_summary_extracts_manual_review_tr
         "summary": {
             "summary_line": "Phase 5 当前只做 research-only 分轨门槛读板，不产生任何正式放行结论。",
             "decision_hint": "ready_for_track_specific_manual_review_only",
-            "positive_tracks": ["t_track", "r_track"],
-            "insufficient_tracks": ["d_track"],
+            "positive_tracks": ["t_track"],
+            "insufficient_tracks": [],
             "blocker_tracks": [],
-            "caution_tracks": ["s_track"],
-            "ready_for_manual_review_tracks": ["t_track", "r_track"],
+            "caution_tracks": [],
+            "ready_for_manual_review_tracks": ["t_track"],
+            "optional_retired_candidate_tracks": ["s_track", "r_track", "d_track"],
             "formal_promotion_allowed": False,
         },
         "track_reviews": {
             "t_track": {"promotion_view": "long_window_positive_but_still_research_only", "summary_line": "T轨长窗转正。"},
-            "r_track": {
-                "promotion_view": "isolated_no_write_ablation_positive_readout",
-                "summary_line": "R轨可讨论进入下一步隔离设计。",
-            },
         },
     }
 
@@ -158,10 +145,11 @@ def test_build_distribution_phase5_gate_review_summary_extracts_manual_review_tr
 
     assert out["status"] == "ready"
     assert out["decision_hint"] == "ready_for_track_specific_manual_review_only"
-    assert out["ready_for_manual_review_tracks"] == ["t_track", "r_track"]
+    assert out["ready_for_manual_review_tracks"] == ["t_track"]
+    assert out["optional_retired_candidate_tracks"] == ["s_track", "r_track", "d_track"]
     assert out["track_review_summaries"][0]["track_id"] == "t_track"
     assert out["track_review_summaries"][0]["promotion_view"] == "long_window_positive_but_still_research_only"
-    assert out["track_review_summaries"][2]["track_id"] == "r_track"
+    assert len(out["track_review_summaries"]) == 1
 
 
 def test_generate_distribution_phase5_gate_review_prefers_t_track_long_window_payload(tmp_path: Path) -> None:
@@ -243,7 +231,7 @@ def test_generate_distribution_phase5_gate_review_marks_t_track_long_window_posi
     assert "t_track" in out["summary"]["ready_for_manual_review_tracks"]
 
 
-def test_generate_distribution_phase5_gate_review_prefers_s_track_backfill_payload(tmp_path: Path) -> None:
+def test_generate_distribution_phase5_gate_review_ignores_retired_s_track_payloads(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     as_of = "2026-05-30"
     _write_json(
@@ -281,52 +269,13 @@ def test_generate_distribution_phase5_gate_review_prefers_s_track_backfill_paylo
         write=False,
     )
 
-    assert out["track_reviews"]["s_track"]["promotion_view"] == "positive_research_signal_with_long_window_support"
-    assert out["track_reviews"]["s_track"]["key_metrics"]["replayed_window_count"] == 120
+    assert "s_track" not in out["track_reviews"]
+    assert "s_track" not in out["summary"]["positive_tracks"]
+    assert "s_track" not in out["summary"]["ready_for_manual_review_tracks"]
+    assert out["summary"]["optional_retired_candidate_tracks"] == ["s_track", "r_track", "d_track"]
 
 
-def test_generate_distribution_phase5_gate_review_prefers_s_track_soft_downweight_metrics(
-    tmp_path: Path,
-) -> None:
-    runtime_root = tmp_path / "runtime_data"
-    as_of = "2026-05-30"
-    _write_json(
-        runtime_root / "research" / "distribution_s_track" / "distribution_s_track_backfill_last.json",
-        {
-            "as_of_date": as_of,
-            "status": "ready",
-            "summary": {
-                "replayed_window_count": 120,
-                "actionable_window_count": 12,
-                "improved_window_count": 2,
-                "improved_window_rate": 0.1667,
-                "dropped_high_risk_count": 25,
-                "delta_future_return_5d_mean": -0.02,
-                "risk_downweighted_symbol_count": 40,
-                "downweighted_actionable_window_count": 18,
-                "downweighted_improved_window_count": 13,
-                "downweighted_improved_window_rate": 0.7222,
-                "delta_downweighted_vs_baseline_future_return_5d_mean": 0.015,
-            },
-        },
-    )
-
-    out = generate_distribution_phase5_gate_review(
-        runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_phase5",
-        as_of_date=as_of,
-        write=False,
-    )
-
-    s_review = out["track_reviews"]["s_track"]
-    assert s_review["promotion_view"] == "positive_research_signal_with_long_window_support"
-    assert s_review["key_metrics"]["evidence_mode"] == "soft_downweight"
-    assert s_review["key_metrics"]["effective_delta_future_return_5d_mean"] == 0.015
-    assert s_review["key_metrics"]["effective_actionable_window_count"] == 18
-    assert "s_track" in out["summary"]["positive_tracks"]
-
-
-def test_generate_distribution_phase5_gate_review_prefers_d_track_backfill_payload(tmp_path: Path) -> None:
+def test_generate_distribution_phase5_gate_review_ignores_retired_d_track_payloads(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     as_of = "2026-05-30"
     _write_json(
@@ -365,11 +314,13 @@ def test_generate_distribution_phase5_gate_review_prefers_d_track_backfill_paylo
         write=False,
     )
 
-    assert out["track_reviews"]["d_track"]["promotion_view"] == "positive_research_signal_with_long_window_support"
-    assert out["track_reviews"]["d_track"]["key_metrics"]["replayed_window_count"] == 120
+    assert "d_track" not in out["track_reviews"]
+    assert "d_track" not in out["summary"]["positive_tracks"]
+    assert "d_track" not in out["summary"]["ready_for_manual_review_tracks"]
+    assert "d_track" in out["summary"]["optional_retired_candidate_tracks"]
 
 
-def test_generate_distribution_phase5_gate_review_prefers_r_track_backfill_payload(tmp_path: Path) -> None:
+def test_generate_distribution_phase5_gate_review_ignores_retired_r_track_backfill_payload(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     as_of = "2026-05-30"
     _write_json(
@@ -409,12 +360,13 @@ def test_generate_distribution_phase5_gate_review_prefers_r_track_backfill_paylo
         write=False,
     )
 
-    assert out["track_reviews"]["r_track"]["promotion_view"] == "candidate_ready_for_isolated_ablation_with_long_window_support"
-    assert out["track_reviews"]["r_track"]["key_metrics"]["replayed_window_count"] == 120
-    assert "r_track" in out["summary"]["positive_tracks"]
+    assert "r_track" not in out["track_reviews"]
+    assert "r_track" not in out["summary"]["positive_tracks"]
+    assert "r_track" not in out["summary"]["ready_for_manual_review_tracks"]
+    assert "r_track" in out["summary"]["optional_retired_candidate_tracks"]
 
 
-def test_generate_distribution_phase5_gate_review_prefers_r_track_no_write_ablation_readout(
+def test_generate_distribution_phase5_gate_review_ignores_retired_r_track_no_write_ablation_readout(
     tmp_path: Path,
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
@@ -470,11 +422,7 @@ def test_generate_distribution_phase5_gate_review_prefers_r_track_no_write_ablat
         write=False,
     )
 
-    assert out["track_reviews"]["r_track"]["promotion_view"] == "isolated_no_write_ablation_positive_readout"
-    assert out["track_reviews"]["r_track"]["key_metrics"]["verdict_status"] == "worth_isolated_training_experiment"
-    assert out["track_reviews"]["r_track"]["key_metrics"]["ready_for_training_run"] is False
-    assert out["track_reviews"]["r_track"]["candidate_contract"]["recommended_feature_names"] == [
-        "distribution_risk_score",
-        "confidence_score",
-    ]
-    assert "r_track" in out["summary"]["positive_tracks"]
+    assert "r_track" not in out["track_reviews"]
+    assert "r_track" not in out["summary"]["positive_tracks"]
+    assert "r_track" not in out["summary"]["ready_for_manual_review_tracks"]
+    assert "r_track" in out["summary"]["optional_retired_candidate_tracks"]

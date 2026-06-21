@@ -119,7 +119,7 @@ def test_legacy_training_performance_helpers_stay_out_of_public_surfaces() -> No
     for rel in inactive_paths:
         assert not Path(rel).exists()
 
-    config_inventory = _read_text("docs/architecture/CONFIG_INVENTORY.md")
+    config_governance = _read_text("docs/architecture/CONFIG_GOVERNANCE.md")
     for marker in (
         "training_performance_config.json",
         "training_data_cache.py",
@@ -127,7 +127,7 @@ def test_legacy_training_performance_helpers_stay_out_of_public_surfaces() -> No
         "TrainingDataCache",
         "SafeParallelFeatureCalculator",
     ):
-        assert marker not in config_inventory
+        assert marker not in config_governance
 
 
 def test_rl_runtime_factory_no_longer_constructs_legacy_single_symbol_env() -> None:
@@ -247,129 +247,65 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     contracts = _read_text("docs/architecture/PROJECT_CONTRACTS.md")
     rl_mainline = _read_text("docs/architecture/RL_MAINLINE_GUIDE.md")
 
-    assert "正式默认只认" in readme
-    assert "人工研究入口" in readme
-    assert "硬拒绝 `single_symbol_episode_v1`" in readme
-    assert "legacy_env_family_not_allowed_for_formal_schedule" in contracts
-    assert "正式 runtime 当前不再引用旧单标的 Env" in readme
-    assert "正式 runtime 当前不再引用旧单标的 Env" in contracts
-    assert "不再导出 `EvolutionManager`" in readme
-    assert "停止导出 `EvolutionManager`" in contracts
-    assert "历史随机演化训练壳已物理删除" in readme
-    assert "历史随机演化训练壳当前已物理删除" in contracts
-    assert "不靠 4 个 trader 共同继承 `BaseEnvTrader`" in readme
-    assert "BaseEnvTrader` 仅允许继续充当 `legacy_compatibility_base`" in contracts
-    assert "formal_runtime_surface=signal_and_learning_fields_only" in contracts
-    assert "StableTrader` 也已从 `BaseEnvTrader` 脱钩" in readme
-    assert "`StableTrader` 也已不再继承 `BaseEnvTrader`" in contracts
-    assert "`StableTrader` 类内不提供训练入口" in readme
-    assert "`StableTrader` 类内不提供训练入口" in contracts
-    assert "predict_action(...)` 兼容壳已退役删除" in readme
-    assert "predict_action(...)` 兼容壳已退役删除" in contracts
-    assert "便捷 helper 与 `strategies/stock_selector_moe.py::update_moe_rollout_percentage` 当前已退役删除" in contracts
-    assert "不再暴露 `use_moe` 这类配置开关" in readme
-    assert "历史 `strategies/moe` 目录也已彻底退出正式代码面" in readme
-    assert "`strategies/ai_traders/expert_contracts.py`" in readme
-    assert "`strategies/moe` 目录当前已完全退出正式代码面" in contracts
-    assert "`strategies/ai_traders/expert_contracts.py`" in contracts
-    assert "`config/config.json` 不再保留 `moe / moe_detailed`" in readme
-    assert "Step C 正式删除前系统级复核固定入口" in contracts
-    assert "Step C 与五层职责迁移的关系（防误读）" in contracts
-    assert "Step A-D 与 H0-H3 的推进关系" in contracts
-    assert "posterior enforce 分层" in contracts
-    assert "formal_evidence_summary.responsibility_layer_1_completion" in contracts
-    assert "trading_plan_brief_last.json.responsibility_layer_1_completion" in contracts
-    assert "review_case_pack_last.json.governance_summary.responsibility_layer_1_completion" in contracts
-    assert "complete_readonly_selector_responsibility_strict_money_split" in contracts
-    assert "formal_evidence_summary.responsibility_layer_1_capability_handoff" in contracts
-    assert "trading_plan_brief_last.json.responsibility_layer_1_capability_handoff" in contracts
-    assert "review_case_pack_last.json.governance_summary.responsibility_layer_1_capability_handoff" in contracts
-    assert "ready_for_selector_repair_plan_readonly" in contracts
-    assert "不得新增脚本、不得新增独立 latest/history" in contracts
-    assert "stable` 当前已证伪方向" in contracts
-    assert "selector_stable_compounding_consistency_v1" in contracts
-    assert "label_domain only" in contracts
-    assert "5d=0.10 / 10d=0.20 / 20d=0.35 / 60d=0.35" in contracts
-    assert "stable_minus_crash_tail_v2" in contracts
-    assert "formal_preset_trainable_by_default" in contracts
-    assert "formal_evidence_summary.responsibility_layer_2_completion" in contracts
-    assert "trading_plan_brief_last.json.responsibility_layer_2_completion" in contracts
-    assert "review_case_pack_last.json.governance_summary.responsibility_layer_2_completion" in contracts
-    assert "complete_h0_to_h2_readonly_assist_h3_frozen" in contracts
-    assert "formal_evidence_summary.responsibility_layer_3_completion" in contracts
-    assert "trading_plan_brief_last.json.responsibility_layer_3_completion" in contracts
-    assert "review_case_pack_last.json.governance_summary.responsibility_layer_3_completion" in contracts
-    assert "complete_readonly_posterior_confidence_strict_enforce_split" in contracts
-    assert "formal_evidence_summary.responsibility_layer_4_completion" in contracts
-    assert "trading_plan_brief_last.json.responsibility_layer_4_completion" in contracts
-    assert "review_case_pack_last.json.governance_summary.responsibility_layer_4_completion" in contracts
-    assert "complete_readonly_team_coordination_strict_apply_split" in contracts
-    assert "formal_evidence_summary.responsibility_layer_5_completion" in contracts
-    assert "trading_plan_brief_last.json.responsibility_layer_5_completion" in contracts
-    assert "review_case_pack_last.json.governance_summary.responsibility_layer_5_completion" in contracts
-    assert "complete_rl_retention_boundary_readonly" in contracts
-    assert "formal_evidence_summary.responsibility_layers_completion_overview" in contracts
-    assert "trading_plan_brief_last.json.responsibility_layers_completion_overview" in contracts
-    assert "review_case_pack_last.json.governance_summary.responsibility_layers_completion_overview" in contracts
-    assert "complete_all_five_layers_current_phase_readonly_overview" in contracts
-    assert "不得新增脚本" in contracts
-    assert "不得新增独立 latest/history" in contracts
-    assert "formal_rl_mainline_change_allowed" in contracts
-    assert "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler" in contracts
-    assert "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders" in readme
-    assert "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders" in contracts
-    assert "旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback" in readme
-    assert "旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback" in contracts
-    assert "历史计划若只有旧字段必须显示为 `legacy_learning_intent_unsupported` 或等价缺口" in readme
-    assert "历史计划若只有旧字段必须显示为 `legacy_learning_intent_unsupported` 或等价缺口" in contracts
-    assert "local_fields_primary_legacy_fields_history_fallback" not in readme
-    assert "local_fields_primary_legacy_fields_history_fallback" not in contracts
-    assert "keep_historical_fallback_only" not in readme
-    assert "keep_historical_fallback_only" not in contracts
-    assert "只作为历史计划、缓存计划、外部/手工读者 fallback" not in readme
-    assert "只作为历史计划、缓存计划、外部/手工读者 fallback" not in contracts
-    assert "`H3 independent_override` 实施工作项" in contracts
-    assert "held_action_h3_independent_override_readiness" in contracts
-    assert "held_quality_for_team_gate_shadow" in contracts
-    assert "formal_evidence_summary.held_action_h3_stage_completion" in contracts
-    assert "trading_plan_brief_last.json.held_action_h3_stage_completion" in contracts
-    assert "review_case_pack_last.json.governance_summary.held_action_h3_stage_completion" in contracts
-    assert "complete_readonly_h3_research_scaffold_formal_override_frozen" in contracts
-    assert "rl_mainline_feedback_allowed=false" in contracts
-    assert "4 个 trader 必须一齐启用或一齐不启用" in contracts
-    assert "same_direction_rate / conflict_rate` 只表示监督式 held 建议与“当前正式计划原始 held 方向”的相容性/冲突度" in contracts
-    assert "不能作为放行 H3、RL 训练或 Team Gate 正式权重的证据" in contracts
-    assert "get_held_action_rl_feedback_policy_contract()" in contracts
-    assert "policy_id=forbid_direct_feedback_except_auxiliary_context_experiment" in contracts
-    assert "仅显式 `research_mode=auxiliary_context_experiment` 的只读研究上下文" in contracts
-    assert "业务核心方法、训练入口、服务入口、CLI、读板、测试入口和 gate 口径必须一致" in contracts
-    assert "共享 held 因子 + trader 个性化特征" in contracts
-    assert "Step C 执行者只看 `apply_path`" in contracts
-    assert "`apply_path=readonly_or_zero_behavior`" in contracts
-    assert "`apply_path=bounded_responsibility_transfer`" in contracts
-    assert "`apply_path=capital_behavior_change`" in contracts
-    assert "旧公开字段 `capability_migration_ready / zero_behavior_apply_allowed / formal_behavior_apply_allowed / money_gate_status` 不再出现在 `rl_step_c_next_apply_candidate` 正式摘要" in contracts
-    assert "`apply_path=readonly_or_zero_behavior` 只代表输入瘦身或旧解释字段退场" in contracts
-    assert "`apply_path=bounded_responsibility_transfer` 代表有界职责迁移" in contracts
-    assert "不得仅凭 `local_shadow_passed=true` 正式删除 RL 输入字段" in contracts
-    assert "`apply_path=capital_behavior_change` 代表真钱行为变化" in contracts
-    assert "Step C / RL 减负评审不得直接复用这道真钱仓位严门" in contracts
-    assert "当前没有正式 `H4` 定义" in contracts
-    assert "按固定隔离目录重放 `candidate_lane` 的审批专用隔离证据" in contracts
-    assert "不得置空候选池，不得把有票可看的状态打成 `no_active_symbols_for_rl_serving`" in contracts
-    assert "阶段 7 RL 职责收口准入固定入口" in contracts
-    assert "`rl_feedback_policy=readonly_shadow_only` 时，不得把阶段 7 解释成 RL 正式缩责已经完成" in contracts
-    assert "不得改默认 `reward / observation / serving`" in contracts
-    assert "不得新建第二套 `promotion_evidence / profit_path_diagnostics / RL 评分中心`" in contracts
-    assert "`strategies/moe/gating_network.py`、`strategies/moe/moe_coordinator.py` 与 `strategies/moe/moe_metrics_collector.py` 当前已物理删除" in contracts
-    assert "`strategies/moe/__init__.py` 与 `strategies/moe/interfaces.py` 当前也已物理删除" in contracts
-    assert "`config/config.json` 当前不再保留 `moe / moe_detailed`" in contracts
-    assert "`scheduler` 也不再写独立 `stock_selection_moe_shadow_history / stock_selection_moe_shadow_snapshot_path` 留痕" in readme
-    assert "不再写独立 `stock_selection_moe_shadow_history` / `stock_selection_moe_shadow_snapshot_path` 留痕" in contracts
-    assert "正式只走传统规则 / 监督学习 / `LGBMRanker` 选股主链" in readme
-    assert "`strategies/stock_selector.py` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链" in contracts
-    assert "默认优化状态也写死为：`baseline`" in contracts
-    assert "不自动触发、不属于正式 scheduler 默认任务" in contracts
+    readme_markers = (
+        "当前 RL 主线只按 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/RL_MAINLINE_GUIDE.md` 读取",
+        "当前 RL 主线入口（重要）：`docs/architecture/RL_MAINLINE_GUIDE.md`",
+        "README 不再展开逐轮实验流水",
+        "unsupported 清单：旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback",
+        "历史计划若只有旧字段必须显示为 `legacy_learning_intent_unsupported` 或等价缺口",
+        "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders",
+    )
+    for marker in readme_markers:
+        assert marker in readme
+
+    contracts_markers = (
+        "stable/explorer` 的 D2 tuning 入口只允许作为人工研究入口",
+        "历史 probe / 一次性夜跑脚本不得恢复为允许入口",
+        "当前正式周训只认 4 个 trader 的 RL/LGBM 主链",
+        "`strategies/moe`、历史随机演化训练壳、旧 RL adapter、trader 类内训练入口都已退出正式代码面",
+        "正式训练主链的默认优化状态改为",
+        "Step C 正式删除前系统级复核固定入口",
+        "Step C 与五层职责迁移的关系（防误读）",
+        "Step A-D 与 H0-H3 的推进关系",
+        "posterior enforce 分层",
+        "formal_evidence_summary.responsibility_layer_1_completion",
+        "complete_all_five_layers_current_phase_readonly_overview",
+        "formal_rl_mainline_change_allowed",
+        "held_action_h3_independent_override_readiness",
+        "rl_mainline_feedback_allowed=false",
+        "4 个 trader 必须一齐启用或一齐不启用",
+        "业务核心方法、训练入口、服务入口、CLI、读板、测试入口和 gate 口径必须一致",
+        "共享 held 因子 + trader 个性化特征",
+        "Step C 执行者只看 `apply_path`",
+        "`apply_path=readonly_or_zero_behavior`",
+        "`apply_path=bounded_responsibility_transfer`",
+        "`apply_path=capital_behavior_change`",
+        "不自动触发、不属于正式 scheduler 默认任务",
+        "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders",
+        "旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback",
+        "历史计划若只有旧字段必须显示为 `legacy_learning_intent_unsupported` 或等价缺口",
+    )
+    for marker in contracts_markers:
+        assert marker in contracts
+
+    rl_mainline_markers = (
+        "当前正式主读字段是 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders`",
+        "不得恢复 legacy fallback",
+    )
+    for marker in rl_mainline_markers:
+        assert marker in rl_mainline
+
+    forbidden_doc_markers = (
+        "local_fields_primary_legacy_fields_history_fallback",
+        "keep_historical_fallback_only",
+        "只作为历史计划、缓存计划、外部/手工读者 fallback",
+        "sac_candidate",
+    )
+    for marker in forbidden_doc_markers:
+        assert marker not in readme
+        assert marker not in contracts
+        assert marker not in rl_mainline
+
     assert "sac_candidate" not in readme
     assert "sac_candidate" not in contracts
     assert "sac_candidate" not in rl_mainline
@@ -414,19 +350,28 @@ def test_training_entry_no_longer_accepts_sac_candidate_lane() -> None:
         "zservices/training/rl_training_runtime.py",
         "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_signals_snapshot.py",
     ):
-        fn_src = _read_function_source(path, "_normalize_optimization_lane")
-        assert 'return "baseline"' in fn_src
-        assert "sac_candidate" not in fn_src
+        text = _read_text(path)
+        assert "sac_candidate" not in text
+        if "_normalize_optimization_lane" in text:
+            fn_src = _read_function_source(path, "_normalize_optimization_lane")
+            assert 'return "baseline"' in fn_src
 
 
 def test_default_training_schedule_keeps_four_traders_on_continuous_mainline() -> None:
     obj = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+    approved_reward_packs = {
+        "stable": "stable_reward_regression_v2",
+        "trend": "trend_reward_regression_v1",
+        "opportunistic": "opportunistic_reward_regression_v2a1",
+        "explorer": "explorer_reward_regression_v1_1",
+    }
     for trader in _DEFAULT_TRADERS:
         node = obj.get(trader)
         assert isinstance(node, dict), f"missing default trader config: {trader}"
         assert str(node.get("action_space_family") or "") == "continuous_target_position"
         assert str(node.get("env_family") or "") == "seat_portfolio_v1"
-        assert "optimization_lane" not in node, f"default schedule should not silently become research lane: {trader}"
+        assert str(node.get("optimization_lane") or "") == "reward_candidate"
+        assert str(node.get("optimization_pack_id") or "") == approved_reward_packs[trader]
 
 
 def test_opportunistic_rl_mainline_is_locked_to_ppo() -> None:

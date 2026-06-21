@@ -11,6 +11,7 @@
 > - 配置层治理、缓存治理与逐文件清单入口：`docs/architecture/CONFIG_GOVERNANCE.md`。
 > - 异常处理策略治理入口：`docs/architecture/EXCEPTION_HANDLING_GOVERNANCE.md`。
 > - Scheduler 渐进委托化治理与 Phase 1 核心拆分入口：`docs/architecture/SCHEDULER_GRADUAL_DELEGATION_GOVERNANCE.md`。
+> - 快速阅读导引：`docs/architecture/PROJECT_CONTRACTS_READING_GUIDE.md`，只提供阅读顺序和专题索引，不替代本文契约。
 ---
 0.0 历史归档文档治理口径（2026-06-04，强约束）
 - 当前正式语义
@@ -159,234 +160,36 @@
 - 当前正式语义
   - `distribution_risk_fact` 当前仍只允许作为 `fix-yj-1` 的 research-only 共享契约。
   - `distribution_plan_adjustment` 当前允许 3 档边界语义：
-    - `research_only`：只做 diff / history / UI 对照
-    - `formal_candidate`：允许生成候选正式语义，但 `default` 仍保持 `baseline`
-    - `formal_active`：仅在明确签出后，才允许 `default = final`
+    - `research_only`：只做 diff / history / UI 对照。
+    - `formal_candidate`：允许生成候选正式语义，但 `default` 仍保持 `baseline`。
+    - `formal_active`：仅在明确签出后，才允许 `default = final`。
   - `distribution_risk_daily_snapshot` 是 `P0-M4.2` 的 research-only 上游快照，只负责把 `structure_intent` 同源 `distribution_risk_score` 抽成逐票逐日 SSOT 前置快照。
   - 这两份契约的目标是先统一 `T/S/R/D` 四轨字段名、latest/history 语义和 `NULL` 解释，避免各轨各写一套。
   - 在 `T轨` 正式签出前，`distribution_risk_fact` 不得直接改变正式交易计划、订单、仓位、scheduler 主循环、RL observation/reward/action/label/serving、模型 latest/history/manifest。
   - `distribution_plan_adjustment` 即使已支持 `formal_candidate / formal_active` 代码语义，也不得被未签出的调度入口自动调用；当前若无显式签出，默认仍按 `research_only` 理解。
-  - 当前允许新增的最小正式化前复核产物仅限：
-    - `runtime_data/research/distribution_t_track/distribution_t_track_formal_pre_review_last.json`
-    - `runtime_data/research/distribution_t_track/distribution_t_track_formal_pre_review_history/*.json`
-  - 该产物固定是 `research-only / pre-review`：
-    - 只回答"当前 `T轨` 是否已具备进入 `formal_candidate` 的人工复核条件"
-    - 允许只读模拟 `formal_candidate / formal_active` 两档边界
-    - 不允许自动切 `default`
-    - 不允许替代正式人工签出
-    - 不允许单独得出 `formal_active` 自动放行结论
-    - 固定只读承接消费者：
-      - `runtime_data/trading_plan_brief_last.json.distribution_t_track_formal_pre_review`
-      - `runtime_data/review/review_case_pack_last.json.governance_summary.distribution_t_track_formal_pre_review`
-      - `runtime_data/review/review_case_pack_last.json.governance_summary.analysis_appendix_references[*].key=distribution_t_track_formal_pre_review`
-      - `人工审核中心 pending item: distribution_t_track_formal_pre_review:{report_id}`
-    - 上述消费者只允许摘录：
-      - `review_status / recommended_usage_boundary / formal_candidate_ready / formal_active_ready`
-      - `manual_signoff_required / summary_line / blocking_reasons`
-      - `candidate_preview_status / active_preview_status`
-    - 不得把上述只读摘要解释成：
-      - `formal_active` 已自动放行
-      - `default` 已可自动切换
-      - 人工签出已可省略
-    - 当前允许的最小正式受控入口：
-      - `task_request_inbox -> trader_plan_export request -> TRADER_PLAN_EXPORT handler`
-      - 当前 `zui/pages/trading_plan_page.py` 可作为该 request 的显式 UI 提交端
-    - 仅当 task metadata 显式带上以下开关时，才允许触发 `distribution_plan_adjustment`：
-      - `distribution_t_track_adjustment_enabled=true`
-      - `distribution_t_track_usage_boundary=research_only | formal_candidate | formal_active`
-      - 可选：
-        - `distribution_t_track_refresh_trading_plan_brief=true|false`
-        - `distribution_t_track_refresh_daily_signals=true|false`
-    - 默认关闭；不得因为 `TRADER_PLAN_EXPORT` 正常执行就隐式跑 `T轨` 修订。
-    - 该入口复用既有 `TRADER_PLAN_EXPORT` 主链，不新增第二套正式计划导出任务类型。
-    - 当前允许的最小自动生产入口：
-      - `schedule_job_id=distribution_t_track_pre_open_adjustment`
-      - 固定 `09:00 mon-fri`
-      - 固定只在当日 `trading_plan_default.json` 已存在时才创建 `TRADER_PLAN_EXPORT`
-      - 固定 `plan_generation.mode=read_only`
-      - 固定 `distribution_t_track_usage_boundary=formal_active`
-    - 固定 `distribution_t_track_formal_active_auto_signoff_approved=true`
-    - 固定不自动刷新 `trading_plan_brief / daily_signals`
-  - 该自动入口在 `formal_pre_review` ready 时会自动切到 `formal_active`，否则仍 fail-closed 到 `formal_candidate`，但不再停留在纯 `research_only` 留痕。
-  - `2026-06-16` 生命周期复核（强约束）：
-    - `T轨`：仍在发挥作用，且已具备受护栏约束的自动盘前入口；不得退役。
-    - `D轨`：仍有 `formal_pre_review` 只读复核价值；当前只允许 research-only / 人工复核前置，不得接正式执行。
-    - `R轨`：仍保留 research-only 隔离训练与结果读板价值；当前冻结在研究侧，不作为推荐主推进线，更不得漂进正式训练默认口径。
-    - `S轨`：仍保留 selector compare / backfill 的 research-only 证据价值；当前没有正式消费者，不得误读成正式调仓或正式训练接线。
-    - 退役条件统一为：调用方清零、读板入口移除、README/契约不再点名、且删除不会损失当前正式/人工复核问题回答能力；在满足前，统一按“保留但分层冻结”理解。
-  - 当前允许新增的最小 `R轨` 隔离训练实验规格承接产物仅限：
-    - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_spec_review_last.json`
-    - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_spec_review_history/*.json`
-  - 该产物固定是 `research-only / spec-review`：
-    - 只回答"如果下一步要开 `R轨` 隔离训练实验，首轮 trader 范围、候选 observation 草案、产物隔离、验证指标和 rollback 边界是什么"
-    - 只允许复用 `distribution_r_track_isolated_ablation_pre_review` 与 `distribution_r_track_no_write_ablation_readout` 的只读结论
-    - 不允许启动训练
-    - 不允许写 candidate artifact
-    - 不允许注册 runtime profile
-    - 不允许改正式 `observation / reward / action / label / serving`
-    - 不允许改正式 `latest / history / manifest / incumbent registry`
-    - 若当前还没有显式 candidate observation runtime / isolated writer / rollback trace 实现，必须输出阻断原因，且 `ready_for_training_run=false`
-  - 当且仅当 `distribution_r_track_isolated_training_spec_review.status=isolated_training_spec_ready` 且用户显式批准后，当前允许新增的最小 `R轨` research-only 隔离运行骨架仅限：
-    - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_observation_runtime_last.json`
-    - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_observation_runtime_history/*.json`
-    - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_isolated_training_manifest_last.json`
-    - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_isolated_training_manifest_history/*.json`
-  - 该隔离运行骨架固定是 `research-only / isolated-runtime`：
-    - 只回答"候选 observation runtime 是否已可供人工显式发起隔离训练实验，以及 rollback trace 是否齐"
-    - 必须只复用 `distribution_r_track_observation_candidate + distribution_r_track_isolated_training_spec_review`
-    - 只允许写入 `runtime_data/tmp/rl_distribution_risk_isolated_training/`
-    - 必须输出 `baseline_observation_schema_version / candidate_observation_schema_version_draft / candidate_feature_set_id_draft / recommended_feature_names / rollback_observation_schema_version / validation_scope_traders`
-    - 必须输出 `source_no_write_readout_path / source_spec_review_path / source_observation_candidate_path`
-    - 必须保留 `ready_for_runtime_profile=false / ready_for_training_run=false / ready_for_formal_promotion=false`
-    - 不允许注册 runtime profile
-    - 不允许启动训练
-    - 不允许写正式 candidate model、正式 `latest / history / manifest` 或 incumbent registry
-    - 不允许改正式 `observation / reward / action / label / serving`
-    - `candidate_implementation_ready=true` 只表示 research-only runtime/writer 骨架已齐，不代表训练已启动或允许正式切换
-  - 当且仅当 `distribution_r_track_isolated_training_spec_review.shadow_run_preflight_readiness.status=manual_isolated_run_approval_prereqs_ready` 且用户显式批准后，当前允许新增的最小 `R轨` research-only 手动隔离训练入口仅限：
-    - `tools/run_distribution_r_track_isolated_training.py`
-    - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_isolated_training_run_last.json`
-    - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_isolated_training_run_history/*.json`
-    - `runtime_data/tmp/rl_distribution_risk_isolated_training/training_runs/<run_id>/manifest.json`
-    - `runtime_data/tmp/rl_distribution_risk_isolated_training/training_history.json`
-    - `runtime_data/tmp/rl_distribution_risk_isolated_training/tmp/rl_training_progress/*.json`
-    - `runtime_data/tmp/rl_distribution_risk_isolated_training/tmp/run_receipts/*.json`
-    - `runtime_data/tmp/rl_distribution_risk_isolated_training/model_artifacts/models/*`
-    - `runtime_data/tmp/rl_distribution_risk_isolated_training/model_artifacts/metadata/*`
-  - 该手动隔离训练入口固定是 `research-only / manual-isolated-runner`：
-    - 只允许首轮 `stable + trend`
-    - 必须直接复用 `distribution_r_track_isolated_training_spec_review + run_scheduled_trader_rl_training_job`
-    - 必须强制 `runtime_dir=runtime_data/tmp/rl_distribution_risk_isolated_training`
-    - 必须强制 `registry_write_enabled=false`
-    - 必须强制 `disable_incumbent_resolution=true`
-    - 必须把模型 artifact root 与 run receipt root 都重定向到 `runtime_data/tmp/rl_distribution_risk_isolated_training/`
-    - 必须把训练结果汇总写入 `distribution_r_track_isolated_training_run_last.json + history`
-    - 不允许写 `runtime_data/training_history.json`
-    - 不允许写 `runtime_data/tmp/rl_training_batch_last.json`
-    - 不允许写 `runtime_data/trader_rl_incumbent_registry.json`
-    - 不允许更新正式 serving snapshot
-    - 不允许改正式 `observation / reward / action / label / serving`
-  - 当前允许新增的最小 `R轨` research-only 隔离训练结果读板仅限：
-    - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_last.json`
-    - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_history/*.json`
-  - 该结果读板固定是 `research-only / isolated-training-result-readout`：
-    - 只允许复用 `distribution_r_track_isolated_training_spec_review + distribution_r_track_isolated_training_run + training_runs/<run_id>/manifest.json`
-    - 只回答"首轮 stable+trend 隔离训练是否已完成、是否仍保持隔离边界、当前是否值得进入人工结果复核/扩圈讨论"
-    - 必须显式输出每个 trader 的 `manifest_path / history_path / quality_gate_passed / compare_quality_gate_passed / promotion_decision / registry_write_skip_reason / serving_model_snapshots`
-    - 必须显式输出隔离边界检查：`model_artifact_root / run_receipt_root / manifest_path / history_path` 是否都留在 `runtime_data/tmp/rl_distribution_risk_isolated_training/`
-    - `ready_for_manual_result_review=true` 只表示"结果已齐且隔离边界仍成立"，不代表正式 RL 放行
-    - `ready_for_expansion_discussion=true` 只表示"当前可人工讨论是否继续扩圈"，不代表正式 `observation` 采用或正式训练切换
-    - 当 `ready_for_manual_result_review=true` 时，允许进入 `人工审核中心 pending item: distribution_r_track_isolated_training_result:{report_id}`
-    - 不允许写正式 `training_history / latest / history / manifest / incumbent registry / serving snapshot`
-    - 不允许改正式 `observation / reward / action / label / serving`
-  - 当前允许新增的最小 `D轨` 正式化前复核产物仅限：
-    - `runtime_data/research/distribution_d_track/distribution_d_track_formal_pre_review_last.json`
-    - `runtime_data/research/distribution_d_track/distribution_d_track_formal_pre_review_history/*.json`
-  - 该产物固定是 `research-only / pre-review`：
-    - 只回答"当前 `D轨` 长窗 research-only 证据，是否已具备进入人工正式复核的条件"
-    - 只允许复用 `distribution_d_track_exit_compare + distribution_d_track_backfill + distribution_phase5_gate_review`
-    - 只允许把 `D轨` 解释层证据包装成未来 formal review 输入，不允许直接接正式 held / exit 执行链
-    - 不允许自动生成正式减仓、退出、清仓、订单或仓位动作
-    - 不允许替代人工签出
-    - 不允许单独得出正式执行放行结论
-    - `ready_for_formal_execution` 必须固定为 `false`
-    - 固定只读承接消费者：
-      - `runtime_data/trading_plan_brief_last.json.distribution_d_track_formal_pre_review`
-      - `runtime_data/review/review_case_pack_last.json.governance_summary.distribution_d_track_formal_pre_review`
-      - `runtime_data/review/review_case_pack_last.json.governance_summary.analysis_appendix_references[*].key=distribution_d_track_formal_pre_review`
-      - `人工审核中心 pending item: distribution_d_track_formal_pre_review:{report_id}`
-    - 上述消费者只允许摘录：
-      - `review_status / ready_for_manual_formal_review / ready_for_formal_execution`
-      - `manual_signoff_required / recommended_usage_boundary / summary_line / blocking_reasons`
-      - `phase5_promotion_view / replayed_window_count / actionable_window_count / delta_future_return_5d_mean / medium_reduce_hint_dominant`
-    - 不得把上述只读摘要解释成：
-      - `held / exit` 已正式接线
-      - 正式减仓 / 退出已自动放行
-      - 人工签出已可省略
-  - 当前允许复用的最小 `Phase 5` 分轨门槛摘要承接仅限既有产物：
-    - `runtime_data/research/distribution_phase5/distribution_phase5_gate_review_last.json`
-    - `runtime_data/research/distribution_phase5/distribution_phase5_gate_review_history/*.json`
-  - 该承接固定是 `research-only / gate-review`：
-    - 只回答"当前 `T/S/R/D` 哪些轨仍被阻断、哪些轨仅可继续收证、哪些轨已具备进入下一步人工研究复核的条件"
-    - 固定只读承接消费者：
-      - `runtime_data/review/review_case_pack_last.json.governance_summary.distribution_phase5_gate_review`
-      - `runtime_data/review/review_case_pack_last.json.governance_summary.analysis_appendix_references[*].key=distribution_phase5_gate_review`
-      - `晋升审核页 promotion_review` 的只读复盘摘要
-      - `人工审核中心 pending item: distribution_phase5_track_manual_review:{track_id}:{report_id}`
-    - 上述消费者只允许摘录：
-      - `summary_line / decision_hint`
-      - `positive_tracks / blocker_tracks / caution_tracks / ready_for_manual_review_tracks`
-      - `track_reviews[*].promotion_view / summary_line`
-    - 不得把上述只读摘要解释成：
-      - 任一轨已正式放行
-      - 任一轨已自动进入正式 selector / RL / held/exit 消费者
-      - `ready_for_manual_review_tracks` 已等同人工签出完成
-      - `formal_promotion_allowed=false` 可以被页面或人工审核中心自行覆盖
+  - 完整四轨边界已迁到 `docs/architecture/DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md` 的 `出货风险 T/S/R/D 四轨边界` 章节；本文只保留稳定 marker、正式红线和入口摘要。
+- 四轨生命周期摘要
+  - `T轨`：仍在发挥作用，且已具备受护栏约束的自动盘前入口；不得退役。
+  - `D轨`：已退役归档；不再进入 Phase 5 活跃门槛、RL research 主页面、人工审核待办、trading_plan_brief、review_case_pack 或 promotion review。D轨 producer / backfill / formal pre-review 实现与专属测试已删除，历史 runtime JSON 仅作追溯。
+  - `R轨`：已退役归档；不再进入 Phase 5 活跃门槛、RL research 主页面、人工审核待办、cloud review training_post_eval 提示或 offline_eval_compare canonical dispatcher，更不得进入正式训练默认口径。R轨 producer / runner / readout 实现、手动 runner 与专属测试已删除，历史 runtime JSON 仅作追溯。
+  - `S轨`：已退役归档；selector compare / backfill 实现已删除，仅保留 `optional_retired_candidate_tracks=["s_track"]` 与 archive 历史卡，不再作为 Phase 5 活跃门槛，不得误读成正式调仓或正式训练接线。
+  - 统一退役条件：调用方清零、读板入口移除、README/契约不再点名，且删除不会损失当前正式/人工复核问题回答能力。
+- 关键产物和入口摘要
+  - `T轨` formal pre-review：`runtime_data/research/distribution_t_track/distribution_t_track_formal_pre_review_last.json` 与 history；只允许作为 `trading_plan_brief`、`review_case_pack` 和人工审核中心的只读摘要。
+  - `T轨` 受控入口：`task_request_inbox -> trader_plan_export request -> TRADER_PLAN_EXPORT handler`；只有显式 metadata 带上 `distribution_t_track_adjustment_enabled=true` 与 `distribution_t_track_usage_boundary=research_only | formal_candidate | formal_active` 时才允许触发。
+  - `T轨` 自动生产入口：`schedule_job_id=distribution_t_track_pre_open_adjustment`，固定 `09:00 mon-fri`、`plan_generation.mode=read_only`、`distribution_t_track_usage_boundary=formal_active`、`distribution_t_track_formal_active_auto_signoff_approved=true`，且不自动刷新 `trading_plan_brief / daily_signals`。
+  - `R轨` spec/runtime/manual-run/result-readout 当前无实现入口；历史 runtime JSON 不得读成当前 training_post_eval 提示、正式 RL promotion、serving cutover 或正式 observation adopt。
+  - `D轨` formal pre-review 当前无实现入口；历史 runtime JSON 不得读成当前人工审核待办、正式减仓/退出策略已接线、正式执行已放行或 held 动作已被自动覆盖。
+  - `Phase 5` gate review：`runtime_data/research/distribution_phase5/distribution_phase5_gate_review_last.json` 与 history；`positive_tracks / ready_for_manual_review_tracks` 只按活跃 `T轨` 门槛计算，`S/R/D` 只作为 retired-candidate 标记，且不得解释成正式放行或人工签出完成。
 - 当前契约落点
-  - 共享代码契约：
-    - `share/contracts/distribution_risk_contracts.py`
-  - research-only 上游快照：
-    - `zservices/preflight/distribution_risk_daily_snapshot_service.py`
-  - research-only 事实 producer：
-    - `zservices/preflight/distribution_risk_fact_service.py`
-  - research-only `T轨` 盘前修订：
-    - `zservices/preflight/distribution_t_track_plan_adjustment_service.py`
-  - research-only `R轨` 隔离训练规格读板：
-    - `zservices/preflight/distribution_r_track_isolated_training_spec_review_service.py`
-  - research-only `R轨` 隔离训练 runtime / writer：
-    - `zservices/preflight/distribution_r_track_isolated_training_runtime_service.py`
-  - research-only `R轨` 手动隔离训练入口：
-    - `tools/run_distribution_r_track_isolated_training.py`
-  - research-only `R轨` 隔离训练结果读板：
-    - `zservices/preflight/distribution_r_track_isolated_training_result_readout_service.py`
-  - research-only `D轨` 正式化前复核：
-    - `zservices/preflight/distribution_d_track_formal_pre_review_service.py`
-  - research-only `Phase 5` 分轨门槛摘要：
-    - `zservices/preflight/distribution_phase5_gate_review_service.py`
-  - 版本锚点：
-    - `DISTRIBUTION_RISK_FACT_SCHEMA_VERSION`
-    - `DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION`
-- 当前固定边界
-  - `distribution_risk_daily_snapshot`
-    - 回答"某日某票的结构派发风险原始快照是什么"
-    - 当前固定来源优先级：
-      - `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + history`
-      - legacy `runtime_data/tmp/structure_intent_report_last.json + history` 已自 `2026-06-17` 起退出该 research-only 快照链
-      - 若缺 `fullscope`，必须显式落成缺失窗口，不得静默退回 legacy tmp
-    - 允许 latest/history、只读展示、研究对照
-    - 不允许直接替代正式 selector 特征计算、正式交易动作或 RL 正式输入
-  - `distribution_risk_fact`
-    - 回答"某日某票的出货风险事实是什么"
-    - `P1-M1` 当前最小实现只允许生成 structure-only facts，watch_list 优先显式入参，缺省回退"候选池 + 当前持仓"聚合
-    - 允许 latest/history、只读展示、研究对照
-    - 不允许直接替代 selector 内部特征、RL 正式输入、或正式交易动作
-  - `distribution_plan_adjustment`
-    - 回答"某次盘前修订引用了哪份 baseline/final/default 与哪些风险摘要"
-    - 当前固定支持 3 档边界：
-      - `research_only`
-        - 只允许 research-only 留痕，不允许冒充正式计划主链结果
-      - `formal_candidate`
-        - 允许生成 formal-candidate `final`
-        - `default` 仍保持 `baseline`
-        - 只允许 UI / diff / 历史 / 人工评审读取
-      - `formal_active`
-        - 仅在明确签出后，允许 `default = final`
-        - 失败或无调整时必须 fail-closed 到 `baseline`
-    - `T轨` 第一版研究实现只允许：
-      - 读取 `baseline/default` 既有计划；
-      - 生成 research-only `final_candidate`；
-      - 写 `distribution_plan_adjustment_last/history`；
-      - 对每次 adjustment 同步冻结一份实际使用的 `distribution_risk_fact` 副本，供历史人工复核与手动重放使用；
-      - `default_plan_path_after_apply` 继续指向 baseline
-    - `T轨` 第一版研究实现不允许：
-      - 改正式 `daily_signals` 消费路径；
-      - 改 scheduler 主循环；
-      - `09:00` 重跑正式全链；
-      - 直接把 research-only `final_candidate` 覆盖成正式 `default`
-    - 龙虎榜到齐的第一版最小硬条件固定为：
-      - 前一交易日 `trad_data/unified/raw/dragon_tiger/YYYYMMDD_dragon_tiger.csv` 已存在且非 0 字节
-      - 若文件是 header-only 空快照，也视为"空榜已显式完成"，允许 research-only 继续
-      - `cache.json` 同步状态当前只作诊断摘要，不作为第一版 research-only 硬阻断，避免把现有 metadata 欠账误读成业务失败
+  - 共享代码契约：`share/contracts/distribution_risk_contracts.py`
+  - research-only 上游快照：`zservices/preflight/distribution_risk_daily_snapshot_service.py`
+  - research-only 事实 producer：`zservices/preflight/distribution_risk_fact_service.py`
+  - research-only `T轨` 盘前修订：`zservices/preflight/distribution_t_track_plan_adjustment_service.py`
+  - `R轨`：实现、手动 runner 与专属测试已删除；历史卡保留在 `docs/research/distribution_risk_r_track_implementation_card_2026_05.md`
+  - `D轨`：实现与专属测试已删除；历史卡保留在 `docs/research/distribution_risk_d_track_implementation_card_2026_05.md`
+  - research-only `Phase 5` 分轨门槛摘要：`zservices/preflight/distribution_phase5_gate_review_service.py`
+  - 版本锚点：`DISTRIBUTION_RISK_FACT_SCHEMA_VERSION`、`DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION`
 - 禁止事项
   - 禁止把 `risk_score=NULL` 解释成低风险。
   - 禁止把 `research_only` 或 `formal_candidate` adjustment 结果直接写成正式 `default`。
@@ -427,81 +230,15 @@
   - `zservices/market_env/market_index_risk_facts_service.py` 可作为市场层 facts-only 事实生产者，输出与当前 `399006.SZ` 30/20/15 行为等价的风险 floor，以及 `399006.SZ / 000300.SH / 000001.SH` 多指数正式四档读法；`PositionSizing` 正式消费 split-only 后的四档 cap，并把四档写入诊断、UI 和报告。四档必须先应用 `compat_3state_first_then_split_normal_to_strong_or_normal`：风险 floor 原样继承，`normal` 风险 floor 只允许被多指数确认成 `strong` 或保持 `normal`；多指数 raw 风险读法只能留在 `raw_multi_index_read` 诊断，不得自动放大/收缩仓位。cap 行为仍必须保持 `strong=normal=0.30 / short_risk=0.20 / extreme_risk=0.15`。旧三档公开字段不得在新计划产物中继续写入，历史读取只允许 UI fallback；隔离 candidate 可临时让同一套 split-only 四档 cap 生效以生成字段迁移和对照证据，但产物必须落在隔离计划根，不得覆盖正式 `reports/trader_plans` 或正式账本。`strong` 的正式仓位上限必须等同 `normal=0.30`，不得因 strong 自动加仓。第一阶段不得写正式 latest/history/manifest，不得接调度，不得反向改变订单、仓位、RL observation/reward/action、训练 label 或 selector registry。若未来要让多指数 raw 风险重判接管正式 cap，必须另起迁移任务并证明多窗口收益、回撤、换手和手续费/滑点证据胜出。
 0.0F1 `INDEX_MINUTE_30M` 指数 30 分钟退役契约（2026-06-11，强约束）
 - 当前正式语义
-  - `INDEX_MINUTE_30M` 是历史遗留数据类型。由于 Tushare `idx_mins` 当前账号无权限，已退出默认日更、专项补数、数据检查、研究候选和正式/影子消费者。
-  - 保留 DataType、历史路径和 metadata 读法只为兼容旧产物、旧测试和人工追溯；新链路不得再依赖该数据。
-  - 该数据不得直接或间接改变正式交易计划、资金、订单、仓位、Team Gate、RL observation/reward/action/training label、MarketEnv active model serving 或任何模型 latest/history/manifest。
-- 数据类型与 SSOT 路径
-  - DataType：`DataType.INDEX_MINUTE_30M = "index_minute_30m"`。
-  - 频率固定：`30min`；第一阶段不得扩成 1/5/15/60 分钟可配置族。
-  - SSOT 路径：`trad_data/unified/raw/index/minute_30m/{symbol}_minute_30m.csv`。
-  - 存储模式：`symbol_based`。
-  - 首批固定指数 universe：
-    - `000300.SH`：沪深300。
-    - `000905.SH`：中证500。
-    - `000852.SH`：中证1000。
-    - `399006.SZ`：创业板指。
-  - 不得新增未验证消费者需要的指数集合；如未来新增指数，必须先说明消费者、验收指标和停止条件。
-  - 生产者与下载链路
-    - 默认日更：禁止纳入 `DAILY_UPDATE_DATA_TYPES`。
-    - 非阻断日更：禁止纳入 `DAILY_UPDATE_NON_BLOCKING_DATA_TYPES`；不再以"失败但不阻断"的方式反复请求无权限接口。
-    - 专项补数 / 回填 / 数据检查：不得触发 `idx_mins`；只允许历史只读工具展示已存在文件覆盖情况，且必须标记 retired。
-    - `INDEX_MINUTE_30M_SYMBOLS` 仅作为历史遗留 universe 说明，不代表未来会自动维护。
-    - 允许修改/注册点：
-      - `share/types/business/data_types.py`
-      - `share/contracts/unified_storage_layout.py`
-      - `config/data_download_config.py`
-    - `zservices/data/extensions/tushare_download_handler.py`
-    - `zservices/data/core/unified_download_core.py`
-    - `zservices/data/core/metadata_manager.py`
-    - `zservices/data/data_download_web_service.py`
-    - `zservices/data/unified_data_status_service.py`
-  - 禁止新建第二套下载器、第二套 Tushare client、MarketEnv 专属下载器、独立 scheduler、UI 专属下载路径或绕过统一下载服务的 runtime 开关。
-  - Tushare 接口当前按 `idx_mins` 口径理解；已确认当前账号无权限。除非未来另起高风险任务并先更新本契约，否则不得重新启用该接口。
-- 落盘字段与 metadata
-  - 最小稳定 CSV 字段：
-    - `ts_code`
-    - `trade_time`
-    - `open`
-    - `high`
-    - `low`
-    - `close`
-    - `vol`
-    - `amount`
-  - 稳定写入规则：
-    - 合并键：`(ts_code, trade_time)`。
-    - 重复记录：保留最后一次拉取结果。
-    - 排序：按 `trade_time` 升序。
-    - 禁止按日线的 `date/trade_date` 去重逻辑处理分钟数据。
-  - metadata 必须至少能表达：
-    - `start_date / end_date`：日级覆盖范围，用于兼容现有 symbol_based metadata。
-    - `latest_trade_time`：分钟级最新覆盖时间。
-    - `bars_per_day_min`：最近检查窗口内单日最少 bar 数。
-    - `bars_per_day_median`：最近检查窗口内单日 bar 数中位数。
-    - `time_grid_version`：分钟时间网格版本，当前固定为 `cn_a_share_index_30m_v1`。
-  - 每个完整交易日应以约 8 根 30 分钟 bar 作为基础完整性原子；低于阈值时不得视为完整。第一阶段不要求自动修复逐 bar 缺口，但必须显式诊断。
-- 消费者边界
-  - 允许保留兼容壳：
-    - `zservices/market_env/market_index_risk_facts_service.py` 只允许输出 `index_minute_30m_read.status=retired`。
-    - `zservices/market_env/validation_report_service.py` 只允许输出 retired/unavailable 诊断。
-    - `zservices/preflight/distribution_risk_fact_service.py` 的 30 分钟确认候选必须为 retired，不得读取分钟文件生成分数。
-    - `zservices/data/unified_data_status_service.py` 默认 metadata 状态检查不得包含 `INDEX_MINUTE_30M`；只有显式传入该类型时，才允许做历史只读 metadata 展示。
-  - 禁止读取并改变行为：
-    - `stock selection`
-    - `TradingPolicy`
-    - `PositionSizing`
-    - `Team Gate`
-    - 订单构建
-    - scheduler 主循环
-    - RL observation/reward/action/training label
-    - MarketEnv active 模型训练与 serving
-  - 禁止新增 `index_30m_facts_` 或 `index_minute_30m_shadow_` 新字段；历史字段只能作为 retired 诊断展示。
-- 缺失、异常与回退
-  - 文件不存在、列缺失、`trade_time` 全部不可解析、权限不可用导致空结果，均必须映射为 `retired/unavailable`。
-  - 只读报告必须暴露 `status=retired`、`index_minute_30m_available=false` 和 `reason=idx_mins_permission_unavailable_retired` 或等价诊断。
-  - 缺失不得填 0，不得冒充正常样本，不得导致正式交易计划生成失败。
-  - 不得因该数据退役而清空既有 latest/history/manifest，也不得阻断正式每日数据采集和交易计划生成。
-  - 验收与停止原则
-    - 验收重点改为证明默认日更不再请求 `index_minute_30m`，监控/报告不再提示补 `idx_mins`，研究和预检消费者只输出 retired 诊断。
+  - `INDEX_MINUTE_30M` 是历史遗留数据类型；由于 Tushare `idx_mins` 当前账号无权限，已退出默认日更、专项补数、数据检查、研究候选和正式/影子消费者。
+  - 完整退役契约已迁到 `docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md` 的 `INDEX_MINUTE_30M` 章节；本文只保留稳定 marker 和红线。
+  - DataType：`DataType.INDEX_MINUTE_30M = "index_minute_30m"`；频率固定 `30min`；SSOT 路径 `trad_data/unified/raw/index/minute_30m/{symbol}_minute_30m.csv`；`time_grid_version=cn_a_share_index_30m_v1`。
+  - 默认日更禁止纳入 `DAILY_UPDATE_DATA_TYPES`；非阻断日更禁止纳入 `DAILY_UPDATE_NON_BLOCKING_DATA_TYPES`；专项补数 / 回填 / 数据检查不得触发 `idx_mins`。
+  - `zservices/market_env/market_index_risk_facts_service.py` 只允许输出 `index_minute_30m_read.status=retired`；`zservices/market_env/validation_report_service.py` 只允许输出 retired/unavailable 诊断。
+  - `zservices/preflight/distribution_risk_fact_service.py` 的 30 分钟确认候选必须为 retired，不得读取分钟文件生成分数。
+  - `zservices/data/unified_data_status_service.py` 默认 metadata 状态检查不得包含 `INDEX_MINUTE_30M`；只有显式传入该类型时，才允许做历史只读 metadata 展示。
+  - 禁止新增 `index_30m_facts_` 或 `index_minute_30m_shadow_` 新字段；禁止影响 `stock selection`、`TradingPolicy`、`PositionSizing`、`Team Gate`、订单构建、scheduler 主循环、RL observation/reward/action/training label、MarketEnv active 模型训练与 serving。
+  - 只读报告必须暴露 `status=retired`、`index_minute_30m_available=false` 和 `reason=idx_mins_permission_unavailable_retired` 或等价诊断；缺失不得填 0，不得冒充正常样本，不得导致正式交易计划生成失败。
   - 若未来要恢复该数据或替换为其他日内数据源，必须另起高风险任务，补齐数据权限、生产者、消费者、模型版本、feature profile、latest/history/manifest、失败回退、离线对照和人工确认。
 0.0G `fix-learn-1` 结构意图 research-only 产物口径（2026-05-13，强约束）
 - 当前正式语义
@@ -2938,7 +2675,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - SSOT：`runtime_data/manual_review_ack.json`
     - append-only 审计：`runtime_data/manual_review_ack_history.jsonl`（全量）；`runtime_data/promotion_ack_history.jsonl`（promotion 兼容）
   - 约束：ack 只记录"人已审核/已知悉"，不得触发任何自动切换/自动晋升/自动 enforce。
-    - item_id 契约（稳定）：`promotion_evidence:{report_id}` / `paper_auto_evolution:{window_end}` / `distribution_t_track_formal_pre_review:{report_id}` / `distribution_d_track_formal_pre_review:{report_id}` / `distribution_r_track_isolated_training_result:{report_id}`
+    - item_id 契约（稳定）：`promotion_evidence:{report_id}` / `paper_auto_evolution:{window_end}` / `distribution_t_track_formal_pre_review:{report_id}`
     - paper lane 例子：`paper_auto_evolution:{window_end}` 必须 ack 后才允许写入 `runtime_data/paper_active/trading_policy_config.json`。
   - 约束：任何 governed/enforce 的启用，必须能指向上述 SSOT 并可回放验证。
   - 治理门禁框架（Step 2/4/5 统一抽象；强约束）

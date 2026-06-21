@@ -114,23 +114,10 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert payload["scene_context"]["training_status"] == "ok"
     assert payload["scene_context"]["training_review_target"]["source_boundary"] == "formal_training_batch_latest"
     assert "正式 RL batch latest" in payload["scene_context"]["training_review_target"]["summary_line"]
-    assert payload["scene_context"]["latest_research_training_hint"]["research_only"] is True
-    assert payload["scene_context"]["latest_research_training_hint"]["formal_use_allowed"] is False
-    assert payload["scene_context"]["latest_research_training_hint"]["completed_traders"] == [
-        "stable",
-        "trend",
-        "opportunistic",
-        "explorer",
-    ]
-    assert payload["scene_context"]["latest_research_training_hint"]["is_newer_than_reviewed_training"] is True
     assert payload["artifacts"]["stock_selection_quality"]["source"] == "training_manifest_full_features"
     assert payload["scene_artifacts"]["rl_high_budget_training_last"]["tool"] == "run_rl_training"
-    assert (
-        payload["scene_artifacts"]["distribution_r_track_isolated_training_result_readout_last"][
-            "completed_trader_count"
-        ]
-        == 4
-    )
+    assert "latest_research_training_hint" not in payload["scene_context"]
+    assert "distribution_r_track_isolated_training_result_readout_last" not in payload["scene_artifacts"]
     assert payload["model_context"]["latest_training_by_trader"][0]["trader_type"] == "stable"
     assert payload["scene_input_sources"]["training_history"].endswith("runtime_data/training_history.json")
     assert payload["formal_input_sources"]["trading_plan_offline_eval"].endswith("runtime_data/trading_plan_offline_eval_last.json")

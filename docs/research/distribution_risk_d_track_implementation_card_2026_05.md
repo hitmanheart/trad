@@ -10,7 +10,9 @@
 2. 本卡第一阶段只做研究态风险证据增强，不直接接入正式执行链。
 3. 若研究证据不强，允许长期停留在解释层，不强推生产。
 
-## 当前状态（北京时间 2026-05-31 06:36）
+## 历史状态（北京时间 2026-05-31 06:36）
+
+> 2026-06-21 更新：`D轨` 已退役归档，不再进入 Phase 5 活跃门槛、RL research 主页面、人工审核待办、trading_plan_brief、review_case_pack 或 promotion review。D轨 producer / backfill / formal pre-review 实现与专属测试已删除；本文仅保留历史实现来路，不能作为当前活跃推进入口解读。下文“已新增 / 已接入”均为历史记录，不代表当前仓库仍有可调用入口。
 
 1. 最小 research-only held/exit compare 已落地。
 2. 已补 `D轨` 长窗 backfill runner，能按历史持仓日批量回放 `5日` 后验对照。

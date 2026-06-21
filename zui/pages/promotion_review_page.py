@@ -214,11 +214,6 @@ def _build_review_cognitive_summary(
         if isinstance(governance_summary.get("distribution_t_track_formal_pre_review"), dict)
         else {}
     )
-    governance_d_track_pre_review = (
-        governance_summary.get("distribution_d_track_formal_pre_review")
-        if isinstance(governance_summary.get("distribution_d_track_formal_pre_review"), dict)
-        else {}
-    )
     governance_phase5_gate_review = (
         governance_summary.get("distribution_phase5_gate_review")
         if isinstance(governance_summary.get("distribution_phase5_gate_review"), dict)
@@ -309,47 +304,51 @@ def _build_review_cognitive_summary(
             if isinstance(governance_t_track_pre_review.get("blocking_reasons"), list)
             else []
         ),
-        "governance_d_track_review_status": str(governance_d_track_pre_review.get("review_status") or ""),
-        "governance_d_track_recommended_usage_boundary": str(
-            governance_d_track_pre_review.get("recommended_usage_boundary") or ""
-        ),
-        "governance_d_track_ready_for_manual_formal_review": bool(
-            governance_d_track_pre_review.get("ready_for_manual_formal_review")
-        ),
-        "governance_d_track_manual_signoff_required": bool(
-            governance_d_track_pre_review.get("manual_signoff_required")
-        ),
-        "governance_d_track_summary_line": str(governance_d_track_pre_review.get("summary_line") or ""),
-        "governance_d_track_blocking_reasons": (
-            list(governance_d_track_pre_review.get("blocking_reasons") or [])
-            if isinstance(governance_d_track_pre_review.get("blocking_reasons"), list)
-            else []
-        ),
         "governance_phase5_status": str(governance_phase5_gate_review.get("status") or ""),
         "governance_phase5_decision_hint": str(governance_phase5_gate_review.get("decision_hint") or ""),
         "governance_phase5_summary_line": str(governance_phase5_gate_review.get("summary_line") or ""),
         "governance_phase5_positive_tracks": (
-            list(governance_phase5_gate_review.get("positive_tracks") or [])
+            [
+                str(item)
+                for item in list(governance_phase5_gate_review.get("positive_tracks") or [])
+                if str(item).strip() == "t_track"
+            ]
             if isinstance(governance_phase5_gate_review.get("positive_tracks"), list)
             else []
         ),
         "governance_phase5_blocker_tracks": (
-            list(governance_phase5_gate_review.get("blocker_tracks") or [])
+            [
+                str(item)
+                for item in list(governance_phase5_gate_review.get("blocker_tracks") or [])
+                if str(item).strip() == "t_track"
+            ]
             if isinstance(governance_phase5_gate_review.get("blocker_tracks"), list)
             else []
         ),
         "governance_phase5_caution_tracks": (
-            list(governance_phase5_gate_review.get("caution_tracks") or [])
+            [
+                str(item)
+                for item in list(governance_phase5_gate_review.get("caution_tracks") or [])
+                if str(item).strip() == "t_track"
+            ]
             if isinstance(governance_phase5_gate_review.get("caution_tracks"), list)
             else []
         ),
         "governance_phase5_ready_for_manual_review_tracks": (
-            list(governance_phase5_gate_review.get("ready_for_manual_review_tracks") or [])
+            [
+                str(item)
+                for item in list(governance_phase5_gate_review.get("ready_for_manual_review_tracks") or [])
+                if str(item).strip() == "t_track"
+            ]
             if isinstance(governance_phase5_gate_review.get("ready_for_manual_review_tracks"), list)
             else []
         ),
         "governance_phase5_track_review_summaries": (
-            list(governance_phase5_gate_review.get("track_review_summaries") or [])
+            [
+                item
+                for item in list(governance_phase5_gate_review.get("track_review_summaries") or [])
+                if isinstance(item, dict) and str(item.get("track_id") or "").strip() == "t_track"
+            ]
             if isinstance(governance_phase5_gate_review.get("track_review_summaries"), list)
             else []
         ),
@@ -564,14 +563,6 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         for item in list(cognitive_summary.get("governance_t_track_blocking_reasons") or [])
         if str(item).strip()
     ]
-    d_track_review_status = str(cognitive_summary.get("governance_d_track_review_status") or "").strip()
-    d_track_summary_line = str(cognitive_summary.get("governance_d_track_summary_line") or "").strip()
-    d_track_boundary = str(cognitive_summary.get("governance_d_track_recommended_usage_boundary") or "").strip()
-    d_track_blockers = [
-        str(item).strip()
-        for item in list(cognitive_summary.get("governance_d_track_blocking_reasons") or [])
-        if str(item).strip()
-    ]
     phase5_status = str(cognitive_summary.get("governance_phase5_status") or "").strip()
     phase5_decision_hint = str(cognitive_summary.get("governance_phase5_decision_hint") or "").strip()
     phase5_summary_line = str(cognitive_summary.get("governance_phase5_summary_line") or "").strip()
@@ -705,8 +696,6 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         if (
             t_track_review_status
             or t_track_summary_line
-            or d_track_review_status
-            or d_track_summary_line
         )
         else "",
         "distribution_track_review_lines": [
@@ -739,36 +728,6 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
                         or bool(cognitive_summary.get("governance_t_track_formal_candidate_ready"))
                         or bool(cognitive_summary.get("governance_t_track_manual_signoff_required"))
                         or t_track_blockers
-                    )
-                    else ""
-                ),
-                (
-                    "- D轨 formal pre-review："
-                    + "；".join(
-                        [
-                            f"状态={d_track_review_status}" if d_track_review_status else "",
-                            f"建议边界={d_track_boundary}" if d_track_boundary else "",
-                            "可进人工正式复核=true"
-                            if bool(cognitive_summary.get("governance_d_track_ready_for_manual_formal_review"))
-                            else "",
-                            "需要人工签收=true"
-                            if bool(cognitive_summary.get("governance_d_track_manual_signoff_required"))
-                            else "",
-                            d_track_summary_line,
-                            (
-                                "阻塞原因=" + "、".join(d_track_blockers)
-                                if d_track_blockers
-                                else ""
-                            ),
-                        ]
-                    ).strip("；")
-                    if (
-                        d_track_review_status
-                        or d_track_summary_line
-                        or d_track_boundary
-                        or bool(cognitive_summary.get("governance_d_track_ready_for_manual_formal_review"))
-                        or bool(cognitive_summary.get("governance_d_track_manual_signoff_required"))
-                        or d_track_blockers
                     )
                     else ""
                 ),

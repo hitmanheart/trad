@@ -171,7 +171,7 @@
 - `R轨` 未来若重开：
   - 必须视为一个新的研究课题；
   - 不能沿用本轮“已经证明会进正式”的假设继续推进。
-- `S轨 / L2` 未来若继续：
+- `S轨 / L2` 已退役归档；未来若重新立题：
   - 目标应是“更少但更准”；
   - 不是把噪音信号做得更多。
 - `D轨` 当前不能读成：
@@ -207,7 +207,7 @@
   - `T轨`：
     - 继续做 UI / 读板文案的人话化收口；
     - 不再把“是否接生产”当待决问题。
-  - `S轨 / L2`：
+  - `S轨 / L2`（历史追溯，不是当前入口）：
     - 只有在明确批准新一轮研究时，才继续补更窄、更严的证据；
     - 默认不新增正式消费者。
 - 当前不建议继续的方向：
@@ -220,6 +220,6 @@
 
 - `docs/research/distribution_risk_snapshot_implementation_card_2026_05.md`
 - `docs/research/distribution_risk_t_track_implementation_card_2026_05.md`
-- `docs/research/distribution_risk_s_track_implementation_card_2026_05.md`
+- `docs/archive/distribution_risk_s_track_implementation_card_2026_05.md`
 - `docs/research/distribution_risk_r_track_implementation_card_2026_05.md`
 - `docs/research/distribution_risk_d_track_implementation_card_2026_05.md`

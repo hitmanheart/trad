@@ -51,6 +51,17 @@ from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     DEFAULT_OUTPUT_ROOT as HELD_QUALITY_DEFAULT_OUTPUT_ROOT,
     generate_held_quality_for_team_gate_shadow,
 )
+from zservices.preflight.redis_readout_cache_service import (
+    CATALOG_UI_MODEL_KEY_PREFIX,
+    CONTEXT_HUB_INDEX_READOUT_KEY,
+    DEFAULT_READOUT_CACHE_TTL_SECONDS,
+    TRAD_DATA_ASSET_INDEX_READOUT_KEY,
+    catalog_ui_model_key_pattern,
+    probe_readout_cache_keys,
+    readout_cache_delete,
+    readout_cache_get_json,
+    readout_cache_set_json,
+)
 from zservices.preflight.review_case_pack_service import (
     generate_review_case_pack_report,
 )
@@ -104,7 +115,10 @@ __all__ = [
     "CLOUD_DEFAULT_INPUT_ROOT",
     "CLOUD_DEFAULT_OUTPUT_ROOT",
     "CLOUD_DEFAULT_PROMPT_PATH",
+    "CATALOG_UI_MODEL_KEY_PREFIX",
+    "CONTEXT_HUB_INDEX_READOUT_KEY",
     "D1D2_EVIDENCE_CHAIN_OUT_LAST",
+    "DEFAULT_READOUT_CACHE_TTL_SECONDS",
     "EVIDENCE_CHAIN_FRESHNESS_DEFAULT_INPUT_ROOT",
     "EVIDENCE_CHAIN_FRESHNESS_DEFAULT_OUTPUT_ROOT",
     "EVIDENCE_CHAIN_FRESHNESS_DEFAULT_REPORTS_ROOT",
@@ -125,6 +139,8 @@ __all__ = [
     "STYLE_FIT_DEFAULT_INPUT_ROOT",
     "STYLE_FIT_DEFAULT_OUTPUT_ROOT",
     "STYLE_FIT_DEFAULT_SCAN_LIMIT",
+    "TRAD_DATA_ASSET_INDEX_READOUT_KEY",
+    "catalog_ui_model_key_pattern",
     "describe_cloud_review_scene",
     "generate_d1d2_evidence_chain_report",
     "generate_evidence_chain_freshness_report",
@@ -135,6 +151,10 @@ __all__ = [
     "generate_weekly_s1_s3_readonly_probe_report",
     "get_cloud_review_scene_catalog",
     "humanize_cloud_review_scene",
+    "probe_readout_cache_keys",
+    "readout_cache_delete",
+    "readout_cache_get_json",
+    "readout_cache_set_json",
     "resolve_cloud_review_producer_task_type",
     "summarize_d1d2_evidence_chain_issues",
 ]

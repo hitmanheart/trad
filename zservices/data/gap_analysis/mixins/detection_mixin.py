@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import functools
 import hashlib
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
@@ -365,9 +366,6 @@ class GapAnalysisDetectionMixin:
             index_daily/000001.SH/2024.csv -> 000001.SH
         """
         try:
-            import re
-            from pathlib import Path
-
             # 标准化路径
             path = Path(file_path)
 

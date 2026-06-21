@@ -51,6 +51,27 @@ def _write_json(path: Path, payload: dict[str, Any] | list[Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _build_last_pointer_payload(
+    *,
+    payload: dict[str, Any],
+    target_path: Path,
+    pointer_scope: str,
+    target_id: str,
+) -> dict[str, Any]:
+    out = dict(payload)
+    out.update(
+        {
+            "_pointer_kind": "latest_pointer",
+            "_pointer_scope": str(pointer_scope),
+            "_pointer_target_path": _normalize_path(target_path),
+            "_pointer_target_id": str(target_id),
+            "_pointer_written_at_utc": _utc_now_iso(),
+            "_pointer_note": "latest pointer only; use _pointer_target_path or history_path for stable historical reads",
+        }
+    )
+    return out
+
+
 def _normalize_abort_reason(raw: str | None) -> str:
     return _normalize_token(raw)
 
@@ -860,7 +881,15 @@ def run_optuna_research_batch(
     _write_json(history_path, summary)
     _write_json(report_summary_path, summary)
     if bool(write_last_pointer):
-        _write_json(last_path, summary)
+        _write_json(
+            last_path,
+            _build_last_pointer_payload(
+                payload=summary,
+                target_path=summary_path,
+                pointer_scope="optuna_batch",
+                target_id=str(batch_id),
+            ),
+        )
     return summary
 
 

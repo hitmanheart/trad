@@ -10,7 +10,9 @@
 2. 本卡只允许低维事实特征进入研究链，不允许原始龙虎榜明细直接进入 RL 正式主链。
 3. 即便研究有正结果，也不能自动代表 selector、交易计划、下游策略都可正式接线。
 
-## 当前状态（北京时间 2026-05-31 06:23）
+## 历史状态（北京时间 2026-05-31 06:23）
+
+> 2026-06-21 更新：`R轨` 已退役归档，不再进入 Phase 5 活跃门槛、RL research 主页面、人工审核待办、cloud review training_post_eval 提示或 offline_eval_compare canonical dispatcher。R轨 producer / runner / readout 实现、手动 runner 与专属测试已删除；本文仅保留历史实现来路，不能作为当前活跃推进入口解读。下文“已新增 / 已接入 / 已落地”均为历史记录，不代表当前仓库仍有可调用入口。
 
 1. 最小 research-only observation candidate 导出已落地。
 2. 已补 `R轨` 长窗 backfill / coverage 聚合，能按历史选股日批量回放特征覆盖率与样本厚度。

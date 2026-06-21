@@ -1,8 +1,14 @@
-# 文件路径：docs/research/distribution_risk_s_track_implementation_card_2026_05.md
+# 文件路径：docs/archive/distribution_risk_s_track_implementation_card_2026_05.md
 # 文件名：distribution_risk_s_track_implementation_card_2026_05.md
-# 文件职责：作为 `fix-yj-1 -> P2-S1` 的独立实施卡，定义出货风险对 selector 候选降权研究的输入、评估口径与正式冻结边界。
+# 文件职责：归档 `fix-yj-1 -> P2-S1` 的 S轨 research-only 历史实施卡；仅保留历史追溯，不再作为当前实施入口。
 
-# 出货风险 S轨 实施卡（P2-S1）
+# 出货风险 S轨 历史实施卡（P2-S1，已退役归档）
+
+## 归档说明（北京时间 2026-06-21 17:20）
+
+1. `S轨` 已完成安全退役：实现文件与专属测试已删除，Phase 5 不再读取 `distribution_s_track_*` 产物。
+2. 当前只保留 `summary.optional_retired_candidate_tracks=["s_track"]` 作为历史标记；不得把本卡解读为当前 selector 降权、正式调仓或训练接线入口。
+3. 历史 runtime latest/history 可用于追溯旧研究结论，但不得接入正式交易、训练、资金、订单、仓位或调度主链。
 
 ## 结论小结（北京时间 2026-05-31 10:39）
 
@@ -12,7 +18,7 @@
 
 ## 当前状态
 
-- 状态：`部分实施`
+- 状态：`已退役归档`
 - `2026-05-31` 已落地最小 research-only compare：
   - `zservices/preflight/distribution_s_track_selector_compare_service.py`
   - latest/history：

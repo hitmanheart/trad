@@ -8,7 +8,7 @@
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from typing import Any
 
@@ -886,12 +886,11 @@ class UnifiedDataStatusService:
 
             # 检查数据新鲜度
             if latest_date:
-                from datetime import date as _date, datetime as _datetime
                 days_old: int | None
-                if isinstance(latest_date, _datetime):
-                    days_old = (_datetime.now().date() - latest_date.date()).days
-                elif isinstance(latest_date, _date):
-                    days_old = (_datetime.now().date() - latest_date).days
+                if isinstance(latest_date, datetime):
+                    days_old = (datetime.now().date() - latest_date.date()).days
+                elif isinstance(latest_date, date):
+                    days_old = (datetime.now().date() - latest_date).days
                 else:
                     days_old = None
                 # 检查数据新鲜度阈值
@@ -935,12 +934,11 @@ class UnifiedDataStatusService:
 
             # 检查数据新鲜度
             if latest_date:
-                from datetime import date as _date, datetime as _datetime
                 days_diff: int | None
-                if isinstance(latest_date, _datetime):
-                    days_diff = (_datetime.now() - latest_date).days
-                elif isinstance(latest_date, _date):
-                    days_diff = (_datetime.now().date() - latest_date).days
+                if isinstance(latest_date, datetime):
+                    days_diff = (datetime.now() - latest_date).days
+                elif isinstance(latest_date, date):
+                    days_diff = (datetime.now().date() - latest_date).days
                 else:
                     days_diff = None
 
@@ -1070,7 +1068,6 @@ class UnifiedDataStatusService:
                     last_update_time = None
 
                 if last_update_time:
-                    from datetime import datetime
                     days_since_update = (datetime.now() - last_update_time).days
                     if days_since_update > 30:  # 超过30天未更新
                         return {

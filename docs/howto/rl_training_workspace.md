@@ -86,7 +86,7 @@
 - 云端训练后复盘
   - `runtime_data/review/cloud_review_scene_last/training_post_eval.json`
   - 默认复盘对象：`runtime_data/tmp/rl_training_batch_last.json` 这条正式训练批次 latest。
-  - R轨等 `research_only=true` 的隔离训练读板只允许作为旁路提示；不能自动并入 `training_post_eval` 的正式结论。
+  - 旧 R轨 隔离训练读板仅允许作为历史追溯；R轨 实现入口已删除，不能作为旁路提示自动并入 `training_post_eval` 的正式结论。
 
 ## 3.1）当前 3 条正式 RL 训练入口默认读法
 

@@ -39,25 +39,22 @@ def test_generate_offline_eval_compare_artifact_dispatches_profit_path_diagnosti
     ]
 
 
-def test_generate_offline_eval_compare_artifact_dispatches_d_track_compare(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "artifact_kind",
+    [
+        "distribution_d_track_exit_compare",
+        "distribution_r_track_baseline_compare_readout",
+    ],
+)
+def test_generate_offline_eval_compare_artifact_rejects_retired_distribution_tracks(
+    artifact_kind: str,
 ) -> None:
-    calls: list[dict[str, Any]] = []
-
-    def _fake_generator(**kwargs: Any) -> dict[str, Any]:
-        calls.append(dict(kwargs))
-        return {"status": "ok", "artifact_kind": "distribution_d_track_exit_compare"}
-
-    monkeypatch.setattr(index_service, "generate_distribution_d_track_exit_compare", _fake_generator)
-
-    out = index_service.generate_offline_eval_compare_artifact(
-        artifact_kind="distribution_d_track_exit_compare",
-        runtime_root="runtime_data",
-        write=False,
-    )
-
-    assert out == {"status": "ok", "artifact_kind": "distribution_d_track_exit_compare"}
-    assert calls == [{"runtime_root": "runtime_data", "write": False}]
+    with pytest.raises(ValueError, match="unsupported_offline_eval_compare_artifact_kind"):
+        index_service.generate_offline_eval_compare_artifact(
+            artifact_kind=artifact_kind,
+            runtime_root="runtime_data",
+            write=False,
+        )
 
 
 def test_generate_offline_eval_compare_artifact_rejects_unknown_kind() -> None:

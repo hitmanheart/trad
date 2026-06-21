@@ -14,7 +14,7 @@ import argparse
 import json
 from typing import Any
 
-from zservices.preflight.redis_readout_cache_service import probe_readout_cache_keys
+from zservices.preflight.readout.index_service import probe_readout_cache_keys
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:

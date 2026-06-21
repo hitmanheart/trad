@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_manual_review_distribution_track_reviews.py
 文件名：test_manual_review_distribution_track_reviews.py
-文件职责：验证人工审核中心能列出 T/D/R 出货风险研究链的人工复核提醒项。
+文件职责：验证人工审核中心只列出当前活跃 T轨复核提醒，D/R 退役历史证据不再生成待办。
 """
 
 from __future__ import annotations
@@ -84,16 +84,12 @@ def _write_distribution_track_review_snapshots(runtime_dir: Path) -> None:
             "generated_at": "2026-05-31T00:55:00Z",
             "summary": {
                 "summary_line": "Phase 5 当前只做 research-only 分轨门槛读板，不产生任何正式放行结论。",
-                "ready_for_manual_review_tracks": ["t_track", "r_track"],
+                "ready_for_manual_review_tracks": ["t_track"],
             },
             "track_reviews": {
                 "t_track": {
                     "promotion_view": "long_window_positive_but_still_research_only",
                     "summary_line": "T轨已具备进入 formal_candidate 前的人工研究复核条件。",
-                },
-                "r_track": {
-                    "promotion_view": "isolated_no_write_ablation_positive_readout",
-                    "summary_line": "R轨可进入隔离设计前的人工研究复核。",
                 },
             },
         },
@@ -159,11 +155,6 @@ def test_manual_review_pending_items_include_distribution_track_review_prompts(
     assert "promotion_view=long_window_positive_but_still_research_only" in phase5_t_item.summary
     assert "不允许把本提醒读成正式晋级" in str(phase5_t_item.action_hint)
 
-    phase5_r_item = by_title["Phase 5：R轨 待人工研究复核"]
-    assert phase5_r_item.item_id == "distribution_phase5_track_manual_review:r_track:2026-05-31T00:55:00Z"
-    assert phase5_r_item.page_key == "promotion_review"
-    assert "隔离设计前的人工研究复核" in phase5_r_item.summary
-
     t_item = by_title["T轨手动入口预检提示"]
     assert t_item.item_id == "distribution_t_track_formal_pre_review:2026-05-31T01:00:00Z"
     assert t_item.page_key == "trading_plan"
@@ -171,18 +162,9 @@ def test_manual_review_pending_items_include_distribution_track_review_prompts(
     assert "09:00 自动正式修订已经在生产链固定运行" in str(t_item.action_hint)
     assert "不允许手工绕过护栏直切 formal_active" in str(t_item.action_hint)
 
-    d_item = by_title["D轨 formal pre-review 待人工解释复核"]
-    assert d_item.item_id == "distribution_d_track_formal_pre_review:2026-05-31T01:10:00Z"
-    assert d_item.page_key == "rl_research"
-    assert "人工正式复核" in d_item.summary
-    assert "不允许直接接 held/exit 正式执行链" in str(d_item.action_hint)
-
-    r_item = by_title["R轨 isolated training result 待人工复核"]
-    assert r_item.item_id == "distribution_r_track_isolated_training_result:2026-05-31T01:20:00Z"
-    assert r_item.page_key == "rl_research"
-    assert "stable+trend 隔离训练已完成" in r_item.summary
-    assert "不得读成正式 RL promotion/cutover" in str(r_item.action_hint)
-    assert "可以讨论是否扩圈" in str(r_item.action_hint)
+    assert "D轨 formal pre-review 待人工解释复核" not in by_title
+    assert "R轨 isolated training result 待人工复核" not in by_title
+    assert "Phase 5：R轨 待人工研究复核" not in by_title
 
 
 def test_manual_review_page_renders_distribution_track_review_prompts(
@@ -205,10 +187,8 @@ def test_manual_review_page_renders_distribution_track_review_prompts(
     rendered_text = "\n".join(text for _, text in streamlit_stub.messages)
     assert "Phase 5：T轨 待人工研究复核" in rendered_text
     assert "不允许把本提醒读成正式晋级、正式放行或自动接线" in rendered_text
-    assert "Phase 5：R轨 待人工研究复核" in rendered_text
+    assert "Phase 5：R轨 待人工研究复核" not in rendered_text
     assert "T轨手动入口预检提示" in rendered_text
     assert "09:00 自动正式修订已经在生产链固定运行" in rendered_text
-    assert "D轨 formal pre-review 待人工解释复核" in rendered_text
-    assert "不允许直接接 held/exit 正式执行链" in rendered_text
-    assert "R轨 isolated training result 待人工复核" in rendered_text
-    assert "不得读成正式 RL promotion/cutover" in rendered_text
+    assert "D轨 formal pre-review 待人工解释复核" not in rendered_text
+    assert "R轨 isolated training result 待人工复核" not in rendered_text

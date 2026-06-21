@@ -11,6 +11,7 @@
 """
 
 import time
+import uuid
 from typing import TYPE_CHECKING, Any, Optional
 
 from zcore.rules.governance.service_base import ServiceGovernanceBase
@@ -229,8 +230,6 @@ class VisualizationService(ServiceGovernanceBase):
         return cfg
 
     def _generate_chart_id(self, prefix: str) -> str:
-        import uuid
-
         return f"{prefix}_{uuid.uuid4().hex}"
 
     def _cache_get(self, key: str) -> object | None:

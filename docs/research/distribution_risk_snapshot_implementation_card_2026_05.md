@@ -8,7 +8,7 @@
 
 1. 本卡只解决一个问题：把 `structure_distribution_risk_score` 从 selector 内部特征映射，抽成可长期复用的逐票逐日快照。
 2. 本卡必须单独开，因为它会新增前置 producer，并决定 `A链` 后续所有研究轨能否共用同一份稳定 SSOT。
-3. 本卡完成后，`T/S/R/D` 四条研究轨都必须优先读取这里的快照，不得各自重算结构派发分。
+3. 本卡完成后，当前活跃的 `T轨` 必须优先读取这里的快照，不得重算结构派发分；`S/R/D轨` 已退役或冻结为历史来路追溯。
 
 ## 0. 文档关系
 
@@ -18,7 +18,9 @@
   - `P0-M4`
 - 下游依赖：
   - `distribution_risk_fact`
-  - `T轨 / S轨 / R轨 / D轨`
+  - 当前活跃：`T轨`
+  - 历史追溯：`S轨 / R轨 / D轨`
+  - `S轨` 历史卡已归档到 `docs/archive/distribution_risk_s_track_implementation_card_2026_05.md`
 
 ## 1. 目标
 

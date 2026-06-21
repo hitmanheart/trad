@@ -9,7 +9,7 @@ import math
 import re
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -467,8 +467,6 @@ def _ensure_latest_trading_plan_input_consistency(
     plan_root: Path | None = None,
     snapshot_root: Path | None = None,
 ) -> dict[str, Any]:
-    from datetime import date as _date
-
     from zservices.trading.trading_plan_offline_evaluation_service import (
         _build_window_end_plan_input_consistency_snapshot,
         get_latest_plan_window_end,
@@ -490,7 +488,7 @@ def _ensure_latest_trading_plan_input_consistency(
 
     before = _build_window_end_plan_input_consistency_snapshot(
         plan_root=resolved_plan_root,
-        window_end_day=_date.fromisoformat(latest_window_end),
+        window_end_day=date.fromisoformat(latest_window_end),
         trader_types=list(effective_traders),
     )
     stale_before = bool(before.get("stale_plan_inputs"))
@@ -517,7 +515,7 @@ def _ensure_latest_trading_plan_input_consistency(
     )
     after = _build_window_end_plan_input_consistency_snapshot(
         plan_root=resolved_plan_root,
-        window_end_day=_date.fromisoformat(latest_window_end),
+        window_end_day=date.fromisoformat(latest_window_end),
         trader_types=list(effective_traders),
     )
     return _apply_plan_input_consistency_refresh_outcome(
@@ -2121,9 +2119,7 @@ def _build_style_divergence_report(
     ):
         pass
     try:
-        from datetime import datetime as _dt
-
-        report["computed_at_utc"] = _dt.utcnow().isoformat() + "Z"
+        report["computed_at_utc"] = datetime.utcnow().isoformat() + "Z"
     except (ImportError, ModuleNotFoundError, AttributeError, TypeError, ValueError):
         pass
     return report

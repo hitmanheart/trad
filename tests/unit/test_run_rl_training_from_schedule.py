@@ -1219,6 +1219,10 @@ def test_main_parallel_child_failure_marks_batch_failed(monkeypatch, tmp_path, c
     assert last_payload["batch_id"] == payload["batch_id"]
     assert last_payload["status"] == "failed"
     assert last_payload["reason"] == "child_batch_failed"
+    assert last_payload["_pointer_kind"] == "latest_pointer"
+    assert last_payload["_pointer_scope"] == "rl_training_batch"
+    assert last_payload["_pointer_target_id"] == payload["batch_id"]
+    assert last_payload["_pointer_target_path"].endswith(".json")
 
 
 def test_main_serial_parent_publishes_live_active_task_updates(monkeypatch, tmp_path, capsys) -> None:

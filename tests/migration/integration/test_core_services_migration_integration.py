@@ -138,9 +138,9 @@ class TestCoreServicesMigrationIntegration:
             {"cache_enabled": False, "cache_ttl": 0, "data_source": "redis"},
         ]
 
-        for config in config_scenarios:
+        for scenario_config in config_scenarios:
             # Set configuration manager return value
-            self.mock_config_manager.get_config.return_value = config
+            self.mock_config_manager.get_config.return_value = scenario_config
 
             # Simulate configuration-driven data retrieval
             def get_data_with_config(symbol):
@@ -172,7 +172,7 @@ class TestCoreServicesMigrationIntegration:
             # Verify configuration-driven behavior
             self.mock_config_manager.get_config.assert_called_with("data_service")
 
-            if config["cache_enabled"]:
+            if scenario_config["cache_enabled"]:
                 self.mock_cache_manager.get.assert_called()
                 self.mock_cache_manager.set.assert_called()
 

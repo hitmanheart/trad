@@ -17,6 +17,7 @@ import csv
 import json
 import math
 import statistics
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -155,6 +156,29 @@ def _load_price_overlay_facts(*, as_of_date: str, symbols: set[str]) -> dict[str
         except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
             continue
 
+    def _make_ret(
+        rows_snapshot: list[dict[str, float | str]],
+        close_snapshot: float,
+    ) -> Callable[[int], float | None]:
+        def _ret(days: int) -> float | None:
+            if len(rows_snapshot) <= days:
+                return None
+            base = float(rows_snapshot[-days - 1]["close"])
+            return float(close_snapshot / base - 1.0) if base > 0 else None
+
+        return _ret
+
+    def _make_vol(rows_snapshot: list[dict[str, float | str]]) -> Callable[[int], float | None]:
+        def _vol(days: int) -> float | None:
+            if len(rows_snapshot) < days:
+                return None
+            vals = [float(r.get("pct_chg") or 0.0) / 100.0 for r in rows_snapshot[-days:]]
+            if len(vals) < 2:
+                return None
+            return float(statistics.stdev(vals) * math.sqrt(252.0))
+
+        return _vol
+
     out: dict[str, dict[str, Any]] = {}
     for sym, rows in rows_by_symbol.items():
         rows = [r for r in rows if str(r.get("trade_date") or "") <= str(as_of_date)]
@@ -163,20 +187,8 @@ def _load_price_overlay_facts(*, as_of_date: str, symbols: set[str]) -> dict[str
             out[sym] = {"status": "missing", "reason": "stock_daily_symbol_history_missing"}
             continue
         close = float(rows[-1]["close"])
-
-        def _ret(days: int, *, _rows: list[dict[str, float | str]] = rows, _close: float = close) -> float | None:
-            if len(_rows) <= days:
-                return None
-            base = float(_rows[-days - 1]["close"])
-            return float(_close / base - 1.0) if base > 0 else None
-
-        def _vol(days: int, *, _rows: list[dict[str, float | str]] = rows) -> float | None:
-            if len(_rows) < days:
-                return None
-            vals = [float(r.get("pct_chg") or 0.0) / 100.0 for r in _rows[-days:]]
-            if len(vals) < 2:
-                return None
-            return float(statistics.stdev(vals) * math.sqrt(252.0))
+        _ret = _make_ret(rows, close)
+        _vol = _make_vol(rows)
 
         sample20 = rows[-20:] if len(rows) >= 20 else rows
         sample60 = rows[-60:] if len(rows) >= 60 else rows

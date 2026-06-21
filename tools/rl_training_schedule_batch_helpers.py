@@ -1030,6 +1030,15 @@ def _write_batch_results(
         path=out_path,
         payload=results,
         last_path=(_RL_TRAINING_BATCH_LAST_PATH if bool(publish_last) else None),
+        last_payload_extra=(
+            _build_last_pointer_extra(
+                pointer_scope="rl_training_batch",
+                target_path=out_path,
+                target_id=str(results.get("batch_id") or ""),
+            )
+            if bool(publish_last)
+            else None
+        ),
     )
 
 
@@ -1217,6 +1226,7 @@ def _write_json_atomic_and_last(
     path: Path,
     payload: dict[str, Any],
     last_path: Path | None = None,
+    last_payload_extra: dict[str, Any] | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -1228,8 +1238,11 @@ def _write_json_atomic_and_last(
     tmp.replace(path)
     if last_path is not None:
         last_path.parent.mkdir(parents=True, exist_ok=True)
+        last_payload = dict(payload)
+        if isinstance(last_payload_extra, dict) and last_payload_extra:
+            last_payload.update(last_payload_extra)
         last_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            json.dumps(last_payload, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
             newline="\n",
         )
@@ -1246,6 +1259,18 @@ def _persist_style_divergence_report(
         path=homo_path,
         payload=report,
         last_path=(_RL_TRAINING_HOMOGENEITY_LAST_PATH if bool(publish_last) else None),
+        last_payload_extra=(
+            {
+                "_pointer_kind": "latest_pointer",
+                "_pointer_scope": "rl_training_homogeneity",
+                "_pointer_target_path": str(homo_path.as_posix()),
+                "_pointer_target_id": str(batch_id),
+                "_pointer_written_at_utc": _utc_now_iso(),
+                "_pointer_note": "latest pointer only; use _pointer_target_path or batch-specific history for stable historical reads",
+            }
+            if bool(publish_last)
+            else None
+        ),
     )
     return homo_path
 
@@ -1312,6 +1337,22 @@ def _attach_style_divergence_result_paths_with_publish_last(
     _attach_style_divergence_result_paths(results=results, homo_path=homo_path)
     if bool(publish_last):
         results["homogeneity_report_last_path"] = str(_RL_TRAINING_HOMOGENEITY_LAST_PATH.as_posix())
+
+
+def _build_last_pointer_extra(
+    *,
+    pointer_scope: str,
+    target_path: Path,
+    target_id: str,
+) -> dict[str, Any]:
+    return {
+        "_pointer_kind": "latest_pointer",
+        "_pointer_scope": str(pointer_scope),
+        "_pointer_target_path": str(target_path.as_posix()),
+        "_pointer_target_id": str(target_id),
+        "_pointer_written_at_utc": _utc_now_iso(),
+        "_pointer_note": "latest pointer only; use _pointer_target_path or batch-specific history for stable historical reads",
+    }
 
 
 def _update_active_training_task(

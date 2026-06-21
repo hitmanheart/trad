@@ -16,6 +16,7 @@ import logging
 import math
 import pickle
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -1964,19 +1965,26 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     shared_parts_by_trader: dict[str, Any] = {}
     shared_stats_by_trader: dict[str, Any] = {}
     total_scope_groups = max(1, int(len(shared_request_groups)))
+
+    def _make_group_progress_cb(group_index_snapshot: int) -> Callable[[dict[str, Any]], None]:
+        def _group_progress_cb(evt: dict[str, Any]) -> None:
+            evt_payload = dict(evt or {})
+            base_pct = float(evt_payload.get("phase_progress_pct") or 0.0)
+            group_completion = (float(group_index_snapshot) - 1.0 + float(base_pct / 100.0)) / max(
+                1.0, float(total_scope_groups)
+            )
+            evt_payload["phase_progress_pct"] = float(group_completion * 100.0)
+            _shared_progress_cb(evt_payload)
+
+        return _group_progress_cb
+
     for group_index, group_payload in enumerate(list(shared_request_groups.values()), start=1):
         group_requests = [
             item
             for item in list(group_payload.get("requests") or [])
             if isinstance(item, SharedTraderDatasetRequest)
         ]
-
-        def _group_progress_cb(evt: dict[str, Any], *, _group_index: int = group_index) -> None:
-            evt_payload = dict(evt or {})
-            base_pct = float(evt_payload.get("phase_progress_pct") or 0.0)
-            group_completion = (float(_group_index) - 1.0 + float(base_pct / 100.0)) / max(1.0, float(total_scope_groups))
-            evt_payload["phase_progress_pct"] = float(group_completion * 100.0)
-            _shared_progress_cb(evt_payload)
+        group_progress_cb = _make_group_progress_cb(int(group_index))
 
         cache_hit = _try_load_paired_control_shared_dataset_cache(
             runtime_dir=Path(runtime_dir),
@@ -1999,7 +2007,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         else:
             group_parts, group_stats = build_ssot_ranker_datasets_shared_scan(
                 requests=group_requests,
-                progress_callback=_group_progress_cb,
+                progress_callback=group_progress_cb,
             )
             integrity = _validate_shared_dataset_stats_integrity(
                 stats_by_trader=dict(group_stats or {}),
