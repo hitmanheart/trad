@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from strategies.stock_selector import create_stock_selector
 from trad_data.stock_pool_factory import StockPoolManagerFactory
 from zservices.trading.stock_selection_service import (
@@ -146,8 +147,6 @@ def _load_stable_feature_frame(
 
 
 def _load_snapshot_sidecars(date_key: str) -> tuple[dict[str, dict[str, float]] | None, set[str] | None]:
-    from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
-
     yyyymmdd = str(date_key).replace("-", "")
     return load_stk_limit_snapshot(yyyymmdd), load_suspend_snapshot(yyyymmdd)
 

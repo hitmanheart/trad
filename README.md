@@ -356,7 +356,7 @@
     - 训练清单：`runtime_data/training_runs/<run_id>/manifest.json`
     - 当前冠军登记：`runtime_data/trader_rl_incumbent_registry.json`
     - 批量训练最新汇总：`runtime_data/tmp/rl_training_batch_last.json`
-    - 手工正式训练兼容汇总：`runtime_data/tmp/rl_manual_compat_training_last.json`（旧兼容别名仍保留：`rl_high_budget_training_last.json`）
+    - 手工正式训练兼容汇总：`runtime_data/tmp/rl_manual_compat_training_last.json`（新 run 只刷新这一路径；`rl_high_budget_training_last.json` 仅作旧读链兼容）
     - 奖励回归最新报告：`runtime_data/tmp/rl_reward_regression_last.json`
   - 正式训练入口：
     - 真正训练主链始终是 `zservices/training/rl_training_runtime.py`；周期训练由 `tools/run_rl_training_from_schedule.py` 读取 `config/training_schedule.json`，手工正式训练兼容入口是 `tools/run_rl_manual_compat_training.py`。
@@ -371,7 +371,7 @@
   - B 类：研究/验收辅助。当前 howto / 读板 / 人工研究仍会用到的辅助产物，可重建但不能静默删。
   - C 类：已退出主链的历史业务产物，如 `runtime_data/autogen_*`，不再作为正式依据。
   - D 类：一次性调试/测试/日志垃圾，如 `commitmsg_batch*.txt`、`*.log`、`pytest*.xml`、`*.bak_*`，应尽快清掉。
-  - 当前看训练主线，优先盯：`runtime_data/training_runs/<run_id>/manifest.json`、`runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/tmp/rl_training_batch_last.json`、`runtime_data/tmp/rl_manual_compat_training_last.json`、`runtime_data/tmp/rl_reward_regression_last.json`、`runtime_data/tmp/active_training_tasks.json`。`rl_high_budget_training_last.json` 只保留为兼容别名；`training_history.json` 不再承担"全历史越多越好"的默认角色。
+  - 当前看训练主线，优先盯：`runtime_data/training_runs/<run_id>/manifest.json`、`runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/tmp/rl_training_batch_last.json`、`runtime_data/tmp/rl_manual_compat_training_last.json`、`runtime_data/tmp/rl_reward_regression_last.json`、`runtime_data/tmp/active_training_tasks.json`。`rl_high_budget_training_last.json` 只保留为旧读链兼容，不再作为新补证 run 的刷新目标；`training_history.json` 不再承担"全历史越多越好"的默认角色。
   - `metrics.eval.action_diagnostics / metrics.evidence_gate / metrics.quality_gate / metadata.training_mode / metadata.optimization_lane` 仍是训练验收的关键字段，但这里只保留名字和用途，不再展开逐轮故事。
 ## 4) 架构与分层（避免脑裂）
 - 分层依赖方向以 Import Linter 合约为准（见 `pyproject.toml`）：`zui -> zservices -> zcore -> zinfra`
@@ -381,7 +381,7 @@
 ## 5) 质量闸门（容器内执行）
 - 正式默认验收：Docker/app 内 `pytest -q`，保留 `pytest.ini` 的 timeout / coverage / branch 统计；小改动可先跑目标 ruff、目标 pytest 子集与 diff-check，但不能把子集冒充全量质量闸门。
 - 代码卫生：语法、ruff、changed-files hygiene、mypy 迁移期口径和 coverage/shadow 细则以 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 为准；README 不再重复维护长命令。
-- mypy 当前仍是迁移期弱门禁：根目录 `mypy.ini` 仍设置 `ignore_errors = True` 并临时禁用部分错误码，因此不能把 `mypy --strict .` 视为全仓 strict 类型质量证明。
+- mypy 当前仍是迁移期门禁：根目录 `mypy.ini` 仍设置 `ignore_errors = True` 并临时禁用部分错误码，CI 只验证已声明 strict island，不能视为全仓 strict 类型质量证明。
 - 周末证据链快速自检是 facts-only，用于验证 `offline_eval -> promotion_evidence -> paper lane` 建议链路；具体入口看 `tools/readme-tools.md`。
 - RebalanceScheduler / 分批执行器的正式默认、diagnostics 字段、降级留痕和“只推进上游安全目标”的边界，统一看 `docs/architecture/PROJECT_CONTRACTS.md`；README 不再重复维护字段级验收清单。
 - TradeGate 离线对照快速自检（facts-only）

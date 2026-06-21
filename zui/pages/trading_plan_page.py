@@ -26,6 +26,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
@@ -1375,8 +1376,6 @@ class TradingPlanPage(ZBasePage):
         - 计划生成的资金/持仓以 accounting SSOT 为准：accounting/account_snapshot_*.json / seat_ledger_*.json
         - UI 不再提供"手填总资产/现金/持仓明细"的入口；只允许通过"出入金事件/初始化重置"改变 SSOT。
         """
-        from zoneinfo import ZoneInfo
-
         st.caption(
             "说明：本区展示并管理模拟盘资金 SSOT；它会驱动次日计划的仓位/金额（不再固定 100000）。"
         )
@@ -1771,8 +1770,6 @@ class TradingPlanPage(ZBasePage):
             return None
 
         try:
-            import json
-
             raw = json.loads(Path(path).read_text(encoding="utf-8"))
             return raw if isinstance(raw, dict) else None
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as e:

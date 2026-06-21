@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
-from zservices.preflight.rl_step_c_system_review_service import generate_rl_step_c_system_review
+from zservices.preflight.readout.index_service import generate_rl_step_c_system_review
 from zservices.trading.offline_eval_history_source_policy import (
     filter_official_like_offline_eval_reports,
     summarize_offline_eval_history_sources,

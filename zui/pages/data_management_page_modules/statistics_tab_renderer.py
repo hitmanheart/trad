@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from pathlib import Path
+
 import streamlit as st
 
 StatScanRow = dict[str, object]
@@ -15,9 +18,6 @@ def _safe_scan_dir(dir_path: str, *, prefix: str | None = None) -> StatScanRow:
 
     Hard constraint: do not fabricate stats. If scan fails, return an explicit error note.
     """
-
-    from datetime import datetime
-    from pathlib import Path
 
     p = Path(dir_path)
     if not p.exists():

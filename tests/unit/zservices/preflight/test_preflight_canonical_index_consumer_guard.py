@@ -65,7 +65,208 @@ def test_runtime_code_does_not_import_preflight_top_level_index_shims() -> None:
                         )
 
     assert not violations, (
-        "preflight 顶层 index shim 只允许保留为旧导入兼容面；"
+        "preflight 顶层 index shim 已退役；"
         "生产/UI/工具消费者应直接导入 canonical 子域入口。\n"
         + "\n".join(violations)
     )
+
+
+def _imported_modules(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            modules.add(node.module)
+    return modules
+
+
+def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
+    root = Path(__file__).resolve().parents[4]
+    cases = [
+        (
+            "zui/pages/promotion_review_page.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.cloud_review_payload_service"},
+        ),
+        (
+            "zui/pages/system_overview_cognitive_readout_helpers.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.cloud_review_payload_service"},
+        ),
+        (
+            "zui/pages/cloud_review_settings_page.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.cloud_review_payload_service"},
+        ),
+        (
+            "zui/pages/system_overview_page.py",
+            "zservices.preflight.asset_manifest.index_service",
+            {"zservices.preflight.context_hub_manifest_service"},
+        ),
+        (
+            "zui/pages/system_overview_page.py",
+            "zservices.preflight.context_hub_mongo.index_service",
+            {"zservices.preflight.context_hub_mongo_service"},
+        ),
+        (
+            "zui/services/manual_review_data_service.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.d1d2_evidence_chain_service"},
+        ),
+        (
+            "tools/diagnostics/build_cloud_review_payload.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.cloud_review_payload_service"},
+        ),
+        (
+            "tools/diagnostics/build_context_hub_manifest.py",
+            "zservices.preflight.asset_manifest.index_service",
+            {"zservices.preflight.context_hub_manifest_service"},
+        ),
+        (
+            "tools/diagnostics/build_cognitive_asset_manifest.py",
+            "zservices.preflight.asset_manifest.index_service",
+            {"zservices.preflight.cognitive_asset_manifest_service"},
+        ),
+        (
+            "tools/diagnostics/build_evaluation_asset_manifest.py",
+            "zservices.preflight.asset_manifest.index_service",
+            {"zservices.preflight.evaluation_asset_manifest_service"},
+        ),
+        (
+            "tools/diagnostics/cache_governance_inventory.py",
+            "zservices.preflight.governance_inventory.index_service",
+            {"zservices.preflight.cache_governance_inventory_service"},
+        ),
+        (
+            "tools/diagnostics/formal_fallback_inventory.py",
+            "zservices.preflight.governance_inventory.index_service",
+            {"zservices.preflight.formal_fallback_inventory_service"},
+        ),
+        (
+            "tools/diagnostics/raw_snapshot_coverage_audit.py",
+            "zservices.preflight.governance_inventory.index_service",
+            {"zservices.preflight.raw_snapshot_coverage_audit_service"},
+        ),
+        (
+            "tools/diagnostics/cognitive_review_smoke.py",
+            "zservices.preflight.readout.index_service",
+            {
+                "zservices.preflight.review_case_pack_service",
+                "zservices.preflight.review_memory_service",
+                "zservices.preflight.strategy_quality_service",
+            },
+        ),
+        (
+            "tools/diagnostics/build_evidence_chain_freshness.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.evidence_chain_freshness_service"},
+        ),
+        (
+            "tools/diagnostics/d1d2_evidence_chain_report.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.d1d2_evidence_chain_service"},
+        ),
+        (
+            "tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.fix_jiaqiang_stage1_rootcause_service"},
+        ),
+        (
+            "tools/diagnostics/build_held_quality_for_team_gate_shadow.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.held_quality_for_team_gate_shadow_service"},
+        ),
+        (
+            "tools/diagnostics/build_style_fit_shadow_report.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.style_fit_shadow_report_service"},
+        ),
+        (
+            "tools/diagnostics/build_weekly_s1_s3_readonly_probe.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.weekly_s1_s3_readonly_probe_service"},
+        ),
+        (
+            "tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.rl_step_c_system_review_service"},
+        ),
+        (
+            "tools/diagnostics/build_rl_step_c_system_review.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.rl_step_c_system_review_service"},
+        ),
+        (
+            "tools/diagnostics/build_rl_attribution.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.rl_attribution_service"},
+        ),
+        (
+            "tools/diagnostics/build_held_action_score_report.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.held_action_score_report_service"},
+        ),
+        (
+            "tools/diagnostics/build_profit_path_diagnostics.py",
+            "zservices.preflight.offline_eval_compare.index_service",
+            {"zservices.preflight.profit_path_diagnostics_service"},
+        ),
+        (
+            "tools/diagnostics/build_held_action_same_direction_assist_apply_candidate_compare.py",
+            "zservices.preflight.offline_eval_compare.index_service",
+            {"zservices.preflight.held_action_same_direction_assist_apply_candidate_compare_service"},
+        ),
+        (
+            "tools/diagnostics/mirror_context_hub_to_mongo.py",
+            "zservices.preflight.asset_manifest.index_service",
+            {"zservices.preflight.context_hub_manifest_service"},
+        ),
+        (
+            "tools/diagnostics/mirror_context_hub_to_mongo.py",
+            "zservices.preflight.context_hub_mongo.index_service",
+            {"zservices.preflight.context_hub_mongo_service"},
+        ),
+        (
+            "tools/diagnostics/query_context_hub_index.py",
+            "zservices.preflight.asset_manifest.index_service",
+            {"zservices.preflight.context_hub_manifest_service"},
+        ),
+        (
+            "tools/diagnostics/query_context_hub_index.py",
+            "zservices.preflight.context_hub_mongo.index_service",
+            {"zservices.preflight.context_hub_mongo_service"},
+        ),
+        (
+            "tools/diagnostics/build_structure_intent_research_readout.py",
+            "zservices.preflight.research_replay_sandbox.index_service",
+            {"zservices.preflight.structure_intent_research_readout_service"},
+        ),
+        (
+            "tools/diagnostics/build_structure_intent_phase1a_probe.py",
+            "zservices.preflight.research_replay_sandbox.index_service",
+            {"zservices.preflight.structure_intent_phase1a_probe_service"},
+        ),
+        (
+            "tools/diagnostics/build_theme_structure_research_readout.py",
+            "zservices.preflight.research_replay_sandbox.index_service",
+            {"zservices.preflight.theme_structure_research_readout_service"},
+        ),
+        (
+            "tools/diagnostics/build_theme_structure_forward_validation.py",
+            "zservices.preflight.research_replay_sandbox.index_service",
+            {"zservices.preflight.theme_structure_forward_validation_service"},
+        ),
+    ]
+
+    violations: list[str] = []
+    for relative_path, canonical_module, forbidden_modules in cases:
+        modules = _imported_modules(root / relative_path)
+        if canonical_module not in modules:
+            violations.append(f"{relative_path}: missing {canonical_module}")
+        for forbidden_module in sorted(forbidden_modules & modules):
+            violations.append(f"{relative_path}: imports {forbidden_module}")
+
+    assert violations == []

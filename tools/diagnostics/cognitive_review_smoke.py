@@ -12,9 +12,11 @@ import argparse
 from pathlib import Path
 
 from zservices.market_env.regime_similarity_service import generate_market_env_regime_similarity_report
-from zservices.preflight.review_case_pack_service import generate_review_case_pack_report
-from zservices.preflight.review_memory_service import generate_review_memory_report
-from zservices.preflight.strategy_quality_service import generate_strategy_quality_report
+from zservices.preflight.readout.index_service import (
+    generate_review_case_pack_report,
+    generate_review_memory_report,
+    generate_strategy_quality_report,
+)
 from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
 
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"

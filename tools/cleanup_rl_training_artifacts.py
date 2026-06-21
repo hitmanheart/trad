@@ -211,11 +211,14 @@ def _load_manual_compat_tmp_paths(*, tmp_dir: Path, runtime_dir: Path) -> set[Pa
     ):
         obj = _read_json(path) or {}
         out.update(_extract_referenced_tmp_paths(obj=obj, runtime_dir=runtime_dir))
-    report_dir = tmp_dir / "rl_high_budget_training"
-    if report_dir.exists():
-        for path in sorted(report_dir.glob("*.json")):
-            obj = _read_json(path) or {}
-            out.update(_extract_referenced_tmp_paths(obj=obj, runtime_dir=runtime_dir))
+    for report_dir in (
+        tmp_dir / "rl_manual_compat_training",
+        tmp_dir / "rl_high_budget_training",
+    ):
+        if report_dir.exists():
+            for path in sorted(report_dir.glob("*.json")):
+                obj = _read_json(path) or {}
+                out.update(_extract_referenced_tmp_paths(obj=obj, runtime_dir=runtime_dir))
     return out
 
 

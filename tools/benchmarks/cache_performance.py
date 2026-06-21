@@ -39,12 +39,16 @@ if cfg_mod is not None and cfg_file and cfg_file != expected_cfg:
 
 importlib.import_module("config")
 
+from share.interfaces.i_cache_manager import ICacheManager  # noqa: E402
+
+try:
+    from zinfra.persistence.unified_data_manager import UnifiedDataManager  # noqa: E402
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+    UnifiedDataManager = None  # type: ignore[assignment]
 
 
 def _bench_icache_manager_mock(*, operations: int) -> dict[str, Any]:
     """Micro-bench the ICacheManager hot path without any migration shim."""
-    from share.interfaces.i_cache_manager import ICacheManager
-
     cache = Mock(spec=ICacheManager)
     cache.get.return_value = "cached_value"
     cache.set.return_value = True
@@ -69,7 +73,8 @@ def _bench_icache_manager_mock(*, operations: int) -> dict[str, Any]:
 
 
 def _bench_unified_data_manager_cached(*, operations: int) -> dict[str, Any]:
-    from zinfra.persistence.unified_data_manager import UnifiedDataManager
+    if UnifiedDataManager is None:
+        raise RuntimeError("zinfra.persistence.unified_data_manager unavailable")
 
     manager = UnifiedDataManager(
         base_path="/tmp/udm_data_perf",

@@ -11,11 +11,11 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.style_fit_shadow_report_service import (
-    DEFAULT_HISTORY_KEEP,
-    DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT,
-    DEFAULT_SCAN_LIMIT,
+from zservices.preflight.readout.index_service import (
+    STYLE_FIT_DEFAULT_HISTORY_KEEP as DEFAULT_HISTORY_KEEP,
+    STYLE_FIT_DEFAULT_INPUT_ROOT as DEFAULT_INPUT_ROOT,
+    STYLE_FIT_DEFAULT_OUTPUT_ROOT as DEFAULT_OUTPUT_ROOT,
+    STYLE_FIT_DEFAULT_SCAN_LIMIT as DEFAULT_SCAN_LIMIT,
     generate_style_fit_shadow_report,
 )
 

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -69,3 +71,29 @@ def test_base_page_safe_render_logs_failure() -> None:
         assert isinstance(args[2], RuntimeError)
         assert str(args[2]) == "boom"
         assert errors == ["页面渲染失败: boom"]
+
+
+def test_base_page_logging_import_stays_top_level() -> None:
+    path = Path("zui/base/base_page.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+    parents: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Import):
+            continue
+        if "logging" not in {alias.name for alias in node.names}:
+            continue
+
+        parent = parents.get(node)
+        while parent is not None:
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                violations.append(str(node.lineno))
+                break
+            parent = parents.get(parent)
+
+    assert violations == []

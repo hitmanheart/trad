@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from zservices.preflight.structure_intent_research_readout_service import OUT_LAST_RELATIVE_PATH
+from zservices.preflight.research_replay_sandbox.index_service import (
+    STRUCTURE_INTENT_READOUT_LAST_RELATIVE_PATH,
+)
 
 
 def test_build_structure_intent_research_readout_cli_defaults_to_no_write(
@@ -68,7 +70,11 @@ def test_build_structure_intent_research_readout_cli_supports_explicit_write(
             "status": "ready",
             "current_candidate_readout": {"candidate_count": 0, "readout_counts": {}},
             "deeper_candidate_recommendation": {"status": "not_ready"},
-            "artifacts": {"last_path": (Path("runtime_data") / OUT_LAST_RELATIVE_PATH).as_posix()},
+            "artifacts": {
+                "last_path": (
+                    Path("runtime_data") / STRUCTURE_INTENT_READOUT_LAST_RELATIVE_PATH
+                ).as_posix()
+            },
         }
 
     monkeypatch.setattr(

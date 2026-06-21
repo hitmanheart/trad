@@ -40,6 +40,18 @@ from zui.services.system_tools_data_service import (
     get_runtime_info,
 )
 
+try:
+    from zinfra.config import mongo_settings, path_settings, redis_settings
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+    mongo_settings = None  # type: ignore[assignment]
+    path_settings = None  # type: ignore[assignment]
+    redis_settings = None  # type: ignore[assignment]
+
+try:
+    from zservices.preflight import redis_readout_cache_service as _redis_readout_cache_service
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+    _redis_readout_cache_service = None  # type: ignore[assignment]
+
 logger = get_logger(__name__)
 
 _STATUS_LABELS: dict[str, str] = {
@@ -185,19 +197,13 @@ def _humanize_periodic_workbench_dataframe(df: pd.DataFrame) -> pd.DataFrame:
 
 def _load_context_hub_index_readout() -> dict[str, Any]:
     """只读读取 context_hub Mongo 索引状态；Mongo 不可用时回退文件 SSOT。"""
-    try:
-        from zservices.preflight.redis_readout_cache_service import (
-            CONTEXT_HUB_INDEX_READOUT_KEY,
-            readout_cache_get_json,
-            readout_cache_set_json,
-        )
-    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-        CONTEXT_HUB_INDEX_READOUT_KEY = ""
-        readout_cache_get_json = None
-        readout_cache_set_json = None
+    cache_service = _redis_readout_cache_service
+    context_hub_key = (
+        cache_service.CONTEXT_HUB_INDEX_READOUT_KEY if cache_service is not None else ""
+    )
 
-    if readout_cache_get_json is not None:
-        cached = readout_cache_get_json(CONTEXT_HUB_INDEX_READOUT_KEY)
+    if cache_service is not None:
+        cached = cache_service.readout_cache_get_json(context_hub_key)
         if isinstance(cached, dict):
             return cached
 
@@ -226,14 +232,14 @@ def _load_context_hub_index_readout() -> dict[str, Any]:
                 "topic_count": len(topics),
                 "missing_required_count": len(missing_required),
             }
-            if readout_cache_set_json is not None:
-                readout_cache_set_json(CONTEXT_HUB_INDEX_READOUT_KEY, payload)
+            if cache_service is not None:
+                cache_service.readout_cache_set_json(context_hub_key, payload)
             return payload
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         pass
 
     try:
-        from zservices.preflight.context_hub_manifest_service import generate_context_hub_manifest
+        from zservices.preflight.asset_manifest.index_service import generate_context_hub_manifest
 
         manifest = generate_context_hub_manifest(write=False)
         assets = manifest.get("assets") if isinstance(manifest.get("assets"), list) else []
@@ -246,8 +252,8 @@ def _load_context_hub_index_readout() -> dict[str, Any]:
             "topic_count": len(topic_order),
             "missing_required_count": len(missing_required) if isinstance(missing_required, list) else 0,
         }
-        if readout_cache_set_json is not None:
-            readout_cache_set_json(CONTEXT_HUB_INDEX_READOUT_KEY, payload)
+        if cache_service is not None:
+            cache_service.readout_cache_set_json(context_hub_key, payload)
         return payload
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
         return {
@@ -272,19 +278,13 @@ def _format_context_hub_index_readout(readout: dict[str, Any] | None = None) -> 
 
 def _load_trad_data_asset_index_readout() -> dict[str, Any]:
     """只读读取 trad_data Mongo 文件资产索引状态；Mongo 不可用时回退 derived 文件 SSOT。"""
-    try:
-        from zservices.preflight.redis_readout_cache_service import (
-            TRAD_DATA_ASSET_INDEX_READOUT_KEY,
-            readout_cache_get_json,
-            readout_cache_set_json,
-        )
-    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-        TRAD_DATA_ASSET_INDEX_READOUT_KEY = ""
-        readout_cache_get_json = None
-        readout_cache_set_json = None
+    cache_service = _redis_readout_cache_service
+    trad_data_key = (
+        cache_service.TRAD_DATA_ASSET_INDEX_READOUT_KEY if cache_service is not None else ""
+    )
 
-    if readout_cache_get_json is not None:
-        cached = readout_cache_get_json(TRAD_DATA_ASSET_INDEX_READOUT_KEY)
+    if cache_service is not None:
+        cached = cache_service.readout_cache_get_json(trad_data_key)
         if isinstance(cached, dict):
             return cached
 
@@ -307,8 +307,8 @@ def _load_trad_data_asset_index_readout() -> dict[str, Any]:
                 "dataset_count": int(summary.get("dataset_count") or 0),
                 "latest_trade_date": str(summary.get("latest_trade_date") or ""),
             }
-            if readout_cache_set_json is not None:
-                readout_cache_set_json(TRAD_DATA_ASSET_INDEX_READOUT_KEY, payload)
+            if cache_service is not None:
+                cache_service.readout_cache_set_json(trad_data_key, payload)
             return payload
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         pass
@@ -330,8 +330,8 @@ def _load_trad_data_asset_index_readout() -> dict[str, Any]:
             "dataset_count": len(datasets),
             "latest_trade_date": dates[-1] if dates else "",
         }
-        if readout_cache_set_json is not None:
-            readout_cache_set_json(TRAD_DATA_ASSET_INDEX_READOUT_KEY, payload)
+        if cache_service is not None:
+            cache_service.readout_cache_set_json(trad_data_key, payload)
         return payload
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
         return {
@@ -403,13 +403,78 @@ def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
         return {}
 
 
+def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
+    results = (
+        batch_obj.get("results_by_trader_type")
+        if isinstance(batch_obj, dict) and isinstance(batch_obj.get("results_by_trader_type"), dict)
+        else {}
+    )
+    purposes: set[str] = set()
+    for node in results.values():
+        if not isinstance(node, dict):
+            continue
+        planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
+        meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
+        purpose = str(meta.get("request_purpose") or "").strip().lower()
+        if purpose:
+            purposes.add(purpose)
+    return purposes
+
+
+def _formal_batch_priority(batch_obj: dict[str, Any] | None) -> int:
+    purposes = _batch_request_purposes(batch_obj)
+    if "periodic_scratch_challenger" in purposes:
+        return 0
+    if "same_pool_paired_control" in purposes:
+        return 3
+    if any(purpose.endswith("_same_day_current_formal_baseline_evidence") for purpose in purposes):
+        return 2
+    if purposes:
+        return 1
+    return 1
+
+
+def _load_preferred_formal_batch_latest() -> dict[str, Any] | None:
+    batch_path = Path("runtime_data") / "tmp" / "rl_training_batch_last.json"
+    latest_payload = _try_read_json_dict(batch_path)
+    batch_dir = Path("runtime_data") / "tmp" / "rl_training_batch"
+    candidates: list[tuple[int, float, Path, dict[str, Any]]] = []
+    if batch_dir.exists():
+        for path in batch_dir.glob("*.json"):
+            payload = _try_read_json_dict(path)
+            if not isinstance(payload, dict):
+                continue
+            if str(payload.get("mode") or "").strip().lower() != "formal":
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            candidates.append((_formal_batch_priority(payload), mtime, path, payload))
+    if isinstance(latest_payload, dict):
+        selected_path = batch_path
+        selected_payload = dict(latest_payload)
+        if candidates:
+            candidates.sort(key=lambda item: (item[0], -item[1]))
+            best_priority, _, best_path, best_payload = candidates[0]
+            if best_priority < _formal_batch_priority(latest_payload):
+                selected_path = best_path
+                selected_payload = dict(best_payload)
+        selected_payload["_report_path"] = str(selected_path.as_posix())
+        return selected_payload
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], -item[1]))
+        _, _, best_path, best_payload = candidates[0]
+        payload = dict(best_payload)
+        payload["_report_path"] = str(best_path.as_posix())
+        return payload
+    return None
+
+
 def _load_latest_rl_manual_compat_training_report() -> dict[str, Any] | None:
     """兼容层：优先正式 batch last；若不存在则回退手工正式训练兼容报告。"""
-    batch_path = Path("runtime_data") / "tmp" / "rl_training_batch_last.json"
-    obj = _try_read_json_dict(batch_path)
+    obj = _load_preferred_formal_batch_latest()
     if isinstance(obj, dict):
-        obj = dict(obj)
-        obj["_report_path"] = str(batch_path.as_posix())
         return obj
 
     latest_path = Path("runtime_data") / "tmp" / "rl_manual_compat_training_last.json"
@@ -760,9 +825,16 @@ def _history_metadata(entry: dict[str, Any]) -> dict[str, Any]:
     return entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
 
 
+def _canonical_training_job_key(job_key: object) -> str:
+    raw = str(job_key or "").strip()
+    if raw == "rl_high_budget_training":
+        return "rl_manual_compat_training"
+    return raw
+
+
 def _find_active_training_task(active_tasks: list[dict[str, Any]], *, job_key: str) -> dict[str, Any] | None:
     for node in active_tasks:
-        if str(node.get("job_key") or "").strip() == str(job_key):
+        if _canonical_training_job_key(node.get("job_key")) == _canonical_training_job_key(job_key):
             return dict(node)
     return None
 
@@ -1246,7 +1318,7 @@ def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries:
     )
     rows.append(
         {
-            "job_key": "rl_high_budget_training",
+            "job_key": "rl_manual_compat_training",
             "job_name_en": "RL Manual Formal Batch",
             "job_name_zh": "RL 手工正式训练",
             "business_meaning_zh": "手工触发正式训练批次，允许按需要放大训练量或指定 trader，但不再维护第二套高预算训练入口。",
@@ -1398,12 +1470,15 @@ def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries:
     )
 
     active_by_job = {
-        str(node.get("job_key") or ""): dict(node)
+        _canonical_training_job_key(node.get("job_key")): dict(node)
         for node in active_training_tasks
         if isinstance(node, dict) and str(node.get("job_key") or "").strip()
     }
     return [
-        _overlay_row_with_active_training_task(row, active_by_job.get(str(row.get("job_key") or "")))
+        _overlay_row_with_active_training_task(
+            row,
+            active_by_job.get(_canonical_training_job_key(row.get("job_key"))),
+        )
         for row in rows
     ]
 
@@ -2707,7 +2782,7 @@ class SystemOverviewPage(ZBasePage):
             return
 
         training_name_map = {
-            str(row.get("job_key") or ""): {
+            _canonical_training_job_key(row.get("job_key")): {
                 "job_name_en": str(row.get("job_name_en") or "-"),
                 "job_name_zh": str(row.get("job_name_zh") or "-"),
             }
@@ -2718,7 +2793,7 @@ class SystemOverviewPage(ZBasePage):
             st.markdown("**当前运行中训练**")
             active_rows = []
             for task in active_training_tasks:
-                name_row = training_name_map.get(str(task.get("job_key") or ""), {})
+                name_row = training_name_map.get(_canonical_training_job_key(task.get("job_key")), {})
                 active_rows.append(
                     {
                         "job_name_en": str(name_row.get("job_name_en") or task.get("job_key") or "-"),
@@ -2739,7 +2814,14 @@ class SystemOverviewPage(ZBasePage):
                 hide_index=True,
             )
 
-        manual_training_row = next((row for row in training_rows if str(row.get("job_key")) == "rl_high_budget_training"), None)
+        manual_training_row = next(
+            (
+                row
+                for row in training_rows
+                if _canonical_training_job_key(row.get("job_key")) == "rl_manual_compat_training"
+            ),
+            None,
+        )
         if isinstance(manual_training_row, dict) and str(manual_training_row.get("last_status") or "").lower() == "running":
             c1, c2, c3, c4 = st.columns(4)
             with c1:
@@ -2822,7 +2904,8 @@ class SystemOverviewPage(ZBasePage):
 
         # SSOT 解析（只展示可公开的关键字段；不展示密码等敏感信息）
         try:
-            from zinfra.config import mongo_settings, path_settings, redis_settings
+            if mongo_settings is None or path_settings is None or redis_settings is None:
+                raise ImportError("zinfra.config unavailable")
 
             data_dir = path_settings.resolve_data_dir()
             mongo_uri = mongo_settings.resolve_mongo_uri()

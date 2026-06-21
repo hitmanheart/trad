@@ -25,7 +25,6 @@ from zservices.data.trad_data_asset_index.index_service import (
     upsert_trad_data_asset_index_for_trade_date,
 )
 import zservices.data.trad_data_asset_index.index_service as canonical_index
-import zservices.data.trad_data_asset_index_service as legacy_service
 
 
 class _FakeCollection:
@@ -55,16 +54,6 @@ class _FakeCollection:
         for key, doc in list(self.docs.items()):
             if all(doc.get(k) == v for k, v in filter.items()):
                 self.docs.pop(key, None)
-
-
-def test_trad_data_asset_index_canonical_entry_reuses_legacy_service_surface() -> None:
-    assert canonical_index.build_trad_data_asset_documents is legacy_service.build_trad_data_asset_documents
-    assert canonical_index.query_trad_data_asset_index is legacy_service.query_trad_data_asset_index
-    assert canonical_index.query_trad_data_asset_index_from_files is legacy_service.query_trad_data_asset_index_from_files
-    assert canonical_index.rebuild_trad_data_asset_index is legacy_service.rebuild_trad_data_asset_index
-    assert canonical_index.DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION == (
-        legacy_service.DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION
-    )
 
 
 def test_diagnostics_cli_consumes_canonical_trad_data_asset_index_entry() -> None:
@@ -192,12 +181,9 @@ def test_stock_behavior_asset_index_refresh_uses_canonical_runtime(monkeypatch, 
     assert calls["closed"] is True
 
 
-def test_legacy_trad_data_asset_index_import_surface_stays_allowlisted() -> None:
+def test_legacy_trad_data_asset_index_import_surface_has_no_runtime_consumers() -> None:
     root = Path(__file__).resolve().parents[4]
     legacy_module = "zservices.data.trad_data_asset_index_service"
-    allowed_paths = {
-        Path("zservices/data/trad_data_asset_index/index_service.py"),
-    }
     scan_roots = [
         root / "tools",
         root / "zservices",
@@ -210,7 +196,7 @@ def test_legacy_trad_data_asset_index_import_surface_stays_allowlisted() -> None
             continue
         for path in sorted(scan_root.rglob("*.py")):
             relative_path = path.relative_to(root)
-            if relative_path in allowed_paths:
+            if relative_path == Path("zservices/data/trad_data_asset_index_service.py"):
                 continue
 
             src = path.read_text(encoding="utf-8", errors="ignore")
@@ -227,8 +213,8 @@ def test_legacy_trad_data_asset_index_import_surface_stays_allowlisted() -> None
                     violations.append(f"{relative_path.as_posix()}: from {legacy_module} import ...")
 
     assert not violations, (
-        "trad_data_asset_index_service 旧入口只允许保留给已评估的生产运行时消费者；"
-        "readout/diagnostics/UI 应直接导入 zservices.data.trad_data_asset_index.index_service。\n"
+        "trad_data_asset_index_service 旧入口不得再被 runtime 消费；"
+        "readout/diagnostics/UI/runtime 应直接导入 zservices.data.trad_data_asset_index.index_service。\n"
         + "\n".join(violations)
     )
 

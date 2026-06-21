@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import ast
 from contextlib import nullcontext
+from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
@@ -47,3 +49,57 @@ def test_data_overview_component_hides_unimplemented_refresh_buttons() -> None:
 
     assert "🔄 增量刷新（未接入）" not in button_labels
     assert "🔄 全量刷新（未接入）" not in button_labels
+
+
+def test_data_overview_readiness_gate_import_stays_top_level() -> None:
+    path = Path("zui/components/data_management/data_overview.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+    violations: list[int] = []
+    parents: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        if node.module != "zui.components.readiness_gate":
+            continue
+        parent = parents.get(node)
+        while parent is not None:
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                violations.append(node.lineno)
+                break
+            parent = parents.get(parent)
+
+    assert violations == []
+
+
+def test_data_management_component_contextlib_imports_stay_top_level() -> None:
+    paths = [
+        Path("zui/components/data_management/data_overview.py"),
+        Path("zui/components/data_management/data_statistics.py"),
+    ]
+
+    violations: list[str] = []
+    for path in paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        parents: dict[ast.AST, ast.AST] = {}
+        for node in ast.walk(tree):
+            for child in ast.iter_child_nodes(node):
+                parents[child] = node
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            if node.module != "contextlib":
+                continue
+            parent = parents.get(node)
+            while parent is not None:
+                if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    violations.append(f"{path}:{node.lineno}")
+                    break
+                parent = parents.get(parent)
+
+    assert violations == []

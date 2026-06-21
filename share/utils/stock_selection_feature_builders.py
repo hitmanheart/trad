@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from typing import Any
 
@@ -354,8 +355,6 @@ def _resolve_market_env_feature_row(market_env_row: dict[str, Any] | None) -> di
         probability_distribution = payload.get("market_env_probability_distribution_json")
         if isinstance(probability_distribution, str):
             try:
-                import json
-
                 probability_distribution = json.loads(probability_distribution)
             except (TypeError, ValueError, json.JSONDecodeError):
                 probability_distribution = None

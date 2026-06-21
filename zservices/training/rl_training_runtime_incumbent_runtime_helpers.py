@@ -25,6 +25,7 @@ from zservices.training.rl_training_runtime_data import (
 from zservices.training.rl_training_runtime_helpers import _clamp_unit_float, _safe_float, _safe_int
 from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_bootstrap_incumbent_decision as _incumbent_evaluate_bootstrap_incumbent_decision,
+    _hydrate_incumbent_candidate as _incumbent_hydrate_incumbent_candidate,
     _resolve_forced_continue_candidate as _incumbent_resolve_forced_continue_candidate,
     _resolve_incumbent_candidate as _incumbent_resolve_incumbent_candidate,
     _resolve_shadow_reset_policy as _incumbent_resolve_shadow_reset_policy,
@@ -44,6 +45,90 @@ _RL_RUNTIME_INCUMBENT_DIAGNOSTIC_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+
+
+def _resolve_explicit_compare_baseline_candidate(
+    *,
+    trader_type: str,
+    meta: dict[str, Any],
+    optimization_context: dict[str, Any],
+) -> dict[str, Any] | None:
+    baseline_manifest_path = str(
+        (optimization_context or {}).get("compare_baseline_manifest_path")
+        or meta.get("compare_baseline_manifest_path")
+        or ""
+    ).strip()
+    baseline_artifact_id = str(
+        (optimization_context or {}).get("compare_baseline_artifact_id")
+        or meta.get("compare_baseline_artifact_id")
+        or ""
+    ).strip()
+    baseline_run_id = str(
+        (optimization_context or {}).get("compare_baseline_run_id")
+        or meta.get("compare_baseline_run_id")
+        or ""
+    ).strip()
+    selection_reuse_run_id = str(
+        (optimization_context or {}).get("selection_reuse_run_id")
+        or meta.get("selection_reuse_run_id")
+        or ""
+    ).strip()
+    baseline_source = str(
+        (optimization_context or {}).get("compare_baseline_source")
+        or meta.get("compare_baseline_source")
+        or ""
+    ).strip().lower()
+    if not baseline_source and (baseline_manifest_path or baseline_run_id or baseline_artifact_id):
+        baseline_source = "explicit_metadata"
+        if selection_reuse_run_id and baseline_run_id and selection_reuse_run_id == baseline_run_id:
+            baseline_source = "selection_reuse_control"
+    if not baseline_source or baseline_source in {"none", "registry"} or "fallback_best_eligible" in baseline_source:
+        return None
+    if not baseline_manifest_path:
+        return None
+
+    hydrated = _incumbent_hydrate_incumbent_candidate(
+        {
+            "artifact_id": str(baseline_artifact_id),
+            "manifest_path": str(baseline_manifest_path),
+            "trader_type": str(trader_type),
+        },
+        read_json_dict_fn=read_json_dict,
+        diagnostic_exceptions=_RL_RUNTIME_INCUMBENT_DIAGNOSTIC_EXCEPTIONS,
+    )
+    if not isinstance(hydrated, dict):
+        return None
+
+    baseline_manifest = read_json_dict(Path(baseline_manifest_path))
+    if not isinstance(baseline_manifest, dict):
+        return None
+    stages = baseline_manifest.get("stages") if isinstance(baseline_manifest.get("stages"), dict) else {}
+    artifact_node = stages.get("artifact") if isinstance(stages.get("artifact"), dict) else {}
+    compare = (
+        (baseline_manifest.get("metrics") or {}).get("compare")
+        if isinstance(baseline_manifest.get("metrics"), dict)
+        else {}
+    )
+    promotion = compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
+
+    if not str(hydrated.get("artifact_id") or "").strip():
+        artifact_id = str(
+            artifact_node.get("artifact_id")
+            or promotion.get("challenger_artifact_id")
+            or baseline_artifact_id
+            or ""
+        ).strip()
+        if artifact_id:
+            hydrated["artifact_id"] = artifact_id
+    if baseline_run_id and not str(hydrated.get("run_id") or "").strip():
+        hydrated["run_id"] = str(baseline_run_id)
+    if not isinstance(hydrated.get("compare_score"), (int, float)):
+        candidate_score = compare.get("challenger_score")
+        if not isinstance(candidate_score, (int, float)):
+            candidate_score = promotion.get("challenger_compare_score")
+        if isinstance(candidate_score, (int, float)):
+            hydrated["compare_score"] = float(candidate_score)
+    return hydrated
 
 
 def _copy_policy_state(src_model: BaseAlgorithm, dst_model: BaseAlgorithm) -> None:
@@ -213,6 +298,14 @@ def resolve_training_mode_and_budget(
             reason=str((compare_incumbent_guard or {}).get("reason") or "excluded"),
         )
         apply_optimization_context_metadata_fn(meta, optimization_context)
+    else:
+        explicit_compare_baseline_candidate = _resolve_explicit_compare_baseline_candidate(
+            trader_type=str(tt),
+            meta=dict(meta),
+            optimization_context=dict(optimization_context),
+        )
+        if isinstance(explicit_compare_baseline_candidate, dict):
+            compare_incumbent_candidate = explicit_compare_baseline_candidate
     stable_shadow_reset_guard = {
         "applicable": bool(str(tt) == "stable" and bool(incumbent_artifact_id_before_run)),
         "explicit_opt_in": bool(meta.get("allow_stable_shadow_reset", False)),

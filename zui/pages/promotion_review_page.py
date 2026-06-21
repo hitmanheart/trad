@@ -22,7 +22,7 @@ from zservices.governance.manual_review_item_ids import (
     promotion_evidence_item_id,
     stock_selector_auto_promotion_item_id,
 )
-from zservices.preflight.cloud_review_payload_service import describe_cloud_review_scene
+from zservices.preflight.readout.index_service import describe_cloud_review_scene
 from zservices.trading.promotion_evidence_service import (
     OUT_LAST,
     describe_execution_sanity_scope_caption,

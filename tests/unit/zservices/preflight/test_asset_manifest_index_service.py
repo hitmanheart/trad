@@ -1,6 +1,6 @@
 # 文件路径：tests/unit/zservices/preflight/test_asset_manifest_index_service.py
 # 文件名：test_asset_manifest_index_service.py
-# 文件职责：回归保护 preflight/asset_manifest canonical 入口与旧 shim 导入面的最小转发契约。
+# 文件职责：回归保护 preflight/asset_manifest canonical 入口的最小调度契约。
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 
 import zservices.preflight.asset_manifest.index_service as index_service
-import zservices.preflight.asset_manifest_index_service as top_level_shim
 
 
 def test_generate_asset_manifest_dispatches_context_hub(
@@ -46,7 +45,3 @@ def test_generate_asset_manifest_rejects_unknown_kind(tmp_path: Path) -> None:
             output_root=tmp_path / "output",
             write=False,
         )
-
-
-def test_asset_manifest_shim_preserves_canonical_dispatcher_import_surface() -> None:
-    assert top_level_shim.generate_asset_manifest is index_service.generate_asset_manifest

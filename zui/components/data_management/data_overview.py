@@ -2,11 +2,20 @@
 支持统一架构（qianyi-2迁移）
 """
 
+from contextlib import nullcontext
+from pathlib import Path
+
 import streamlit as st
 
 from share.types.ui_types import ComponentMetadata, RenderContext
 from zui.base.ui_base import BaseUIComponent
 from zui.services.catalog_cache import get_catalog_ui_model
+
+try:
+    from zui.components.readiness_gate import ReadinessCheck, render_readiness_gate
+except ImportError:
+    ReadinessCheck = None
+    render_readiness_gate = None
 
 
 class DataOverviewComponent(BaseUIComponent):
@@ -41,8 +50,6 @@ class DataOverviewComponent(BaseUIComponent):
             else []
         )
         if len(cols_list) < count:
-            from contextlib import nullcontext
-
             cols_list.extend([nullcontext()] * (count - len(cols_list)))
         return cols_list[:count]
 
@@ -112,16 +119,14 @@ class DataOverviewComponent(BaseUIComponent):
 
         # Readiness Gate Lite：避免依赖不就绪时展示误导信息
         try:
-            from pathlib import Path
-
-            from zui.components.readiness_gate import ReadinessCheck, render_readiness_gate
-            data_dir_ok = Path("/app/trad_data").exists()
-            _ = render_readiness_gate(
-                [ReadinessCheck(name="数据目录可访问", ok=data_dir_ok, hint="/app/trad_data")],
-                title="就绪检查",
-                expanded=False,
-                block_on_fail=False,
-            )
+            if ReadinessCheck is not None and render_readiness_gate is not None:
+                data_dir_ok = Path("/app/trad_data").exists()
+                _ = render_readiness_gate(
+                    [ReadinessCheck(name="数据目录可访问", ok=data_dir_ok, hint="/app/trad_data")],
+                    title="就绪检查",
+                    expanded=False,
+                    block_on_fail=False,
+                )
         except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
             pass
 

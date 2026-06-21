@@ -11,11 +11,11 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.theme_structure_research_readout_service import (
-    DEFAULT_HISTORY_KEEP,
-    DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT,
-    DEFAULT_RAW_ROOT,
+from zservices.preflight.research_replay_sandbox.index_service import (
+    THEME_STRUCTURE_READOUT_DEFAULT_HISTORY_KEEP as DEFAULT_HISTORY_KEEP,
+    THEME_STRUCTURE_READOUT_DEFAULT_INPUT_ROOT as DEFAULT_INPUT_ROOT,
+    THEME_STRUCTURE_READOUT_DEFAULT_OUTPUT_ROOT as DEFAULT_OUTPUT_ROOT,
+    THEME_STRUCTURE_READOUT_DEFAULT_RAW_ROOT as DEFAULT_RAW_ROOT,
     generate_theme_structure_research_readout,
 )
 

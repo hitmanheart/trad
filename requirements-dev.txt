@@ -17,6 +17,8 @@ pydocstyle>=6.3.0
 
 # Additional testing utilities (supplementing base pytest in requirements.txt)
 pytest-benchmark>=4.0.0
+mutmut>=2.4,<3.0
+whatthepatch>=1.0.7
 
 # Development utilities
 ipython>=8.10.0

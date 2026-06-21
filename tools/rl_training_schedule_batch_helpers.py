@@ -410,6 +410,7 @@ def _write_style_divergence_for_batch(
     as_of_date: str,
     results: dict[str, Any],
     write_results: Callable[[], None],
+    publish_last: bool = True,
 ) -> None:
     compare_score_weight_audit = _build_compare_score_weight_audit(
         sched=sched if isinstance(sched, dict) else {},
@@ -427,7 +428,11 @@ def _write_style_divergence_for_batch(
         compare_score_weight_audit=compare_score_weight_audit,
         training_schedule_profile_audit=training_schedule_profile_audit,
     )
-    homo_path = _persist_style_divergence_report(batch_id=str(batch_id), report=homo_report)
+    homo_path = _persist_style_divergence_report(
+        batch_id=str(batch_id),
+        report=homo_report,
+        publish_last=bool(publish_last),
+    )
     _write_style_divergence_manifest_metadata(
         batch_id=str(batch_id),
         as_of_date=str(as_of_date),
@@ -438,7 +443,11 @@ def _write_style_divergence_for_batch(
         results=results,
     )
 
-    _attach_style_divergence_result_paths(results=results, homo_path=homo_path)
+    _attach_style_divergence_result_paths_with_publish_last(
+        results=results,
+        homo_path=homo_path,
+        publish_last=bool(publish_last),
+    )
     write_results()
 
 
@@ -595,6 +604,7 @@ def _build_initial_batch_results(
     traders: list[str],
     training_preflight: dict[str, Any],
     out_path: Path,
+    publish_last: bool,
 ) -> dict[str, Any]:
     execution = _build_serial_execution_record(args=args)
     return {
@@ -610,7 +620,7 @@ def _build_initial_batch_results(
         "is_stub": False,
         "execution": execution,
         "result_path": str(out_path.as_posix()),
-        "last_path": str(_RL_TRAINING_BATCH_LAST_PATH.as_posix()),
+        "last_path": (str(_RL_TRAINING_BATCH_LAST_PATH.as_posix()) if bool(publish_last) else ""),
     }
 
 
@@ -622,6 +632,7 @@ def _initialize_training_batch_runtime(
     args: argparse.Namespace,
     traders: list[str],
     training_preflight: dict[str, Any],
+    publish_last: bool,
 ) -> dict[str, Any]:
     out_dir = _RL_TRAINING_BATCH_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -634,6 +645,7 @@ def _initialize_training_batch_runtime(
         traders=traders,
         training_preflight=training_preflight,
         out_path=out_path,
+        publish_last=bool(publish_last),
     )
     results["started_at_utc"] = _utc_now_iso()
     return {
@@ -653,6 +665,7 @@ def _start_training_batch_runtime(
     sched_path: Path,
     auto_ymd: str,
     training_preflight: dict[str, Any],
+    publish_last: bool,
 ) -> dict[str, Any]:
     job_key = _derive_training_job_key(mode=str(mode))
     batch_started_at = time.monotonic()
@@ -679,6 +692,7 @@ def _start_training_batch_runtime(
         args=args,
         traders=traders,
         training_preflight=training_preflight,
+        publish_last=bool(publish_last),
     )
     return {
         "job_key": job_key,
@@ -1225,12 +1239,13 @@ def _persist_style_divergence_report(
     *,
     batch_id: str,
     report: dict[str, Any],
+    publish_last: bool = True,
 ) -> Path:
     homo_path = _RL_TRAINING_HOMOGENEITY_DIR / f"{batch_id}.json"
     _write_json_atomic_and_last(
         path=homo_path,
         payload=report,
-        last_path=_RL_TRAINING_HOMOGENEITY_LAST_PATH,
+        last_path=(_RL_TRAINING_HOMOGENEITY_LAST_PATH if bool(publish_last) else None),
     )
     return homo_path
 
@@ -1285,7 +1300,18 @@ def _write_style_divergence_manifest_metadata(
 
 def _attach_style_divergence_result_paths(*, results: dict[str, Any], homo_path: Path) -> None:
     results["homogeneity_report_path"] = str(homo_path.as_posix())
-    results["homogeneity_report_last_path"] = str(_RL_TRAINING_HOMOGENEITY_LAST_PATH.as_posix())
+    results["homogeneity_report_last_path"] = ""
+
+
+def _attach_style_divergence_result_paths_with_publish_last(
+    *,
+    results: dict[str, Any],
+    homo_path: Path,
+    publish_last: bool,
+) -> None:
+    _attach_style_divergence_result_paths(results=results, homo_path=homo_path)
+    if bool(publish_last):
+        results["homogeneity_report_last_path"] = str(_RL_TRAINING_HOMOGENEITY_LAST_PATH.as_posix())
 
 
 def _update_active_training_task(
@@ -1761,6 +1787,7 @@ def _write_finish_receipt_for_batch(
     out_path: Path,
     results: dict[str, Any],
     traders: list[str],
+    publish_last: bool,
 ) -> None:
     payload = {
         "batch_id": bid,
@@ -1771,8 +1798,9 @@ def _write_finish_receipt_for_batch(
         "seed": int(args.seed),
         "trader_types": list(traders),
         "result_path": str(out_path.as_posix()),
-        "last_path": str(_RL_TRAINING_BATCH_LAST_PATH.as_posix()),
+        "last_path": (str(_RL_TRAINING_BATCH_LAST_PATH.as_posix()) if bool(publish_last) else ""),
         "homogeneity_report_last_path": results.get("homogeneity_report_last_path"),
+        "published_last": bool(publish_last),
         "training_preflight_summary": dict(
             ((results.get("training_preflight") or {}).get("summary") or {})
             if isinstance(results.get("training_preflight"), dict)

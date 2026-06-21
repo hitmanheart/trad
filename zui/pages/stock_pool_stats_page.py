@@ -18,6 +18,16 @@ import streamlit as st
 
 from zui.base import BasePage
 
+try:
+    import config.unified_config_v2 as _unified_config_v2
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+    _unified_config_v2 = None  # type: ignore[assignment]
+
+try:
+    import trad_data.stock_pool_factory as _stock_pool_factory
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+    _stock_pool_factory = None  # type: ignore[assignment]
+
 _FILTER_LABELS = {
     "st_filter": "ST/*ST 过滤",
     "loss_filter": "连续亏损过滤",
@@ -101,9 +111,10 @@ class StockPoolStatsPage(BasePage):
 
     def _get_spm(self):
         try:
-            from trad_data.stock_pool_factory import get_configured_stock_pool_manager
+            if _stock_pool_factory is None:
+                raise ImportError("trad_data.stock_pool_factory unavailable")
 
-            spm = get_configured_stock_pool_manager()
+            spm = _stock_pool_factory.get_configured_stock_pool_manager()
             if hasattr(spm, "is_initialized") and not spm.is_initialized:
                 spm.initialize()
             return spm
@@ -170,9 +181,10 @@ class StockPoolStatsPage(BasePage):
         ctx: dict[str, Any] = {}
 
         try:
-            from config.unified_config_v2 import get_data_source_config
+            if _unified_config_v2 is None:
+                raise ImportError("config.unified_config_v2 unavailable")
 
-            dsc = get_data_source_config()
+            dsc = _unified_config_v2.get_data_source_config()
             source_priority = getattr(dsc, "source_priority", None)
             if isinstance(source_priority, dict):
                 ctx["stock_basic_sources"] = list(source_priority.get("stock_basic") or [])

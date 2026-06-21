@@ -2,6 +2,8 @@
 已迁移到统一UI组件架构，支持依赖注入和上下文渲染
 """
 
+from contextlib import nullcontext
+
 import pandas as pd
 import streamlit as st
 
@@ -46,14 +48,10 @@ class DataStatisticsComponent(BaseUIComponent):
             else []
         )
         if len(tabs_list) < count:
-            from contextlib import nullcontext
-
             tabs_list.extend([nullcontext()] * (count - len(tabs_list)))
         # 确保每个 tab 都可用作上下文管理器
         normalized = []
         for idx in range(count):
-            from contextlib import nullcontext
-
             tab = tabs_list[idx] if idx < len(tabs_list) else nullcontext()
             if hasattr(tab, "__enter__"):
                 normalized.append(tab)

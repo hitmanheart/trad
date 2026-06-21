@@ -2275,6 +2275,163 @@ def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(
     assert str(optimization_context_b.get("compare_baseline_as_of_date") or "") == "2026-04-18"
 
 
+def test_rl_training_runtime_prefers_explicit_compare_baseline_candidate_over_registry_incumbent_for_compare(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=symbols,
+        candidate_symbols_by_trader={"stable": symbols},
+    )
+    first, _first_manifest_path, _first_manifest, _registry_path = _run_training_and_seed_incumbent_registry(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=41,
+        include_manifest_path=True,
+    )
+    baseline = _run_training_runtime_job(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=42,
+        extra_metadata={
+            "disable_incumbent_resolution": True,
+            "disable_incumbent_continue": True,
+            "registry_write_enabled": False,
+        },
+    )
+    assert baseline.get("success") is True
+    baseline_manifest_path, _baseline_manifest = _load_manifest_from_result(baseline)
+    captured: dict[str, Any] = {}
+
+    def _capture_compare_incumbent(**kwargs):
+        incumbent_candidate = kwargs.get("incumbent_candidate")
+        captured["artifact_id"] = str((incumbent_candidate or {}).get("artifact_id") or "")
+        captured["manifest_path"] = str((incumbent_candidate or {}).get("manifest_path") or "")
+        return {
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "captured_for_compare_baseline_test",
+            "decision_reasons": ["captured_for_compare_baseline_test"],
+            "challenger_artifact_id": "forced",
+            "challenger_compare_summary": {},
+            "challenger_compare_score": 0.0,
+            "compare_score_formula": {},
+            "rollback_ready": True,
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers._evaluate_promotion_decision",
+        _capture_compare_incumbent,
+    )
+
+    third = _run_training_runtime_job(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=43,
+        extra_metadata={
+            "disable_incumbent_continue": True,
+            "compare_baseline_run_id": str(baseline.get("run_id") or ""),
+            "compare_baseline_manifest_path": str(baseline_manifest_path),
+            "compare_baseline_as_of_date": str(baseline.get("as_of_date") or ""),
+            "compare_baseline_source": "selection_reuse_control",
+        },
+    )
+
+    assert third.get("success") is True
+    assert str(captured.get("artifact_id") or "") == str(baseline.get("artifact_id") or "")
+    assert str(captured.get("artifact_id") or "") != str(first.get("artifact_id") or "")
+    assert str(captured.get("manifest_path") or "") == str(baseline_manifest_path)
+    third_manifest = json.loads(Path(str(third.get("manifest_path"))).read_text(encoding="utf-8"))
+    third_meta = third_manifest.get("metadata") if isinstance(third_manifest, dict) else {}
+    assert str((third_meta or {}).get("incumbent_artifact_id_before_run") or "") == str(first.get("artifact_id") or "")
+    assert str((third_meta or {}).get("incumbent_candidate_source") or "") == "registry"
+
+
+def test_rl_training_runtime_prefers_explicit_compare_baseline_even_without_baseline_source_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=symbols,
+        candidate_symbols_by_trader={"stable": symbols},
+    )
+    first, _first_manifest_path, _first_manifest, _registry_path = _run_training_and_seed_incumbent_registry(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=41,
+        include_manifest_path=True,
+    )
+    baseline = _run_training_runtime_job(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=42,
+        extra_metadata={
+            "disable_incumbent_resolution": True,
+            "disable_incumbent_continue": True,
+            "registry_write_enabled": False,
+        },
+    )
+    assert baseline.get("success") is True
+    baseline_manifest_path, _baseline_manifest = _load_manifest_from_result(baseline)
+    captured: dict[str, Any] = {}
+
+    def _capture_compare_incumbent(**kwargs):
+        incumbent_candidate = kwargs.get("incumbent_candidate")
+        captured["artifact_id"] = str((incumbent_candidate or {}).get("artifact_id") or "")
+        captured["manifest_path"] = str((incumbent_candidate or {}).get("manifest_path") or "")
+        return {
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "captured_for_compare_baseline_without_source_test",
+            "decision_reasons": ["captured_for_compare_baseline_without_source_test"],
+            "challenger_artifact_id": "forced",
+            "challenger_compare_summary": {},
+            "challenger_compare_score": 0.0,
+            "compare_score_formula": {},
+            "rollback_ready": True,
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers._evaluate_promotion_decision",
+        _capture_compare_incumbent,
+    )
+
+    third = _run_training_runtime_job(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=43,
+        extra_metadata={
+            "disable_incumbent_continue": True,
+            "selection_reuse_run_id": str(baseline.get("run_id") or ""),
+            "selection_reuse_required": True,
+            "compare_baseline_run_id": str(baseline.get("run_id") or ""),
+            "compare_baseline_manifest_path": str(baseline_manifest_path),
+            "compare_baseline_as_of_date": str(baseline.get("as_of_date") or ""),
+        },
+    )
+
+    assert third.get("success") is True
+    assert str(captured.get("artifact_id") or "") == str(baseline.get("artifact_id") or "")
+    assert str(captured.get("artifact_id") or "") != str(first.get("artifact_id") or "")
+    assert str(captured.get("manifest_path") or "") == str(baseline_manifest_path)
+
+
 def test_rl_training_runtime_prioritizes_trader_candidate_order_for_stage2(tmp_path: Path, monkeypatch) -> None:
     symbols = ["000001.SZ", "000002.SZ", "000003.SZ", "000004.SZ"]
     candidate_symbols = ["000004.SZ", "000003.SZ", "000002.SZ", "000001.SZ"]
@@ -2686,8 +2843,8 @@ def test_rl_training_runtime_can_disable_continue_and_registry_writes(tmp_path: 
     assert str((second_meta or {}).get("incumbent_artifact_id_before_run") or "") == str(first.get("artifact_id") or "")
     second_compare = (second_manifest.get("metrics") or {}).get("compare") if isinstance(second_manifest, dict) else {}
     second_decision = (second_compare or {}).get("promotion_decision") if isinstance(second_compare, dict) else {}
-    assert str((second_decision or {}).get("release_gate_mode") or "") == "unified_champion_replace_gate_v1_stable"
-    assert "release_gate_passed" in dict(second_decision or {})
+    assert "release_gate_passed" not in dict(second_decision or {})
+    assert "legacy_release_gate" not in dict(second_decision or {})
     second_summary = (second_decision or {}).get("challenger_compare_summary") if isinstance(second_decision, dict) else {}
     assert isinstance(second_summary, dict)
     assert "recent_profitability_after_fee" in second_summary

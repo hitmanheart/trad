@@ -1309,6 +1309,19 @@ def main() -> int:
         reuse_selection_map = dict(batch_context.get("reuse_selection_map") or {})
         compare_baseline_map = dict(batch_context.get("compare_baseline_map") or {})
         training_preflight = dict(batch_context.get("training_preflight") or {})
+        schedule_meta = sched.get("__schedule_meta__") if isinstance(sched.get("__schedule_meta__"), dict) else {}
+        request_purposes = {
+            str((((sched.get(str(tt)) or {}) if isinstance(sched.get(str(tt)), dict) else {}).get("request_purpose") or "")).strip().lower()
+            for tt in traders
+        }
+        request_purposes.discard("")
+        mainline_formal_batch = bool(request_purposes) and "periodic_scratch_challenger" in request_purposes
+        evidence_only_formal_batch = bool(request_purposes) and not mainline_formal_batch
+        publish_last = (
+            not bool(args.inner_child_run)
+            and not bool(schedule_meta.get("diagnostic_only"))
+            and not bool(evidence_only_formal_batch)
+        )
         blocked_preflight_payload = batch_context.get("blocked_preflight_payload")
         if isinstance(blocked_preflight_payload, dict):
             print(json.dumps(blocked_preflight_payload, ensure_ascii=False, indent=2))
@@ -1324,6 +1337,7 @@ def main() -> int:
                 sched_path=sched_path,
                 auto_ymd=str(auto_ymd or ""),
                 training_preflight=training_preflight,
+                publish_last=bool(publish_last),
             )
             job_key = str(batch_runtime["job_key"])
             batch_started_at = float(batch_runtime["batch_started_at"])
@@ -1365,7 +1379,7 @@ def main() -> int:
                 _write_batch_results(
                     results=results,
                     out_path=out_path,
-                    publish_last=not bool(args.inner_child_run),
+                    publish_last=bool(publish_last),
                 )
 
             _write_results()
@@ -1471,6 +1485,7 @@ def main() -> int:
                         as_of_date=str(as_of_date),
                         results=results,
                         write_results=_write_results,
+                        publish_last=bool(publish_last),
                     )
                 except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
                     # best-effort only; never break training batch.
@@ -1491,6 +1506,7 @@ def main() -> int:
                     out_path=out_path,
                     results=results,
                     traders=traders,
+                    publish_last=bool(publish_last),
                 )
                 return results
             finally:

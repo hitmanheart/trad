@@ -115,14 +115,77 @@ def _load_latest_trader_rl_training_entries(runtime_root: Path) -> dict[str, dic
     return latest
 
 
+def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
+    results = (
+        batch_obj.get("results_by_trader_type")
+        if isinstance(batch_obj, dict) and isinstance(batch_obj.get("results_by_trader_type"), dict)
+        else {}
+    )
+    purposes: set[str] = set()
+    for node in results.values():
+        if not isinstance(node, dict):
+            continue
+        planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
+        meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
+        purpose = str(meta.get("request_purpose") or "").strip().lower()
+        if purpose:
+            purposes.add(purpose)
+    return purposes
+
+
+def _formal_batch_priority(batch_obj: dict[str, Any] | None) -> int:
+    purposes = _batch_request_purposes(batch_obj)
+    if "periodic_scratch_challenger" in purposes:
+        return 0
+    if "same_pool_paired_control" in purposes:
+        return 3
+    if any(purpose.endswith("_same_day_current_formal_baseline_evidence") for purpose in purposes):
+        return 2
+    if purposes:
+        return 1
+    return 1
+
+
+def _load_preferred_formal_training_batch(runtime_root: Path) -> dict[str, Any] | None:
+    latest_path = runtime_root / "tmp" / "rl_training_batch_last.json"
+    latest_payload = _read_json_dict(latest_path)
+    batch_dir = runtime_root / "tmp" / "rl_training_batch"
+    candidates: list[tuple[int, float, Path, dict[str, Any]]] = []
+    if batch_dir.exists():
+        for path in batch_dir.glob("*.json"):
+            payload = _read_json_dict(path)
+            if not isinstance(payload, dict):
+                continue
+            if str(payload.get("mode") or "").strip().lower() != "formal":
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            candidates.append((_formal_batch_priority(payload), mtime, path, payload))
+    if isinstance(latest_payload, dict):
+        selected_path = latest_path
+        selected_payload = dict(latest_payload)
+        if candidates:
+            candidates.sort(key=lambda item: (item[0], -item[1]))
+            best_priority, _, best_path, best_payload = candidates[0]
+            latest_priority = _formal_batch_priority(latest_payload)
+            if best_priority < latest_priority:
+                selected_path = best_path
+                selected_payload = dict(best_payload)
+        selected_payload["_report_path"] = str(selected_path.as_posix())
+        return selected_payload
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], -item[1]))
+        _, _, best_path, best_payload = candidates[0]
+        payload = dict(best_payload)
+        payload["_report_path"] = str(best_path.as_posix())
+        return payload
+    return None
+
+
 def _load_latest_rl_training_batch(runtime_root: Path) -> dict[str, Any] | None:
-    path = runtime_root / "tmp" / "rl_training_batch_last.json"
-    payload = _read_json_dict(path)
-    if not isinstance(payload, dict):
-        return None
-    payload = dict(payload)
-    payload["_report_path"] = str(path.as_posix())
-    return payload
+    return _load_preferred_formal_training_batch(runtime_root)
 
 
 def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[str, Any]]:

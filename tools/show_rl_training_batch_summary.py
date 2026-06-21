@@ -82,6 +82,61 @@ def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
+def _batch_request_purposes(batch_obj: JsonDict) -> set[str]:
+    results = _as_dict(batch_obj.get("results_by_trader_type"))
+    purposes: set[str] = set()
+    for node in results.values():
+        if not isinstance(node, dict):
+            continue
+        planned = _as_dict(node.get("planned"))
+        meta = _as_dict(planned.get("meta"))
+        purpose = str(meta.get("request_purpose") or "").strip().lower()
+        if purpose:
+            purposes.add(purpose)
+    return purposes
+
+
+def _formal_batch_priority(batch_obj: JsonDict) -> int:
+    purposes = _batch_request_purposes(batch_obj)
+    if "periodic_scratch_challenger" in purposes:
+        return 0
+    if "same_pool_paired_control" in purposes:
+        return 3
+    if any(purpose.endswith("_same_day_current_formal_baseline_evidence") for purpose in purposes):
+        return 2
+    if purposes:
+        return 1
+    return 1
+
+
+def _resolve_default_batch_path(batch_path: Path) -> Path:
+    if batch_path.as_posix() != "runtime_data/tmp/rl_training_batch_last.json":
+        return batch_path
+    payload = _read_json(batch_path)
+    batch_dir = Path("runtime_data/tmp/rl_training_batch")
+    candidates: list[tuple[int, float, Path]] = []
+    if batch_dir.exists():
+        for path in batch_dir.glob("*.json"):
+            try:
+                obj = _read_json(path)
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                continue
+            if str(obj.get("mode") or "").strip().lower() != "formal":
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            candidates.append((_formal_batch_priority(obj), mtime, path))
+    if not candidates:
+        return batch_path
+    candidates.sort(key=lambda item: (item[0], -item[1]))
+    best_priority, _, best_path = candidates[0]
+    if best_priority < _formal_batch_priority(payload):
+        return best_path
+    return batch_path
+
+
 def _extract_turnover_cost_ratio(evalm: JsonDict) -> float | None:
     direct = _coerce_float(evalm.get("turnover_cost_ratio"))
     if direct is not None:
@@ -601,7 +656,7 @@ def main() -> int:
         cands.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         batch_path = cands[0]
     else:
-        batch_path = Path(str(args.batch))
+        batch_path = _resolve_default_batch_path(Path(str(args.batch)))
     if not batch_path.exists():
         print(f"未找到 batch 文件：{batch_path}")
         return 2

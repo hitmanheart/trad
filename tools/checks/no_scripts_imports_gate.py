@@ -9,6 +9,15 @@ from __future__ import annotations
 
 from typing import Any
 
+_IMPORT_SURFACE_AUDIT_IMPORT_ERROR: BaseException | None = None
+try:
+    from zservices.preflight.import_surface_audit_service import (
+        generate_import_surface_audit_report,
+    )
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
+    _IMPORT_SURFACE_AUDIT_IMPORT_ERROR = exc
+    generate_import_surface_audit_report = None  # type: ignore[assignment]
+
 
 def _as_int(v: Any) -> int:
     try:
@@ -18,12 +27,8 @@ def _as_int(v: Any) -> int:
 
 
 def main() -> int:
-    try:
-        from zservices.preflight.import_surface_audit_service import (
-            generate_import_surface_audit_report,
-        )
-    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
-        print(f"[no_scripts_imports_gate] IMPORT_ERROR: {exc}")
+    if _IMPORT_SURFACE_AUDIT_IMPORT_ERROR is not None or generate_import_surface_audit_report is None:
+        print(f"[no_scripts_imports_gate] IMPORT_ERROR: {_IMPORT_SURFACE_AUDIT_IMPORT_ERROR}")
         return 2
 
     report = generate_import_surface_audit_report(write=False)

@@ -15,8 +15,12 @@ from typing import Any
 
 import streamlit as st
 
+import zui.base.base_page as _base_page
 from zui.base import BasePage
 from zui.mixins import DownloadMixin
+from zui.pages.data_management_page_modules.download_business_logic import (
+    get_stock_symbols_for_download,
+)
 
 _module_logger = logging.getLogger(__name__)
 DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS = (
@@ -73,10 +77,6 @@ class _UIDataAdapter:
         self.download_unified_data()
 
     def get_stock_codes(self) -> list[str]:
-        from zui.pages.data_management_page_modules.download_business_logic import (
-            get_stock_symbols_for_download,
-        )
-
         return get_stock_symbols_for_download()
 
     def get_stock_data(self) -> dict[str, Any]:
@@ -101,9 +101,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         super().__init__(page_name="data_management", title="数据管理")
         DownloadMixin.__init__(self)
         # 确保基类使用与当前模块一致的 streamlit mock（便于单测注入）
-        import zui.base.base_page as base_page
-
-        base_page.st = st
+        _base_page.st = st
         self.metadata = metadata or {}
         self.data_adapter: _UIDataAdapter | None = None
 
@@ -169,9 +167,7 @@ class DataManagementPage(BasePage, DownloadMixin):
     def _download_unified_data(self) -> None:
         validation = self._prepare_download("data")
         if not validation.can_proceed:
-            import streamlit
-
-            streamlit.error(validation.message)
+            st.error(validation.message)
             return
         if self.data_adapter is not None and hasattr(self.data_adapter, "download_unified_data"):
             self.data_adapter.download_unified_data()
@@ -179,9 +175,7 @@ class DataManagementPage(BasePage, DownloadMixin):
     def _download_stock_data(self) -> None:
         validation = self._prepare_download("stock")
         if not validation.can_proceed:
-            import streamlit
-
-            streamlit.error(validation.message)
+            st.error(validation.message)
             return
         try:
             if self.data_adapter is not None and hasattr(self.data_adapter, "download_stock_data"):
@@ -215,9 +209,7 @@ class DataManagementPage(BasePage, DownloadMixin):
     def _download_fund_data(self) -> None:
         validation = self._prepare_download("fund")
         if not validation.can_proceed:
-            import streamlit
-
-            streamlit.error(validation.message)
+            st.error(validation.message)
             return
         # Keep behavior minimal: delegate to unified download entry point for now.
         if self.data_adapter is not None and hasattr(self.data_adapter, "download_unified_data"):
@@ -226,9 +218,7 @@ class DataManagementPage(BasePage, DownloadMixin):
     def _start_news_download(self, max_articles: int, source_selection: str) -> None:
         validation = self._prepare_download("news")
         if not validation.can_proceed:
-            import streamlit
-
-            streamlit.error(validation.message)
+            st.error(validation.message)
             return
         if self.data_adapter is not None and hasattr(self.data_adapter, "trigger_news_download"):
             self.data_adapter.trigger_news_download(
@@ -249,10 +239,9 @@ class DataManagementPage(BasePage, DownloadMixin):
     def _refresh_all_caches(self) -> None:
         results = self._refresh_download_caches()
         total = int(results.get("success_count", 0)) + int(results.get("error_count", 0))
-        import streamlit
 
-        streamlit.progress(0)
-        streamlit.success(
+        st.progress(0)
+        st.success(
             f"已刷新缓存 {results.get('success_count', 0)}/{max(total, 1)} 项"
         )
 
@@ -381,7 +370,6 @@ class DataManagementPage(BasePage, DownloadMixin):
 
         except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
             _loading_placeholder.empty()
-            import logging
 
             logging.getLogger(__name__).error("渲染数据管理页面失败: %s", e, exc_info=True)
             st.error(f"页面渲染失败：{e!s}")

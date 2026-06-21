@@ -32,6 +32,7 @@ from zservices.preflight.held_action_same_direction_assist_apply_candidate_compa
     DEFAULT_HISTORY_KEEP as HELD_ACTION_DEFAULT_HISTORY_KEEP,
     DEFAULT_INPUT_ROOT as HELD_ACTION_DEFAULT_INPUT_ROOT,
     DEFAULT_OUTPUT_ROOT as HELD_ACTION_DEFAULT_OUTPUT_ROOT,
+    build_minimal_same_direction_assist_apply_candidate_compare_evidence,
     generate_held_action_same_direction_assist_apply_candidate_compare,
 )
 from zservices.preflight.profit_path_diagnostics_service import (
@@ -70,6 +71,7 @@ __all__ = [
     "HELD_ACTION_DEFAULT_HISTORY_KEEP",
     "HELD_ACTION_DEFAULT_INPUT_ROOT",
     "HELD_ACTION_DEFAULT_OUTPUT_ROOT",
+    "build_minimal_same_direction_assist_apply_candidate_compare_evidence",
     "PROFIT_PATH_DEFAULT_INPUT_ROOT",
     "PROFIT_PATH_DEFAULT_OUTPUT_ROOT",
     "PROFIT_PATH_DEFAULT_REPORTS_ROOT",

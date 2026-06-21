@@ -225,10 +225,16 @@
 - 当前 objective / 结果解释：
   - 当前默认 `objective_mode=formal_money_primary_v1`
   - 当前默认 `secondary_acceptance_mode=formal_quality_guard_v2_wide_v1`
-  - 当前默认先按 `profitability_after_fee` 排序，再参考 `recent_profitability_after_fee / rolling_20d_profitability_after_fee / risk_adjusted_return / max_drawdown / execution friction`
+  - 当前默认先按真钱 `profitability_after_fee` 排序，再参考 `recent / rolling20 / RAR / drawdown / execution friction`
   - 人话：当前默认先更宽覆盖地找“真钱 after-fee 更可能转正”的方向，再把更严 confirm 留到下一层
-  - 若本轮目标是"更贴近正式 champion replace 门禁"，可显式改用 `--objective-mode formal_gate_margin_v1`
-    - 读法：优先看 `model_gate_score - threshold` 与 `release_gate_total_score - threshold` 的综合 margin，再叠加轻量 `score_delta` 奖励，并对 `buy_fill_ratio_total_mean` 偏低、`buy_zero_fill_count_mean / buy_request_count_mean` 偏高的 trial 做执行摩擦扣分
+  - 当前默认 `--objective-mode formal_money_primary_v1`
+    - 读法：先按 `profitability_after_fee` 排序，再叠加 `recent_profitability_after_fee / rolling_20d_profitability_after_fee / RAR / drawdown`，并扣掉执行摩擦罚分
+    - 人话：默认先看“真钱扣完费之后到底赚不赚钱”，再看近窗与风险质量，避免把 after-fee 明显为负的 trial 继续排前
+  - 若本轮目标是"更贴近正式 champion replace 门禁"，可显式改用 `--objective-mode formal_model_gate_margin_v1`
+    - 读法：直接按正式 `model_gate_score - threshold` 排序，再叠加 `model_gate_score_delta`，并对执行摩擦与 holding gap 追加扣分
+    - 人话：这是更靠近正式 replace 门禁的研究排序，不再是默认 wide-search 入口
+  - 若本轮目标是"兼容旧 gate-margin 别名口径"，可显式改用 `--objective-mode formal_gate_margin_v1`
+    - 读法：该模式现已收口为 legacy 别名；实际只按 `model_gate_score - threshold` 排序，再叠加轻量 `model_gate_score_delta` 奖励，并对 `buy_fill_ratio_total_mean` 偏低、`buy_zero_fill_count_mean / buy_request_count_mean` 偏高的 trial 做执行摩擦扣分，不再把 legacy `release_gate` 混入 research 主排序
     - 人话：先让 Optuna 排序更接近"离正式上岗还差几分"，而不是只盯单一 20d delta
   - 若本轮还要把 holding 风格对齐前置到排序，可显式改用 `--objective-mode formal_gate_margin_hold_v1`
     - 读法：在 `formal_gate_margin_v1` 的基础上，再对 `holding_alignment` 的 gap days 做扣分；gap 越大，排序越靠后
@@ -252,13 +258,13 @@
     - `drawdown_guard.status / accepted / reason`
     - 人话：当前默认二级验收不再只看风格 band，还会额外要求回撤门通过，尽量把"收益还行但回撤更收敛"的 trial 提到前面
   - 若本轮还要把 recent/扣费后/fill_ratio 也前置成 research 预筛，可显式改用 `--secondary-acceptance-mode formal_quality_guard_v1`
-    - 当前 guard 会要求：drawdown guard 通过、`rolling_20d_profitability_after_fee` 不过低、`profitability_after_fee` 不过低、`buy_fill_ratio_total_mean` 不过低、`buy_zero_fill_count_mean / buy_request_count_mean` 不过高；`holding_alignment` 只保留为软警告/解释字段
+    - 当前 guard 会要求：drawdown guard 通过、`rolling_20d_profitability_after_fee` 不过低、`profitability_after_fee` 不低于 `-0.10`、`buy_fill_ratio_total_mean` 不过低、`buy_zero_fill_count_mean / buy_request_count_mean` 不过高；`holding_alignment` 只保留为软警告/解释字段
     - 人话：先挡掉"近窗赚钱质量太差或成交打折太重"的组合，再去看剩余候选谁更像真正能进 formal challenger
   - 若本轮要更早淘汰"明显不可能 formal"的坏行为，推荐显式改用 `--secondary-acceptance-mode formal_quality_guard_v2`
-    - 当前 guard 会在 `formal_quality_guard_v1` 的基础上进一步收紧：`profitability_after_fee`、`buy_fill_ratio_total_mean`、`buy_zero_fill_count_mean / buy_request_count_mean`，并新增 `buy_lot_size_blocked_count_mean / buy_request_count_mean` 预筛
-    - 人话：先挡掉"扣费后仍明显亏、成交率太差、lot size 卡单太重"的 trial；holding 是否跑偏继续记录，但不再在 research-only 里直接一票否决
+    - 当前 guard 会在 `formal_quality_guard_v1` 的基础上进一步收紧：`profitability_after_fee` floor 提高到 `-0.05`，`buy_fill_ratio_total_mean`、`buy_zero_fill_count_mean / buy_request_count_mean` 更严格，并新增 `buy_lot_size_blocked_count_mean / buy_request_count_mean` 预筛
+    - 人话：先挡掉"近窗真钱质量太差、成交率太差、lot size 卡单太重"的 trial；holding 是否跑偏继续记录，但不再在 research-only 里直接一票否决
   - 若本轮明确是“wide 覆盖先找真钱方向，再把 confirm 留到下一层”，可显式改用 `--secondary-acceptance-mode formal_quality_guard_v2_wide_v1`
-    - 当前模式只把 `rolling_20d_profitability_after_fee` 的 floor 从 `0.005` 放宽到 `0.003`；`profitability_after_fee / fill_ratio / blocked_ratio / lot_blocked_ratio / drawdown guard` 都保持和 `formal_quality_guard_v2` 一样
+    - 当前模式只把 `rolling_20d_profitability_after_fee` 的 floor 从 `0.005` 放宽到 `0.003`；`profitability_after_fee >= -0.05`、`fill_ratio / blocked_ratio / lot_blocked_ratio / drawdown guard` 都保持和 `formal_quality_guard_v2` 一样
     - 人话：只放宽一点点近窗门槛，避免 wide 阶段把“真钱已转正、但 roll20 还只差一线”的候选过早丢掉；真正更严的确认仍留给后续 confirm / challenger
   - 若当前 4-trader 同质化更像"同一套搜索边界把 4 个 trader 往同方向挤"，可继续沿用 `--param-section schedule_overrides_execution_focus_v1` 作为共享兜底，但额外显式传 `--param-section-by-trader`
     - 示例：`stable:schedule_overrides_stable_exec_focus_v1,trend:schedule_overrides_trend_exec_focus_v1,opportunistic:schedule_overrides_opportunistic_exec_focus_v1,explorer:schedule_overrides_explorer_exec_focus_v1`

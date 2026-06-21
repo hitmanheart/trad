@@ -6,7 +6,7 @@ from zinfra.logging.log_config import get_logger
 logger = get_logger(__name__)
 
 
-def validate_symbol(symbol: str) -> bool:
+def validate_symbol(symbol: object) -> bool:
     """验证股票代码格式
 
     Args:

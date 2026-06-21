@@ -1,6 +1,6 @@
 # 文件路径：tests/unit/zservices/preflight/test_offline_eval_compare_index_service.py
 # 文件名：test_offline_eval_compare_index_service.py
-# 文件职责：回归保护 preflight/offline_eval_compare canonical 入口与顶层 shim 导入面的最小转发契约。
+# 文件职责：回归保护 preflight/offline_eval_compare canonical 入口的最小调度契约。
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 
 import zservices.preflight.offline_eval_compare.index_service as index_service
-import zservices.preflight.offline_eval_compare_index_service as top_level_shim
 
 
 def test_generate_offline_eval_compare_artifact_dispatches_profit_path_diagnostics(
@@ -64,10 +63,3 @@ def test_generate_offline_eval_compare_artifact_dispatches_d_track_compare(
 def test_generate_offline_eval_compare_artifact_rejects_unknown_kind() -> None:
     with pytest.raises(ValueError, match="unsupported_offline_eval_compare_artifact_kind"):
         index_service.generate_offline_eval_compare_artifact(artifact_kind="unknown")
-
-
-def test_offline_eval_compare_shim_preserves_canonical_dispatcher_import_surface() -> None:
-    assert (
-        top_level_shim.generate_offline_eval_compare_artifact
-        is index_service.generate_offline_eval_compare_artifact
-    )

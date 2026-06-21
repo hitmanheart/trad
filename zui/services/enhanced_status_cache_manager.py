@@ -9,6 +9,7 @@
 
 import asyncio
 import builtins
+import hashlib
 import pickle
 import time
 from pathlib import Path
@@ -375,8 +376,6 @@ class EnhancedStatusCacheManager:
     def _get_disk_path(self, key: str) -> Path:
         """获取磁盘缓存文件路径"""
         # 使用键的哈希值作为文件名，避免特殊字符问题
-        import hashlib
-
         key_hash = hashlib.md5(key.encode()).hexdigest()
         return self.disk_cache_dir / f"{key_hash}.cache"
 

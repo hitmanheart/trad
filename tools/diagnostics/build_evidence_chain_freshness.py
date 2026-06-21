@@ -11,10 +11,10 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.evidence_chain_freshness_service import (
-    DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT,
-    DEFAULT_REPORTS_ROOT,
+from zservices.preflight.readout.index_service import (
+    EVIDENCE_CHAIN_FRESHNESS_DEFAULT_INPUT_ROOT as DEFAULT_INPUT_ROOT,
+    EVIDENCE_CHAIN_FRESHNESS_DEFAULT_OUTPUT_ROOT as DEFAULT_OUTPUT_ROOT,
+    EVIDENCE_CHAIN_FRESHNESS_DEFAULT_REPORTS_ROOT as DEFAULT_REPORTS_ROOT,
     generate_evidence_chain_freshness_report,
 )
 

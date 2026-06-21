@@ -14,6 +14,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import config.path_manager as _path_manager
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="生成板块资金流候选字段 research-only 研究快照")
@@ -53,13 +55,12 @@ def _build_status_counts(snapshot: dict[str, Any]) -> dict[str, int]:
 def main() -> int:
     args = _build_parser().parse_args()
 
-    from config.path_manager import get_path_manager
     from zservices.training.sector_moneyflow_feature_research_service import (
         build_sector_moneyflow_feature_research_snapshot,
         persist_sector_moneyflow_feature_research_snapshot,
     )
 
-    pm = get_path_manager()
+    pm = _path_manager.get_path_manager()
     runtime_dir = Path(pm.get_runtime_dir())
     include_splits = _split_csv(args.include_splits) or ("val", "test")
     snapshot = build_sector_moneyflow_feature_research_snapshot(

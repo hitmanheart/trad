@@ -15,7 +15,7 @@ from zservices.training.rl_training_runtime import (
 from zservices.training.rl_training_runtime_metadata import _apply_completed_manifest_metadata
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
 from zservices.training.rl_training_runtime_promotion import (
-    _apply_training_release_gate as _apply_training_release_gate_impl,
+    _apply_training_model_gate as _apply_training_model_gate_impl,
     _build_model_gate_metric_breakdown as _build_model_gate_metric_breakdown_impl,
     _evaluate_promotion_decision as _evaluate_promotion_decision_impl,
     _resolve_compare_profitability_metric,
@@ -92,7 +92,7 @@ def _ensure_gate_rolling_20d(summary: dict[str, Any] | None) -> dict[str, Any]:
     return out
 
 
-def _apply_training_release_gate(**kwargs: Any) -> dict[str, Any]:
+def _apply_training_model_gate(**kwargs: Any) -> dict[str, Any]:
     # Unit fixtures here use compact legacy window summaries; normalize them so
     # production gate code remains strict about current artifact fields.
     challenger_summary = _ensure_gate_rolling_20d(kwargs.get("challenger_summary"))
@@ -105,7 +105,11 @@ def _apply_training_release_gate(**kwargs: Any) -> dict[str, Any]:
         )
     kwargs["challenger_summary"] = challenger_summary
     kwargs["incumbent_candidate"] = incumbent_candidate
-    return _apply_training_release_gate_impl(**kwargs)
+    return _apply_training_model_gate_impl(**kwargs)
+
+
+def _apply_training_release_gate(**kwargs: Any) -> dict[str, Any]:
+    return _apply_training_model_gate(**kwargs)
 
 
 def _normalize_incumbent_candidate(candidate: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -568,7 +572,7 @@ def test_build_eval_compare_summary_keeps_ready_when_no_trade_eval_has_zero_cost
     assert "turnover_cost_ratio_missing_from_cost_diagnostics" not in list(out.get("errors") or [])
 
 
-def test_compute_compare_score_prefers_profitability_after_fee_when_available() -> None:
+def test_compute_compare_score_requires_rolling_20d_profitability_after_fee() -> None:
     weights = {
         "weights": {
             "profitability": 1.0,
@@ -588,7 +592,7 @@ def test_compute_compare_score_prefers_profitability_after_fee_when_available() 
         weights,
     )
 
-    assert score == pytest.approx(0.03)
+    assert score == pytest.approx(0.0)
 
 
 def test_compute_compare_score_prefers_rolling_20d_profitability_after_fee_when_available() -> None:
@@ -638,6 +642,17 @@ def test_rl_promotion_profitability_metrics_do_not_degrade_to_profitability_mean
     assert rolling_mean_source == "rolling_20d_profitability_after_fee_mean_missing"
     assert window_value is None
     assert window_source == "window_20d_missing"
+
+
+def test_recent_profitability_does_not_fallback_to_root_profitability_after_fee() -> None:
+    summary = {
+        "profitability_after_fee": 0.18,
+    }
+
+    recent_value, recent_source = _resolve_recent_profitability_metric(summary)
+
+    assert recent_value == pytest.approx(0.0)
+    assert recent_source == "recent_profitability_after_fee_missing"
 
 
 def test_evaluate_promotion_decision_records_profitability_metric_used() -> None:

@@ -13,6 +13,8 @@ Note:
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
@@ -195,13 +197,38 @@ class TestEvolutionMonitoringPageMetrics:
             patch("zui.pages.evolution_monitoring_page.st.markdown"),
             patch("zui.pages.evolution_monitoring_page.st.caption"),
             patch("zui.pages.evolution_monitoring_page.st.info"),
-            patch("zui.components.readiness_gate.render_readiness_gate", return_value=True),
+            patch("zui.pages.evolution_monitoring_page.render_readiness_gate", return_value=True),
             patch("zui.pages.evolution_monitoring_page.st.radio", return_value="overview"),
             patch.object(self.page, "_render_overview_dashboard") as mock_overview,
         ):
             self.page.render_content()
 
         mock_overview.assert_called_once()
+
+    def test_readiness_gate_import_stays_top_level(self):
+        path = Path("zui/pages/evolution_monitoring_page.py")
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+        parents: dict[ast.AST, ast.AST] = {}
+        for node in ast.walk(tree):
+            for child in ast.iter_child_nodes(node):
+                parents[child] = node
+
+        violations: list[int] = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            if node.module != "zui.components.readiness_gate":
+                continue
+
+            parent = parents.get(node)
+            while parent is not None:
+                if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    violations.append(node.lineno)
+                    break
+                parent = parents.get(parent)
+
+        assert violations == []
 
     def test_render_kpi_report_uses_chinese_headers_and_human_caption(self):
         class _StubKpiMonitor:

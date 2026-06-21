@@ -45,7 +45,6 @@ from tools.rl_manual_compat_runtime_helpers import (
     _build_high_budget_runtime_exception_event_detail,
     _build_high_budget_success_report,
     _build_high_budget_termination_event_detail,
-    _build_legacy_release_gate_summary,  # noqa: F401 - kept for legacy high-budget import surface.
     _build_per_trader_min_profile_summary,
     _build_registry_write_gate_summary_line,  # noqa: F401 - kept for legacy high-budget import surface.
     _build_screening_failure_report,  # noqa: F401 - used by manual runtime hooks.
@@ -334,7 +333,7 @@ def main() -> int:
 
     bid = uuid.uuid4().hex[:12]
     traders = _normalize_traders(args.trader_types)
-    receipt_id = f"rl_high_budget_training_{bid}"
+    receipt_id = f"rl_manual_compat_training_{bid}"
     base_schedule_path = Path(str(args.base_schedule_path))
     base_schedule = _read_json(base_schedule_path)
     generated_schedule_path, derived_schedule = _build_high_budget_pass_schedule(
@@ -990,7 +989,7 @@ def main() -> int:
             signal_exceptions=(OSError, RuntimeError, ValueError),
         )
         try:
-            remove_active_training_task(job_key="rl_high_budget_training", task_id=str(bid))
+            remove_active_training_task(job_key="rl_manual_compat_training", task_id=str(bid))
         except RECOVERABLE_HIGH_BUDGET_RUNTIME_EXCEPTIONS:
             pass
 

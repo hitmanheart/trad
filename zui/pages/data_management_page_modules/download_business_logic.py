@@ -5,8 +5,15 @@
 """
 
 import logging
+import traceback
+from datetime import datetime, timedelta
 
 import streamlit as st
+
+try:
+    from trad_data.stock_pool_factory import StockPoolManagerFactory
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+    StockPoolManagerFactory = None  # type: ignore[assignment]
 
 _module_logger = logging.getLogger(__name__)
 DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS = (
@@ -27,7 +34,8 @@ def get_stock_symbols_for_download() -> list[str]:
         股票代码列表
     """
     try:
-        from trad_data.stock_pool_factory import StockPoolManagerFactory
+        if StockPoolManagerFactory is None:
+            raise ImportError("trad_data.stock_pool_factory unavailable")
 
         _module_logger.info("🔍 开始获取股票代码...")
         factory = StockPoolManagerFactory.get_instance()
@@ -60,8 +68,6 @@ def get_stock_symbols_for_download() -> list[str]:
     except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
         _module_logger.error("❌ 获取股票池失败: %s", e, exc_info=True)
         # ✅ 在Streamlit界面显示详细错误
-        import traceback
-
         error_detail = traceback.format_exc()
         st.error(f"获取股票池失败: {str(e)}")
         with st.expander("查看详细错误"):
@@ -181,8 +187,6 @@ def execute_initial_data_download_3years(years: float = 3.0) -> None:
         _module_logger.error("初始数据下载失败: %s", e, exc_info=True)
         st.error(f"❌ **初始数据下载失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):
-            import traceback
-
             st.code(traceback.format_exc())
 
 
@@ -233,8 +237,6 @@ def execute_unified_data_download(data_adapter: object | None = None) -> None:
         # ✅ 强制每次都重新分析（不检查缓存）
         _module_logger.info("开始新的缺口分析...")
         with st.spinner("🔍 正在分析9种数据类型的缺口..."):
-            from datetime import datetime, timedelta
-
             from zservices.data.data_operation_service import DataOperationService
 
             # ✅ 计算近3年日期范围（从今日往前推3年）
@@ -269,8 +271,6 @@ def execute_unified_data_download(data_adapter: object | None = None) -> None:
         st.success("✅ 缺口分析完成！")
 
         # ✅ 显示调试信息（临时）
-        from datetime import datetime
-
         st.info(f"🔍 **调试**: 本次分析时间 {datetime.now().strftime('%H:%M:%S')}")
 
         # 从 session_state 读取分析结果
@@ -413,8 +413,6 @@ def execute_unified_data_download(data_adapter: object | None = None) -> None:
         _module_logger.error("智能下载失败: %s", e, exc_info=True)
         st.error(f"❌ 智能下载失败: {str(e)}")
         with st.expander("查看详细错误信息"):
-            import traceback
-
             st.code(traceback.format_exc())
 
 
@@ -472,8 +470,6 @@ def _create_background_download_task(summary: dict) -> None:
         _module_logger.error("创建后台下载任务失败: %s", e, exc_info=True)
         st.error(f"❌ **创建下载任务失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):
-            import traceback
-
             st.code(traceback.format_exc())
 
 
@@ -560,8 +556,6 @@ def _start_sync_download() -> None:
             _module_logger.error("调用下载任务失败: %s", e, exc_info=True)
             st.error(f"❌ **调用下载任务失败**\n\n{str(e)}")
             with st.expander("查看详细错误"):
-                import traceback
-
                 st.code(traceback.format_exc())
 
     except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
@@ -578,8 +572,6 @@ def _display_download_progress() -> None:
 
     if status["is_running"]:
         # 正在运行
-        from datetime import datetime
-
         elapsed = (datetime.now() - status["start_time"]).seconds // 60
         st.progress(status["progress"] / 100 if status["progress"] > 0 else 0)
         st.write(f"⏱️ 已运行: {elapsed} 分钟")
@@ -623,8 +615,6 @@ def execute_today_data_update() -> None:
     - 如果已完成则禁用按钮
     """
     try:
-        from datetime import datetime
-
         from zservices.data.data_download_web_service import get_web_service
 
         _module_logger.info("=== 开始当日数据更新 ===")
@@ -699,8 +689,6 @@ def execute_today_data_update() -> None:
         _module_logger.error("今日数据更新失败: %s", e, exc_info=True)
         st.error(f"❌ **今日数据更新失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):
-            import traceback
-
             st.code(traceback.format_exc())
 
 

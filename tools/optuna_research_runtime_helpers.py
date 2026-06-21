@@ -12,6 +12,7 @@ import re
 import shutil
 import signal
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +22,6 @@ class OptunaResearchAbort(RuntimeError):
 
 
 def utc_now_iso() -> str:
-    from datetime import datetime, timezone
-
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 

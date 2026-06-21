@@ -26,6 +26,11 @@ from share.utils.structure_intent_runtime_resolver import (
 )
 
 try:
+    import psutil
+except ImportError:
+    psutil = None  # type: ignore[assignment]
+
+try:
     from zservices.jobs.data_update_scheduler.defaults import (
         DEFAULT_SCHEDULE_CONFIG as _SCHEDULER_DEFAULT_SCHEDULE_CONFIG,
         resolve_history_dir as _resolve_scheduler_history_dir,
@@ -33,6 +38,11 @@ try:
 except ImportError:
     _SCHEDULER_DEFAULT_SCHEDULE_CONFIG = None
     _resolve_scheduler_history_dir = None
+
+try:
+    from zservices.services.background_service_manager import get_service_manager as _get_service_manager
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+    _get_service_manager = None  # type: ignore[assignment]
 
 
 class ServiceStatusRow(TypedDict, total=False):
@@ -102,26 +112,25 @@ def get_runtime_info() -> dict[str, Any]:
         "now_utc": _iso_utc(datetime.now(tz=timezone.utc)),
     }
 
-    try:
-        import psutil
-
-        proc = psutil.Process()
-        info["process_create_time_utc"] = _iso_from_epoch_seconds(proc.create_time())
-        info["process_num_threads"] = proc.num_threads()
-    except (ImportError, PermissionError, OSError):
-        # psutil 或权限不可用：不提供任何“看起来像真的”替代数据
-        pass
+    if psutil is not None:
+        try:
+            proc = psutil.Process()
+            info["process_create_time_utc"] = _iso_from_epoch_seconds(proc.create_time())
+            info["process_num_threads"] = proc.num_threads()
+        except (PermissionError, OSError, AttributeError, TypeError, ValueError):
+            # psutil 或权限不可用：不提供任何“看起来像真的”替代数据
+            pass
 
     return info
 
 
 def get_active_connections_count() -> int | None:
     """返回当前 inet 连接数（真实；不可用返回 None）。"""
+    if psutil is None:
+        return None
     try:
-        import psutil
-
         return len(psutil.net_connections(kind="inet"))
-    except (ImportError, PermissionError, OSError):
+    except (PermissionError, OSError, AttributeError, TypeError, ValueError):
         return None
 
 
@@ -139,31 +148,30 @@ def get_system_resource_snapshot(*, disk_path: str = "/app") -> SystemResourceSn
     disk_used_bytes: int | None = None
     disk_free_bytes: int | None = None
 
-    try:
-        import psutil
-
-        cpu_percent = float(psutil.cpu_percent(interval=0.1))
-        vm = psutil.virtual_memory()
-        memory_percent = float(vm.percent)
-        memory_total_bytes = int(vm.total)
-        memory_available_bytes = int(vm.available)
-
+    if psutil is not None:
         try:
-            la1, la5, la15 = os.getloadavg()
-            loadavg_1, loadavg_5, loadavg_15 = float(la1), float(la5), float(la15)
-        except (OSError, AttributeError, TypeError, ValueError):
-            pass
+            cpu_percent = float(psutil.cpu_percent(interval=0.1))
+            vm = psutil.virtual_memory()
+            memory_percent = float(vm.percent)
+            memory_total_bytes = int(vm.total)
+            memory_available_bytes = int(vm.available)
 
-        try:
-            du = psutil.disk_usage(disk_path)
-            disk_total_bytes = int(du.total)
-            disk_used_bytes = int(du.used)
-            disk_free_bytes = int(du.free)
-        except (OSError, AttributeError, TypeError, ValueError):
+            try:
+                la1, la5, la15 = os.getloadavg()
+                loadavg_1, loadavg_5, loadavg_15 = float(la1), float(la5), float(la15)
+            except (OSError, AttributeError, TypeError, ValueError):
+                pass
+
+            try:
+                du = psutil.disk_usage(disk_path)
+                disk_total_bytes = int(du.total)
+                disk_used_bytes = int(du.used)
+                disk_free_bytes = int(du.free)
+            except (OSError, AttributeError, TypeError, ValueError):
+                pass
+        except (PermissionError, OSError, AttributeError, TypeError, ValueError):
+            # 不生成模拟数据：所有字段保持 None
             pass
-    except (ImportError, PermissionError, OSError):
-        # 不生成模拟数据：所有字段保持 None
-        pass
 
     return SystemResourceSnapshot(
         collected_at=collected_at,
@@ -300,32 +308,31 @@ def get_background_services_status() -> list[ServiceStatusRow]:
     rows: list[ServiceStatusRow] = []
 
     # A) 旧实现：BackgroundServiceManager（若可用则补充，但不强依赖）
-    try:
-        from zservices.services.background_service_manager import get_service_manager
-
-        sm = get_service_manager()
-        status_map = sm.get_all_services_status()
-        if isinstance(status_map, dict):
-            for service_id, raw in status_map.items():
-                if not isinstance(raw, dict):
-                    continue
-                info = cast(dict[str, Any], raw)
-                rows.append(
-                    {
-                        "service_id": str(info.get("service_id") or service_id),
-                        "display_name": str(info.get("display_name") or service_id),
-                        "status": str(info.get("status") or "unknown"),
-                        "service_type": str(info.get("service_type") or ""),
-                        "last_start_time": _iso_from_epoch_seconds(info.get("last_start_time")),
-                        "last_stop_time": _iso_from_epoch_seconds(info.get("last_stop_time")),
-                        "restart_count": int(info.get("restart_count") or 0),
-                        "error_message": cast(str | None, info.get("error_message")),
-                        "auto_start": bool(info.get("auto_start", False)),
-                        "restart_policy": str(info.get("restart_policy") or ""),
-                    }
-                )
-    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
-        pass
+    if _get_service_manager is not None:
+        try:
+            sm = _get_service_manager()
+            status_map = sm.get_all_services_status()
+            if isinstance(status_map, dict):
+                for service_id, raw in status_map.items():
+                    if not isinstance(raw, dict):
+                        continue
+                    info = cast(dict[str, Any], raw)
+                    rows.append(
+                        {
+                            "service_id": str(info.get("service_id") or service_id),
+                            "display_name": str(info.get("display_name") or service_id),
+                            "status": str(info.get("status") or "unknown"),
+                            "service_type": str(info.get("service_type") or ""),
+                            "last_start_time": _iso_from_epoch_seconds(info.get("last_start_time")),
+                            "last_stop_time": _iso_from_epoch_seconds(info.get("last_stop_time")),
+                            "restart_count": int(info.get("restart_count") or 0),
+                            "error_message": cast(str | None, info.get("error_message")),
+                            "auto_start": bool(info.get("auto_start", False)),
+                            "restart_policy": str(info.get("restart_policy") or ""),
+                        }
+                    )
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
+            pass
 
     # B) 新事实源：scheduler 心跳 SSOT
     rows.append(_read_scheduler_heartbeat(stale_seconds=120))

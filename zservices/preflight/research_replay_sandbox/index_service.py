@@ -11,6 +11,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from zservices.preflight.structure_intent_phase1a_probe_service import (
+    DEFAULT_OUTPUT_ROOT as STRUCTURE_INTENT_PHASE1A_DEFAULT_OUTPUT_ROOT,
+    SYMBOL_SCOPE_SNAPSHOT_CANDIDATES as STRUCTURE_INTENT_PHASE1A_SYMBOL_SCOPE_SNAPSHOT_CANDIDATES,
+    SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS as STRUCTURE_INTENT_PHASE1A_SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS,
+    generate_structure_intent_phase1a_probe_report,
+)
 from zservices.preflight.structure_intent_research_readout_service import (
     DEFAULT_HISTORY_KEEP as STRUCTURE_INTENT_READOUT_DEFAULT_HISTORY_KEEP,
     DEFAULT_INPUT_ROOT as STRUCTURE_INTENT_READOUT_DEFAULT_INPUT_ROOT,
@@ -43,6 +49,8 @@ from zservices.preflight.theme_structure_research_readout_service import (
 
 def generate_research_replay_readout_artifact(*, artifact_kind: str, **kwargs: Any) -> dict[str, Any]:
     kind = str(artifact_kind or "").strip().lower()
+    if kind == "structure_intent_phase1a_probe":
+        return generate_structure_intent_phase1a_probe_report(**kwargs)
     if kind == "structure_intent_research_readout":
         return generate_structure_intent_research_readout(**kwargs)
     if kind == "theme_structure_research_readout":
@@ -53,6 +61,9 @@ def generate_research_replay_readout_artifact(*, artifact_kind: str, **kwargs: A
 
 
 __all__ = [
+    "STRUCTURE_INTENT_PHASE1A_DEFAULT_OUTPUT_ROOT",
+    "STRUCTURE_INTENT_PHASE1A_SYMBOL_SCOPE_SNAPSHOT_CANDIDATES",
+    "STRUCTURE_INTENT_PHASE1A_SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS",
     "STRUCTURE_INTENT_READOUT_DEFAULT_HISTORY_KEEP",
     "STRUCTURE_INTENT_READOUT_DEFAULT_INPUT_ROOT",
     "STRUCTURE_INTENT_READOUT_DEFAULT_OUTPUT_ROOT",
@@ -73,6 +84,7 @@ __all__ = [
     "THEME_STRUCTURE_READOUT_HISTORY_DIR_RELATIVE_PATH",
     "THEME_STRUCTURE_READOUT_LAST_RELATIVE_PATH",
     "generate_research_replay_readout_artifact",
+    "generate_structure_intent_phase1a_probe_report",
     "generate_structure_intent_research_readout",
     "generate_theme_structure_forward_validation",
     "generate_theme_structure_research_readout",

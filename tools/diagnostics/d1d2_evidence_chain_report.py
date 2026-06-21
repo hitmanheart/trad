@@ -21,8 +21,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from zservices.preflight.d1d2_evidence_chain_service import (
-    OUT_LAST,
+from zservices.preflight.readout.index_service import (
+    D1D2_EVIDENCE_CHAIN_OUT_LAST as OUT_LAST,
     generate_d1d2_evidence_chain_report,
     summarize_d1d2_evidence_chain_issues,
 )

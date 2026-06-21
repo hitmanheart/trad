@@ -55,8 +55,8 @@ from zservices.training.rl_training_runtime import run_scheduled_trader_rl_train
 
 _MANIFEST_VERSION = "optuna_research_manifest_v1"
 _DEFAULT_ALLOWED_KEYS = ("learning_rate", "batch_size", "n_epochs")
-_DEFAULT_OBJECTIVE_MODE = "formal_delta_anchor_v1"
-_DEFAULT_SECONDARY_ACCEPTANCE_MODE = "holding_drawdown_guard_v1"
+_DEFAULT_OBJECTIVE_MODE = "formal_money_primary_v1"
+_DEFAULT_SECONDARY_ACCEPTANCE_MODE = "formal_quality_guard_v2_wide_v1"
 _PARAM_TARGET_ALGO_OVERRIDES = "algo_overrides"
 _PARAM_TARGET_SCHEDULE_OVERRIDES = "schedule_overrides"
 _SUPPORTED_PARAM_TARGETS = {
@@ -95,6 +95,8 @@ _FORMAL_GATE_MARGIN_RELEASE_WEIGHT = 0.60
 _FORMAL_GATE_MARGIN_MODEL_DELTA_WEIGHT = 0.25
 _FORMAL_GATE_MARGIN_RELEASE_DELTA_WEIGHT = 0.15
 _FORMAL_GATE_MARGIN_HARD_FAILURE_PENALTY = 25.0
+_FORMAL_MODEL_GATE_MARGIN_SCORE_WEIGHT = 1.0
+_FORMAL_MODEL_GATE_MARGIN_DELTA_WEIGHT = 0.25
 _FORMAL_GATE_MARGIN_FILL_RATIO_FLOOR = 0.55
 _FORMAL_GATE_MARGIN_FILL_RATIO_PENALTY_SCALE = 20.0
 _FORMAL_GATE_MARGIN_BLOCKED_RATIO_PENALTY_SCALE = 10.0
@@ -561,7 +563,11 @@ def _resolve_formal_quality_guard(
         if normalized_mode == "formal_quality_guard_v2_wide_v1"
         else _FORMAL_QUALITY_GUARD_ROLL20_FLOOR
     )
-    after_fee_floor = _FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR if v2_like_mode else _FORMAL_QUALITY_GUARD_AFTER_FEE_FLOOR
+    after_fee_floor = (
+        _FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR
+        if v2_like_mode
+        else _FORMAL_QUALITY_GUARD_AFTER_FEE_FLOOR
+    )
     fill_ratio_floor = _FORMAL_QUALITY_GUARD_V2_FILL_RATIO_FLOOR if v2_like_mode else _FORMAL_QUALITY_GUARD_FILL_RATIO_FLOOR
     blocked_ratio_ceiling = (
         _FORMAL_QUALITY_GUARD_V2_BLOCKED_RATIO_CEILING if v2_like_mode else _FORMAL_QUALITY_GUARD_BLOCKED_RATIO_CEILING
@@ -621,46 +627,10 @@ def _resolve_formal_after_fee_hard_prune(
     objective_mode: str,
     secondary_acceptance_mode: str,
 ) -> dict[str, Any]:
-    normalized_objective_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE
-    normalized_secondary_mode = (
-        str(secondary_acceptance_mode or _DEFAULT_SECONDARY_ACCEPTANCE_MODE).strip().lower()
-        or _DEFAULT_SECONDARY_ACCEPTANCE_MODE
-    )
-    if (
-        normalized_objective_mode
-        not in {"formal_gate_margin_hold_quality_v3", "formal_money_primary_v1", "formal_money_hold_primary_v1"}
-        or normalized_secondary_mode not in {"formal_quality_guard_v2", "formal_quality_guard_v2_wide_v1"}
-    ):
-        return {}
-    profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
-    if profitability_after_fee is None:
-        return {}
-    # `formal_money_*` research probes should respect the published v2 guard floor.
-    # Keep the stricter v3 floor only for the v3 gate-margin path itself.
-    if normalized_objective_mode == "formal_gate_margin_hold_quality_v3":
-        prune_floor = max(
-            float(_FORMAL_GATE_MARGIN_V3_AFTER_FEE_FLOOR),
-            float(_FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR),
-        )
-    else:
-        prune_floor = float(_FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR)
-    if profitability_after_fee >= prune_floor:
-        return {}
-    return {
-        "accepted": False,
-        "status": "profitability_after_fee_hard_pruned",
-        "reason": "profitability_after_fee_hard_pruned",
-        "trigger_metric": "profitability_after_fee",
-        "objective_mode": normalized_objective_mode,
-        "secondary_acceptance_mode": normalized_secondary_mode,
-        "observed": {
-            "profitability_after_fee": profitability_after_fee,
-            "profitability_after_fee_source": str(quality_metrics.get("profitability_after_fee_source") or ""),
-        },
-        "thresholds": {
-            "profitability_after_fee_min": float(prune_floor),
-        },
-    }
+    _ = quality_metrics, objective_mode, secondary_acceptance_mode
+    # Root profitability_after_fee is no longer used as a formal-quality hard prune
+    # anchor in research. Keep it as a diagnostics field only.
+    return {}
 
 
 def _resolve_compare_ready_precheck_hard_prune(
@@ -1031,6 +1001,66 @@ def _extract_objective_snapshot(
         }
         if holding_penalty_components:
             objective_components["holding_alignment"] = dict(holding_penalty_components)
+    elif normalized_mode == "formal_model_gate_margin_v1":
+        model_gate_breakdown = (
+            promotion_decision.get("model_gate_metric_breakdown")
+            if isinstance(promotion_decision.get("model_gate_metric_breakdown"), dict)
+            else {}
+        )
+        model_thresholds = (
+            model_gate_breakdown.get("thresholds")
+            if isinstance(model_gate_breakdown.get("thresholds"), dict)
+            else {}
+        )
+        model_score = _safe_float_or_none(promotion_decision.get("model_gate_score"))
+        model_threshold = float(model_thresholds.get("challenger_total_score_min") or 60.0)
+        model_margin = float(model_score - model_threshold) if model_score is not None else None
+        model_delta = _safe_float_or_none(promotion_decision.get("model_gate_score_delta"))
+        hard_failures = (
+            list(model_gate_breakdown.get("hard_failures") or [])
+            if isinstance(model_gate_breakdown.get("hard_failures"), list)
+            else []
+        )
+        friction_penalty, friction_components = _compute_execution_friction_penalty(
+            dict(eval_metrics),
+            fill_ratio_floor=float(_FORMAL_GATE_MARGIN_V3_FILL_RATIO_FLOOR),
+            fill_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V3_FILL_RATIO_PENALTY_SCALE),
+            blocked_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V3_BLOCKED_RATIO_PENALTY_SCALE),
+            partial_fill_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V3_PARTIAL_FILL_RATIO_PENALTY_SCALE),
+            lot_blocked_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V3_LOT_BLOCKED_RATIO_PENALTY_SCALE),
+        )
+        holding_penalty = 0.0
+        holding_status = str(holding_alignment.get("status") or "")
+        holding_gap_days = _holding_alignment_gap_days(dict(holding_alignment))
+        if holding_status != "aligned":
+            if holding_gap_days != float("inf"):
+                holding_penalty = float(holding_gap_days) * _FORMAL_GATE_MARGIN_HOLDING_GAP_PENALTY_PER_DAY
+            else:
+                holding_penalty = float(_FORMAL_GATE_MARGIN_HOLDING_UNKNOWN_PENALTY)
+        holding_penalty_components = {
+            "status": holding_status,
+            "gap_days": None if holding_gap_days == float("inf") else float(holding_gap_days),
+            "penalty": float(holding_penalty),
+        }
+        if model_margin is not None:
+            objective_value = float(model_margin) * _FORMAL_MODEL_GATE_MARGIN_SCORE_WEIGHT
+            if model_delta is not None:
+                objective_value += float(model_delta) * _FORMAL_MODEL_GATE_MARGIN_DELTA_WEIGHT
+            if hard_failures:
+                objective_value -= float(len(hard_failures)) * _FORMAL_GATE_MARGIN_HARD_FAILURE_PENALTY
+            objective_value -= float(friction_penalty)
+            objective_value -= float(holding_penalty)
+            objective_source = "promotion_decision.model_gate_score_only_with_execution_and_holding_penalty"
+            objective_components = {
+                "model_margin": model_margin,
+                "model_gate_score": model_score,
+                "model_threshold": model_threshold,
+                "model_gate_score_delta": model_delta,
+                "hard_failures": list(hard_failures),
+                "execution_friction": dict(friction_components),
+                "quality_metrics": dict(quality_metrics),
+                "holding_alignment": dict(holding_penalty_components),
+            }
     elif normalized_mode in {
         "formal_gate_margin_v1",
         "formal_gate_margin_hold_v1",
@@ -1042,37 +1072,19 @@ def _extract_objective_snapshot(
             if isinstance(promotion_decision.get("model_gate_metric_breakdown"), dict)
             else {}
         )
-        release_gate_breakdown = (
-            promotion_decision.get("release_gate_metric_breakdown")
-            if isinstance(promotion_decision.get("release_gate_metric_breakdown"), dict)
-            else {}
-        )
         model_thresholds = (
             model_gate_breakdown.get("thresholds")
             if isinstance(model_gate_breakdown.get("thresholds"), dict)
             else {}
         )
-        release_thresholds = (
-            release_gate_breakdown.get("thresholds")
-            if isinstance(release_gate_breakdown.get("thresholds"), dict)
-            else {}
-        )
         model_score = _safe_float_or_none(promotion_decision.get("model_gate_score"))
-        release_score = _safe_float_or_none(promotion_decision.get("release_gate_total_score"))
         model_threshold = float(model_thresholds.get("challenger_total_score_min") or 60.0)
-        release_threshold = float(release_thresholds.get("challenger_total_score_min") or 60.0)
         model_margin = (
             float(model_score - model_threshold)
             if model_score is not None
             else None
         )
-        release_margin = (
-            float(release_score - release_threshold)
-            if release_score is not None
-            else None
-        )
         model_delta = _safe_float_or_none(promotion_decision.get("model_gate_score_delta"))
-        release_delta = _safe_float_or_none(promotion_decision.get("release_gate_score_delta"))
         hard_failures = (
             list(model_gate_breakdown.get("hard_failures") or [])
             if isinstance(model_gate_breakdown.get("hard_failures"), list)
@@ -1175,22 +1187,17 @@ def _extract_objective_snapshot(
                 "recent_profitability_floor": float(recent_profitability_floor),
                 "profitability_after_fee_floor": float(after_fee_floor),
             }
-        if model_margin is not None and release_margin is not None:
-            objective_value = (
-                float(model_margin) * _FORMAL_GATE_MARGIN_MODEL_WEIGHT
-                + float(release_margin) * _FORMAL_GATE_MARGIN_RELEASE_WEIGHT
-            )
+        if model_margin is not None:
+            objective_value = float(model_margin) * _FORMAL_GATE_MARGIN_MODEL_WEIGHT
             if model_delta is not None:
                 objective_value += float(model_delta) * _FORMAL_GATE_MARGIN_MODEL_DELTA_WEIGHT
-            if release_delta is not None:
-                objective_value += float(release_delta) * _FORMAL_GATE_MARGIN_RELEASE_DELTA_WEIGHT
             if hard_failures:
                 objective_value -= float(len(hard_failures)) * _FORMAL_GATE_MARGIN_HARD_FAILURE_PENALTY
             objective_value -= float(friction_penalty)
             objective_value -= float(holding_penalty)
             objective_value -= float(quality_penalty)
             objective_source = (
-                "promotion_decision.model_gate_score/release_gate_total_score"
+                "promotion_decision.model_gate_score_only"
                 + {
                     "formal_gate_margin_v1": "_with_friction_penalty",
                     "formal_gate_margin_hold_v1": "_with_friction_and_holding_penalty",
@@ -1200,13 +1207,9 @@ def _extract_objective_snapshot(
             )
             objective_components = {
                 "model_margin": model_margin,
-                "release_margin": release_margin,
                 "model_gate_score": model_score,
-                "release_gate_total_score": release_score,
                 "model_threshold": model_threshold,
-                "release_threshold": release_threshold,
                 "model_gate_score_delta": model_delta,
-                "release_gate_score_delta": release_delta,
                 "hard_failures": list(hard_failures),
                 "execution_friction": dict(friction_components),
                 "quality_metrics": dict(quality_metrics),
@@ -1216,8 +1219,8 @@ def _extract_objective_snapshot(
             if quality_penalty_components:
                 objective_components["formal_quality"] = dict(quality_penalty_components)
         if not isinstance(objective_value, (int, float)):
-            objective_value = promotion_decision.get("release_gate_score_delta")
-            objective_source = "manifest.metrics.compare.promotion_decision.release_gate_score_delta"
+            objective_value = promotion_decision.get("model_gate_score_delta")
+            objective_source = "manifest.metrics.compare.promotion_decision.model_gate_score_delta"
     elif normalized_mode == "legacy_compare_score_v1":
         objective_value = compare.get("challenger_score")
         objective_source = "manifest.metrics.compare.challenger_score"
@@ -1225,18 +1228,14 @@ def _extract_objective_snapshot(
         raise ValueError(f"unsupported_objective_mode:{objective_mode}")
     if normalized_mode == "formal_delta_anchor_v1" and not isinstance(objective_value, (int, float)):
         raise RuntimeError("formal_delta_anchor_missing")
+    if normalized_mode == "formal_model_gate_margin_v1" and not isinstance(objective_value, (int, float)):
+        raise RuntimeError("formal_model_gate_margin_missing")
     if not isinstance(objective_value, (int, float)):
         objective_value = compare.get("challenger_score")
         objective_source = "manifest.metrics.compare.challenger_score"
     if not isinstance(objective_value, (int, float)):
-        objective_value = challenger_summary.get("profitability_after_fee")
-        objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.profitability_after_fee"
-    if not isinstance(objective_value, (int, float)):
         objective_value = challenger_summary.get("profitability_mean")
         objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.profitability_mean"
-    if not isinstance(objective_value, (int, float)):
-        objective_value = eval_metrics.get("profitability_after_fee")
-        objective_source = "result.metrics.eval.profitability_after_fee"
     if not isinstance(objective_value, (int, float)):
         objective_value = eval_metrics.get("profitability_mean")
         objective_source = "result.metrics.eval.profitability_mean"
@@ -1575,7 +1574,7 @@ def run_optuna_research_once(
         if hard_prune:
             trial_record["status"] = "pruned"
             trial_record["hard_prune"] = dict(hard_prune)
-            trial_record["prune_reason"] = str(hard_prune.get("reason") or "profitability_after_fee_hard_pruned")
+            trial_record["prune_reason"] = str(hard_prune.get("reason") or "formal_quality_hard_pruned")
             trial_records.append(trial_record)
             trial_pruned_exc = getattr(getattr(optuna, "exceptions", None), "TrialPruned", None)
             if trial_pruned_exc is None:
@@ -1794,12 +1793,13 @@ def main() -> int:
         "--objective-mode",
         default=_DEFAULT_OBJECTIVE_MODE,
         help=(
-            "research-only objective 口径；默认 formal_delta_anchor_v1；formal_gate_margin_v1 会把 "
-            "model/release gate margin 与执行摩擦一起纳入排序；formal_gate_margin_hold_v1 会进一步把 "
+            "research-only objective 口径；默认 formal_money_primary_v1，先按真钱 after-fee "
+            "排序，再用 recent/rolling20/RAR/drawdown/execution 做辅助；formal_model_gate_margin_v1 "
+            "可显式用于贴近正式 model gate score margin 的研究排序；formal_gate_margin_v1 已收口为 "
+            "legacy 别名，同样只按 model gate margin 排序并叠加执行摩擦；formal_gate_margin_hold_v1 会进一步把 "
             "holding gap 计入排序；formal_gate_margin_hold_quality_v2 会再把 recent/after-fee/RAR 的"
             "绝对质量短板前置扣分；formal_gate_margin_hold_quality_v3 会继续把 partial_fill / "
-            "lot_size_blocked 前置进执行摩擦排序；formal_money_primary_v1 会先按真钱 after-fee "
-            "排序，再用 recent/rolling20/RAR/drawdown/execution 做辅助；"
+            "lot_size_blocked 前置进执行摩擦排序；"
             "formal_money_hold_primary_v1 会在同样口径上继续把 holding mismatch 前置进排序"
         ),
     )
@@ -1807,8 +1807,9 @@ def main() -> int:
         "--secondary-acceptance-mode",
         default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
         help=(
-            "research-only 二级验收口径；当前默认 holding_drawdown_guard_v1，也支持 "
-            "holding_band_guard_v1 仅按风格 band 验收，或 formal_quality_guard_v1 / "
+            "research-only 二级验收口径；当前默认 formal_quality_guard_v2_wide_v1，也支持 "
+            "holding_drawdown_guard_v1 / holding_band_guard_v1 作为 legacy 风格验收，或 "
+            "formal_quality_guard_v1 / "
             "formal_quality_guard_v2 / formal_quality_guard_v2_wide_v1 把 recent/after-fee/fill_ratio/lot_blocked "
             "前置为研究预筛，holding 仅保留软警告"
         ),

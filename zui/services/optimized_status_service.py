@@ -9,6 +9,7 @@
 
 import asyncio
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
@@ -393,8 +394,6 @@ class OptimizedStatusService:
             订阅ID
 
         """
-        import uuid
-
         subscription_id = str(uuid.uuid4())
 
         if status_id:

@@ -1754,6 +1754,146 @@ def test_main_inner_child_run_does_not_overwrite_batch_last(monkeypatch, tmp_pat
     assert last_payload["status"] == "running"
 
 
+def test_main_diagnostic_schedule_does_not_overwrite_last_pointers(monkeypatch, tmp_path, capsys) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "runtime_data" / "tmp"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "diag_schedule.json").write_text(
+        (
+            '{"__schedule_meta__":{"diagnostic_only":true,"diagnostic_kind":"same_pool_paired_control"},'
+            '"stable":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500}}\n'
+        ),
+        encoding="utf-8",
+    )
+    batch_last_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json"
+    batch_last_path.parent.mkdir(parents=True, exist_ok=True)
+    batch_last_path.write_text('{"batch_id":"outer_parent","status":"finished"}\n', encoding="utf-8")
+    homogeneity_last_path = tmp_path / "runtime_data" / "tmp" / "rl_training_homogeneity_last.json"
+    homogeneity_last_path.write_text('{"batch_id":"outer_parent","report_kind":"parent"}\n', encoding="utf-8")
+
+    receipts: list[dict[str, object]] = []
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: receipts.append(dict(kwargs)))
+    monkeypatch.setattr(
+        mod,
+        "run_scheduled_trader_rl_training_job",
+        lambda **kwargs: {
+            "success": True,
+            "run_id": "rl_stable_diag_finished",
+            "manifest_path": "runtime_data/training_runs/rl_stable_diag_finished/manifest.json",
+            "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
+            "evidence_gate": {"passed": True},
+            "promotion_decision": {"decision": "keep_incumbent"},
+        },
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "runtime_data/tmp/diag_schedule.json",
+            "--trader-types",
+            "stable",
+            "--allow-diagnostic-schedule",
+            "--max-parallel-traders",
+            "1",
+        ],
+    )
+
+    assert mod.main() == 0
+    capsys.readouterr()
+
+    batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
+    batch_files = sorted(batch_dir.glob("*.json"))
+    assert len(batch_files) == 1
+    assert json.loads(batch_files[0].read_text(encoding="utf-8"))["batch_id"] != "outer_parent"
+    batch_last_payload = json.loads(batch_last_path.read_text(encoding="utf-8"))
+    assert batch_last_payload["batch_id"] == "outer_parent"
+    assert batch_last_payload["status"] == "finished"
+    homogeneity_last_payload = json.loads(homogeneity_last_path.read_text(encoding="utf-8"))
+    assert homogeneity_last_payload["batch_id"] == "outer_parent"
+    assert homogeneity_last_payload["report_kind"] == "parent"
+    finish_receipt = next(
+        item for item in receipts if item.get("kind") == "rl_training_batch" and item.get("stage") == "finish"
+    )
+    finish_payload = dict(finish_receipt.get("payload") or {})
+    assert finish_payload["published_last"] is False
+    assert finish_payload["last_path"] == ""
+    assert finish_payload["homogeneity_report_last_path"] == ""
+
+
+def test_main_formal_evidence_batch_does_not_overwrite_last_pointers(monkeypatch, tmp_path, capsys) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        (
+            '{"explorer":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500,'
+            '"request_source":"goal_current_formal_baseline_align",'
+            '"request_purpose":"explorer_same_day_current_formal_baseline_evidence"}}\n'
+        ),
+        encoding="utf-8",
+    )
+    batch_last_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json"
+    batch_last_path.parent.mkdir(parents=True, exist_ok=True)
+    batch_last_path.write_text('{"batch_id":"outer_parent","status":"finished"}\n', encoding="utf-8")
+    homogeneity_last_path = tmp_path / "runtime_data" / "tmp" / "rl_training_homogeneity_last.json"
+    homogeneity_last_path.write_text('{"batch_id":"outer_parent","report_kind":"parent"}\n', encoding="utf-8")
+
+    receipts: list[dict[str, object]] = []
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: receipts.append(dict(kwargs)))
+    monkeypatch.setattr(
+        mod,
+        "run_scheduled_trader_rl_training_job",
+        lambda **kwargs: {
+            "success": True,
+            "run_id": "rl_explorer_formal_evidence_finished",
+            "manifest_path": "runtime_data/training_runs/rl_explorer_formal_evidence_finished/manifest.json",
+            "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
+            "evidence_gate": {"passed": True},
+            "promotion_decision": {"decision": "keep_incumbent"},
+        },
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "explorer",
+            "--max-parallel-traders",
+            "1",
+        ],
+    )
+
+    assert mod.main() == 0
+    capsys.readouterr()
+
+    batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
+    batch_files = sorted(batch_dir.glob("*.json"))
+    assert len(batch_files) == 1
+    assert json.loads(batch_files[0].read_text(encoding="utf-8"))["batch_id"] != "outer_parent"
+    batch_last_payload = json.loads(batch_last_path.read_text(encoding="utf-8"))
+    assert batch_last_payload["batch_id"] == "outer_parent"
+    assert batch_last_payload["status"] == "finished"
+    homogeneity_last_payload = json.loads(homogeneity_last_path.read_text(encoding="utf-8"))
+    assert homogeneity_last_payload["batch_id"] == "outer_parent"
+    assert homogeneity_last_payload["report_kind"] == "parent"
+    finish_receipt = next(
+        item for item in receipts if item.get("kind") == "rl_training_batch" and item.get("stage") == "finish"
+    )
+    finish_payload = dict(finish_receipt.get("payload") or {})
+    assert finish_payload["published_last"] is False
+    assert finish_payload["last_path"] == ""
+    assert finish_payload["homogeneity_report_last_path"] == ""
+
+
 def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 

@@ -671,7 +671,6 @@ def test_run_optuna_research_once_secondary_proxy_penalizes_formal_quality_failu
     assert (
         summary["best_objective_trial"]["secondary_acceptance"]["quality_guard"]["failed_checks"]
         == [
-            "profitability_after_fee_too_low",
             "buy_fill_ratio_too_low",
             "buy_blocked_ratio_too_high",
             "buy_lot_size_blocked_ratio_too_high",
@@ -724,6 +723,56 @@ def test_resolve_secondary_acceptance_formal_quality_guard_v2_wide_softens_roll2
     assert wide["status"] == "accepted_with_holding_alignment_warning"
     assert wide["holding_alignment_soft_warning"] is True
     assert wide["quality_guard"]["thresholds"]["rolling_20d_profitability_after_fee_min"] == 0.003
+
+
+def test_resolve_secondary_acceptance_formal_quality_guard_v1_rejects_too_negative_after_fee() -> None:
+    out = m._resolve_secondary_acceptance(
+        secondary_acceptance_mode="formal_quality_guard_v1",
+        holding_alignment={},
+        drawdown_guard={
+            "available": True,
+            "accepted": True,
+            "status": "passed",
+            "reason": "drawdown_gate_passed",
+        },
+        quality_metrics={
+            "rolling_20d_profitability_after_fee": 0.02,
+            "profitability_after_fee": -0.12,
+            "buy_fill_ratio_total_mean": 0.80,
+            "buy_blocked_ratio": 0.10,
+            "buy_lot_size_blocked_ratio": 0.0,
+        },
+    )
+
+    assert out["accepted"] is False
+    assert out["status"] == "profitability_after_fee_too_low"
+    assert out["quality_guard"]["failed_checks"] == ["profitability_after_fee_too_low"]
+    assert out["quality_guard"]["thresholds"]["profitability_after_fee_min"] == -0.10
+
+
+def test_resolve_secondary_acceptance_formal_quality_guard_v2_wide_rejects_too_negative_after_fee() -> None:
+    out = m._resolve_secondary_acceptance(
+        secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+        holding_alignment={},
+        drawdown_guard={
+            "available": True,
+            "accepted": True,
+            "status": "passed",
+            "reason": "drawdown_gate_passed",
+        },
+        quality_metrics={
+            "rolling_20d_profitability_after_fee": 0.02,
+            "profitability_after_fee": -0.06,
+            "buy_fill_ratio_total_mean": 0.80,
+            "buy_blocked_ratio": 0.10,
+            "buy_lot_size_blocked_ratio": 0.10,
+        },
+    )
+
+    assert out["accepted"] is False
+    assert out["status"] == "profitability_after_fee_too_low"
+    assert out["quality_guard"]["failed_checks"] == ["profitability_after_fee_too_low"]
+    assert out["quality_guard"]["thresholds"]["profitability_after_fee_min"] == -0.05
 
 
 def test_resolve_drawdown_guard_marks_no_incumbent_as_not_applicable() -> None:

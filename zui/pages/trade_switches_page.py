@@ -24,6 +24,11 @@ from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts imp
     _build_formal_plan_status_for_as_of_date,
 )
 
+try:
+    import config.unified_config_v2 as _unified_config_v2
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
+    _unified_config_v2 = None  # type: ignore[assignment]
+
 logger = get_logger(__name__)
 
 
@@ -43,9 +48,10 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
 def _get_raw_config() -> dict[str, Any]:
     """SSOT: config/config.json via unified_config manager (deepcopy)."""
     try:
-        from config.unified_config_v2 import get_raw_config_data
+        if _unified_config_v2 is None:
+            raise ImportError("config.unified_config_v2 unavailable")
 
-        raw = get_raw_config_data()
+        raw = _unified_config_v2.get_raw_config_data()
         return raw if isinstance(raw, dict) else {}
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
         logger.warning("读取 raw config 失败: %s", exc)
@@ -54,9 +60,10 @@ def _get_raw_config() -> dict[str, Any]:
 
 def _get_config_value(key_path: str, default: object = None) -> object:
     try:
-        from config.unified_config_v2 import get_config_value
+        if _unified_config_v2 is None:
+            raise ImportError("config.unified_config_v2 unavailable")
 
-        return get_config_value(key_path, default)
+        return _unified_config_v2.get_config_value(key_path, default)
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         return default
 

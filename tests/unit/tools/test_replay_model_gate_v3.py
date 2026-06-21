@@ -208,6 +208,42 @@ def test_replay_manifest_reports_old_vs_new_gate_reason_change(tmp_path: Path) -
     assert row["new"]["model_gate_score_delta"] is not None
 
 
+def test_replay_tool_imports_model_gate_entrypoint() -> None:
+    import tools.replay_model_gate_v3 as replay_tool
+
+    assert replay_tool._apply_training_model_gate.__name__ == "_apply_training_model_gate"
+
+
+def test_extract_base_promotion_decision_prefers_top_level_over_legacy_compare_decision() -> None:
+    import tools.replay_model_gate_v3 as replay_tool
+
+    payload = replay_tool._extract_base_promotion_decision(
+        {
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "top_level_model_gate_reason",
+            "decision_reasons": ["top_level_model_gate_reason"],
+            "challenger_artifact_id": "challenger_artifact",
+            "incumbent_artifact_id": "incumbent_artifact",
+            "challenger_compare_score": 0.48,
+            "incumbent_compare_score": 0.30,
+            "compare_score_formula": {"type": "weighted_score_v1"},
+            "rollback_ready": True,
+            "legacy_compare_decision": {
+                "decision": "promote",
+                "promoted": True,
+                "reason": "legacy_compare_reason",
+                "decision_reasons": ["legacy_compare_reason"],
+            },
+        }
+    )
+
+    assert payload["decision"] == "keep_incumbent"
+    assert payload["promoted"] is False
+    assert payload["reason"] == "top_level_model_gate_reason"
+    assert payload["decision_reasons"] == ["top_level_model_gate_reason"]
+
+
 def test_replay_manifests_summarizes_by_trader(tmp_path: Path) -> None:
     import tools.replay_model_gate_v3 as replay_tool
 

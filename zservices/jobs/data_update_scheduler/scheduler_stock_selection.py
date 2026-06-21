@@ -1735,7 +1735,7 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
         from config import get_config_value
         from strategies.stock_selector import create_stock_selector
         from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-        from zservices.trading.candidate_generation_config_registry import (
+        from zservices.trading.candidate_generation_config.index_service import (
             get_candidate_generation_config_registry,
             load_effective_candidate_generation_config,
         )

@@ -2,6 +2,7 @@
 
 import importlib
 import logging
+import traceback
 from collections.abc import Callable
 from typing import Any
 
@@ -463,8 +464,6 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             logger.error("Error rendering page: %s", e, exc_info=True)
             st.error(f"❌ 页面渲染失败: {e}")
             with st.expander("查看详细错误信息"):
-                import traceback
-
                 st.code(traceback.format_exc())
 
 

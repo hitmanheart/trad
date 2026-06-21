@@ -4,6 +4,35 @@ from pathlib import Path
 import zui.pages.system_overview_page as page
 
 
+def test_system_overview_redis_readout_cache_import_stays_top_level() -> None:
+    path = Path("zui/pages/system_overview_page.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+    parents: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+
+    violations: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        if node.module != "zservices.preflight":
+            continue
+        imported = {alias.name for alias in node.names}
+        if "redis_readout_cache_service" not in imported:
+            continue
+
+        parent = parents.get(node)
+        while parent is not None:
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                violations.append(node.lineno)
+                break
+            parent = parents.get(parent)
+
+    assert violations == []
+
+
 class _DummyBlock:
     def __enter__(self):  # noqa: ANN204
         return self
@@ -108,7 +137,56 @@ def test_load_latest_rl_high_budget_training_report_prefers_successful_formal_ov
     assert out["batch_id"] == "formal_success"
 
 
-def test_build_periodic_workbench_rows_includes_high_budget_progress(monkeypatch) -> None:
+def test_load_latest_rl_manual_compat_training_report_prefers_mainline_batch_over_evidence_latest(
+    tmp_path, monkeypatch
+) -> None:
+    runtime_root = tmp_path / "runtime_data" / "tmp"
+    batch_dir = runtime_root / "rl_training_batch"
+    batch_dir.mkdir(parents=True)
+    (runtime_root / "rl_training_batch_last.json").write_text(
+        json.dumps(
+            {
+                "status": "finished",
+                "batch_id": "evidence_batch",
+                "mode": "formal",
+                "results_by_trader_type": {
+                    "explorer": {
+                        "planned": {"meta": {"request_purpose": "explorer_same_day_current_formal_baseline_evidence"}}
+                    }
+                },
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (batch_dir / "mainline.json").write_text(
+        json.dumps(
+            {
+                "status": "finished",
+                "batch_id": "mainline_batch",
+                "mode": "formal",
+                "results_by_trader_type": {
+                    "stable": {
+                        "planned": {"meta": {"request_purpose": "periodic_scratch_challenger"}}
+                    }
+                },
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    out = page._load_latest_rl_manual_compat_training_report()
+
+    assert out is not None
+    assert out["batch_id"] == "mainline_batch"
+    assert str(out.get("_report_path") or "").endswith("runtime_data/tmp/rl_training_batch/mainline.json")
+
+
+def test_build_periodic_workbench_rows_includes_manual_compat_progress(monkeypatch) -> None:
     monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
     monkeypatch.setattr(
         page,
@@ -153,12 +231,12 @@ def test_build_periodic_workbench_rows_includes_high_budget_progress(monkeypatch
         history_entries=[],
     )
 
-    high_budget = next(row for row in rows if row["job_key"] == "rl_high_budget_training")
-    assert high_budget["last_status"] == "running"
-    assert high_budget["progress_pct"] == "75.0%"
-    assert high_budget["eta"] == "1h 30m"
-    assert "stable" in high_budget["last_result_summary"]
-    assert "0.000910" in high_budget["last_result_summary"]
+    manual_compat = next(row for row in rows if row["job_key"] == "rl_manual_compat_training")
+    assert manual_compat["last_status"] == "running"
+    assert manual_compat["progress_pct"] == "75.0%"
+    assert manual_compat["eta"] == "1h 30m"
+    assert "stable" in manual_compat["last_result_summary"]
+    assert "0.000910" in manual_compat["last_result_summary"]
 
 
 def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypatch) -> None:
@@ -204,6 +282,45 @@ def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypat
     assert formal["eta"] == "1h 0m"
     assert "对象=stable,trend" in formal["last_result_summary"]
     assert formal["artifact_path"] == "runtime_data/tmp/active_training_tasks.json"
+
+
+def test_build_periodic_workbench_rows_maps_legacy_high_budget_active_task_to_manual_compat(monkeypatch) -> None:
+    monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_report", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_progress", lambda: {})
+    monkeypatch.setattr(
+        page,
+        "_load_active_training_tasks",
+        lambda: [
+            {
+                "job_key": "rl_high_budget_training",
+                "status": "running",
+                "targets": ["explorer"],
+                "active_traders": ["explorer"],
+                "progress_pct": 33.3,
+                "eta_seconds": 900,
+                "last_event": "child_batch_progress",
+                "result_path": "runtime_data/tmp/rl_high_budget_training_progress_last.json",
+            }
+        ],
+    )
+    monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_market_env_daily_facts_pointer", lambda: {})
+    monkeypatch.setattr(page, "_load_sector_env_calibration_snapshot", lambda: {})
+    monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})
+
+    rows = page._build_periodic_workbench_rows(
+        schedule={"training_schedule_runner": "0 4 * * *"},
+        history_entries=[],
+    )
+
+    manual_compat = next(row for row in rows if row["job_key"] == "rl_manual_compat_training")
+    assert manual_compat["last_status"] == "running"
+    assert manual_compat["progress_pct"] == "33.3%"
+    assert manual_compat["eta"] == "15m"
+    assert "对象=explorer" in manual_compat["last_result_summary"]
+    assert manual_compat["artifact_path"] == "runtime_data/tmp/rl_high_budget_training_progress_last.json"
 
 
 def test_build_periodic_workbench_rows_surfaces_market_and_sector_env_status(monkeypatch) -> None:
@@ -439,10 +556,8 @@ def test_load_context_hub_index_readout_uses_redis_cache(monkeypatch) -> None:
 
 
 def test_load_context_hub_index_readout_sets_redis_cache_after_file_fallback(monkeypatch) -> None:
-    from zservices.preflight import (
-        context_hub_manifest_service,
-        redis_readout_cache_service,
-    )
+    from zservices.preflight import redis_readout_cache_service
+    from zservices.preflight.asset_manifest import index_service as asset_manifest_index_service
     from zservices.preflight.context_hub_mongo import index_service as context_hub_mongo_index_service
 
     writes = []
@@ -458,7 +573,7 @@ def test_load_context_hub_index_readout_sets_redis_cache_after_file_fallback(mon
         lambda: (_ for _ in ()).throw(RuntimeError("mongo unavailable")),
     )
     monkeypatch.setattr(
-        context_hub_manifest_service,
+        asset_manifest_index_service,
         "generate_context_hub_manifest",
         lambda write=False: {
             "status": "ok",

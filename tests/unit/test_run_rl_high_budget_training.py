@@ -2,6 +2,7 @@ import argparse
 import ast
 import io
 import json
+import os
 import signal
 import sys
 from pathlib import Path
@@ -120,6 +121,7 @@ def test_run_rl_manual_compat_training_cli_top_level_functions_stay_allowlisted(
     ]
 
     assert functions == [
+        "_consume_subprocess_text_stream",
         "_publish_high_budget_progress_update",
         "_finalize_stale_high_budget_progress",
         "_build_manual_trader_report_runtime",
@@ -514,9 +516,10 @@ def test_build_high_budget_schedule_applies_budget_overrides() -> None:
     assert out["stable"]["shadow_reset_enabled"] is False
     assert out["stable"]["disable_incumbent_continue"] is True
     assert out["trend"]["stage1_timesteps"] == 50000
-    assert out["__high_budget_training__"]["selected_traders"] == ["stable"]
-    assert out["__high_budget_training__"]["pass_index"] == 2
-    assert out["__high_budget_training__"]["pass_seed"] == 1042
+    assert out["__manual_compat_training__"]["selected_traders"] == ["stable"]
+    assert out["__manual_compat_training__"]["pass_index"] == 2
+    assert out["__manual_compat_training__"]["pass_seed"] == 1042
+    assert "__high_budget_training__" not in out
 
 
 def test_build_high_budget_pass_schedule_uses_runtime_helper_and_writes_schedule(tmp_path: Path) -> None:
@@ -546,7 +549,7 @@ def test_build_high_budget_pass_schedule_uses_runtime_helper_and_writes_schedule
 
     schedule_path, schedule = _build_high_budget_pass_schedule(
         args=args,
-        report_root=tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training",
+        report_root=tmp_path / "runtime_data" / "tmp" / "rl_manual_compat_training",
         bid="batch123",
         base_schedule=base,
         traders=["stable"],
@@ -563,15 +566,16 @@ def test_build_high_budget_pass_schedule_uses_runtime_helper_and_writes_schedule
 
     assert _build_high_budget_pass_schedule is manual_runtime_helpers._build_high_budget_pass_schedule
     assert schedule_path == (
-        tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training" / "generated_schedules" / "batch123__pass2.json"
+        tmp_path / "runtime_data" / "tmp" / "rl_manual_compat_training" / "generated_schedules" / "batch123__pass2.json"
     )
     assert json.loads(schedule_path.read_text(encoding="utf-8")) == schedule
     assert schedule["stable"]["stage1_timesteps"] == 200000
     assert schedule["stable"]["force_continue_artifact_id"] == "artifact_s"
     assert schedule["stable"]["force_continue_manifest_path"] == "manifest_s.json"
-    assert schedule["__high_budget_training__"]["pass_index"] == 2
-    assert schedule["__high_budget_training__"]["pass_seed"] == 1042
-    assert schedule["__high_budget_training__"]["continue_override_traders"] == ["stable"]
+    assert schedule["__manual_compat_training__"]["pass_index"] == 2
+    assert schedule["__manual_compat_training__"]["pass_seed"] == 1042
+    assert schedule["__manual_compat_training__"]["continue_override_traders"] == ["stable"]
+    assert "__high_budget_training__" not in schedule
 
 
 def test_build_high_budget_screening_schedule_uses_runtime_helper_and_writes_schedule(tmp_path: Path) -> None:
@@ -600,7 +604,7 @@ def test_build_high_budget_screening_schedule_uses_runtime_helper_and_writes_sch
 
     schedule_path, schedule = _build_high_budget_screening_schedule(
         args=args,
-        report_root=tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training",
+        report_root=tmp_path / "runtime_data" / "tmp" / "rl_manual_compat_training",
         bid="batch123",
         base_schedule=base,
         traders=["stable"],
@@ -611,7 +615,7 @@ def test_build_high_budget_screening_schedule_uses_runtime_helper_and_writes_sch
         tmp_path
         / "runtime_data"
         / "tmp"
-        / "rl_high_budget_training"
+        / "rl_manual_compat_training"
         / "generated_schedules"
         / "batch123__screening.json"
     )
@@ -621,9 +625,10 @@ def test_build_high_budget_screening_schedule_uses_runtime_helper_and_writes_sch
     assert schedule["stable"]["stage2_timesteps"] == 50
     assert schedule["stable"]["eval_episodes"] == 6
     assert schedule["stable"]["shadow_reset_enabled"] is False
-    assert schedule["__high_budget_training__"]["pass_index"] == 1
-    assert schedule["__high_budget_training__"]["pass_seed"] == 42
-    assert schedule["__high_budget_training__"]["pass_seed_stride"] == 0
+    assert schedule["__manual_compat_training__"]["pass_index"] == 1
+    assert schedule["__manual_compat_training__"]["pass_seed"] == 42
+    assert schedule["__manual_compat_training__"]["pass_seed_stride"] == 0
+    assert "__high_budget_training__" not in schedule
 
 
 def test_build_high_budget_inner_training_command_uses_regression_for_non_formalized_reward_candidate() -> None:
@@ -952,6 +957,7 @@ def test_paired_same_pool_diagnostic_stage_runtime_helper_preserves_legacy_patch
             "base_seed": 42,
             "max_parallel_traders": 1,
             "as_of_date": "2026-03-22",
+            "disable_incumbent_continue": True,
         },
     )()
 
@@ -979,7 +985,7 @@ def test_paired_same_pool_diagnostic_stage_runtime_helper_preserves_legacy_patch
                 manual_tool._build_continue_overrides_from_continue_source_snapshot
             ),
             "_build_same_pool_paired_diagnostic_schedule": manual_tool._build_same_pool_paired_diagnostic_schedule,
-            "_GENERATED_SCHEDULE_DIR": Path("runtime_data/tmp/rl_high_budget_training/generated_schedules"),
+            "_GENERATED_SCHEDULE_DIR": Path("runtime_data/tmp/rl_manual_compat_training/generated_schedules"),
             "_write_json": fake_write_json,
             "_run_paired_same_pool_diagnostic_once": fake_run_diag,
             "_build_paired_same_pool_diagnostic_run_update": lambda **kwargs: {
@@ -993,7 +999,7 @@ def test_paired_same_pool_diagnostic_stage_runtime_helper_preserves_legacy_patch
     assert out["available_traders"] == ["stable"]
     assert out["diagnostic_traders"] == ["stable"]
     assert out["generated_schedule_path"].endswith("bid1__paired_same_pool.json")
-    assert out["start_source"] == "original_continue_source"
+    assert out["start_source"] == "selection_reuse_only_no_continue"
     assert captured["diagnostic_run_kwargs"]["reuse_selection_run_ids_by_trader"] == {
         "stable": "formal_run_stable"
     }
@@ -1001,12 +1007,84 @@ def test_paired_same_pool_diagnostic_stage_runtime_helper_preserves_legacy_patch
         "stable": "formal_run_stable"
     }
     assert captured["written_payload"]["stable"]["request_purpose"] == "same_pool_paired_control"
+    assert captured["written_payload"]["stable"]["compare_baseline_source"] == "selection_reuse_control"
     assert captured["written_payload"]["stable"]["registry_write_enabled"] is False
-    assert captured["written_payload"]["stable"]["force_continue_artifact_id"] == "artifact_s"
+    assert captured["written_payload"]["stable"]["disable_incumbent_continue"] is True
+    assert "force_continue_artifact_id" not in captured["written_payload"]["stable"]
     assert captured["written_payload"]["__schedule_meta__"]["diagnostic_only"] is True
     assert manual_tool._build_paired_same_pool_diagnostic_availability is (
         manual_runtime_helpers._build_paired_same_pool_diagnostic_availability
     )
+
+
+def test_run_paired_same_pool_diagnostic_stage_can_keep_continue_source_when_explicitly_allowed() -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    captured: dict[str, Any] = {}
+
+    def fake_write_json(_path: Path, payload: dict) -> None:
+        captured["written_payload"] = payload
+
+    def fake_run_diag(**kwargs):
+        captured["diagnostic_run_kwargs"] = dict(kwargs)
+        return {"returncode": 0, "batch_obj": {"status": "success"}}
+
+    args = type(
+        "Args",
+        (),
+        {
+            "paired_same_pool_diagnostic": True,
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "stage1_timesteps": 100,
+            "stage2_timesteps": 50,
+            "eval_episodes": 6,
+            "dry_run": False,
+            "device": "cpu",
+            "base_seed": 42,
+            "max_parallel_traders": 1,
+            "as_of_date": "2026-03-22",
+            "disable_incumbent_continue": False,
+        },
+    )()
+
+    out = manual_runtime_helpers._run_paired_same_pool_diagnostic_stage_with_runtime(
+        args=args,
+        bid="bid2",
+        base_schedule={"stable": {}},
+        traders=["stable"],
+        trader_reports={"stable": {"run_id": "formal_run_stable"}},
+        initial_continue_overrides={},
+        continue_source_snapshot={
+            "stable": {
+                "compatible": True,
+                "artifact_id": "artifact_s",
+                "manifest_path": "manifest_s.json",
+                "source": "incumbent_registry",
+            }
+        },
+        paired_same_pool_diagnostic_summary={"requested": True, "status": "pending"},
+        paired_same_pool_runtime={
+            "_build_paired_same_pool_diagnostic_availability": (
+                manual_tool._build_paired_same_pool_diagnostic_availability
+            ),
+            "_build_continue_overrides_from_continue_source_snapshot": (
+                manual_tool._build_continue_overrides_from_continue_source_snapshot
+            ),
+            "_build_same_pool_paired_diagnostic_schedule": manual_tool._build_same_pool_paired_diagnostic_schedule,
+            "_GENERATED_SCHEDULE_DIR": Path("runtime_data/tmp/rl_manual_compat_training/generated_schedules"),
+            "_write_json": fake_write_json,
+            "_run_paired_same_pool_diagnostic_once": fake_run_diag,
+            "_build_paired_same_pool_diagnostic_run_update": lambda **kwargs: {
+                "status": "completed",
+                "diagnostic_traders": list(kwargs["diagnostic_traders"]),
+            },
+        },
+    )
+
+    assert out["status"] == "completed"
+    assert out["start_source"] == "original_continue_source"
+    assert captured["written_payload"]["stable"]["disable_incumbent_continue"] is False
+    assert captured["written_payload"]["stable"]["force_continue_artifact_id"] == "artifact_s"
 
 
 def test_build_paired_same_pool_diagnostic_runtime_preserves_manual_runtime_hooks(
@@ -1201,6 +1279,7 @@ def test_build_same_pool_paired_diagnostic_schedule_disables_registry_write() ->
         stage1_timesteps=70000,
         stage2_timesteps=28000,
         eval_episodes=4,
+        disable_incumbent_continue=False,
         continue_overrides_by_trader={
             "stable": {
                 "force_continue_artifact_id": "artifact_s",
@@ -1218,6 +1297,7 @@ def test_build_same_pool_paired_diagnostic_schedule_disables_registry_write() ->
     assert out["stable"]["registry_write_enabled"] is False
     assert out["stable"]["shadow_reset_enabled"] is False
     assert out["stable"]["force_continue_artifact_id"] == "artifact_s"
+    assert out["stable"]["compare_baseline_source"] == "selection_reuse_control"
     assert out["__schedule_meta__"]["diagnostic_only"] is True
     assert out["__schedule_meta__"]["diagnostic_kind"] == "same_pool_paired_control"
 
@@ -1322,7 +1402,7 @@ def test_build_invalid_screening_profile_report_uses_runtime_helper_and_preserve
 
     assert out["status"] == "blocked"
     assert out["facts_only"] is True
-    assert out["tool"] == "run_rl_high_budget_training"
+    assert out["tool"] == "run_rl_manual_compat_training"
     assert out["reason"] == "invalid_screening_profile"
     assert "--screening-formal-repeat-runs(>=2)" in out["message"]
     assert out["screening"] == {
@@ -1332,7 +1412,7 @@ def test_build_invalid_screening_profile_report_uses_runtime_helper_and_preserve
     }
 
 
-def test_exit_invalid_screening_profile_writes_aliases_and_prints_payload(
+def test_exit_invalid_screening_profile_writes_manual_latest_only_and_prints_payload(
     monkeypatch,
     tmp_path: Path,
     capsys,
@@ -1349,7 +1429,7 @@ def test_exit_invalid_screening_profile_writes_aliases_and_prints_payload(
     manual_last = tmp_path / "runtime_data" / "tmp" / "rl_manual_compat_training_last.json"
     high_budget_last = tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training_last.json"
     assert json.loads(manual_last.read_text(encoding="utf-8")) == report
-    assert json.loads(high_budget_last.read_text(encoding="utf-8")) == report
+    assert not high_budget_last.exists()
     assert '"reason": "invalid_screening_profile"' in capsys.readouterr().out
 
 
@@ -1732,10 +1812,8 @@ def test_persist_and_print_screening_failure_uses_runtime_helper_and_preserves_o
 
     report_root = tmp_path / "reports"
     manual_last = tmp_path / "manual_last.json"
-    legacy_last = tmp_path / "legacy_last.json"
     monkeypatch.setattr(manual_runtime_helpers, "_REPORT_ROOT", report_root)
     monkeypatch.setattr(manual_runtime_helpers, "_MANUAL_COMPAT_REPORT_LAST_PATH", manual_last)
-    monkeypatch.setattr(manual_runtime_helpers, "_REPORT_LAST_PATH", legacy_last)
 
     assert manual_tool._persist_and_print_screening_failure is (
         manual_runtime_helpers._persist_and_print_screening_failure
@@ -1754,7 +1832,6 @@ def test_persist_and_print_screening_failure_uses_runtime_helper_and_preserves_o
     assert report_path == report_root / "bid_1.json"
     assert json.loads(report_path.read_text(encoding="utf-8")) == report
     assert json.loads(manual_last.read_text(encoding="utf-8")) == report
-    assert json.loads(legacy_last.read_text(encoding="utf-8")) == report
     assert printed == {
         "status": "failed",
         "reason": "screening_batch_command_failed",
@@ -2276,10 +2353,11 @@ def test_select_screening_candidates_prefers_profitability_after_fee() -> None:
     assert out["by_trader"]["stable"]["seed"] == 43
 
 
-def test_build_trader_report_demotes_legacy_release_gate_fields(monkeypatch, tmp_path: Path) -> None:
+def test_build_trader_report_omits_legacy_release_gate_fields_from_current_summary(
+    monkeypatch, tmp_path: Path
+) -> None:
     from tools import run_rl_high_budget_training as mod
 
-    assert mod._build_legacy_release_gate_summary is manual_runtime_helpers._build_legacy_release_gate_summary
     assert mod._extract_profitability_after_fee is manual_runtime_helpers._extract_profitability_after_fee
 
     manifest_path = tmp_path / "manifest.json"
@@ -2308,6 +2386,17 @@ def test_build_trader_report_demotes_legacy_release_gate_fields(monkeypatch, tmp
         trader="stable",
         batch_node={
             "status": "done",
+            "repeat_summary": {
+                "primary_repeat_index": 1,
+                "primary_run_id": "run_stable",
+                "primary_repeat_selection_mode": "same_pool",
+                "latest_repeat_index": 2,
+                "latest_run_id": "run_stable_latest",
+                "latest_repeat_selection_mode": "same_pool",
+                "best_repeat_index": 2,
+                "best_repeat_run_id": "run_stable_best",
+                "best_repeat_net5": 0.023456,
+            },
             "result": {
                 "run_id": "run_stable",
                 "artifact_id": "artifact_stable",
@@ -2354,17 +2443,89 @@ def test_build_trader_report_demotes_legacy_release_gate_fields(monkeypatch, tmp
     assert out["model_gate_score"] == 77.5
     assert out["model_gate_score_delta"] == 6.2
     assert out["compare_score"] == 77.5
+    assert out["repeat_primary_index"] == 1
+    assert out["repeat_primary_run_id"] == "run_stable"
+    assert out["repeat_latest_index"] == 2
+    assert out["repeat_latest_run_id"] == "run_stable_latest"
+    assert out["repeat_best_index"] == 2
+    assert out["repeat_best_run_id"] == "run_stable_best"
+    assert out["repeat_best_net5"] == 0.023456
+    assert out["repeat_digest"] == "primary#1/same_pool latest#2/same_pool best#2/net5=0.023456"
     assert "legacy_compare_promoted" not in out
     assert "legacy_compare_reason" not in out
     assert "release_gate_passed" not in out
     assert "release_gate_total_score" not in out
-    assert out["legacy_release_gate"]["legacy_compare_promoted"] is False
-    assert out["legacy_release_gate"]["legacy_compare_reason"] == "legacy_compare_only"
-    assert out["legacy_release_gate"]["release_gate_passed"] is False
-    assert out["legacy_release_gate"]["release_gate_total_score"] == 59.0
+    assert "legacy_release_gate" not in out
     assert out["monthly_return_summary"]["offline_eval_window_average_return_20d"] == 0.12
     assert out["metrics"]["profitable_month_ratio_20d"] == 0.75
     assert out["evaluation_p1"] == {"status": "patched"}
+
+
+def test_build_trader_report_omits_legacy_release_gate_when_new_payload_has_no_legacy_fields(
+    monkeypatch, tmp_path: Path
+) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json_dumps(
+            {
+                "metadata": {
+                    "training_mode": "formal",
+                    "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "_load_monthly_return_summary_for_trader",
+        lambda **kwargs: {
+            "offline_eval_window_average_return_20d": 0.08,
+            "profitable_month_ratio_20d": 0.60,
+        },
+    )
+    monkeypatch.setattr(manual_runtime_helpers, "build_rl_evaluation_p1_facts", lambda **kwargs: {"status": "fresh"})
+
+    out = manual_runtime_helpers._build_trader_report(
+        trader="stable",
+        batch_node={
+            "status": "done",
+            "result": {
+                "run_id": "run_stable",
+                "artifact_id": "artifact_stable",
+                "manifest_path": str(manifest_path),
+                "promotion_decision": {
+                    "promoted": True,
+                    "reason": "model_gate_passed",
+                    "decision": "promote",
+                    "model_gate_passed": True,
+                    "model_gate_reason": "model_gate_passed",
+                    "challenger_compare_score": 88.0,
+                    "compare_score_delta": 4.0,
+                    "challenger_compare_summary": {
+                        "quality_gate_passed": True,
+                        "evidence_gate_passed": True,
+                    },
+                },
+                "metrics": {
+                    "quality_gate": {"passed": True},
+                    "eval": {
+                        "profitability_after_fee_estimate": {
+                            "realistic_with_min_commission": 0.02
+                        }
+                    },
+                },
+                "evidence_gate": {"passed": True},
+            },
+        },
+        registry_before={},
+        registry_after={},
+        bootstrap_registry_before={},
+        bootstrap_registry_after={},
+    )
+
+    assert out["model_gate_passed"] is True
+    assert "legacy_release_gate" not in out
 
 
 def test_build_pass_trader_reports_uses_runtime_helper_and_preserves_legacy_patch_paths(
@@ -2860,12 +3021,12 @@ def test_main_screening_selected_artifact_is_injected_into_pass1_schedule(monkey
 
     assert mod.main() == 0
 
-    pass1_schedule = next((tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training" / "generated_schedules").glob("*__pass1.json"))
+    pass1_schedule = next((tmp_path / "runtime_data" / "tmp" / "rl_manual_compat_training" / "generated_schedules").glob("*__pass1.json"))
     schedule_obj = json_load(pass1_schedule)
     assert schedule_obj["stable"]["force_continue_artifact_id"] == "screen_artifact_b"
     assert schedule_obj["stable"]["force_continue_manifest_path"] == str(manifest_b)
 
-    report_path = tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training_last.json"
+    report_path = tmp_path / "runtime_data" / "tmp" / "rl_manual_compat_training_last.json"
     report_obj = json_load(report_path)
     assert report_obj["screening"]["status"] == "completed"
     assert report_obj["screening"]["by_trader"]["stable"]["run_id"] == "screen_run_b"
@@ -3111,7 +3272,7 @@ def test_main_report_includes_per_trader_min_profile_and_trader_profile(monkeypa
 
     assert mod.main() == 0
 
-    report_obj = json_load(tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training_last.json")
+    report_obj = json_load(tmp_path / "runtime_data" / "tmp" / "rl_manual_compat_training_last.json")
     assert report_obj["per_trader_min_profile"]["seed_policy"]["mode"] == "shared_batch_seed_v1"
     assert "ent_coef" in report_obj["per_trader_min_profile"]["differing_fields"]
     assert "fine_selection_priority_ratio" in report_obj["per_trader_min_profile"]["differing_fields"]
@@ -3324,7 +3485,7 @@ def test_main_paired_same_pool_diagnostic_writes_diagnostic_summary(monkeypatch,
 
     assert mod.main() == 0
 
-    report_path = tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training_last.json"
+    report_path = tmp_path / "runtime_data" / "tmp" / "rl_manual_compat_training_last.json"
     report_obj = json_load(report_path)
     diag = report_obj["paired_same_pool_diagnostic"]
     assert diag["status"] == "completed"
@@ -3382,7 +3543,7 @@ def test_build_progress_payload_reports_pct_and_eta() -> None:
         disable_shadow_reset=True,
         require_continue_source=True,
         observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
-        report_path="runtime_data/tmp/rl_high_budget_training_last.json",
+        report_path="runtime_data/tmp/rl_manual_compat_training_last.json",
     )
 
     assert out["batch_id"] == "b1"
@@ -3679,15 +3840,15 @@ def test_finalize_stale_high_budget_progress_writes_terminal_status(monkeypatch,
         last_event_detail={"message": "received_SIGTERM"},
     )
 
-    progress_obj = json.loads((tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training_progress_last.json").read_text(encoding="utf-8"))
+    progress_obj = json.loads((tmp_path / "runtime_data" / "tmp" / "rl_manual_compat_training_progress_last.json").read_text(encoding="utf-8"))
     assert out["status"] == "terminated"
     assert progress_obj["status"] == "terminated"
     assert progress_obj["reason"] == "terminated_by_signal_or_keyboard_interrupt"
     assert progress_obj["finished_at_utc"]
     assert progress_obj["active_traders"] == []
     assert progress_obj["last_event"] == "termination_requested"
-    assert upserted == [("rl_high_budget_training", "bid123")]
-    assert removed == [("rl_high_budget_training", "bid123")]
+    assert upserted == [("rl_manual_compat_training", "bid123")]
+    assert removed == [("rl_manual_compat_training", "bid123")]
     assert manual_runtime_helpers.remove_active_training_task is original_runtime_remove
     assert manual_runtime_helpers.upsert_active_training_task is original_runtime_upsert
 
@@ -3820,7 +3981,7 @@ def test_build_training_vs_live_metric_summary_marks_fee_priority_and_live_proxy
     assert out["high_budget_shell_reuses_training_entrypoint"] is True
     assert out["best_so_far_selection_basis"] == "compare_score"
     assert out["compare_score_profitability_priority"] == "profitability_after_fee"
-    assert out["formal_release_decision_basis"] == "unified_release_gate"
+    assert out["formal_release_decision_basis"] == "model_gate"
     assert out["latest_plan_input_consistency"] == {
         "status": "ready",
         "window_end": "2026-03-22",
@@ -4068,6 +4229,17 @@ def test_show_rl_training_batch_summary_prints_cross_seed_and_stage_fit(monkeypa
                 "trader_types": ["stable"],
                 "results_by_trader_type": {
                     "stable": {
+                        "repeat_summary": {
+                            "primary_repeat_index": 1,
+                            "primary_run_id": "rl_stable_seed42",
+                            "primary_repeat_selection_mode": "same_pool",
+                            "latest_repeat_index": 2,
+                            "latest_run_id": "rl_stable_seed43",
+                            "latest_repeat_selection_mode": "same_pool",
+                            "best_repeat_index": 2,
+                            "best_repeat_run_id": "rl_stable_seed43",
+                            "best_repeat_net5": 0.034567,
+                        },
                         "result": {
                             "run_id": "rl_stable_seed42",
                             "manifest_path": str(manifest_path),
@@ -4364,6 +4536,17 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
                 "trader_types": ["stable"],
                 "results_by_trader_type": {
                     "stable": {
+                        "repeat_summary": {
+                            "primary_repeat_index": 1,
+                            "primary_run_id": "rl_stable_seed42",
+                            "primary_repeat_selection_mode": "same_pool",
+                            "latest_repeat_index": 2,
+                            "latest_run_id": "rl_stable_seed43",
+                            "latest_repeat_selection_mode": "same_pool",
+                            "best_repeat_index": 2,
+                            "best_repeat_run_id": "rl_stable_seed43",
+                            "best_repeat_net5": 0.034567,
+                        },
                         "result": {
                             "run_id": "rl_stable_seed42",
                             "manifest_path": str(manifest_path),
@@ -4422,8 +4605,9 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
     assert '"status": "ok"' in payload
 
     handoff_text = (out_dir / "rl_training_handoff_last.md").read_text(encoding="utf-8")
-    assert "| trader | evidence_gate | eval_schema | epm_n | profitability_mean | sharpe_like | mdd_mean | hold/buy/sell | executed_buy/sell | fee_ratio(min0/min5) | env_cost_proxy(turnover/invalid/slippage) | formal_registry_gate | run_id | manifest |" in handoff_text
+    assert "| trader | evidence_gate | eval_schema | epm_n | profitability_mean | sharpe_like | mdd_mean | hold/buy/sell | executed_buy/sell | fee_ratio(min0/min5) | env_cost_proxy(turnover/invalid/slippage) | formal_registry_gate | repeat_digest | run_id | manifest |" in handoff_text
     assert "正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary=degraded" in handoff_text
+    assert "`primary#1/same_pool latest#2/same_pool best#2/net5=0.034567`" in handoff_text
     assert "0.150000/0.300000/none" in handoff_text
     assert "| trader | observation_builder_id | observation_summary |" in handoff_text
     assert "`obs_builder_v9`" in handoff_text
@@ -4442,6 +4626,136 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
     assert "| stable | stable_income_v1 | 稳健质量持有 | 赚稳健质量持有的钱｜禁高频乱切和大回撤硬扛｜节奏=慢出手耐心拿 | docs/architecture/RL_TRAINING_GOVERNANCE.md | 低换手｜耐心持有｜回撤先收缩 |" in handoff_text
     assert "| trader | behavior_profile | stage_fit |" in handoff_text
     assert "| stable | 低换手｜耐心持有｜回撤先收缩 | 当前阶段顺风｜跨seed=stable |" in handoff_text
+
+
+def test_write_rl_training_handoff_auto_mode_formal_prefers_mainline_over_same_pool_diagnostic(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
+    out_dir = tmp_path / "handoff"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+
+    older_mainline = batch_dir / "42d727b375c4.json"
+    newer_evidence = batch_dir / "88f02c0b8e99.json"
+    newer_diag = batch_dir / "b1e5c03570cf.json"
+    older_mainline.write_text(
+        json_dumps(
+            {
+                "batch_id": "42d727b375c4",
+                "mode": "formal",
+                "status": "finished",
+                "as_of_date": "2026-06-17",
+                "trader_types": ["stable"],
+                "results_by_trader_type": {
+                    "stable": {
+                        "planned": {
+                            "meta": {
+                                "request_purpose": "periodic_scratch_challenger",
+                            }
+                        },
+                        "result": {
+                            "run_id": "mainline_run",
+                            "manifest_path": str(tmp_path / "mainline_manifest.json"),
+                            "evidence_gate": {"passed": True},
+                            "metrics": {"eval": {}},
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    newer_diag.write_text(
+        json_dumps(
+            {
+                "batch_id": "b1e5c03570cf",
+                "mode": "formal",
+                "status": "finished",
+                "as_of_date": "2026-06-20",
+                "trader_types": ["explorer"],
+                "results_by_trader_type": {
+                    "explorer": {
+                        "planned": {
+                            "meta": {
+                                "request_purpose": "same_pool_paired_control",
+                            }
+                        },
+                        "result": {
+                            "run_id": "diag_run",
+                            "manifest_path": str(tmp_path / "diag_manifest.json"),
+                            "evidence_gate": {"passed": True},
+                            "metrics": {"eval": {}},
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    newer_evidence.write_text(
+        json_dumps(
+            {
+                "batch_id": "88f02c0b8e99",
+                "mode": "formal",
+                "status": "finished",
+                "as_of_date": "2026-06-20",
+                "trader_types": ["explorer"],
+                "results_by_trader_type": {
+                    "explorer": {
+                        "planned": {
+                            "meta": {
+                                "request_purpose": "explorer_same_day_current_formal_baseline_evidence",
+                            }
+                        },
+                        "result": {
+                            "run_id": "evidence_run",
+                            "manifest_path": str(tmp_path / "evidence_manifest.json"),
+                            "evidence_gate": {"passed": True},
+                            "metrics": {"eval": {}},
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    mainline_manifest = tmp_path / "mainline_manifest.json"
+    mainline_manifest.write_text(json_dumps({"metadata": {}}), encoding="utf-8")
+    diag_manifest = tmp_path / "diag_manifest.json"
+    diag_manifest.write_text(json_dumps({"metadata": {}}), encoding="utf-8")
+    evidence_manifest = tmp_path / "evidence_manifest.json"
+    evidence_manifest.write_text(json_dumps({"metadata": {}}), encoding="utf-8")
+
+    older_mtime = older_mainline.stat().st_mtime
+    newer_mtime = older_mtime + 60
+    evidence_mtime = older_mtime + 30
+    os.utime(newer_evidence, (evidence_mtime, evidence_mtime))
+    os.utime(newer_diag, (newer_mtime, newer_mtime))
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        write_handoff_mod,
+        "build_rl_evaluation_p1_facts",
+        lambda **kwargs: {"market_stage_fit": {"summary_line": "-"}},
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "write_rl_training_handoff.py",
+            "--auto-mode",
+            "formal",
+            "--out-dir",
+            str(out_dir),
+        ],
+    )
+
+    assert write_handoff_mod.main() == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["batch_id"] == "42d727b375c4"
+    handoff_text = (out_dir / "rl_training_handoff_last.md").read_text(encoding="utf-8")
+    assert "- batch_id：`42d727b375c4`" in handoff_text
 
 
 def test_load_monthly_return_summary_for_trader_uses_latest_window_end_file(tmp_path: Path) -> None:
@@ -5045,7 +5359,7 @@ def test_main_blocks_high_budget_when_selector_quality_pause_recommended(monkeyp
     out = capsys.readouterr().out
     assert '"reason": "selector_quality_pause_recommended"' in out
 
-    report_files = sorted((tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training").glob("*.json"))
+    report_files = sorted((tmp_path / "runtime_data" / "tmp" / "rl_manual_compat_training").glob("*.json"))
     assert len(report_files) == 1
     report = Path(report_files[0]).read_text(encoding="utf-8")
     assert '"reason": "selector_quality_pause_recommended"' in report
@@ -5132,3 +5446,63 @@ def json_dumps(payload: dict) -> str:
 
 def json_load(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_show_rl_training_batch_summary_default_prefers_mainline_batch_over_evidence_latest(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    runtime_tmp = tmp_path / "runtime_data" / "tmp"
+    batch_dir = runtime_tmp / "rl_training_batch"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_tmp / "rl_training_batch_last.json").write_text(
+        json_dumps(
+            {
+                "status": "finished",
+                "batch_id": "evidence-batch",
+                "mode": "formal",
+                "trader_types": ["explorer"],
+                "results_by_trader_type": {
+                    "explorer": {
+                        "status": "done",
+                        "planned": {
+                            "meta": {
+                                "request_purpose": "explorer_same_day_current_formal_baseline_evidence",
+                            }
+                        },
+                        "result": {"run_id": "evidence-run", "metrics": {"eval": {}}, "evidence_gate": {"passed": True}},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (batch_dir / "mainline-batch.json").write_text(
+        json_dumps(
+            {
+                "status": "finished",
+                "batch_id": "mainline-batch",
+                "mode": "formal",
+                "trader_types": ["stable"],
+                "results_by_trader_type": {
+                    "stable": {
+                        "status": "done",
+                        "planned": {
+                            "meta": {
+                                "request_purpose": "periodic_scratch_challenger",
+                            }
+                        },
+                        "result": {"run_id": "mainline-run", "metrics": {"eval": {}}, "evidence_gate": {"passed": True}},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py"])
+
+    assert show_batch_summary_mod.main() == 0
+    out = capsys.readouterr().out
+    assert "mainline-batch" in out
+    assert "evidence-batch" not in out

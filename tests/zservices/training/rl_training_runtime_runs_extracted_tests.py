@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 # ruff: noqa: F403,F405,I001
 from tests.zservices.rl_training_runtime_test_support import *
@@ -24,6 +25,10 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_training_progress_finish_payload,
     _build_training_progress_reset_payload,
     _build_warm_start_metadata,
+)
+from zservices.training.rl_training_runtime_incumbent_runtime_helpers import (
+    _resolve_explicit_compare_baseline_candidate,
+    resolve_training_mode_and_budget,
 )
 from zservices.training.rl_training_runtime_schedule import summarize_training_repeat_results
 
@@ -501,6 +506,139 @@ def test_serving_model_snapshots_metadata_helper_ignores_empty_payload() -> None
 
     assert "serving_model_snapshots" not in manifest_metadata
     assert "serving_model_snapshots" not in runtime_metadata
+
+
+def test_resolve_explicit_compare_baseline_candidate_prefers_manifest_identity_over_registry_fallback(
+    tmp_path: Path,
+) -> None:
+    baseline_manifest_path = tmp_path / "runtime_data" / "training_runs" / "baseline_run" / "manifest.json"
+    baseline_manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    baseline_manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": "baseline_run",
+                "trader_type": "stable",
+                "stages": {
+                    "artifact": {
+                        "artifact_id": "artifact_from_manifest",
+                    }
+                },
+                "metrics": {
+                    "compare": {
+                        "challenger_score": 1.23,
+                        "promotion_decision": {
+                            "challenger_compare_score": 4.56,
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    out = _resolve_explicit_compare_baseline_candidate(
+        trader_type="stable",
+        meta={
+            "compare_baseline_run_id": "baseline_run",
+            "compare_baseline_manifest_path": str(baseline_manifest_path),
+            "compare_baseline_source": "selection_reuse_control",
+        },
+        optimization_context={},
+    )
+
+    assert isinstance(out, dict)
+    assert str(out.get("artifact_id") or "") == "artifact_from_manifest"
+    assert str(out.get("run_id") or "") == "baseline_run"
+    assert float(out.get("compare_score") or 0.0) == pytest.approx(1.23)
+
+
+def test_resolve_training_mode_and_budget_uses_explicit_compare_baseline_without_changing_warm_start_lineage(
+    tmp_path: Path,
+) -> None:
+    baseline_manifest_path = tmp_path / "runtime_data" / "training_runs" / "baseline_run" / "manifest.json"
+    baseline_manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    baseline_manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": "baseline_run",
+                "trader_type": "stable",
+                "stages": {
+                    "artifact": {
+                        "artifact_id": "artifact_baseline",
+                    }
+                },
+                "metrics": {
+                    "compare": {
+                        "challenger_score": 2.5,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    manifest = SimpleNamespace(metadata={})
+    meta = {
+        "compare_baseline_run_id": "baseline_run",
+        "compare_baseline_manifest_path": str(baseline_manifest_path),
+        "compare_baseline_source": "selection_reuse_control",
+    }
+    registry_incumbent = {
+        "artifact_id": "artifact_registry_current",
+        "manifest_path": str(tmp_path / "runtime_data" / "training_runs" / "registry_run" / "manifest.json"),
+        "signature": {"trader_type": "stable"},
+        "compare_score": 9.9,
+    }
+
+    out = resolve_training_mode_and_budget(
+        tt="stable",
+        meta=meta,
+        manifest=manifest,
+        run_dir=tmp_path / "runtime_data" / "training_runs" / "new_run",
+        smoke_mode=False,
+        algo_cls=object,
+        algo_cfg={},
+        incumbent_candidate=registry_incumbent,
+        incumbent_source="registry",
+        incumbent_artifact_id_before_run="artifact_registry_current",
+        disable_incumbent_continue=True,
+        disable_incumbent_resolution=False,
+        registry_write_enabled=False,
+        shadow_reset_policy={},
+        continue_lr_scale=0.2,
+        continue_stage1_scale=0.5,
+        continue_stage2_scale=0.5,
+        cold_start_stage1_steps=100,
+        cold_start_stage2_steps=50,
+        shadow_reset_stage1_steps=120,
+        shadow_reset_stage2_steps=60,
+        stage1_steps_requested=100,
+        stage2_steps_requested=50,
+        compare_cfg={"weights": {"profitability": 0.55}},
+        optimization_context={
+            "compare_baseline_run_id": "baseline_run",
+            "compare_baseline_manifest_path": str(baseline_manifest_path),
+            "compare_baseline_source": "selection_reuse_control",
+        },
+        evaluate_fallback_incumbent_continue_guard_fn=lambda **kwargs: {"blocked": False, "reason": ""},
+        should_exclude_fallback_incumbent_from_compare_fn=lambda **kwargs: {"excluded": False, "reason": ""},
+        remove_optimization_context_compare_baseline_fn=lambda optimization_context, reason: dict(optimization_context),
+        apply_optimization_context_metadata_fn=lambda meta, optimization_context: meta.update(
+            {"optimization_context": dict(optimization_context)}
+        ),
+        build_compare_formula_payload_fn=lambda compare_cfg: dict(compare_cfg),
+        build_training_budget_effective_metadata_fn=lambda **kwargs: {"training_mode": kwargs.get("training_mode")},
+        write_training_run_manifest_fn=lambda **kwargs: None,
+    )
+
+    compare_candidate = out.get("compare_incumbent_candidate")
+    assert isinstance(compare_candidate, dict)
+    assert str(compare_candidate.get("artifact_id") or "") == "artifact_baseline"
+    assert str(compare_candidate.get("run_id") or "") == "baseline_run"
+    assert float(compare_candidate.get("compare_score") or 0.0) == pytest.approx(2.5)
+    assert str(out.get("training_mode") or "") == "scratch_no_continue"
+    assert str((out.get("meta") or {}).get("incumbent_candidate_source") or "") == "registry"
+    assert str((out.get("meta") or {}).get("incumbent_artifact_id_before_run") or "") == "artifact_registry_current"
 
 
 def test_training_progress_payloads_preserve_contract_shape(tmp_path: Path) -> None:

@@ -13,6 +13,8 @@ import argparse
 import json
 from pathlib import Path
 
+import config.path_manager as _path_manager
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="生成 ICIR / 选股质量快照（正式入口）")
@@ -46,7 +48,6 @@ def _split_csv(text: str) -> list[str]:
 def main() -> int:
     args = _build_parser().parse_args()
 
-    from config.path_manager import get_path_manager
     from zservices.training.stock_selection_factor_governance_service import (
         generate_stock_selection_factor_governance,
     )
@@ -63,7 +64,7 @@ def main() -> int:
         generate_stock_selection_quality_weekly_rollup,
     )
 
-    pm = get_path_manager()
+    pm = _path_manager.get_path_manager()
     runtime_dir = Path(pm.get_runtime_dir())
     source = str(args.source or "").strip()
     job_id = str(args.job_id or "").strip()

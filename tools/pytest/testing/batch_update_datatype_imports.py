@@ -4,7 +4,9 @@
 将所有文件中的DataType导入路径统一更新为 share.types.data_types
 """
 
+import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -179,8 +181,6 @@ class DataTypeImportUpdater:
 
 def main() -> None:
     """主函数"""
-    import sys
-
     if len(sys.argv) < 2:
         print("用法: python batch_update_datatype_imports.py <command> [project_root]")
         print("命令:")
@@ -197,8 +197,6 @@ def main() -> None:
         result = updater.batch_update()
 
         # 保存结果
-        import json
-
         with open("datatype_import_update_result.json", "w", encoding="utf-8") as f:
             json.dump(result, f, indent=2, ensure_ascii=False)
         print("\n结果已保存到 datatype_import_update_result.json")
@@ -207,8 +205,6 @@ def main() -> None:
         result = updater.verify_updates()
 
         # 保存验证结果
-        import json
-
         with open("datatype_import_verification.json", "w", encoding="utf-8") as f:
             json.dump(result, f, indent=2, ensure_ascii=False)
         print("\n验证结果已保存到 datatype_import_verification.json")

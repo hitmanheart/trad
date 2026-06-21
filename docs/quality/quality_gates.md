@@ -10,6 +10,35 @@
 - 做法：CI 读取 `reports/coverage/coverage.xml` 的 `line-rate/branch-rate`，并与 `docs/quality/coverage_baseline.json` 做对比：
   - 只允许“不低于 baseline”（no-regression）
   - 同时有一个保底下限（min_floor），防止意外大幅下降
+- 当前口径：`85%` 行覆盖和 `70%` 分支覆盖是核心正式链路长期目标，不是当前全仓硬门禁。
+- 分层推进：
+  - 资金、订单、仓位、risk、正式交易计划、正式调度：长期按高覆盖目标推进，必须先补业务行为测试。
+  - readout、diagnostics、tools：优先补契约测试和边界行为测试，完成一批再小幅 ratchet baseline。
+  - UI、历史兼容、research/tmp：只测关键空态、入口契约和防回流，不追求全量高覆盖。
+  - 低业务价值代码不为覆盖率硬补测试。
+- 只读治理入口：`python tools/checks/quality_governance_gate.py --summary-only`。
+
+## Mypy 迁移门禁（Mypy Migration Gate）
+
+- 当前口径：`mypy.ini` 仍保留全局 `ignore_errors=True`，CI 只验证已声明 strict island，不代表全仓已经 strict。
+- 当前 CI strict island：`mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py`。
+- 推进方式：继续扩大 `ignore_errors=False` 的 strict island，优先选择 `tools/checks`、`tools/diagnostics`、`share/contracts`、纯函数 helper；每批只把已验证通过的模块纳入 CI 或白名单。
+- 禁止事项：不得为了 mypy 通过而改业务语义、滥用 `Any`、新增无解释 ignore，或把全仓 strict 直接升级为当前硬门禁。
+
+## Mutation Profile 门禁（Mutation Profile Gate）
+
+- 当前口径：mutation 只对明确 profile 生效，不冒充全仓质量结论。
+- 可复现 profile 由 `tools/checks/quality_governance_gate.py` 输出，至少包含 `smoke`、`tools`、`readout`、`core` 四类候选范围。
+- 安全执行入口：`python tools/checks/run_mutation_profile.py --profile <name>`。该入口会在运行前快照 profile 目标源码，运行后若 mutmut 留下源码变异则自动恢复并返回非零结果。
+- `60%` kill-rate 只适用于已声明 profile；不允许直接把全仓 mutmut 强阻断接入 PR 主流程。
+
+## Logging 测试治理（Logging Test Governance）
+
+- 当前口径：`tests/unit/**/*_logging.py` 先分类再治理，不批量删除。
+- 保留：防止生产 `print`、敏感日志、错误路径可观测性退化的测试。
+- 迁移：只验证 logger 被调用、缺少业务断言的测试，应优先迁到行为测试。
+- 待删除：无消费者、无业务风险、且已有行为测试替代的测试。
+- 防回流：新测试不得只验证 logging 调用，除非能说明它保护了真实业务可观测风险。
 
 ## Shadow 离线评估门禁（Shadow Offline-Eval Gate）
 

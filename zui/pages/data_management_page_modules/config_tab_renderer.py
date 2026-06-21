@@ -11,6 +11,13 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+try:
+    from zinfra.config import mongo_settings, path_settings, redis_settings
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+    mongo_settings = None  # type: ignore[assignment]
+    path_settings = None  # type: ignore[assignment]
+    redis_settings = None  # type: ignore[assignment]
+
 
 def render_config_tab(page_instance: object) -> None:  # noqa: ARG001
     """渲染数据配置标签页（只读，真实信息优先）。
@@ -37,7 +44,8 @@ def render_config_tab(page_instance: object) -> None:  # noqa: ARG001
     rows: list[dict[str, object]] = []
 
     try:
-        from zinfra.config import mongo_settings, path_settings, redis_settings
+        if mongo_settings is None or path_settings is None or redis_settings is None:
+            raise ImportError("zinfra.config unavailable")
 
         rows.extend(
             [

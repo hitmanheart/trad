@@ -48,6 +48,8 @@ dist/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.mutmut-cache
+.mutmut-cache/
 .coverage
 coverage/
 coverage.xml

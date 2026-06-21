@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot
 from strategies.stock_selector_lgbm_ranker import (  # type: ignore[attr-defined]
     _build_structure_intent_row_from_ohlcv,
     _clip01,
@@ -37,6 +38,7 @@ from tools.tmp_stable_selector_transmission_probe_20260520 import (
     PREVIOUS_PROBE_PATH,
     _score_one_policy,
 )
+from trad_data.sources.local.local_loader import LocalLoader
 from trad_data.stock_pool_factory import StockPoolManagerFactory
 from zservices.trading.team_gate_long_window_compare_service import _build_selection_runner_context
 
@@ -196,8 +198,6 @@ def _prepare_static_inputs(*, as_of_date: str, payload: dict[str, Any]) -> dict[
         out["stock_behavior_provider"] = None
 
     try:
-        from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot
-
         pit_df = build_fina_indicator_pit_snapshot(as_of_date=as_of_date)
         if not pit_df.empty and "symbol" in pit_df.columns:
             pit_df = pit_df.copy()
@@ -226,8 +226,6 @@ def _build_symbol_detail_map(
     feature_cols = [str(col) for col in list(payload.get("feature_cols") or []) if str(col)]
     model = payload["model"]
     static_inputs = _prepare_static_inputs(as_of_date=as_of_date, payload=payload)
-
-    from trad_data.sources.local.local_loader import LocalLoader
 
     local_loader = LocalLoader()
     raw_by_symbol: dict[str, pd.DataFrame | None] = {}

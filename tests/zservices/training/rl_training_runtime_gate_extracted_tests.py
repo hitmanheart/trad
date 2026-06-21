@@ -11,10 +11,10 @@ from tests.zservices.rl_training_runtime_test_support import *
 from tests.zservices.training import test_rl_training_runtime as main_tests
 from zservices.training.rl_training_runtime_promotion import _resolve_model_gate_profile
 
+_apply_training_model_gate = main_tests._apply_training_model_gate
 _apply_training_release_gate = main_tests._apply_training_release_gate
 _build_model_gate_metric_breakdown = main_tests._build_model_gate_metric_breakdown
 _evaluate_promotion_decision = main_tests._evaluate_promotion_decision
-
 
 def test_apply_training_release_gate_keeps_normal_formal_training_unchanged() -> None:
     decision = _apply_training_release_gate(
@@ -52,9 +52,8 @@ def test_apply_training_release_gate_keeps_normal_formal_training_unchanged() ->
     assert str(decision.get("decision") or "") == "promote_initial_incumbent"
     assert bool(decision.get("promoted")) is True
     assert str(decision.get("reason") or "") == "model_gate_passed"
-    assert str(decision.get("release_gate_mode") or "") == "unified_champion_replace_gate_v1_stable"
-    assert bool(decision.get("release_gate_passed")) is True
-    assert bool(decision.get("legacy_compare_promoted")) is True
+    assert "legacy_release_gate" not in decision
+    assert "legacy_compare_promoted" not in decision
 
 
 def test_apply_training_release_gate_blocks_formal_candidate_when_score_delta_too_small() -> None:
@@ -125,14 +124,9 @@ def test_apply_training_release_gate_blocks_formal_candidate_when_score_delta_to
     )
 
     assert bool(decision.get("promoted")) is False
-    assert str(decision.get("reason") or "") == "release_gate_score_below_threshold"
-    assert str(decision.get("release_gate_mode") or "") == "unified_champion_replace_gate_v1"
-    assert bool(decision.get("release_gate_hard_passed")) is True
-    assert bool(decision.get("release_gate_passed")) is False
-    assert str(decision.get("release_gate_decision_reason") or "") == "release_gate_score_below_threshold"
-    assert float(decision.get("release_gate_total_score") or 0.0) >= 60.0
-    assert float(decision.get("release_gate_score_delta") or 0.0) < 2.0
-    assert bool(decision.get("legacy_compare_promoted")) is True
+    assert str(decision.get("reason") or "") == "model_gate_score_below_threshold"
+    assert "legacy_release_gate" not in decision
+    assert "legacy_compare_promoted" not in decision
 
 
 def test_apply_training_release_gate_uses_stable_profile_when_trader_type_stable() -> None:
@@ -204,16 +198,7 @@ def test_apply_training_release_gate_uses_stable_profile_when_trader_type_stable
 
     assert bool(decision.get("promoted")) is True
     assert str(decision.get("reason") or "") == "model_gate_passed"
-    assert str(decision.get("release_gate_mode") or "") == "unified_champion_replace_gate_v1_stable"
-    metric_breakdown = decision.get("release_gate_metric_breakdown") or {}
-    thresholds = metric_breakdown.get("thresholds") or {}
-    gate_profile = metric_breakdown.get("gate_profile") or {}
-    assert thresholds["challenger_total_score_min"] == pytest.approx(60.0)
-    assert thresholds["score_delta_min"] == pytest.approx(2.0)
-    assert gate_profile["mode"] == "unified_champion_replace_gate_v1_stable"
-    assert gate_profile["score_weights"]["long_horizon_profitability_after_fee"] == pytest.approx(60.0)
-    assert gate_profile["score_weights"]["recent_horizon_profitability_after_fee"] == pytest.approx(10.0)
-    assert float(decision.get("release_gate_score_delta") or 0.0) > 2.0
+    assert "legacy_release_gate" not in decision
 
 
 def test_resolve_model_gate_profile_distinguishes_all_four_traders() -> None:
@@ -333,14 +318,105 @@ def test_apply_training_release_gate_promoted_uses_model_gate_not_legacy_release
     )
 
     assert bool(decision.get("model_gate_passed")) is True
-    assert bool(decision.get("release_gate_passed")) is False
     assert bool(decision.get("promoted")) is True
     assert str(decision.get("decision") or "") == "promote"
     assert str(decision.get("reason") or "") == "model_gate_passed"
     assert str(decision.get("model_gate_reason") or "") == "model_gate_passed"
-    assert str(decision.get("release_gate_decision_reason") or "") == "release_gate_score_below_threshold"
+    assert "legacy_release_gate" not in decision
     assert str(decision.get("model_gate_profile_id") or "") == "opportunistic_model_gate_v1"
     assert str(decision.get("business_advisory_level") or "") == "none"
+
+
+def test_apply_training_release_gate_strips_legacy_release_gate_fields_from_upstream_decision() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+            "legacy_compare_promoted": True,
+            "legacy_compare_reason": "legacy_compare_only",
+            "legacy_release_gate": {"passed": True},
+            "release_gate_passed": True,
+            "release_gate_hard_passed": True,
+            "release_gate_decision_reason": "unified_release_gate_passed",
+            "release_gate_total_score": 88.0,
+            "release_gate_score_delta": 6.0,
+            "release_gate_metric_breakdown": {"thresholds": {"challenger_total_score_min": 60.0}},
+        },
+        challenger_summary={
+            "trader_type": "stable",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.18,
+            "recent_profitability_after_fee": 0.04,
+            "max_drawdown_mean": -0.10,
+            "risk_adjusted_return_mean": 0.95,
+            "win_rate_mean": 0.58,
+            "turnover_cost_ratio": 0.0010,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.12},
+                "window_20d": {
+                    "profitability_after_fee": 0.18,
+                    "max_drawdown_mean": -0.10,
+                    "risk_adjusted_return_mean": 0.95,
+                    "win_rate_mean": 0.58,
+                    "turnover_cost_ratio": 0.0010,
+                },
+                "window_60d": {"profitability_after_fee": 0.22},
+            },
+            "offline_eval_window_average_return_20d": 0.18,
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "stable",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.14,
+                "recent_profitability_after_fee": 0.03,
+                "max_drawdown_mean": -0.11,
+                "risk_adjusted_return_mean": 0.80,
+                "win_rate_mean": 0.55,
+                "turnover_cost_ratio": 0.0011,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.10},
+                    "window_20d": {
+                        "profitability_after_fee": 0.14,
+                        "max_drawdown_mean": -0.11,
+                        "risk_adjusted_return_mean": 0.80,
+                        "win_rate_mean": 0.55,
+                        "turnover_cost_ratio": 0.0011,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.16},
+                },
+                "offline_eval_window_average_return_20d": 0.14,
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    for legacy_key in (
+        "legacy_compare_promoted",
+        "legacy_compare_reason",
+        "legacy_release_gate",
+        "release_gate_passed",
+        "release_gate_hard_passed",
+        "release_gate_decision_reason",
+        "release_gate_total_score",
+        "release_gate_score_delta",
+        "release_gate_metric_breakdown",
+    ):
+        assert legacy_key not in decision
+    assert bool(decision.get("model_gate_passed")) is True
+    assert str(decision.get("reason") or "") == "model_gate_passed"
 
 
 def test_apply_training_release_gate_v1_keeps_recent_profitability_hard_floor() -> None:

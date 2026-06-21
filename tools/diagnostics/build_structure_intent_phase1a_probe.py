@@ -10,6 +10,13 @@ from __future__ import annotations
 import argparse
 import json
 
+from zservices.preflight.research_replay_sandbox.index_service import (
+    STRUCTURE_INTENT_PHASE1A_DEFAULT_OUTPUT_ROOT as DEFAULT_OUTPUT_ROOT,
+    STRUCTURE_INTENT_PHASE1A_SYMBOL_SCOPE_SNAPSHOT_CANDIDATES as SYMBOL_SCOPE_SNAPSHOT_CANDIDATES,
+    STRUCTURE_INTENT_PHASE1A_SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS as SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS,
+    generate_structure_intent_phase1a_probe_report,
+)
+
 
 def _parse_csv_ints(value: str) -> list[int]:
     out: list[int] = []
@@ -29,12 +36,6 @@ def _parse_csv_strings(value: str | None) -> list[str] | None:
 
 
 def _parse_args() -> argparse.Namespace:
-    from zservices.preflight.structure_intent_phase1a_probe_service import (
-        DEFAULT_OUTPUT_ROOT,
-        SYMBOL_SCOPE_SNAPSHOT_CANDIDATES,
-        SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS,
-    )
-
     ap = argparse.ArgumentParser()
     ap.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
     ap.add_argument("--stock-daily-root", default="trad_data/unified/raw/stock/stock_daily/daily")
@@ -61,10 +62,6 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = _parse_args()
-    from zservices.preflight.structure_intent_phase1a_probe_service import (
-        generate_structure_intent_phase1a_probe_report,
-    )
-
     report = generate_structure_intent_phase1a_probe_report(
         snapshot_root=str(args.snapshot_root),
         stock_daily_root=str(args.stock_daily_root),

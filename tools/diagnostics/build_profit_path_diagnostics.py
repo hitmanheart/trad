@@ -11,10 +11,10 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.profit_path_diagnostics_service import (
-    DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT,
-    DEFAULT_REPORTS_ROOT,
+from zservices.preflight.offline_eval_compare.index_service import (
+    PROFIT_PATH_DEFAULT_INPUT_ROOT,
+    PROFIT_PATH_DEFAULT_OUTPUT_ROOT,
+    PROFIT_PATH_DEFAULT_REPORTS_ROOT,
     generate_profit_path_diagnostics,
 )
 
@@ -32,9 +32,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="诊断场景类型",
     )
     parser.add_argument("--scene-path", default="", help="可选：显式指定场景文件路径")
-    parser.add_argument("--input-root", default=str(DEFAULT_INPUT_ROOT), help="输入根目录（默认：runtime_data）")
-    parser.add_argument("--output-root", default=str(DEFAULT_OUTPUT_ROOT), help="输出根目录（默认：runtime_data）")
-    parser.add_argument("--reports-root", default=str(DEFAULT_REPORTS_ROOT), help="trader plans 根目录（默认：reports/trader_plans）")
+    parser.add_argument("--input-root", default=str(PROFIT_PATH_DEFAULT_INPUT_ROOT), help="输入根目录（默认：runtime_data）")
+    parser.add_argument("--output-root", default=str(PROFIT_PATH_DEFAULT_OUTPUT_ROOT), help="输出根目录（默认：runtime_data）")
+    parser.add_argument(
+        "--reports-root",
+        default=str(PROFIT_PATH_DEFAULT_REPORTS_ROOT),
+        help="trader plans 根目录（默认：reports/trader_plans）",
+    )
     return parser.parse_args(argv)
 
 

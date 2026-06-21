@@ -411,6 +411,27 @@ def test_generate_cloud_review_payload_supports_paper_trading_window_scene(tmp_p
     assert payload["scene_artifacts"]["paper_trading_last"]["status"] == "ok"
 
 
+def test_generate_cloud_review_payload_accepts_manual_compat_producer_as_training_post_eval(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    output_root = tmp_path / "runtime_data" / "test"
+    prompt_path = tmp_path / "config" / "prompts" / "cloud_review_reasoning_v1.json"
+
+    seed_training_post_eval_cloud_review_inputs(input_root)
+    write_cloud_review_prompt(prompt_path)
+
+    payload = generate_cloud_review_payload(
+        input_root=input_root,
+        output_root=output_root,
+        prompt_path=prompt_path,
+        producer_task_type="rl_manual_compat_training",
+        write=True,
+    )
+
+    assert payload["status"] == "ok"
+    assert payload["review_scene"] == "training_post_eval"
+    assert payload["producer_task_type"] == "rl_manual_compat_training"
+
+
 def test_cloud_review_scene_catalog_helpers_are_human_readable() -> None:
     catalog = get_cloud_review_scene_catalog()
     by_scene = {str(item.get("scene") or ""): item for item in catalog}
@@ -422,3 +443,58 @@ def test_cloud_review_scene_catalog_helpers_are_human_readable() -> None:
     assert resolve_cloud_review_producer_task_type("paper_trading_window") == "paper_trading_window"
     assert str((by_scene.get("training_post_eval") or {}).get("trigger_mode") or "") == "auto_and_manual"
     assert str((by_scene.get("paper_trading_window") or {}).get("trigger_mode") or "") == "auto_and_manual"
+
+
+def test_generate_cloud_review_payload_training_post_eval_prefers_mainline_batch_over_evidence_latest(
+    tmp_path: Path,
+) -> None:
+    input_root = tmp_path / "runtime_data"
+    output_root = tmp_path / "runtime_data" / "test"
+    prompt_path = tmp_path / "config" / "prompts" / "cloud_review_reasoning_v1.json"
+
+    seed_training_post_eval_cloud_review_inputs(input_root)
+    write_cloud_review_prompt(prompt_path)
+    write_json(
+        input_root / "tmp" / "rl_training_batch_last.json",
+        {
+            "status": "finished",
+            "batch_id": "evidence-batch",
+            "mode": "formal",
+            "trader_types": ["explorer"],
+            "results_by_trader_type": {
+                "explorer": {
+                    "planned": {"meta": {"request_purpose": "explorer_same_day_current_formal_baseline_evidence"}},
+                    "result": {},
+                }
+            },
+        },
+    )
+    write_json(
+        input_root / "tmp" / "rl_training_batch" / "mainline-batch.json",
+        {
+            "status": "finished",
+            "batch_id": "mainline-batch",
+            "mode": "formal",
+            "trader_types": ["stable"],
+            "results_by_trader_type": {
+                "stable": {
+                    "status": "done",
+                    "planned": {"meta": {"request_purpose": "periodic_scratch_challenger"}},
+                    "result": {},
+                }
+            },
+        },
+    )
+
+    payload = generate_cloud_review_payload(
+        input_root=input_root,
+        output_root=output_root,
+        prompt_path=prompt_path,
+        review_scene="training_post_eval",
+        producer_task_type="training_post_eval",
+        write=False,
+    )
+
+    target = payload["scene_context"]["training_review_target"]
+    assert target["source_boundary"] == "formal_training_batch_latest"
+    assert target["source_path"].endswith("runtime_data/tmp/rl_training_batch/mainline-batch.json")

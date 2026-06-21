@@ -17,7 +17,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from zservices.preflight.cloud_review_payload_service import (
+from zservices.preflight.readout.index_service import (
     describe_cloud_review_scene,
     get_cloud_review_scene_catalog,
     humanize_cloud_review_scene,
@@ -57,6 +57,71 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return payload if isinstance(payload, dict) else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
+
+
+def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
+    results = (
+        batch_obj.get("results_by_trader_type")
+        if isinstance(batch_obj, dict) and isinstance(batch_obj.get("results_by_trader_type"), dict)
+        else {}
+    )
+    purposes: set[str] = set()
+    for node in results.values():
+        if not isinstance(node, dict):
+            continue
+        planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
+        meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
+        purpose = str(meta.get("request_purpose") or "").strip().lower()
+        if purpose:
+            purposes.add(purpose)
+    return purposes
+
+
+def _formal_batch_priority(batch_obj: dict[str, Any] | None) -> int:
+    purposes = _batch_request_purposes(batch_obj)
+    if "periodic_scratch_challenger" in purposes:
+        return 0
+    if "same_pool_paired_control" in purposes:
+        return 3
+    if any(purpose.endswith("_same_day_current_formal_baseline_evidence") for purpose in purposes):
+        return 2
+    if purposes:
+        return 1
+    return 1
+
+
+def _select_preferred_formal_batch(runtime_root: Path) -> tuple[Path, dict[str, Any] | None]:
+    latest_path = runtime_root / "tmp" / "rl_training_batch_last.json"
+    latest_payload = _read_json(latest_path)
+    batch_dir = runtime_root / "tmp" / "rl_training_batch"
+    candidates: list[tuple[int, float, Path, dict[str, Any]]] = []
+    if batch_dir.exists():
+        for path in batch_dir.glob("*.json"):
+            payload = _read_json(path)
+            if not isinstance(payload, dict):
+                continue
+            if str(payload.get("mode") or "").strip().lower() != "formal":
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            candidates.append((_formal_batch_priority(payload), mtime, path, payload))
+    if isinstance(latest_payload, dict):
+        selected_path = latest_path
+        selected_payload = latest_payload
+        if candidates:
+            candidates.sort(key=lambda item: (item[0], -item[1]))
+            best_priority, _, best_path, best_payload = candidates[0]
+            if best_priority < _formal_batch_priority(latest_payload):
+                selected_path = best_path
+                selected_payload = best_payload
+        return selected_path, selected_payload
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], -item[1]))
+        _, _, best_path, best_payload = candidates[0]
+        return best_path, best_payload
+    return latest_path, latest_payload
 
 
 def _list_scene_history_rows(*, review_root: Path, scene: str, limit: int = 5) -> list[dict[str, Any]]:
@@ -381,8 +446,7 @@ def _scene_upstream_spec(*, runtime_root: Path, review_root: Path, scene: str) -
             "status": str((payload or {}).get("status") or ""),
         }
     if scene == "training_post_eval":
-        path = runtime_root / "tmp" / "rl_training_batch_last.json"
-        payload = _read_json(path)
+        path, payload = _select_preferred_formal_batch(runtime_root)
         if not isinstance(payload, dict):
             path = runtime_root / "tmp" / "rl_manual_compat_training_last.json"
             payload = _read_json(path)

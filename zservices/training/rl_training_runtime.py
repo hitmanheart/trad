@@ -137,6 +137,7 @@ from zservices.training.rl_training_runtime_eval_flow_helpers import (
     run_post_training_eval_flow_from_runtime_context as _helper_run_post_training_eval_flow_from_runtime_context,
 )
 from zservices.training.rl_training_runtime_feature_runtime_helpers import (
+    _build_post_eval_gate_and_compare_payloads,  # noqa: F401 - legacy test/import surface
     _initialize_market_env_feature_runtime,
     _initialize_sector_feature_runtime,
 )

@@ -6,6 +6,7 @@ This tool validates the project's architecture constraints and provides
 detailed reports on compliance with architectural principles.
 """
 
+import argparse
 import ast
 import json
 import sys
@@ -393,8 +394,6 @@ class ArchitectureValidator:
 
 def main() -> None:
     """Main entry point"""
-    import argparse
-
     parser = argparse.ArgumentParser(description="Validate project architecture")
     parser.add_argument("--project-root", default=".", help="Project root directory")
     parser.add_argument("--export", help="Export metrics to JSON file")

@@ -32,6 +32,11 @@ from zservices.governance.manual_review_item_ids import (
     stock_selector_quality_repair_item_id,
 )
 
+try:
+    from zservices.preflight.readout.index_service import summarize_d1d2_evidence_chain_issues
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+    summarize_d1d2_evidence_chain_issues = None  # type: ignore[assignment]
+
 RUNTIME_DIR = Path("runtime_data")
 
 # ---- TradeGate: 离线对照报告（对比 preview recommendation vs backtest/实际表现） ----
@@ -699,9 +704,8 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
     d1d2 = _read_json(d1d2_last)
     if d1d2 is not None:
         try:
-            from zservices.preflight.d1d2_evidence_chain_service import (
-                summarize_d1d2_evidence_chain_issues,
-            )
+            if summarize_d1d2_evidence_chain_issues is None:
+                raise RuntimeError("d1d2 evidence chain summarizer unavailable")
 
             issues = summarize_d1d2_evidence_chain_issues(d1d2 if isinstance(d1d2, dict) else {})
             hard_failed = bool(issues.get("hard_failed"))

@@ -45,7 +45,7 @@ def _execute_candidate_generation_governance(
     try:
         import datetime as _dt
 
-        from zservices.trading.candidate_generation_config_registry import (
+        from zservices.trading.candidate_generation_config.index_service import (
             get_candidate_generation_config_registry,
         )
         from zservices.trading.candidate_generation_governance_service import (

@@ -13,7 +13,6 @@ from datetime import date
 from typing import Any
 
 _PERIODIC_SCRATCH_CHALLENGER_LANE = "periodic_scratch_challenger"
-_PERIODIC_SCRATCH_CHALLENGER_GATE_VERSION = "periodic_scratch_challenger_v1"
 _UNIFIED_CHAMPION_REPLACE_GATE_VERSION = "unified_champion_replace_gate_v1"
 _UNIFIED_CHAMPION_REPLACE_GATE_VERSION_STABLE = "unified_champion_replace_gate_v1_stable"
 _MODEL_GATE_VERSION_V1 = "rl_model_gate_v1"
@@ -226,16 +225,13 @@ def _resolve_compare_score_profitability_metric(summary: dict[str, Any]) -> tupl
     rolling_20d_profitability_after_fee, rolling_20d_source = _resolve_gate_rolling_20d_profitability_after_fee(summary)
     if isinstance(rolling_20d_profitability_after_fee, (int, float)):
         return float(rolling_20d_profitability_after_fee), str(rolling_20d_source)
-    return _resolve_compare_profitability_metric(summary)
+    return 0.0, "rolling_20d_profitability_after_fee_missing"
 
 
 def _resolve_recent_profitability_metric(summary: dict[str, Any]) -> tuple[float, str]:
     recent_profitability_after_fee = summary.get("recent_profitability_after_fee")
     if isinstance(recent_profitability_after_fee, (int, float)):
         return float(recent_profitability_after_fee), "recent_profitability_after_fee"
-    profitability_after_fee = summary.get("profitability_after_fee")
-    if isinstance(profitability_after_fee, (int, float)):
-        return float(profitability_after_fee), "profitability_after_fee"
     return 0.0, "recent_profitability_after_fee_missing"
 
 
@@ -798,64 +794,6 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
         "max_drawdown_compensation": dict(resolved.get("max_drawdown_compensation") or {}),
         "thresholds": dict(resolved.get("thresholds") or {}),
         "style_windows_advisory_only": bool(resolved.get("style_windows_advisory_only", False)),
-    }
-
-
-def _resolve_release_gate_profile(*, challenger_summary: dict[str, Any], release_gate_version: str | None) -> dict[str, Any]:
-    trader_type = str((challenger_summary or {}).get("trader_type") or "").strip().lower()
-    requested_version = str(release_gate_version or "").strip()
-    if trader_type == "stable":
-        return {
-            "mode": _UNIFIED_CHAMPION_REPLACE_GATE_VERSION_STABLE,
-            "score_weights": {
-                "long_horizon_profitability_after_fee": 60.0,
-                "recent_horizon_profitability_after_fee": 10.0,
-                "max_drawdown": 10.0,
-                "win_rate": 5.0,
-                "sharpe_or_risk_adjusted_return": 10.0,
-                "turnover_cost": 5.0,
-            },
-            "score_ranges": {
-                "long_horizon_profitability_after_fee": {"min": -0.20, "max": 0.60},
-                "recent_horizon_profitability_after_fee": {"min": -0.12, "max": 0.12},
-                "max_drawdown": {"min": -0.50, "max": 0.0},
-                "win_rate": {"min": 0.35, "max": 0.70},
-                "sharpe_or_risk_adjusted_return": {"min": -0.20, "max": 1.80},
-                "turnover_cost": {"best": 0.0, "worst": 0.02},
-            },
-            "thresholds": {
-                "challenger_total_score_min": 60.0,
-                "score_delta_min": 2.0,
-                "profitability_after_fee_delta_min": 0.0,
-                "win_rate_delta_floor": -0.03,
-            },
-            "requested_version": requested_version or _UNIFIED_CHAMPION_REPLACE_GATE_VERSION,
-        }
-    return {
-        "mode": requested_version or _UNIFIED_CHAMPION_REPLACE_GATE_VERSION,
-        "score_weights": {
-            "long_horizon_profitability_after_fee": 50.0,
-            "recent_horizon_profitability_after_fee": 25.0,
-            "max_drawdown": 10.0,
-            "win_rate": 5.0,
-            "sharpe_or_risk_adjusted_return": 5.0,
-            "turnover_cost": 5.0,
-        },
-        "score_ranges": {
-            "long_horizon_profitability_after_fee": {"min": -0.20, "max": 0.20},
-            "recent_horizon_profitability_after_fee": {"min": -0.12, "max": 0.12},
-            "max_drawdown": {"min": -0.50, "max": 0.0},
-            "win_rate": {"min": 0.35, "max": 0.70},
-            "sharpe_or_risk_adjusted_return": {"min": -0.20, "max": 1.20},
-            "turnover_cost": {"best": 0.0, "worst": 0.02},
-        },
-        "thresholds": {
-            "challenger_total_score_min": 60.0,
-            "score_delta_min": 2.0,
-            "profitability_after_fee_delta_min": 0.0,
-            "win_rate_delta_floor": -0.03,
-        },
-        "requested_version": requested_version or _UNIFIED_CHAMPION_REPLACE_GATE_VERSION,
     }
 
 
@@ -1440,150 +1378,6 @@ def _build_model_gate_metric_breakdown(
     return breakdown, challenger_total, incumbent_total, gate_profile
 
 
-def _build_periodic_scratch_challenger_metric_breakdown(
-    *,
-    challenger_summary: dict[str, Any],
-    incumbent_summary: dict[str, Any],
-) -> tuple[dict[str, Any], float, float, dict[str, Any]]:
-    gate_profile = _resolve_release_gate_profile(
-        challenger_summary=dict(challenger_summary or {}),
-        release_gate_version=None,
-    )
-    score_weights = gate_profile.get("score_weights") if isinstance(gate_profile.get("score_weights"), dict) else {}
-    score_ranges = gate_profile.get("score_ranges") if isinstance(gate_profile.get("score_ranges"), dict) else {}
-    long_weight = _safe_float(score_weights.get("long_horizon_profitability_after_fee"), 50.0)
-    recent_weight = _safe_float(score_weights.get("recent_horizon_profitability_after_fee"), 25.0)
-    drawdown_weight = _safe_float(score_weights.get("max_drawdown"), 10.0)
-    win_rate_weight = _safe_float(score_weights.get("win_rate"), 5.0)
-    rar_weight = _safe_float(score_weights.get("sharpe_or_risk_adjusted_return"), 5.0)
-    cost_weight = _safe_float(score_weights.get("turnover_cost"), 5.0)
-    long_range = score_ranges.get("long_horizon_profitability_after_fee") if isinstance(score_ranges.get("long_horizon_profitability_after_fee"), dict) else {}
-    recent_range = score_ranges.get("recent_horizon_profitability_after_fee") if isinstance(score_ranges.get("recent_horizon_profitability_after_fee"), dict) else {}
-    drawdown_range = score_ranges.get("max_drawdown") if isinstance(score_ranges.get("max_drawdown"), dict) else {}
-    win_rate_range = score_ranges.get("win_rate") if isinstance(score_ranges.get("win_rate"), dict) else {}
-    rar_range = score_ranges.get("sharpe_or_risk_adjusted_return") if isinstance(score_ranges.get("sharpe_or_risk_adjusted_return"), dict) else {}
-    cost_range = score_ranges.get("turnover_cost") if isinstance(score_ranges.get("turnover_cost"), dict) else {}
-    challenger_profitability, challenger_profitability_source = _resolve_compare_profitability_metric(challenger_summary)
-    incumbent_profitability, incumbent_profitability_source = _resolve_compare_profitability_metric(incumbent_summary)
-    challenger_recent_profitability, challenger_recent_profitability_source = _resolve_recent_profitability_metric(
-        challenger_summary
-    )
-    incumbent_recent_profitability, incumbent_recent_profitability_source = _resolve_recent_profitability_metric(
-        incumbent_summary
-    )
-    breakdown = {
-        "long_horizon_profitability_after_fee_score": {
-            "max_score": float(long_weight),
-            "challenger_value": float(challenger_profitability),
-            "challenger_source": str(challenger_profitability_source),
-            "challenger_score": _linear_score(
-                challenger_profitability,
-                min_value=_safe_float(long_range.get("min"), -0.20),
-                max_value=_safe_float(long_range.get("max"), 0.20),
-                max_score=long_weight,
-            ),
-            "incumbent_value": float(incumbent_profitability),
-            "incumbent_source": str(incumbent_profitability_source),
-            "incumbent_score": _linear_score(
-                incumbent_profitability,
-                min_value=_safe_float(long_range.get("min"), -0.20),
-                max_value=_safe_float(long_range.get("max"), 0.20),
-                max_score=long_weight,
-            ),
-        },
-        "recent_horizon_profitability_after_fee_score": {
-            "max_score": float(recent_weight),
-            "challenger_value": float(challenger_recent_profitability),
-            "challenger_source": str(challenger_recent_profitability_source),
-            "challenger_score": _linear_score(
-                challenger_recent_profitability,
-                min_value=_safe_float(recent_range.get("min"), -0.12),
-                max_value=_safe_float(recent_range.get("max"), 0.12),
-                max_score=recent_weight,
-            ),
-            "incumbent_value": float(incumbent_recent_profitability),
-            "incumbent_source": str(incumbent_recent_profitability_source),
-            "incumbent_score": _linear_score(
-                incumbent_recent_profitability,
-                min_value=_safe_float(recent_range.get("min"), -0.12),
-                max_value=_safe_float(recent_range.get("max"), 0.12),
-                max_score=recent_weight,
-            ),
-        },
-        "max_drawdown_score": {
-            "max_score": float(drawdown_weight),
-            "challenger_value": _safe_float(challenger_summary.get("max_drawdown_mean"), -1.0),
-            "challenger_score": _linear_score(
-                challenger_summary.get("max_drawdown_mean"),
-                min_value=_safe_float(drawdown_range.get("min"), -0.50),
-                max_value=_safe_float(drawdown_range.get("max"), 0.0),
-                max_score=drawdown_weight,
-            ),
-            "incumbent_value": _safe_float(incumbent_summary.get("max_drawdown_mean"), -1.0),
-            "incumbent_score": _linear_score(
-                incumbent_summary.get("max_drawdown_mean"),
-                min_value=_safe_float(drawdown_range.get("min"), -0.50),
-                max_value=_safe_float(drawdown_range.get("max"), 0.0),
-                max_score=drawdown_weight,
-            ),
-        },
-        "win_rate_score": {
-            "max_score": float(win_rate_weight),
-            "challenger_value": _safe_float(challenger_summary.get("win_rate_mean"), 0.0),
-            "challenger_score": _linear_score(
-                challenger_summary.get("win_rate_mean"),
-                min_value=_safe_float(win_rate_range.get("min"), 0.35),
-                max_value=_safe_float(win_rate_range.get("max"), 0.70),
-                max_score=win_rate_weight,
-            ),
-            "incumbent_value": _safe_float(incumbent_summary.get("win_rate_mean"), 0.0),
-            "incumbent_score": _linear_score(
-                incumbent_summary.get("win_rate_mean"),
-                min_value=_safe_float(win_rate_range.get("min"), 0.35),
-                max_value=_safe_float(win_rate_range.get("max"), 0.70),
-                max_score=win_rate_weight,
-            ),
-        },
-        "sharpe_or_risk_adjusted_return_score": {
-            "max_score": float(rar_weight),
-            "challenger_value": _safe_float(challenger_summary.get("risk_adjusted_return_mean"), 0.0),
-            "challenger_score": _linear_score(
-                challenger_summary.get("risk_adjusted_return_mean"),
-                min_value=_safe_float(rar_range.get("min"), -0.20),
-                max_value=_safe_float(rar_range.get("max"), 1.20),
-                max_score=rar_weight,
-            ),
-            "incumbent_value": _safe_float(incumbent_summary.get("risk_adjusted_return_mean"), 0.0),
-            "incumbent_score": _linear_score(
-                incumbent_summary.get("risk_adjusted_return_mean"),
-                min_value=_safe_float(rar_range.get("min"), -0.20),
-                max_value=_safe_float(rar_range.get("max"), 1.20),
-                max_score=rar_weight,
-            ),
-        },
-        "turnover_cost_score": {
-            "max_score": float(cost_weight),
-            "challenger_value": _safe_float(challenger_summary.get("turnover_cost_ratio"), 0.0),
-            "challenger_score": _inverse_linear_score(
-                challenger_summary.get("turnover_cost_ratio"),
-                best_value=_safe_float(cost_range.get("best"), 0.0),
-                worst_value=_safe_float(cost_range.get("worst"), 0.02),
-                max_score=cost_weight,
-            ),
-            "incumbent_value": _safe_float(incumbent_summary.get("turnover_cost_ratio"), 0.0),
-            "incumbent_score": _inverse_linear_score(
-                incumbent_summary.get("turnover_cost_ratio"),
-                best_value=_safe_float(cost_range.get("best"), 0.0),
-                worst_value=_safe_float(cost_range.get("worst"), 0.02),
-                max_score=cost_weight,
-            ),
-        },
-    }
-    challenger_total = float(sum(float(item.get("challenger_score") or 0.0) for item in breakdown.values()))
-    incumbent_total = float(sum(float(item.get("incumbent_score") or 0.0) for item in breakdown.values()))
-    return breakdown, challenger_total, incumbent_total, gate_profile
-
-
 def _resolve_business_advisory_profile(*, challenger_summary: dict[str, Any]) -> dict[str, Any]:
     trader_type = _normalize_trader_type((challenger_summary or {}).get("trader_type"))
     profile_map = {
@@ -1697,7 +1491,7 @@ def _build_business_advisory_payload(
     }
 
 
-def _apply_training_release_gate(
+def _apply_training_model_gate(
     *,
     promotion_decision: dict[str, Any] | None,
     challenger_summary: dict[str, Any],
@@ -1708,12 +1502,20 @@ def _apply_training_release_gate(
 ) -> dict[str, Any]:
     lane = _normalize_training_release_lane(training_release_lane)
     decision = dict(promotion_decision or {})
+    for legacy_key in (
+        "legacy_release_gate",
+        "legacy_compare_promoted",
+        "legacy_compare_reason",
+        "release_gate_passed",
+        "release_gate_hard_passed",
+        "release_gate_decision_reason",
+        "release_gate_total_score",
+        "release_gate_score_delta",
+        "release_gate_metric_breakdown",
+    ):
+        decision.pop(legacy_key, None)
     incumbent_summary = (
         incumbent_candidate.get("summary") if isinstance((incumbent_candidate or {}).get("summary"), dict) else {}
-    )
-    legacy_breakdown, legacy_challenger_total, legacy_incumbent_total, legacy_gate_profile = _build_periodic_scratch_challenger_metric_breakdown(
-        challenger_summary=dict(challenger_summary or {}),
-        incumbent_summary=dict(incumbent_summary or {}),
     )
     model_breakdown, model_challenger_total, model_incumbent_total, model_gate_profile = _build_model_gate_metric_breakdown(
         challenger_summary=dict(challenger_summary or {}),
@@ -1725,9 +1527,6 @@ def _apply_training_release_gate(
         model_gate_profile.get("window_metric_keys") if isinstance(model_gate_profile.get("window_metric_keys"), dict) else {}
     )
     style_windows_advisory_only = bool(model_gate_profile.get("style_windows_advisory_only", False))
-    legacy_thresholds = (
-        legacy_gate_profile.get("thresholds") if isinstance(legacy_gate_profile.get("thresholds"), dict) else {}
-    )
     profitability_after_fee, _ = _resolve_compare_profitability_metric(challenger_summary)
     incumbent_profitability_after_fee, _ = _resolve_compare_profitability_metric(incumbent_summary)
     profitability_delta = float(profitability_after_fee - incumbent_profitability_after_fee)
@@ -2055,48 +1854,12 @@ def _apply_training_release_gate(
             )
         )
     )
-    legacy_score_delta = (
-        None if not isinstance(incumbent_candidate, dict) else float(legacy_challenger_total - legacy_incumbent_total)
-    )
-    legacy_score_passed = bool(
-        legacy_challenger_total >= _safe_float(legacy_thresholds.get("challenger_total_score_min"), 60.0)
-        and (
-            legacy_score_delta is None
-            or legacy_score_delta >= _safe_float(legacy_thresholds.get("score_delta_min"), 2.0)
-        )
-    )
-    release_gate_mode = str(
-        legacy_gate_profile.get("mode") or release_gate_version or _UNIFIED_CHAMPION_REPLACE_GATE_VERSION
-    )
-    release_gate_passed = bool(hard_passed and legacy_score_passed)
-    release_gate_decision_reason = (
-        "unified_release_gate_passed"
-        if release_gate_passed
-        else str(
-            hard_failures[0]
-            if hard_failures
-            else (
-                "release_gate_score_below_threshold"
-                if not legacy_score_passed
-                else str(decision.get("reason") or "keep_incumbent")
-            )
-        )
-    )
     business_advisory_payload = _build_business_advisory_payload(
         challenger_summary=dict(challenger_summary or {}),
         incumbent_summary=dict(incumbent_summary or {}),
     )
-    legacy_decision = {
-        "decision": str(decision.get("decision") or ""),
-        "promoted": bool(decision.get("promoted")),
-        "reason": str(decision.get("reason") or ""),
-        "decision_reasons": list(decision.get("decision_reasons") or []),
-    }
     updated = {
         **decision,
-        "legacy_compare_decision": dict(legacy_decision),
-        "legacy_compare_promoted": bool(legacy_decision.get("promoted")),
-        "legacy_compare_reason": str(legacy_decision.get("reason") or ""),
         "model_gate_version": str(model_gate_profile.get("version") or _MODEL_GATE_VERSION_V1),
         "model_gate_profile_id": str(model_gate_profile.get("profile_id") or ""),
         "model_gate_passed": bool(model_gate_passed),
@@ -2167,32 +1930,6 @@ def _apply_training_release_gate(
         "business_advisory_level": str(business_advisory_payload.get("business_advisory_level") or "none"),
         "business_advisory_reasons": list(business_advisory_payload.get("business_advisory_reasons") or []),
         "business_advisory_metrics": dict(business_advisory_payload.get("business_advisory_metrics") or {}),
-        "release_gate_mode": str(release_gate_mode),
-        "release_gate_hard_passed": bool(hard_passed),
-        "release_gate_passed": bool(release_gate_passed),
-        "release_gate_total_score": float(legacy_challenger_total),
-        "release_gate_incumbent_total_score": (
-            float(legacy_incumbent_total) if isinstance(incumbent_candidate, dict) else None
-        ),
-        "release_gate_score_delta": (float(legacy_score_delta) if legacy_score_delta is not None else None),
-        "release_gate_decision_reason": str(release_gate_decision_reason),
-        "release_gate_metric_breakdown": {
-            **dict(legacy_breakdown),
-            "hard_failures": list(hard_failures),
-            "diagnostic_flags": list(diagnostic_flags),
-            "thresholds": dict(legacy_thresholds),
-            "deltas": {
-                "profitability_after_fee": float(profitability_delta),
-                "recent_profitability_after_fee": float(recent_profitability_delta),
-                "max_drawdown_mean": float(max_drawdown_delta),
-                "win_rate_mean": float(win_rate_delta),
-                "turnover_cost_ratio": float(turnover_cost_delta),
-            },
-            "gate_profile": {
-                "mode": str(legacy_gate_profile.get("mode") or ""),
-                "score_weights": dict(legacy_gate_profile.get("score_weights") or {}),
-            },
-        },
     }
     if model_gate_passed:
         if not isinstance(incumbent_candidate, dict):
@@ -2208,8 +1945,6 @@ def _apply_training_release_gate(
         updated["decision"] = "keep_incumbent"
         updated["promoted"] = False
         fallback_reason = str(model_gate_reason)
-        if fallback_reason == "model_gate_score_below_threshold" and not release_gate_passed:
-            fallback_reason = str(release_gate_decision_reason)
         updated["reason"] = str(fallback_reason)
         updated["decision_reasons"] = [str(fallback_reason)]
     if lane == _PERIODIC_SCRATCH_CHALLENGER_LANE:
@@ -2233,7 +1968,7 @@ def _evaluate_promotion_decision(
     challenger_compare_status = str(challenger_summary.get("status") or "ready").strip().lower()
 
     if challenger_compare_status != "ready":
-        return _apply_training_release_gate(
+        return _apply_training_model_gate(
             promotion_decision={
             "decision": "keep_incumbent",
             "promoted": False,
@@ -2259,7 +1994,7 @@ def _evaluate_promotion_decision(
         )
 
     if not bool(challenger_summary.get("quality_gate_passed")):
-        return _apply_training_release_gate(
+        return _apply_training_model_gate(
             promotion_decision={
             "decision": "keep_incumbent",
             "promoted": False,
@@ -2284,7 +2019,7 @@ def _evaluate_promotion_decision(
             release_gate_version=release_gate_version,
         )
     if not bool(challenger_summary.get("evidence_gate_passed")):
-        return _apply_training_release_gate(
+        return _apply_training_model_gate(
             promotion_decision={
             "decision": "keep_incumbent",
             "promoted": False,
@@ -2310,7 +2045,7 @@ def _evaluate_promotion_decision(
         )
 
     if not isinstance(incumbent_candidate, dict):
-        return _apply_training_release_gate(
+        return _apply_training_model_gate(
             promotion_decision={
             "decision": "promote_initial_incumbent",
             "promoted": True,
@@ -2419,7 +2154,7 @@ def _evaluate_promotion_decision(
     if not promoted and not decision_reasons:
         decision_reasons.append("score_improvement_below_threshold")
 
-    return _apply_training_release_gate(
+    return _apply_training_model_gate(
         promotion_decision={
         "decision": "promote" if promoted else "keep_incumbent",
         "promoted": bool(promoted),
@@ -2576,6 +2311,7 @@ __all__ = [
     "_build_eval_compare_summary",
     "_compute_compare_score",
     "_compute_compare_score_with_details",
+    "_apply_training_model_gate",
     "_apply_training_release_gate",
     "_apply_observation_schema_lifecycle_promotion_guard",
     "_build_business_advisory_payload",
@@ -2587,3 +2323,23 @@ __all__ = [
     "_resolve_compare_profitability_metric",
     "_resolve_model_gate_profile",
 ]
+
+
+def _apply_training_release_gate(
+    *,
+    promotion_decision: dict[str, Any] | None,
+    challenger_summary: dict[str, Any],
+    incumbent_candidate: dict[str, Any] | None,
+    compare_cfg: dict[str, Any],
+    training_release_lane: str | None,
+    release_gate_version: str | None = None,
+) -> dict[str, Any]:
+    # Legacy compatibility alias. Current behavior is fully model-gate based.
+    return _apply_training_model_gate(
+        promotion_decision=promotion_decision,
+        challenger_summary=challenger_summary,
+        incumbent_candidate=incumbent_candidate,
+        compare_cfg=compare_cfg,
+        training_release_lane=training_release_lane,
+        release_gate_version=release_gate_version,
+    )

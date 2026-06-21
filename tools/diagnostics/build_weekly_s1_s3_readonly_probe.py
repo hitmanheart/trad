@@ -10,6 +10,10 @@ from __future__ import annotations
 import argparse
 import json
 
+from zservices.preflight.readout.index_service import (
+    generate_weekly_s1_s3_readonly_probe_report,
+)
+
 
 def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
@@ -21,10 +25,6 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = _parse_args()
-    from zservices.preflight.weekly_s1_s3_readonly_probe_service import (
-        generate_weekly_s1_s3_readonly_probe_report,
-    )
-
     report = generate_weekly_s1_s3_readonly_probe_report(
         runtime_root=str(args.runtime_root),
         output_root=(str(args.output_root) if args.output_root else None),

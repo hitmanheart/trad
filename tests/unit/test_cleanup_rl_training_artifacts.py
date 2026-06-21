@@ -272,20 +272,23 @@ def test_cleanup_dry_run_keeps_tmp_files_referenced_by_active_high_budget_and_do
     batch_dir = runtime_dir / "tmp" / "rl_training_batch"
     homo_dir = runtime_dir / "tmp" / "rl_training_homogeneity"
     handoff_dir = runtime_dir / "tmp" / "rl_training_handoff"
+    manual_report_dir = runtime_dir / "tmp" / "rl_manual_compat_training"
 
     active_batch = batch_dir / "active_batch.json"
     high_budget_batch = batch_dir / "high_budget_batch.json"
+    manual_compat_batch = batch_dir / "manual_compat_batch.json"
     docs_batch = batch_dir / "docs_batch.json"
     stale_batch = batch_dir / "stale_batch.json"
-    for path in (active_batch, high_budget_batch, docs_batch, stale_batch):
+    for path in (active_batch, high_budget_batch, manual_compat_batch, docs_batch, stale_batch):
         _write_json(path, {"mode": "formal", "results_by_trader_type": {}})
         os.utime(path, (1000, 1000))
 
     active_homo = homo_dir / "active_homo.json"
     high_budget_homo = homo_dir / "high_budget_homo.json"
+    manual_compat_homo = homo_dir / "manual_compat_homo.json"
     docs_homo = homo_dir / "docs_homo.json"
     stale_homo = homo_dir / "stale_homo.json"
-    for path in (active_homo, high_budget_homo, docs_homo, stale_homo):
+    for path in (active_homo, high_budget_homo, manual_compat_homo, docs_homo, stale_homo):
         _write_json(path, {"batch_id": path.stem})
         os.utime(path, (1000, 1000))
 
@@ -298,6 +301,22 @@ def test_cleanup_dry_run_keeps_tmp_files_referenced_by_active_high_budget_and_do
         },
     )
     os.utime(high_budget_batch, (1000, 1000))
+
+    _write_json(
+        runtime_dir / "tmp" / "rl_manual_compat_training_last.json",
+        {
+            "inner_batch_result_path": "runtime_data/tmp/rl_training_batch/manual_compat_batch.json",
+        },
+    )
+    _write_json(
+        manual_report_dir / "manual_report.json",
+        {
+            "status": "success",
+            "inner_batch_result_path": "runtime_data/tmp/rl_training_batch/manual_compat_batch.json",
+            "homogeneity_report_path": "runtime_data/tmp/rl_training_homogeneity/manual_compat_homo.json",
+        },
+    )
+    os.utime(manual_report_dir / "manual_report.json", (1000, 1000))
 
     docs_handoff = handoff_dir / "docs_handoff.md"
     stale_handoff = handoff_dir / "stale_handoff.md"
@@ -357,12 +376,12 @@ def test_cleanup_dry_run_keeps_tmp_files_referenced_by_active_high_budget_and_do
     stdout = json.loads(capsys.readouterr().out)
     receipt = json.loads(Path(stdout["receipt_path"]).read_text(encoding="utf-8"))
 
-    for path in (active_batch, high_budget_batch, docs_batch):
+    for path in (active_batch, high_budget_batch, manual_compat_batch, docs_batch):
         assert str(path.as_posix()) in receipt["keep"]["tmp_files"]
         assert str(path.as_posix()) not in receipt["delete"]["tmp_files"]
     assert str(stale_batch.as_posix()) in receipt["delete"]["tmp_files"]
 
-    for path in (active_homo, high_budget_homo, docs_homo):
+    for path in (active_homo, high_budget_homo, manual_compat_homo, docs_homo):
         assert str(path.as_posix()) in receipt["keep"]["homogeneity_files"]
         assert str(path.as_posix()) not in receipt["delete"]["homogeneity_files"]
     assert str(stale_homo.as_posix()) in receipt["delete"]["homogeneity_files"]

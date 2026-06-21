@@ -11,10 +11,10 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.held_action_same_direction_assist_apply_candidate_compare_service import (
-    DEFAULT_HISTORY_KEEP,
-    DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT,
+from zservices.preflight.offline_eval_compare.index_service import (
+    HELD_ACTION_DEFAULT_HISTORY_KEEP as DEFAULT_HISTORY_KEEP,
+    HELD_ACTION_DEFAULT_INPUT_ROOT as DEFAULT_INPUT_ROOT,
+    HELD_ACTION_DEFAULT_OUTPUT_ROOT as DEFAULT_OUTPUT_ROOT,
     build_minimal_same_direction_assist_apply_candidate_compare_evidence,
     generate_held_action_same_direction_assist_apply_candidate_compare,
 )

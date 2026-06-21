@@ -247,3 +247,58 @@ def test_build_rl_training_workspace_view_model_exposes_manual_training_alias(tm
     assert view["manual_training"]["status"] == "success"
     assert str(view["manual_training"]["report_path"]).endswith("runtime_data/tmp/rl_training_batch_last.json")
     assert "high_budget" not in view
+
+
+def test_build_rl_training_workspace_view_model_prefers_formal_mainline_batch_over_evidence_latest(
+    tmp_path: Path, monkeypatch
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    (runtime_root / "trader_rl_incumbent_registry.json").write_text(
+        json.dumps({"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (runtime_root / "training_history.json").write_text("[]", encoding="utf-8")
+    batch_dir = runtime_root / "tmp" / "rl_training_batch"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_root / "tmp" / "rl_training_batch_last.json").write_text(
+        json.dumps(
+            {
+                "status": "finished",
+                "batch_id": "evidence-batch",
+                "mode": "formal",
+                "results_by_trader_type": {
+                    "explorer": {
+                        "planned": {"meta": {"request_purpose": "explorer_same_day_current_formal_baseline_evidence"}}
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (batch_dir / "mainline.json").write_text(
+        json.dumps(
+            {
+                "status": "finished",
+                "batch_id": "mainline-batch",
+                "mode": "formal",
+                "results_by_trader_type": {
+                    "stable": {
+                        "status": "done",
+                        "planned": {"meta": {"request_purpose": "periodic_scratch_challenger"}},
+                        "result": {},
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("zui.services.rl_training_data_service.list_active_training_tasks", lambda: [])
+
+    view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
+
+    assert view["manual_training"]["status"] == "finished"
+    assert str(view["manual_training"]["report_path"]).endswith("runtime_data/tmp/rl_training_batch/mainline.json")

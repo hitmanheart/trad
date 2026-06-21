@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import sys
 from collections.abc import Iterable
@@ -91,8 +92,6 @@ def run_recent_consistency_check(
     seed: int,
 ) -> dict[str, Any]:
     """核心逻辑：返回 facts-only 报告 dict（不写文件）。"""
-    import random
-
     started = datetime.now().isoformat()
     mm = MetadataManager(metadata_root=str(metadata_root))
 

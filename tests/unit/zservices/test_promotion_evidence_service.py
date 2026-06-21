@@ -1565,6 +1565,80 @@ def test_promotion_evidence_reports_stale_baseline_window_registry_gate(tmp_path
     assert "冠军对照窗口不是当前交易日" in str(recommendation.get("rl_registry_gate_summary") or "")
 
 
+def test_promotion_evidence_prefers_mainline_batch_over_evidence_latest(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = runtime_dir / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        _mk_offline_eval_report(window_end="2026-06-16", cand=0.12, eq=0.10, gov=0.15),
+    )
+
+    mainline_manifest_path = runtime_dir / "training_runs" / "rl_stable_mainline" / "manifest.json"
+    _write_json(
+        mainline_manifest_path,
+        {
+            "metadata": {
+                "registry_write_gate": {
+                    "allowed": False,
+                    "reason": "compare_summary_not_ready",
+                    "compare_summary_status": "degraded",
+                },
+                "promotion_decision": {
+                    "promoted": False,
+                    "reason": "challenger_compare_summary_not_ready",
+                },
+            }
+        },
+    )
+
+    tmp_dir = runtime_dir / "tmp"
+    batch_dir = tmp_dir / "rl_training_batch"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(
+        tmp_dir / "rl_training_batch_last.json",
+        {
+            "batch_id": "evidence_batch",
+            "as_of_date": "2026-06-16",
+            "mode": "formal",
+            "results_by_trader_type": {
+                "explorer": {
+                    "planned": {"meta": {"request_purpose": "explorer_same_day_current_formal_baseline_evidence"}},
+                    "result": {},
+                }
+            },
+        },
+    )
+    _write_json(
+        batch_dir / "mainline_batch.json",
+        {
+            "batch_id": "mainline_batch",
+            "as_of_date": "2026-06-16",
+            "mode": "formal",
+            "results_by_trader_type": {
+                "stable": {
+                    "planned": {"meta": {"request_purpose": "periodic_scratch_challenger"}},
+                    "result": {"manifest_path": str(mainline_manifest_path)},
+                }
+            },
+        },
+    )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    rl_gate = out.get("rl_registry_gate") if isinstance(out.get("rl_registry_gate"), dict) else {}
+    recommendation = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+
+    assert rl_gate.get("status") == "ready"
+    assert rl_gate.get("blocked_traders") == ["stable"]
+    assert "训练对比摘要未就绪" in str(rl_gate.get("summary_line") or "")
+    assert recommendation.get("rl_registry_gate_status") == "ready"
+    assert recommendation.get("rl_registry_gate_blocked_traders") == ["stable"]
+
+
 def test_promotion_evidence_reads_stock_selection_quality_reference_without_recomputing(tmp_path: Path, monkeypatch) -> None:
     from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
 

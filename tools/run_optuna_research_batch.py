@@ -27,8 +27,8 @@ from tools.rl_formal_batch_runner import run_trader_batches
 
 _BATCH_MANIFEST_VERSION = "optuna_research_batch_manifest_v1"
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
-_DEFAULT_OBJECTIVE_MODE = "formal_delta_anchor_v1"
-_DEFAULT_SECONDARY_ACCEPTANCE_MODE = "holding_drawdown_guard_v1"
+_DEFAULT_OBJECTIVE_MODE = "formal_money_primary_v1"
+_DEFAULT_SECONDARY_ACCEPTANCE_MODE = "formal_quality_guard_v2_wide_v1"
 _OPTUNA_LAST_PATH = "runtime_data/experiments/optuna/optuna_research_last.json"
 _PANDERA_ALERTS_PATH = "runtime_data/tmp/pandera_readonly_alerts.jsonl"
 _ABORT_STATUS_DEFAULT = "aborted"
@@ -901,7 +901,9 @@ def main() -> int:
         "--objective-mode",
         default=_DEFAULT_OBJECTIVE_MODE,
         help=(
-            "当前默认 formal_delta_anchor_v1；formal_gate_margin_v1 会把 model/release gate margin 与执行摩擦一起纳入排序；"
+            "当前默认 formal_money_primary_v1，先按真钱 after-fee 排序，再参考 recent/rolling20/RAR/drawdown/执行摩擦；"
+            "formal_model_gate_margin_v1 可显式用于贴近正式 model gate margin 的研究排序；"
+            "formal_gate_margin_v1 已收口为 legacy 别名，同样只按 model gate margin 与执行摩擦排序；"
             "formal_gate_margin_hold_v1 会进一步把 holding gap 计入排序；"
             "formal_gate_margin_hold_quality_v2 会再把 recent/after-fee/RAR 的绝对质量短板前置扣分；"
             "formal_gate_margin_hold_quality_v3 会继续把 partial_fill / lot_size_blocked 前置进执行摩擦排序"
@@ -911,7 +913,8 @@ def main() -> int:
         "--secondary-acceptance-mode",
         default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
         help=(
-            "当前默认 holding_drawdown_guard_v1；也支持 holding_band_guard_v1 作为更宽松的 legacy 风格验收，"
+            "当前默认 formal_quality_guard_v2_wide_v1；也支持 holding_drawdown_guard_v1 / "
+            "holding_band_guard_v1 作为更宽松的 legacy 风格验收，"
             "或 formal_quality_guard_v1 / formal_quality_guard_v2 / formal_quality_guard_v2_wide_v1 "
             "作为更贴近正式 replace 目标的研究预筛"
         ),

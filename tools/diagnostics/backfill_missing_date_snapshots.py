@@ -16,6 +16,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from share.types import DataType
+
 
 @dataclass(frozen=True, slots=True)
 class BackfillStats:
@@ -108,7 +110,6 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    from share.types import DataType
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
     dt = DataType(str(args.data_type).strip())

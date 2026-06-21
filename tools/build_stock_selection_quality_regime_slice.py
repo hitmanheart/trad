@@ -12,14 +12,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import config.path_manager as _path_manager
+
 
 def main() -> int:
-    from config.path_manager import get_path_manager
     from zservices.training.stock_selection_quality_regime_slice_service import (
         generate_stock_selection_quality_regime_slice,
     )
 
-    pm = get_path_manager()
+    pm = _path_manager.get_path_manager()
     runtime_dir = Path(pm.get_runtime_dir())
     payload = generate_stock_selection_quality_regime_slice(runtime_dir=runtime_dir, write=True)
     print(json.dumps(payload, ensure_ascii=False, indent=2))

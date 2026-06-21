@@ -11,11 +11,11 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.fix_jiaqiang_stage1_rootcause_service import (
-    DEFAULT_HISTORY_KEEP,
-    DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT,
-    DEFAULT_REPORTS_ROOT,
+from zservices.preflight.readout.index_service import (
+    FIX_JIAQIANG_STAGE1_DEFAULT_HISTORY_KEEP as DEFAULT_HISTORY_KEEP,
+    FIX_JIAQIANG_STAGE1_DEFAULT_INPUT_ROOT as DEFAULT_INPUT_ROOT,
+    FIX_JIAQIANG_STAGE1_DEFAULT_OUTPUT_ROOT as DEFAULT_OUTPUT_ROOT,
+    FIX_JIAQIANG_STAGE1_DEFAULT_REPORTS_ROOT as DEFAULT_REPORTS_ROOT,
     generate_fix_jiaqiang_stage1_rootcause_report,
 )
 

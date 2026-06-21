@@ -21,6 +21,13 @@ from zui.services.system_tools_data_service import (
     get_runtime_info,
 )
 
+try:
+    from zinfra.config import mongo_settings, path_settings, redis_settings
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+    mongo_settings = None  # type: ignore[assignment]
+    path_settings = None  # type: ignore[assignment]
+    redis_settings = None  # type: ignore[assignment]
+
 logger = get_logger(__name__)
 
 _ENV_COLUMN_LABELS: dict[str, str] = {
@@ -259,7 +266,8 @@ class SystemIntrospectionPage(ZBasePage):
 
         # SSOT 解析（只展示关键字段；不展示敏感信息）
         try:
-            from zinfra.config import mongo_settings, path_settings, redis_settings
+            if mongo_settings is None or path_settings is None or redis_settings is None:
+                raise ImportError("zinfra.config unavailable")
 
             data_dir = path_settings.resolve_data_dir()
             mongo_uri = mongo_settings.resolve_mongo_uri()

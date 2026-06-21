@@ -2729,8 +2729,9 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - preflight 只允许修正同一个 `latest_window_end` 的正式 plan 输入，不得批量刷新历史窗口或写任何 latest/history/manifest 指针。
     - batch 结果保留旧 `result` 字段，同时允许补 `repeat_results / repeat_summary / rl_training_repeats / rl_training_repeat_summary`。
   - RL 晋级比较口径补充（自 `2026-04-12` 起）
-    - `compare_score_weights.profitability` 当前正式优先读 `rolling_20d_profitability_after_fee_p50`，其次 `rolling_20d_profitability_after_fee.mean`；缺失再回退 `profitability_after_fee` 与 `profitability_mean`；可新增 `profitability_metric_used`。
+    - `compare_score_weights.profitability` 当前正式优先读 `rolling_20d_profitability_after_fee_p50`，其次 `rolling_20d_profitability_after_fee.mean`；缺失时应明确记为缺证，不得再回退 `profitability_after_fee` 或 `profitability_mean` 冒充当前市场收益锚；可新增 `profitability_metric_used`。
     - 正式 `optimization_context` / manifest metadata 需同时记录 `compare_baseline_run_id` 与 `compare_baseline_as_of_date`；`registry_write_gate` 只允许“challenger 的 `as_of_date` 与 baseline summary 的 `as_of_date` 一致”的比较写入正式 `incumbent registry`，否则必须阻断并留痕 `compare_baseline_as_of_date_mismatch`。
+    - 若 `optimization_context` / metadata 已显式提供 `compare_baseline_manifest_path`，则 compare incumbent 必须优先解析该 explicit baseline，不得静默回退成 registry current incumbent；但 warm-start / continue lineage 仍按 `incumbent_artifact_id_before_run` 记录真实父模型。人话：同一天公平对照时，“拿谁来比”和“从谁开始练”可以不是同一个对象，但 compare 那条线必须先尊重显式 baseline。
   - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）。
     - 正式回放固定 `official`，研究回放必须用独立 `runtime_channel`；`trace_id / parent_trace_id` 原样保留，避免研究任务和正式任务混串。
     - A4 / Phase B / Raw snapshot 只保留事实摘要和硬门禁用途：`inputs.team_arbitration_weight_policy_compare`、`inputs.plan_diagnostics_window_end.by_trader.default.diagnostics.team_account_exposure_summary`、`runtime_data/raw_snapshot_coverage_last.json` 等字段只做读板与门禁，不回写交易语义。

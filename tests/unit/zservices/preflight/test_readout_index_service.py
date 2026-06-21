@@ -1,6 +1,6 @@
 # 文件路径：tests/unit/zservices/preflight/test_readout_index_service.py
 # 文件名：test_readout_index_service.py
-# 文件职责：回归保护 preflight/readout canonical 入口与旧 shim 导入面的最小转发契约。
+# 文件职责：回归保护 preflight/readout canonical 入口的最小调度契约。
 
 from __future__ import annotations
 
@@ -9,8 +9,6 @@ from typing import Any
 import pytest
 
 import zservices.preflight.readout.index_service as index_service
-import zservices.preflight.readout_index_service as top_level_shim
-import zservices.preflight.review_readout_index_service as legacy_shim
 
 
 def test_generate_review_readout_artifact_dispatches_to_requested_generator(
@@ -47,8 +45,3 @@ def test_generate_review_readout_artifact_dispatches_to_requested_generator(
 def test_generate_review_readout_artifact_rejects_unknown_kind() -> None:
     with pytest.raises(ValueError, match="unsupported_review_readout_artifact_kind"):
         index_service.generate_review_readout_artifact(artifact_kind="unknown")
-
-
-def test_readout_shims_preserve_canonical_dispatcher_import_surface() -> None:
-    assert top_level_shim.generate_review_readout_artifact is index_service.generate_review_readout_artifact
-    assert legacy_shim.generate_review_readout_artifact is index_service.generate_review_readout_artifact

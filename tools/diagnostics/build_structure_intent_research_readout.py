@@ -11,10 +11,10 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.structure_intent_research_readout_service import (
-    DEFAULT_HISTORY_KEEP,
-    DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT,
+from zservices.preflight.research_replay_sandbox.index_service import (
+    STRUCTURE_INTENT_READOUT_DEFAULT_HISTORY_KEEP as DEFAULT_HISTORY_KEEP,
+    STRUCTURE_INTENT_READOUT_DEFAULT_INPUT_ROOT as DEFAULT_INPUT_ROOT,
+    STRUCTURE_INTENT_READOUT_DEFAULT_OUTPUT_ROOT as DEFAULT_OUTPUT_ROOT,
     generate_structure_intent_research_readout,
 )
 

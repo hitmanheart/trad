@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from zservices.preflight.cloud_review_payload_service import describe_cloud_review_scene
+from zservices.preflight.readout.index_service import describe_cloud_review_scene
 
 
 def build_cognitive_readout_summary(

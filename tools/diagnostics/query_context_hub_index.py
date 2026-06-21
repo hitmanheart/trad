@@ -16,9 +16,9 @@ from typing import Any
 
 from pymongo.errors import PyMongoError
 
-from zservices.preflight.context_hub_manifest_service import (
-    DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT,
+from zservices.preflight.asset_manifest.index_service import (
+    CONTEXT_HUB_DEFAULT_INPUT_ROOT as DEFAULT_INPUT_ROOT,
+    CONTEXT_HUB_DEFAULT_OUTPUT_ROOT as DEFAULT_OUTPUT_ROOT,
     generate_context_hub_manifest,
 )
 from zservices.preflight.context_hub_mongo.index_service import (

@@ -331,9 +331,9 @@
     - 当前默认目标与二级验收：
       - 默认主线已切到：`objective_mode=formal_money_primary_v1`
       - 宽覆盖阶段默认二级验收已切到：`secondary_acceptance_mode=formal_quality_guard_v2_wide_v1`
-      - 主目标先按 `profitability_after_fee` 排序，再参考 `recent_profitability_after_fee / rolling_20d_profitability_after_fee / risk_adjusted_return / max_drawdown / execution_friction`
-      - 若本轮明确还要把 holding 风格更早前置，可显式改用 `formal_money_hold_primary_v1`
-      - 人话：当前 research-only Optuna 默认不再先追“相对 incumbent 的 20d delta”，而是先更宽覆盖地找“真钱 after-fee 更像转正”的组合，再把更严 confirm 留到下一层
+      - 主目标默认先按 `profitability_after_fee` 排序，再参考 `recent / rolling20 / RAR / drawdown / execution_friction`；`formal_model_gate_margin_v1` 改为显式可选研究模式
+      - 若本轮明确还要把 holding 风格对齐前置进排序，可显式改用 `formal_money_hold_primary_v1`
+      - 人话：当前 research-only Optuna 默认先找“真钱更可能转正、滚动 20 日也不差”的方向，再把更严 confirm 留到下一层
     - 默认研究隔离元数据固定包含：
       - `schedule_mode=smoke`
       - `registry_write_enabled=False`
@@ -372,8 +372,8 @@
     - 每个 trader 先做 `8-12` trials
     - 单 trial 继续用轻量预算（当前主线可从 `120000 + 40000` 起步）
   - 停止条件：
-    - 若 `>=3` 个 trader 在前 `1-2` 个 trial 就出现 `profitability_after_fee_hard_pruned`
-    - 不得机械扩 trial；必须先回到 `objective / reward / observation / selection artifact / data reliability` 复盘
+    - 若 `>=3` 个 trader 在前 `1-2` 个 trial 就出现 formal quality / compare-ready 预检连续失败
+      - 不得机械扩 trial；必须先回到 `objective / reward / observation / selection artifact / data reliability` 复盘
 
 - 第 2 阶段：`fair_confirm`
   - 默认入口：复用 formal challenger / formal repeat 训练内核

@@ -1,6 +1,6 @@
 # 文件路径：tests/unit/zservices/preflight/test_governance_inventory_index_service.py
 # 文件名：test_governance_inventory_index_service.py
-# 文件职责：回归保护 preflight/governance_inventory canonical 入口与旧 shim 导入面的最小转发契约。
+# 文件职责：回归保护 preflight/governance_inventory canonical 入口的最小调度契约。
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 
 import zservices.preflight.governance_inventory.index_service as index_service
-import zservices.preflight.governance_inventory_index_service as top_level_shim
 
 
 def test_generate_governance_inventory_dispatches_formal_fallback(
@@ -61,7 +60,3 @@ def test_generate_governance_inventory_dispatches_raw_snapshot_coverage(
 def test_generate_governance_inventory_rejects_unknown_kind() -> None:
     with pytest.raises(ValueError, match="unsupported_inventory_kind"):
         index_service.generate_governance_inventory(inventory_kind="unknown")
-
-
-def test_governance_inventory_shim_preserves_canonical_dispatcher_import_surface() -> None:
-    assert top_level_shim.generate_governance_inventory is index_service.generate_governance_inventory

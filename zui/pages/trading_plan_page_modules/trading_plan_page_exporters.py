@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import io
 from typing import Any
 
 import streamlit as st
@@ -67,8 +68,6 @@ def export_trading_plan_as_text(full_plan: dict[str, Any]) -> str:
 
 def export_trading_plan_as_csv(full_plan: dict[str, Any]) -> str:
     """导出为CSV格式（保持原 TradingPlanPage._export_as_csv 行为）。"""
-    import io
-
     output = io.StringIO()
 
     # CSV标题

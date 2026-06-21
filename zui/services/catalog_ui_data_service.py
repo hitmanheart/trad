@@ -17,6 +17,11 @@ from typing import Any, cast
 
 from zinfra.logging import get_logger
 
+try:
+    from zinfra.config.path_settings import resolve_data_dir
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+    resolve_data_dir = None  # type: ignore[assignment]
+
 logger = get_logger(__name__)
 
 
@@ -68,7 +73,8 @@ class CatalogUIDataService:
 
     def _build_catalog_model(self, *, force_refresh: bool) -> dict[str, Any]:
         """从 CatalogService 快照构建 UI 数据模型。"""
-        from zinfra.config.path_settings import resolve_data_dir
+        if resolve_data_dir is None:
+            raise RuntimeError("path settings resolver unavailable")
 
         data_dir_raw = resolve_data_dir()
         data_dir = Path(str(data_dir_raw))

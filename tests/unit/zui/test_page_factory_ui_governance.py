@@ -1,3 +1,5 @@
+import ast
+from pathlib import Path
 from typing import Any, cast
 
 from zui.page_factory import PageFactory
@@ -81,3 +83,28 @@ def test_page_factory_renames_cloud_review_settings_to_cloud_review() -> None:
     pages = factory.get_available_pages()
 
     assert pages["cloud_review_settings"]["title"] == "云端归因"
+
+
+def test_page_factory_traceback_import_stays_top_level() -> None:
+    path = Path("zui/page_factory.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+    parents: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Import):
+            continue
+        if "traceback" not in {alias.name for alias in node.names}:
+            continue
+        parent = parents.get(node)
+        while parent is not None:
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                violations.append(str(node.lineno))
+                break
+            parent = parents.get(parent)
+
+    assert violations == []

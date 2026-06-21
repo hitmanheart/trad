@@ -7,6 +7,7 @@
 - 页面状态管理
 """
 
+import logging
 from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any, NoReturn
@@ -60,8 +61,6 @@ class BasePage(UnifiedBaseManager, ABC):
             self.refresh_manager = self.web_performance_manager.get_refresh_manager()
         except (RuntimeError, AttributeError) as e:
             # 如果web_performance_manager未初始化，使用None（页面可选使用）
-            import logging
-
             logging.getLogger(__name__).warning(
                 "Web性能管理器初始化失败，将不使用刷新管理: %s",
                 e,

@@ -109,6 +109,7 @@ def test_replay_manifest_falls_back_to_manifest_trader_type_for_gate_profile(tmp
                     "compare_score_formula": {},
                     "rollback_ready": True,
                     "release_gate_mode": "unified_champion_replace_gate_v1",
+                    "model_gate_version": "rl_model_gate_v2",
                     "model_gate_passed": False,
                 }
             }
@@ -119,6 +120,7 @@ def test_replay_manifest_falls_back_to_manifest_trader_type_for_gate_profile(tmp
     row = replay_manifest(manifest_path)
 
     assert row["trader_type"] == "stable"
+    assert row["release_gate_version"] == "rl_model_gate_v2"
     assert row["new"]["model_gate_profile_id"] == "stable_model_gate_v2"
     thresholds = row["new_model_gate_breakdown"]["thresholds"]
-    assert thresholds["score_delta_min"] == 1.0
+    assert thresholds["score_delta_min"] == 0.5

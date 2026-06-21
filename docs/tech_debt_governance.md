@@ -20,8 +20,28 @@
 - 佣金口径 SSOT：用户明确口径为 万分之 1.2 = 0.00012（注意不是 0.0012）。
 - 清债原则：优先删迁移入口与双入口；宁可显式 status=error/no_data，也不产出“看起来像真的结果”。
 - Import Linter 硬阻断（2026-06-20，北京时间）：`DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS` 已从 `zservices.providers.distribution_risk_feature_provider` 收口到 `share.contracts.distribution_risk_contracts`，`strategies.ai_traders.trader_stable_observation` 不再反向导入 `zservices`；Docker/app `lint-imports --config pyproject.toml` 已从 2 broken contracts 修复为 8 kept / 0 broken，主 CI 使用同一条命令 fail-fast。
-- Local import inventory（2026-06-20，北京时间）：新增只读工具 `tools/checks/local_import_inventory.py --summary-only`，当前固定口径扫描 `bootstrap_app_services.py/share/tools/zservices/zui` 得到函数/方法内 import `895` 条，其中 `composition_or_di_bootstrap=18`、`optional_or_heavy_dependency=52`、`zservices_business_or_scheduler_local_import=393`；本工具只做分类和盘点，不写运行态产物，不作为业务入口。本轮已将 `zui/services/system_tools_data_service.py` 中 scheduler defaults 的 2 个函数内 import 顶层化为可恢复导入，并用 AST 边界测试防回流。
-- 顶层 index shim 薄壳护栏（2026-06-20，北京时间）：新增 `tests/unit/zservices/test_legacy_index_shims_are_thin.py`，要求已分类为兼容面的 preflight 顶层 index shim 只能保持 docstring / import re-export，不得回流函数、类或业务赋值；`zservices/trading/replay_tool_index_service.py` 已按 runtime 零消费者证据删除，并由 AST 测试禁止回流；`zservices/data/trad_data_asset_index_service.py` 当前仍是 legacy-compatible implementation，不纳入纯 shim 护栏。
+- Local import inventory（2026-06-20，北京时间）：新增只读工具 `tools/checks/local_import_inventory.py --summary-only`，当前固定口径扫描 `bootstrap_app_services.py/share/tools/zservices/zui` 得到函数/方法内 import `852` 条，其中 `composition_or_di_bootstrap=18`、`optional_or_heavy_dependency=47`、`stdlib_local_import=58`、`zservices_business_or_scheduler_local_import=393`；本工具只做分类和盘点，不写运行态产物，不作为业务入口。本轮已将 `zui/services/system_tools_data_service.py` 中 scheduler defaults 的 2 个函数内 import 顶层化为可恢复导入，并用 AST 边界测试防回流；`zui/components/data_management/data_overview.py` 与 `zui/pages/evolution_monitoring_page.py` 的 readiness gate 只读 UI local import 也已顶层化为可恢复导入；`tools/benchmarks/cache_performance.py` 的 `ICacheManager` benchmark import 已顶层化到仓库路径初始化之后；`tools/diagnostics/backfill_missing_date_snapshots.py` 的轻量 `DataType` import 已顶层化，下载 core/service 重依赖仍保留函数内导入；`tools/diagnostics/daily_workflow_smoke.py` 的轻量 `DataUpdateTaskType` import 已顶层化，scheduler 运行依赖仍保留函数内导入；`zui/pages/data_management_page.py` 的重复 `streamlit` / `logging` 函数内 import、`zui/base/base_page.py` 的 `logging` local import、`zui/pages/data_management_page_modules/statistics_tab_renderer.py` 的只读扫描标准库 local import、`simplified_download_tab.py` 的 global versioned 只读状态标准库 local import、`download_business_logic.py` 的 UI 错误展示和时间计算标准库 local import、`zui/page_factory.py` 与 `tools/diagnostics/date_range_smoke.py` 的 `traceback` local import、`tools/optuna_research_runtime_helpers.py` 与 `tools/pytest/testing/batch_update_datatype_imports.py` 的标准库 local import、`zui/components/data_management/*` 的 `contextlib` local import、`tools/diagnostics/unified_metadata_recent_consistency_check.py` 的 `random` local import、`zui/services/enhanced_status_cache_manager.py` 的 `hashlib` local import、`zui/services/optimized_status_service.py` 的 `uuid` local import、`share/utils/stock_selection_feature_builders*.py` 的 `json` local import、`tools/architecture/architecture_validator.py` 的 `argparse` local import、`tools/git/git_upload_validator.py` 的 `subprocess` local import 已改用既有顶层导入；上述边界均已补 AST 防回流测试。
+- Local import 剩余三分类（2026-06-20，北京时间）：对当前 `852` 条 no-write 复核后，已不建议继续机械降数。必须保留运行边界约 `65` 条，主要是 bootstrap/DI 与 pandas/sklearn/torch/lightgbm 等重依赖；必须保留或需领域测试重构约 `556` 条，集中在 `zservices/trading`、`zservices/jobs/data_update_scheduler`、`zservices/training` 和策略/风控边界；UI 懒加载工厂约 `30` 条（`zui/pages/page_renders.py`、`zui/services/shared_resources.py`）应保留；交易计划 UI 约 `63` 条需单独做页面消费者复核；剩余 reviewable UI/tools 约 `20` 条多为 DI、可选依赖或页面桥接，不纳入轻量 local import 批次。当前仅剩 `3` 条低风险标准库候选位于 RL 评估/训练审计工具，继续处理前必须按 RL/训练评估边界单独复核；本轮停止 local import 机械治理，后续优先回到 shim 分类、canonical consumer 收口或 zservices 职责地图治理。
+- 顶层 shim 治理（2026-06-21，北京时间）：`zservices/preflight` 顶层兼容 shim、`zservices/trading/replay_tool_index_service.py` 与 `zservices/data/trad_data_asset_index_service.py` 已按 runtime 零消费者证据删除，并由 AST 测试禁止回流。
+- Preflight consumer canonical 收口（2026-06-21，北京时间）：`zui/pages/promotion_review_page.py`、`zui/pages/system_overview_cognitive_readout_helpers.py`、`tools/diagnostics/cognitive_review_smoke.py`、`tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py` 与 `tools/diagnostics/build_profit_path_diagnostics.py` 已从底层 readout/offline service 直连迁到 `preflight/readout/index_service.py` 或 `preflight/offline_eval_compare/index_service.py`；仅改 import surface，不改函数参数、输出路径、schema、写盘语义或正式消费者。
+- Held action compare CLI canonical 收口（2026-06-21，北京时间）：`tools/diagnostics/build_held_action_same_direction_assist_apply_candidate_compare.py` 已改从 `preflight/offline_eval_compare/index_service.py` 导入 held-action compare 默认常量、minimal evidence helper 与生成函数；canonical 入口仅补 re-export，不改 helper 实现、输出路径、schema、写盘语义或正式消费者。
+- Preflight consumer canonical 收口追加批次（2026-06-21，北京时间）：`zui/pages/cloud_review_settings_page.py` 已改走 `preflight/readout/index_service.py`；`zui/pages/system_overview_page.py`、`tools/diagnostics/mirror_context_hub_to_mongo.py`、`tools/diagnostics/query_context_hub_index.py` 已改走 `preflight/asset_manifest/index_service.py`；`tools/diagnostics/build_structure_intent_research_readout.py`、`tools/diagnostics/build_theme_structure_research_readout.py`、`tools/diagnostics/build_theme_structure_forward_validation.py` 已改走 `preflight/research_replay_sandbox/index_service.py`。本批只收 import surface 与测试 monkeypatch 目标，不改输出路径、schema、写盘语义或正式消费者。
+- Local import inventory 追加批次（2026-06-21，北京时间）：在不碰交易主链、训练、调度、资金、订单、仓位的前提下，`tools/checks/no_scripts_imports_gate.py`、`tools/diagnostics/build_structure_intent_phase1a_probe.py`、`tools/diagnostics/build_weekly_s1_s3_readonly_probe.py` 的低风险 ordinary business local import 已顶层化并补 AST 防回流；Docker/app 当前 `local_import_inventory.py --summary-only` 为 `848` 条，其中 `zservices_business_or_scheduler_local_import=389`。
+- Preflight readout / research sandbox 追加收口（2026-06-21，北京时间）：`tools/diagnostics/build_evidence_chain_freshness.py`、`tools/diagnostics/d1d2_evidence_chain_report.py`、`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`、`tools/diagnostics/build_held_quality_for_team_gate_shadow.py`、`tools/diagnostics/build_style_fit_shadow_report.py`、`tools/diagnostics/build_weekly_s1_s3_readonly_probe.py` 已改走 `preflight/readout/index_service.py`；`tools/diagnostics/build_structure_intent_phase1a_probe.py` 已改走 `preflight/research_replay_sandbox/index_service.py`。`analyze_continuation_shadow_held_windows.py` 仍直接使用 phase1a service 的私有 helper，暂不纳入 canonical。
+- Preflight canonical 防回流护栏追加（2026-06-21，北京时间）：`build_cloud_review_payload.py`、`build_context_hub_manifest.py`、`build_cognitive_asset_manifest.py`、`build_evaluation_asset_manifest.py`、`cache_governance_inventory.py`、`formal_fallback_inventory.py`、`raw_snapshot_coverage_audit.py`、`build_rl_step_c_system_review.py`、`build_rl_attribution.py`、`build_held_action_score_report.py` 已纳入 canonical consumer guard；本批只补 AST 防回流，不执行写产物 CLI，不改输出路径、schema 或正式消费者。
+- Preflight canonical 防回流护栏追加 2（2026-06-21，北京时间）：`zui/services/manual_review_data_service.py`、`zui/pages/system_overview_page.py` 的 context_hub Mongo readout、`mirror_context_hub_to_mongo.py` 与 `query_context_hub_index.py` 的 Mongo 查询/镜像入口已纳入 canonical consumer guard；本批只补 AST 防回流，不改 UI/readout 行为、不写 Mongo、不刷新 context_hub 文件。
+- Trading replay canonical 防回流护栏追加（2026-06-21，北京时间）：`tools/run_production_aligned_replay.py`、`tools/backfill_trader_plans.py`、`tools/diagnostics/build_held_action_replay_sandbox.py` 已纳入 `zservices.trading.replay.index_service` canonical consumer guard；本批只补 AST 防回流，不改 replay、backfill、sandbox 的参数、输出路径或写盘语义。
+- Local import inventory 追加批次 2（2026-06-21，北京时间）：`zui/pages/system_overview_page.py` 的 Redis readout cache local import 已改为顶层可恢复导入；`zui/services/manual_review_data_service.py` 的 D1/D2 summarizer 已改为顶层可恢复 canonical 导入。Docker/app 当前 `local_import_inventory.py --summary-only` 为 `845` 条，其中 `zservices_business_or_scheduler_local_import=386`。
+- Local import inventory 追加批次 3（2026-06-21，北京时间）：`zui/services/system_tools_data_service.py` 的 `psutil` 与 background service manager、`zui/pages/trading_plan_page_modules/trading_plan_page_exporters.py` 的 `io`、`zui/pages/trading_plan_page.py` 的 `json` / `ZoneInfo`、`zui/services/catalog_ui_data_service.py` 的 `resolve_data_dir` 已完成低风险顶层化并补 AST 防回流。Docker/app 当前 `local_import_inventory.py --summary-only` 为 `837` 条，其中 `stdlib_local_import=55`、`zinfra_runtime_local_import=49`、`zservices_business_or_scheduler_local_import=385`。
+- Local import inventory 追加批次 4（2026-06-21，北京时间）：只读配置 UI 的低风险 local import 已顶层化为可恢复导入：`zui/pages/data_management_page_modules/config_tab_renderer.py`、`zui/pages/system_introspection_page.py`、`zui/pages/system_overview_page.py` 的 `zinfra.config`，以及 `zui/pages/trade_switches_page.py` 的 `config.unified_config_v2`。Docker/app 当前 `local_import_inventory.py --summary-only` 为 `832` 条，其中 `other=223`、`zinfra_runtime_local_import=46`、`zservices_business_or_scheduler_local_import=385`。
+- Local import inventory 追加批次 5（2026-06-21，北京时间）：`zui/pages/stock_pool_stats_page.py` 的只读 Universe 展示依赖已改为顶层可恢复导入，保留 manager/config 不可用时返回空态/跳过配置的原语义。Docker/app 当前 `local_import_inventory.py --summary-only` 为 `830` 条，其中 `other=221`、`zinfra_runtime_local_import=46`、`zservices_business_or_scheduler_local_import=385`。
+- Local import inventory 追加批次 6（2026-06-21，北京时间）：`zui/pages/data_management_page.py` 的 `zui.base.base_page` 测试注入型 local import 已改为顶层导入，保留同步 Streamlit mock 的原语义；页面标签页模块桥接和下载服务入口暂不机械治理。Docker/app 当前 `local_import_inventory.py --summary-only` 为 `829` 条，其中 `other=220`、`zinfra_runtime_local_import=46`、`zservices_business_or_scheduler_local_import=385`。
+- Local import inventory 追加批次 7（2026-06-21，北京时间）：`zui/pages/data_management_page_modules/simplified_download_tab.py` 的下载类型常量 local import 已改为顶层可恢复导入，保留配置不可用时不传 `selected_type_values` 的原降级语义。Docker/app 当前 `local_import_inventory.py --summary-only` 为 `828` 条，其中 `other=219`、`zinfra_runtime_local_import=46`、`zservices_business_or_scheduler_local_import=385`。
+- Local import inventory 追加批次 8（2026-06-21，北京时间）：`tools/benchmarks/cache_performance.py` 的 `UnifiedDataManager` benchmark 依赖和 `zui/pages/data_management_page_modules/download_business_logic.py` 的 `StockPoolManagerFactory` 已改为顶层可恢复导入，并补 AST 防回流。Docker/app 当前 `local_import_inventory.py --summary-only` 为 `826` 条，其中 `other=218`、`zinfra_runtime_local_import=45`、`zservices_business_or_scheduler_local_import=385`。
+- Local import inventory 追加批次 9（2026-06-21，北京时间）：`zui/pages/data_management_page.py` legacy adapter 的 `get_stock_symbols_for_download` 桥接已改为顶层导入；`render_content` 的标签页模块桥接仍保留函数内导入，以维持现有页面装配和测试 patch 语义。Docker/app 当前 `local_import_inventory.py --summary-only` 为 `825` 条，其中 `other=217`、`zinfra_runtime_local_import=45`、`zservices_business_or_scheduler_local_import=385`。
+- Local import inventory 追加批次 10（2026-06-21，北京时间）：5 个 stock-selection 手工/只读资产 CLI 的 `config.path_manager` 已改为顶层模块导入，服务实现仍保留在 `main()` 内，避免提前加载训练服务：`tools/build_sector_moneyflow_feature_research.py`、`tools/build_stock_selection_factor_governance.py`、`tools/build_stock_selection_quality_regime_slice.py`、`tools/build_stock_selection_quality_snapshot.py`、`tools/build_stock_selection_quality_weekly_rollup.py`。Docker/app 当前 `local_import_inventory.py --summary-only` 为 `820` 条，其中 `other=212`、`zinfra_runtime_local_import=45`、`zservices_business_or_scheduler_local_import=385`。
+- Local import inventory 追加批次 11（2026-06-21，北京时间）：5 个 research-only `tmp_*_probe` 的 `share.utils.tradability_snapshot_loaders` 已改为顶层导入，并补 AST 防回流；这些脚本仍保持临时研究探针定位，不接正式交易/训练/调度主链。Docker/app 当前 `local_import_inventory.py --summary-only` 为 `815` 条，其中 `share_layer_local_import=44`、`zinfra_runtime_local_import=45`、`zservices_business_or_scheduler_local_import=385`。
+- Local import inventory 追加批次 12（2026-06-21，北京时间）：`tools/tmp_stable_selector_boundary_feature_probe_20260520.py` 与 `tools/tmp_trend_selector_propagation_probe_20260520.py` 的 research-only helper/local-loader 导入已顶层化，并补 AST 防回流；未执行探针脚本，未写 `runtime_data/tmp`。Docker/app 当前 `local_import_inventory.py --summary-only` 为 `812` 条，其中 `other=210`、`share_layer_local_import=43`、`zinfra_runtime_local_import=45`、`zservices_business_or_scheduler_local_import=385`。
 - 第一批 tests-only 清理（2026-04-26，北京时间）：`zcore/domain/environment_data_partitioner.py` 与 `zservices/data/core/metadata_fallback_logger.py` 已按“无生产消费者 + 替代入口清楚 + Docker 子集验证通过”完成退役；后续扫描不应再把这两条作为待办。
 - Top10 清理第一至第三批（2026-04-26，北京时间）：日志旧导入面 `zservices/monitoring/logging/*`、无实际业务消费者的 `zinfra/persistence/services/base_data_download_service.py`、旧通用训练服务链 `zservices/training/training_service.py` + `zcore/training/model_selector.py` 已退役；正式日志入口为 `zinfra.logging.log_config`，正式下载入口为 `zservices.data.unified_download_service.UnifiedDataDownloadService`，正式训练入口以 RL/LGBM runtime 与 shadow training service 为准。
 
@@ -29,14 +49,18 @@
 
 | 分类 | 当前对象 | 治理状态 | 后续动作 |
 | --- | --- | --- | --- |
-| 保留兼容薄 shim | `zservices/preflight/*_index_service.py`、`zservices/preflight/data_update_scheduler_preflight.py`、`zservices/preflight/review_readout_index_service.py` | 已有 canonical 子域入口、消费者防回流测试与薄 re-export 护栏 | 只允许纯 re-export，不得新增业务逻辑 |
-| 已删除 | `zservices/trading/replay_tool_index_service.py` | 用户已确认删除；删除前 runtime 零消费者，删除后由 AST 测试禁止回流 | 如需恢复，只能恢复为纯 re-export，并重新复核消费者 |
-| 暂不删除 / 待迁移 | `zservices/data/trad_data_asset_index_service.py` | 仍是 legacy-compatible implementation，canonical 子域当前反向 re-export 旧实现 | 后续若要删除，必须先把实现迁入 `zservices/data/trad_data_asset_index/index_service.py` 并复核消费者 |
+| 保留兼容薄 shim | 无 | 当前已完成本批 runtime 零消费者 shim 删除 | 后续如需新增兼容面，必须先复核消费者与替代入口 |
+| 已删除 | `zservices/preflight/*_index_service.py`、`zservices/preflight/data_update_scheduler_preflight.py`、`zservices/trading/candidate_generation_config_registry.py`、`zservices/trading/replay_tool_index_service.py`、`zservices/trading/team_gate_long_window_compare_summary_helpers.py`、`zservices/data/trad_data_asset_index_service.py` | 用户已确认删除；删除前 runtime 零消费者，删除后由 AST 测试禁止回流 | 如需恢复，只能恢复为纯 re-export，并重新复核消费者 |
+| 暂不删除 / 待迁移 | 无 | 当前已完成本批零消费者 shim 删除与 data asset-index implementation 迁移 | 后续若要删除兼容薄 shim，必须再次复核外部/历史消费者 |
+
+- `zservices/trading/candidate_generation_config_registry.py` 已删除；删除前两个 scheduler 旧入口消费者已迁移到 `zservices.trading.candidate_generation_config.index_service`，且生产/UI/工具精确导入扫描为零，当前由 retired shim AST 护栏禁止回流。
+- `zservices/trading/team_gate_long_window_compare_summary_helpers.py` 已删除；删除前生产/UI/工具精确导入扫描为零，canonical 替代入口为 `zservices.trading.team_gate_long_window_compare_summary.index_service`，当前由 retired shim AST 护栏禁止回流。`trading/replay` 当前保持旧 `replay_tool_index_service.py` 已删除和禁止回流状态；直接消费 replay 底层服务的正式/研究回放链路需另行领域复核，不用薄 shim 测试强制迁移。
+- `zservices/trading/replay/index_service.py` 是 production-aligned replay、held-action replay sandbox 与 trading-plan backfill 的 canonical 聚合入口；当前直接导入底层 replay service 的消费者已分类为研究 CLI、scheduler 离线评估、Team Gate compare 或 replay 服务内部互调，暂不机械迁移。新增 `tests/unit/zservices/test_trading_replay_canonical_consumer_guard.py` 把这些既有直接消费者固定为 allowlist，新增生产/UI/工具消费者必须优先接 `zservices.trading.replay.index_service`。
 
 ## `zservices` 五域职责地图（2026-06-20，北京时间）
 
 - 本段只记录当前代码事实与下一步治理边界，不新增第二套架构，不以“行数下降”作为单独目标。
-- 当前规模快照：排除 tests/runtime_data/trad_data/logs/htmlcov 后，全仓 Python `1184 files / 440745 lines`；`zservices=436 files / 220511 lines`，约占 `50.0%`。五个最大子域为 `trading=74 / 50854`、`preflight=98 / 46837`、`training=57 / 37610`、`data=45 / 18847`、`jobs=43 / 14939`。
+- 当前规模快照：排除 tests/runtime_data/trad_data/logs/htmlcov 后，全仓 Python `1172 files / 440624 lines`；`zservices=424 files / 220423 lines`，约占 `50.0%`。五个最大子域为 `trading=72 / 50840`、`preflight=89 / 46772`、`training=57 / 37606`、`data=44 / 18842`、`jobs=43 / 14939`。
 - 治理目标：把 `zservices` 从“万能桶”读法收口为 `canonical service / readout diagnostics / research sandbox / cli-scheduler adapter` 四类，后续每次只选一个低风险边界迁移。
 - 2026-06-20 复核结论：问题仍存在，但治理方式应继续采用“小步迁移 + 兼容 shim + 回归测试”，不做跨域搬家或一次性目录重构。
 - 2026-06-20 二次地图补齐：`docs/architecture/zservices_three_layer_map.md` 已补 `training/jobs/data` 第二层只读职责地图，明确 training runtime/helper/readout/shadow、jobs scheduler/request/handler/readout、data download/gap-analysis/readout/web-adapter 边界；本次不做物理迁移。
@@ -901,17 +925,17 @@
 - 为什么要做
   - `trad_data_asset_index_service.py` 是 data readout/diagnostics 边界：Mongo 只保存可重建文件资产索引，文件系统仍是数据 SSOT。给它补子域入口，可以让后续 data readout 入口更清楚，同时不改下载 Core、metadata SSOT、schema 或生产消费者。
 - 做完如何判断有没有用
-  - canonical index 与旧 service 暴露同一批函数和常量；
+  - canonical index 承载真实实现，旧 service 暴露同一批兼容函数和常量；
   - `tools/diagnostics/rebuild_trad_data_asset_index.py` 与 `tools/diagnostics/query_trad_data_asset_index.py` 直接导入 canonical；
   - `tests/unit/zservices/data/test_trad_data_asset_index_service.py` 已补 AST 防回流测试，确认两个 diagnostics CLI 不再直接导入旧 `trad_data_asset_index_service`；
-  - `tests/unit/zservices/data/test_trad_data_asset_index_service.py` 的主行为测试已直接导入 canonical，旧 service 只保留 import surface 等价断言；
+  - `tests/unit/zservices/data/test_trad_data_asset_index_service.py` 的主行为测试已直接导入 canonical，旧 service 删除后由 retired shim 护栏禁止回流；
   - `zui/pages/system_overview_page.py` 的只读周期工作台 readout 已改直接消费 canonical，并由 UI 单测保护不回流旧 service；
-  - 旧 `zservices.data.trad_data_asset_index_service` 仍保留为 canonical re-export 的兼容实现面；新增 allowlist 防回流测试，确保其它 `tools/zui/zservices` 消费者不再直接接旧入口。
+  - 旧 `zservices.data.trad_data_asset_index_service` 已删除；新增零消费者防回流测试，确保其它 `tools/zui/zservices` 消费者不再直接接旧入口。
 - 影响面结论
   - 数据源：无新增数据源；仍只扫描 `trad_data/unified` 文件路径与可重建元数据。
   - 消费者：两个 diagnostics CLI、系统概览页只读 readout、`tests/unit/zservices/data/test_trad_data_asset_index_service.py`、CLI 单测、UI 单测。
   - 确认不受影响：下载 Core、GapAnalysis、metadata SSOT、schema、缓存/数据库写入、正式 scheduler、训练/模型产物、latest/history/manifest 均不变。
-  - 回滚方式：还原新增 `zservices/data/trad_data_asset_index/`、两个 diagnostics CLI import、相关单测与本记录即可。
+  - 回滚方式：如确需恢复旧入口，只能恢复为纯 re-export，并重新复核消费者；同时还原相关单测与本记录即可。
 - 本轮验证结果
   - Docker/app：ruff passed。
   - Docker/app：`tests/unit/zservices/data/test_trad_data_asset_index_service.py`、`tests/unit/test_query_trad_data_asset_index_cli.py`、`tests/unit/test_rebuild_trad_data_asset_index_cli.py` 为 `16 passed`。
@@ -924,14 +948,14 @@
   - 当前 data readout/diagnostics/UI、web/stock_behavior best-effort refresh、scheduler/training handler asset-index 维护已改走 canonical 子域入口。allowlist 测试把 legacy import 限定在 canonical re-export 兼容层，防止后续新代码把旧 service 当普通入口继续扩散。
 - 做完如何判断有没有用
   - diagnostics CLI 和系统概览页继续走 canonical；
-  - 旧 service 只允许出现在 canonical re-export；
+  - 旧 service 不允许再出现在 runtime 消费者中，文件本身也不得回流；
   - 若新增 tools/zui/readout 代码直接导入旧 service，测试会失败。
 
 - 影响面结论
   - 数据源：无新增数据源；测试只读源码 AST。
   - 消费者：测试护栏本身。
   - 确认不受影响：下载 Core、GapAnalysis、metadata SSOT、schema、缓存/数据库写入、正式 scheduler、训练/模型产物、latest/history/manifest 均不变。
-  - 回滚方式：还原 `tests/unit/zservices/data/test_trad_data_asset_index_service.py` 与本记录即可。
+  - 回滚方式：还原 `tests/unit/zservices/data/test_trad_data_asset_index_service.py`、`tests/unit/zservices/test_legacy_index_shims_are_thin.py` 与本记录即可。
 - 本轮验证结果
   - Docker/app：ruff passed。
   - Docker/app：`tests/unit/zservices/data/test_trad_data_asset_index_service.py`、`tests/unit/test_query_trad_data_asset_index_cli.py`、`tests/unit/test_rebuild_trad_data_asset_index_cli.py` 为 `17 passed`。
@@ -1114,19 +1138,19 @@
 | 子域 | 当前主职责 | canonical service | readout / diagnostics | research / sandbox | adapter / 调度边界 | 本轮治理结论 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `zservices/trading` | 正式交易计划、离线评估、promotion evidence、交易行为 facts-only 诊断 | `trading_plan_generation_service.py`、`trading_plan_offline_evaluation_service.py`、`promotion_evidence_service.py`、`trade_gate_offline_compare_service.py` | `trading_plan_generation_service_modules/*_diagnostics.py`、`trading_plan_brief` 下游读板、`promotion_evidence` | `production_aligned_replay_service.py`、各类 `*_offline_compare_service.py` 仅作隔离/只读评估 | scheduler 只应调用正式 handler 或明确 compare/replay 入口；不得绕过正式计划写盘链 | 继续只抽 facts-only diagnostics / metadata / artifact 壳；订单、资金、仓位、risk hard limits、governance cap、team signals、position sizing 正常路径列为暂停区 |
-| `zservices/preflight` | 正式前置检查、证据读板、review case pack、只读研究证据汇总 | `formal_evidence_summary_service.py`、`review_case_pack_service.py`、`trading_plan_briefing_service.py` | `readout/index_service.py`、`trading_plan_briefing_helpers.py`、各类 `*_readout_service.py` | `research_replay_sandbox/index_service.py`、`offline_eval_compare/index_service.py` 的 compare/readout 聚合 | 顶层 `*_index_service.py` 只保留薄 shim，兼容旧导入面 | 已确认 `offline_eval_compare` 与 `research_replay_sandbox` 均有 canonical 子域入口和 shim 回归测试；后续优先补缺失子域 index，不反向扩张顶层服务 |
+| `zservices/preflight` | 正式前置检查、证据读板、review case pack、只读研究证据汇总 | `formal_evidence_summary_service.py`、`review_case_pack_service.py`、`trading_plan_briefing_service.py` | `readout/index_service.py`、`trading_plan_briefing_helpers.py`、各类 `*_readout_service.py` | `research_replay_sandbox/index_service.py`、`offline_eval_compare/index_service.py` 的 compare/readout 聚合 | 顶层 `*_index_service.py` 已退役；消费者直接接 canonical 子域入口 | 已确认 `offline_eval_compare` 与 `research_replay_sandbox` 均有 canonical 子域入口和 retired shim 回流测试；后续优先补缺失子域 index，不反向扩张顶层服务 |
 | `zservices/training` | RL/LGBM 正式训练 runtime、manifest/history/registry 生产、训练评估事实 | `rl_training_runtime.py`、`lgbm_training_runtime.py`、`stock_selection_quality_service.py` | `*_eval_diagnostics.py`、`*_metadata.py`、训练读板 summary/helper | `style_fit_shadow_training_service.py`、`held_action_shadow_training_service.py`、research-only feature 服务 | CLI 应通过 `tools/run_rl_training_from_schedule.py` / 手工兼容壳进入，不直接绕过 runtime | 治理时必须按模型治理处理；报告/metadata helper 可小步下沉，reward、observation、registry、latest/history/manifest 禁止轻改 |
 | `zservices/data` | 数据下载、缺口分析、统一下载 Core、数据状态服务 | `download_facade.py -> unified_download_service.py -> core/unified_download_core.py`、`gap_analysis/*` | `unified_data_status_service.py`、download status/readout 服务 | 数据质量/覆盖率分析只读服务，不得替代下载 SSOT | scheduler/data UI 通过 facade/service 调用，禁止恢复旧 `data_download_service_impl.py` | 当前有工作区脏改，后续治理先只读确认生产者/消费者；不在本轮触碰下载 Core 行为 |
 | `zservices/jobs` | 唯一 scheduler、日常任务编排、训练/数据/计划任务 handler | `data_update_scheduler/scheduler.py` 与 handler/mixin 组合 | task metadata、workflow report、preflight guard 只读结果 | research/diagnostics 只能作为 best-effort metadata，不得写正式 request 消费者 | 正式 request 统一消费者仍是 `scheduler`；长跑优先 `scheduler_iofast` | 后续治理重点是 handler/mixin 继续拆薄，但不得改调度入口、正式 request 收件口径或 latest/history 写入顺序 |
 
 - 本轮已确认的无伤收口证据：
-  - `zservices/preflight/offline_eval_compare/index_service.py` 是 canonical 入口；`zservices/preflight/offline_eval_compare_index_service.py` 仅为兼容 shim。
-  - `zservices/preflight/research_replay_sandbox/index_service.py` 是 canonical 入口；`zservices/preflight/research_replay_sandbox_index_service.py` 仅为兼容 shim。
-  - `zservices/preflight/readout/index_service.py` 是 review readout canonical 入口；`readout_index_service.py` 与历史 `review_readout_index_service.py` 都只是兼容 shim。
-  - `zservices/preflight/asset_manifest/index_service.py`、`coverage_readiness/index_service.py`、`governance_inventory/index_service.py` 均已有 canonical 子域入口与顶层 shim 回归测试。
-  - `zservices/preflight/context_hub_mongo/index_service.py` 是 context_hub Mongo 可重建查询索引 canonical 入口；`context_hub_mongo_index_service.py` 仅为兼容 shim，`tools/diagnostics/mirror_context_hub_to_mongo.py`、`query_context_hub_index.py` 与 `zui/pages/system_overview_page.py` 已改为直接消费 canonical 子域入口。Mongo 仍只保存 metadata-only 索引，文件仍是 SSOT。
-  - `zservices/preflight/scheduler_preflight_guard/index_service.py` 是 scheduler preflight guard canonical 入口；`data_update_scheduler_preflight.py` 仅为兼容 shim，生产消费者 `zservices/jobs/data_update_scheduler/runner.py` 已直接消费 canonical 子域入口。
-  - 当前复核未发现 `tools`、`zservices`、`zui` 生产/UI 代码继续消费 preflight 顶层 index shim；新增 `tests/unit/zservices/preflight/test_preflight_canonical_index_consumer_guard.py` 防止回流。
+  - `zservices/preflight/offline_eval_compare/index_service.py` 是 canonical 入口；旧 `zservices/preflight/offline_eval_compare_index_service.py` 已删除。
+  - `zservices/preflight/research_replay_sandbox/index_service.py` 是 canonical 入口；旧 `zservices/preflight/research_replay_sandbox_index_service.py` 已删除。
+  - `zservices/preflight/readout/index_service.py` 是 review readout canonical 入口；旧 `readout_index_service.py` 与历史 `review_readout_index_service.py` 已删除。
+  - `zservices/preflight/asset_manifest/index_service.py`、`coverage_readiness/index_service.py`、`governance_inventory/index_service.py` 均已有 canonical 子域入口；对应旧顶层 shim 已删除。
+  - `zservices/preflight/context_hub_mongo/index_service.py` 是 context_hub Mongo 可重建查询索引 canonical 入口；旧 `context_hub_mongo_index_service.py` 已删除，`tools/diagnostics/mirror_context_hub_to_mongo.py`、`query_context_hub_index.py` 与 `zui/pages/system_overview_page.py` 已改为直接消费 canonical 子域入口。Mongo 仍只保存 metadata-only 索引，文件仍是 SSOT。
+  - `zservices/preflight/scheduler_preflight_guard/index_service.py` 是 scheduler preflight guard canonical 入口；旧 `data_update_scheduler_preflight.py` 已删除，生产消费者 `zservices/jobs/data_update_scheduler/runner.py` 已直接消费 canonical 子域入口。
+  - 当前复核未发现 `tools`、`zservices`、`zui` 生产/UI 代码继续消费 preflight 顶层 index shim；`tests/unit/zservices/preflight/test_preflight_canonical_index_consumer_guard.py` 与 retired shim 护栏防止回流。
   - 回归测试：`tests/unit/zservices/preflight/test_preflight_canonical_index_consumer_guard.py`、`test_offline_eval_compare_index_service.py`、`test_research_replay_sandbox_index_service.py`、`test_readout_index_service.py`、`test_asset_manifest_index_service.py`、`test_coverage_readiness_index_service.py`、`test_governance_inventory_index_service.py`、`tests/unit/test_context_hub_mongo_index_service.py`、`test_scheduler_preflight_guard_index_service.py`。
   - 2026-06-20 当前工作区复验：Docker/app 目标 ruff passed；preflight canonical/shim、防回流、data asset-index canonical 消费者、jobs asset-index refresh 目标回归 `51 passed`。
 
@@ -1296,33 +1320,33 @@
 ### zservices/preflight：顶层 index shim 消费者防回流护栏（2026-06-20，北京时间）
 
 - 我们想做什么
-  - 在已完成 canonical 子域入口收口后，补一条只扫描生产 import surface 的单测护栏，禁止 `tools`、`zservices`、`zui` 重新直接导入 preflight 顶层 index shim。
+  - 在已完成 canonical 子域入口收口后，补一条只扫描生产 import surface 的单测护栏，禁止 `tools`、`zservices`、`zui` 重新直接导入 preflight 顶层 index shim；2026-06-21 已进一步删除这些零 runtime 消费者 shim，并由 retired 护栏禁止回流。
 - 为什么要做
-  - 当前顶层 shim 仍需要保留给旧导入面和兼容测试；但新消费者继续接 shim 会让 `zservices/preflight` 顶层再次变成“万能桶”。防回流测试把“消费者应接 canonical 子域入口”变成可验证状态。
+  - 新消费者继续接 shim 会让 `zservices/preflight` 顶层再次变成“万能桶”。防回流测试和 retired 护栏把“消费者应接 canonical 子域入口”变成可验证状态。
 - 做完如何判断有没有用
-  - shim 文件本身与 shim 回归测试仍允许存在；
+  - shim 文件不得回流；
   - 生产/UI/工具代码若新增 `zservices.preflight.*_index_service` 或 `data_update_scheduler_preflight` 直接导入会失败；
-  - canonical/shim 兼容测试继续通过。
+  - canonical 行为测试继续通过。
 
 - 影响面结论
   - 数据源：无；纯测试与治理记录。
   - 消费者：只影响开发期测试反馈，不改变 runtime 行为、正式 request、调度入口、latest/history/manifest 或模型产物。
-  - 回滚方式：删除 `tests/unit/zservices/preflight/test_preflight_canonical_index_consumer_guard.py` 并还原本治理记录即可。
+  - 回滚方式：如确需恢复旧入口，只能恢复为纯 re-export，并重新复核消费者；同时还原本治理记录即可。
 - 本轮验证结果
   - Docker/app：ruff passed。
   - Docker/app：防回流护栏单测 `1 passed`。
-  - Docker/app：preflight index canonical/shim 目标回归 `30 passed`。
+  - Docker/app：preflight index canonical 目标回归通过。
 
 ### zservices/preflight：context_hub Mongo UI readout 消费者接线收口（2026-06-20，北京时间）
 
 - 我们想做什么
   - 将 `zui/pages/system_overview_page.py` 的 context_hub Mongo 只读 readout 导入从顶层兼容 shim `zservices.preflight.context_hub_mongo_index_service` 改为 canonical 子域入口 `zservices.preflight.context_hub_mongo.index_service`。
 - 为什么要做
-  - `context_hub_mongo_index_service.py` 已定位为兼容旧导入面的薄 shim；UI 读板是当前只读消费者，应直接消费 canonical 入口，减少 `zservices/preflight` 顶层“万能桶”读法。
+  - UI 读板是当前只读消费者，应直接消费 canonical 入口，减少 `zservices/preflight` 顶层“万能桶”读法；旧 `context_hub_mongo_index_service.py` 已在确认 runtime 零消费者后删除。
 - 做完如何判断有没有用
   - UI readout 仍读取同一组 `get_context_hub_mongo_collection / query_context_hub_mongo_index` 能力；
   - 单测 monkeypatch 指向 canonical 模块；
-  - 顶层 shim 保留，不破坏旧导入面；
+  - 顶层旧 shim 已删除并禁止回流；
   - Docker/app 目标 ruff 与相关 pytest 通过。
 
 - 影响面结论
@@ -1339,10 +1363,10 @@
 - 我们想做什么
   - 将 `tests/unit/test_context_hub_mongo_index_service.py` 的行为函数导入从顶层兼容 shim 改为 canonical 子域入口 `zservices.preflight.context_hub_mongo.index_service`。
 - 为什么要做
-  - 生产和 UI 只读消费者已逐步直接消费 canonical；行为测试也应默认保护 canonical 实现，顶层 `context_hub_mongo_index_service.py` 只继续用于旧导入面等价断言，避免测试样例继续带新代码回流到 preflight 顶层 shim。
+  - 生产和 UI 只读消费者已逐步直接消费 canonical；行为测试也应默认保护 canonical 实现，旧 `context_hub_mongo_index_service.py` 已删除，避免测试样例继续带新代码回流到 preflight 顶层 shim。
 - 做完如何判断有没有用
   - metadata-only 文档构建、dry-run、upsert 行为仍由同一测试保护；
-  - shim 测试仍断言顶层旧入口与 canonical 对象一致；
+  - retired shim 护栏断言旧入口不得回流；
   - 不改 Mongo collection 行为、不复制正式 JSON 正文、不改文件 SSOT、latest/history/manifest 或正式消费者。
 
 - 影响面结论

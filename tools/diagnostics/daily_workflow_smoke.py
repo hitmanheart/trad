@@ -14,6 +14,8 @@ import sys
 from collections.abc import Callable
 from typing import Any, cast
 
+from share.types.business.data_types import DataUpdateTaskType
+
 # 配置日志
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -80,8 +82,6 @@ def test_workflow_creation() -> bool:
 def test_workflow_task_types() -> bool:
     """测试工作流任务类型定义"""
     try:
-        from share.types.business.data_types import DataUpdateTaskType
-
         logger.info("=" * 80)
         logger.info("测试2: 验证工作流任务类型枚举")
         logger.info("=" * 80)

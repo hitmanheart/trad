@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,24 @@ from typing import Any
 import pytest
 
 from zui.services.manual_review_data_service import list_optional_review_snapshots
+
+
+def test_manual_review_d1d2_summarizer_uses_canonical_readout_entry() -> None:
+    path = Path("zui/services/manual_review_data_service.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+    imports: set[str] = set()
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        module = node.module or ""
+        imports.add(module)
+        if module == "zservices.preflight.d1d2_evidence_chain_service":
+            violations.append(str(node.lineno))
+
+    assert "zservices.preflight.readout.index_service" in imports
+    assert violations == []
 
 
 def test_manual_review_optional_snapshots_include_team_seat_feedback(

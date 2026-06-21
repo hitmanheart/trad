@@ -5,6 +5,7 @@
 主要职责：手工冒烟验证"近3年日期范围限制"是否正确应用到缺口分析与下载流程。
 """
 import sys
+import traceback
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -116,7 +117,6 @@ def main() -> bool:
         print("=" * 80)
         print(f"[fail] 测试失败: {e}")
         print("=" * 80)
-        import traceback
         traceback.print_exc()
         return False
 

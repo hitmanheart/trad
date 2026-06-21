@@ -36,9 +36,8 @@ jobs:
       - name: Mutation testing (mutmut)
         run: |
           docker compose exec -T app sh -lc \
-            'mutmut run --paths-to-mutate . \
-            --tests-dir tests \
-            --runner "pytest -q"'
+            'PROFILE_COMMAND="$(python tools/checks/quality_governance_gate.py --profile-command micro)" && \
+            eval "$PROFILE_COMMAND"'
           docker compose exec -T app sh -lc \
             'mutmut results'
 
@@ -48,20 +47,21 @@ jobs:
           import subprocess
           result = subprocess.run(["mutmut", "results"], capture_output=True, text=True)
           output = result.stdout
-          if "killed" in output and "survived" in output:
-              for line in output.splitlines():
-                  if "killed" in line and "survived" in line:
-                      parts = line.split()
-                      killed = int(parts[0])
-                      survived = int(parts[2])
-                      total = killed + survived
-                      kill_rate = killed / total if total > 0 else 0
-                      print(f"变异测试击杀率: {kill_rate:.2%} ({killed}/{total})")
-                      assert kill_rate >= 0.60, f"变异测试击杀率 {kill_rate:.2%} < 60%"
-                      print("✅ 变异测试击杀率达标")
-                      break
-          else:
+          import re
+
+          counts = {"killed": 0, "survived": 0}
+          for line in output.splitlines():
+              match = re.search(r"^(Killed|Survived)\b.*\((\d+)\)", line, re.IGNORECASE)
+              if match:
+                  counts[match.group(1).lower()] += int(match.group(2))
+
+          total = counts["killed"] + counts["survived"]
+          if total <= 0:
               raise SystemExit("无法解析 mutmut results 输出")
+          kill_rate = counts["killed"] / total
+          print(f"变异测试击杀率: {kill_rate:.2%} ({counts['killed']}/{total})")
+          assert kill_rate >= 0.60, f"变异测试击杀率 {kill_rate:.2%} < 60%"
+          print("mutation kill-rate passed")
           PY'
 
       - name: Cleanup docker (runner)

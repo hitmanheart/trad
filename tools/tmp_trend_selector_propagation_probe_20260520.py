@@ -18,6 +18,7 @@ from tools.tmp_stable_selector_boundary_feature_probe_20260520 import _build_sym
 from tools.tmp_trend_candidate_generation_challenger_18d_probe_20260520 import (
     _load_available_snapshot_days,
     _load_feature_frame,
+    _load_snapshot_day,
     _load_snapshot_sidecars,
 )
 from trad_data.stock_pool_factory import StockPoolManagerFactory
@@ -90,8 +91,6 @@ def _future_20d_for_symbol(
     snapshot_index: dict[str, int],
     snapshot_cache: dict[str, Any],
 ) -> float | None:
-    from tools.tmp_trend_candidate_generation_challenger_18d_probe_20260520 import _load_snapshot_day
-
     as_of_ymd = str(as_of_date).replace("-", "")
     base_pos = snapshot_index.get(as_of_ymd)
     if base_pos is None:

@@ -378,6 +378,7 @@ def _infer_batch_duration_from_receipts(batch_id: str) -> tuple[str, str, str]:
 class _TraderFacts:
     trader: str
     run_id: str
+    repeat_digest: str
     manifest_path: str
     evidence_passed: bool | None
     eval_schema: str
@@ -403,7 +404,22 @@ class _TraderFacts:
     registry_write_gate_summary: str
 
 
-def _extract_trader_facts(tt: str, result_node: dict[str, object]) -> _TraderFacts:
+def _build_repeat_digest(trader_node: dict[str, object]) -> str:
+    repeat_summary = _as_dict(trader_node.get("repeat_summary"))
+    if not repeat_summary:
+        return "-"
+    return (
+        f"primary#{repeat_summary.get('primary_repeat_index') or '-'}"
+        f"/{repeat_summary.get('primary_repeat_selection_mode') or '-'} "
+        f"latest#{repeat_summary.get('latest_repeat_index') or '-'}"
+        f"/{repeat_summary.get('latest_repeat_selection_mode') or '-'} "
+        f"best#{repeat_summary.get('best_repeat_index') or '-'}"
+        f"/net5={_fmt_float(repeat_summary.get('best_repeat_net5'), 6)}"
+    )
+
+
+def _extract_trader_facts(tt: str, trader_node: dict[str, object]) -> _TraderFacts:
+    result_node = _as_dict(trader_node.get("result"))
     run_id = str(result_node.get("run_id") or "")
     mp = str(result_node.get("manifest_path") or "")
     eg = result_node.get("evidence_gate") if isinstance(result_node.get("evidence_gate"), dict) else {}
@@ -441,6 +457,7 @@ def _extract_trader_facts(tt: str, result_node: dict[str, object]) -> _TraderFac
     return _TraderFacts(
         trader=str(tt),
         run_id=run_id or "-",
+        repeat_digest=_build_repeat_digest(trader_node),
         manifest_path=mp or "-",
         evidence_passed=evp if isinstance(evp, bool) else None,
         eval_schema=schema_s,
@@ -540,6 +557,40 @@ def _fmt_budget_compact(node: object) -> str:
     return ",".join(parts) if parts else "-"
 
 
+def _is_diagnostic_only_formal_batch(batch_obj: dict[str, object]) -> bool:
+    results = _as_dict(batch_obj.get("results_by_trader_type"))
+    if not results:
+        return False
+    request_purposes: set[str] = set()
+    for node in results.values():
+        if not isinstance(node, dict):
+            continue
+        planned = _as_dict(node.get("planned"))
+        meta = _as_dict(planned.get("meta"))
+        purpose = str(meta.get("request_purpose") or "").strip()
+        if purpose:
+            request_purposes.add(purpose)
+    return bool(request_purposes) and request_purposes == {"same_pool_paired_control"}
+
+
+def _auto_mode_formal_priority(batch_obj: dict[str, object]) -> int:
+    results = _as_dict(batch_obj.get("results_by_trader_type"))
+    request_purposes: set[str] = set()
+    for node in results.values():
+        if not isinstance(node, dict):
+            continue
+        planned = _as_dict(node.get("planned"))
+        meta = _as_dict(planned.get("meta"))
+        purpose = str(meta.get("request_purpose") or "").strip()
+        if purpose:
+            request_purposes.add(purpose)
+    if "periodic_scratch_challenger" in request_purposes:
+        return 0
+    if "same_pool_paired_control" in request_purposes:
+        return 2
+    return 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -566,7 +617,7 @@ def main() -> int:
     if str(args.auto_mode or "").strip():
         batch_dir = Path("runtime_data/tmp/rl_training_batch")
         mode = str(args.auto_mode).strip()
-        cands: list[Path] = []
+        cands: list[tuple[Path, int]] = []
         if batch_dir.exists():
             for p in batch_dir.glob("*.json"):
                 try:
@@ -575,12 +626,13 @@ def main() -> int:
                     continue
                 if str(obj.get("mode") or "") != mode:
                     continue
-                cands.append(p)
+                cands.append((p, _auto_mode_formal_priority(obj)))
         if not cands:
             print(f"未找到 mode={mode} 的 batch 文件：{batch_dir.as_posix()}")
             return 2
-        cands.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-        batch_path = cands[0]
+        target = list(cands)
+        target.sort(key=lambda item: (item[1], -item[0].stat().st_mtime))
+        batch_path = target[0][0]
     else:
         batch_path = Path(str(args.batch))
     if not batch_path.exists():
@@ -602,8 +654,7 @@ def main() -> int:
     facts: list[_TraderFacts] = []
     for tt in [str(x) for x in traders]:
         node = _as_dict(rb.get(tt))
-        r = _as_dict(node.get("result"))
-        facts.append(_extract_trader_facts(tt, r))
+        facts.append(_extract_trader_facts(tt, node))
 
     out_dir = Path(str(args.out_dir))
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -642,7 +693,7 @@ def main() -> int:
     lines.append("")
     lines.append(
         "| trader | evidence_gate | eval_schema | epm_n | profitability_mean | sharpe_like | mdd_mean | hold/buy/sell | "
-        "executed_buy/sell | fee_ratio(min0/min5) | env_cost_proxy(turnover/invalid/slippage) | formal_registry_gate | run_id | manifest |"
+        "executed_buy/sell | fee_ratio(min0/min5) | env_cost_proxy(turnover/invalid/slippage) | formal_registry_gate | repeat_digest | run_id | manifest |"
     )
     lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|")
     for f in facts:
@@ -663,6 +714,7 @@ def main() -> int:
                     f"{f.fee_ratio_min0}/{f.fee_ratio_min5}",
                     f"{f.env_turnover_coef}/{f.env_invalid_action_penalty}/{f.env_slippage_model}",
                     f.registry_write_gate_summary,
+                    f"`{f.repeat_digest}`",
                     f"`{f.run_id}`",
                     f"`{f.manifest_path}`",
                 ]

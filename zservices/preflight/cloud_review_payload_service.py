@@ -13,6 +13,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from typing import Mapping
 
 from zservices.preflight.formal_evidence_summary_service import build_formal_evidence_summary
 from zservices.preflight.held_action_score_report_service import (
@@ -162,6 +163,73 @@ def _select_training_post_eval_artifact(scene_artifacts: Mapping[str, Any]) -> t
         if isinstance(payload, dict):
             return payload, key
     return {}, ""
+
+
+def _batch_request_purposes(batch_obj: Mapping[str, Any] | None) -> set[str]:
+    results = (
+        batch_obj.get("results_by_trader_type")
+        if isinstance(batch_obj, Mapping) and isinstance(batch_obj.get("results_by_trader_type"), dict)
+        else {}
+    )
+    purposes: set[str] = set()
+    for node in results.values():
+        if not isinstance(node, dict):
+            continue
+        planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
+        meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
+        purpose = str(meta.get("request_purpose") or "").strip().lower()
+        if purpose:
+            purposes.add(purpose)
+    return purposes
+
+
+def _formal_batch_priority(batch_obj: Mapping[str, Any] | None) -> int:
+    purposes = _batch_request_purposes(batch_obj)
+    if "periodic_scratch_challenger" in purposes:
+        return 0
+    if "same_pool_paired_control" in purposes:
+        return 3
+    if any(purpose.endswith("_same_day_current_formal_baseline_evidence") for purpose in purposes):
+        return 2
+    if purposes:
+        return 1
+    return 1
+
+
+def _select_preferred_formal_training_batch(input_root: Path, latest_payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    batch_dir = input_root / _RUNTIME_TMP_DIR / "rl_training_batch"
+    candidates: list[tuple[int, float, Path, dict[str, Any]]] = []
+    if batch_dir.exists():
+        for path in batch_dir.glob("*.json"):
+            payload = _try_read_json(path)
+            if not isinstance(payload, dict):
+                continue
+            if str(payload.get("mode") or "").strip().lower() != "formal":
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            candidates.append((_formal_batch_priority(payload), mtime, path, payload))
+    if isinstance(latest_payload, dict):
+        selected_path = input_root / _RUNTIME_TMP_DIR / "rl_training_batch_last.json"
+        selected_payload = dict(latest_payload)
+        if candidates:
+            candidates.sort(key=lambda item: (item[0], -item[1]))
+            best_priority, _, best_path, best_payload = candidates[0]
+            latest_priority = _formal_batch_priority(latest_payload)
+            if best_priority < latest_priority:
+                selected_path = best_path
+                selected_payload = dict(best_payload)
+        selected_payload["_report_path"] = str(selected_path.as_posix())
+        return selected_payload
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], -item[1]))
+        _, _, best_path, best_payload = candidates[0]
+        payload = dict(best_payload)
+        payload["_report_path"] = str(best_path.as_posix())
+        return payload
+    return None
 
 
 def _load_prompt_contract(prompt_path: Path) -> dict[str, Any]:
@@ -592,7 +660,7 @@ def _load_training_history_compact(path: Path) -> dict[str, Any] | None:
 
 
 def _load_training_batch_compact(path: Path) -> dict[str, Any] | None:
-    payload = _try_read_json(path)
+    payload = _select_preferred_formal_training_batch(path.parents[1], _try_read_json(path))
     if not isinstance(payload, dict):
         return None
     results_by_trader = (
@@ -620,6 +688,7 @@ def _load_training_batch_compact(path: Path) -> dict[str, Any] | None:
         "trader_types": trader_types,
         "completed_traders": completed_traders,
         "cloud_review_training_post_eval": dict(cloud_review),
+        "_report_path": str(payload.get("_report_path") or path.as_posix()),
     }
 
 
@@ -674,7 +743,7 @@ def _infer_review_scene(
         return requested_scene
     if producer_task_type == "paper_trading_window":
         return "paper_trading_window"
-    if producer_task_type in {"rl_high_budget_training", "training_post_eval"}:
+    if producer_task_type in {"rl_high_budget_training", "rl_manual_compat_training", "training_post_eval"}:
         return "training_post_eval"
     case_meta = review_case_pack.get("case_meta") if isinstance(review_case_pack.get("case_meta"), dict) else {}
     source_lane = str(case_meta.get("source_lane") or "").strip().lower()
@@ -717,7 +786,11 @@ def _build_scene_metadata(
         training_history = scene_artifacts.get("training_history_latest") if isinstance(scene_artifacts.get("training_history_latest"), dict) else {}
         window_start = str(training_last.get("started_at_utc") or "")
         window_end = str(training_last.get("finished_at_utc") or as_of_date or "")
-        training_source_path = str((scene_artifacts.get("_paths") or {}).get(training_source_key) or "")
+        training_source_path = str(
+            training_last.get("_report_path")
+            or (scene_artifacts.get("_paths") or {}).get(training_source_key)
+            or ""
+        )
         research_generated_at = str(research_training.get("generated_at") or "")
         research_is_newer = bool(research_training) and _is_later_iso(research_generated_at, window_end)
         scene_context.update(

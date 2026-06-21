@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.training.rl_training_runtime_incumbent import _hydrate_incumbent_candidate
-from zservices.training.rl_training_runtime_promotion import _apply_training_release_gate
+from zservices.training.rl_training_runtime_promotion import _apply_training_model_gate
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -106,17 +106,6 @@ def _extract_compare_cfg(metadata: dict[str, Any], promotion_decision: dict[str,
 
 
 def _extract_base_promotion_decision(promotion_decision: dict[str, Any]) -> dict[str, Any]:
-    legacy = _as_dict(promotion_decision.get("legacy_compare_decision"))
-    if legacy:
-        return {
-            **legacy,
-            "challenger_artifact_id": str(promotion_decision.get("challenger_artifact_id") or ""),
-            "incumbent_artifact_id": str(promotion_decision.get("incumbent_artifact_id") or ""),
-            "challenger_compare_score": promotion_decision.get("challenger_compare_score"),
-            "incumbent_compare_score": promotion_decision.get("incumbent_compare_score"),
-            "compare_score_formula": _as_dict(promotion_decision.get("compare_score_formula")),
-            "rollback_ready": bool(promotion_decision.get("rollback_ready", True)),
-        }
     keep_keys = {
         "decision",
         "promoted",
@@ -129,7 +118,13 @@ def _extract_base_promotion_decision(promotion_decision: dict[str, Any]) -> dict
         "compare_score_formula",
         "rollback_ready",
     }
-    return {key: promotion_decision.get(key) for key in keep_keys if key in promotion_decision}
+    base = {key: promotion_decision.get(key) for key in keep_keys if key in promotion_decision}
+    legacy = _as_dict(promotion_decision.get("legacy_compare_decision"))
+    if legacy:
+        for key in ("decision", "promoted", "reason", "decision_reasons"):
+            if key not in base and key in legacy:
+                base[key] = legacy.get(key)
+    return base
 
 
 def _build_incumbent_candidate(compare: dict[str, Any], promotion_decision: dict[str, Any]) -> dict[str, Any] | None:
@@ -170,14 +165,15 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
         or promotion_decision.get("training_release_lane")
         or ""
     ).strip()
+    # Prefer the explicit model-gate lineage; legacy release_gate mode is no longer
+    # treated as the authoritative version source for replay.
     release_gate_version = str(
         optimization_context.get("scratch_challenger_replace_gate_version")
-        or promotion_decision.get("release_gate_mode")
         or promotion_decision.get("model_gate_version")
         or ""
     ).strip()
     base_promotion_decision = _extract_base_promotion_decision(promotion_decision)
-    replayed = _apply_training_release_gate(
+    replayed = _apply_training_model_gate(
         promotion_decision=base_promotion_decision,
         challenger_summary=dict(challenger_summary or {}),
         incumbent_candidate=incumbent_candidate,

@@ -11,10 +11,10 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.held_quality_for_team_gate_shadow_service import (
-    DEFAULT_HISTORY_KEEP,
-    DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT,
+from zservices.preflight.readout.index_service import (
+    HELD_QUALITY_DEFAULT_HISTORY_KEEP as DEFAULT_HISTORY_KEEP,
+    HELD_QUALITY_DEFAULT_INPUT_ROOT as DEFAULT_INPUT_ROOT,
+    HELD_QUALITY_DEFAULT_OUTPUT_ROOT as DEFAULT_OUTPUT_ROOT,
     generate_held_quality_for_team_gate_shadow,
 )
 

@@ -9,13 +9,30 @@
 3. 下载历史记录
 """
 
+import json
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 import streamlit as st
 
 from zservices.data.data_download_web_service import DataDownloadWebService, get_web_service
+
+try:
+    from config.data_download_config import (
+        D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
+        D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
+        DAILY_UPDATE_DATA_TYPES,
+        MONTHLY_UPDATE_DATA_TYPES,
+        QUARTERLY_UPDATE_DATA_TYPES,
+    )
+except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
+    D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES = None  # type: ignore[assignment]
+    D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES = None  # type: ignore[assignment]
+    DAILY_UPDATE_DATA_TYPES = None  # type: ignore[assignment]
+    MONTHLY_UPDATE_DATA_TYPES = None  # type: ignore[assignment]
+    QUARTERLY_UPDATE_DATA_TYPES = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 _INITIAL_DOWNLOAD_PENDING_KEY = "initial_download_submit_pending"
@@ -273,9 +290,6 @@ def _render_download_batch_summary(*, title: str, summary: dict, show_window_anc
 def _render_global_versioned_ssot_status() -> None:
     """展示 global_versioned 类型的 SSOT 版本状态（不依赖任务/状态 DB，避免「看不见 macro」）。"""
     try:
-        import json
-        from pathlib import Path
-
         # MetadataManager stores file_path as a raw-relative path (relative to
         # trad_data/unified/raw). UI must join it to avoid false "missing file".
         raw_root = Path("trad_data") / "unified" / "raw"
@@ -669,13 +683,14 @@ def render_simplified_download_tab() -> None:
 
             # 数据类型选择（可选，用于精确补齐缺口）
             try:
-                from config.data_download_config import (
-                    D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
-                    D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
-                    DAILY_UPDATE_DATA_TYPES,
-                    MONTHLY_UPDATE_DATA_TYPES,
-                    QUARTERLY_UPDATE_DATA_TYPES,
-                )
+                if (
+                    D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES is None
+                    or D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES is None
+                    or DAILY_UPDATE_DATA_TYPES is None
+                    or MONTHLY_UPDATE_DATA_TYPES is None
+                    or QUARTERLY_UPDATE_DATA_TYPES is None
+                ):
+                    raise ImportError("config.data_download_config unavailable")
 
                 default_types = (
                     [dt for dt in DAILY_UPDATE_DATA_TYPES if dt not in D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES]

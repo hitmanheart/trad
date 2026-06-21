@@ -3,6 +3,7 @@
 ç¡®ä¿åªä¸ä¼ åºè¯¥ä¸ä¼ çæä»¶å°Git
 """
 
+import subprocess
 from pathlib import Path
 
 # å¯¼å¥å¤ä»½å·¥å·
@@ -41,8 +42,6 @@ def validate_git_upload() -> bool:
 
 def get_git_tracked_files() -> set[Path]:
     """è·åGitè·è¸ªçæææä»¶"""
-    import subprocess
-
     try:
         # è·åGitè·è¸ªçæææä»¶
         result = subprocess.run(

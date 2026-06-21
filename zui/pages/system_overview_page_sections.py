@@ -281,7 +281,14 @@ def render_periodic_workbench_section(
             hide_index=True,
         )
 
-    manual_training_row = next((row for row in training_rows if str(row.get("job_key")) == "rl_high_budget_training"), None)
+    manual_training_row = next(
+        (
+            row
+            for row in training_rows
+            if str(row.get("job_key") or "").strip() in {"rl_manual_compat_training", "rl_high_budget_training"}
+        ),
+        None,
+    )
     if isinstance(manual_training_row, dict) and str(manual_training_row.get("last_status") or "").lower() == "running":
         c1, c2, c3, c4 = st.columns(4)
         with c1:

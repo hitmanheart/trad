@@ -1,6 +1,6 @@
 # 文件路径：tests/unit/zservices/preflight/test_research_replay_sandbox_index_service.py
 # 文件名：test_research_replay_sandbox_index_service.py
-# 文件职责：回归保护 preflight/research_replay_sandbox readout-only canonical 入口与顶层 shim 导入面的最小转发契约。
+# 文件职责：回归保护 preflight/research_replay_sandbox readout-only canonical 入口的最小调度契约。
 
 from __future__ import annotations
 
@@ -9,7 +9,27 @@ from typing import Any
 import pytest
 
 import zservices.preflight.research_replay_sandbox.index_service as index_service
-import zservices.preflight.research_replay_sandbox_index_service as top_level_shim
+
+
+def test_generate_research_replay_readout_artifact_dispatches_phase1a_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def _fake_generator(**kwargs: Any) -> dict[str, Any]:
+        calls.append(dict(kwargs))
+        return {"status": "ok", "artifact_kind": "structure_intent_phase1a_probe"}
+
+    monkeypatch.setattr(index_service, "generate_structure_intent_phase1a_probe_report", _fake_generator)
+
+    out = index_service.generate_research_replay_readout_artifact(
+        artifact_kind="structure_intent_phase1a_probe",
+        mode="phase1a_labels",
+        write=False,
+    )
+
+    assert out == {"status": "ok", "artifact_kind": "structure_intent_phase1a_probe"}
+    assert calls == [{"mode": "phase1a_labels", "write": False}]
 
 
 def test_generate_research_replay_readout_artifact_dispatches_structure_intent(
@@ -59,10 +79,3 @@ def test_generate_research_replay_readout_artifact_dispatches_theme_forward_vali
 def test_generate_research_replay_readout_artifact_rejects_unknown_kind() -> None:
     with pytest.raises(ValueError, match="unsupported_research_replay_readout_artifact_kind"):
         index_service.generate_research_replay_readout_artifact(artifact_kind="unknown")
-
-
-def test_research_replay_sandbox_shim_preserves_canonical_dispatcher_import_surface() -> None:
-    assert (
-        top_level_shim.generate_research_replay_readout_artifact
-        is index_service.generate_research_replay_readout_artifact
-    )

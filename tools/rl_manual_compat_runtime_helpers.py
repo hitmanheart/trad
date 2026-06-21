@@ -43,11 +43,13 @@ from zservices.training.training_activity_runtime import (
     upsert_active_training_task,
 )
 
-_REPORT_ROOT = Path("runtime_data/tmp/rl_high_budget_training")
-_REPORT_LAST_PATH = Path("runtime_data/tmp/rl_high_budget_training_last.json")
-_PROGRESS_LAST_PATH = Path("runtime_data/tmp/rl_high_budget_training_progress_last.json")
+_REPORT_ROOT = Path("runtime_data/tmp/rl_manual_compat_training")
 _MANUAL_COMPAT_REPORT_LAST_PATH = Path("runtime_data/tmp/rl_manual_compat_training_last.json")
 _MANUAL_COMPAT_PROGRESS_LAST_PATH = Path("runtime_data/tmp/rl_manual_compat_training_progress_last.json")
+_MANUAL_COMPAT_TOOL = "run_rl_manual_compat_training"
+_MANUAL_COMPAT_REQUEST_SOURCE = "tool.run_rl_manual_compat_training"
+_MANUAL_COMPAT_JOB_KEY = "rl_manual_compat_training"
+_MANUAL_COMPAT_KIND = "rl_manual_compat_training"
 _OFFLINE_EVAL_HISTORY_DIR = Path("runtime_data/trading_plan_offline_eval_history")
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _RECOVERABLE_ACTIVE_TASK_READ_EXCEPTIONS = (
@@ -96,12 +98,6 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     tmp.replace(path)
-
-
-def _write_json_with_aliases(primary_path: Path, payload: dict[str, Any], *alias_paths: Path) -> None:
-    _write_json(primary_path, payload)
-    for alias_path in alias_paths:
-        _write_json(alias_path, payload)
 
 
 def _call_with_runtime_helper_patches(
@@ -879,11 +875,15 @@ def _run_paired_same_pool_diagnostic_stage_with_runtime(
         return paired_same_pool_diagnostic_summary
 
     diagnostic_start_overrides = (
-        dict(initial_continue_overrides)
-        if initial_continue_overrides
-        else paired_same_pool_runtime["_build_continue_overrides_from_continue_source_snapshot"](
-            continue_source_snapshot=continue_source_snapshot,
-            traders=diagnostic_traders,
+        {}
+        if bool(args.disable_incumbent_continue)
+        else (
+            dict(initial_continue_overrides)
+            if initial_continue_overrides
+            else paired_same_pool_runtime["_build_continue_overrides_from_continue_source_snapshot"](
+                continue_source_snapshot=continue_source_snapshot,
+                traders=diagnostic_traders,
+            )
         )
     )
     diagnostic_schedule = paired_same_pool_runtime["_build_same_pool_paired_diagnostic_schedule"](
@@ -893,6 +893,7 @@ def _run_paired_same_pool_diagnostic_stage_with_runtime(
         stage1_timesteps=int(args.stage1_timesteps),
         stage2_timesteps=int(args.stage2_timesteps),
         eval_episodes=int(args.eval_episodes),
+        disable_incumbent_continue=bool(args.disable_incumbent_continue),
         continue_overrides_by_trader=diagnostic_start_overrides,
     )
     diagnostic_schedule_path = paired_same_pool_runtime["_GENERATED_SCHEDULE_DIR"] / (
@@ -903,7 +904,9 @@ def _run_paired_same_pool_diagnostic_stage_with_runtime(
         diagnostic_schedule_path.as_posix()
     )
     paired_same_pool_diagnostic_summary["start_source"] = (
-        "screening_selected_candidate" if initial_continue_overrides else "original_continue_source"
+        "selection_reuse_only_no_continue"
+        if bool(args.disable_incumbent_continue)
+        else ("screening_selected_candidate" if initial_continue_overrides else "original_continue_source")
     )
     if bool(args.dry_run):
         paired_same_pool_diagnostic_summary["status"] = "dry_run_planned"
@@ -1004,27 +1007,37 @@ def _extract_turnover_cost_ratio(evalm: dict[str, Any]) -> float | None:
     return _coerce_float(fee_ratio.get("realistic_with_min_commission"))
 
 
-def _build_legacy_release_gate_summary(promotion_decision: dict[str, Any]) -> dict[str, Any]:
+def _build_repeat_summary_digest(batch_node: dict[str, Any]) -> dict[str, Any]:
+    repeat_summary = batch_node.get("repeat_summary") if isinstance(batch_node.get("repeat_summary"), dict) else {}
+    if not repeat_summary:
+        return {}
     return {
-        "legacy_compare_promoted": (
-            bool(promotion_decision.get("legacy_compare_promoted"))
-            if promotion_decision.get("legacy_compare_promoted") is not None
-            else None
+        "repeat_primary_index": int(repeat_summary.get("primary_repeat_index") or 0),
+        "repeat_primary_run_id": str(repeat_summary.get("primary_run_id") or ""),
+        "repeat_primary_selection_mode": str(repeat_summary.get("primary_repeat_selection_mode") or ""),
+        "repeat_latest_index": int(repeat_summary.get("latest_repeat_index") or 0),
+        "repeat_latest_run_id": str(repeat_summary.get("latest_run_id") or ""),
+        "repeat_latest_selection_mode": str(repeat_summary.get("latest_repeat_selection_mode") or ""),
+        "repeat_best_index": int(repeat_summary.get("best_repeat_index") or 0),
+        "repeat_best_run_id": str(repeat_summary.get("best_repeat_run_id") or ""),
+        "repeat_best_net5": _coerce_float(repeat_summary.get("best_repeat_net5")),
+        "repeat_digest": (
+            f"primary#{repeat_summary.get('primary_repeat_index') or '-'}"
+            f"/{repeat_summary.get('primary_repeat_selection_mode') or '-'} "
+            f"latest#{repeat_summary.get('latest_repeat_index') or '-'}"
+            f"/{repeat_summary.get('latest_repeat_selection_mode') or '-'} "
+            f"best#{repeat_summary.get('best_repeat_index') or '-'}"
+            f"/net5={_coerce_float(repeat_summary.get('best_repeat_net5')):.6f}"
+            if _coerce_float(repeat_summary.get("best_repeat_net5")) is not None
+            else (
+                f"primary#{repeat_summary.get('primary_repeat_index') or '-'}"
+                f"/{repeat_summary.get('primary_repeat_selection_mode') or '-'} "
+                f"latest#{repeat_summary.get('latest_repeat_index') or '-'}"
+                f"/{repeat_summary.get('latest_repeat_selection_mode') or '-'} "
+                f"best#{repeat_summary.get('best_repeat_index') or '-'}"
+                "/net5=-"
+            )
         ),
-        "legacy_compare_reason": str(promotion_decision.get("legacy_compare_reason") or ""),
-        "release_gate_passed": (
-            bool(promotion_decision.get("release_gate_passed"))
-            if promotion_decision.get("release_gate_passed") is not None
-            else None
-        ),
-        "release_gate_hard_passed": (
-            bool(promotion_decision.get("release_gate_hard_passed"))
-            if promotion_decision.get("release_gate_hard_passed") is not None
-            else None
-        ),
-        "release_gate_decision_reason": str(promotion_decision.get("release_gate_decision_reason") or ""),
-        "release_gate_total_score": _coerce_float(promotion_decision.get("release_gate_total_score")),
-        "release_gate_score_delta": _coerce_float(promotion_decision.get("release_gate_score_delta")),
     }
 
 
@@ -1459,8 +1472,8 @@ def _build_training_vs_live_metric_summary(
         "high_budget_shell_reuses_training_entrypoint": True,
         "best_so_far_selection_basis": "compare_score",
         "compare_score_profitability_priority": "profitability_after_fee",
-        "formal_release_decision_basis": "unified_release_gate",
-        "note": "高预算只是正式训练外壳；compare_score 保留为历史对照，正式是否替换冠军由统一 release gate 决定。",
+        "formal_release_decision_basis": "model_gate",
+        "note": "高预算只是正式训练外壳；compare_score 保留为历史对照，正式是否替换冠军由 model_gate 决定；legacy release_gate 仅保留兼容留痕。",
         "latest_plan_input_consistency": {
             "status": str((plan_input_consistency or {}).get("status") or ""),
             "window_end": str((plan_input_consistency or {}).get("latest_plan_window_end") or ""),
@@ -1584,7 +1597,7 @@ def _build_high_budget_schedule(
             ]:
                 if key in override:
                     node[key] = override.get(key)
-    out["__high_budget_training__"] = {
+    manual_compat_meta = {
         "enabled": True,
         "selected_traders": list(traders),
         "formal_repeat_runs": int(formal_repeat_runs),
@@ -1599,8 +1612,9 @@ def _build_high_budget_schedule(
         "disable_shadow_reset": bool(disable_shadow_reset),
         "disable_incumbent_continue": bool(disable_incumbent_continue),
         "continue_override_traders": sorted(str(x) for x in continue_overrides.keys()),
-        "note": "高预算长跑：默认按 scratch challenger 从零训练，并统一放大正式/冷启动/shadow_reset 的训练预算；如需续训，必须显式打开。",
+        "note": "手工正式训练兼容外壳：默认按 scratch challenger 从零训练，并统一放大正式/冷启动/shadow_reset 的训练预算；如需续训，必须显式打开。",
     }
+    out["__manual_compat_training__"] = dict(manual_compat_meta)
     return out
 
 
@@ -1670,6 +1684,7 @@ def _build_same_pool_paired_diagnostic_schedule(
     stage1_timesteps: int,
     stage2_timesteps: int,
     eval_episodes: int,
+    disable_incumbent_continue: bool,
     continue_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     out = deepcopy(base_schedule)
@@ -1688,8 +1703,10 @@ def _build_same_pool_paired_diagnostic_schedule(
         node["eval_episodes"] = int(eval_episodes)
         node["shadow_reset_enabled"] = False
         node["registry_write_enabled"] = False
-        node["request_source"] = "tool.run_rl_high_budget_training"
+        node["disable_incumbent_continue"] = bool(disable_incumbent_continue)
+        node["request_source"] = _MANUAL_COMPAT_REQUEST_SOURCE
         node["request_purpose"] = "same_pool_paired_control"
+        node["compare_baseline_source"] = "selection_reuse_control"
         if str(observation_schema_version or "").strip():
             node["observation_schema_version"] = str(observation_schema_version).strip()
         override = continue_overrides.get(str(trader)) if isinstance(continue_overrides.get(str(trader)), dict) else {}
@@ -1699,13 +1716,15 @@ def _build_same_pool_paired_diagnostic_schedule(
             "force_continue_source",
             "force_continue_signature",
         ]:
-            if key in override:
+            if bool(disable_incumbent_continue):
+                node.pop(key, None)
+            elif key in override:
                 node[key] = override.get(key)
     out["__schedule_meta__"] = {
         "diagnostic_only": True,
         "diagnostic_kind": "same_pool_paired_control",
         "do_not_use_for_regular_weekly_training": True,
-        "tool": "run_rl_high_budget_training",
+        "tool": _MANUAL_COMPAT_TOOL,
         "registry_write_enabled": False,
     }
     out["__paired_same_pool_diagnostic__"] = {
@@ -1983,7 +2002,7 @@ def _build_invalid_screening_profile_report(*, screening_profile: dict[str, Any]
     return {
         "status": "blocked",
         "facts_only": True,
-        "tool": "run_rl_high_budget_training",
+        "tool": _MANUAL_COMPAT_TOOL,
         "reason": "invalid_screening_profile",
         "message": (
             "启用低预算多 seed 筛选时，必须同时提供 "
@@ -2463,7 +2482,7 @@ def _build_high_budget_pass_failure_report(
         "status": str(status),
         "facts_only": True,
         "batch_id": bid,
-        "tool": "run_rl_high_budget_training",
+        "tool": _MANUAL_COMPAT_TOOL,
         "reason": str(reason),
         "failed_pass_index": int(pass_index),
         "trader_types": list(traders),
@@ -2561,7 +2580,7 @@ def _build_high_budget_preflight_block_report(
         "status": "blocked",
         "facts_only": True,
         "batch_id": bid,
-        "tool": "run_rl_high_budget_training",
+        "tool": _MANUAL_COMPAT_TOOL,
         "reason": str(reason),
         "trader_types": list(traders),
         "base_schedule_path": str(base_schedule_path.as_posix()),
@@ -2699,7 +2718,7 @@ def _build_high_budget_success_report(
         "status": "success",
         "facts_only": True,
         "batch_id": bid,
-        "tool": "run_rl_high_budget_training",
+        "tool": _MANUAL_COMPAT_TOOL,
         "mode": "formal",
         "dry_run": bool(args.dry_run),
         "started_at_utc": str(run_started_at_utc),
@@ -2861,7 +2880,7 @@ def _build_progress_payload(
     now = _utc_now()
     progress_pct = round((completed / total) * 100.0, 2)
     return {
-        "tool": "run_rl_high_budget_training",
+        "tool": _MANUAL_COMPAT_TOOL,
         "batch_id": str(batch_id),
         "status": str(status),
         "reason": str(reason or ""),
@@ -2892,11 +2911,7 @@ def _build_progress_payload(
 
 
 def _write_progress(payload: dict[str, Any]) -> None:
-    _write_json_with_aliases(
-        _MANUAL_COMPAT_PROGRESS_LAST_PATH,
-        payload,
-        _PROGRESS_LAST_PATH,
-    )
+    _write_json(_MANUAL_COMPAT_PROGRESS_LAST_PATH, payload)
 
 
 def _build_active_high_budget_training_task_payload(
@@ -2911,7 +2926,7 @@ def _build_active_high_budget_training_task_payload(
 ) -> dict[str, Any]:
     return {
         "status": str(status),
-        "training_kind": "high_budget",
+        "training_kind": "manual_compat",
         "batch_id": str(bid),
         "targets": list(traders),
         "active_traders": list(payload.get("active_traders") or []),
@@ -2929,7 +2944,7 @@ def _build_active_high_budget_training_task_payload(
         "sequential_passes": int(args.sequential_passes),
         "current_pass_index": payload.get("current_pass_index"),
         "observation_schema_version": str(args.observation_schema_version or ""),
-        "result_path": str(report_path or _PROGRESS_LAST_PATH.as_posix()),
+        "result_path": str(report_path or _MANUAL_COMPAT_PROGRESS_LAST_PATH.as_posix()),
     }
 
 
@@ -3033,7 +3048,7 @@ def _publish_high_budget_progress_update(
     )
     _write_progress(payload)
     upsert_active_training_task(
-        job_key="rl_high_budget_training",
+        job_key=_MANUAL_COMPAT_JOB_KEY,
         task_id=str(bid),
         payload=_build_active_high_budget_training_task_payload(
             status=status,
@@ -3046,7 +3061,7 @@ def _publish_high_budget_progress_update(
         ),
     )
     if str(status).strip().lower() != "running":
-        remove_active_training_task(job_key="rl_high_budget_training", task_id=str(bid))
+        remove_active_training_task(job_key=_MANUAL_COMPAT_JOB_KEY, task_id=str(bid))
     return payload
 
 
@@ -3096,11 +3111,7 @@ def _finalize_stale_high_budget_progress(
 def _persist_high_budget_report(*, bid: str, report: dict[str, Any]) -> Path:
     report_path = _REPORT_ROOT / f"{bid}.json"
     _write_json(report_path, report)
-    _write_json_with_aliases(
-        _MANUAL_COMPAT_REPORT_LAST_PATH,
-        report,
-        _REPORT_LAST_PATH,
-    )
+    _write_json(_MANUAL_COMPAT_REPORT_LAST_PATH, report)
     return report_path
 
 
@@ -3127,11 +3138,7 @@ def _persist_and_print_screening_failure(
 
 
 def _exit_invalid_screening_profile(*, report: dict[str, Any]) -> int:
-    _write_json_with_aliases(
-        _MANUAL_COMPAT_REPORT_LAST_PATH,
-        report,
-        _REPORT_LAST_PATH,
-    )
+    _write_json(_MANUAL_COMPAT_REPORT_LAST_PATH, report)
     _print_terminal_summary(report)
     return 2
 
@@ -3143,8 +3150,8 @@ def _write_high_budget_receipt(
     payload: dict[str, Any],
 ) -> None:
     best_effort_write_run_receipt(
-        tool="run_rl_high_budget_training",
-        kind="rl_high_budget_training",
+        tool=_MANUAL_COMPAT_TOOL,
+        kind=_MANUAL_COMPAT_KIND,
         stage=str(stage),
         receipt_id=str(receipt_id),
         payload=dict(payload),
@@ -3268,7 +3275,7 @@ def _build_screening_failure_report(
         "status": str(status),
         "facts_only": True,
         "batch_id": bid,
-        "tool": "run_rl_high_budget_training",
+        "tool": _MANUAL_COMPAT_TOOL,
         "reason": str(reason),
         "trader_types": list(traders),
         "base_schedule_path": str(base_schedule_path.as_posix()),
@@ -3426,7 +3433,7 @@ def _build_trader_report(
         result_node=result,
         manifest_meta=manifest_meta,
     )
-    legacy_release_gate = _build_legacy_release_gate_summary(promotion_decision)
+    repeat_summary_digest = _build_repeat_summary_digest(batch_node)
     return {
         "status": status or "-",
         "run_id": str(result.get("run_id") or ""),
@@ -3454,7 +3461,7 @@ def _build_trader_report(
         "model_gate_decision": str(promotion_decision.get("decision") or ""),
         "model_gate_score": _coerce_float(promotion_decision.get("challenger_compare_score")),
         "model_gate_score_delta": _coerce_float(promotion_decision.get("compare_score_delta")),
-        "legacy_release_gate": legacy_release_gate,
+        **dict(repeat_summary_digest),
         "incumbent_artifact_id_before_run": str(manifest_meta.get("incumbent_artifact_id_before_run") or ""),
         "registry_incumbent_artifact_id_before_run": registry_before_artifact,
         "registry_incumbent_artifact_id_after_run": registry_after_artifact,

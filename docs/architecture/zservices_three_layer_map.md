@@ -10,12 +10,12 @@
 
 ## 当前治理状态
 
-- 最新只读规模快照（2026-06-20，北京时间）：排除 tests/runtime_data/trad_data/logs/htmlcov 后，全仓 Python `1184 files / 440745 lines`；`zservices=436 files / 220511 lines`，约占 `50.0%`。
-  - `zservices/preflight`：98 files / 46837 lines。已完成多组 canonical index 收口，后续继续从 readout-only / diagnostics 入口推进。
-  - `zservices/trading`：74 files / 50854 lines。核心交易计划生成链仍偏厚，当前只允许 facts-only diagnostics / metadata / artifact 组装壳下沉。
-  - `zservices/training`：57 files / 37610 lines。涉及训练 runtime、registry-finalization、metadata-schedule、evaluation-diagnostics 与 research-support；任何治理必须先走模型治理检查。
+- 最新只读规模快照（2026-06-21，北京时间）：排除 tests/runtime_data/trad_data/logs/htmlcov 后，全仓 Python `1172 files / 440624 lines`；`zservices=424 files / 220423 lines`，约占 `50.0%`。
+  - `zservices/preflight`：89 files / 46772 lines。已完成多组 canonical index 收口并退役顶层零消费者 shim，后续继续从 readout-only / diagnostics 入口推进。
+  - `zservices/trading`：72 files / 50840 lines。核心交易计划生成链仍偏厚，当前只允许 facts-only diagnostics / metadata / artifact 组装壳下沉。
+  - `zservices/training`：57 files / 37606 lines。涉及训练 runtime、registry-finalization、metadata-schedule、evaluation-diagnostics 与 research-support；任何治理必须先走模型治理检查。
   - `zservices/jobs`：43 files / 14939 lines。承载 scheduler 与任务编排，正式 request 统一消费者敏感；不自动迁移调度入口。
-  - `zservices/data`：45 files / 18847 lines。承载 download facade/core、gap-analysis、metadata/readiness；数据 SSOT 敏感，不自动迁移下载 Core 行为。
+  - `zservices/data`：44 files / 18842 lines。承载 download facade/core、gap-analysis、metadata/readiness；数据 SSOT 敏感，不自动迁移下载 Core 行为。
 - 无伤治理边界：
   - 不为降行数新建模块；
   - 不改消费者、调度、数据源、schema、latest/history/manifest；
@@ -30,6 +30,7 @@
   - `readout`：`zservices/preflight/readout/index_service.py`
   - `research_replay_sandbox`：`zservices/preflight/research_replay_sandbox/index_service.py`（仅覆盖 readout-only 子集）
   - `scheduler_preflight_guard`：`zservices/preflight/scheduler_preflight_guard/index_service.py`
+- 已退役 `preflight` 顶层兼容 shim（2026-06-21，北京时间）：`asset_manifest_index_service.py`、`context_hub_mongo_index_service.py`、`coverage_readiness_index_service.py`、`data_update_scheduler_preflight.py`、`governance_inventory_index_service.py`、`offline_eval_compare_index_service.py`、`readout_index_service.py`、`research_replay_sandbox_index_service.py`、`review_readout_index_service.py`；删除前已确认 runtime 零消费者，canonical 子域入口继续保留，并由 retired shim 护栏禁止回流。
 - 已补入口回归测试：
   - `tests/unit/zservices/preflight/test_asset_manifest_index_service.py`
   - `tests/unit/zservices/preflight/test_coverage_readiness_index_service.py`
@@ -45,6 +46,8 @@
   - 不改任何输出路径、schema、写盘语义、调度入口、latest/history/manifest；
   - 不自动深入 `formal_active`、`promotion_evidence`、`mixed_unclear` 或正式交易主链。
   - `research_replay_sandbox` 当前只收 `structure_intent_research_readout`、`theme_structure_research_readout`、`theme_structure_forward_validation` 三个 readout-only 入口；`distribution_*_backfill`、`distribution_r_track_isolated_training_*`、`distribution_t_track_plan_adjustment` 暂不纳入。
+- 2026-06-21 追加收口：`cloud_review_settings_page`、context_hub UI/diagnostics 与三个 research-only diagnostics CLI 已直接消费上述 canonical 子域入口；`tools/checks/no_scripts_imports_gate.py`、`build_structure_intent_phase1a_probe.py`、`build_weekly_s1_s3_readonly_probe.py` 的低风险 local import 已顶层化并由 AST 测试防回流。
+- 2026-06-21 追加收口 2：证据链新鲜度、D1/D2 证据链、fix-jiaqiang rootcause、held-quality shadow、style-fit shadow、weekly S1/S3 probe 等只读 diagnostics CLI 已收口到 `readout/index_service.py`；`build_structure_intent_phase1a_probe.py` 已收口到 `research_replay_sandbox/index_service.py` 的 public generator，不公开 phase1a 私有 helper。
 - 停止条件：
   - 需要移动正式消费者、修改调度主链、改变模型产物、改变数据 SSOT、改变交易/资金/仓位语义时，必须先单独做高风险方案与用户确认。
 
@@ -109,7 +112,7 @@
   - `cache_governance_inventory_service.py`
   - `cognitive_asset_manifest_service.py`
   - `context_hub_manifest_service.py`
-  - `context_hub_mongo_index_service.py`
+  - `context_hub_mongo/index_service.py`
   - `data_readiness_service.py`
   - `evaluation_asset_manifest_service.py`
   - `formal_fallback_inventory_service.py`
@@ -119,7 +122,6 @@
   - `raw_snapshot_coverage_audit_service.py`
 - `mixed_unclear`
   - `__init__.py`
-  - `data_update_scheduler_preflight.py`
   - `formal_evidence_summary_core_compacts.py`
   - `formal_evidence_summary_held_action.py`
   - `formal_evidence_summary_layers.py`
@@ -165,6 +167,7 @@
   - `trading_plan_offline_evaluation_service.py`
   - `trading_policy_tuning_batch_service.py`
 - `research_replay_sandbox`
+  - `replay/index_service.py`（canonical 聚合入口；收口 production-aligned replay、held-action replay sandbox、trading-plan backfill 的新消费者入口）
   - `held_action_replay_sandbox_service.py`
   - `production_aligned_replay_service.py`
   - `trading_plan_backfill_service.py`
@@ -177,14 +180,22 @@
 - `manifest_inventory_coverage`
   - 无。
 - `mixed_unclear`
-  - `__init__.py`
-  - `candidate_generation_config_registry.py`
+  - `__init__.py`（包标记；不作为治理目标）
+- `mainline_boundary_pause`
   - `candidate_generation_governance_service.py`
   - `candidate_generation_service.py`
   - `stock_selection_service.py`
   - `stock_selector_config_registry.py`
-  - `team_gate_long_window_compare_summary_helpers.py`
+- `canonical_subdomain_entrypoints`
+  - `candidate_generation_config/index_service.py`（canonical；旧 `candidate_generation_config_registry.py` 已删除）
+  - `team_gate_long_window_compare_summary/index_service.py`（canonical；旧 `team_gate_long_window_compare_summary_helpers.py` 已删除）
+  - `replay/index_service.py`（canonical；旧 `replay_tool_index_service.py` 已删除）
 - 本轮治理结论：
+  - `candidate_generation_config_registry.py` 的两个 scheduler 旧入口消费者已迁到 `candidate_generation_config/index_service.py`，旧 shim 已删除并纳入禁止回流护栏。
+  - `team_gate_long_window_compare_summary_helpers.py` 删除前已确认 runtime 零消费者，canonical 替代入口为 `team_gate_long_window_compare_summary/index_service.py`，旧 shim 已删除并纳入禁止回流护栏。
+  - `trading/replay/index_service.py` 已记录为 replay 子域 canonical 聚合入口；当前直接导入底层 replay service 的消费者固定在 allowlist（研究 CLI、scheduler 离线评估、Team Gate compare、replay 内部互调），新增消费者必须优先接 canonical。
+  - `candidate_generation_governance_service.py` 已复核为候选生成治理边界，当前保留显式 `HOLD / insufficient_samples` 行为，不做自动拆分。
+  - `candidate_generation_service.py`、`stock_selection_service.py` 与 `stock_selector_config_registry.py` 已复核为候选生成、选股 wrapper、selector registry/version 边界；直接影响 scheduler stock selection、正式 replay、auto promotion 或训练数据构造，暂停自动迁移。
   - `trading_plan_generation_service_generate.py` 当前剩余 10 个顶层函数已完成只读复核，均进入 reentry/risk/policy/position-sizing/exit-policy/order-builder/main-flow 暂停区。
   - 后续不得为了降低行数继续机械拆 `_generate.py`；只有新增事实证明某段仍是 facts-only diagnostics、metadata/artifact 组装或输出包装纯壳时，才允许小步下沉。
   - `trading_plan_generation_service_team_signals.py` 当前已完成只读复核：verify/readout 真实 helper 已由 `team_signals_verify.py` 承接，剩余主体进入 Team Signals 融合语义暂停区。
@@ -356,7 +367,6 @@
   - `error_status_handler.py`
   - `gap_analysis/audit.py`
   - `trad_data_asset_index/index_service.py`（canonical）
-  - `trad_data_asset_index_service.py`（legacy-compatible implementation/import surface）
   - `unified_data_status_service.py`
 - `web_async_adapters`
   - `data_download_web_service.py`
@@ -380,7 +390,8 @@
   - 正式下载 canonical 入口仍是 `download_facade.py -> unified_download_service.py -> core/unified_download_core.py`。
   - GapAnalysis 正式入口仍是 `gap_analysis_service.py` / `gap_analysis/service.py` 与 `gap_analysis/types.py`，mixins 是同一服务实现拆分，不是第二套入口。
   - 后续只允许优先收 readout/status/audit/web adapter 壳；下载 Core、metadata SSOT、schema、缓存/数据库写入、数据路径默认暂停。
-  - 2026-06-20：`trad_data_asset_index/index_service.py` 已作为 canonical 子域入口；`tools/diagnostics/rebuild_trad_data_asset_index.py`、`tools/diagnostics/query_trad_data_asset_index.py`、`zui/pages/system_overview_page.py` 的只读 readout，`zservices/data/data_download_web_service.py`、`zservices/data/stock_behavior_runtime.py` 的 best-effort asset-index refresh，以及 scheduler/training handler 的 best-effort asset-index 维护已改直接消费 canonical，并由 AST 防回流测试保护；旧 service 仅作为 canonical re-export 的兼容实现面保留。
+  - 2026-06-20：`trad_data_asset_index/index_service.py` 已作为 canonical 子域入口；`tools/diagnostics/rebuild_trad_data_asset_index.py`、`tools/diagnostics/query_trad_data_asset_index.py`、`zui/pages/system_overview_page.py` 的只读 readout，`zservices/data/data_download_web_service.py`、`zservices/data/stock_behavior_runtime.py` 的 best-effort asset-index refresh，以及 scheduler/training handler 的 best-effort asset-index 维护已改直接消费 canonical，并由 AST 防回流测试保护。
+  - 2026-06-21：`trad_data_asset_index_service.py` 的真实实现已迁入 `trad_data_asset_index/index_service.py`；旧 service 在确认 runtime 零消费者后删除，并纳入 retired shim 禁止回流护栏。
   - 2026-06-20：`data_download_web_service_helpers.py` 已确认只有 `data_download_web_service.py` 一个生产消费者；它是 `DataDownloadWebService` 内部 web adapter helper，不是新的下载入口，已由 AST 防回流测试保护。
   - 2026-06-20：`gap_analysis/audit.py` 已确认只被 `GapAnalysisService` 与 `gap_analysis/mixins/*` 内部消费；它是 GapAnalysis 内部审计 logger，不是外部 readout/service 入口，已由 AST 防回流测试保护。
   - 2026-06-20：`unified_data_status_service.py` 已确认当前生产消费面为 data web、data operation orchestration 与 UI readout；它是状态/缺口读板服务，不是 scheduler 或下载 Core 的替代入口，已由 AST 防回流测试保护。

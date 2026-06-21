@@ -134,3 +134,56 @@ def test_build_scene_workbench_rows_training_post_eval_prefers_formal_batch_last
     assert training_post_eval["upstream_label"] == "最近正式训练批次结果"
     assert "2026-05-27 12:00" in str(training_post_eval["upstream_display"])
     assert training_post_eval["recommend"] is True
+
+
+def test_build_scene_workbench_rows_training_post_eval_prefers_mainline_batch_over_evidence_latest(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    review_root = runtime_root / "review"
+    review_root.mkdir(parents=True, exist_ok=True)
+    tmp_dir = runtime_root / "tmp"
+    batch_dir = tmp_dir / "rl_training_batch"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+
+    (tmp_dir / "rl_training_batch_last.json").write_text(
+        json.dumps(
+            {
+                "status": "finished",
+                "finished_at_utc": "2026-05-28T12:00:00+00:00",
+                "batch_id": "evidence_batch_demo",
+                "mode": "formal",
+                "results_by_trader_type": {
+                    "explorer": {
+                        "planned": {"meta": {"request_purpose": "explorer_same_day_current_formal_baseline_evidence"}}
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (batch_dir / "mainline_batch.json").write_text(
+        json.dumps(
+            {
+                "status": "finished",
+                "finished_at_utc": "2026-05-27T12:00:00+00:00",
+                "batch_id": "formal_batch_demo",
+                "mode": "formal",
+                "results_by_trader_type": {
+                    "stable": {
+                        "planned": {"meta": {"request_purpose": "periodic_scratch_challenger"}}
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    rows = _build_scene_workbench_rows(runtime_root=runtime_root, review_root=review_root)
+    training_post_eval = next(row for row in rows if row["scene"] == "training_post_eval")
+
+    assert training_post_eval["upstream_label"] == "最近正式训练批次结果"
+    assert "2026-05-27 12:00" in str(training_post_eval["upstream_display"])
+    assert training_post_eval["recommend"] is True
