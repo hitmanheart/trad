@@ -11,7 +11,7 @@ from typing import Any
 
 _IMPORT_SURFACE_AUDIT_IMPORT_ERROR: BaseException | None = None
 try:
-    from zservices.preflight.import_surface_audit_service import (
+    from zservices.preflight.governance_inventory.index_service import (
         generate_import_surface_audit_report,
     )
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:

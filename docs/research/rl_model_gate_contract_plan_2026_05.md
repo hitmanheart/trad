@@ -7,39 +7,40 @@
 ## 结论小结（北京时间 2026-05-26 23:02）
 
 1. 本文不是新的正式主线，而是归档总方案 `docs/archive/fix-celue-1-archive.md` 之下保留的**历史专题子文档**。
-2. 当前最重要的结构性问题不是训练量，而是：
+2. 当前实施入口以 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/architecture/RL_TRAINING_GOVERNANCE.md` 与实际代码为准；本文只作只读追溯和历史决策对照，不得作为恢复旧 gate、旧训练参数或旧 business advisory 硬门的依据。
+3. 当前最重要的结构性问题不是训练量，而是：
    - `trader` 风格一套；
    - `reward / 训练参数` 一套；
    - `promotion gate` 又是一套；
    - 三者没有完全统一。
-3. 当前正式 `promotion_decision` 已暴露出职责混合：
+4. 当前正式 `promotion_decision` 已暴露出职责混合：
    - 一部分在回答“模型有没有进步”；
    - 一部分在回答“当前业务落地最近窗口是否顺风”；
    - 这两件事后续必须拆开。
-4. 自 `2026-05-26` 起，`V3-card-1` 已首轮落地到正式 `rl_model_gate_v2`：
+5. 自 `2026-05-26` 起，`V3-card-1` 已首轮落地到正式 `rl_model_gate_v2`：
    - trader-aware `window_score_ranges`
    - `soft_tol + hard_cap + compensation`
    - `120d recent market window` 已退回 `business_advisory`，不再作为正式硬门
    - `max_drawdown / win_rate / RAR / turnover_cost` 已改按 trader `primary window` 读取，不再回退成根节点总窗口硬门
    - `730d long horizon` 已退出训练页主表，`long_horizon_window_days` 不再作为正式 compare 主字段
    - `tools/replay_model_gate_v3.py` 只读重判工具
-5. 当前推荐方向已经固定：
+6. 当前推荐方向已经固定：
    - 正式 `current` 替换只由**纯 `RL` 模型门**决定；
    - `business advisory` 保留为只读参考，不阻断模型接班；
    - 高预算 replay、`score_delta_min` 冻结与 `4 trader` 统一正式重训都已完成；`2026-05-27` 起，`RL formal training` 的 early-stop 也已从正式训练主链退役。当前下一步不再是继续开跑，而是先拆清“模型真退步”和“回撤门/补偿带仍偏紧”的边界。
-6. `2026-05-27` 新增收口：
+7. `2026-05-27` 新增收口：
    - 正式代码已开始把“多出来的回撤值不值”从旧的“收益增量 + `RAR delta`”判法，切到 `profit_per_drawdown` 主导；
    - `RAR` 在 `model_gate` 中退为辅助 floor，不再担任“值不值”的主裁判；
    - `recent_120d` 仍只允许留在 `business advisory`，不得回流正式硬门。
-7. 同日继续收口：
+8. 同日继续收口：
    - 旧的僵硬 `hard_cap` 一票否决已降级；
    - `hard_cap` 继续保留为诊断留痕与极端回撤观察字段，但正式是否放行，不再由“超过 `hard_cap` 就直接失败”决定；
    - 只要 `soft_tol` 以上的回撤恶化，统一进入 `profit_per_drawdown + primary delta + RAR floor` 的“值不值”判定。
-8. `2026-05-27` 晚间继续收口：
+9. `2026-05-27` 晚间继续收口：
    - 正式 `promotion_decision.reason` 已切到 `model_gate_passed / model_gate_reason` 口径，不再继续把 `unified_release_gate_passed` 误当成正式主裁决；
    - `win_rate_delta`、`turnover_cost_delta` 已从 `model_gate` 的硬失败集合退为 `diagnostic_flags`，保留提示，但不再覆盖“收益更强且值不值成立”的正式晋级判断；
    - `release_gate_passed / release_gate_metric_breakdown` 继续只做历史兼容留痕，不再代表正式 `current` 替换结论。
-9. `2026-05-30` 新增只读复核结论：
+10. `2026-05-30` 新增只读复核结论：
    - 基于 `runtime_data/tmp/rl_training_batch_last.json` 中保留的 `challenger_compare_summary / incumbent_compare_summary`，按当前代码重放 `rl_model_gate_v2`，`stable / opportunistic` 都会通过现行 `RL-only model gate`；
    - 这说明前面不少“为什么它们没过门”的讨论，当前已经部分失效，不能再把旧 batch 里的历史判定口径直接当成现状；
    - 当前更需要盯的是“风格目标与真实持有行为是否一致”，而不是继续追旧的晋级失败原因。
@@ -53,8 +54,8 @@
 - 正式治理母文档：
   - `docs/architecture/RL_TRAINING_GOVERNANCE.md`
 - 当前约束：
-  - 本文负责设计、只读拆解、实施卡与实施后收口记录；
-  - 后续若再改正式治理文档或代码，必须先在本文和归档总帐 `docs/archive/fix-celue-1-archive.md` 中对照历史决策，再进入实现。
+  - 本文负责历史设计、只读拆解、实施卡与实施后收口记录；
+  - 后续若再改正式治理文档或代码，应先读当前正式入口与代码事实；本文只作为历史对照材料，不是新的变更前置审批或当前 SSOT。
 
 ## 1. 当前问题定义
 

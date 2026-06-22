@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 
@@ -151,6 +152,11 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
             {"zservices.preflight.raw_snapshot_coverage_audit_service"},
         ),
         (
+            "tools/checks/no_scripts_imports_gate.py",
+            "zservices.preflight.governance_inventory.index_service",
+            {"zservices.preflight.import_surface_audit_service"},
+        ),
+        (
             "tools/diagnostics/cognitive_review_smoke.py",
             "zservices.preflight.readout.index_service",
             {
@@ -188,6 +194,26 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
             "tools/diagnostics/build_weekly_s1_s3_readonly_probe.py",
             "zservices.preflight.readout.index_service",
             {"zservices.preflight.weekly_s1_s3_readonly_probe_service"},
+        ),
+        (
+            "tools/generate_weekly_evidence_progress_once.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.weekly_evidence_progress_service"},
+        ),
+        (
+            "tools/backfill_weekly_offline_eval_history.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.weekly_evidence_progress_service"},
+        ),
+        (
+            "tools/replay_weekly_offline_eval_history.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.weekly_evidence_progress_service"},
+        ),
+        (
+            "tools/refresh_bayes_evidence_closure.py",
+            "zservices.preflight.readout.index_service",
+            {"zservices.preflight.weekly_evidence_progress_service"},
         ),
         (
             "tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py",
@@ -280,3 +306,69 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
             violations.append(f"{relative_path}: imports {forbidden_module}")
 
     assert violations == []
+
+
+def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted() -> None:
+    root = Path(__file__).resolve().parents[4]
+    allowed_direct_imports = {
+        (
+            "tools/diagnostics/analyze_continuation_shadow_held_windows.py",
+            "zservices.preflight.structure_intent_phase1a_probe_service",
+        ),
+        (
+            "tools/diagnostics/build_held_action_formal_candidate_evidence.py",
+            "zservices.preflight.held_action_formal_candidate_evidence_service",
+        ),
+        (
+            "tools/diagnostics/build_held_action_h3_independent_override_readiness.py",
+            "zservices.preflight.held_action_h3_independent_override_readiness_service",
+        ),
+        (
+            "tools/diagnostics/cognitive_review_smoke.py",
+            "zservices.preflight.trading_plan_briefing_service",
+        ),
+        (
+            "tools/diagnostics/weekly_governance_review.py",
+            "zservices.preflight.weekly_governance_review_service",
+        ),
+        (
+            "tools/run_distribution_t_track_adjustment_once.py",
+            "zservices.preflight.distribution_t_track_plan_adjustment_service",
+        ),
+        (
+            "tools/run_distribution_t_track_adjustment_once.py",
+            "zservices.preflight.trading_plan_briefing_service",
+        ),
+        (
+            "tools/run_trader_plan_export_once.py",
+            "zservices.preflight.trading_plan_briefing_service",
+        ),
+    }
+    direct_service_pattern = re.compile(r"^zservices\.preflight\.[A-Za-z0-9_]+_service$")
+    scan_roots = [
+        root / "tools",
+        root / "zui",
+    ]
+
+    found: set[tuple[str, str]] = set()
+    for scan_root in scan_roots:
+        if not scan_root.exists():
+            continue
+        for path in sorted(scan_root.rglob("*.py")):
+            src = path.read_text(encoding="utf-8", errors="ignore")
+            if "zservices.preflight" not in src:
+                continue
+            tree = ast.parse(src, filename=str(path))
+            relative_path = path.relative_to(root).as_posix()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        module = str(alias.name or "")
+                        if direct_service_pattern.match(module):
+                            found.add((relative_path, module))
+                elif isinstance(node, ast.ImportFrom):
+                    module = str(node.module or "")
+                    if direct_service_pattern.match(module):
+                        found.add((relative_path, module))
+
+    assert found == allowed_direct_imports

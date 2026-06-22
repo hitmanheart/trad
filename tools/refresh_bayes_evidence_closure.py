@@ -93,7 +93,7 @@ def _run_replay_step(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _run_weekly_progress_step(args: argparse.Namespace) -> dict[str, Any]:
-    from zservices.preflight.weekly_evidence_progress_service import generate_weekly_evidence_progress_report
+    from zservices.preflight.readout.index_service import generate_weekly_evidence_progress_report
 
     rep = generate_weekly_evidence_progress_report(
         min_weeks_target=int(args.progress_min_weeks_target),

@@ -279,6 +279,7 @@ def test_build_paired_same_pool_diagnostic_availability_uses_runtime_helper_and_
             "stable": {"run_id": "run_stable"},
             "explorer": {"run_id": ""},
         },
+        continue_source_snapshot={},
         traders=["stable", "trend", "opportunistic", "explorer"],
     )
 
@@ -290,6 +291,32 @@ def test_build_paired_same_pool_diagnostic_availability_uses_runtime_helper_and_
     assert out["summary_update"] == {
         "available_traders": ["stable", "trend"],
         "missing_traders": ["opportunistic", "explorer"],
+    }
+
+
+def test_build_paired_same_pool_diagnostic_availability_falls_back_to_continue_source_snapshot() -> None:
+    out = _build_paired_same_pool_diagnostic_availability(
+        trader_reports={
+            "explorer": {"run_id": ""},
+        },
+        continue_source_snapshot={
+            "explorer": {
+                "compatible": True,
+                "artifact_id": "trader_rl_explorer_2026-06-17_rl_explorer_20260619_094003_130",
+                "manifest_path": "/app/runtime_data/training_runs/rl_explorer_20260619_094003_130/manifest.json",
+                "source": "registry",
+            }
+        },
+        traders=["explorer", "stable"],
+    )
+
+    assert out["available_compare_run_ids"] == {
+        "explorer": "rl_explorer_20260619_094003_130",
+    }
+    assert out["diagnostic_traders"] == ["explorer"]
+    assert out["summary_update"] == {
+        "available_traders": ["explorer"],
+        "missing_traders": ["stable"],
     }
 
 

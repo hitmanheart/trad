@@ -1,0 +1,109 @@
+"""
+文件路径：tests/unit/zservices/test_training_jobs_direct_consumer_guard.py
+文件名：test_training_jobs_direct_consumer_guard.py
+文件职责：防回流护栏；约束 tools/zui 新消费者不得继续扩散 zservices.training / zservices.jobs 直连导入。
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+
+
+def _collect_imports(*, module_prefix: str, pattern: re.Pattern[str]) -> set[tuple[str, str]]:
+    root = Path(__file__).resolve().parents[3]
+    scan_roots = [
+        root / "tools",
+        root / "zui",
+    ]
+    found: set[tuple[str, str]] = set()
+    for scan_root in scan_roots:
+        if not scan_root.exists():
+            continue
+        for path in sorted(scan_root.rglob("*.py")):
+            src = path.read_text(encoding="utf-8", errors="ignore")
+            if module_prefix not in src:
+                continue
+            tree = ast.parse(src, filename=str(path))
+            relative_path = path.relative_to(root).as_posix()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        module = str(alias.name or "")
+                        if pattern.match(module):
+                            found.add((relative_path, module))
+                elif isinstance(node, ast.ImportFrom):
+                    module = str(node.module or "")
+                    if pattern.match(module):
+                        found.add((relative_path, module))
+    return found
+
+
+def test_training_direct_consumers_stay_explicitly_allowlisted() -> None:
+    allowed_direct_imports = {
+        ("tools/build_sector_moneyflow_feature_research.py", "zservices.training.sector_moneyflow_feature_research_service"),
+        ("tools/build_stock_selection_factor_governance.py", "zservices.training.stock_selection_factor_governance_service"),
+        ("tools/build_stock_selection_quality_regime_slice.py", "zservices.training.stock_selection_quality_regime_slice_service"),
+        ("tools/build_stock_selection_quality_snapshot.py", "zservices.training.stock_selection_factor_governance_service"),
+        ("tools/build_stock_selection_quality_snapshot.py", "zservices.training.stock_selection_quality_regime_slice_service"),
+        ("tools/build_stock_selection_quality_snapshot.py", "zservices.training.stock_selection_quality_service"),
+        ("tools/build_stock_selection_quality_snapshot.py", "zservices.training.stock_selection_quality_weekly_rollup_service"),
+        ("tools/build_stock_selection_quality_weekly_rollup.py", "zservices.training.stock_selection_quality_weekly_rollup_service"),
+        ("tools/diagnostics/build_selector_pair_top10_symbol_diff.py", "zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service"),
+        ("tools/diagnostics/build_selector_pair_top10_symbol_diff.py", "zservices.training.stock_selection_quality_service"),
+        ("tools/diagnostics/show_rl_optuna_batch_progress.py", "zservices.training.training_activity_runtime"),
+        ("tools/diagnostics/train_held_action_shadow_supervised.py", "zservices.training.held_action_shadow_training_service"),
+        ("tools/replay_model_gate_v3.py", "zservices.training.rl_training_runtime_incumbent"),
+        ("tools/replay_model_gate_v3.py", "zservices.training.rl_training_runtime_promotion"),
+        ("tools/rl_manual_compat_registry_helpers.py", "zservices.training.rl_training_runtime_schedule"),
+        ("tools/rl_manual_compat_runtime_helpers.py", "zservices.training.rl_training_runtime_schedule"),
+        ("tools/rl_manual_compat_runtime_helpers.py", "zservices.training.training_activity_runtime"),
+        ("tools/run_optuna_lgbm_research_once.py", "zservices.training.lgbm_training_runtime"),
+        ("tools/run_optuna_research_once.py", "zservices.training.rl_training_runtime"),
+        ("tools/run_rl_manual_compat_training.py", "zservices.training.training_activity_runtime"),
+        ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime"),
+        ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_schedule"),
+        ("tools/run_rl_training_from_schedule.py", "zservices.training.training_activity_runtime"),
+        ("tools/show_rl_training_progress.py", "zservices.training.training_activity_runtime"),
+        ("tools/stock_selector_quality_repair_flow_helpers.py", "zservices.training.lgbm_training_runtime"),
+        ("tools/stock_selector_quality_repair_flow_helpers.py", "zservices.training.stock_selection_quality_service"),
+        ("tools/train_stock_selection_lgbm_ranker_ssot_p0.py", "zservices.training.lgbm_training_runtime"),
+        ("zui/pages/system_overview_page.py", "zservices.training.training_activity_runtime"),
+        ("zui/services/rl_training_data_service.py", "zservices.training.training_activity_runtime"),
+    }
+
+    found = _collect_imports(
+        module_prefix="zservices.training",
+        pattern=re.compile(r"^zservices\.training\.[A-Za-z0-9_]+$"),
+    )
+
+    assert found == allowed_direct_imports
+
+
+def test_jobs_direct_consumers_stay_explicitly_allowlisted() -> None:
+    allowed_direct_imports = {
+        ("tools/diagnostics/daily_workflow_smoke.py", "zservices.jobs.data_update_scheduler"),
+        ("tools/run_distribution_t_track_adjustment_once.py", "zservices.jobs.data_update_scheduler"),
+        ("tools/run_distribution_t_track_adjustment_once.py", "zservices.jobs.data_update_scheduler.task_defs"),
+        ("tools/run_trader_plan_export_once.py", "zservices.jobs.data_update_scheduler"),
+        ("tools/run_weekend_offline_eval_once.py", "zservices.jobs.data_update_scheduler"),
+        ("tools/submit_offline_compare_request_common.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
+        ("tools/submit_team_gate_long_window_compare_request.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
+        ("tools/submit_trading_policy_tuning_batch_request.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
+        ("zui/pages/data_management_page_modules/download_business_logic.py", "zservices.jobs.task_queue_manager"),
+        ("zui/pages/data_management_page_modules/download_business_logic.py", "zservices.jobs.unified_data_download_job"),
+        ("zui/pages/data_management_page_modules/simplified_download_tab.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
+        ("zui/pages/data_management_page_modules/today_download_status.py", "zservices.jobs.task_queue_manager"),
+        ("zui/pages/trading_plan_page.py", "zservices.jobs.data_update_scheduler.defaults"),
+        ("zui/pages/trading_plan_page.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
+        ("zui/pages/trading_plan_page_modules/trading_plan_page_workflow_readouts.py", "zservices.jobs.data_update_scheduler.defaults"),
+        ("zui/services/system_tools_data_service.py", "zservices.jobs.data_update_scheduler.defaults"),
+    }
+
+    found = _collect_imports(
+        module_prefix="zservices.jobs",
+        pattern=re.compile(r"^zservices\.jobs\.[A-Za-z0-9_\.]+$"),
+    )
+
+    assert found == allowed_direct_imports

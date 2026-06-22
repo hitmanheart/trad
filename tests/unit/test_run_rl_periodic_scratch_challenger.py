@@ -7,6 +7,7 @@ from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSIO
 from tools.run_rl_periodic_scratch_challenger import (
     _build_compare_baseline_completion_payload,
     _build_compare_baseline_mismatch_payload,
+    _build_explicit_compare_baseline_forbidden_payload,
     _build_periodic_scratch_challenger_schedule,
     _build_selection_artifact_preflight_payload,
     _resolve_algo_overrides_input,
@@ -336,6 +337,16 @@ def test_build_compare_baseline_completion_payload_blocks_running_explicit_basel
     ]
 
 
+def test_build_explicit_compare_baseline_forbidden_payload_blocks_same_day_mapping() -> None:
+    out = _build_explicit_compare_baseline_forbidden_payload(
+        raw_mapping="stable=rl_stable_same_day",
+    )
+
+    assert isinstance(out, dict)
+    assert out["reason"] == "explicit_compare_baseline_forbidden_for_periodic_scratch_challenger"
+    assert out["explicit_compare_baseline_run_id_by_trader"] == "stable=rl_stable_same_day"
+
+
 def test_build_selection_artifact_preflight_payload_blocks_when_schedule_drops_artifact() -> None:
     out = _build_selection_artifact_preflight_payload(
         traders=["stable"],
@@ -639,7 +650,7 @@ def test_main_blocks_when_registry_baseline_as_of_date_mismatches(tmp_path: Path
     assert payload["current_as_of_date"] == "2026-06-17"
 
 
-def test_main_uses_explicit_same_day_baseline_run_id_mapping_before_registry(tmp_path: Path, monkeypatch) -> None:
+def test_main_blocks_when_explicit_same_day_baseline_run_id_mapping_is_passed(tmp_path: Path, monkeypatch) -> None:
     repo_root = tmp_path / "repo"
     tmp_root = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
     base_schedule_path = repo_root / "config" / "training_schedule.json"
@@ -710,17 +721,12 @@ def test_main_uses_explicit_same_day_baseline_run_id_mapping_before_registry(tmp
 
     rc = m.main()
 
-    assert rc == 0
+    assert rc == 2
     report_files = list(tmp_root.glob("*.json"))
     assert report_files
     payload = json.loads(report_files[0].read_text(encoding="utf-8"))
-    assert payload["status"] == "planned"
-    schedule_path = repo_root / payload["generated_schedule_path"]
-    schedule = json.loads(schedule_path.read_text(encoding="utf-8"))
-    stable = schedule["stable"]
-    assert stable["compare_baseline_run_id"] == "rl_stable_same_day"
-    assert stable["compare_baseline_as_of_date"] == "2026-06-17"
-    assert stable["compare_baseline_source"] == "explicit_run_id"
+    assert payload["reason"] == "explicit_compare_baseline_forbidden_for_periodic_scratch_challenger"
+    assert payload["explicit_compare_baseline_run_id_by_trader"] == "stable=rl_stable_same_day"
 
 
 def test_main_blocks_when_explicit_same_day_baseline_run_is_not_completed(tmp_path: Path, monkeypatch) -> None:
@@ -776,4 +782,4 @@ def test_main_blocks_when_explicit_same_day_baseline_run_is_not_completed(tmp_pa
     report_files = list(tmp_root.glob("*.json"))
     assert report_files
     payload = json.loads(report_files[0].read_text(encoding="utf-8"))
-    assert payload["reason"] == "compare_baseline_not_completed_preflight"
+    assert payload["reason"] == "explicit_compare_baseline_forbidden_for_periodic_scratch_challenger"

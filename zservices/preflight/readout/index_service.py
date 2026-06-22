@@ -3,7 +3,7 @@
 文件名：index_service.py
 文件职责：
 - 作为 preflight/readout 子域的 canonical 入口；
-- 统一收口 review / cloud_review / held_action_score / rl_attribution / rl_step_c 的 import surface；
+- 统一收口 review / cloud_review / held_action_score / rl_attribution / rl_step_c / weekly evidence progress 的 import surface；
 - 不改变任何读板语义、输出路径或事实字段。
 """
 
@@ -87,6 +87,11 @@ from zservices.preflight.style_fit_shadow_report_service import (
     DEFAULT_SCAN_LIMIT as STYLE_FIT_DEFAULT_SCAN_LIMIT,
     generate_style_fit_shadow_report,
 )
+from zservices.preflight.weekly_evidence_progress_service import (
+    OUT_HIST_DIR as WEEKLY_EVIDENCE_PROGRESS_OUT_HIST_DIR,
+    OUT_LAST as WEEKLY_EVIDENCE_PROGRESS_OUT_LAST,
+    generate_weekly_evidence_progress_report,
+)
 from zservices.preflight.weekly_s1_s3_readonly_probe_service import (
     generate_weekly_s1_s3_readonly_probe_report,
 )
@@ -140,6 +145,8 @@ __all__ = [
     "STYLE_FIT_DEFAULT_OUTPUT_ROOT",
     "STYLE_FIT_DEFAULT_SCAN_LIMIT",
     "TRAD_DATA_ASSET_INDEX_READOUT_KEY",
+    "WEEKLY_EVIDENCE_PROGRESS_OUT_HIST_DIR",
+    "WEEKLY_EVIDENCE_PROGRESS_OUT_LAST",
     "catalog_ui_model_key_pattern",
     "describe_cloud_review_scene",
     "generate_d1d2_evidence_chain_report",
@@ -148,6 +155,7 @@ __all__ = [
     "generate_held_quality_for_team_gate_shadow",
     "generate_review_readout_artifact",
     "generate_style_fit_shadow_report",
+    "generate_weekly_evidence_progress_report",
     "generate_weekly_s1_s3_readonly_probe_report",
     "get_cloud_review_scene_catalog",
     "humanize_cloud_review_scene",

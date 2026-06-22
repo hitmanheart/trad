@@ -57,6 +57,35 @@ def test_generate_governance_inventory_dispatches_raw_snapshot_coverage(
     assert calls == [{"end_day": "2026-01-02", "lookback_years": 1.0, "write": False}]
 
 
+def test_generate_governance_inventory_dispatches_import_surface_audit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def _fake_generator(**kwargs: Any) -> dict[str, Any]:
+        calls.append(dict(kwargs))
+        return {"status": "ok", "inventory_kind": "import_surface_audit"}
+
+    monkeypatch.setattr(index_service, "generate_import_surface_audit_report", _fake_generator)
+
+    out = index_service.generate_governance_inventory(
+        inventory_kind="import_surface_audit",
+        project_root=tmp_path,
+        include_paths=["zservices"],
+        write=False,
+    )
+
+    assert out == {"status": "ok", "inventory_kind": "import_surface_audit"}
+    assert calls == [
+        {
+            "repo_root": tmp_path,
+            "include_paths": ["zservices"],
+            "write": False,
+        }
+    ]
+
+
 def test_generate_governance_inventory_rejects_unknown_kind() -> None:
     with pytest.raises(ValueError, match="unsupported_inventory_kind"):
         index_service.generate_governance_inventory(inventory_kind="unknown")

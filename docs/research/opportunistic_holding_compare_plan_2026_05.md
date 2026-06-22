@@ -4,6 +4,8 @@
 
 # opportunistic 正式持有/止盈最小 compare 方案
 
+> 当前状态（2026-06-21）：本文是 2026-05-17 的 research compare 方案和历史差异对照，只作只读追溯。当前 opportunistic 正式链路、持仓/止盈/退出口径和可执行 compare 入口，以 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/howto/evaluation_entrypoints.md` 与实际代码为准；不得把本文当作今天的正式改仓、改订单或恢复旧 trader 类逻辑的入口。
+
 ## 结论小结（北京时间 2026-05-17 21:41）
 
 1. 当前 opportunistic 正式持有/止盈主链，不在 `strategies/ai_traders/trader_opportunistic.py` 里。

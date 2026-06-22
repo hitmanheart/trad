@@ -24,7 +24,7 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = _parse_args()
-    from zservices.preflight.weekly_evidence_progress_service import generate_weekly_evidence_progress_report
+    from zservices.preflight.readout.index_service import generate_weekly_evidence_progress_report
 
     rep = generate_weekly_evidence_progress_report(min_weeks_target=int(args.min_weeks_target), write=(not bool(args.no_write)))
     print(json.dumps(rep, ensure_ascii=False, indent=2))

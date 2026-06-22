@@ -40,98 +40,27 @@
   - 不得把研究脚本误写成正式入口；
   - 不得把宿主机直跑结果当作正式 Docker 验收结论。
 
-### 4.1 工具治理前置筛选（新增）
+### 4.1 工具治理前置筛选
 
-- 在对 `tools/` 里的大文件做“瘦身 / 拆 helper / 下沉 service”之前，必须先回答一个更前置的问题：
-  - 这个脚本是否仍是当前项目需要的工具？
-  - 如果不是正式入口，它是否仍有明确的兼容、研究或诊断价值？
-  - 如果这些价值都不成立，它是否应先进入退役候选，而不是继续投入治理成本？
-- 默认治理顺序不是“看到大文件就拆”，而是：
-  - 先判断是否仍需存在；
-  - 再判断应保留为正式/兼容/研究诊断，还是进入退役候选；
-  - 只有确认仍值得长期保留的脚本，才继续做结构治理。
-- 人话：
-  - 先清无用脚本，再治理有用脚本，避免把时间花在已经过时的临时探针、历史残留或零消费者脚本上。
+- 治理大脚本前先判断“是否仍需存在”，再决定保留为正式、兼容、研究/诊断，还是进入退役候选。
+- 只有确认仍值得长期保留的脚本，才继续做瘦身、拆 helper 或下沉 service。
+- 退役前必须完成只读审计：引用方、当前消费者、分类、删除后是否损失当前回答能力。
 
 ### 4.2 `tools/` 脚本四分类口径
 
-- **正式保留**
-  - 已被 `README.md`、`docs/architecture/*`、`docs/howto/*` 或本文件明确点名为当前正式入口。
-- **兼容保留**
-  - 已不再是首选入口，但仍承担旧命令面、旧读板、旧调用方的兼容职责。
-- **研究/诊断保留**
-  - 不属于正式生产入口，但当前仍能回答研究、排查、只读诊断问题。
-- **退役候选**
-  - 不在 `README.md`、本文件、当前 howto / architecture 正式入口中；
-  - 当前调用方接近清零；
-  - 只在 `docs/archive/` 中出现，或根本没有当前入口文档；
-  - 继续保留只会增加认知噪声和误用风险。
+- **正式保留**：当前正式入口或长期复用工具。
+- **兼容保留**：旧命令面、旧读板或旧调用方仍需要。
+- **研究/诊断保留**：只读研究、排查、诊断仍有当前价值。
+- **退役候选**：无当前入口、无当前消费者，或只剩历史证据价值。
 
-### 4.3 默认退役候选信号
+### 4.3 退役治理状态
 
-- 命名为 `tmp_*.py` 的一次性探针/试验脚本；
-- 文件或说明里带 `legacy / deprecated / archive / compat`，但当前文档没有写明“为什么还要保留”；
-- 未登记到本文件、也未进入 `README.md` / 当前 howto / 当前架构文档的脚本；
-- 只在 `docs/archive/*.md` 里作为历史证据出现的脚本。
-
-### 4.4 退役前的最小只读审计
-
-- 删除或正式标注退役前，至少先做 4 件事：
-  - 检索 `README.md / docs/ / tools/readme-tools.md / tests/` 是否仍引用；
-  - 检索是否被其他 `tools/`、UI、scheduler 或运行时产物读板消费；
-  - 判断它属于正式、兼容、研究、诊断中的哪一类；
-  - 写清楚“若删除，会不会损失当前正式或人工复核的回答能力”。
-- 只读审计结论应优先落成：
-  - `正式保留`
-  - `兼容保留`
-  - `研究/诊断保留`
-  - `退役候选`
-- 在没有完成上述只读审计前，不建议对疑似历史残留脚本继续做大规模重构。
-
-### 4.5 `tmp_*.py` 首批退役候选清单（2026-06-18）
-
-- 本轮只读审计范围：
-  - `tools/` 下 18 个 `tmp_*.py`
-  - 合计约 `5388` 行
-- 审计结论：
-  - 当前统一归类为 `退役候选`
-  - 暂不删除；删除需单独确认
-- 归类理由：
-  - `README.md`、`docs/architecture/`、`docs/howto/`、本文件当前正式入口均未点名这些脚本
-  - `tests/`、`zservices/`、`zui/`、`share/`、`zinfra/`、`zcore/`、其他 `tools/` 中未检出当前代码消费者
-  - `runtime_data/`、`temp/` 中未检出基于脚本文件名的运行态引用
-  - 其中 `15` 个脚本只在 `docs/archive/fix-celue-1-archive.md` 中作为历史研究证据出现
-  - 另有 `3` 个 explorer 脚本连当前 archive 引用都没有，只剩文件自身头注释
-- 当前判断：
-  - 这批脚本的语义基本都是一次性 `probe / compare / shadow repair`
-  - 它们不属于当前正式入口，也不是现行兼容层
-  - 若后续确认 archive 已足够承接历史说明，优先进入删除确认批次，而不是继续做结构瘦身
-- 首批退役候选文件：
-  - `tmp_explorer_baseline_history_topk_replay_20260519.py`
-  - `tmp_explorer_current_topk_formal_probe_20260519.py`
-  - `tmp_explorer_topk_19d_value_probe_20260519.py`
-  - `tmp_stable_candidate_generation_lite_18d_probe_20260520.py`
-  - `tmp_stable_selector_boundary_feature_probe_20260520.py`
-  - `tmp_stable_selector_boundary_rerank_v2_20260520.py`
-  - `tmp_stable_selector_boundary_rerank_v3_20260520.py`
-  - `tmp_stable_selector_shadow_repair_v1_20260520.py`
-  - `tmp_stable_selector_transmission_probe_20260520.py`
-  - `tmp_trend_candidate_generation_challenger_18d_probe_20260520.py`
-  - `tmp_trend_normal_negative_window_profile_probe_20260520.py`
-  - `tmp_trend_ranker_feature_priority_probe_20260520.py`
-  - `tmp_trend_selector_propagation_probe_20260520.py`
-  - `tmp_trend_selector_rank_mismatch_probe_20260520.py`
-  - `tmp_trend_soft_gate_conditional_constraint_probe_20260520.py`
-  - `tmp_trend_soft_gate_promote_preflight_20260520.py`
-  - `tmp_trend_soft_gate_promote_scope_probe_20260520.py`
-  - `tmp_trend_soft_gate_rebalance_probe_20260520.py`
-- 删除前最后一问：
-  - 若删除这些脚本，当前是否还会损失正式主链、当前诊断页或人工复核入口的回答能力？
-  - 以本轮证据看：不会；损失的主要是历史阶段研究脚本原件，不是当前正式能力。
+- 一次性探针/试验脚本和旧检查脚本的删除、复核证据、防回流测试与回滚说明，统一看 `docs/tech_debt/tool_script_thinning.md`。
+- 本文件只保留工具目录当前读法，不展开删除流水和脚本清单，避免工具索引重新变成长审计报告。
 
 ## 5. 工具分层
 
-## 4.5 接口治理相关入口
+### 5.0 接口治理相关入口
 
 - **总契约入口**
   - `docs/architecture/PROJECT_CONTRACTS.md`

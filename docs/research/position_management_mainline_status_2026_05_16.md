@@ -2,6 +2,8 @@
 # 文件名：position_management_mainline_status_2026_05_16.md
 # 文件职责：收口 2026-05-16 当前仓位管理 / 持仓续航 / 止盈节奏主线状态，区分正式已生效、只读正向、已否定候选与保留研究项。
 
+> 当前状态（2026-06-21）：本文是 2026-05-16 仓位管理 / 持仓续航 / 止盈节奏的历史研究快照，只作只读追溯。当前正式仓位、TradingPolicy、RebalanceScheduler、ExitPolicy 和 Bayes/Kelly 边界，以 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/POSITION_GOVERNANCE.md`、`docs/howto/bayes_evidence_maintenance.md` 与实际代码为准；不得把本文中的阶段状态直接当作今天的生产默认或新任务入口。
+
 ## 1. 本文目标
 
 - 给后续推进一个统一读法，避免把正式行为、shadow、diagnostics、候选研究项混在一起。

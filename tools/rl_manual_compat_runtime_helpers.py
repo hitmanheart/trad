@@ -863,6 +863,7 @@ def _run_paired_same_pool_diagnostic_stage_with_runtime(
 
     diagnostic_availability = paired_same_pool_runtime["_build_paired_same_pool_diagnostic_availability"](
         trader_reports=trader_reports,
+        continue_source_snapshot=continue_source_snapshot,
         traders=traders,
     )
     available_compare_run_ids = dict(diagnostic_availability.get("available_compare_run_ids") or {})
@@ -2829,16 +2830,42 @@ def _build_initial_paired_same_pool_diagnostic_summary(*, requested: bool, dry_r
     }
 
 
+def _extract_training_run_id_from_reference(raw: Any) -> str:
+    text = str(raw or "").strip().replace("\\", "/")
+    marker = "runtime_data/training_runs/"
+    if marker in text:
+        tail = text.split(marker, 1)[1].lstrip("/")
+        return tail.split("/", 1)[0].strip()
+    match = re.search(r"(rl_(stable|trend|opportunistic|explorer)_\d{8}_\d{6}_\d+)", text)
+    return match.group(1) if match else ""
+
+
 def _build_paired_same_pool_diagnostic_availability(
     *,
     trader_reports: dict[str, dict[str, Any]],
+    continue_source_snapshot: dict[str, dict[str, Any]],
     traders: list[str],
 ) -> dict[str, Any]:
-    available_compare_run_ids = {
-        str(trader): str((node or {}).get("run_id") or "").strip()
-        for trader, node in trader_reports.items()
-        if str((node or {}).get("run_id") or "").strip()
-    }
+    available_compare_run_ids: dict[str, str] = {}
+    for trader in traders:
+        trader_key = str(trader)
+        report_node = trader_reports.get(trader_key) if isinstance(trader_reports.get(trader_key), dict) else {}
+        report_run_id = str((report_node or {}).get("run_id") or "").strip()
+        if report_run_id:
+            available_compare_run_ids[trader_key] = report_run_id
+            continue
+        continue_node = (
+            continue_source_snapshot.get(trader_key)
+            if isinstance(continue_source_snapshot.get(trader_key), dict)
+            else {}
+        )
+        if not bool((continue_node or {}).get("compatible")):
+            continue
+        fallback_run_id = _extract_training_run_id_from_reference(
+            (continue_node or {}).get("manifest_path") or (continue_node or {}).get("artifact_id") or ""
+        )
+        if fallback_run_id:
+            available_compare_run_ids[trader_key] = fallback_run_id
     diagnostic_traders = sorted(available_compare_run_ids.keys())
     return {
         "available_compare_run_ids": available_compare_run_ids,

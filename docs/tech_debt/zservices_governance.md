@@ -32,6 +32,8 @@
 - 已补 `docs/architecture/zservices_three_layer_map.md` 作为五域职责地图。
 - preflight 已完成多批 canonical consumer 收口与防回流护栏。
 - 2026-06-21 追加：`redis_readout_cache_service` 已纳入 `zservices.preflight.readout.index_service` canonical 导出；`zui/services/catalog_cache.py` 与 `tools/diagnostics/read_redis_readout_cache_status.py` 已迁移到 canonical 入口。`zui/pages/system_overview_page.py` 仍保留可选模块级降级导入，原因是页面层依赖 Redis 不可用时的 None 降级语义，后续若迁移必须单独验证 UI fallback。
+- 2026-06-21 追加：`import_surface_audit_service` 已纳入 `zservices.preflight.governance_inventory.index_service` canonical 导出；`tools/checks/no_scripts_imports_gate.py` 已迁移到 canonical 入口，并由 guard 防止回流到底层 service。本批只影响只读检查工具入口。
+- 2026-06-21 追加：`weekly_evidence_progress_service` 已纳入 `zservices.preflight.readout.index_service` canonical 导出；4 个周度证据进度相关工具消费者已迁移到 canonical 入口，并由 guard 防止回流到底层 service。本批只收口 facts-only 读板入口。
 - data/jobs/trading replay 已完成部分 canonical import surface 收口或 guard。
 - trading plan 生成链已锁定暂停区，防止为了降行数继续拆正式语义。
 
@@ -51,6 +53,39 @@
 - 训练 reward、observation、action、训练参数、registry、manifest/latest/history、模型产物。
 - data core、schema、缓存/数据库写入。
 - jobs 正式 request 消费者和调度入口。
+
+## 当前显式暂停的 preflight 直连消费者
+
+- `tools/diagnostics/analyze_continuation_shadow_held_windows.py` -> `structure_intent_phase1a_probe_service`：仍消费 phase1a 私有 helper，不扩大 `research_replay_sandbox` 到私有 helper 面。
+- `tools/diagnostics/build_held_action_formal_candidate_evidence.py` -> `held_action_formal_candidate_evidence_service`：formal candidate 证据入口，暂不自动迁移。
+- `tools/diagnostics/build_held_action_h3_independent_override_readiness.py` -> `held_action_h3_independent_override_readiness_service`：formal candidate adjacent 入口，暂不自动迁移。
+- `tools/diagnostics/cognitive_review_smoke.py`、`tools/run_distribution_t_track_adjustment_once.py`、`tools/run_trader_plan_export_once.py` -> `trading_plan_briefing_service`：交易简报与 T 轨相邻入口，迁移前需单独复核输出语义。
+- `tools/run_distribution_t_track_adjustment_once.py` -> `distribution_t_track_plan_adjustment_service`：T 轨入口，按当前治理边界暂停。
+- `tools/diagnostics/weekly_governance_review.py` -> `weekly_governance_review_service`：周治理聚合会写 `weekly_governance_review_last/history` 并触发多项治理产物，暂不纳入普通 readout 收口。
+- 以上暂停项已由 `tests/unit/zservices/preflight/test_preflight_canonical_index_consumer_guard.py` 显式 allowlist 防新增；新增 `preflight.*_service` 直连消费者应优先接 canonical 子域入口，确需保留必须补原因。
+
+## 当前显式暂停的 data 直连消费者
+
+- `zui/components/data_status_display.py`、`zui/mixins/download_mixin.py` -> `unified_data_status_service`：UI 状态读板与下载状态混合入口，迁移前需先定义 data/status canonical 边界。
+- `zui/pages/data_management_page.py`、`zui/pages/data_management_page_modules/*`、`tools/diagnostics/archive_sector_snapshot_once.py`、`tools/diagnostics/backfill_missing_date_snapshots.py` -> `data_download_web_service`：web adapter / 手动诊断入口，涉及下载 UI 行为，暂不自动迁移。
+- `zui/pages/data_management_page_modules/download_business_logic.py` -> `data_operation_service` / `unified_symbol_service`：数据操作与 symbol 服务入口，迁移前需确认不会改变下载参数、schema、缓存或数据库写入。
+- `zui/services/shared_resources.py`、`tools/diagnostics/date_range_smoke.py`、`tools/diagnostics/gap_analysis_smoke.py` -> `gap_analysis_service`：gap analysis UI/diagnostics 入口，后续可单独评估 readout/status canonical。
+- `zui/services/shared_resources.py` -> `unified_download_service`：下载 facade 资源入口，属于下载 Core 相邻边界，暂不自动迁移。
+- 以上暂停项已由 `tests/unit/zservices/data/test_data_direct_service_consumer_guard.py` 显式 allowlist 防新增；新增 `data.*_service` 直连消费者应优先接 data canonical/readout/status 子域入口，确需保留必须补原因。
+
+## 当前显式暂停的 training/jobs 直连消费者
+
+- `training` 直连面当前集中在 stock selection quality/factor governance、sector moneyflow research、RL/manual compat training、Optuna/LGBM/RL runtime、training activity progress、held action shadow training 与模型门禁回放工具。
+- `jobs` 直连面当前集中在 scheduler 手动触发、request inbox、task defs/defaults、UI 下载/交易页提交任务与 task queue manager。
+- 这些入口涉及训练运行、训练产物、模型门禁、正式 scheduler request 或 UI 任务提交；未完成模型治理 / 调度入口影响面分析前，不自动迁移。
+- 以上暂停项已由 `tests/unit/zservices/test_training_jobs_direct_consumer_guard.py` 显式 allowlist 防新增；新增 `training` / `jobs` 直连消费者应优先接 metadata/progress/readout 或 CLI-scheduler adapter 子域入口，确需保留必须补原因。
+
+## 当前显式暂停的 trading 直连消费者
+
+- `trading` 直连面当前集中在 trading plan generation/offline evaluation、promotion evidence、calibration/posterior、position sizing policy、Team Gate compare、production replay、stock selection/candidate generation、calendar、trade gate offline compare 与研究/临时 probe 脚本。
+- 这些入口涉及正式交易计划、持仓/仓位相关读法、研究 replay、promotion 证据或历史临时研究脚本；未完成正式主链影响面分析前，不自动迁移。
+- 已存在的 `trading/replay/index_service.py` 继续作为 replay canonical 入口；本轮不扩大到 target_position、orders、TeamSignals、PositionSizing、ExitPolicy 或 RL serving。
+- 以上暂停项已由 `tests/unit/zservices/test_trading_direct_consumer_guard.py` 显式 allowlist 防新增；新增 `trading.*_service` 直连消费者应优先接 facts-only diagnostics / metadata / artifact 或 canonical replay 子域入口，确需保留必须补原因。
 
 ## 业务不受影响边界
 

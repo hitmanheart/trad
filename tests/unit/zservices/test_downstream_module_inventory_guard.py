@@ -365,15 +365,10 @@ def test_readme_and_contracts_lock_idle_cash_deployment_as_budget_only_boundary(
     readme = Path("README.md").read_text(encoding="utf-8")
     contracts = Path("docs/architecture/PROJECT_CONTRACTS.md").read_text(encoding="utf-8")
     readme_snippets = [
-        "它当前只允许放宽 `buy_cap_effective`",
-        "不得新增股票、不得挑票、不得把任何 symbol 的正式 `target_position` 抬到超过 upstream target",
-        "TradingPolicy 正式 apply 调用边界：当前只允许作用在 canonical `default/team` 正式计划与离线评估回放",
-        "非 `default/team` 调用必须 `fail-closed` 原样返回",
-        "不会把\"无新信号\"误读成账户层主动清仓",
-        "显式退出必须完整计入 `diagnostics.trading_policy.effects.turnover_estimated.sell_forced`",
-        "`turnover_sell_budget_behavior_boundary` 当前应读成\"普通减仓推进速度限制仍在正式行为里，但只针对 non-forced reduce\"",
-        "当前 canonical `default/team` 路径里，若某只当前持仓票没有出现在 upstream 当日 signals",
-        "不再由 `TradingPolicy` 自动补写 `policy_hold_carry_forward / trading_policy_hold_carry_forward_without_exit_signal`",
+        "default/team plan 会在 signals 的基础上应用 TradingPolicy",
+        "详细字段、历史候选与只读退役项统一看 `docs/architecture/PROJECT_CONTRACTS.md`",
+        "TradingPolicy 只负责账户级预算、现金缓冲、换手与风险约束",
+        "不得改正式 `target_position`、订单、仓位、RL、selector 或 PositionSizing",
     ]
     contract_snippets = [
         "它当前只允许放松当日买入换手，不得新增股票、不得提高单票 `target_position`、不得抬高 `target_gross_exposure_after_policy_cash`",
@@ -395,10 +390,10 @@ def test_readme_and_contracts_lock_effective_generation_limits_as_budget_only_bo
     readme = Path("README.md").read_text(encoding="utf-8")
     contracts = Path("docs/architecture/PROJECT_CONTRACTS.md").read_text(encoding="utf-8")
     readme_snippets = [
-        "`generation_limits` / `effective_limits` 当前只允许根据 `market_env + TradingPolicy params` 推导当天总预算与下单上限",
-        "`target_gross_exposure_effective / max_orders_per_trader_effective`",
-        "它不得直接改单票 `target_position`",
-        "也不得绕开 `apply_trading_policy` 长成第二条 formal 行为链",
+        "default/team plan 会在 signals 的基础上应用 TradingPolicy",
+        "详细字段、历史候选与只读退役项统一看 `docs/architecture/PROJECT_CONTRACTS.md`",
+        "TradingPolicy 只负责账户级预算、现金缓冲、换手与风险约束",
+        "不得改正式 `target_position`、订单、仓位、RL、selector 或 PositionSizing",
     ]
     contract_snippets = [
         "Effective-generation-limits boundary",
@@ -452,8 +447,9 @@ def test_position_sizing_formal_default_stays_market_regime_overlay_in_docs_and_
     )
 
     required_readme_snippets = [
-        "PositionSizing 正式默认单票仓位模式切到 `market_regime_position_overlay_v1`",
-        "Bayes/Kelly 当前保留为研究/对比链，不再静默接管正式仓位",
+        "PositionSizing 当前正式职责收口为 `cap / shrink / fail-closed`",
+        "正式默认仍走 `market_regime_position_overlay_v1`",
+        "Bayes/Kelly 与 4-state candidate 只允许隔离 compare/诊断显式放行，不得静默接管正式仓位",
     ]
     required_contract_snippets = [
         "当前正式默认配置并不是 `auto/Bayes`",

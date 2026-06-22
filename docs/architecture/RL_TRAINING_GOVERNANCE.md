@@ -394,6 +394,9 @@
   - 当前职责：
     - 只在已经有方向证据、且 fairness confirm 不反对时，正式挑战当前冠军
     - 允许进入统一 `model_gate / registry_write_gate`
+  - 当前入口边界：
+    - `periodic_scratch_challenger` 只允许挑战当前 registry incumbent
+    - same-day fair confirm / evidence baseline 不得通过 `--compare-baseline-run-id-by-trader` 从这条入口进入
   - 当前默认训练量：
     - 继续用接近正式预算：`1000000 + 400000`
     - repeat 沿 base schedule；若正式配方要求 repeat，不得为省时直接砍掉 confirm 证据

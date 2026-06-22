@@ -352,6 +352,24 @@ def _build_compare_baseline_completion_payload(
     }
 
 
+def _build_explicit_compare_baseline_forbidden_payload(
+    *,
+    raw_mapping: str,
+) -> dict[str, Any] | None:
+    text = str(raw_mapping or "").strip()
+    if not text:
+        return None
+    return {
+        "status": "blocked",
+        "reason": "explicit_compare_baseline_forbidden_for_periodic_scratch_challenger",
+        "explicit_compare_baseline_run_id_by_trader": text,
+        "note": (
+            "periodic scratch challenger 只允许挑战当前 registry incumbent；"
+            "same-day fair confirm / evidence baseline 不得通过这条正式 challenger 入口进入。"
+        ),
+    }
+
+
 def _build_selection_artifact_preflight_payload(
     *,
     traders: list[str],
@@ -564,6 +582,13 @@ def main() -> int:
         compare_baseline_source_by_trader,
     ) = _resolve_compare_baseline_by_trader(traders=traders)
     explicit_baseline_raw = str(args.compare_baseline_run_id_by_trader or "").strip()
+    explicit_baseline_forbidden = _build_explicit_compare_baseline_forbidden_payload(
+        raw_mapping=explicit_baseline_raw,
+    )
+    if isinstance(explicit_baseline_forbidden, dict):
+        _write_json(report_path, explicit_baseline_forbidden)
+        print(json.dumps(explicit_baseline_forbidden, ensure_ascii=False, indent=2))
+        return 2
     if explicit_baseline_raw:
         (
             compare_baseline_run_id_by_trader,

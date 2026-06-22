@@ -69,11 +69,18 @@
 - 当前基础特征版本：`stock_selection_supervised_features_v1`
 - 当前标签版本：`style_fit_shadow_label_trader_aligned_v1`
 - 当前结构：`stable / trend / opportunistic / explorer` 各自 1 个监督式影子模型，可共享基础特征主干，也可按 trader 增减特征列。
-- 当前正式用途：在监督式来源、模型、单票特征、标定信息齐全时，小权重混入 LGBM 主分。
+- 当前正式用途：在监督式来源、模型、单票特征、标定信息齐全时，小权重混入 LGBM 主分；当前默认 `style_fit_formal_blend_weight=0.10`。
 - 回退纪律：
-  - 缺模型、缺单票特征、缺标定或来源不是 `supervised_shadow_model` 时，回退纯 LGBM 分位排序。
+  - 正式混分启用时，缺模型、缺单票特征、缺标定或来源不是 `supervised_shadow_model`，必须 fail-fast 并写明缺口，禁止回退纯 LGBM 分位排序冒充混分结果。
+  - 监督式 shadow 重训失败时，必须保留上一版成功 shadow 元数据并显式写 `style_fit_shadow_status=stale_previous_version_kept`，禁止清空 registry / manifest 追踪字段。
   - 禁止回退旧启发式规则。
   - 禁止直接进入真钱裁决或 RL 真值标签。
+- 训练与读板纪律：
+  - 正式 `stock_selection` 成功写出完整 4-trader canonical 快照后，才允许刷新 `runtime_data/tmp/style_fit_shadow_report_last.json`；partial trader 快照必须显式跳过刷新。
+  - 若当前 formal selector current 是 registry `current` 组装出的 4-trader mixed current，则 formal `style_fit shadow` retrain 也必须按这个 mixed current 一次性产出 4 个 trader 的 shadow artifact。
+  - 监督式 `style_fit shadow` 的训练标签为 `style_fit_shadow_label_trader_aligned_v1`；`sample_weight_policy_by_trader / sample_weight_summary_by_trader` 必须留痕。
+  - `style_fit_shadow_report(supervised_bound)` 只读监督式模型推理结果；模型缺失、加载失败或单票特征不可用时，只能显式写 `missing_supervised_shadow_model`。
+  - 缺 trader 级标定信息时，只能显式写 `missing_supervised_calibration` 并降低证据等级，不得回退固定人工归一化。
 - registry metadata 必须能追踪：
   - `style_fit_source_mode`
   - `style_fit_shadow_version_id`
@@ -81,9 +88,7 @@
   - `style_fit_shadow_artifact_path`
   - `style_fit_shadow_status`
   - `style_fit_shadow_refreshed_at`
-- formal retrain 约束：
-  - 若当前 formal selector current 是 registry `current` 组装出的 4-trader mixed current，则 formal `style_fit shadow` retrain 也必须按这个 mixed current 一次性产出 4 个 trader 的 shadow artifact。
-  - 不允许默认退化成`只吃某个 targeted manifest`的单 trader shadow，并把该结果冒充 formal current 对应的正式 shadow。
+- formal retrain 约束：不允许默认退化成`只吃某个 targeted manifest`的单 trader shadow，并把该结果冒充 formal current 对应的正式 shadow。
 
 ### 2.3 `held_action_shadow_supervised`
 

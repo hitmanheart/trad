@@ -23,7 +23,7 @@ from typing import Any
 def _refresh_derived_reports() -> None:
     """Refresh facts-only derived SSOTs after backfill writes new history windows."""
 
-    from zservices.preflight.weekly_evidence_progress_service import generate_weekly_evidence_progress_report
+    from zservices.preflight.readout.index_service import generate_weekly_evidence_progress_report
     from zservices.trading.market_env_trader_weight_calibration_service import (
         generate_market_env_trader_weight_policy_report,
     )

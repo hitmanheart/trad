@@ -53,6 +53,12 @@
 - 2026-06-21 追加收口 5：出货风险 `D/R轨` 已继续从 `trading_plan_brief`、`review_case_pack`、`promotion review`、`cloud_review_payload` 与 `offline_eval_compare/index_service.py` canonical dispatcher 移除，为后续物理删除完成消费者清零。
 - 2026-06-21 追加收口 6：出货风险 `D/R轨` 已完成消费者复核、Git 追踪确认与回滚说明；D轨 producer/backfill/formal pre-review、R轨 producer/runner/readout、手动 runner 与专属测试已物理删除。当前仅保留历史 runtime JSON 与研究卡追溯，不得作为当前入口。
 - 2026-06-21 追加收口 7：`redis_readout_cache_service.py` 已纳入 `readout/index_service.py` canonical 导出；`zui/services/catalog_cache.py` 与 `tools/diagnostics/read_redis_readout_cache_status.py` 已迁移到 canonical 入口，并由 canonical consumer guard 防回流。`zui/pages/system_overview_page.py` 暂保留可选模块级降级导入，避免改变 Redis 不可用时的 UI fallback。
+- 2026-06-21 追加收口 8：`import_surface_audit_service.py` 已纳入 `governance_inventory/index_service.py` canonical 导出；`tools/checks/no_scripts_imports_gate.py` 已迁移到 canonical 入口，并由 canonical consumer guard 防回流。本批仅收口只读检查工具 import surface，不改变扫描口径、输出 schema、写盘语义或正式消费者。
+- 2026-06-21 追加收口 9：`weekly_evidence_progress_service.py` 已纳入 `readout/index_service.py` canonical 导出；`tools/generate_weekly_evidence_progress_once.py`、`tools/backfill_weekly_offline_eval_history.py`、`tools/replay_weekly_offline_eval_history.py` 与 `tools/refresh_bayes_evidence_closure.py` 已迁移到 canonical 入口，并由 canonical consumer guard 防回流。本批只替换 weekly progress 的 facts-only 读板入口，不改变回填/重放、校准、posterior 或 promotion evidence 调用语义。
+- 2026-06-21 追加护栏：剩余 `tools/zui` 中 8 个 `preflight.*_service` 直连消费者已显式 allowlist，原因集中在 T 轨、formal candidate、交易简报、phase1a 私有 helper 与 weekly governance；新增直连会触发 canonical consumer guard。当前不为追求收口覆盖率强迁这些敏感入口。
+- 2026-06-21 追加护栏：`tools/zui` 中既有 `data.*_service` 直连消费者已显式 allowlist，原因集中在下载 UI/web adapter、data status、gap analysis 与下载 Core 相邻边界；新增直连会触发 data consumer guard。当前不改下载 Core、metadata SSOT、schema、缓存或数据库写入。
+- 2026-06-21 追加护栏：`tools/zui` 中既有 `training` / `jobs` 直连消费者已显式 allowlist，原因集中在训练运行、模型门禁回放、训练进度、scheduler request inbox、task defaults 与 UI 任务提交；新增直连会触发 training/jobs consumer guard。当前不改 reward、observation、action、registry、manifest/latest/history、模型产物或正式 scheduler request 入口。
+- 2026-06-21 追加护栏：`tools/zui` 中既有 `trading.*_service` 直连消费者已显式 allowlist，原因集中在交易计划、离线评估、promotion evidence、calibration/posterior、Team Gate compare、replay、stock selection、calendar 与研究 probe；新增直连会触发 trading consumer guard。当前不改 target_position、orders、TeamSignals、PositionSizing、ExitPolicy 或 RL serving。
 - 停止条件：
   - 需要移动正式消费者、修改调度主链、改变模型产物、改变数据 SSOT、改变交易/资金/仓位语义时，必须先单独做高风险方案与用户确认。
 

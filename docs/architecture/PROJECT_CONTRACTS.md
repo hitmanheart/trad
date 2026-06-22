@@ -231,14 +231,9 @@
 0.0F1 `INDEX_MINUTE_30M` 指数 30 分钟退役契约（2026-06-11，强约束）
 - 当前正式语义
   - `INDEX_MINUTE_30M` 是历史遗留数据类型；由于 Tushare `idx_mins` 当前账号无权限，已退出默认日更、专项补数、数据检查、研究候选和正式/影子消费者。
-  - 完整退役契约已迁到 `docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md` 的 `INDEX_MINUTE_30M` 章节；本文只保留稳定 marker 和红线。
-  - DataType：`DataType.INDEX_MINUTE_30M = "index_minute_30m"`；频率固定 `30min`；SSOT 路径 `trad_data/unified/raw/index/minute_30m/{symbol}_minute_30m.csv`；`time_grid_version=cn_a_share_index_30m_v1`。
-  - 默认日更禁止纳入 `DAILY_UPDATE_DATA_TYPES`；非阻断日更禁止纳入 `DAILY_UPDATE_NON_BLOCKING_DATA_TYPES`；专项补数 / 回填 / 数据检查不得触发 `idx_mins`。
-  - `zservices/market_env/market_index_risk_facts_service.py` 只允许输出 `index_minute_30m_read.status=retired`；`zservices/market_env/validation_report_service.py` 只允许输出 retired/unavailable 诊断。
-  - `zservices/preflight/distribution_risk_fact_service.py` 的 30 分钟确认候选必须为 retired，不得读取分钟文件生成分数。
-  - `zservices/data/unified_data_status_service.py` 默认 metadata 状态检查不得包含 `INDEX_MINUTE_30M`；只有显式传入该类型时，才允许做历史只读 metadata 展示。
+  - 完整退役契约、DataType、历史路径、metadata、生产者和消费者边界统一看 `docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md` 的 `INDEX_MINUTE_30M` 章节；本文只保留稳定 marker 和红线。
+  - 主红线：默认日更、专项补数、回填、数据检查和研究候选不得触发 `idx_mins`；只读报告必须暴露 `status=retired`、`index_minute_30m_available=false` 和 `reason=idx_mins_permission_unavailable_retired` 或等价诊断。
   - 禁止新增 `index_30m_facts_` 或 `index_minute_30m_shadow_` 新字段；禁止影响 `stock selection`、`TradingPolicy`、`PositionSizing`、`Team Gate`、订单构建、scheduler 主循环、RL observation/reward/action/training label、MarketEnv active 模型训练与 serving。
-  - 只读报告必须暴露 `status=retired`、`index_minute_30m_available=false` 和 `reason=idx_mins_permission_unavailable_retired` 或等价诊断；缺失不得填 0，不得冒充正常样本，不得导致正式交易计划生成失败。
   - 若未来要恢复该数据或替换为其他日内数据源，必须另起高风险任务，补齐数据权限、生产者、消费者、模型版本、feature profile、latest/history/manifest、失败回退、离线对照和人工确认。
 0.0G `fix-learn-1` 结构意图 research-only 产物口径（2026-05-13，强约束）
 - 当前正式语义
@@ -580,32 +575,18 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 只要是覆盖 `stable / trend / opportunistic / explorer` 四个 trader 的正式周训，并且四个 trader 都成功产出模型，就允许自动晋级。
   - 跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须在 UI 给出"已知悉"通知。
   - UI 的 ack 仅表示"人已看到"，不阻塞已生效版本，也不回退已生效版本。
-  - 自 `2026-04-17` 起，正式 selector manifest / registry metadata 还必须继续绑定 `style_fit shadow` 的最小追踪字段：
-    - manifest：`style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_trained_at / style_fit_shadow_status`
-    - registry `current.metadata`：在上述字段基础上继续追加 `style_fit_shadow_refreshed_at`
-    - 当前 `style_fit_source_mode` 只允许写 `supervised`；历史旧值或缺字段必须在 registry bootstrap / adopt 时规范化到监督式 shadow 元数据；旧人工规则不得作为正式技术选项。
-  - 当前自动维护纪律（2026-04-17 起）：
-    - 正式 `stock_selection` 成功写出完整 4-trader canonical 快照后，必须自动刷新 `runtime_data/tmp/style_fit_shadow_report_last.json`
-    - 若当天只是 partial trader 快照，必须显式跳过刷新，禁止用半成品覆盖正式 `last`
-    - 周训阶段若监督式 shadow 尚未刷新，必须写明 `supervised_shadow_pending_refresh_wait_daily_stock_selection`，不得把"旧选股快照 + 新 selector registry"硬拼成新的影子读板
-    - full-scope 正式周训成功后，允许复用正式 `stock_selection_history` 与统一监督特征工具重训监督式 `style_fit shadow`；成功时必须把 `style_fit_source_mode` 切到 `supervised` 并更新 `style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_trained_at / style_fit_shadow_status`
-    - 若当前 formal selector current 来自 `runtime_data/stock_selector_registry__global.json::current` 的 4-trader mixed context，则这次 formal `style_fit shadow` retrain 也必须以该 mixed context 为训练上下文：按 current 的 per-trader `model_path / feature_scope / label_version / metadata` 一次性产出 `stable / trend / opportunistic / explorer` 四个 trader 的监督式 shadow。禁止默认降级成"只吃某个 targeted manifest"的单 trader retrain，并把结果覆盖 formal current 对应的正式 shadow。
-    - 若某次监督式 `style_fit shadow` 重训失败，必须保留上一版成功 shadow 元数据并显式写 `style_fit_shadow_status=stale_previous_version_kept`；禁止清空 registry / manifest 里的 shadow 追踪字段
-    - 自 `2026-04-18` 起，正式 registry / manifest 若缺少上述 `style_fit shadow` 追踪字段，必须在下一次 registry bootstrap / adopt 时自动补齐，禁止让 UI、读板或 AI 只能靠运行时猜测当前 shadow 来源
-    - 自 `2026-04-19` 起，监督式 `style_fit` 已进入正式排序小权重混分：只允许消费 `supervised_shadow_model` 来源，默认 `style_fit_formal_blend_weight=0.10`，正式 `scores` 表示混分后的最终排序分；原始 LGBM 分、LGBM 分位、`style_fit` 分、最终分和缺失原因必须留在 diagnostics。若正式 blend 权重 > 0 但对应 trader 的 shadow 模型或逐票预测缺失，正式选股必须返回明确错误并阻断本次排序，禁止保留纯 LGBM 排序冒充混分结果。禁止再保留 `style_fit` 专用 compare 总分服务。
-    - 正式混分缺失策略：当前 trader 没有监督式模型、单票特征缺失、标定缺失或来源不是 `supervised_shadow_model` 时，候选票必须 fail-fast，不得回退纯 LGBM 分位排序，不得回退旧人工启发式 `_style_fit`，不得把缺证据包装成 `fit`。
-    - `stock_basic` 行业快照属于按时间点读取的事实源：正式推理、训练数据集和账户暴露读板默认只能使用 `snapshot_yyyymmdd <= as_of_yyyymmdd` 的最新快照。近未来版本只允许显式研究/测试兼容参数打开，正式链不得用未来快照补缺，否则会形成时间穿越数据污染。
-    - `supervised_source_guard` 为硬前置：`runtime_data/stock_selector_registry__global.json` 的 `current.metadata.style_fit_source_mode`、`style_fit_shadow_artifact_path` 与 `runtime_data/tmp/style_fit_shadow_report_last.json.style_fit_source_mode` 必须同时指向 `supervised`；任一缺失、非监督式或互相矛盾，都只允许视为研究线索，禁止做正式晋级判断。
-    - `style_fit_shadow_report(supervised_bound)` 只回答候选是否符合对应 trader 风格：先看 4 个 trader 的 `style_fit_bucket`，再看各自 `top_candidates[*].style_fit_bucket` 分布。
-    - 自 `2026-04-18` 起，`style_fit_shadow_report(supervised_bound)` 必须消费监督式 shadow 模型推理结果，并在候选项写明 `style_fit_score_source=supervised_shadow_model`；监督式模型缺失、加载失败或单票特征不可用时，只能显式写 `missing_supervised_shadow_model`，不得回退旧人工规则。
-    - 自 `2026-04-18` 起，监督式 `style_fit shadow` 的训练标签升级为 `style_fit_shadow_label_trader_aligned_v1`：每个 trader 的 shadow 模型必须按自身 LGBM 标签语义构造训练目标，`opportunistic` 对齐 `asymmetric_offense_v2`，`explorer` 对齐 `structural_repair_v1`；禁止继续把 4 个 trader 都当成普通 `open_open_return_v1` 回归。
-    - 自 `2026-04-19` 下午起，监督式 `style_fit shadow` 训练还必须显式留痕 `sample_weight_policy_by_trader / sample_weight_summary_by_trader`：默认 `stable / trend / opportunistic=uniform_v1`，`explorer=explorer_repair_focus_v1`。`explorer_repair_focus_v1` 只允许在现有监督式训练链里通过样本权重强调"修复区间、止跌回稳、适度错杀后修复"的历史样本，并压低"过热追涨、未止跌前接入、过于平滑的稳健强票"样本；禁止为此新开第二套 selector 或第二套风格总分。
-    - 自 `2026-04-18` 起，监督式 `style_fit shadow` 继续保持"4 个 trader = 4 个独立影子模型"的结构：允许共享基础特征主干，但必须允许按 trader 补个性化特征列，并在模型 artifact / manifest 写明 `feature_cols_by_trader` 与 `label_spec_by_trader`。
-    - `style_fit_shadow_report(supervised_bound)` 读取监督式分数时，必须优先按该 trader 模型自己的训练分布做分数标定；artifact 缺少 trader 级标定信息时，只能显式写 `missing_supervised_calibration` 并降低证据等级，不得回退固定人工归一化。
-    - `selector_money_first_v2_aux_read` 只做辅助真钱读板，不得替代风格主证据：统一复用正式 `stock_selection_quality` 的 `acceptance_summary.final_score_layer.by_trader[*].weighted_total_score`、`weighted_money_layer.by_trader[*].weighted_top10_avg_return`、`breadth_layer` 与 `pool_health_layer`。
-    - 旧的 `style_fit` 专用 compare 入口与计划层专项复核入口均已退役；不得为 `style_fit` 保留第二套选股评分口径，也不得把交易计划、仓位、执行门禁等后续干扰混进第一证据链。
-    - 旧人工规则 `style_fit` 已退役，当前代码与文档只保留监督式 shadow 路线；后续增强只能围绕监督式标签、特征、样本质量、标定和小权重生产验证推进。
-    - `style_fit` 影子报告只在正式选股快照落盘成功后刷新；周训刚结束但当天尚未重新选股时，不得硬拼新影子读板。
+  - `style_fit shadow` 当前只保留监督式路线；当前版本、训练、metadata、失败回退和读板纪律的人读总表统一看 `docs/architecture/MODEL_VERSION_REGISTRY.md`，动态实验结论统一看 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`。
+    - 最小追踪字段仍必须存在：manifest 写 `style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_trained_at / style_fit_shadow_status`，registry `current.metadata` 追加 `style_fit_shadow_refreshed_at`。
+    - 当前 `style_fit_source_mode` 只允许写 `supervised`；历史旧值或缺字段必须在 registry bootstrap / adopt 时规范化到监督式 shadow 元数据，旧人工规则不得作为正式技术选项。
+    - 正式 `stock_selection` 成功写出完整 4-trader canonical 快照后，才允许刷新 `runtime_data/tmp/style_fit_shadow_report_last.json`；partial trader 快照必须显式跳过，周训后未刷新时写 `supervised_shadow_pending_refresh_wait_daily_stock_selection`，不得硬拼"旧选股快照 + 新 selector registry"。
+    - formal `style_fit shadow` retrain 必须按 formal selector current 的 4-trader mixed context 一次性产出 `stable / trend / opportunistic / explorer` 四个监督式 shadow，禁止降级成单 trader targeted manifest retrain。
+    - 若监督式 `style_fit shadow` 重训失败，必须保留上一版成功 shadow 元数据并写 `style_fit_shadow_status=stale_previous_version_kept`，禁止清空 registry / manifest 追踪字段。
+    - 监督式 `style_fit` 正式排序混分只允许消费 `supervised_shadow_model` 来源，默认 `style_fit_formal_blend_weight=0.10`；若模型、逐票预测、单票特征、标定或来源缺失，必须 fail-fast，禁止回退纯 LGBM 分位排序或旧人工启发式 `_style_fit`。
+    - `stock_basic` 行业快照属于按时间点读取的事实源；正式链默认只能使用 `snapshot_yyyymmdd <= as_of_yyyymmdd` 的最新快照，禁止用未来快照补缺。
+    - `supervised_source_guard` 为硬前置：registry current metadata 与 `runtime_data/tmp/style_fit_shadow_report_last.json` 必须同时指向 `supervised`；任一缺失、非监督式或矛盾，都只允许视为研究线索。
+    - `style_fit_shadow_report(supervised_bound)` 只回答候选是否符合对应 trader 风格；必须写 `style_fit_score_source=supervised_shadow_model`，缺模型/加载失败/单票特征不可用时只能写 `missing_supervised_shadow_model`。
+    - 监督式训练标签固定为 `style_fit_shadow_label_trader_aligned_v1`，并留痕 `sample_weight_policy_by_trader / sample_weight_summary_by_trader`、`feature_cols_by_trader`、`label_spec_by_trader`；缺 trader 级标定时只能写 `missing_supervised_calibration` 并降低证据等级。
+    - `selector_money_first_v2_aux_read` 只做辅助真钱读板，不得替代风格主证据；旧 `style_fit` 专用 compare 总分服务、计划层专项复核入口和旧人工规则均已退役。
   - 自 `2026-04-18` 起，`held_action_score shadow` 只允许作为已持仓动作解释资产存在：
     - 固定输出：`runtime_data/tmp/held_action_score_report_last.json` 与 `runtime_data/tmp/held_action_score_report_history/*.json`
     - 固定输入：正式交易计划中的 `signals[*].held_reasoning_snapshot`、`signals[*].seat_action_mode`、`signals[*].owner_trader`、`diagnostics.trader.seat_state_action_summary` 与 `trader_evidence.diagnostics.trader.seat_state_action_summary`

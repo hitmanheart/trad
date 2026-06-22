@@ -15,7 +15,7 @@ from tools import backfill_weekly_offline_eval_history as backfill_tool, replay_
 
 
 def _install_fake_refresh_modules(monkeypatch, calls: list[str]) -> None:
-    weekly_mod = types.ModuleType("zservices.preflight.weekly_evidence_progress_service")
+    weekly_mod = types.ModuleType("zservices.preflight.readout.index_service")
     weekly_mod.generate_weekly_evidence_progress_report = lambda *, write: calls.append("weekly_progress") or {}
 
     market_mod = types.ModuleType("zservices.trading.market_env_trader_weight_calibration_service")

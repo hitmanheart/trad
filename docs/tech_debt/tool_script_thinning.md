@@ -24,10 +24,25 @@
 
 ## 已完成状态
 
+- 2026-06-21 已删除 `tools/` 下 18 个 `tmp_*.py` 一次性研究探针，合计约 `5388` 行；删除前已复核 Git 跟踪、生产消费者、测试消费者、文档引用、CI / Makefile / scheduler / UI 引用，历史说明保留在 `docs/archive/fix-celue-1-archive.md`，并由 `tests/tools/test_tmp_probe_import_boundaries.py` 防止回流。
+- 2026-06-21 已补 `tests/tools/test_tools_large_file_governance.py`，将当前 `>1500` 行 tools 大文件显式纳入分类护栏；新增超大工具脚本必须先完成职责分类和治理说明。
+- 2026-06-21 已删除 5 个零当前消费者旧检查脚本：`tools/checks/scan_large_py.py`（由大工具分类护栏替代）、`tools/syntax_check_ast.py`（由 CI `smart_syntax_check.py` / `ruff` 替代）、`tools/checks/check_file_encoding.py`（由 CI `check_utf8_readonly.py` 替代）、`tools/checks/check_dependencies.py`（由 CI 依赖安装验证替代）、`tools/dependency_analyzer.py`（由 import-linter / architecture report 替代）；并由 `tests/tools/test_tools_large_file_governance.py` 防止回流到当前入口。
 - `run_stock_selector_quality_repair.py` 已完成多批 report、路径、context、CLI kwargs、factor matrix 只读 helper 和 flow helper 下沉。
 - `run_rl_manual_compat_training.py` 已完成多批 report、progress、screening、paired diagnostic、runtime hooks、schedule、command 组装等薄壳下沉。
 - 旧入口多数保留为兼容转发，便于测试和 monkeypatch 面继续工作。
 - 完整批次、验证命令、回滚说明见完整历史归档。
+
+## 当前 `>1500` 行 tools 大文件分类
+
+- `tools/stock_selector_quality_repair_flow_helpers.py`：selector repair flow helper，保留但需瘦身；冻结 retrain / adopt / registry / manifest 边界。
+- `tools/rl_manual_compat_runtime_helpers.py`：手工正式训练兼容 runtime helper，保留但需瘦身；冻结训练参数、registry、manifest/latest/history。
+- `tools/diagnostics/build_selection_score_saturation_diagnostics.py`：selector 分数饱和只读诊断，研究/诊断保留。
+- `tools/run_raw_intent_vs_formal_long_window_compare.py`：正式/原始长窗对照 CLI，保留为 compare 入口；不得改正式写盘语义。
+- `tools/rl_training_schedule_audit_helpers.py`：训练 schedule 审计 helper，保留但需瘦身；冻结正式训练调度语义。
+- `tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py`：RL candidate lane 证据只读诊断，研究/诊断保留。
+- `tools/run_optuna_research_once.py`：Optuna research 单次入口，research sandbox 保留；不得接正式训练默认入口。
+- `tools/rl_training_schedule_batch_helpers.py`：训练 batch helper，保留但需瘦身；冻结训练 subprocess、产物与 registry 边界。
+- `tools/run_rl_training_from_schedule.py`：正式训练 schedule CLI 入口，保留；只允许治理 args / payload / report 壳层，冻结训练调度语义。
 
 ## 可继续治理的低风险对象
 
@@ -58,6 +73,7 @@
 
 ## 后续建议
 
+- 先继续找零消费者、过时、一次性脚本；确认仍有当前价值后再投入瘦身。
 - 不再按“脚本还很长”机械拆。
 - 只处理能被单元测试锁住的薄壳。
 - 靠近训练/selector 产物写入的部分必须转为高风险任务单独评估。
