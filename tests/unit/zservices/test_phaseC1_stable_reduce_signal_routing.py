@@ -82,7 +82,7 @@ def test_build_trader_signals_snapshot_preserves_reduce_target(monkeypatch, tmp_
             {"trade_date": "2026-01-23", "close": 10.2, "open": 10.2, "high": 10.3, "low": 10.1, "volume": 1.0},
         ]
     )
-    monkeypatch.setattr(m, "_try_load_local_ohlcv", lambda **kwargs: df)
+    monkeypatch.setattr(m, "try_load_local_ohlcv", lambda **kwargs: df)
     _patch_rl_serving_row(
         monkeypatch,
         action_hint="reduce",
@@ -111,7 +111,7 @@ def test_build_trader_signals_snapshot_preserves_reduce_target(monkeypatch, tmp_
         },
     )
 
-    sigs, diag = m._build_trader_signals_from_stock_selection_snapshot(
+    sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}},
         trader_type="stable",
         as_of_date="2026-01-23",
@@ -162,14 +162,14 @@ def test_build_team_signals_preserves_reduce_target_from_owner_signal(monkeypatc
             }, {"reason": "ok", "candidate_count": 1}
         return {}, {"reason": "ok", "candidate_count": 0}
 
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_build)
+    monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
     monkeypatch.setattr(
         m,
-        "_load_trader_weights_from_offline_eval",
+        "load_trader_weights_from_offline_eval",
         lambda **kwargs: ({"stable": 1.0}, {"status": "ok"}),
     )
 
-    signals, diag = m._build_team_signals_from_trader_models(
+    signals, diag = m.build_team_signals_from_trader_models(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}},
         as_of_date="2026-01-23",
         cfg=TradingPlanGenerationConfig(enable_local_market_data_preflight=False),
@@ -204,7 +204,7 @@ def test_build_trader_signals_snapshot_preserves_hold_target(monkeypatch, tmp_pa
             {"trade_date": "2026-01-23", "close": 10.2, "open": 10.2, "high": 10.3, "low": 10.1, "volume": 1.0},
         ]
     )
-    monkeypatch.setattr(m, "_try_load_local_ohlcv", lambda **kwargs: df)
+    monkeypatch.setattr(m, "try_load_local_ohlcv", lambda **kwargs: df)
     _patch_rl_serving_row(
         monkeypatch,
         action_hint="hold",
@@ -233,7 +233,7 @@ def test_build_trader_signals_snapshot_preserves_hold_target(monkeypatch, tmp_pa
         },
     )
 
-    sigs, diag = m._build_trader_signals_from_stock_selection_snapshot(
+    sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}},
         trader_type="stable",
         as_of_date="2026-01-23",
@@ -283,14 +283,14 @@ def test_build_team_signals_preserves_hold_target_from_owner_signal(monkeypatch)
             }, {"reason": "ok", "candidate_count": 1}
         return {}, {"reason": "ok", "candidate_count": 0}
 
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_build)
+    monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
     monkeypatch.setattr(
         m,
-        "_load_trader_weights_from_offline_eval",
+        "load_trader_weights_from_offline_eval",
         lambda **kwargs: ({"stable": 1.0}, {"status": "ok"}),
     )
 
-    signals, diag = m._build_team_signals_from_trader_models(
+    signals, diag = m.build_team_signals_from_trader_models(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}},
         as_of_date="2026-01-23",
         cfg=TradingPlanGenerationConfig(enable_local_market_data_preflight=False),
@@ -325,7 +325,7 @@ def test_build_trader_signals_snapshot_preserves_held_add_evidence(monkeypatch, 
             {"trade_date": "2026-01-23", "close": 10.2, "open": 10.2, "high": 10.3, "low": 10.1, "volume": 1.0},
         ]
     )
-    monkeypatch.setattr(m, "_try_load_local_ohlcv", lambda **kwargs: df)
+    monkeypatch.setattr(m, "try_load_local_ohlcv", lambda **kwargs: df)
     _patch_rl_serving_row(
         monkeypatch,
         action_hint="buy",
@@ -355,7 +355,7 @@ def test_build_trader_signals_snapshot_preserves_held_add_evidence(monkeypatch, 
         },
     )
 
-    sigs, diag = m._build_trader_signals_from_stock_selection_snapshot(
+    sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}},
         trader_type="stable",
         as_of_date="2026-01-23",
@@ -405,14 +405,14 @@ def test_build_team_signals_preserves_held_add_evidence_from_owner_signal(monkey
             }, {"reason": "ok", "candidate_count": 1}
         return {}, {"reason": "ok", "candidate_count": 0}
 
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_build)
+    monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
     monkeypatch.setattr(
         m,
-        "_load_trader_weights_from_offline_eval",
+        "load_trader_weights_from_offline_eval",
         lambda **kwargs: ({"stable": 1.0}, {"status": "ok"}),
     )
 
-    signals, diag = m._build_team_signals_from_trader_models(
+    signals, diag = m.build_team_signals_from_trader_models(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}},
         as_of_date="2026-01-23",
         cfg=TradingPlanGenerationConfig(enable_local_market_data_preflight=False),

@@ -238,7 +238,7 @@ def test_trader_snapshot_preserves_shared_reduce_contract(monkeypatch, tmp_path:
 
     df, cfg_payload, trader_type, selected_symbols, scores = case_builder()
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(m, "_try_load_local_ohlcv", lambda **kwargs: df)
+    monkeypatch.setattr(m, "try_load_local_ohlcv", lambda **kwargs: df)
     _patch_rl_serving_row(
         monkeypatch,
         action_hint="reduce",
@@ -262,7 +262,7 @@ def test_trader_snapshot_preserves_shared_reduce_contract(monkeypatch, tmp_path:
         },
     )
 
-    sigs, diag = m._build_trader_signals_from_stock_selection_snapshot(
+    sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {trader_type: {"selected_symbols": list(selected_symbols), "scores": list(scores)}}},
         trader_type=trader_type,
         as_of_date="2026-01-23",
@@ -358,7 +358,7 @@ def test_ready_learning_fields_override_routes_owned_position_to_reduce(monkeypa
     )
     monkeypatch.setattr(
         m,
-        "_try_load_local_ohlcv",
+        "try_load_local_ohlcv",
         lambda **kwargs: _make_rows([10.0 + idx * 0.05 for idx in range(40)]),
     )
 
@@ -382,7 +382,7 @@ def test_ready_learning_fields_override_routes_owned_position_to_reduce(monkeypa
         },
     )
 
-    sigs, diag = m._build_trader_signals_from_stock_selection_snapshot(
+    sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": [], "scores": []}}},
         trader_type="stable",
         as_of_date="2026-01-23",
@@ -441,7 +441,7 @@ def test_ready_learning_fields_override_routes_owned_position_to_buy(monkeypatch
     )
     monkeypatch.setattr(
         m,
-        "_try_load_local_ohlcv",
+        "try_load_local_ohlcv",
         lambda **kwargs: _make_rows([10.0 + idx * 0.04 for idx in range(40)]),
     )
 
@@ -465,7 +465,7 @@ def test_ready_learning_fields_override_routes_owned_position_to_buy(monkeypatch
         },
     )
 
-    sigs, diag = m._build_trader_signals_from_stock_selection_snapshot(
+    sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": [], "scores": []}}},
         trader_type="stable",
         as_of_date="2026-01-23",

@@ -16,7 +16,7 @@ def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dic
     """
     import zservices.trading.trading_plan_generation_service as svc
 
-    _date_minus_days = svc._date_minus_days
+    _date_minus_days = svc.date_minus_days
 
     diag: dict[str, Any] = {"status": "skipped", "as_of_date": str(as_of_date)}
     try:
@@ -61,11 +61,11 @@ def _compute_local_volatility_evidence(
     """
     import zservices.trading.trading_plan_generation_service as svc
 
-    _dedup_keep_order = svc._dedup_keep_order
-    _date_minus_days = svc._date_minus_days
-    _estimate_trading_days_per_year = svc._estimate_trading_days_per_year
-    _try_load_local_ohlcv = svc._try_load_local_ohlcv
-    _try_extract_df_max_date_yyyymmdd = svc._try_extract_df_max_date_yyyymmdd
+    _dedup_keep_order = svc.dedup_keep_order
+    _date_minus_days = svc.date_minus_days
+    _estimate_trading_days_per_year = svc.estimate_trading_days_per_year
+    _try_load_local_ohlcv = svc.try_load_local_ohlcv
+    _try_extract_df_max_date_yyyymmdd = svc.try_extract_df_max_date_yyyymmdd
 
     out: dict[str, Any] = {
         "status": "skipped",

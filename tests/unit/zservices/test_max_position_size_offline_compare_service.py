@@ -607,7 +607,7 @@ def test_volatility_evidence_blocks_when_annualization_missing(monkeypatch) -> N
 
     monkeypatch.setattr(
         svc,
-        "_estimate_trading_days_per_year",
+        "estimate_trading_days_per_year",
         lambda **_kwargs: (
             None,
             {"status": "missing", "reason": "calendar_missing"},

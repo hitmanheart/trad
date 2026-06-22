@@ -96,7 +96,7 @@ def test_offline_eval_reward_prefers_higher_return_and_lower_drawdown(tmp_path, 
         enable_local_market_data_preflight=False,
     )
 
-    weights, diag = m._load_trader_weights_from_offline_eval(  # noqa: SLF001
+    weights, diag = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
         cfg=cfg,
         trader_types=["stable", "trend"],
         as_of_date="2026-02-14",
@@ -150,7 +150,7 @@ def test_offline_eval_weights_all_equal_when_metrics_identical(tmp_path, monkeyp
         enable_local_market_data_preflight=False,
     )
 
-    weights, _diag = m._load_trader_weights_from_offline_eval(  # noqa: SLF001
+    weights, _diag = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
         cfg=cfg,
         trader_types=["stable", "trend"],
         as_of_date="2026-02-14",
@@ -197,7 +197,7 @@ def test_offline_eval_single_trader_data_is_handled(tmp_path, monkeypatch) -> No
         enable_local_market_data_preflight=False,
     )
 
-    weights, diag = m._load_trader_weights_from_offline_eval(  # noqa: SLF001
+    weights, diag = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
         cfg=cfg,
         trader_types=["stable", "trend"],
         as_of_date="2026-02-14",
@@ -254,25 +254,25 @@ def test_market_env_weight_policy_shadow_does_not_change_generated_signals(tmp_p
     # Deterministic market_env evidence -> deterministic suggestions.
     monkeypatch.setattr(
         m,
-        "_try_get_market_env_evidence",
+        "try_get_market_env_evidence",
         lambda **_kwargs: {"status": "success", "risk_level": "normal", "confidence": 0.9, "environment": "TREND_UP"},
     )
     monkeypatch.setattr(
         m,
-        "_derive_market_env_trader_suggestions_from_evidence",
+        "derive_market_env_trader_suggestions_from_evidence",
         lambda **_kwargs: {"status": "success", "environment": "TREND_UP", "confidence": 0.9, "mapping_version": "ut"},
     )
 
     # Deterministic per-trader signals; avoid UDM/OHLCV dependencies.
     def _fake_trader_signals(snapshot, *, trader_type, **_kwargs):  # noqa: ANN001
-        syms = m._extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
+        syms = m.extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
             snapshot,
             trader_type=str(trader_type),
         )
         out = {s: {"raw_strength": 1.0, "confidence": 0.9} for s in syms}
         return out, {"reason": "ok", "candidate_count": int(len(syms))}
 
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_trader_signals)
+    monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_trader_signals)
 
     snapshot = {
         "stock_selection_by_trader": {
@@ -396,7 +396,7 @@ def test_market_env_weight_policy_apply_changes_weights_when_policy_is_fresh(tmp
         market_env_weight_policy_max_window_end_lag_days=7,
         enable_local_market_data_preflight=False,
     )
-    weights_off, _diag_off = m._load_trader_weights_from_offline_eval(  # noqa: SLF001
+    weights_off, _diag_off = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
         cfg=cfg_off,
         trader_types=["stable", "trend"],
         as_of_date="2026-02-14",
@@ -404,7 +404,7 @@ def test_market_env_weight_policy_apply_changes_weights_when_policy_is_fresh(tmp
     )
 
     cfg_apply = m.TradingPlanGenerationConfig(**{**cfg_off.__dict__, "market_env_weight_policy_mode": "apply"})
-    weights_apply, diag_apply = m._load_trader_weights_from_offline_eval(  # noqa: SLF001
+    weights_apply, diag_apply = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
         cfg=cfg_apply,
         trader_types=["stable", "trend"],
         as_of_date="2026-02-14",
@@ -475,7 +475,7 @@ def test_market_env_weight_policy_apply_noops_when_market_env_low_confidence(tmp
         market_env_weight_policy_max_window_end_lag_days=7,
         enable_local_market_data_preflight=False,
     )
-    weights_off, _diag_off = m._load_trader_weights_from_offline_eval(  # noqa: SLF001
+    weights_off, _diag_off = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
         cfg=cfg_off,
         trader_types=["stable", "trend"],
         as_of_date="2026-02-14",
@@ -483,7 +483,7 @@ def test_market_env_weight_policy_apply_noops_when_market_env_low_confidence(tmp
     )
 
     cfg_apply = m.TradingPlanGenerationConfig(**{**cfg_off.__dict__, "market_env_weight_policy_mode": "apply"})
-    weights_apply, diag_apply = m._load_trader_weights_from_offline_eval(  # noqa: SLF001
+    weights_apply, diag_apply = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
         cfg=cfg_apply,
         trader_types=["stable", "trend"],
         as_of_date="2026-02-14",
@@ -532,24 +532,24 @@ def test_market_env_weight_policy_apply_noops_when_policy_is_stale(tmp_path, mon
 
     monkeypatch.setattr(
         m,
-        "_try_get_market_env_evidence",
+        "try_get_market_env_evidence",
         lambda **_kwargs: {"status": "success", "risk_level": "normal", "confidence": 0.9, "environment": "TREND_UP"},
     )
     monkeypatch.setattr(
         m,
-        "_derive_market_env_trader_suggestions_from_evidence",
+        "derive_market_env_trader_suggestions_from_evidence",
         lambda **_kwargs: {"status": "success", "environment": "TREND_UP", "confidence": 0.9, "mapping_version": "ut"},
     )
 
     def _fake_trader_signals(snapshot, *, trader_type, **_kwargs):  # noqa: ANN001
-        syms = m._extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
+        syms = m.extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
             snapshot,
             trader_type=str(trader_type),
         )
         out = {s: {"raw_strength": 1.0, "confidence": 0.9} for s in syms}
         return out, {"reason": "ok", "candidate_count": int(len(syms))}
 
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_trader_signals)
+    monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_trader_signals)
 
     snapshot = {
         "stock_selection_by_trader": {

@@ -15,8 +15,8 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
         _apply_position_sizing_to_signals,
     )
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
     cfg = m.TradingPlanGenerationConfig(
         total_value_default=100_000.0,
@@ -40,7 +40,7 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
         }
     }
     current_shares_by_symbol = {"000001.SZ": 1000.0}
-    baseline_orders, baseline_order_diag = m._build_executable_orders_from_signals(
+    baseline_orders, baseline_order_diag = m.build_executable_orders_from_signals(
         as_of_date="2026-03-02",
         cfg=cfg,
         portfolio={"cash": 100_000.0, "total_value": 100_000.0},
@@ -120,7 +120,7 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
     assert sized_signals["000001.SZ"]["action_space"] == signals["000001.SZ"]["action_space"]
     assert sized_signals["000001.SZ"]["training_label"] == signals["000001.SZ"]["training_label"]
 
-    orders, order_diag = m._build_executable_orders_from_signals(
+    orders, order_diag = m.build_executable_orders_from_signals(
         as_of_date="2026-03-02",
         cfg=cfg,
         portfolio={"cash": 100_000.0, "total_value": 100_000.0},
@@ -163,7 +163,7 @@ def test_order_builder_bayes_kelly_uses_ready_20d_when_60d_missing(monkeypatch) 
         _apply_position_sizing_to_signals,
     )
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
     cfg = m.TradingPlanGenerationConfig(
         total_value_default=100_000.0,
         max_position_size=0.4,
@@ -245,14 +245,14 @@ def test_order_builder_bayes_kelly_uses_ready_20d_when_60d_missing(monkeypatch) 
 def test_order_builder_caps_buys_by_seat_budget(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
     cfg = m.TradingPlanGenerationConfig(
         enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
-    orders, diag = m._build_executable_orders_from_signals(
+    orders, diag = m.build_executable_orders_from_signals(
         as_of_date="2026-01-08",
         cfg=cfg,
         portfolio={"cash": 30000.0, "total_value": 30000.0},
@@ -287,10 +287,10 @@ def test_order_builder_caps_buys_by_seat_budget(monkeypatch) -> None:
 def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
     monkeypatch.setattr(
         m,
-        "_try_get_last_close_price",
+        "try_get_last_close_price",
         lambda data_manager, symbol, as_of_date: 10.0,
     )
 
@@ -298,7 +298,7 @@ def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch) -
         enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
-    orders, diag = m._build_executable_orders_from_signals(
+    orders, diag = m.build_executable_orders_from_signals(
         as_of_date="2026-01-08",
         cfg=cfg,
         portfolio={"cash": 0.0, "total_value": 10000.0},
@@ -332,14 +332,14 @@ def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch) -
 def test_order_builder_does_not_auto_sell_unmentioned_holdings(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
     cfg = m.TradingPlanGenerationConfig(
         enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
-    orders, diag = m._build_executable_orders_from_signals(
+    orders, diag = m.build_executable_orders_from_signals(
         as_of_date="2026-01-08",
         cfg=cfg,
         portfolio={"cash": 10000.0, "total_value": 20000.0},
@@ -369,8 +369,8 @@ def test_order_builder_does_not_auto_sell_unmentioned_holdings(monkeypatch) -> N
 def test_order_builder_formal_default_rebalance_scheduler_uses_static_urgency_v1(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
     cfg = m.TradingPlanGenerationConfig(
         total_value_default=100_000.0,
@@ -378,7 +378,7 @@ def test_order_builder_formal_default_rebalance_scheduler_uses_static_urgency_v1
         enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
-    orders, diag = m._build_executable_orders_from_signals(
+    orders, diag = m.build_executable_orders_from_signals(
         as_of_date="2026-06-04",
         cfg=cfg,
         portfolio={"cash": 100_000.0, "total_value": 100_000.0},
@@ -423,10 +423,10 @@ def test_order_builder_formal_default_rebalance_scheduler_uses_static_urgency_v1
 def test_order_builder_allows_sell_but_blocks_buy_under_risk_sell_only(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
     monkeypatch.setattr(
         m,
-        "_try_get_last_close_price",
+        "try_get_last_close_price",
         lambda data_manager, symbol, as_of_date: 10.0,
     )
 
@@ -434,7 +434,7 @@ def test_order_builder_allows_sell_but_blocks_buy_under_risk_sell_only(monkeypat
         enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
-    orders, diag = m._build_executable_orders_from_signals(
+    orders, diag = m.build_executable_orders_from_signals(
         as_of_date="2026-01-08",
         cfg=cfg,
         portfolio={"cash": 0.0, "total_value": 20000.0},
@@ -478,14 +478,14 @@ def test_order_builder_allows_sell_but_blocks_buy_under_risk_sell_only(monkeypat
 def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_has_budget(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 30.0)
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 30.0)
 
     cfg = m.TradingPlanGenerationConfig(
         enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
-    orders, diag = m._build_executable_orders_from_signals(
+    orders, diag = m.build_executable_orders_from_signals(
         as_of_date="2026-01-08",
         cfg=cfg,
         portfolio={"cash": 30000.0, "total_value": 100000.0},
@@ -525,8 +525,8 @@ def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_ha
 def test_order_builder_carries_h3_formal_apply_contract_for_order_attribution(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
     cfg = m.TradingPlanGenerationConfig(
         total_value_default=100_000.0,
@@ -567,7 +567,7 @@ def test_order_builder_carries_h3_formal_apply_contract_for_order_attribution(mo
         "behavior_changed": True,
     }
 
-    orders, diag = m._build_executable_orders_from_signals(
+    orders, diag = m.build_executable_orders_from_signals(
         as_of_date="2026-03-02",
         cfg=cfg,
         portfolio={"cash": 100_000.0, "total_value": 100_000.0},

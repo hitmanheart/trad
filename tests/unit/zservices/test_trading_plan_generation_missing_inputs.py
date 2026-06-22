@@ -72,8 +72,8 @@ def _install_fake_rl_serving(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     df = pd.DataFrame({"close": pd.Series(range(1, 81), dtype="float64"), "volume": 1000.0})
 
-    monkeypatch.setattr(tpg, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(tpg, "_try_load_local_ohlcv", lambda **kwargs: df)
+    monkeypatch.setattr(tpg, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(tpg, "try_load_local_ohlcv", lambda **kwargs: df)
 
     def _fake_rl_serving(**kwargs):  # noqa: ANN001
         trader_type = str(kwargs.get("trader_type") or "")

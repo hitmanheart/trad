@@ -239,7 +239,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
     monkeypatch.setattr(
         svc,
-        "_try_build_trading_plan_generation_config_from_ssot",
+        "try_build_trading_plan_generation_config_from_ssot",
         lambda: svc.TradingPlanGenerationConfig(),
     )
     generate_calls: list[dict[str, Any]] = []
@@ -347,7 +347,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_passes_re
     monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
     monkeypatch.setattr(
         svc,
-        "_try_build_trading_plan_generation_config_from_ssot",
+        "try_build_trading_plan_generation_config_from_ssot",
         lambda: svc.TradingPlanGenerationConfig(),
     )
     generate_calls: list[dict[str, Any]] = []
@@ -461,7 +461,7 @@ def test_production_aligned_replay_rebuild_all_with_frozen_incumbent_overrides(
         "_build_current_incumbents_snapshot",
         lambda trader_types: (_ for _ in ()).throw(AssertionError("should_use_override_snapshot")),
     )
-    monkeypatch.setattr(svc, "_try_build_trading_plan_generation_config_from_ssot", lambda: svc.TradingPlanGenerationConfig())
+    monkeypatch.setattr(svc, "try_build_trading_plan_generation_config_from_ssot", lambda: svc.TradingPlanGenerationConfig())
     monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
     generate_calls: list[dict[str, Any]] = []
 
@@ -588,7 +588,7 @@ def test_production_aligned_replay_rebuild_all_freezes_arbitration_weight_smooth
     monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
     monkeypatch.setattr(
         svc,
-        "_try_build_trading_plan_generation_config_from_ssot",
+        "try_build_trading_plan_generation_config_from_ssot",
         lambda: svc.TradingPlanGenerationConfig(),
     )
     generate_calls: list[dict[str, Any]] = []

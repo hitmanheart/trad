@@ -63,7 +63,7 @@ def test_team_plan_does_not_auto_use_paper_active_trading_policy_override(
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *a, **k: _DummyDM())
     monkeypatch.setattr(
         tpg,
-        "_predict_trader_rl_target_rows",
+        "predict_trader_rl_target_rows",
         lambda **kwargs: {
             "status": "ready",
             "rows": [
@@ -96,7 +96,7 @@ def test_team_plan_does_not_auto_use_paper_active_trading_policy_override(
     )
     monkeypatch.setattr(
         tpg,
-        "_try_load_paper_active_trading_policy_override",
+        "try_load_paper_active_trading_policy_override",
         lambda: (dict(override_cfg), "runtime_data/paper_active/trading_policy_config.json"),
     )
 
@@ -175,7 +175,7 @@ def test_team_plan_uses_explicit_trading_policy_override(
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *a, **k: _DummyDM())
     monkeypatch.setattr(
         tpg,
-        "_predict_trader_rl_target_rows",
+        "predict_trader_rl_target_rows",
         lambda **kwargs: {
             "status": "ready",
             "rows": [
@@ -278,7 +278,7 @@ def test_default_team_live_budget_uses_post_policy_signals_and_surfaces_mainline
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *a, **k: _DummyDM())
     monkeypatch.setattr(
         tpg,
-        "_predict_trader_rl_target_rows",
+        "predict_trader_rl_target_rows",
         lambda **kwargs: {
             "status": "ready",
             "rows": [

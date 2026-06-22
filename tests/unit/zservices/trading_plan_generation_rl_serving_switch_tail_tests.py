@@ -285,7 +285,7 @@ def test_generate_trading_plan_explicit_default_target_uses_team_semantics(tmp_p
     monkeypatch.setattr(svc, "TeamDecisionCoordinator", _FakeCoordinator)
     monkeypatch.setattr(
         svc,
-        "_build_trader_signals_from_stock_selection_snapshot",
+        "build_trader_signals_from_stock_selection_snapshot",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("显式 default 目标不应走 per-trader RL serving")
         ),

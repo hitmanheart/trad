@@ -38,7 +38,7 @@ def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(
         svc,
-        "_load_active_market_env_daily_fact",
+        "load_active_market_env_daily_fact",
         _fake_daily_fact,
     )
 

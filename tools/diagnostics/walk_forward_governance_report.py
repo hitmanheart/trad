@@ -276,9 +276,9 @@ def generate_walk_forward_governance_report(
     }
     max_low_quality_traders = 1
     try:
-        from zservices.trading.trading_plan_generation_service import _try_build_trading_plan_generation_config_from_ssot
+        from zservices.trading.trading_plan_generation_service import try_build_trading_plan_generation_config_from_ssot
 
-        cfg = _try_build_trading_plan_generation_config_from_ssot()
+        cfg = try_build_trading_plan_generation_config_from_ssot()
         thresholds = {
             "min_evidence_quality": float(cfg.offline_eval_min_evidence_quality),
             "min_data_quality": float(cfg.offline_eval_min_data_quality),

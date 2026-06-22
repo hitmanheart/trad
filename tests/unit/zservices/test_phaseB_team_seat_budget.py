@@ -528,7 +528,7 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_p
     monkeypatch.setenv("TRAD_DATA_DIR", str((tmp_path / "trad_data").as_posix()))
     monkeypatch.setattr(
         m,
-        "_try_get_market_env_evidence",
+        "try_get_market_env_evidence",
         lambda **_kwargs: {"status": "success", "risk_level": "low", "confidence": 0.7},
     )
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
@@ -862,7 +862,7 @@ def test_default_plan_preseeds_named_seat_snapshot_before_team_build(tmp_path: P
     monkeypatch.setenv("TRAD_DATA_DIR", str((tmp_path / "trad_data").as_posix()))
     monkeypatch.setattr(
         m,
-        "_try_get_market_env_evidence",
+        "try_get_market_env_evidence",
         lambda **_kwargs: {"status": "success", "risk_level": "low", "confidence": 0.7},
     )
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
@@ -965,8 +965,8 @@ def test_default_order_builder_uses_live_team_budget_snapshot(tmp_path: Path, mo
         "zservices.trading.team_account_exposure_service.get_local_unified_data_manager",
         lambda force_new=False: _FakeLocalExposureUDM(),
     )
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: _FakeUnifiedDataManager())
-    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
     _prepare_stock_basic_snapshot(tmp_path, as_of_yyyymmdd="20260417")
 
     runtime_dir = tmp_path / "runtime_data"
@@ -1042,7 +1042,7 @@ def test_default_order_builder_uses_live_team_budget_snapshot(tmp_path: Path, mo
         return [], {"status": "captured", "summary": {"status": "success", "reason_code": "no_orders"}}
 
     monkeypatch.setattr(m.TeamDecisionCoordinator, "build_team_signals", _fake_build_team_signals)
-    monkeypatch.setattr(m, "_build_executable_orders_from_signals", _fake_build_executable_orders_from_signals)
+    monkeypatch.setattr(m, "build_executable_orders_from_signals", _fake_build_executable_orders_from_signals)
 
     cfg = m.TradingPlanGenerationConfig(
         max_orders_per_trader=3,

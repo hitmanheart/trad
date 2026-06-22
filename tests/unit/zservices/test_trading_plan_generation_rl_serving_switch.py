@@ -23,10 +23,10 @@ def test_trader_rl_serving_formal_path_bypasses_legacy_rule_prediction(monkeypat
     )
 
     df = build_df()
-    monkeypatch.setattr(svc, "_extract_candidate_symbols_from_stock_selection_snapshot", lambda *args, **kwargs: ["AAA.SZ"])
-    monkeypatch.setattr(svc, "_extract_scores_from_stock_selection_snapshot", lambda *args, **kwargs: {"AAA.SZ": 0.9})
-    monkeypatch.setattr(svc, "_select_eval_candidates", lambda symbols, *_args, **_kwargs: list(symbols))
-    monkeypatch.setattr(svc, "_try_load_local_ohlcv", lambda **kwargs: df)
+    monkeypatch.setattr(svc, "extract_candidate_symbols_from_stock_selection_snapshot", lambda *args, **kwargs: ["AAA.SZ"])
+    monkeypatch.setattr(svc, "extract_scores_from_stock_selection_snapshot", lambda *args, **kwargs: {"AAA.SZ": 0.9})
+    monkeypatch.setattr(svc, "select_eval_candidates", lambda symbols, *_args, **_kwargs: list(symbols))
+    monkeypatch.setattr(svc, "try_load_local_ohlcv", lambda **kwargs: df)
     monkeypatch.setattr(
         rl_mod,
         "try_build_trader_signals_from_rl_serving",
@@ -72,10 +72,10 @@ def test_trader_rl_serving_incumbent_failure_blocks_rule_fallback(monkeypatch) -
     )
 
     df = build_df()
-    monkeypatch.setattr(svc, "_extract_candidate_symbols_from_stock_selection_snapshot", lambda *args, **kwargs: ["AAA.SZ"])
-    monkeypatch.setattr(svc, "_extract_scores_from_stock_selection_snapshot", lambda *args, **kwargs: {"AAA.SZ": 0.9})
-    monkeypatch.setattr(svc, "_select_eval_candidates", lambda symbols, *_args, **_kwargs: list(symbols))
-    monkeypatch.setattr(svc, "_try_load_local_ohlcv", lambda **kwargs: df)
+    monkeypatch.setattr(svc, "extract_candidate_symbols_from_stock_selection_snapshot", lambda *args, **kwargs: ["AAA.SZ"])
+    monkeypatch.setattr(svc, "extract_scores_from_stock_selection_snapshot", lambda *args, **kwargs: {"AAA.SZ": 0.9})
+    monkeypatch.setattr(svc, "select_eval_candidates", lambda symbols, *_args, **_kwargs: list(symbols))
+    monkeypatch.setattr(svc, "try_load_local_ohlcv", lambda **kwargs: df)
     monkeypatch.setattr(
         rl_mod,
         "try_build_trader_signals_from_rl_serving",

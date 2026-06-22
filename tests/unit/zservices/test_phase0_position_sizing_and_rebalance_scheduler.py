@@ -1319,7 +1319,7 @@ def test_position_sizing_market_regime_overlay_ssot_default_enforces_with_constr
     tmp_path, monkeypatch
 ) -> None:
     from zservices.trading.trading_plan_generation_service import (
-        _try_build_trading_plan_generation_config_from_ssot,
+        try_build_trading_plan_generation_config_from_ssot,
     )
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_position_sizing as m,
@@ -1332,7 +1332,7 @@ def test_position_sizing_market_regime_overlay_ssot_default_enforces_with_constr
     closes = [100 + i for i in range(70)]
     for symbol in ("399006.SZ", "000300.SH", "000001.SH"):
         _write_index_daily(tmp_path / f"{symbol}_daily.csv", closes)
-    cfg = _try_build_trading_plan_generation_config_from_ssot()
+    cfg = try_build_trading_plan_generation_config_from_ssot()
     signals = {
         "AAA": {
             "target_position": 0.30,

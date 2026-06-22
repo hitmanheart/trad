@@ -9,7 +9,7 @@ def test_build_executable_orders_explicit_sell_then_buys_using_proceeds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Patch SSOT data manager + price lookup so the test is deterministic and local-only.
-    monkeypatch.setattr(tpg, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(tpg, "get_unified_data_manager", lambda: object())
 
     def _fake_last_close_price(
         *,
@@ -25,7 +25,7 @@ def test_build_executable_orders_explicit_sell_then_buys_using_proceeds(
         # Same price for all symbols keeps math simple.
         return 10.0
 
-    monkeypatch.setattr(tpg, "_try_get_last_close_price", _fake_last_close_price)
+    monkeypatch.setattr(tpg, "try_get_last_close_price", _fake_last_close_price)
 
     cfg = tpg.TradingPlanGenerationConfig(
         total_value_default=10_000.0,
@@ -41,7 +41,7 @@ def test_build_executable_orders_explicit_sell_then_buys_using_proceeds(
         "BBB": {"target_position": 0.9},
     }
 
-    orders, diag = tpg._build_executable_orders_from_signals(
+    orders, diag = tpg.build_executable_orders_from_signals(
         as_of_date="2026-01-26",
         cfg=cfg,
         portfolio=portfolio,
@@ -67,7 +67,7 @@ def test_build_executable_orders_explicit_sell_then_buys_using_proceeds(
 def test_build_executable_orders_rebalance_does_not_auto_sell_unmentioned_holdings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(tpg, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(tpg, "get_unified_data_manager", lambda: object())
 
     def _fake_last_close_price(
         *,
@@ -82,14 +82,14 @@ def test_build_executable_orders_rebalance_does_not_auto_sell_unmentioned_holdin
         _ = lookback_days
         return 10.0
 
-    monkeypatch.setattr(tpg, "_try_get_last_close_price", _fake_last_close_price)
+    monkeypatch.setattr(tpg, "try_get_last_close_price", _fake_last_close_price)
 
     cfg = tpg.TradingPlanGenerationConfig(
         total_value_default=10_000.0,
         max_position_size=1.0,
     )
 
-    orders, diag = tpg._build_executable_orders_from_signals(
+    orders, diag = tpg.build_executable_orders_from_signals(
         as_of_date="2026-01-26",
         cfg=cfg,
         portfolio={"cash": 0.0, "total_value": 10_000.0},
@@ -109,7 +109,7 @@ def test_build_executable_orders_rebalance_does_not_auto_sell_unmentioned_holdin
 
 def test_build_executable_orders_buy_is_cash_feasible_with_transaction_cost(monkeypatch: pytest.MonkeyPatch) -> None:
     # Patch SSOT data manager + price lookup so the test is deterministic and local-only.
-    monkeypatch.setattr(tpg, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(tpg, "get_unified_data_manager", lambda: object())
 
     def _fake_last_close_price(
         *,
@@ -124,7 +124,7 @@ def test_build_executable_orders_buy_is_cash_feasible_with_transaction_cost(monk
         _ = lookback_days
         return 10.0
 
-    monkeypatch.setattr(tpg, "_try_get_last_close_price", _fake_last_close_price)
+    monkeypatch.setattr(tpg, "try_get_last_close_price", _fake_last_close_price)
 
     # Use a deliberately large cost_rate so a naive sizing would overspend cash.
     cfg = tpg.TradingPlanGenerationConfig(
@@ -138,7 +138,7 @@ def test_build_executable_orders_buy_is_cash_feasible_with_transaction_cost(monk
     shares_by_symbol: dict[str, float] = {}
     signals = {"BBB": {"target_position": 0.9}}
 
-    orders, diag = tpg._build_executable_orders_from_signals(
+    orders, diag = tpg.build_executable_orders_from_signals(
         as_of_date="2026-01-26",
         cfg=cfg,
         portfolio=portfolio,

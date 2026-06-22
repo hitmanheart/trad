@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.trading.trading_plan_generation_service import (
-    _compute_team_signal_homogeneity,
+    compute_team_signal_homogeneity,
 )
 
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -105,7 +105,7 @@ def _reconstruct_signal_homogeneity_from_per_trader_plans(day_dir: Path) -> dict
         for symbol, count in sorted(consensus_count_by_symbol.items())
     ]
     chosen = sorted(consensus_count_by_symbol.keys())
-    reconstructed = _compute_team_signal_homogeneity(
+    reconstructed = compute_team_signal_homogeneity(
         per_trader_signals=per_trader_signals,
         ranked=ranked,
         chosen=chosen,

@@ -12,10 +12,10 @@ import pytest
 def test_portfolio_snapshot_reports_dict_positions_schema(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
-    portfolio, shares_by_symbol, diag = m._build_portfolio_snapshot(
+    portfolio, shares_by_symbol, diag = m.build_portfolio_snapshot(
         cfg=m.TradingPlanGenerationConfig(total_value_default=100000.0),
         as_of_date="2026-01-08",
         account_config={
@@ -36,10 +36,10 @@ def test_portfolio_snapshot_reports_dict_positions_schema(monkeypatch: pytest.Mo
 def test_portfolio_snapshot_keeps_legacy_float_as_observable_share_count(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
-    portfolio, shares_by_symbol, diag = m._build_portfolio_snapshot(
+    portfolio, shares_by_symbol, diag = m.build_portfolio_snapshot(
         cfg=m.TradingPlanGenerationConfig(total_value_default=100000.0),
         as_of_date="2026-01-08",
         account_config={
@@ -61,10 +61,10 @@ def test_portfolio_snapshot_keeps_legacy_float_as_observable_share_count(monkeyp
 def test_portfolio_snapshot_reports_mixed_positions_schema(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
-    _portfolio, shares_by_symbol, diag = m._build_portfolio_snapshot(
+    _portfolio, shares_by_symbol, diag = m.build_portfolio_snapshot(
         cfg=m.TradingPlanGenerationConfig(total_value_default=100000.0),
         as_of_date="2026-01-08",
         account_config={
@@ -88,10 +88,10 @@ def test_portfolio_snapshot_reports_mixed_positions_schema(monkeypatch: pytest.M
 def test_portfolio_snapshot_exposes_purchase_lots_in_position_details(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
-    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
-    portfolio, _shares_by_symbol, diag = m._build_portfolio_snapshot(
+    portfolio, _shares_by_symbol, diag = m.build_portfolio_snapshot(
         cfg=m.TradingPlanGenerationConfig(total_value_default=100000.0),
         as_of_date="2026-01-08",
         account_config={

@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 from zservices.trading.trading_plan_generation_service import (
-    _load_team_offline_eval_verify_summary,
+    load_team_offline_eval_verify_summary,
 )
 
 
@@ -119,7 +119,7 @@ def test_offline_eval_verify_summary_emits_formal_profitability_metrics_for_core
             profit_factor=1.42,
         )
 
-        out = _load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={trader_type: {}})
+        out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={trader_type: {}})
         item = (out.get("by_trader") or {}).get(trader_type) or {}
         assert item.get("decision") == "pass", trader_type
         readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}
@@ -155,7 +155,7 @@ def test_offline_eval_verify_summary_attaches_bucket_contract_identity_to_note_a
         profit_factor=1.33,
     )
 
-    out = _load_team_offline_eval_verify_summary(
+    out = load_team_offline_eval_verify_summary(
         cfg=_Cfg(report),
         per_trader_diag={
             "stable": {
@@ -195,7 +195,7 @@ def test_offline_eval_verify_summary_attaches_action_space_identity_to_note_and_
         profit_factor=1.44,
     )
 
-    out = _load_team_offline_eval_verify_summary(
+    out = load_team_offline_eval_verify_summary(
         cfg=_Cfg(report),
         per_trader_diag={
             "trend": {
@@ -235,7 +235,7 @@ def test_offline_eval_verify_summary_attaches_optimization_context_to_note_and_s
         profit_factor=1.38,
     )
 
-    out = _load_team_offline_eval_verify_summary(
+    out = load_team_offline_eval_verify_summary(
         cfg=_Cfg(report),
         per_trader_diag={
             "stable": {
@@ -275,7 +275,7 @@ def test_offline_eval_verify_summary_emits_d1_v2_stop_note_for_finer_bucket_with
         profit_factor=0.96,
     )
 
-    out = _load_team_offline_eval_verify_summary(
+    out = load_team_offline_eval_verify_summary(
         cfg=_Cfg(report),
         per_trader_diag={
             "trend": {
@@ -349,7 +349,7 @@ def test_offline_eval_verify_summary_emits_pass_decision_for_explorer(tmp_path: 
         ],
     )
 
-    out = _load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
+    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
     item = (out.get("by_trader") or {}).get("explorer") or {}
     assert item.get("decision") == "pass"
     assert ((item.get("business_readout") or {}).get("headline") or "") == "探索席位 在 60 交易日窗口内暂时跑赢 equal_weight，可继续推进 held_add 准入评估"
@@ -420,7 +420,7 @@ def test_offline_eval_verify_summary_emits_c2_defer_for_explorer_when_compare_in
     report = tmp_path / "offline_eval.json"
     _write_report(report, total_return=0.07, eq_return=0.02, success=True, max_drawdown=-0.08, turnover=0.35)
 
-    out = _load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
+    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
     item = (out.get("by_trader") or {}).get("explorer") or {}
     snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
     assert snap.get("preferred_horizon") == 60
@@ -433,7 +433,7 @@ def test_offline_eval_verify_summary_emits_defer_decision_for_explorer_when_unde
     report = tmp_path / "offline_eval.json"
     _write_report(report, total_return=0.01, eq_return=0.03, success=True, max_drawdown=-0.05, turnover=0.12)
 
-    out = _load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
+    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
     item = (out.get("by_trader") or {}).get("explorer") or {}
     assert item.get("decision") == "defer"
     assert ((item.get("business_readout") or {}).get("headline") or "") == "探索席位 在 60 交易日窗口内仍未跑赢 equal_weight，当前不建议立即补 held_add"
@@ -448,7 +448,7 @@ def test_offline_eval_verify_summary_emits_fail_decision_for_explorer_when_empty
     report = tmp_path / "offline_eval.json"
     _write_report(report, total_return=None, eq_return=0.02, success=False, reason="empty_universe", max_drawdown=None, turnover=None)
 
-    out = _load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
+    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
     item = (out.get("by_trader") or {}).get("explorer") or {}
     assert item.get("decision") == "fail"
     readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}
@@ -504,7 +504,7 @@ def test_offline_eval_verify_summary_emits_c2_pass_for_explorer_when_risk_compar
     report = tmp_path / "offline_eval.json"
     _write_report(report, total_return=0.07, eq_return=0.02, success=True, max_drawdown=-0.08, turnover=0.35)
 
-    out = _load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
+    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
     item = (out.get("by_trader") or {}).get("explorer") or {}
     note = str((item.get("business_readout") or {}).get("note") or "")
     assert "C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%" in note
@@ -557,7 +557,7 @@ def test_offline_eval_verify_summary_prefers_formal_c2_gate_headline_over_local_
     report = tmp_path / "offline_eval.json"
     _write_report(report, total_return=0.07, eq_return=0.02, success=True, max_drawdown=-0.08, turnover=0.35)
 
-    out = _load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
+    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
     item = (out.get("by_trader") or {}).get("explorer") or {}
     note = str((item.get("business_readout") or {}).get("note") or "")
     assert "C2结论=正式 gate 结论优先" in note
@@ -618,7 +618,7 @@ def test_offline_eval_verify_summary_emits_trend_formal_c2_note_when_gate_presen
         profit_factor=1.42,
     )
 
-    out = _load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"trend": {}})
+    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"trend": {}})
     item = (out.get("by_trader") or {}).get("trend") or {}
     note = str((item.get("business_readout") or {}).get("note") or "")
     assert "C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%" in note
@@ -689,7 +689,7 @@ def test_offline_eval_verify_summary_emits_project_compare_note_for_opportunisti
         profit_factor=1.36,
     )
 
-    out = _load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"opportunistic": {}})
+    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"opportunistic": {}})
     item = (out.get("by_trader") or {}).get("opportunistic") or {}
     note = str((item.get("business_readout") or {}).get("note") or "")
     assert "C2结论=当前可继续观察，不建议立即补 held_add" in note
@@ -752,7 +752,7 @@ def test_offline_eval_verify_summary_emits_c2_pass_note_for_opportunistic_when_g
         profit_factor=1.36,
     )
 
-    out = _load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"opportunistic": {}})
+    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"opportunistic": {}})
     item = (out.get("by_trader") or {}).get("opportunistic") or {}
     note = str((item.get("business_readout") or {}).get("note") or "")
     assert "C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%" in note
@@ -791,7 +791,7 @@ def test_offline_eval_verify_summary_downgrades_pass_when_window_end_missing(tmp
     }
     report.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
+    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
     item = (out.get("by_trader") or {}).get("explorer") or {}
     assert item.get("decision") == "defer"
     readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}

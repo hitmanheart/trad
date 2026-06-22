@@ -1384,12 +1384,12 @@ def _build_team_signals_from_trader_models(
     """Phase B3-2: team plan = trader signals -> arbitration weights -> fused signals."""
     import zservices.trading.trading_plan_generation_service as svc
 
-    _get_unified_data_manager = svc._get_unified_data_manager
-    _build_trader_signals_from_stock_selection_snapshot = svc._build_trader_signals_from_stock_selection_snapshot
-    _load_trader_weights_from_offline_eval = svc._load_trader_weights_from_offline_eval
-    _redistribute_target_positions = svc._redistribute_target_positions
-    _compute_team_contribution_summary = svc._compute_team_contribution_summary
-    _compute_team_signal_homogeneity = svc._compute_team_signal_homogeneity
+    _get_unified_data_manager = svc.get_unified_data_manager
+    _build_trader_signals_from_stock_selection_snapshot = svc.build_trader_signals_from_stock_selection_snapshot
+    _load_trader_weights_from_offline_eval = svc.load_trader_weights_from_offline_eval
+    _redistribute_target_positions = svc.redistribute_target_positions
+    _compute_team_contribution_summary = svc.compute_team_contribution_summary
+    _compute_team_signal_homogeneity = svc.compute_team_signal_homogeneity
 
     by_trader = snapshot.get("stock_selection_by_trader") or {}
     if not isinstance(by_trader, dict) or not by_trader:

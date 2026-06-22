@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
-    _compute_effective_generation_config_for_day,
+    compute_effective_generation_config_for_day,
 )
 
 
@@ -16,7 +16,7 @@ def test_effective_generation_config_uses_ssot_when_policy_override_missing() ->
     )
 
     # No override: should still compute limits using SSOT policy config (or deterministic fallback).
-    cfg_out, diag = _compute_effective_generation_config_for_day(
+    cfg_out, diag = compute_effective_generation_config_for_day(
         cfg=cfg,
         as_of_date="2025-01-02",
         market_env_evidence={"status": "success", "risk_level": "low"},
@@ -39,7 +39,7 @@ def test_effective_generation_config_uses_ssot_when_policy_override_missing() ->
 
 
 def test_low_confidence_market_env_does_not_reduce_effective_generation_limits() -> None:
-    from zservices.trading.trading_plan_generation_service import _suggest_cap_factor_from_market_env_evidence
+    from zservices.trading.trading_plan_generation_service import suggest_cap_factor_from_market_env_evidence
 
     cfg = TradingPlanGenerationConfig(
         max_position_size=0.10,
@@ -61,8 +61,8 @@ def test_low_confidence_market_env_does_not_reduce_effective_generation_limits()
         },
     }
 
-    cap_factor = _suggest_cap_factor_from_market_env_evidence(low_conf_market_env)
-    cfg_out, diag = _compute_effective_generation_config_for_day(
+    cap_factor = suggest_cap_factor_from_market_env_evidence(low_conf_market_env)
+    cfg_out, diag = compute_effective_generation_config_for_day(
         cfg=cfg,
         as_of_date="2025-01-02",
         market_env_evidence=low_conf_market_env,

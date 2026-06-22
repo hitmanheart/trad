@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from zservices.trading.trading_plan_generation_service import _try_load_local_ohlcv
+from zservices.trading.trading_plan_generation_service import try_load_local_ohlcv
 
 
 class _DummyStockDataManager:
@@ -19,7 +19,7 @@ class _DummyStockDataManager:
         return self._df.copy()
 
 
-def test_try_load_local_ohlcv_best_effort_attaches_sector_features(monkeypatch) -> None:
+def testtry_load_local_ohlcv_best_effort_attaches_sector_features(monkeypatch) -> None:
     import zservices.sector.sector_feature_provider as sector_mod
 
     idx = pd.to_datetime(["2026-03-05", "2026-03-06"])
@@ -43,7 +43,7 @@ def test_try_load_local_ohlcv_best_effort_attaches_sector_features(monkeypatch) 
 
     monkeypatch.setattr(sector_mod, "SectorFeatureProvider", _DummyProvider)
 
-    out = _try_load_local_ohlcv(
+    out = try_load_local_ohlcv(
         data_manager=_DummyStockDataManager(raw),
         symbol="000001.SZ",
         start_date="2026-03-01",
@@ -58,7 +58,7 @@ def test_try_load_local_ohlcv_best_effort_attaches_sector_features(monkeypatch) 
     assert float(out["concept_net_amount_rate"].iloc[-1]) == 0.09
 
 
-def test_try_load_local_ohlcv_keeps_existing_sector_features_without_rebuilding(monkeypatch) -> None:
+def testtry_load_local_ohlcv_keeps_existing_sector_features_without_rebuilding(monkeypatch) -> None:
     import zservices.sector.sector_feature_provider as sector_mod
 
     idx = pd.to_datetime(["2026-03-05", "2026-03-06"])
@@ -88,7 +88,7 @@ def test_try_load_local_ohlcv_keeps_existing_sector_features_without_rebuilding(
 
     monkeypatch.setattr(sector_mod, "SectorFeatureProvider", _DummyProvider)
 
-    out = _try_load_local_ohlcv(
+    out = try_load_local_ohlcv(
         data_manager=_DummyStockDataManager(raw),
         symbol="000001.SZ",
         start_date="2026-03-01",
@@ -104,7 +104,7 @@ def test_try_load_local_ohlcv_keeps_existing_sector_features_without_rebuilding(
     assert float(out["concept_net_amount_rate"].iloc[-1]) == 0.08
 
 
-def test_try_load_local_ohlcv_keeps_existing_current_sector_features_without_rebuilding(monkeypatch) -> None:
+def testtry_load_local_ohlcv_keeps_existing_current_sector_features_without_rebuilding(monkeypatch) -> None:
     import zservices.sector.sector_feature_provider as sector_mod
 
     idx = pd.to_datetime(["2026-03-05", "2026-03-06"])
@@ -135,7 +135,7 @@ def test_try_load_local_ohlcv_keeps_existing_current_sector_features_without_reb
 
     monkeypatch.setattr(sector_mod, "SectorFeatureProvider", _DummyProvider)
 
-    out = _try_load_local_ohlcv(
+    out = try_load_local_ohlcv(
         data_manager=_DummyStockDataManager(raw),
         symbol="000001.SZ",
         start_date="2026-03-01",
@@ -149,7 +149,7 @@ def test_try_load_local_ohlcv_keeps_existing_current_sector_features_without_reb
     assert float(out["concept_flow_balance_ratio"].iloc[-1]) == 0.32
 
 
-def test_try_load_local_ohlcv_rebuilds_when_moneyflow_columns_missing(monkeypatch) -> None:
+def testtry_load_local_ohlcv_rebuilds_when_moneyflow_columns_missing(monkeypatch) -> None:
     import zservices.sector.sector_feature_provider as sector_mod
 
     idx = pd.to_datetime(["2026-03-05", "2026-03-06"])
@@ -183,7 +183,7 @@ def test_try_load_local_ohlcv_rebuilds_when_moneyflow_columns_missing(monkeypatc
 
     monkeypatch.setattr(sector_mod, "SectorFeatureProvider", _DummyProvider)
 
-    out = _try_load_local_ohlcv(
+    out = try_load_local_ohlcv(
         data_manager=_DummyStockDataManager(raw),
         symbol="000001.SZ",
         start_date="2026-03-01",
@@ -196,7 +196,7 @@ def test_try_load_local_ohlcv_rebuilds_when_moneyflow_columns_missing(monkeypatc
     assert float(out["concept_net_amount_rate"].iloc[-1]) == 0.06
 
 
-def test_try_load_local_ohlcv_attaches_cyq_features_best_effort(monkeypatch) -> None:
+def testtry_load_local_ohlcv_attaches_cyq_features_best_effort(monkeypatch) -> None:
     import zservices.providers.cyq_feature_provider as cyq_mod
 
     idx = pd.to_datetime(["2026-03-05", "2026-03-06"])
@@ -217,7 +217,7 @@ def test_try_load_local_ohlcv_attaches_cyq_features_best_effort(monkeypatch) -> 
 
     monkeypatch.setattr(cyq_mod, "CyqFeatureProvider", _DummyCyqProvider)
 
-    out = _try_load_local_ohlcv(
+    out = try_load_local_ohlcv(
         data_manager=_DummyStockDataManager(raw),
         symbol="000001.SZ",
         start_date="2026-03-01",
@@ -231,7 +231,7 @@ def test_try_load_local_ohlcv_attaches_cyq_features_best_effort(monkeypatch) -> 
     assert float(out["cyq_price_to_cost50"].iloc[-1]) == 0.0303
 
 
-def test_try_load_local_ohlcv_reuses_shared_sector_feature_provider(monkeypatch) -> None:
+def testtry_load_local_ohlcv_reuses_shared_sector_feature_provider(monkeypatch) -> None:
     import zservices.sector.sector_feature_provider as sector_mod
 
     idx = pd.to_datetime(["2026-03-05", "2026-03-06"])
@@ -259,13 +259,13 @@ def test_try_load_local_ohlcv_reuses_shared_sector_feature_provider(monkeypatch)
     monkeypatch.setattr(sector_mod, "SectorFeatureProvider", _DummyProvider)
 
     dm = _DummyStockDataManager(raw)
-    out1 = _try_load_local_ohlcv(
+    out1 = try_load_local_ohlcv(
         data_manager=dm,
         symbol="000001.SZ",
         start_date="2026-03-01",
         end_date="2026-03-06",
     )
-    out2 = _try_load_local_ohlcv(
+    out2 = try_load_local_ohlcv(
         data_manager=dm,
         symbol="000001.SZ",
         start_date="2026-03-01",
@@ -279,7 +279,7 @@ def test_try_load_local_ohlcv_reuses_shared_sector_feature_provider(monkeypatch)
     assert float(out2["sector_pct_change"].iloc[-1]) == 0.02
 
 
-def test_try_load_local_ohlcv_reuses_cached_ohlcv_result(monkeypatch) -> None:
+def testtry_load_local_ohlcv_reuses_cached_ohlcv_result(monkeypatch) -> None:
     import zservices.sector.sector_feature_provider as sector_mod
 
     idx = pd.to_datetime(["2026-03-05", "2026-03-06"])
@@ -312,13 +312,13 @@ def test_try_load_local_ohlcv_reuses_cached_ohlcv_result(monkeypatch) -> None:
     monkeypatch.setattr(sector_mod, "SectorFeatureProvider", _DummyProvider)
 
     dm = _DummyStockDataManagerWithCount(raw)
-    out1 = _try_load_local_ohlcv(
+    out1 = try_load_local_ohlcv(
         data_manager=dm,
         symbol="000001.SZ",
         start_date="2026-03-01",
         end_date="2026-03-06",
     )
-    out2 = _try_load_local_ohlcv(
+    out2 = try_load_local_ohlcv(
         data_manager=dm,
         symbol="000001.SZ",
         start_date="2026-03-01",

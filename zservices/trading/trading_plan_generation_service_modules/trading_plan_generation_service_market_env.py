@@ -103,10 +103,10 @@ def _try_get_market_env_evidence(
     """Get MarketEnvJudge evidence using local index SSOT only (facts/evidence only)."""
     import zservices.trading.trading_plan_generation_service as svc
 
-    _get_unified_data_manager = svc._get_unified_data_manager
-    _date_minus_days = svc._date_minus_days
-    _load_active_market_env_daily_fact = svc._load_active_market_env_daily_fact
-    _try_extract_df_max_date_yyyymmdd = svc._try_extract_df_max_date_yyyymmdd
+    _get_unified_data_manager = svc.get_unified_data_manager
+    _date_minus_days = svc.date_minus_days
+    _load_active_market_env_daily_fact = svc.load_active_market_env_daily_fact
+    _try_extract_df_max_date_yyyymmdd = svc.try_extract_df_max_date_yyyymmdd
 
     out: dict[str, Any] = {
         "status": "skipped",
@@ -382,7 +382,7 @@ def _derive_market_env_trader_suggestions_from_evidence(
     """
     import zservices.trading.trading_plan_generation_service as svc
 
-    _dedup_keep_order = svc._dedup_keep_order
+    _dedup_keep_order = svc.dedup_keep_order
 
     out: dict[str, Any] = {
         "status": "skipped",

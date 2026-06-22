@@ -54,10 +54,10 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
     )
 
     from zservices.trading.trading_plan_generation_service import (
-        _try_build_trading_plan_generation_config_from_ssot,
+        try_build_trading_plan_generation_config_from_ssot,
     )
 
-    cfg = _try_build_trading_plan_generation_config_from_ssot()
+    cfg = try_build_trading_plan_generation_config_from_ssot()
 
     assert float(cfg.max_position_size) == 0.22
     assert float(cfg.target_gross_exposure) == 0.95
@@ -112,11 +112,11 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
 
     from zservices.trading.trading_plan_generation_service import (
         TradingPlanGenerationConfig,
-        _try_build_trading_plan_generation_config_from_ssot,
+        try_build_trading_plan_generation_config_from_ssot,
     )
 
     default_cfg = TradingPlanGenerationConfig()
-    cfg = _try_build_trading_plan_generation_config_from_ssot()
+    cfg = try_build_trading_plan_generation_config_from_ssot()
 
     assert float(cfg.max_position_size) == 0.0
     assert float(cfg.target_gross_exposure) == float(default_cfg.target_gross_exposure)
@@ -152,10 +152,10 @@ def test_trading_plan_generation_config_accepts_guarded_h3_modes(monkeypatch) ->
     )
 
     from zservices.trading.trading_plan_generation_service import (
-        _try_build_trading_plan_generation_config_from_ssot,
+        try_build_trading_plan_generation_config_from_ssot,
     )
 
-    cfg = _try_build_trading_plan_generation_config_from_ssot()
+    cfg = try_build_trading_plan_generation_config_from_ssot()
 
     assert str(cfg.h3_formal_apply_mode) == "all_held_signals"
 
@@ -228,10 +228,10 @@ def test_trading_plan_generation_config_reads_legacy_step_c_shadow_key_as_compat
     )
 
     from zservices.trading.trading_plan_generation_service import (
-        _try_build_trading_plan_generation_config_from_ssot,
+        try_build_trading_plan_generation_config_from_ssot,
     )
 
-    cfg = _try_build_trading_plan_generation_config_from_ssot()
+    cfg = try_build_trading_plan_generation_config_from_ssot()
 
     assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "selection_scores_raw"
 

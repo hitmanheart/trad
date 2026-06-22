@@ -231,8 +231,8 @@ def test_position_sizing_mode_compare_fair_replay_reprices_b_from_a_plan(tmp_pat
             {"status": "success", "reason": "", "order_count": 1},
         )
 
-    monkeypatch.setattr(svc, "_apply_position_sizing_to_signals", _fake_apply_position_sizing_to_signals)
-    monkeypatch.setattr(svc, "_build_executable_orders_from_signals", _fake_build_executable_orders_from_signals)
+    monkeypatch.setattr(svc, "apply_position_sizing_to_signals", _fake_apply_position_sizing_to_signals)
+    monkeypatch.setattr(svc, "build_executable_orders_from_signals", _fake_build_executable_orders_from_signals)
 
     target_path = tmp_path / "plans_b" / "2026-03-06" / "trading_plan_default.json"
     svc.write_fair_replay_position_sizing_plan(

@@ -291,8 +291,8 @@ def _patch_trading_plan_signal_builder_for_downstream_tests(monkeypatch):
         plan_inputs: dict | None = None,
         account_config: dict | None = None,
     ):
-        symbols = m._extract_candidate_symbols_from_stock_selection_snapshot(snapshot, trader_type=trader_type)
-        scores = m._extract_scores_from_stock_selection_snapshot(snapshot, trader_type=trader_type)
+        symbols = m.extract_candidate_symbols_from_stock_selection_snapshot(snapshot, trader_type=trader_type)
+        scores = m.extract_scores_from_stock_selection_snapshot(snapshot, trader_type=trader_type)
         effective_scores, normalization = _test_effective_scores(list(symbols), dict(scores or {}))
         default_payload = plan_inputs.get("default") if isinstance(plan_inputs, dict) and isinstance(plan_inputs.get("default"), dict) else {}
         portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
@@ -313,13 +313,13 @@ def _patch_trading_plan_signal_builder_for_downstream_tests(monkeypatch):
         keep_count = 0
         keep_reason = "held_keep_minimal"
         eval_symbols = list(dict.fromkeys(list(symbols) + list(positions.keys())))
-        start_date = m._date_minus_days(as_of_date, days=int(getattr(cfg, "candidate_ohlcv_lookback_days", 30)))
+        start_date = m.date_minus_days(as_of_date, days=int(getattr(cfg, "candidate_ohlcv_lookback_days", 30)))
         for sym in eval_symbols:
             raw_score = float(scores.get(str(sym), 0.0) or 0.0)
             effective_score = float(effective_scores.get(str(sym), 1.0 if str(sym) in symbols else 0.5) or 0.5)
             df = history_cache.get(str(sym))
             if df is None and data_manager is not None:
-                df = m._try_load_local_ohlcv(
+                df = m.try_load_local_ohlcv(
                     data_manager=data_manager,
                     symbol=str(sym),
                     start_date=start_date,
@@ -429,7 +429,7 @@ def _patch_trading_plan_signal_builder_for_downstream_tests(monkeypatch):
             "decision_source": "test_fake_rl_serving",
         }
 
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_builder)
+    monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_builder)
 
 
 def _write_held_action_same_direction_assist_runtime_inputs(
@@ -649,7 +649,7 @@ def _install_held_add_flag_fake_builder(
     baseline_target_position: float,
     experiment_target_position: float,
 ) -> None:
-    original_build = m._build_trader_signals_from_stock_selection_snapshot
+    original_build = m.build_trader_signals_from_stock_selection_snapshot
 
     target_trader = str(trader_type)
 
@@ -694,7 +694,7 @@ def _install_held_add_flag_fake_builder(
             }
         }, {"reason": "ok", "candidate_count": 1}
 
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_build)
+    monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
 
 
 def _trader_action_summary(payload: dict) -> dict:
@@ -841,7 +841,7 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     # Force deterministic MarketEnv evidence to trigger governed artifact generation.
     monkeypatch.setattr(
         m,
-        "_try_get_market_env_evidence",
+        "try_get_market_env_evidence",
         lambda **_kwargs: {"status": "success", "risk_level": "high", "confidence": 0.9, "model_version": "market_env_v5_demo"},
     )
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
@@ -1099,7 +1099,7 @@ def test_trading_plan_market_env_metadata_prefers_pointer_model_version_over_sta
 
     monkeypatch.setattr(
         m,
-        "_try_get_market_env_evidence",
+        "try_get_market_env_evidence",
         lambda **_kwargs: {
             "status": "success",
             "risk_level": "medium",
@@ -1409,7 +1409,7 @@ def test_held_action_same_direction_assist_attaches_read_only_signal_evidence_wh
     )
     monkeypatch.setattr(
         m,
-        "_build_trader_signals_from_stock_selection_snapshot",
+        "build_trader_signals_from_stock_selection_snapshot",
         lambda *args, **kwargs: (
             {
                 "000001.SZ": {
@@ -2187,7 +2187,7 @@ def test_h3_single_stable_signal_formal_apply_plan_smoke_changes_order_with_cont
             "seat_state_action_summary": _test_summary({"000001.SZ": row}),
         }
 
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _stable_held_keep_candidate_builder)
+    monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _stable_held_keep_candidate_builder)
 
     off_dir = tmp_path / "plans_off"
     on_dir = tmp_path / "plans_on"
@@ -2340,7 +2340,7 @@ def test_held_action_same_direction_assist_only_blocks_without_changing_behavior
     )
     monkeypatch.setattr(
         m,
-        "_build_trader_signals_from_stock_selection_snapshot",
+        "build_trader_signals_from_stock_selection_snapshot",
         lambda *args, **kwargs: (
             {
                 "000001.SZ": {

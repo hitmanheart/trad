@@ -81,7 +81,7 @@ def test_build_trader_signals_snapshot_preserves_trend_reduce_target(monkeypatch
         )
     df = pd.DataFrame(rows)
 
-    monkeypatch.setattr(m, "_try_load_local_ohlcv", lambda **kwargs: df)
+    monkeypatch.setattr(m, "try_load_local_ohlcv", lambda **kwargs: df)
     _patch_rl_serving_reduce(monkeypatch)
 
     seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
@@ -104,7 +104,7 @@ def test_build_trader_signals_snapshot_preserves_trend_reduce_target(monkeypatch
         },
     )
 
-    sigs, diag = m._build_trader_signals_from_stock_selection_snapshot(
+    sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {"trend": {"selected_symbols": [], "scores": []}}},
         trader_type="trend",
         as_of_date="2026-01-23",

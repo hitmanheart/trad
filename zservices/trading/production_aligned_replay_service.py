@@ -29,8 +29,8 @@ from zservices.trading.trading_plan_backfill_service import (
 )
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
-    _try_build_trading_plan_generation_config_from_ssot,
     generate_trading_plan_for_date,
+    try_build_trading_plan_generation_config_from_ssot,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import (
     generate_trading_plan_offline_evaluation_report,
@@ -213,7 +213,7 @@ def _build_replay_plan_generation_config(
 ) -> TradingPlanGenerationConfig | None:
     field = _normalize_readonly_candidate_shadow_field(readonly_candidate_shadow_field)
     try:
-        cfg = _try_build_trading_plan_generation_config_from_ssot()
+        cfg = try_build_trading_plan_generation_config_from_ssot()
     except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         cfg = TradingPlanGenerationConfig()
     runtime_root = (

@@ -35,8 +35,8 @@ from typing import Any
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
-    _apply_position_sizing_to_signals,
-    _build_executable_orders_from_signals,
+    apply_position_sizing_to_signals,
+    build_executable_orders_from_signals,
     build_trading_plan_generation_config_with_overrides,
     generate_trading_plan_for_date,
 )
@@ -789,7 +789,7 @@ def write_fair_replay_position_sizing_plan(
     as_of_date = str(((target.get("plan_metadata") or {}).get("as_of_date")) or source_plan_path.parent.name)
 
     if signals:
-        out_signals, ps_diag = _apply_position_sizing_to_signals(
+        out_signals, ps_diag = apply_position_sizing_to_signals(
             as_of_date=str(as_of_date),
             cfg=cfg,
             signals=dict(signals),
@@ -834,7 +834,7 @@ def write_fair_replay_position_sizing_plan(
                 )
             except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
                 seat_state_snapshot = None
-        orders, exec_diag = _build_executable_orders_from_signals(
+        orders, exec_diag = build_executable_orders_from_signals(
             as_of_date=str(as_of_date),
             cfg=cfg,
             portfolio=portfolio,

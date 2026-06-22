@@ -15,7 +15,7 @@ def _write_json(p: Path, obj: dict) -> None:
     p.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_filter_stock_selection_snapshot_excluding_symbols_preserves_score_alignment() -> None:
+def testfilter_stock_selection_snapshot_excluding_symbols_preserves_score_alignment() -> None:
     """Contract: filtering selected_symbols must keep scores aligned by original index."""
     from zservices.trading import trading_plan_generation_service as m
 
@@ -33,7 +33,7 @@ def test_filter_stock_selection_snapshot_excluding_symbols_preserves_score_align
         },
     }
 
-    filtered = m._filter_stock_selection_snapshot_excluding_symbols(
+    filtered = m.filter_stock_selection_snapshot_excluding_symbols(
         snapshot,
         excluded_symbols={"000002.SZ", "000004.SZ"},
     )
@@ -52,18 +52,18 @@ def test_excluded_symbols_are_filtered_out_before_team_plan_generation(tmp_path,
     from zservices.trading import trading_plan_generation_service as m
 
     # Avoid any dependence on market_env/index data; keep deterministic.
-    monkeypatch.setattr(m, "_try_get_market_env_evidence", lambda **_kwargs: {"status": "skipped"})
+    monkeypatch.setattr(m, "try_get_market_env_evidence", lambda **_kwargs: {"status": "skipped"})
 
     # Patch per-trader signal builder to be deterministic and purely snapshot-driven.
     def _fake_trader_signals(snapshot, *, trader_type, **_kwargs):  # noqa: ANN001
-        syms = m._extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
+        syms = m.extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
             snapshot,
             trader_type=str(trader_type),
         )
         out = {s: {"raw_strength": 1.0} for s in syms}
         return out, {"reason": "ok", "candidate_count": int(len(syms))}
 
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_trader_signals)
+    monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_trader_signals)
 
     snapshot = {
         "stock_selection_by_trader": {
@@ -142,14 +142,14 @@ def test_stale_offline_eval_report_is_ignored_by_weight_loader(tmp_path, monkeyp
 
     # Deterministic per-trader signals (avoid OHLCV / UDM dependencies).
     def _fake_trader_signals(snapshot, *, trader_type, **_kwargs):  # noqa: ANN001
-        syms = m._extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
+        syms = m.extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
             snapshot,
             trader_type=str(trader_type),
         )
         out = {s: {"raw_strength": 1.0} for s in syms}
         return out, {"reason": "ok", "candidate_count": int(len(syms))}
 
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_trader_signals)
+    monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_trader_signals)
 
     # Offline eval report: window_end is far behind -> should be treated as stale.
     offline_eval = {
@@ -211,7 +211,7 @@ def test_offline_eval_future_window_end_is_rejected_for_historical_as_of(tmp_pat
     from config.path_manager import PathManager
     from zservices.trading import trading_plan_generation_service as m
 
-    monkeypatch.setattr(m, "_try_get_market_env_evidence", lambda **_kwargs: {"status": "skipped"})
+    monkeypatch.setattr(m, "try_get_market_env_evidence", lambda **_kwargs: {"status": "skipped"})
 
     pm = PathManager()
     data_dir = pm.get_data_dir()
@@ -235,14 +235,14 @@ def test_offline_eval_future_window_end_is_rejected_for_historical_as_of(tmp_pat
     )
 
     def _fake_trader_signals(snapshot, *, trader_type, **_kwargs):  # noqa: ANN001
-        syms = m._extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
+        syms = m.extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
             snapshot,
             trader_type=str(trader_type),
         )
         out = {s: {"raw_strength": 1.0} for s in syms}
         return out, {"reason": "ok", "candidate_count": int(len(syms))}
 
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_trader_signals)
+    monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_trader_signals)
 
     offline_eval = {
         "run_id": "offline_eval_2026-02-01",

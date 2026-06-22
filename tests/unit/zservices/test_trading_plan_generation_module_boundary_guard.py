@@ -9,6 +9,7 @@
 约束（与业务语义无关，仅工程护栏）：
 - 子模块不得在"模块顶层"导入 canonical 模块 `zservices.trading.trading_plan_generation_service`
   （例外：`if TYPE_CHECKING:` 内的类型提示允许）。
+- 子模块运行时绑定 canonical 模块时，不得访问 `svc._xxx` 私有 helper；应使用公开 helper。
 - 子模块不得使用相对导入（避免 sibling module 的静态绑定与潜在循环依赖）。
 - 子模块不得导入 `zservices.trading.trading_plan_generation_service_modules`（防子模块互相依赖）。
 """
@@ -30,6 +31,49 @@ def _is_type_checking_if(node: ast.If) -> bool:
         if isinstance(t.value, ast.Name) and t.value.id in {"typing"}:
             return True
     return False
+
+
+def _collect_trading_plan_facade_aliases(nodes: list[ast.stmt]) -> set[str]:
+    facade = "zservices.trading.trading_plan_generation_service"
+    aliases: set[str] = set()
+    tree = ast.Module(body=list(nodes), type_ignores=[])
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == facade:
+                    aliases.add(alias.asname or alias.name.rsplit(".", maxsplit=1)[-1])
+        elif isinstance(node, ast.ImportFrom) and (node.module or "") == "zservices.trading":
+            for alias in node.names:
+                if alias.name == "trading_plan_generation_service":
+                    aliases.add(alias.asname or alias.name)
+    return aliases
+
+
+def _collect_private_facade_attr_violations(
+    *,
+    path: Path,
+    nodes: list[ast.stmt],
+    aliases: set[str],
+) -> list[str]:
+    violations: list[str] = []
+    tree = ast.Module(body=list(nodes), type_ignores=[])
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            if node.value.id in aliases and node.attr.startswith("_") and not node.attr.startswith("__"):
+                violations.append(f"{path}:{node.lineno}: {node.value.id}.{node.attr}")
+        if not isinstance(node, ast.Call):
+            continue
+        if not (isinstance(node.func, ast.Attribute) and node.func.attr == "setattr"):
+            continue
+        if len(node.args) < 2:
+            continue
+        target, attr = node.args[0], node.args[1]
+        if not (isinstance(target, ast.Name) and target.id in aliases):
+            continue
+        if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
+            if attr.value.startswith("_") and not attr.value.startswith("__"):
+                violations.append(f"{path}:{node.lineno}: setattr({target.id}, {attr.value})")
+    return violations
 
 
 def test_trading_plan_generation_modules_respect_import_boundaries() -> None:
@@ -161,3 +205,102 @@ def test_internal_modules_package_is_not_imported_externally() -> None:
                     violations.append(f"{p}: from {mod} import ...")
 
     assert not violations, "external imports of internal modules detected:\n" + "\n".join(violations)
+
+
+def test_trading_plan_generation_modules_do_not_call_private_facade_helpers() -> None:
+    mod_dir = Path("zservices/trading/trading_plan_generation_service_modules")
+    violations: list[str] = []
+
+    for p in sorted(mod_dir.rglob("*.py")):
+        if p.name == "__init__.py":
+            continue
+
+        src = p.read_text(encoding="utf-8", errors="ignore")
+        try:
+            tree = ast.parse(src, filename=str(p))
+        except SyntaxError as exc:  # pragma: no cover
+            violations.append(f"{p}: syntax_error: {exc}")
+            continue
+
+        canonical_aliases: set[str] = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Import):
+                continue
+            for alias in node.names:
+                if alias.name == "zservices.trading.trading_plan_generation_service":
+                    canonical_aliases.add(alias.asname or alias.name.rsplit(".", maxsplit=1)[-1])
+
+        if not canonical_aliases:
+            continue
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Attribute):
+                continue
+            if not isinstance(node.value, ast.Name):
+                continue
+            if node.value.id not in canonical_aliases:
+                continue
+            if node.attr.startswith("_") and not node.attr.startswith("__"):
+                violations.append(f"{p}:{node.lineno}: {node.value.id}.{node.attr}")
+
+    assert not violations, "private facade helper usage detected:\n" + "\n".join(violations)
+
+
+def test_external_code_does_not_consume_trading_plan_generation_private_facade_names() -> None:
+    facade = "zservices.trading.trading_plan_generation_service"
+    facade_path = Path("zservices/trading/trading_plan_generation_service.py").resolve()
+    roots = [
+        Path("tests"),
+        Path("tools"),
+        Path("zservices"),
+    ]
+    violations: list[str] = []
+
+    files: list[Path] = []
+    for root in roots:
+        if root.exists():
+            files.extend(root.rglob("*.py"))
+
+    for p in sorted({item.resolve() for item in files}):
+        if p == facade_path:
+            continue
+        if set(p.parts) & {"__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache"}:
+            continue
+
+        src = p.read_text(encoding="utf-8", errors="ignore")
+        if "trading_plan_generation_service" not in src:
+            continue
+
+        try:
+            tree = ast.parse(src, filename=str(p))
+        except SyntaxError as exc:  # pragma: no cover
+            violations.append(f"{p}: syntax_error: {exc}")
+            continue
+
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.ImportFrom) and (node.module or "") == facade):
+                continue
+            for alias in node.names:
+                if alias.name.startswith("_") and not alias.name.startswith("__"):
+                    violations.append(f"{p}:{node.lineno}: from {facade} import {alias.name}")
+
+        module_nodes = [
+            node for node in tree.body if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        ]
+        facade_aliases = _collect_trading_plan_facade_aliases(module_nodes)
+        if facade_aliases:
+            violations.extend(
+                _collect_private_facade_attr_violations(path=p, nodes=module_nodes, aliases=facade_aliases)
+            )
+
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            facade_aliases = _collect_trading_plan_facade_aliases(node.body)
+            if not facade_aliases:
+                continue
+            violations.extend(
+                _collect_private_facade_attr_violations(path=p, nodes=node.body, aliases=facade_aliases)
+            )
+
+    assert not violations, "external private facade consumers detected:\n" + "\n".join(violations)

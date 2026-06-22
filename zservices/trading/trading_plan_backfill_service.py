@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -59,102 +58,21 @@ def snapshot_path_for(*, snapshot_root: Path, as_of: date) -> Path:
     return snapshot_root / f"{as_of.isoformat()}_stock_selection_by_trader.json"
 
 
-def _to_float(value: object, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return float(default)
-
-
-def _read_json_dict(path: Path) -> dict[str, Any]:
-    try:
-        if not path.exists():
-            return {}
-        obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else {}
-    except (OSError, TypeError, ValueError):
-        return {}
-
-
-def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
-    cash = float(_to_float(snapshot.get("cash"), 0.0))
-    total_value = float(_to_float(snapshot.get("current_portfolio_value"), 0.0))
-    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
-    has_position = False
-    for row in positions.values():
-        if isinstance(row, dict):
-            qty = max(
-                _to_float(row.get("shares"), 0.0),
-                _to_float(row.get("shares_total"), 0.0),
-            )
-        else:
-            qty = _to_float(row, 0.0)
-        if qty > 0.0:
-            has_position = True
-            break
-    return bool(cash > 0.0 or total_value > 0.0 or has_position)
-
-
-def _build_historical_account_config_for_replay_day(
+def build_historical_account_config_for_backfill_day(
     *,
     as_of_date: str,
     account_snapshot_root: str | None,
 ) -> dict[str, Any] | None:
     if not str(account_snapshot_root or "").strip():
         return None
-    accounting_dir = Path(str(account_snapshot_root))
-    snapshot_history_dir = accounting_dir / "account_snapshot_history"
-    snapshot_path = snapshot_history_dir / f"{as_of_date}_account_snapshot.json"
-    snapshot = _read_json_dict(snapshot_path)
-    if str(snapshot.get("status") or "").strip().lower() != "ok":
-        return None
-    if not _snapshot_has_effective_account_context(snapshot):
-        return None
+    from zservices.trading.production_aligned_replay_service import (
+        build_historical_account_config_for_replay_day,
+    )
 
-    positions_raw = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
-    positions: dict[str, Any] = {}
-    for symbol, row in positions_raw.items():
-        symbol_text = str(symbol or "").strip()
-        if not symbol_text:
-            continue
-        if isinstance(row, dict):
-            positions[symbol_text] = dict(row)
-            continue
-        qty = _to_float(row, 0.0)
-        if qty <= 0.0:
-            continue
-        positions[symbol_text] = {"shares": float(qty), "cost_price": 0.0}
-
-    account_config: dict[str, Any] = {
-        "as_of_date": str(as_of_date),
-        "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
-        "source": f"ssot({accounting_dir.as_posix()}/account_snapshot_history)",
-        "positions_schema_version": "account_positions_v1",
-        "total_value": float(_to_float(snapshot.get("current_portfolio_value"), 0.0)),
-        "cash": float(_to_float(snapshot.get("cash"), 0.0)),
-        "available_cash": float(_to_float(snapshot.get("cash"), 0.0)),
-        "positions": dict(positions),
-        "risk_inputs": {
-            "current_portfolio_value": float(_to_float(snapshot.get("current_portfolio_value"), 0.0)),
-            "peak_portfolio_value": float(_to_float(snapshot.get("peak_portfolio_value"), 0.0)),
-            "day_start_portfolio_value": float(_to_float(snapshot.get("day_start_portfolio_value"), 0.0)),
-            "intraday_peak_portfolio_value": float(
-                _to_float(snapshot.get("intraday_peak_portfolio_value"), 0.0)
-            ),
-        },
-    }
-
-    seat_ledger_path = accounting_dir / "seat_ledger_history" / f"{as_of_date}_seat_ledger.json"
-    seat_ledger = _read_json_dict(seat_ledger_path)
-    if seat_ledger:
-        summary = dict(seat_ledger.get("summary") or {})
-        account_config["seat_ledger"] = {
-            "path": str(seat_ledger_path).replace("\\", "/"),
-            "summary": summary,
-        }
-        if summary:
-            account_config["seat_ownership_summary"] = summary
-    return account_config
+    return build_historical_account_config_for_replay_day(
+        as_of_date=str(as_of_date),
+        account_snapshot_root=Path(str(account_snapshot_root)),
+    )
 
 
 @dataclass(frozen=True)
@@ -168,15 +86,10 @@ class BackfillResult:
     errors: int
 
 
-def _build_plan_inputs_for_snapshot(snapshot_path: Path, trader_types: list[str]) -> dict[str, Any]:
-    payload = {
-        "candidate_pool": {
-            "stock_selection_snapshot_paths": {
-                "runtime_history": str(snapshot_path).replace("\\", "/")
-            }
-        }
-    }
-    return {str(trader_type): dict(payload) for trader_type in trader_types}
+def build_plan_inputs_for_backfill_snapshot(snapshot_path: Path, trader_types: list[str]) -> dict[str, Any]:
+    from zservices.trading.production_aligned_replay_service import build_plan_inputs_for_snapshot
+
+    return build_plan_inputs_for_snapshot(snapshot_path, trader_types)
 
 
 def backfill_missing_trader_plans(
@@ -260,8 +173,8 @@ def backfill_missing_trader_plans(
             continue
 
         try:
-            plan_inputs = _build_plan_inputs_for_snapshot(snapshot_path, missing_traders)
-            account_config = _build_historical_account_config_for_replay_day(
+            plan_inputs = build_plan_inputs_for_backfill_snapshot(snapshot_path, missing_traders)
+            account_config = build_historical_account_config_for_backfill_day(
                 as_of_date=day.isoformat(),
                 account_snapshot_root=account_snapshot_root,
             )

@@ -84,9 +84,9 @@ class TraderEnvStats:
 
 def _get_market_env_key_for_date(as_of_date: str) -> tuple[str, dict[str, Any]]:
     # Reuse the canonical MarketEnv evidence logic (local-only, deterministic).
-    from zservices.trading.trading_plan_generation_service import _try_get_market_env_evidence
+    from zservices.trading.trading_plan_generation_service import try_get_market_env_evidence
 
-    ev = _try_get_market_env_evidence(as_of_date=str(as_of_date))
+    ev = try_get_market_env_evidence(as_of_date=str(as_of_date))
     if not isinstance(ev, dict) or str(ev.get("status") or "").lower() != "success":
         return "unknown", {"status": (ev or {}).get("status"), "reason": (ev or {}).get("reason")}
     env = str(ev.get("environment") or "").strip() or "unknown"

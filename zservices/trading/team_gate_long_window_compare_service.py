@@ -1467,8 +1467,8 @@ def _build_decision_fast_report(
     request_preset: str | None,
 ) -> dict[str, Any]:
     from zservices.trading.trading_plan_generation_service import (
-        _load_team_offline_eval_verify_summary,
-        _load_team_promotion_verify_summary,
+        load_team_offline_eval_verify_summary,
+        load_team_promotion_verify_summary,
     )
 
     focus_trader = _resolve_focus_trader(trader_types=trader_types, request_preset=request_preset)
@@ -1476,13 +1476,13 @@ def _build_decision_fast_report(
         offline_eval_report_path="runtime_data/trading_plan_offline_eval_last.json",
         offline_eval_horizon=60,
     )
-    offline_verify = _load_team_offline_eval_verify_summary(
+    offline_verify = load_team_offline_eval_verify_summary(
         cfg=cfg,
         per_trader_diag={str(tt): {} for tt in trader_types},
     )
     offline_by_trader = offline_verify.get("by_trader") if isinstance(offline_verify.get("by_trader"), dict) else {}
     focus_offline = offline_by_trader.get(str(focus_trader)) if isinstance(offline_by_trader.get(str(focus_trader)), dict) else {}
-    promotion_verify = _load_team_promotion_verify_summary()
+    promotion_verify = load_team_promotion_verify_summary()
     focus_promotion_gate = _extract_focus_promotion_gate(focus_trader=focus_trader)
     phase25_note = _load_latest_phase25_note(trader_type=focus_trader)
     paper_summary = _load_paper_trading_summary()

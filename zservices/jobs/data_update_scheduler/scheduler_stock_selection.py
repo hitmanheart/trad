@@ -1970,11 +1970,11 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
         # Execution candidate history gate: exclude short-history/newly-listed symbols early.
         # Default: enabled (can be disabled per task metadata for controlled experiments).
         from zservices.trading.trading_plan_generation_service import (
-            _try_build_trading_plan_generation_config_from_ssot,
+            try_build_trading_plan_generation_config_from_ssot,
         )
 
         execution_short_history_days = int(
-            _try_build_trading_plan_generation_config_from_ssot().candidate_ohlcv_lookback_days
+            try_build_trading_plan_generation_config_from_ssot().candidate_ohlcv_lookback_days
         )
         enable_execution_short_history_filter = bool(
             task.metadata.get("enable_execution_short_history_filter", True)

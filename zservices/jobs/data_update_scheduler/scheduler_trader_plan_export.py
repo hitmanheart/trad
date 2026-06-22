@@ -1401,11 +1401,11 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
             #   (b) fail-fast due to symbols that are never evaluated by plan generation.
             try:
                 from zservices.trading.trading_plan_generation_service import (
-                    _try_build_trading_plan_generation_config_from_ssot,
+                    try_build_trading_plan_generation_config_from_ssot,
                 )
 
                 per_trader_cap = int(
-                    _try_build_trading_plan_generation_config_from_ssot().max_candidate_eval_per_trader
+                    try_build_trading_plan_generation_config_from_ssot().max_candidate_eval_per_trader
                 )
             except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
                 per_trader_cap = 60  # fallback to config default (facts-only)
@@ -1454,11 +1454,11 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
             if cal_lb is None:
                 try:
                     from zservices.trading.trading_plan_generation_service import (
-                        _try_build_trading_plan_generation_config_from_ssot,
+                        try_build_trading_plan_generation_config_from_ssot,
                     )
 
                     cal_lb = int(
-                        _try_build_trading_plan_generation_config_from_ssot().candidate_ohlcv_lookback_days
+                        try_build_trading_plan_generation_config_from_ssot().candidate_ohlcv_lookback_days
                     )
                 except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
                     cal_lb = 0

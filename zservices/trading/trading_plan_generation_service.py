@@ -51,28 +51,6 @@ from zservices.trading.trading_plan_generation_shared import (
     try_read_json_dict,
 )
 
-# 兼容旧 patch / getattr(svc, "_helper") 调用面；后续子模块迁完再删。
-_attach_contract_validation = attach_contract_validation
-_attach_snapshot_universe_exclusions_to_plan_diagnostics = (
-    attach_snapshot_universe_exclusions_to_plan_diagnostics
-)
-_build_cost_model_snapshot = build_cost_model_snapshot
-_build_plan_summary = build_plan_summary
-_build_signals_summary = build_signals_summary
-_date_minus_days = date_minus_days
-_dedup_keep_order = dedup_keep_order
-_ensure_dir = ensure_dir
-_extract_excluded_symbols_from_plan_inputs_payload = extract_excluded_symbols_from_plan_inputs_payload
-_extract_stock_selection_snapshot_path = extract_stock_selection_snapshot_path
-_filter_stock_selection_snapshot_excluding_symbols = filter_stock_selection_snapshot_excluding_symbols
-_governed_plan_path_for = governed_plan_path_for
-_held_add_experiment_plan_path_for = held_add_experiment_plan_path_for
-_plan_path_for = plan_path_for
-_resolve_cost_model = resolve_cost_model
-_to_jsonable = to_jsonable
-_try_load_json = try_load_json
-_try_read_json_dict = try_read_json_dict
-
 _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS = (
     AttributeError,
     ImportError,
@@ -524,9 +502,6 @@ def build_trading_plan_generation_config_with_overrides(
     if not overrides:
         return base_cfg
     return replace(base_cfg, **overrides)
-
-
-_build_trading_plan_generation_config_with_overrides = build_trading_plan_generation_config_with_overrides
 
 
 def _get_unified_data_manager():  # noqa: ANN001
@@ -1654,6 +1629,468 @@ def _rank_and_cap_symbols_for_orders(
     return [sym for sym, _ in scored[:cap]]
 
 
+def try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerationConfig:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _try_build_trading_plan_generation_config_from_ssot()
+
+
+def get_unified_data_manager():  # noqa: ANN001
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _get_unified_data_manager()
+
+
+def normalize_iso_ymd(date_str: str) -> str | None:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _normalize_iso_ymd(date_str)
+
+
+def select_eval_candidates(
+    symbols: list[str],
+    scores_by_symbol: dict[str, float],
+    *,
+    cap: int,
+) -> list[str]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _select_eval_candidates(symbols, scores_by_symbol, cap=cap)
+
+
+def redistribute_target_positions(
+    *,
+    weights_by_symbol: dict[str, float],
+    target_exposure: float,
+    max_position_size: float,
+    max_iterations: int = 10,
+) -> tuple[dict[str, float], dict[str, Any]]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _redistribute_target_positions(
+        weights_by_symbol=weights_by_symbol,
+        target_exposure=target_exposure,
+        max_position_size=max_position_size,
+        max_iterations=max_iterations,
+    )
+
+
+def predict_trader_rl_target_rows(**kwargs: Any) -> dict[str, Any]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _predict_trader_rl_target_rows(**kwargs)
+
+
+def load_trader_weights_from_offline_eval(
+    *,
+    cfg: TradingPlanGenerationConfig,
+    trader_types: list[str],
+    as_of_date: str,
+    market_env_trader_suggestions: dict[str, Any] | None = None,
+) -> tuple[dict[str, float], dict[str, Any]]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _load_trader_weights_from_offline_eval(
+        cfg=cfg,
+        trader_types=trader_types,
+        as_of_date=as_of_date,
+        market_env_trader_suggestions=market_env_trader_suggestions,
+    )
+
+
+def load_team_offline_eval_verify_summary(
+    *,
+    cfg: TradingPlanGenerationConfig,
+    per_trader_diag: dict[str, Any],
+) -> dict[str, Any]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _load_team_offline_eval_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag)
+
+
+def load_team_promotion_verify_summary() -> dict[str, Any]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _load_team_promotion_verify_summary()
+
+
+def try_load_local_ohlcv(
+    *,
+    data_manager: Any,
+    symbol: str,
+    start_date: str,
+    end_date: str,
+) -> Any | None:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _try_load_local_ohlcv(
+        data_manager=data_manager,
+        symbol=symbol,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+
+def try_get_last_close_price(
+    *,
+    data_manager: Any | None,
+    symbol: str,
+    as_of_date: str,
+    lookback_days: int = 30,
+) -> float | None:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    if int(lookback_days) == 30:
+        return _try_get_last_close_price(
+            data_manager=data_manager,
+            symbol=symbol,
+            as_of_date=as_of_date,
+        )
+    return _try_get_last_close_price(
+        data_manager=data_manager,
+        symbol=symbol,
+        as_of_date=as_of_date,
+        lookback_days=lookback_days,
+    )
+
+
+def build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _build_executable_orders_summary(diag)
+
+
+def build_portfolio_snapshot(
+    *,
+    cfg: TradingPlanGenerationConfig,
+    as_of_date: str,
+    account_config: Any | None,
+) -> tuple[dict[str, Any], dict[str, float], dict[str, Any]]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _build_portfolio_snapshot(cfg=cfg, as_of_date=as_of_date, account_config=account_config)
+
+
+def build_executable_orders_from_signals(
+    *,
+    as_of_date: str,
+    cfg: TradingPlanGenerationConfig,
+    portfolio: dict[str, Any],
+    shares_by_symbol: dict[str, float],
+    signals: dict[str, dict[str, Any]],
+    seat_state_snapshot: dict[str, Any] | None = None,
+    risk_hard_limits: dict[str, Any] | None = None,
+    enable_rebalance: bool = False,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _build_executable_orders_from_signals(
+        as_of_date=as_of_date,
+        cfg=cfg,
+        portfolio=portfolio,
+        shares_by_symbol=shares_by_symbol,
+        signals=signals,
+        seat_state_snapshot=seat_state_snapshot,
+        risk_hard_limits=risk_hard_limits,
+        enable_rebalance=enable_rebalance,
+    )
+
+
+def try_extract_df_max_date_yyyymmdd(df: object) -> str | None:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _try_extract_df_max_date_yyyymmdd(df)
+
+
+def estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dict[str, Any]]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _estimate_trading_days_per_year(as_of_date=as_of_date)
+
+
+def load_active_market_env_daily_fact(
+    *,
+    as_of_date: str,
+    index_symbol: str = "000001.SH",
+    lookback_days: int = 120,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _load_active_market_env_daily_fact(
+        as_of_date=as_of_date,
+        index_symbol=index_symbol,
+        lookback_days=lookback_days,
+    )
+
+
+def try_get_market_env_evidence(
+    *,
+    as_of_date: str,
+    index_symbol: str = "000001.SH",
+    lookback_days: int = 120,
+) -> dict[str, Any]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _try_get_market_env_evidence(
+        as_of_date=as_of_date,
+        index_symbol=index_symbol,
+        lookback_days=lookback_days,
+    )
+
+
+def suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None) -> float:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _suggest_cap_factor_from_market_env_evidence(evidence)
+
+
+def merge_cap_factor(*, base: float, extra: float) -> float:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _merge_cap_factor(base=base, extra=extra)
+
+
+def compute_effective_generation_config_for_day(
+    *,
+    cfg: TradingPlanGenerationConfig,
+    as_of_date: str,
+    market_env_evidence: dict[str, Any] | None,
+    market_env_cap_factor: float,
+    policy_config_override: dict[str, Any] | None,
+    policy_config_override_source: str | None,
+) -> tuple[TradingPlanGenerationConfig, dict[str, Any]]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _compute_effective_generation_config_for_day(
+        cfg=cfg,
+        as_of_date=as_of_date,
+        market_env_evidence=market_env_evidence,
+        market_env_cap_factor=market_env_cap_factor,
+        policy_config_override=policy_config_override,
+        policy_config_override_source=policy_config_override_source,
+    )
+
+
+def derive_market_env_trader_suggestions_from_evidence(
+    *,
+    as_of_date: str,
+    evidence: dict[str, Any] | None,
+    traders: list[str],
+) -> dict[str, Any]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _derive_market_env_trader_suggestions_from_evidence(
+        as_of_date=as_of_date,
+        evidence=evidence,
+        traders=traders,
+    )
+
+
+def compute_local_ohlcv_freshness(
+    *,
+    data_manager: Any | None,
+    symbols: list[str],
+    as_of_date: str,
+    lookback_days: int,
+) -> dict[str, Any]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _compute_local_ohlcv_freshness(
+        data_manager=data_manager,
+        symbols=symbols,
+        as_of_date=as_of_date,
+        lookback_days=lookback_days,
+    )
+
+
+def compute_local_volatility_evidence(
+    *,
+    data_manager: Any | None,
+    symbols: list[str],
+    as_of_date: str,
+    lookback_days: int,
+    min_return_obs: int = 20,
+) -> dict[str, Any]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _compute_local_volatility_evidence(
+        data_manager=data_manager,
+        symbols=symbols,
+        as_of_date=as_of_date,
+        lookback_days=lookback_days,
+        min_return_obs=min_return_obs,
+    )
+
+
+def try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | None, str | None]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _try_load_paper_active_trading_policy_override()
+
+
+def compute_auto_exclusions_for_snapshot(
+    *,
+    snapshot: dict[str, Any],
+    as_of_date: str,
+    cfg: TradingPlanGenerationConfig,
+    data_manager: Any | None,
+) -> tuple[set[str], dict[str, Any]]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _compute_auto_exclusions_for_snapshot(
+        snapshot=snapshot,
+        as_of_date=as_of_date,
+        cfg=cfg,
+        data_manager=data_manager,
+    )
+
+
+def apply_inverse_vol_governance_to_signals(
+    *,
+    signals: dict[str, dict[str, Any]],
+    vol_evidence: dict[str, Any],
+    cfg: TradingPlanGenerationConfig,
+    cap: float,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _apply_inverse_vol_governance_to_signals(
+        signals=signals,
+        vol_evidence=vol_evidence,
+        cfg=cfg,
+        cap=cap,
+    )
+
+
+def apply_position_sizing_to_signals(
+    *,
+    as_of_date: str,
+    cfg: TradingPlanGenerationConfig,
+    signals: dict[str, dict[str, Any]],
+    vol_evidence: dict[str, Any] | None,
+    mode_requested: str,
+    apply_mode_requested: str,
+    calibration_evidence: dict[str, Any] | None = None,
+    posterior_evidence: dict[str, Any] | None = None,
+    mode_policy_evidence: dict[str, Any] | None = None,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _apply_position_sizing_to_signals(
+        as_of_date=as_of_date,
+        cfg=cfg,
+        signals=signals,
+        vol_evidence=vol_evidence,
+        mode_requested=mode_requested,
+        apply_mode_requested=apply_mode_requested,
+        calibration_evidence=calibration_evidence,
+        posterior_evidence=posterior_evidence,
+        mode_policy_evidence=mode_policy_evidence,
+    )
+
+
+def build_trade_gate_fact(
+    *,
+    as_of_date: str,
+    trader_type: str,
+    selected_symbols: list[str],
+    signals_summary: dict[str, Any] | None,
+    plan_summary: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _build_trade_gate_fact(
+        as_of_date=as_of_date,
+        trader_type=trader_type,
+        selected_symbols=selected_symbols,
+        signals_summary=signals_summary,
+        plan_summary=plan_summary,
+    )
+
+
+def build_trader_evidence_snapshot(
+    *,
+    as_of_date: str,
+    trader_type: str,
+    plan_inputs: dict[str, Any] | None,
+    diagnostics: dict[str, Any] | None,
+    signals_list: list[dict[str, Any]],
+    trading_plan: dict[str, Any] | None,
+    governance: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _build_trader_evidence_snapshot(
+        as_of_date=as_of_date,
+        trader_type=trader_type,
+        plan_inputs=plan_inputs,
+        diagnostics=diagnostics,
+        signals_list=signals_list,
+        trading_plan=trading_plan,
+        governance=governance,
+    )
+
+
+def build_trader_signals_from_stock_selection_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    trader_type: str,
+    as_of_date: str,
+    cfg: TradingPlanGenerationConfig,
+    data_manager: Any | None,
+    history_cache: dict[str, Any],
+    plan_inputs: dict[str, Any] | None = None,
+    account_config: dict[str, Any] | None = None,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _build_trader_signals_from_stock_selection_snapshot(
+        snapshot,
+        trader_type=trader_type,
+        as_of_date=as_of_date,
+        cfg=cfg,
+        data_manager=data_manager,
+        history_cache=history_cache,
+        plan_inputs=plan_inputs,
+        account_config=account_config,
+    )
+
+
+def build_team_signals_from_trader_models(
+    snapshot: dict[str, Any],
+    *,
+    as_of_date: str,
+    cfg: TradingPlanGenerationConfig,
+    market_env_trader_suggestions: dict[str, Any] | None = None,
+    plan_inputs: dict[str, Any] | None = None,
+    account_config: dict[str, Any] | None = None,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _build_team_signals_from_trader_models(
+        snapshot,
+        as_of_date=as_of_date,
+        cfg=cfg,
+        market_env_trader_suggestions=market_env_trader_suggestions,
+        plan_inputs=plan_inputs,
+        account_config=account_config,
+    )
+
+
+def compute_team_signal_homogeneity(
+    *,
+    per_trader_signals: dict[str, dict[str, dict[str, Any]]],
+    ranked: list[tuple[str, float, int, float]],
+    chosen: list[str],
+) -> dict[str, Any]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _compute_team_signal_homogeneity(
+        per_trader_signals=per_trader_signals,
+        ranked=ranked,
+        chosen=chosen,
+    )
+
+
+def compute_team_contribution_summary(
+    *,
+    contribs: dict[str, list[tuple[str, float, float]]],
+    chosen: list[str],
+    weights_by_trader: dict[str, float],
+) -> dict[str, Any]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _compute_team_contribution_summary(
+        contribs=contribs,
+        chosen=chosen,
+        weights_by_trader=weights_by_trader,
+    )
+
+
+def extract_candidate_symbols_from_stock_selection_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    trader_type: str,
+) -> list[str]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _extract_candidate_symbols_from_stock_selection_snapshot(snapshot, trader_type=trader_type)
+
+
+def extract_scores_from_stock_selection_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    trader_type: str,
+) -> dict[str, float]:
+    """Public helper wrapper for split modules; preserves the legacy patch surface."""
+    return _extract_scores_from_stock_selection_snapshot(snapshot, trader_type=trader_type)
+
+
 def generate_trading_plan_for_date(
     *,
     as_of_date: str,
@@ -1726,36 +2163,90 @@ def build_default_trading_plan_generation_runtime() -> TradingPlanGenerationRunt
     return TradingPlanGenerationRuntime(
         config_cls=TradingPlanGenerationConfig,
         coordinator_cls=TeamDecisionCoordinator,
-        apply_inverse_vol_governance=_apply_inverse_vol_governance_to_signals,
-        apply_position_sizing=_apply_position_sizing_to_signals,
-        build_executable_orders=_build_executable_orders_from_signals,
-        build_executable_orders_summary=_build_executable_orders_summary,
-        build_portfolio_snapshot=_build_portfolio_snapshot,
-        build_trade_gate_fact=_build_trade_gate_fact,
-        build_trader_evidence_snapshot=_build_trader_evidence_snapshot,
-        build_trader_signals_from_stock_selection_snapshot=_build_trader_signals_from_stock_selection_snapshot,
-        compute_auto_exclusions_for_snapshot=_compute_auto_exclusions_for_snapshot,
-        compute_effective_generation_config_for_day=_compute_effective_generation_config_for_day,
-        compute_local_ohlcv_freshness=_compute_local_ohlcv_freshness,
-        compute_local_volatility_evidence=_compute_local_volatility_evidence,
-        derive_market_env_trader_suggestions_from_evidence=_derive_market_env_trader_suggestions_from_evidence,
-        extract_candidate_symbols_from_stock_selection_snapshot=_extract_candidate_symbols_from_stock_selection_snapshot,
-        get_unified_data_manager=_get_unified_data_manager,
-        merge_cap_factor=_merge_cap_factor,
-        suggest_cap_factor_from_market_env_evidence=_suggest_cap_factor_from_market_env_evidence,
-        try_build_trading_plan_generation_config_from_ssot=_try_build_trading_plan_generation_config_from_ssot,
-        try_get_market_env_evidence=_try_get_market_env_evidence,
-        try_load_local_ohlcv=_try_load_local_ohlcv,
-        try_load_paper_active_trading_policy_override=_try_load_paper_active_trading_policy_override,
+        apply_inverse_vol_governance=apply_inverse_vol_governance_to_signals,
+        apply_position_sizing=apply_position_sizing_to_signals,
+        build_executable_orders=build_executable_orders_from_signals,
+        build_executable_orders_summary=build_executable_orders_summary,
+        build_portfolio_snapshot=build_portfolio_snapshot,
+        build_trade_gate_fact=build_trade_gate_fact,
+        build_trader_evidence_snapshot=build_trader_evidence_snapshot,
+        build_trader_signals_from_stock_selection_snapshot=build_trader_signals_from_stock_selection_snapshot,
+        compute_auto_exclusions_for_snapshot=compute_auto_exclusions_for_snapshot,
+        compute_effective_generation_config_for_day=compute_effective_generation_config_for_day,
+        compute_local_ohlcv_freshness=compute_local_ohlcv_freshness,
+        compute_local_volatility_evidence=compute_local_volatility_evidence,
+        derive_market_env_trader_suggestions_from_evidence=derive_market_env_trader_suggestions_from_evidence,
+        extract_candidate_symbols_from_stock_selection_snapshot=extract_candidate_symbols_from_stock_selection_snapshot,
+        get_unified_data_manager=get_unified_data_manager,
+        merge_cap_factor=merge_cap_factor,
+        suggest_cap_factor_from_market_env_evidence=suggest_cap_factor_from_market_env_evidence,
+        try_build_trading_plan_generation_config_from_ssot=try_build_trading_plan_generation_config_from_ssot,
+        try_get_market_env_evidence=try_get_market_env_evidence,
+        try_load_local_ohlcv=try_load_local_ohlcv,
+        try_load_paper_active_trading_policy_override=try_load_paper_active_trading_policy_override,
     )
 
 
 __all__ = [
     "TradingPlanGenerationConfig",
     "TradingPlanGenerationRuntime",
+    "apply_inverse_vol_governance_to_signals",
+    "apply_position_sizing_to_signals",
+    "attach_contract_validation",
+    "attach_snapshot_universe_exclusions_to_plan_diagnostics",
+    "build_cost_model_snapshot",
     "build_trading_plan_generation_config_with_overrides",
     "build_default_trading_plan_generation_runtime",
+    "build_executable_orders_from_signals",
+    "build_executable_orders_summary",
+    "build_plan_summary",
+    "build_portfolio_snapshot",
+    "build_signals_summary",
+    "build_team_signals_from_trader_models",
+    "build_trade_gate_fact",
+    "build_trader_evidence_snapshot",
+    "build_trader_signals_from_stock_selection_snapshot",
+    "compute_auto_exclusions_for_snapshot",
+    "compute_effective_generation_config_for_day",
+    "compute_local_ohlcv_freshness",
+    "compute_local_volatility_evidence",
+    "compute_team_contribution_summary",
+    "compute_team_signal_homogeneity",
+    "date_minus_days",
+    "dedup_keep_order",
+    "derive_market_env_trader_suggestions_from_evidence",
+    "ensure_dir",
+    "estimate_trading_days_per_year",
+    "extract_candidate_symbols_from_stock_selection_snapshot",
+    "extract_excluded_symbols_from_plan_inputs_payload",
+    "extract_scores_from_stock_selection_snapshot",
+    "extract_stock_selection_snapshot_path",
+    "filter_stock_selection_snapshot_excluding_symbols",
     "generate_trading_plan_for_date",
+    "get_unified_data_manager",
+    "governed_plan_path_for",
+    "held_add_experiment_plan_path_for",
+    "load_active_market_env_daily_fact",
+    "load_team_offline_eval_verify_summary",
+    "load_team_promotion_verify_summary",
+    "load_trader_weights_from_offline_eval",
+    "merge_cap_factor",
+    "normalize_iso_ymd",
+    "plan_path_for",
+    "predict_trader_rl_target_rows",
+    "redistribute_target_positions",
+    "resolve_cost_model",
+    "select_eval_candidates",
+    "suggest_cap_factor_from_market_env_evidence",
+    "to_jsonable",
+    "try_build_trading_plan_generation_config_from_ssot",
+    "try_extract_df_max_date_yyyymmdd",
+    "try_get_last_close_price",
+    "try_get_market_env_evidence",
+    "try_load_json",
+    "try_load_local_ohlcv",
+    "try_load_paper_active_trading_policy_override",
+    "try_read_json_dict",
 ]
 
 

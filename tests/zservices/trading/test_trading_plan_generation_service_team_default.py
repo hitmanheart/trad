@@ -514,20 +514,20 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
             "learned_fields_summary": {"hook_present": False},
         }
 
-    monkeypatch.setattr(svc, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(svc, "_build_trader_signals_from_stock_selection_snapshot", _fake_build)
+    monkeypatch.setattr(svc, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(svc, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
     monkeypatch.setattr(
         svc,
-        "_load_trader_weights_from_offline_eval",
+        "load_trader_weights_from_offline_eval",
         lambda **kwargs: ({"stable": 1.0, "trend": 1.0}, {"mode": "equal_weight"}),
     )
     monkeypatch.setattr(
         svc,
-        "_redistribute_target_positions",
+        "redistribute_target_positions",
         lambda **kwargs: ({"AAA.SZ": 0.1}, {"allocation_mode": "redistribute"}),
     )
-    monkeypatch.setattr(svc, "_compute_team_contribution_summary", lambda **kwargs: {"facts_only": True})
-    monkeypatch.setattr(svc, "_compute_team_signal_homogeneity", lambda **kwargs: {"facts_only": True})
+    monkeypatch.setattr(svc, "compute_team_contribution_summary", lambda **kwargs: {"facts_only": True})
+    monkeypatch.setattr(svc, "compute_team_signal_homogeneity", lambda **kwargs: {"facts_only": True})
 
     signals, diag = mod._build_team_signals_from_trader_models(
         snapshot,
@@ -620,16 +620,16 @@ def test_team_fusion_keeps_rank_based_effective_score_out_of_behavior_inputs(
             {"allocation_mode": "captured"},
         )
 
-    monkeypatch.setattr(svc, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(svc, "_build_trader_signals_from_stock_selection_snapshot", _fake_build)
+    monkeypatch.setattr(svc, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(svc, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
     monkeypatch.setattr(
         svc,
-        "_load_trader_weights_from_offline_eval",
+        "load_trader_weights_from_offline_eval",
         lambda **kwargs: ({"stable": 1.0, "trend": 1.0}, {"mode": "equal_weight"}),
     )
-    monkeypatch.setattr(svc, "_redistribute_target_positions", _capture_redistribute)
-    monkeypatch.setattr(svc, "_compute_team_contribution_summary", lambda **kwargs: {"facts_only": True})
-    monkeypatch.setattr(svc, "_compute_team_signal_homogeneity", lambda **kwargs: {"facts_only": True})
+    monkeypatch.setattr(svc, "redistribute_target_positions", _capture_redistribute)
+    monkeypatch.setattr(svc, "compute_team_contribution_summary", lambda **kwargs: {"facts_only": True})
+    monkeypatch.setattr(svc, "compute_team_signal_homogeneity", lambda **kwargs: {"facts_only": True})
 
     signals, _diag = mod._build_team_signals_from_trader_models(
         snapshot,
@@ -720,11 +720,11 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
 
     df = pd.DataFrame({"close": pd.Series(range(1, 81), dtype="float64"), "volume": 1000.0})
 
-    monkeypatch.setattr(tpg, "_get_unified_data_manager", lambda: object())
-    monkeypatch.setattr(tpg, "_try_load_local_ohlcv", lambda **kwargs: df)
+    monkeypatch.setattr(tpg, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(tpg, "try_load_local_ohlcv", lambda **kwargs: df)
     monkeypatch.setattr(
         tpg,
-        "_load_trader_weights_from_offline_eval",
+        "load_trader_weights_from_offline_eval",
         lambda **kwargs: (
             {"stable": 0.5, "trend": 0.5},
             {
