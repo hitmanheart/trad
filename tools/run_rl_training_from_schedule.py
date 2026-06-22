@@ -467,6 +467,72 @@ def _resolve_compare_baseline_manifest_metadata_from_run_id(run_id: str) -> tupl
     return f"/app/{manifest_path.as_posix()}", as_of_date
 
 
+def _build_compare_baseline_current_window_preflight(
+    *,
+    compare_baseline_map: dict[str, str],
+    traders: list[str],
+    as_of_date: str,
+    diagnostic_only: bool,
+) -> dict[str, Any] | None:
+    if bool(diagnostic_only):
+        return None
+    current_as_of_date = str(as_of_date or "").strip()
+    if not current_as_of_date:
+        return None
+    mismatches: list[dict[str, str]] = []
+    missing_identity: list[dict[str, str]] = []
+    for trader in list(traders or []):
+        run_id = str((compare_baseline_map or {}).get(str(trader)) or "").strip()
+        if not run_id:
+            continue
+        manifest_path, baseline_as_of_date = _resolve_compare_baseline_manifest_metadata_from_run_id(run_id)
+        if not manifest_path or not baseline_as_of_date:
+            missing_identity.append(
+                {
+                    "trader_type": str(trader),
+                    "compare_baseline_run_id": str(run_id),
+                    "compare_baseline_manifest_path": str(manifest_path or ""),
+                    "compare_baseline_as_of_date": str(baseline_as_of_date or ""),
+                    "current_as_of_date": str(current_as_of_date),
+                }
+            )
+            continue
+        if str(baseline_as_of_date) == str(current_as_of_date):
+            continue
+        mismatches.append(
+            {
+                "trader_type": str(trader),
+                "compare_baseline_run_id": str(run_id),
+                "compare_baseline_manifest_path": str(manifest_path),
+                "compare_baseline_as_of_date": str(baseline_as_of_date),
+                "current_as_of_date": str(current_as_of_date),
+            }
+        )
+    if missing_identity:
+        return {
+            "status": "blocked",
+            "reason": "compare_baseline_identity_missing_preflight",
+            "current_as_of_date": str(current_as_of_date),
+            "missing": missing_identity,
+            "note": (
+                "显式 compare baseline 必须能解析出 manifest 与 as_of_date；"
+                "否则不允许继续沿用该 baseline 进入当前窗口训练。"
+            ),
+        }
+    if mismatches:
+        return {
+            "status": "blocked",
+            "reason": "compare_baseline_as_of_date_mismatch_preflight",
+            "current_as_of_date": str(current_as_of_date),
+            "mismatches": mismatches,
+            "note": (
+                "显式 compare baseline 必须与当前训练窗口同日；"
+                "旧 baseline summary 不允许进入当前训练 compare 链。"
+            ),
+        }
+    return None
+
+
 from tools import rl_training_schedule_audit_helpers as _rl_training_schedule_audit_helpers
 
 _rl_training_schedule_audit_helpers.configure_main_module(sys.modules[__name__])
@@ -1038,6 +1104,38 @@ def _build_training_preflight_or_blocked(
     compare_baseline_map: dict[str, str],
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     try:
+        schedule_meta = sched.get("__schedule_meta__") if isinstance(sched.get("__schedule_meta__"), dict) else {}
+        baseline_preflight_block = _build_compare_baseline_current_window_preflight(
+            compare_baseline_map=compare_baseline_map,
+            traders=list(traders),
+            as_of_date=str(as_of_date),
+            diagnostic_only=bool(schedule_meta.get("diagnostic_only")),
+        )
+        if isinstance(baseline_preflight_block, dict):
+            return {
+                "facts_only": True,
+                "status": "blocked",
+                "summary": {
+                    "index_daily_status": "skipped",
+                    "index_daily_gap_days": None,
+                    "market_env_ready": False,
+                    "market_env_status": "blocked_compare_baseline_preflight",
+                    "market_env_effective_source": "",
+                    "market_env_index_symbols": [],
+                    "market_env_lookback_days": 0,
+                    "selector_quality_quickcheck_status": "skipped",
+                    "selector_quality_quickcheck_recommended_action": "blocked_compare_baseline_preflight",
+                    "selector_quality_quickcheck_stop_training_recommended": False,
+                    "selector_quality_quickcheck_severe_trader_count": 0,
+                    "selector_quality_quickcheck_warning_trader_count": 0,
+                    "selector_quality_quickcheck_summary_line": "",
+                    "ohlcv_prewarm_status": "skipped",
+                    "ohlcv_prewarm_requested_symbols": 0,
+                    "ohlcv_prewarm_loaded_symbols": 0,
+                    "ohlcv_prewarm_wall_seconds": 0.0,
+                },
+                "note": str(baseline_preflight_block.get("note") or ""),
+            }, baseline_preflight_block
         if bool(args.inner_child_run):
             index_daily_coverage = _collect_local_index_daily_coverage(dataset_dir=Path("trad_data/unified/raw/index/daily"))
             index_daily_preflight = _build_index_daily_preflight(

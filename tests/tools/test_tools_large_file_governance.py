@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 _LARGE_TOOL_LINE_THRESHOLD = 1500
@@ -27,6 +28,9 @@ _RETIRED_UTILITY_TOOL_PATHS = (
     Path("tools/dependency_analyzer.py"),
     Path("tools/syntax_check_ast.py"),
 )
+_RETIRED_RL_TRAINING_SCHEDULE_AUDIT_HELPERS = {
+    "_selected_schedule_lanes",
+}
 
 
 def test_large_tools_stay_explicitly_classified() -> None:
@@ -71,5 +75,21 @@ def test_retired_utility_tool_names_stay_out_of_active_entrypoints() -> None:
             for name in retired_names:
                 if name in text:
                     violations.append(f"{path.as_posix()}: {name}")
+
+    assert violations == []
+
+
+def test_retired_rl_training_schedule_audit_helpers_stay_removed() -> None:
+    root = Path(__file__).resolve().parents[2]
+    path = root / "tools" / "rl_training_schedule_audit_helpers.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.as_posix())
+
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name in _RETIRED_RL_TRAINING_SCHEDULE_AUDIT_HELPERS:
+                violations.append(f"{path.as_posix()}:{node.lineno}: definition {node.name}")
+        elif isinstance(node, ast.Constant) and node.value in _RETIRED_RL_TRAINING_SCHEDULE_AUDIT_HELPERS:
+            violations.append(f"{path.as_posix()}:{node.lineno}: exported retired helper {node.value}")
 
     assert violations == []

@@ -110,8 +110,51 @@ def test_build_rl_optuna_batch_progress_reads_live_studies(
         {
             "status": "running",
             "metrics": {
-                "compare": {"challenger_score": 0.42},
-                "eval": {"profitability_mean": 0.31, "max_drawdown_mean": -0.12, "win_rate_mean": 0.55},
+                "compare": {
+                    "challenger_score": 0.42,
+                    "promotion_decision": {
+                        "challenger_profitability_metric_used": "rolling_20d_profitability_after_fee_p50",
+                        "challenger_compare_summary": {
+                            "recent_profitability_after_fee": -0.03,
+                            "rolling_20d_profitability_after_fee_p50": 0.08,
+                            "rolling_20d_profitability_after_fee": {"mean": 0.11},
+                            "rolling_20d_profitability_after_fee_source": "episode_metrics.daily_profitability_after_fee_path",
+                        },
+                    },
+                },
+                "eval": {
+                    "profitability_mean": 0.31,
+                    "max_drawdown_mean": -0.12,
+                    "win_rate_mean": 0.55,
+                    "profitability_after_fee_estimate": {"realistic_with_min_commission": -0.02},
+                },
+            },
+        },
+    )
+    stable_best_manifest = stable_root / "trial_runtime" / "trial_000" / "training_runs" / "rl_stable_best" / "manifest.json"
+    json_file_writer(
+        stable_best_manifest,
+        {
+            "status": "completed",
+            "metrics": {
+                "compare": {
+                    "challenger_score": 0.36,
+                    "promotion_decision": {
+                        "challenger_profitability_metric_used": "rolling_20d_profitability_after_fee_p50",
+                        "challenger_compare_summary": {
+                            "recent_profitability_after_fee": -0.01,
+                            "rolling_20d_profitability_after_fee_p50": 0.12,
+                            "rolling_20d_profitability_after_fee": {"mean": 0.15},
+                            "rolling_20d_profitability_after_fee_source": "episode_metrics.daily_profitability_after_fee_path",
+                        },
+                    },
+                },
+                "eval": {
+                    "profitability_mean": 0.28,
+                    "max_drawdown_mean": -0.10,
+                    "win_rate_mean": 0.57,
+                    "profitability_after_fee_estimate": {"realistic_with_min_commission": -0.01},
+                },
             },
         },
     )
@@ -143,6 +186,8 @@ def test_build_rl_optuna_batch_progress_reads_live_studies(
     assert out["diagnostics"]["max_progress_file_age_sec"] >= 0
     assert out["leaderboard"][0]["trader_type"] == "stable"
     assert out["leaderboard"][0]["best_completed_value"] == 0.12
+    assert out["leaderboard"][0]["best_completed_rolling_20d_profitability_after_fee_p50"] == 0.12
+    assert out["leaderboard"][0]["best_completed_rolling_20d_profitability_after_fee_mean"] == 0.15
     stable = next(item for item in out["studies"] if item["trader_type"] == "stable")
     trend = next(item for item in out["studies"] if item["trader_type"] == "trend")
     assert stable["trial_count_semantics"] == "sqlite_materialized_trials"
@@ -159,6 +204,14 @@ def test_build_rl_optuna_batch_progress_reads_live_studies(
     assert stable["overall_percent"] == 12.5
     assert stable["eta_sec"] == 4800
     assert stable["challenger_score"] == 0.42
+    assert stable["profitability_after_fee_root"] == -0.02
+    assert stable["recent_profitability_after_fee"] == -0.03
+    assert stable["rolling_20d_profitability_after_fee_p50"] == 0.08
+    assert stable["rolling_20d_profitability_after_fee_mean"] == 0.11
+    assert stable["best_completed_profitability_after_fee_root"] == -0.01
+    assert stable["best_completed_recent_profitability_after_fee"] == -0.01
+    assert stable["best_completed_rolling_20d_profitability_after_fee_p50"] == 0.12
+    assert stable["best_completed_rolling_20d_profitability_after_fee_mean"] == 0.15
     assert stable["progress_file_age_sec"] >= 0
     assert stable["manifest_file_age_sec"] >= 0
     assert stable["progress_file_mtime_utc"]

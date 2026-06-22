@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -736,18 +735,6 @@ def _format_progress_pct(value: object) -> str:
         return "-"
 
 
-def _estimate_started_at_from_finish(*, finished_at_utc: object, wall_seconds: object) -> str:
-    raw_finished = str(finished_at_utc or "").strip()
-    if not raw_finished:
-        return "-"
-    try:
-        dt = datetime.fromisoformat(raw_finished.replace("Z", "+00:00"))
-        seconds = float(wall_seconds or 0.0)
-        return (dt - pd.Timedelta(seconds=max(seconds, 0.0))).isoformat().replace("+00:00", "Z")
-    except (TypeError, ValueError, OverflowError):
-        return "-"
-
-
 def _load_manifest_summary(manifest_path: object) -> dict[str, Any]:
     raw = str(manifest_path or "").strip()
     if not raw:
@@ -816,11 +803,6 @@ def _format_metric_float(value: object, *, digits: int = 6) -> str:
     return f"{coerced:.{digits}f}"
 
 
-def _extract_turnover_cost_ratio_from_report(node: dict[str, Any]) -> float | None:
-    metrics = node.get("metrics") if isinstance(node.get("metrics"), dict) else {}
-    return _coerce_float(metrics.get("turnover_cost_ratio"))
-
-
 def _history_metadata(entry: dict[str, Any]) -> dict[str, Any]:
     return entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
 
@@ -830,13 +812,6 @@ def _canonical_training_job_key(job_key: object) -> str:
     if raw == "rl_high_budget_training":
         return "rl_manual_compat_training"
     return raw
-
-
-def _find_active_training_task(active_tasks: list[dict[str, Any]], *, job_key: str) -> dict[str, Any] | None:
-    for node in active_tasks:
-        if _canonical_training_job_key(node.get("job_key")) == _canonical_training_job_key(job_key):
-            return dict(node)
-    return None
 
 
 def _summarize_active_training_profile(task: dict[str, Any]) -> str:
@@ -3034,23 +3009,6 @@ def _render_metrics_grid(metrics_data: list[dict[str, Any]], *, num_columns: int
                 delta=str(delta) if delta not in (None, "") else None,
                 help=str(metric.get("help", "")),
             )
-
-
-def _format_uptime(seconds: int) -> str:
-    if seconds < 0:
-        return "N/A"
-    if seconds < 60:
-        return f"{seconds}秒"
-    if seconds < 3600:
-        m, s = divmod(seconds, 60)
-        return f"{m}分{s}秒"
-    if seconds < 86400:
-        h, rem = divmod(seconds, 3600)
-        m = rem // 60
-        return f"{h}小时{m}分钟"
-    d, rem = divmod(seconds, 86400)
-    h = rem // 3600
-    return f"{d}天{h}小时"
 
 
 def _redact_uri(uri: str) -> str:

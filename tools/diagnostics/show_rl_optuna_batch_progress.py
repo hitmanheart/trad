@@ -172,7 +172,67 @@ def _read_progress_node(experiment_root: Path) -> dict[str, Any]:
     }
 
 
-def _read_manifest_node(experiment_root: Path, trial_number: int | None) -> dict[str, Any]:
+def _extract_compare_manifest_metrics(
+    payload: dict[str, Any],
+    *,
+    metric_prefix: str = "",
+    path_key: str,
+    status_key: str,
+    mtime_key: str,
+    age_key: str,
+    manifest_path: Path,
+) -> dict[str, Any]:
+    metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
+    compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
+    eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
+    promotion = compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
+    challenger_summary = (
+        promotion.get("challenger_compare_summary")
+        if isinstance(promotion.get("challenger_compare_summary"), dict)
+        else {}
+    )
+    profitability_after_fee_estimate = (
+        eval_metrics.get("profitability_after_fee_estimate")
+        if isinstance(eval_metrics.get("profitability_after_fee_estimate"), dict)
+        else {}
+    )
+    rolling_payload = (
+        challenger_summary.get("rolling_20d_profitability_after_fee")
+        if isinstance(challenger_summary.get("rolling_20d_profitability_after_fee"), dict)
+        else {}
+    )
+    return {
+        path_key: _normalize_path(manifest_path),
+        status_key: str(payload.get("status") or ""),
+        mtime_key: _file_mtime_utc_iso(manifest_path),
+        age_key: _file_age_sec(manifest_path),
+        f"{metric_prefix}challenger_score": compare.get("challenger_score"),
+        f"{metric_prefix}profitability_mean": eval_metrics.get("profitability_mean"),
+        f"{metric_prefix}max_drawdown_mean": eval_metrics.get("max_drawdown_mean"),
+        f"{metric_prefix}win_rate_mean": eval_metrics.get("win_rate_mean"),
+        f"{metric_prefix}profitability_after_fee_root": profitability_after_fee_estimate.get("realistic_with_min_commission"),
+        f"{metric_prefix}recent_profitability_after_fee": challenger_summary.get("recent_profitability_after_fee"),
+        f"{metric_prefix}rolling_20d_profitability_after_fee_p50": challenger_summary.get("rolling_20d_profitability_after_fee_p50"),
+        f"{metric_prefix}rolling_20d_profitability_after_fee_mean": (
+            rolling_payload.get("mean")
+            if isinstance(rolling_payload, dict)
+            else challenger_summary.get("rolling_20d_profitability_after_fee_mean")
+        ),
+        f"{metric_prefix}rolling_20d_profitability_after_fee_source": challenger_summary.get("rolling_20d_profitability_after_fee_source"),
+        f"{metric_prefix}challenger_profitability_metric_used": promotion.get("challenger_profitability_metric_used"),
+    }
+
+
+def _read_manifest_node(
+    experiment_root: Path,
+    trial_number: int | None,
+    *,
+    metric_prefix: str = "",
+    path_key: str = "manifest_path",
+    status_key: str = "manifest_status",
+    mtime_key: str = "manifest_file_mtime_utc",
+    age_key: str = "manifest_file_age_sec",
+) -> dict[str, Any]:
     if trial_number is None:
         return {}
     trial_root = experiment_root / "trial_runtime" / f"trial_{int(trial_number):03d}" / "training_runs"
@@ -181,19 +241,15 @@ def _read_manifest_node(experiment_root: Path, trial_number: int | None) -> dict
         return {}
     latest = max(manifests, key=lambda p: p.stat().st_mtime)
     payload = _read_json_if_exists(latest)
-    metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
-    compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
-    eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
-    return {
-        "manifest_path": _normalize_path(latest),
-        "manifest_status": str(payload.get("status") or ""),
-        "manifest_file_mtime_utc": _file_mtime_utc_iso(latest),
-        "manifest_file_age_sec": _file_age_sec(latest),
-        "challenger_score": compare.get("challenger_score"),
-        "profitability_mean": eval_metrics.get("profitability_mean"),
-        "max_drawdown_mean": eval_metrics.get("max_drawdown_mean"),
-        "win_rate_mean": eval_metrics.get("win_rate_mean"),
-    }
+    return _extract_compare_manifest_metrics(
+        payload,
+        metric_prefix=metric_prefix,
+        path_key=path_key,
+        status_key=status_key,
+        mtime_key=mtime_key,
+        age_key=age_key,
+        manifest_path=latest,
+    )
 
 
 def _read_study_db(experiment_root: Path, *, param_space: dict[str, Any]) -> dict[str, Any]:
@@ -333,6 +389,15 @@ def build_rl_optuna_batch_progress(
         progress_node = _read_progress_node(root)
         manifest_node = _read_manifest_node(root, progress_node.get("trial_number"))
         db_node = _read_study_db(root, param_space=param_space)
+        best_manifest_node = _read_manifest_node(
+            root,
+            db_node.get("best_completed_trial_number"),
+            metric_prefix="best_completed_",
+            path_key="best_completed_manifest_path",
+            status_key="best_completed_manifest_status",
+            mtime_key="best_completed_manifest_file_mtime_utc",
+            age_key="best_completed_manifest_file_age_sec",
+        )
         item = {
             "study_id": study_id,
             "trader_type": _derive_trader_type(study_id, resolved_study_tag),
@@ -340,6 +405,7 @@ def build_rl_optuna_batch_progress(
             **db_node,
             **progress_node,
             **manifest_node,
+            **best_manifest_node,
         }
         item["runtime_health"] = _derive_runtime_health(
             study=item,
@@ -362,6 +428,17 @@ def build_rl_optuna_batch_progress(
             "best_completed_trial_number": item.get("best_completed_trial_number"),
             "best_completed_value": item.get("best_completed_value"),
             "best_completed_params": dict(item.get("best_completed_params") or {}),
+            "best_completed_profitability_after_fee_root": item.get("best_completed_profitability_after_fee_root"),
+            "best_completed_recent_profitability_after_fee": item.get("best_completed_recent_profitability_after_fee"),
+            "best_completed_rolling_20d_profitability_after_fee_p50": item.get(
+                "best_completed_rolling_20d_profitability_after_fee_p50"
+            ),
+            "best_completed_rolling_20d_profitability_after_fee_mean": item.get(
+                "best_completed_rolling_20d_profitability_after_fee_mean"
+            ),
+            "best_completed_challenger_profitability_metric_used": item.get(
+                "best_completed_challenger_profitability_metric_used"
+            ),
         }
         for item in studies
         if item.get("best_completed_value") is not None
@@ -453,7 +530,11 @@ def _print_human_summary(payload: dict[str, Any]) -> None:
             f"runtime_health={item.get('runtime_health') or '-'}, "
             f"overall_pct={item.get('overall_percent')}, "
             f"stage_pct={item.get('stage_percent')}, "
-            f"eta_sec={item.get('eta_sec')}"
+            f"eta_sec={item.get('eta_sec')}, "
+            f"root_after_fee={item.get('profitability_after_fee_root')}, "
+            f"recent_after_fee={item.get('recent_profitability_after_fee')}, "
+            f"roll20_p50={item.get('rolling_20d_profitability_after_fee_p50')}, "
+            f"roll20_mean={item.get('rolling_20d_profitability_after_fee_mean')}"
         )
 
 

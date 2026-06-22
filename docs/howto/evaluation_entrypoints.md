@@ -227,6 +227,7 @@
   - 关键边界：不直接代表最终真实赚钱结论
   - 固定读法：训练后 `compare_summary` 当前必须显式带上 `evaluation_engine_family=sb3_rollout_env`、`production_reference_engine_family=unified_training_evaluator_real_daily_backtest`；若 `formal_reference_eval.status=not_run`，只能读成“训练尺与正式参考尺尚未桥接完成”，不得把训练 compare score 直接当正式真钱等价分数。
   - Sidecar 契约：当训练 run 已完成 artifact 保存后，研究链会在对应 `run_dir/formal_reference_eval/` 下生成 `formal_reference_eval_request.json` 与 `trader_rl_serving_registry_override.json`；它们只表示“后续如何用 production_aligned_replay 跑一份 research-only formal reference”，不是已经跑完的正式证据。
+  - 当前默认收口：该 sidecar request 现在固定走 `alignment_mode=formal-current + horizons=[25]`，用于“单一近期公平窗”的 research formal reference；不要再把它读成 `5/20/60` 多窗 bundle。
 
 - **选股弱组修复 / 对照重训**
   - 入口：

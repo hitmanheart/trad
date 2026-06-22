@@ -71,10 +71,13 @@ def test_render_current_page_shows_switch_placeholder_before_render(
 
     factory.render_current_page()
 
-    assert fake_st.events[:4] == [
+    assert fake_st.events == [
         "empty",
         "placeholder_enter",
         "info:正在打开数据管理...",
         "placeholder_exit",
+        "placeholder_empty",
+        "placeholder_enter",
+        "render",
+        "placeholder_exit",
     ]
-    assert fake_st.events[-2:] == ["render", "placeholder_empty"]

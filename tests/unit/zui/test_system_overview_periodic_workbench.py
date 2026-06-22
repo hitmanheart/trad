@@ -34,6 +34,25 @@ def test_system_overview_redis_readout_cache_import_stays_top_level() -> None:
     assert violations == []
 
 
+def test_system_overview_retired_zero_consumer_helpers_stay_removed() -> None:
+    path = Path("zui/pages/system_overview_page.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    retired_names = {
+        "_estimate_started_at_from_finish",
+        "_extract_turnover_cost_ratio_from_report",
+        "_find_active_training_task",
+        "_format_uptime",
+    }
+
+    found = {
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in retired_names
+    }
+
+    assert found == set()
+
+
 class _DummyBlock:
     def __enter__(self):  # noqa: ANN204
         return self

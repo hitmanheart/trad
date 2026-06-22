@@ -219,6 +219,8 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
     registry_override_payload = json.loads(registry_override_path.read_text(encoding="utf-8"))
     assert request_payload["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert request_payload["alignment_mode"] == "formal-current"
+    assert request_payload["horizons"] == [25]
+    assert result["requested_horizons"] == [25]
     assert request_payload["trader_rl_serving_registry_override_path"] == str(
         registry_override_path.as_posix()
     )

@@ -278,7 +278,7 @@
     - 当前 Optuna trial 不会在内部自动消费 `formal_repeat_runs`；因此 `cross_seed=stable/unstable/insufficient_runs` 这类结论，仍应优先在后续 confirm / challenger 阶段确认
     - 当前推荐把整条链拆成 3 层理解：
       - `wide_search`：Optuna 更宽覆盖找方向
-      - `fair_confirm`：固定同日 baseline + 固定 selection artifact 的公平确认
+      - `fair_confirm`：固定同日 baseline + 固定 selection artifact + 单一 `25d` 窗口的公平确认
       - `formal_challenger`：正式挑战当前冠军
       - 不得把 `wide_search` 的 best trial 直接误读成已经完成公平 confirm
     - 若要真正替换当前冠军，后续必须再走正式训练 / challenger 车道，例如 `tools/run_rl_training_from_schedule.py` 或 `tools/run_rl_periodic_scratch_challenger.py`

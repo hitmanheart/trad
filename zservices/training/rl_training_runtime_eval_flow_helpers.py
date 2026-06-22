@@ -120,7 +120,11 @@ def _build_formal_reference_eval_sidecar_contract(
     request_path = sidecar_dir / "formal_reference_eval_request.json"
     registry_override_path = sidecar_dir / "trader_rl_serving_registry_override.json"
     generated_plan_root_base = sidecar_dir / "generated_plans"
-    requested_horizons = [5, 20, 60]
+    # Research-side formal reference is now intentionally a single recent fair-confirm
+    # window, rather than a mixed multi-window bundle. Formal main gate still reads its
+    # own 20d anchor elsewhere; this sidecar only supplies research-only current-formal
+    # compare evidence.
+    requested_horizons = [25]
     expected_traders = ["stable", "trend", "opportunistic", "explorer"]
 
     if not incumbents:

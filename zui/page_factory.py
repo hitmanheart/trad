@@ -415,7 +415,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         return default_page
 
     def _render_page_switch_placeholder(self, page_key: str):
-        """Render an immediate shell so stale content is replaced during slow page loads."""
+        """Render the page slot shell so stale page content is replaced during switches."""
         page_info = self.get_available_pages().get(page_key) or {}
         title = str(page_info.get("title") or page_key)
         placeholder = st.empty()
@@ -425,7 +425,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
 
     def render_current_page(self) -> None:
         """Render current page with lazy loading support"""
-        placeholder = None
+        page_slot = None
         try:
             current_page = self.get_current_page()
 
@@ -441,9 +441,8 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
                 self.set_current_page(default_page)
                 current_page = default_page
 
-            placeholder = self._render_page_switch_placeholder(current_page)
+            page_slot = self._render_page_switch_placeholder(current_page)
             page_entry = self._pages[current_page]
-
 
             # Lazy load page on first access
             if current_page not in self._lazy_loaded:
@@ -454,13 +453,15 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             else:
                 render_func = self._pages[current_page]
 
-            # Call the render function
-            render_func()
-            placeholder.empty()
+            # Render the whole page inside one replaceable slot. This prevents stale
+            # elements from the previous page lingering below a slow or shorter page.
+            page_slot.empty()
+            with page_slot.container():
+                render_func()
 
         except PAGE_FACTORY_RECOVERABLE_EXCEPTIONS as e:
-            if placeholder is not None:
-                placeholder.empty()
+            if page_slot is not None:
+                page_slot.empty()
             logger.error("Error rendering page: %s", e, exc_info=True)
             st.error(f"❌ 页面渲染失败: {e}")
             with st.expander("查看详细错误信息"):

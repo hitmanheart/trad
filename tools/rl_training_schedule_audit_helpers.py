@@ -30,7 +30,6 @@ __all__ = [
     '_build_active_task_payload_from_parallel_event',
     '_active_traders_for_parallel_event',
     '_normalize_optimization_lane',
-    '_selected_schedule_lanes',
     '_selected_reward_candidate_traders_requiring_regression',
     '_selected_shadow_reset_enabled_traders',
     '_selected_observation_schema_overrides',
@@ -1194,15 +1193,6 @@ def _normalize_optimization_lane(raw: object) -> str:
     if lane in _OPTIMIZATION_LANES:
         return lane
     return "baseline"
-
-
-def _selected_schedule_lanes(*, sched: dict[str, Any], traders: list[str]) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for tt in _normalized_trader_list(traders):
-        cfg = sched.get(tt, {})
-        cfg = cfg if isinstance(cfg, dict) else {}
-        out[str(tt)] = _normalize_optimization_lane(cfg.get("optimization_lane"))
-    return out
 
 
 def _selected_reward_candidate_traders_requiring_regression(

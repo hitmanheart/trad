@@ -311,6 +311,74 @@ def test_build_trader_plan_context_current_formal_baseline_align_forces_scratch_
     assert meta["compare_baseline_as_of_date"] == "2026-06-20"
 
 
+def test_compare_baseline_current_window_preflight_blocks_stale_baseline(tmp_path, monkeypatch) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    baseline_manifest = tmp_path / "runtime_data" / "training_runs" / "rl_stable_old_001" / "manifest.json"
+    baseline_manifest.parent.mkdir(parents=True, exist_ok=True)
+    baseline_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_stable_old_001",
+                "as_of_date": "2026-06-20",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    out = mod._build_compare_baseline_current_window_preflight(
+        compare_baseline_map={"stable": "rl_stable_old_001"},
+        traders=["stable"],
+        as_of_date="2026-06-22",
+        diagnostic_only=False,
+    )
+
+    assert out is not None
+    assert out["reason"] == "compare_baseline_as_of_date_mismatch_preflight"
+    assert out["current_as_of_date"] == "2026-06-22"
+    assert out["mismatches"][0]["compare_baseline_as_of_date"] == "2026-06-20"
+
+
+def test_build_training_preflight_or_blocked_short_circuits_on_stale_compare_baseline(
+    tmp_path, monkeypatch
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    baseline_manifest = tmp_path / "runtime_data" / "training_runs" / "rl_stable_old_001" / "manifest.json"
+    baseline_manifest.parent.mkdir(parents=True, exist_ok=True)
+    baseline_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_stable_old_001",
+                "as_of_date": "2026-06-20",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    training_preflight, blocked = mod._build_training_preflight_or_blocked(
+        args=_build_args(),
+        sched={},
+        sched_path=Path("config/training_schedule.json"),
+        traders=["stable"],
+        batch_id="batch_preflight_guard",
+        as_of_date="2026-06-22",
+        reuse_selection_map={},
+        compare_baseline_map={"stable": "rl_stable_old_001"},
+    )
+
+    assert blocked is not None
+    assert blocked["reason"] == "compare_baseline_as_of_date_mismatch_preflight"
+    assert training_preflight["status"] == "blocked"
+    assert training_preflight["summary"]["market_env_status"] == "blocked_compare_baseline_preflight"
+
+
 def test_build_trader_plan_context_cli_schema_overrides_schedule_profile() -> None:
     args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS)
     cfg = {
