@@ -6,11 +6,29 @@
 
 from __future__ import annotations
 
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
-_SOURCE = r'''\
-\
-\
+import numpy as np
+import pandas as pd
+
+from zservices.market_env.daily_facts_runtime import _sanitize_index_daily_ohlcv_frame
+
+RUNTIME_DIR = Path("runtime_data")
+INDEX_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "index" / "daily"
+MARKET_ENV_DAILY_FACTS_LAST_PATH = Path("runtime_data") / "market_env_daily_facts_last.json"
+MARKET_BREADTH_DAILY_LAST_PATH = RUNTIME_DIR / "market_breadth_daily_last.json"
+SECTOR_ENV_VALIDATION_LAST_PATH = RUNTIME_DIR / "sector_env_validation_last.json"
+_UP_ENVS = {"bull_market", "trend_up"}
+_DOWN_ENVS = {"bear_market", "trend_down"}
+_HIGH_VOL_ENVS = {"high_volatility", "volatile_sideways"}
+_LOW_VOL_ENVS = {"low_volatility", "calm_sideways"}
+_NEUTRAL_ENVS = {"neutral", "range_bound"}
+
+
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
@@ -122,6 +140,21 @@ def _load_sector_env_validation_snapshot() -> tuple[dict[str, Any] | None, str |
     return None, None
 
 
+def _probability_top1_label(value: Any) -> str:
+    distribution = _parse_probability_distribution_for_label(value)
+    if not distribution:
+        return "unknown"
+    label, _probability = max(distribution.items(), key=lambda item: float(item[1]))
+    return _normalize_env_label(label)
+
+
+def _distribution(series: pd.Series, *, limit: int = 8) -> dict[str, int]:
+    if series.empty:
+        return {}
+    counts = series.astype(str).replace({"nan": "unknown"}).value_counts(dropna=False).head(limit)
+    return {str(key): int(value) for key, value in counts.to_dict().items()}
+
+
 def _load_facts_frame(path: Path) -> pd.DataFrame:
     frame = pd.read_csv(path)
     if "trade_date" not in frame.columns:
@@ -196,6 +229,90 @@ def _mean_if_present(frame: pd.DataFrame, column: str) -> float | None:
     return float(values.mean()) if not values.empty else None
 
 
+def _median_if_present(frame: pd.DataFrame, column: str) -> float | None:
+    if column not in frame.columns:
+        return None
+    values = pd.to_numeric(frame[column], errors="coerce").dropna()
+    return float(values.median()) if not values.empty else None
+
+
+def _short_run_context_mask(labels: pd.Series, *, max_run_length: int = 2) -> pd.Series:
+    if labels.empty:
+        return pd.Series(False, index=labels.index, dtype=bool)
+    out = pd.Series(False, index=labels.index, dtype=bool)
+    values = labels.tolist()
+    start = 0
+    for idx in range(1, len(values) + 1):
+        if idx < len(values) and values[idx] == values[start]:
+            continue
+        if idx - start <= int(max_run_length):
+            out.iloc[start:idx] = True
+        start = idx
+    return out
+
+
+def _build_turn_overlap_mask(
+    frame: pd.DataFrame,
+    *,
+    actual_turn_dates: list[pd.Timestamp],
+    config: Any,
+) -> pd.Series:
+    turn_overlap_mask = pd.Series(False, index=frame.index, dtype=bool)
+    if not actual_turn_dates:
+        return turn_overlap_mask
+    tolerance = pd.Timedelta(days=int(config.turn_tolerance_days))
+    for idx, trade_date in enumerate(pd.to_datetime(frame["trade_date"], errors="coerce")):
+        if pd.isna(trade_date):
+            continue
+        normalized_trade_date = pd.Timestamp(trade_date).normalize()
+        if any(abs(normalized_trade_date - turn_date) <= tolerance for turn_date in actual_turn_dates):
+            turn_overlap_mask.iloc[idx] = True
+    return turn_overlap_mask
+
+
+def _detect_actual_turn_dates(frame: pd.DataFrame, config: Any) -> list[pd.Timestamp]:
+    close = pd.to_numeric(frame["close"], errors="coerce")
+    ma_short = close.rolling(config.trend_short_ma, min_periods=config.trend_short_ma).mean()
+    ma_mid = close.rolling(config.trend_mid_ma, min_periods=config.trend_mid_ma).mean()
+    diff = ma_short - ma_mid
+    sign = np.sign(diff.to_numpy(dtype=float))
+    dates: list[pd.Timestamp] = []
+    prev_sign = 0
+    for idx, current_sign in enumerate(sign):
+        if not math.isfinite(current_sign) or current_sign == 0:
+            continue
+        current_sign = int(np.sign(current_sign))
+        if prev_sign != 0 and current_sign != prev_sign:
+            dates.append(pd.Timestamp(frame["trade_date"].iloc[idx]).normalize())
+        prev_sign = current_sign
+    return dates
+
+
+def _summarize_future_by_label(
+    frame: pd.DataFrame,
+    labels: pd.Series,
+    horizons: tuple[int, ...],
+) -> dict[str, Any]:
+    labeled = frame.copy()
+    labeled["candidate_environment"] = labels.reindex(frame.index).astype("object")
+    out: dict[str, Any] = {}
+    for env, group in labeled.groupby("candidate_environment", dropna=False):
+        summary: dict[str, Any] = {"count": int(len(group))}
+        for horizon in horizons:
+            ret_col = f"future_{int(horizon)}d_return"
+            dd_col = f"future_{int(horizon)}d_max_drawdown"
+            vol_col = f"future_{int(horizon)}d_volatility"
+            ret = pd.to_numeric(group[ret_col], errors="coerce").dropna()
+            dd = pd.to_numeric(group[dd_col], errors="coerce").dropna()
+            vol = pd.to_numeric(group[vol_col], errors="coerce").dropna()
+            summary[f"future_{int(horizon)}d_return_mean"] = float(ret.mean()) if not ret.empty else None
+            summary[f"future_{int(horizon)}d_return_median"] = float(ret.median()) if not ret.empty else None
+            summary[f"future_{int(horizon)}d_max_drawdown_mean"] = float(dd.mean()) if not dd.empty else None
+            summary[f"future_{int(horizon)}d_volatility_mean"] = float(vol.mean()) if not vol.empty else None
+        out[str(env)] = summary
+    return out
+
+
 def _mean_probability_distribution(frame: pd.DataFrame) -> dict[str, float] | None:
     column = _probability_distribution_column(frame)
     if column is None or frame.empty:
@@ -267,9 +384,102 @@ def _shadow_candidate_rows_to_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
     else:
         frame["turn_overlap"] = False
     return frame.dropna(subset=["trade_date"]).sort_values("trade_date").reset_index(drop=True)
-'''
 
 
-def install_validation_report_utils(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+def _candidate_metric_from_summary(summary: dict[str, Any], candidate_id: str) -> dict[str, Any]:
+    metrics = summary.get("candidate_metrics") if isinstance(summary.get("candidate_metrics"), list) else []
+    for row in metrics:
+        if isinstance(row, dict) and str(row.get("shadow_candidate_id") or "") == candidate_id:
+            return row
+    return {}
+
+
+def _metrics_by_candidate_id(metrics_rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {str(row.get("shadow_candidate_id") or ""): row for row in metrics_rows if isinstance(row, dict)}
+
+
+def _summarize_shadow_candidate_validation_window(
+    *,
+    frame: pd.DataFrame,
+    window_id: str,
+    window_type: str,
+) -> dict[str, Any]:
+    if frame.empty:
+        return {
+            "window_id": str(window_id),
+            "window_type": str(window_type),
+            "sample_count": 0,
+            "trade_date_min": None,
+            "trade_date_max": None,
+            "candidate_label_distribution": {},
+            "candidate_metrics": [],
+        }
+    rows: list[dict[str, Any]] = []
+    for label, group in frame.groupby("shadow_candidate_label", dropna=False):
+        ret_5 = pd.to_numeric(group.get("future_5d_return_validation_only"), errors="coerce").dropna()
+        ret_20 = pd.to_numeric(group.get("future_20d_return_validation_only"), errors="coerce").dropna()
+        dd_20 = pd.to_numeric(group.get("future_20d_max_drawdown_validation_only"), errors="coerce").dropna()
+        rows.append(
+            {
+                "shadow_candidate_label": str(label),
+                "sample_count": int(len(group)),
+                "future_5d_return_mean": float(ret_5.mean()) if not ret_5.empty else None,
+                "future_20d_return_mean": float(ret_20.mean()) if not ret_20.empty else None,
+                "future_20d_max_drawdown_mean": float(dd_20.mean()) if not dd_20.empty else None,
+                "turn_overlap_rate": float(group["turn_overlap"].mean()) if len(group) else None,
+                "low_confidence_rate": (
+                    float(group["low_confidence"].astype(bool).mean())
+                    if "low_confidence" in group.columns and len(group)
+                    else None
+                ),
+                "market_volatility_state_distribution": (
+                    _distribution(group["market_volatility_state"])
+                    if "market_volatility_state" in group.columns
+                    else {}
+                ),
+            }
+        )
+    rows = sorted(rows, key=lambda item: int(item.get("sample_count") or 0), reverse=True)
+    return {
+        "window_id": str(window_id),
+        "window_type": str(window_type),
+        "sample_count": int(len(frame)),
+        "trade_date_min": str(pd.Timestamp(frame["trade_date"].min()).date()),
+        "trade_date_max": str(pd.Timestamp(frame["trade_date"].max()).date()),
+        "candidate_label_distribution": _distribution(frame["shadow_candidate_label"]),
+        "candidate_metrics": rows,
+    }
+
+
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_utc_now_iso",
+    "_safe_write_json",
+    "_load_json",
+    "_safe_float",
+    "_normalize_env_label",
+    "_parse_probability_distribution_for_label",
+    "_normalize_trend_sign",
+    "_load_pointer_payload",
+    "_load_market_breadth_daily_snapshot",
+    "_load_sector_env_validation_snapshot",
+    "_load_facts_frame",
+    "_load_index_daily_frame",
+    "_normalize_candidate_semantic_label",
+    "_mean_if_present",
+    "_median_if_present",
+    "_short_run_context_mask",
+    "_build_turn_overlap_mask",
+    "_detect_actual_turn_dates",
+    "_summarize_future_by_label",
+    "_mean_probability_distribution",
+    "_parse_probability_distribution",
+    "_mean_metric",
+    "_normalize_boundary_pair_text",
+    "_shadow_candidate_rows_to_frame",
+    "_candidate_metric_from_summary",
+    "_metrics_by_candidate_id",
+    "_summarize_shadow_candidate_validation_window",
+)

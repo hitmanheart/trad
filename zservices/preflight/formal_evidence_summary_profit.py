@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
-\
+
 def _build_profitability_gate_compact(profitability_gate: dict[str, Any]) -> dict[str, Any]:
     return {
         "status": str(profitability_gate.get("status") or ""),
@@ -95,9 +94,12 @@ def _build_profitability_soft_gate_readout_fields(
         "profitability_soft_advisory": profitability_soft_advisory,
         "legacy_profitability_pause_softened": legacy_profitability_pause_softened,
     }
-'''
 
 
-def install_formal_evidence_summary_profit(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_profitability_gate_compact",
+    "_extract_profit_loss_layer_summary",
+    "_extract_dominant_loss_layers",
+    "_build_profit_path_compact",
+    "_build_profitability_soft_gate_readout_fields",
+)

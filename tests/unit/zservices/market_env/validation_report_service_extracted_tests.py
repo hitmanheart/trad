@@ -39,6 +39,39 @@ from tests.unit.zservices.market_env.validation_report_test_helpers import (
     _prepare_single_index_demo_pointer,
     _write_invalid_ohlcv_daily_csv,
 )
+from zservices.market_env.validation_report_low_volatility import (
+    _build_low_volatility_boundary_feature_expression_review,
+    _build_low_volatility_downtrend_annual_reversal_rootcause_review,
+    _build_low_volatility_downtrend_boundary_shadow_replay_review,
+    _build_low_volatility_shadow_candidate_daily_rows_review,
+    _build_low_volatility_shadow_candidate_history_validation_review,
+    _build_low_volatility_trend_down_neutral_boundary_review,
+    _build_low_volatility_trend_label_boundary_repair_plan_review,
+)
+from zservices.market_env.validation_report_multi_index_axis import (
+    _build_confidence_improvement_feasibility_review,
+    _build_direction_axis_shadow_candidate_review,
+)
+from zservices.market_env.validation_report_multi_index_axis_contract_helpers import (
+    _build_location_axis_rl_observation_contract_precheck_review,
+)
+from zservices.market_env.validation_report_multi_index_axis_location_helpers import (
+    _build_location_axis_standalone_validation_review,
+)
+from zservices.market_env.validation_report_probability_confidence import (
+    _build_axis_probability_combination_review,
+    _build_axis_probability_formal_migration_precheck,
+    _build_confidence_traceability_review,
+    _build_probability_distribution_shape_review,
+)
+from zservices.market_env.validation_report_probability_confidence_migration_helpers import (
+    _build_rl_observation_probability_schema_precheck,
+    _build_rl_observation_probability_vs_legacy_offline_ablation_design_review,
+    _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review,
+)
+from zservices.market_env.validation_report_semantic import _build_semantic_mismatch_fact_profile
+from zservices.market_env.validation_report_service import ValidationConfig
+from zservices.market_env.validation_report_utils import _load_index_daily_frame
 
 
 def _assert_no_team_gate_or_position_signal(review: dict[str, object]) -> None:
@@ -46,12 +79,10 @@ def _assert_no_team_gate_or_position_signal(review: dict[str, object]) -> None:
 
 
 def _build_low_volatility_shadow_candidate_daily_review() -> dict[str, object]:
-    import zservices.market_env.validation_report_service as svc
-
-    return svc._build_low_volatility_shadow_candidate_daily_rows_review(
+    return _build_low_volatility_shadow_candidate_daily_rows_review(
         frames_by_symbol={"000300.SH": _build_low_volatility_shadow_candidate_daily_rows_frame()},
         report=_build_low_volatility_shadow_candidate_daily_rows_report(),
-        config=svc.ValidationConfig(
+        config=ValidationConfig(
             trend_short_ma=2,
             trend_mid_ma=3,
             trend_long_ma=4,
@@ -64,9 +95,7 @@ def _build_low_volatility_shadow_candidate_daily_review() -> dict[str, object]:
 
 
 def _build_low_volatility_shadow_candidate_history_review() -> dict[str, object]:
-    import zservices.market_env.validation_report_service as svc
-
-    return svc._build_low_volatility_shadow_candidate_history_validation_review(
+    return _build_low_volatility_shadow_candidate_history_validation_review(
         {
             "candidate_label_version": "market_env_low_volatility_rebuild_candidate_v1_readonly",
             "confidence_calibration_version": "market_env_confidence_calibration_candidate_v1_readonly",
@@ -216,13 +245,11 @@ def test_market_env_shadow_training_manifest_artifact_writes_tmp_only(tmp_path: 
 
 
 def test_semantic_mismatch_fact_profile_classifies_low_volatility_neutral_boundary() -> None:
-    import zservices.market_env.validation_report_service as svc
-
     frame, labels, proxy, low_confidence, guard_mask = (
         _build_semantic_mismatch_fact_profile_inputs()
     )
 
-    profile = svc._build_semantic_mismatch_fact_profile(
+    profile = _build_semantic_mismatch_fact_profile(
         frame=frame,
         labels=labels,
         proxy=proxy,
@@ -473,7 +500,7 @@ def test_generate_market_env_validation_report_avoids_stale_v4_feature_advice(
     out = svc.generate_market_env_validation_report(
         index_symbols=["000300.SH"],
         write=False,
-        config=svc.ValidationConfig(
+        config=ValidationConfig(
             recommendation_semantic_agreement_floor=1.0,
             recommendation_turn_capture_floor=1.0,
         ),
@@ -487,23 +514,20 @@ def test_generate_market_env_validation_report_avoids_stale_v4_feature_advice(
 
 
 def test_load_index_daily_frame_drops_invalid_ohlcv_rows(tmp_path: Path, monkeypatch) -> None:
-    import zservices.market_env.validation_report_service as svc
-
     monkeypatch.chdir(tmp_path)
     _write_invalid_ohlcv_daily_csv(tmp_path, "000300.SH")
 
-    frame = svc._load_index_daily_frame("000300.SH")
+    frame = _load_index_daily_frame("000300.SH")
 
     assert frame["trade_date"].dt.strftime("%Y-%m-%d").tolist() == ["2025-01-02", "2025-01-03"]
     assert np.isfinite(frame[["open", "high", "low", "close", "volume"]].to_numpy(dtype=float)).all()
 
 
 def test_confidence_traceability_review_recognizes_daily_facts_provenance_columns() -> None:
-    import zservices.market_env.validation_report_service as svc
 
     frame = _build_confidence_traceability_frame()
 
-    review = svc._build_confidence_traceability_review(frame)
+    review = _build_confidence_traceability_review(frame)
 
     assert review.get("status") == "complete"
     assert review.get("present_source_columns") == ["market_env_prediction_source"]
@@ -516,13 +540,12 @@ def test_confidence_traceability_review_recognizes_daily_facts_provenance_column
 
 
 def test_probability_distribution_shape_review_flags_flat_model_probabilities() -> None:
-    import zservices.market_env.validation_report_service as svc
 
     frame = _build_flat_probability_distribution_shape_frame()
 
-    review = svc._build_probability_distribution_shape_review(
+    review = _build_probability_distribution_shape_review(
         frame,
-        config=svc.ValidationConfig(),
+        config=ValidationConfig(),
     )
 
     assert review.get("status") == "complete"
@@ -548,13 +571,12 @@ def test_probability_distribution_shape_review_flags_flat_model_probabilities() 
 
 
 def test_axis_probability_combination_review_splits_direction_and_volatility_axes() -> None:
-    import zservices.market_env.validation_report_service as svc
 
     frame = _build_axis_probability_frame(variant="combination")
 
-    review = svc._build_axis_probability_combination_review(
+    review = _build_axis_probability_combination_review(
         frame,
-        config=svc.ValidationConfig(),
+        config=ValidationConfig(),
     )
 
     assert review.get("review_version") == "market_env_axis_probability_combination_review_v1"
@@ -583,13 +605,12 @@ def test_axis_probability_combination_review_splits_direction_and_volatility_axe
 
 
 def test_axis_probability_formal_migration_precheck_compares_legacy_and_axis_gate() -> None:
-    import zservices.market_env.validation_report_service as svc
 
     frame = _build_axis_probability_frame(variant="formal_migration")
 
-    review = svc._build_axis_probability_formal_migration_precheck(
+    review = _build_axis_probability_formal_migration_precheck(
         frame,
-        config=svc.ValidationConfig(),
+        config=ValidationConfig(),
     )
 
     assert review.get("review_version") == "market_env_axis_probability_formal_migration_precheck_v1"
@@ -608,11 +629,9 @@ def test_axis_probability_formal_migration_precheck_compares_legacy_and_axis_gat
 
 
 def test_direction_axis_shadow_candidate_review_stays_validation_only() -> None:
-    import zservices.market_env.validation_report_service as svc
-
     frame = _build_direction_axis_shadow_candidate_frame()
 
-    review = svc._build_direction_axis_shadow_candidate_review(
+    review = _build_direction_axis_shadow_candidate_review(
         frames_by_symbol={"000300.SH": frame},
         report={
             "market_env_axis_accuracy_priority_review": {
@@ -622,7 +641,7 @@ def test_direction_axis_shadow_candidate_review_stays_validation_only() -> None:
                 "review_version": "trend_axis_semantic_mismatch_window_review_v1"
             },
         },
-        config=svc.ValidationConfig(
+        config=ValidationConfig(
             future_horizons=(5,),
             trend_short_ma=2,
             trend_mid_ma=3,
@@ -648,11 +667,9 @@ def test_direction_axis_shadow_candidate_review_stays_validation_only() -> None:
 
 
 def test_confidence_improvement_feasibility_review_blocks_confidence_only_route() -> None:
-    import zservices.market_env.validation_report_service as svc
-
     frame = _build_confidence_improvement_feasibility_frame()
 
-    review = svc._build_confidence_improvement_feasibility_review(
+    review = _build_confidence_improvement_feasibility_review(
         frames_by_symbol={"000300.SH": frame},
         report={
             "direction_axis_shadow_candidate_review": {
@@ -661,7 +678,7 @@ def test_confidence_improvement_feasibility_review_blocks_confidence_only_route(
                 }
             }
         },
-        config=svc.ValidationConfig(
+        config=ValidationConfig(
             future_horizons=(20,),
             trend_short_ma=2,
             trend_mid_ma=3,
@@ -689,14 +706,12 @@ def test_confidence_improvement_feasibility_review_blocks_confidence_only_route(
 
 
 def test_low_volatility_trend_down_neutral_boundary_review_profiles_flat_pairs() -> None:
-    import zservices.market_env.validation_report_service as svc
-
     frame = _build_low_volatility_trend_down_neutral_boundary_frame()
 
-    review = svc._build_low_volatility_trend_down_neutral_boundary_review(
+    review = _build_low_volatility_trend_down_neutral_boundary_review(
         frames_by_symbol={"000300.SH": frame},
         report={"source_traceability_gap_review": {"status": "complete"}},
-        config=svc.ValidationConfig(),
+        config=ValidationConfig(),
     )
 
     assert review.get("status") == "candidate_observing"
@@ -714,11 +729,9 @@ def test_low_volatility_trend_down_neutral_boundary_review_profiles_flat_pairs()
 
 
 def test_low_volatility_boundary_feature_expression_review_compares_boundary_families() -> None:
-    import zservices.market_env.validation_report_service as svc
-
     report = _build_low_volatility_boundary_feature_expression_report()
 
-    review = svc._build_low_volatility_boundary_feature_expression_review(report)
+    review = _build_low_volatility_boundary_feature_expression_review(report)
 
     assert review.get("status") == "candidate_observing"
     assert review.get("source_traceability_status") == "complete"
@@ -731,11 +744,9 @@ def test_low_volatility_boundary_feature_expression_review_compares_boundary_fam
 
 
 def test_low_volatility_trend_label_boundary_repair_plan_review_builds_readonly_plan() -> None:
-    import zservices.market_env.validation_report_service as svc
-
     report = _build_low_volatility_trend_label_boundary_repair_plan_report()
 
-    review = svc._build_low_volatility_trend_label_boundary_repair_plan_review(report)
+    review = _build_low_volatility_trend_label_boundary_repair_plan_review(report)
 
     assert review.get("status") == "candidate_plan_ready"
     assert review.get("recommended_boundary_action") == "prioritize_downtrend_low_volatility_boundary"
@@ -753,15 +764,13 @@ def test_low_volatility_trend_label_boundary_repair_plan_review_builds_readonly_
 
 
 def test_low_volatility_downtrend_boundary_shadow_replay_summarizes_candidate_risk() -> None:
-    import zservices.market_env.validation_report_service as svc
-
     frame = _build_low_volatility_downtrend_boundary_shadow_replay_frame()
     report = _build_low_volatility_downtrend_boundary_shadow_replay_report()
 
-    review = svc._build_low_volatility_downtrend_boundary_shadow_replay_review(
+    review = _build_low_volatility_downtrend_boundary_shadow_replay_review(
         frames_by_symbol={"000300.SH": frame},
         report=report,
-        config=svc.ValidationConfig(),
+        config=ValidationConfig(),
     )
 
     assert review.get("status") == "shadow_replay_ready"
@@ -785,11 +794,9 @@ def test_low_volatility_downtrend_boundary_shadow_replay_summarizes_candidate_ri
 
 
 def test_location_axis_standalone_validation_summarizes_position_buckets() -> None:
-    import zservices.market_env.validation_report_service as svc
-
     frame = _build_location_axis_standalone_validation_frame()
 
-    review = svc._build_location_axis_standalone_validation_review(
+    review = _build_location_axis_standalone_validation_review(
         frames_by_symbol={"000300.SH": frame}
     )
 
@@ -818,11 +825,9 @@ def test_location_axis_standalone_validation_summarizes_position_buckets() -> No
 
 
 def test_location_axis_stability_read_requires_cross_index_and_year_support() -> None:
-    import zservices.market_env.validation_report_service as svc
-
     frame_a = _build_location_axis_stability_frame("000300.SH", year=2024, target_return=0.05)
     frame_b = _build_location_axis_stability_frame("000905.SH", year=2025, target_return=-0.02)
-    review = svc._build_location_axis_standalone_validation_review(
+    review = _build_location_axis_standalone_validation_review(
         frames_by_symbol={"000300.SH": frame_a, "000905.SH": frame_b}
     )
 
@@ -839,11 +844,10 @@ def test_location_axis_stability_read_requires_cross_index_and_year_support() ->
 
 
 def test_location_axis_rl_observation_contract_precheck_stays_readonly() -> None:
-    import zservices.market_env.validation_report_service as svc
 
     report = _build_location_axis_rl_observation_contract_precheck_report()
 
-    review = svc._build_location_axis_rl_observation_contract_precheck_review(report)
+    review = _build_location_axis_rl_observation_contract_precheck_review(report)
 
     assert (
         review.get("review_version")
@@ -883,7 +887,7 @@ def test_rl_observation_probability_candidate_export_stays_tmp_only(tmp_path: Pa
     import zservices.market_env.validation_report_service as svc
 
     report = _build_rl_observation_probability_candidate_export_report(
-        svc._build_rl_observation_probability_schema_precheck()
+        _build_rl_observation_probability_schema_precheck()
     )
 
     payload = svc.build_rl_observation_probability_candidate_export_payload(report)
@@ -922,13 +926,12 @@ def test_rl_observation_probability_candidate_export_stays_tmp_only(tmp_path: Pa
 
 
 def test_rl_observation_probability_vs_legacy_ablation_design_is_validation_only() -> None:
-    import zservices.market_env.validation_report_service as svc
 
     report = _build_rl_observation_probability_ablation_design_report(
-        svc._build_rl_observation_probability_schema_precheck()
+        _build_rl_observation_probability_schema_precheck()
     )
 
-    review = svc._build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
+    review = _build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
         report
     )
 
@@ -962,16 +965,15 @@ def test_rl_observation_probability_vs_legacy_ablation_design_is_validation_only
 
 
 def test_rl_observation_probability_vs_legacy_ablation_readout_reuses_proxy_metrics() -> None:
-    import zservices.market_env.validation_report_service as svc
 
-    design = svc._build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
+    design = _build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
         _build_rl_observation_probability_ablation_design_report(
-            svc._build_rl_observation_probability_schema_precheck()
+            _build_rl_observation_probability_schema_precheck()
         )
     )
     report = _build_rl_observation_probability_ablation_readout_report(design)
 
-    readout = svc._build_rl_observation_probability_vs_legacy_offline_ablation_readout_review(
+    readout = _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review(
         report
     )
 
@@ -995,11 +997,9 @@ def test_rl_observation_probability_vs_legacy_ablation_readout_reuses_proxy_metr
 
 
 def test_low_volatility_downtrend_annual_reversal_rootcause_review_flags_instability() -> None:
-    import zservices.market_env.validation_report_service as svc
-
     report = _build_low_volatility_downtrend_annual_reversal_rootcause_report()
 
-    review = svc._build_low_volatility_downtrend_annual_reversal_rootcause_review(report)
+    review = _build_low_volatility_downtrend_annual_reversal_rootcause_review(report)
 
     assert review.get("status") == "annual_reversal_rootcause_observed"
     counts = review.get("rootcause_counts") or {}

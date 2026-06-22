@@ -802,7 +802,7 @@ def _generate_per_trader_plans(
 ) -> dict[str, Any]:
     """Generate trading_plan_{trader}.json for each day, using the per-day snapshot as candidate pool input."""
     from zservices.trading.production_aligned_replay_service import (
-        _build_historical_account_config_for_replay_day,
+        build_historical_account_config_for_replay_day,
     )
     from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
 
@@ -832,7 +832,7 @@ def _generate_per_trader_plans(
                     trader_type=str(tr),
                     request_preset=request_preset,
                 )
-                account_config = _build_historical_account_config_for_replay_day(
+                account_config = build_historical_account_config_for_replay_day(
                     as_of_date=str(d),
                     account_snapshot_root=account_snapshot_root,
                 )
@@ -2841,10 +2841,10 @@ def _generate_default_plans_for_days(
     account_snapshot_root: Path | None = None,
 ) -> dict[str, Any]:
     from zservices.trading.production_aligned_replay_service import (
-        _build_historical_account_config_for_replay_day,
+        build_historical_account_config_for_replay_day,
     )
     from zservices.trading.trading_plan_generation_service import (
-        _build_trading_plan_generation_config_with_overrides,
+        build_trading_plan_generation_config_with_overrides,
         generate_trading_plan_for_date,
     )
 
@@ -2852,7 +2852,7 @@ def _generate_default_plans_for_days(
     counts = {"days": 0, "written": 0, "skipped": 0, "errors": 0}
     errors: list[dict[str, Any]] = []
 
-    cfg = _build_trading_plan_generation_config_with_overrides(
+    cfg = build_trading_plan_generation_config_with_overrides(
         enable_offline_eval_weights=True,
         offline_eval_report_path=str(offline_eval_last_path).replace("\\\\", "/"),
         offline_eval_horizon=60,
@@ -2893,7 +2893,7 @@ def _generate_default_plans_for_days(
                     }
                 }
             }
-            account_config = _build_historical_account_config_for_replay_day(
+            account_config = build_historical_account_config_for_replay_day(
                 as_of_date=str(d),
                 account_snapshot_root=account_snapshot_root,
             )

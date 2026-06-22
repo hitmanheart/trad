@@ -153,7 +153,7 @@ class _FakeLoader:
 
 def test_tushare_download_handler_supports_ths_sector_types(monkeypatch) -> None:
     # Avoid real init (token/config/network).
-    monkeypatch.setattr(TushareDownloadHandler, "_init_tushare_loader", lambda self: None)
+    monkeypatch.setattr(TushareDownloadHandler, "initialize_tushare_loader", lambda self: None)
 
     # Avoid sleeps in unit test (ths_member has extra throttling).
     import zservices.data.extensions.tushare_download_handler as mod
@@ -178,7 +178,7 @@ def test_tushare_download_handler_supports_ths_sector_types(monkeypatch) -> None
 
 
 def test_tushare_download_handler_cyq_perf_reuses_shared_rate_limit_and_retry(monkeypatch) -> None:
-    monkeypatch.setattr(TushareDownloadHandler, "_init_tushare_loader", lambda self: None)
+    monkeypatch.setattr(TushareDownloadHandler, "initialize_tushare_loader", lambda self: None)
 
     import zservices.data.extensions.tushare_download_handler as mod
 
@@ -204,7 +204,7 @@ def test_tushare_download_handler_cyq_perf_reuses_shared_rate_limit_and_retry(mo
 
 
 def test_tushare_download_handler_cyq_perf_supports_trade_date_snapshot(monkeypatch) -> None:
-    monkeypatch.setattr(TushareDownloadHandler, "_init_tushare_loader", lambda self: None)
+    monkeypatch.setattr(TushareDownloadHandler, "initialize_tushare_loader", lambda self: None)
 
     h = TushareDownloadHandler()
     loader = _FakeLoader()
@@ -219,7 +219,7 @@ def test_tushare_download_handler_cyq_perf_supports_trade_date_snapshot(monkeypa
 
 
 def test_tushare_download_handler_daily_basic_rate_limit_is_shared_across_instances(monkeypatch) -> None:
-    monkeypatch.setattr(TushareDownloadHandler, "_init_tushare_loader", lambda self: None)
+    monkeypatch.setattr(TushareDownloadHandler, "initialize_tushare_loader", lambda self: None)
 
     import zservices.data.extensions.tushare_download_handler as mod
 
@@ -256,7 +256,7 @@ def test_tushare_download_handler_daily_basic_rate_limit_is_shared_across_instan
 
 
 def test_tushare_download_handler_margin_empty_result_retries_then_succeeds(monkeypatch) -> None:
-    monkeypatch.setattr(TushareDownloadHandler, "_init_tushare_loader", lambda self: None)
+    monkeypatch.setattr(TushareDownloadHandler, "initialize_tushare_loader", lambda self: None)
 
     import zservices.data.extensions.tushare_download_handler as mod
 

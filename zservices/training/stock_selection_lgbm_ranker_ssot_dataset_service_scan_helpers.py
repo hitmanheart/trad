@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
+
 def _resolve_feature_version_flags(feat_ver: str) -> dict[str, bool]:
     want_v3 = feat_ver in {
         "stock_selection_features_v3",
@@ -390,8 +390,13 @@ def _load_daily_auxiliary_context(
         "sector_feature_map": sector_feature_map,
         "kept_set": kept_set,
     }
-'''
 
 
-def install_stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers(target_globals: dict[str, Any]) -> None:
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_resolve_feature_version_flags",
+    "_load_dataset_support_context",
+    "_load_daily_auxiliary_context",
+)

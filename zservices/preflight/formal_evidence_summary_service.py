@@ -113,27 +113,56 @@ _RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS: tuple[str, ...] = (
 
 
 
-from zservices.preflight.formal_evidence_summary_core_compacts import install_formal_evidence_summary_core_compacts
-from zservices.preflight.formal_evidence_summary_held_action import install_formal_evidence_summary_held_action
-from zservices.preflight.formal_evidence_summary_layers import install_formal_evidence_summary_layers
-from zservices.preflight.formal_evidence_summary_payload import install_formal_evidence_summary_payload
-from zservices.preflight.formal_evidence_summary_profit import install_formal_evidence_summary_profit
-from zservices.preflight.formal_evidence_summary_rl_mainline_io import install_formal_evidence_summary_rl_mainline_io
-from zservices.preflight.formal_evidence_summary_rl_migration import install_formal_evidence_summary_rl_migration
-from zservices.preflight.formal_evidence_summary_step_c import install_formal_evidence_summary_step_c
-from zservices.preflight.formal_evidence_summary_team_gate import install_formal_evidence_summary_team_gate
-from zservices.preflight.formal_evidence_summary_utils import install_formal_evidence_summary_utils
+from types import FunctionType
 
-install_formal_evidence_summary_utils(globals())
-install_formal_evidence_summary_rl_mainline_io(globals())
-install_formal_evidence_summary_rl_migration(globals())
-install_formal_evidence_summary_profit(globals())
-install_formal_evidence_summary_team_gate(globals())
-install_formal_evidence_summary_step_c(globals())
-install_formal_evidence_summary_core_compacts(globals())
-install_formal_evidence_summary_held_action(globals())
-install_formal_evidence_summary_layers(globals())
-install_formal_evidence_summary_payload(globals())
+from zservices.preflight import (
+    formal_evidence_summary_core_compacts as _formal_evidence_summary_core_compacts,
+    formal_evidence_summary_held_action as _formal_evidence_summary_held_action,
+    formal_evidence_summary_layers as _formal_evidence_summary_layers,
+    formal_evidence_summary_payload as _formal_evidence_summary_payload,
+    formal_evidence_summary_profit as _formal_evidence_summary_profit,
+    formal_evidence_summary_rl_mainline_io as _formal_evidence_summary_rl_mainline_io,
+    formal_evidence_summary_rl_migration as _formal_evidence_summary_rl_migration,
+    formal_evidence_summary_step_c as _formal_evidence_summary_step_c,
+    formal_evidence_summary_team_gate as _formal_evidence_summary_team_gate,
+    formal_evidence_summary_utils as _formal_evidence_summary_utils,
+)
+
+
+def _bind_service_export(function: FunctionType) -> FunctionType:
+    rebound = FunctionType(
+        function.__code__,
+        globals(),
+        function.__name__,
+        function.__defaults__,
+        function.__closure__,
+    )
+    rebound.__kwdefaults__ = function.__kwdefaults__
+    rebound.__annotations__ = dict(function.__annotations__)
+    rebound.__doc__ = function.__doc__
+    rebound.__module__ = __name__
+    return rebound
+
+
+def _install_service_exports(*modules: Any) -> None:
+    for module in modules:
+        for name in module.SERVICE_EXPORT_NAMES:
+            value = getattr(module, name)
+            globals()[name] = _bind_service_export(value) if isinstance(value, FunctionType) else value
+
+
+_install_service_exports(
+    _formal_evidence_summary_utils,
+    _formal_evidence_summary_rl_mainline_io,
+    _formal_evidence_summary_rl_migration,
+    _formal_evidence_summary_profit,
+    _formal_evidence_summary_team_gate,
+    _formal_evidence_summary_step_c,
+    _formal_evidence_summary_core_compacts,
+    _formal_evidence_summary_held_action,
+    _formal_evidence_summary_layers,
+    _formal_evidence_summary_payload,
+)
 
 build_formal_evidence_summary = globals()["build_formal_evidence_summary"]
 build_held_action_same_direction_assist_gate_summary = globals()["build_held_action_same_direction_assist_gate_summary"]

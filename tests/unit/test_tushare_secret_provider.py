@@ -10,6 +10,7 @@ import sys
 import types
 from typing import Any, cast
 
+import pandas as pd
 import pytest
 
 from trad_data.sources.tushare.tushare_config import TushareConfig
@@ -68,14 +69,23 @@ def test_trading_calendar_service_init_tushare_reads_secret_provider(monkeypatch
 
     captured: dict[str, object] = {}
 
+    class _FakeTushareClient:
+        def trade_cal(self, **_kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame(
+                [
+                    {"cal_date": "20250102", "is_open": 1},
+                    {"cal_date": "20250103", "is_open": 0},
+                ]
+            )
+
     fake_tushare = types.SimpleNamespace(
         set_token=lambda token: captured.setdefault("token", token),
-        pro_api=lambda: captured.setdefault("client", object()),
+        pro_api=lambda: captured.setdefault("client", _FakeTushareClient()),
     )
     monkeypatch.setitem(sys.modules, "tushare", fake_tushare)
 
     svc = cast(Any, TradingCalendarService)()
-    svc._init_tushare()
+    days = svc.get_from_tushare("2025-01-02", "2025-01-03")
 
     assert captured["token"] == "token-from-env"
-    assert svc._tushare_pro is captured["client"]
+    assert days == ["2025-01-02"]

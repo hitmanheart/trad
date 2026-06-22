@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
-\
+
 def _build_position_sizing_posterior_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -152,9 +151,10 @@ def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> d
 
 def build_team_gate_context_summary(policy_raw: Any, seat_budget_raw: Any) -> dict[str, Any] | None:
     return _build_team_gate_context_compact(policy_raw, seat_budget_raw)
-'''
 
 
-def install_formal_evidence_summary_team_gate(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_position_sizing_posterior_compact",
+    "_build_team_gate_context_compact",
+    "build_team_gate_context_summary",
+)

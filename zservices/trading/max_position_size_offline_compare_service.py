@@ -36,7 +36,7 @@ from typing import Any
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
-    _build_trading_plan_generation_config_with_overrides,
+    build_trading_plan_generation_config_with_overrides,
     generate_trading_plan_for_date,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import generate_trading_plan_offline_evaluation_report
@@ -233,7 +233,7 @@ def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | No
     return candidate if candidate.exists() else root
 
 
-def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
+def snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     try:
         cash = float(snapshot.get("cash") or 0.0)
     except (TypeError, ValueError, OverflowError):
@@ -366,7 +366,7 @@ def _build_research_account_snapshot(
     }
 
 
-def _build_research_account_snapshots(
+def build_research_account_snapshots(
     *,
     days: list[str],
     initial_cash: float | None,
@@ -441,7 +441,7 @@ def _build_research_account_snapshots(
     }
 
 
-def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
+def try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
     hist_dir = _resolve_account_snapshot_history_dir(account_snapshot_root)
     if hist_dir is not None:
         snap = _try_read_json(hist_dir / f"{str(day)}_account_snapshot.json")
@@ -449,7 +449,7 @@ def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | 
             return {}
         if str(snap.get("status") or "").lower() != "ok":
             return {}
-        if not _snapshot_has_effective_account_context(snap):
+        if not snapshot_has_effective_account_context(snap):
             return {}
         return _build_compare_account_config_from_snapshot(
             snapshot=snap,
@@ -712,7 +712,7 @@ def _load_or_build_offline_eval_report(
     return payload
 
 
-def _normalize_plan_generation_workers(value: object) -> int:
+def normalize_plan_generation_workers(value: object) -> int:
     try:
         return max(1, min(8, int(value)))
     except (TypeError, ValueError, OverflowError):
@@ -831,7 +831,7 @@ def _build_off_eval_cache_keys(
     return out
 
 
-def _generate_plan_root_for_days(
+def generate_plan_root_for_days(
     *,
     snapshot_root: Path,
     plan_root: Path,
@@ -862,7 +862,7 @@ def _generate_plan_root_for_days(
             "exit_policy_apply_mode_requested_override": "off",
         }
     )
-    workers = _normalize_plan_generation_workers(plan_generation_workers)
+    workers = normalize_plan_generation_workers(plan_generation_workers)
 
     def _generate_one(d: str) -> None:
         out_dir = plan_root / str(d)
@@ -888,7 +888,7 @@ def _generate_plan_root_for_days(
         generate_trading_plan_for_date(
             as_of_date=str(d),
             trader_types=None,
-            account_config=_try_build_compare_account_config(
+            account_config=try_build_compare_account_config(
                 day=str(d),
                 account_snapshot_root=account_snapshot_root,
             ),
@@ -909,7 +909,7 @@ def _generate_plan_root_for_days(
             fut.result()
 
 
-def _run_one(
+def run_one(
     *,
     args: argparse.Namespace,
     window_end: str,
@@ -925,7 +925,7 @@ def _run_one(
     hz = int(args.eval_horizon_trading_days)
     overwrite = bool(args.overwrite_plans)
     max_frac = float(args.max_trade_fraction_per_day)
-    plan_generation_workers = _normalize_plan_generation_workers(getattr(args, "plan_generation_workers", 1))
+    plan_generation_workers = normalize_plan_generation_workers(getattr(args, "plan_generation_workers", 1))
     snapshot_root = Path(str(args.snapshot_root))
     plan_root_prefix = Path(str(args.plan_root_prefix))
     account_snapshot_root = getattr(args, "account_snapshot_root", None)
@@ -956,11 +956,11 @@ def _run_one(
 
     if not bool(skip_plan_generation):
         for position_size in position_sizes:
-            cfg = _build_trading_plan_generation_config_with_overrides(
+            cfg = build_trading_plan_generation_config_with_overrides(
                 max_position_size=float(position_size),
                 local_market_data_max_behind_symbols=10,
             )
-            _generate_plan_root_for_days(
+            generate_plan_root_for_days(
                 snapshot_root=snapshot_root,
                 plan_root=_build_plan_root(plan_root_prefix, position_size=position_size),
                 days_to_build=list(window_days),
@@ -1099,7 +1099,7 @@ def _run_one(
     return out
 
 
-def _build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, position_sizes: list[float]) -> dict[str, Any]:
+def build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, position_sizes: list[float]) -> dict[str, Any]:
     labels = [_position_size_label(x) for x in position_sizes]
     by_position_size: dict[str, dict[str, Any]] = {}
     effective_reports = [
@@ -1201,7 +1201,7 @@ def _build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, 
     }
 
 
-def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
+def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
     window_ends = _parse_window_ends(args)
     if not window_ends:
         raise RuntimeError("window_ends_empty")
@@ -1230,7 +1230,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
     is_batch = len(window_ends) > 1
     preflight = _preflight_evidence()
     cal_svc = get_calendar_service()
-    plan_generation_workers = _normalize_plan_generation_workers(getattr(args, "plan_generation_workers", 1))
+    plan_generation_workers = normalize_plan_generation_workers(getattr(args, "plan_generation_workers", 1))
 
     if bool(args.overwrite_plans) and bool(args.resume):
         args.resume = False
@@ -1265,7 +1265,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         all_days = sorted(list(union))
 
         if all_days and getattr(args, "research_initial_cash", None) is not None:
-            research_account_snapshots = _build_research_account_snapshots(
+            research_account_snapshots = build_research_account_snapshots(
                 days=list(all_days),
                 initial_cash=getattr(args, "research_initial_cash", None),
                 fp_sha12=str(fp_sha12),
@@ -1278,11 +1278,11 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             plan_root_prefix = Path(str(args.plan_root_prefix))
             overwrite = bool(args.overwrite_plans)
             for position_size in position_sizes:
-                cfg = _build_trading_plan_generation_config_with_overrides(
+                cfg = build_trading_plan_generation_config_with_overrides(
                     max_position_size=float(position_size),
                     local_market_data_max_behind_symbols=10,
                 )
-                _generate_plan_root_for_days(
+                generate_plan_root_for_days(
                     snapshot_root=snapshot_root,
                     plan_root=_build_plan_root(plan_root_prefix, position_size=position_size),
                     days_to_build=list(all_days),
@@ -1306,7 +1306,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         res = cal_svc.get_trading_days(start_date=str(start_guess), end_date=str(we0))
         days = [str(x) for x in (res.trading_days or []) if str(x) and str(x) <= str(we0)]
         single_window_days = days[-hz:] if len(days) > hz else list(days)
-        research_account_snapshots = _build_research_account_snapshots(
+        research_account_snapshots = build_research_account_snapshots(
             days=list(single_window_days),
             initial_cash=getattr(args, "research_initial_cash", None),
             fp_sha12=str(fp_sha12),
@@ -1347,7 +1347,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         t0 = _utc_now_ts()
         started_at = _utc_now_iso()
         try:
-            out = _run_one(
+            out = run_one(
                 args=args,
                 window_end=we,
                 fp_sha12=fp_sha12,
@@ -1457,7 +1457,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 "max_trade_fraction_per_day": float(args.max_trade_fraction_per_day),
                 "plan_generation_workers": int(plan_generation_workers),
             },
-            "summary": _build_batch_summary(reports=reports_for_summary, baseline_label=baseline_label, position_sizes=position_sizes),
+            "summary": build_batch_summary(reports=reports_for_summary, baseline_label=baseline_label, position_sizes=position_sizes),
             "items": list(items),
             "notes": [
                 "batch 汇总仅用于提速与可观测性；单窗口事实口径以 history JSON 为准。",
@@ -1521,14 +1521,14 @@ def generate_max_position_size_offline_compare_report(
         continue_on_error=bool(continue_on_error),
         max_trade_fraction_per_day=float(max_trade_fraction_per_day),
         require_evidence=bool(require_evidence),
-        plan_generation_workers=_normalize_plan_generation_workers(plan_generation_workers),
+        plan_generation_workers=normalize_plan_generation_workers(plan_generation_workers),
         print_json=bool(print_json),
     )
-    return _run_compare_from_args(args)
+    return run_compare_from_args(args)
 
 
 def main() -> int:
-    _run_compare_from_args(_parse_args())
+    run_compare_from_args(_parse_args())
     return 0
 
 

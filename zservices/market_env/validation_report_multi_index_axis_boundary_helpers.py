@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
+
 def _build_market_env_four_axis_repair_focus_review(report: dict[str, Any]) -> dict[str, Any]:
     priority = (
         report.get("market_env_axis_accuracy_priority_review")
@@ -1068,8 +1068,16 @@ def _build_boundary_exclusion_or_split_review(
     }
 
 
-'''
 
 
-def install_validation_report_multi_index_axis_boundary_helpers(target_globals: dict[str, Any]) -> None:
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_market_env_four_axis_repair_focus_review",
+    "_four_axis_boundary_candidate_profile",
+    "_build_four_axis_candidate_rule_row",
+    "_build_minimal_four_axis_candidate_rule_draft",
+    "_four_axis_boundary_row_key",
+    "_four_axis_minimal_rule_matches",
+    "_build_minimal_four_axis_candidate_shadow_replay_review",
+    "_build_boundary_exclusion_or_split_review",
+)

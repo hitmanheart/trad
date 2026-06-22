@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
-\
+
 def _build_rl_step_c_system_reviews_from_raw(raw_by_field: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     raw_reviews = raw_by_field if isinstance(raw_by_field, dict) else {}
     reviews: dict[str, dict[str, Any]] = {}
@@ -1458,9 +1457,36 @@ def _add_rl_step_c_formal_summary_fields(
     summary["rl_step_c_next_apply_candidate"] = build_rl_step_c_next_apply_candidate_summary(
         rl_step_c_system_reviews
     )
-'''
 
 
-def install_formal_evidence_summary_step_c(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_rl_step_c_system_reviews_from_raw",
+    "_selector_pair_delta_materiality",
+    "_selector_record_matches_current_production",
+    "_selector_pair_review_materiality_thresholds",
+    "_build_selector_pair_not_run_review",
+    "_build_selector_pair_adopted_review",
+    "_selector_pair_review_decision",
+    "_build_selector_pair_review_row",
+    "_build_selector_repair_pair_reviews",
+    "_build_selector_repair_production_candidates",
+    "_build_selector_repair_next_hypotheses",
+    "_build_step_c_system_gate_snapshot",
+    "_select_rl_step_c_next_apply_candidate",
+    "_infer_rl_step_c_apply_path",
+    "_build_rl_step_c_path_blockers",
+    "_infer_rl_step_c_apply_path_status",
+    "_build_rl_step_c_same_window_evidence_preparation",
+    "_build_rl_step_c_path_read",
+    "build_rl_step_c_next_apply_candidate_summary",
+    "build_upstream_selection_repair_priority_summary",
+    "_build_selector_capability_top_weaknesses",
+    "_resolve_selector_pair_review_next_step",
+    "_next_required_action_for_selector_pair_review",
+    "_build_step_c_field_matrix_for_overview",
+    "_build_rl_step_c_system_review_compact",
+    "_add_rl_step_c_formal_summary_fields",
+)

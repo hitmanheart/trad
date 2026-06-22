@@ -1310,17 +1310,24 @@ def main() -> int:
         compare_baseline_map = dict(batch_context.get("compare_baseline_map") or {})
         training_preflight = dict(batch_context.get("training_preflight") or {})
         schedule_meta = sched.get("__schedule_meta__") if isinstance(sched.get("__schedule_meta__"), dict) else {}
+        manual_compat_meta = (
+            sched.get("__manual_compat_training__")
+            if isinstance(sched.get("__manual_compat_training__"), dict)
+            else {}
+        )
         request_purposes = {
-            str((((sched.get(str(tt)) or {}) if isinstance(sched.get(str(tt)), dict) else {}).get("request_purpose") or "")).strip().lower()
+            str(((sched.get(str(tt)) or {}) if isinstance(sched.get(str(tt)), dict) else {}).get("request_purpose") or "").strip().lower()
             for tt in traders
         }
         request_purposes.discard("")
         mainline_formal_batch = bool(request_purposes) and "periodic_scratch_challenger" in request_purposes
         evidence_only_formal_batch = bool(request_purposes) and not mainline_formal_batch
+        manual_compat_child_formal_batch = bool(manual_compat_meta.get("enabled"))
         publish_last = (
             not bool(args.inner_child_run)
             and not bool(schedule_meta.get("diagnostic_only"))
             and not bool(evidence_only_formal_batch)
+            and not bool(manual_compat_child_formal_batch)
         )
         blocked_preflight_payload = batch_context.get("blocked_preflight_payload")
         if isinstance(blocked_preflight_payload, dict):

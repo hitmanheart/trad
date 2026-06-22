@@ -8,12 +8,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.unit.zservices.market_env import validation_report_service_extracted_tests as extracted_tests
 from tests.unit.zservices.market_env.validation_report_test_helpers import (
     _build_facts_csv,
     _build_index_daily,
     _build_index_minute_30m,
     _write_pointer,
+    _write_probability_top1_only_facts_csv,
 )
+from zservices.market_env.validation_report_utils import _load_facts_frame
 
 
 def _assert_no_team_gate_or_position_signal(review: dict[str, object]) -> None:
@@ -24,11 +27,9 @@ globals().update(
 
 
 def test_load_facts_frame_uses_probability_top1_label_without_text_label(tmp_path: Path) -> None:
-    import zservices.market_env.validation_report_service as svc
-
     facts_path = _write_probability_top1_only_facts_csv(tmp_path)
 
-    frame = svc._load_facts_frame(facts_path)
+    frame = _load_facts_frame(facts_path)
 
     assert frame.loc[0, "probability_top1_label"] == "trend_up"
     assert frame.loc[0, "probability_top1_label_validation_source"] == "probability_distribution_top1"

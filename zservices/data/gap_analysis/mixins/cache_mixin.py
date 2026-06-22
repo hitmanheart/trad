@@ -113,7 +113,7 @@ class GapAnalysisCacheMixin:
         symbols_hash = hashlib.md5("|".join(sorted(symbols)).encode()).hexdigest()[:10]
         return f"gap_analysis:metadata_integrity:data_type:{data_type.value}|symbols_hash:{symbols_hash}"
 
-    def _check_metadata_integrity(
+    def check_metadata_integrity(
         self,
         symbols: list[str],
         data_type: GapDataType,

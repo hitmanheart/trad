@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
-_SOURCE = r'''\
-\
+DEFAULT_INPUT_ROOT = Path("runtime_data")
+
+
 def _build_rl_closure_readiness_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -110,9 +112,11 @@ def build_formal_evidence_summary(
         _filter_formal_evidence_summary_sections(summary),
         _build_formal_evidence_path_status(paths),
     )
-'''
 
 
-def install_formal_evidence_summary_payload(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_rl_closure_readiness_compact",
+    "_build_formal_evidence_base_summary",
+    "_build_formal_evidence_summary_payload",
+    "build_formal_evidence_summary",
+)

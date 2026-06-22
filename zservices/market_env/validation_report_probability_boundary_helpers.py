@@ -8,8 +8,17 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
-\
+import numpy as np
+import pandas as pd
+
+from zservices.market_env.validation_report_utils import (
+    _normalize_env_label,
+    _parse_probability_distribution,
+    _safe_float,
+    _short_run_context_mask,
+)
+
+
 def _first_probability_columns(frame: pd.DataFrame) -> tuple[str | None, str | None]:
     source_candidates = [
         "market_env_prediction_source",
@@ -451,9 +460,13 @@ def _build_probability_flatness_confidence_small_repair_candidate(
             "team_gate_or_position_sizing_signal",
         ],
     }
-'''
 
 
-def install_validation_report_probability_boundary_helpers(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted probability boundary helpers into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_first_probability_columns",
+    "_probability_boundary_rows_for_frame",
+    "_build_probability_flatness_confidence_small_repair_candidate",
+)

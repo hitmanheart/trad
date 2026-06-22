@@ -6,10 +6,40 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
-_SOURCE = r'''\
-\
+import numpy as np
+import pandas as pd
+
+from zservices.market_env.validation_report_multi_index_axis_consensus_helpers import (
+    _build_neutral_boundary_fact_classification,
+)
+from zservices.market_env.validation_report_utils import (
+    _distribution,
+    _mean_if_present,
+    _median_if_present,
+    _normalize_env_label,
+    _safe_float,
+    _short_run_context_mask,
+)
+
+
+def _rolling_last_rank_pct(series: pd.Series, *, window: int, min_periods: int) -> pd.Series:
+    values = pd.to_numeric(series, errors="coerce").to_numpy(dtype=float)
+    out = np.full(len(values), np.nan, dtype=float)
+    for idx, value in enumerate(values):
+        if not math.isfinite(value):
+            continue
+        start = max(0, idx - int(window) + 1)
+        window_values = values[start : idx + 1]
+        valid = window_values[np.isfinite(window_values)]
+        if valid.size < int(min_periods):
+            continue
+        out[idx] = float(np.sum(valid <= value) / float(valid.size))
+    return pd.Series(out, index=series.index)
+
+
 def _build_semantic_proxy(frame: pd.DataFrame, config: ValidationConfig) -> pd.Series:
     close = pd.to_numeric(frame["close"], errors="coerce")
     ma_short = close.rolling(config.trend_short_ma, min_periods=config.trend_short_ma).mean()
@@ -1763,9 +1793,18 @@ def _build_medium_volatility_semantic_mismatch_low_confidence_boundary_design_re
             "formal_latest_history_manifest_written",
         ],
     }
-'''
 
 
-def install_validation_report_semantic(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_semantic_proxy",
+    "_build_semantic_mismatch_fact_profile",
+    "_build_weak_label_turn_miss_rootcause_review",
+    "_build_label_quality_candidate_review",
+    "_build_transition_axis_weak_label_review",
+    "_build_trend_axis_semantic_mismatch_window_review",
+    "_build_probability_top1_label_semantic_boundary_candidate_review",
+    "_build_medium_volatility_semantic_mismatch_low_confidence_boundary_design_review",
+)

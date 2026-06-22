@@ -97,7 +97,7 @@ class GapAnalysisDetectionMixin:
         gaps = []
         try:
             # 获取已有数据的日期列表（可能返回 None 表示元数据不可用）
-            existing_dates = self._get_existing_dates(symbol, data_type, start_date, end_date)
+            existing_dates = self.get_existing_dates(symbol, data_type, start_date, end_date)
 
             # ✅ 元数据不可用时，跳过缺口检测，避免虚假缺口
             if existing_dates is None:
@@ -122,7 +122,7 @@ class GapAnalysisDetectionMixin:
                 return gaps
 
             # 获取应有的交易日列表
-            expected_dates = self._get_expected_dates(data_type, start_date, end_date)
+            expected_dates = self.get_expected_dates(data_type, start_date, end_date)
 
             # 找出缺失的日期
             missing_dates = set(expected_dates) - set(existing_dates)
@@ -148,7 +148,7 @@ class GapAnalysisDetectionMixin:
             self.logger.warning(f"检测标的{symbol}缺口时出错: {e}", extra={"trace_id": trace_id})
         return gaps
 
-    def _get_existing_dates(
+    def get_existing_dates(
         self, symbol: str, data_type: GapDataType, start_date: str, end_date: str
     ) -> list[str] | None:
         """获取已有数据的日期列表（SSOT-only）
@@ -203,7 +203,7 @@ class GapAnalysisDetectionMixin:
                 if eff_start > eff_end:
                     return []
                 # 语义与旧实现一致：假设区间内连续存在（无法感知 CSV 内部孔洞）
-                return self._get_expected_dates(data_type, eff_start, eff_end)
+                return self.get_expected_dates(data_type, eff_start, eff_end)
 
             # date_based/period_based/global_versioned：existing_dates 对所有 symbol 相同；用实例缓存避免重复构建。
             cache_key = (data_type.value, start_date, end_date, mode)
@@ -251,7 +251,7 @@ class GapAnalysisDetectionMixin:
                             continue
                         has_any = True
                         break
-                out = self._get_expected_dates(data_type, start_date, end_date) if has_any else []
+                out = self.get_expected_dates(data_type, start_date, end_date) if has_any else []
                 cache[cache_key] = out
                 return list(out)
 
@@ -431,7 +431,7 @@ class GapAnalysisDetectionMixin:
             self.logger.debug(f"从路径提取标的失败 {file_path}: {e}")
             return None
 
-    def _get_expected_dates(self, data_type: GapDataType, start_date: str, end_date: str) -> list[str]:
+    def get_expected_dates(self, data_type: GapDataType, start_date: str, end_date: str) -> list[str]:
         """获取期望的交易日列表
 
         ✅ Phase 1.3: 移除降级机制，确保交易日历服务强制可用

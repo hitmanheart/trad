@@ -1567,10 +1567,12 @@ def _build_high_budget_schedule(
     pass_index: int = 1,
     pass_seed_stride: int = 0,
     continue_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
+    request_purpose: str | None = None,
 ) -> dict[str, Any]:
     out = deepcopy(base_schedule)
     continue_overrides = dict(continue_overrides_by_trader or {})
     pass_seed = int(base_seed) + max(0, int(pass_index) - 1) * int(pass_seed_stride)
+    request_purpose_value = str(request_purpose or "").strip()
     for trader in traders:
         node = out.get(trader)
         if not isinstance(node, dict):
@@ -1588,6 +1590,8 @@ def _build_high_budget_schedule(
             node["observation_schema_version"] = str(observation_schema_version).strip()
         if bool(disable_shadow_reset):
             node["shadow_reset_enabled"] = False
+        if request_purpose_value:
+            node["request_purpose"] = request_purpose_value
         override = continue_overrides.get(str(trader)) if isinstance(continue_overrides.get(str(trader)), dict) else {}
         if override:
             for key in [
@@ -1613,6 +1617,7 @@ def _build_high_budget_schedule(
         "disable_shadow_reset": bool(disable_shadow_reset),
         "disable_incumbent_continue": bool(disable_incumbent_continue),
         "continue_override_traders": sorted(str(x) for x in continue_overrides.keys()),
+        "request_purpose": request_purpose_value,
         "note": "手工正式训练兼容外壳：默认按 scratch challenger 从零训练，并统一放大正式/冷启动/shadow_reset 的训练预算；如需续训，必须显式打开。",
     }
     out["__manual_compat_training__"] = dict(manual_compat_meta)
@@ -1630,6 +1635,11 @@ def _build_high_budget_pass_schedule(
     continue_overrides: dict[str, dict[str, Any]],
 ) -> tuple[Path, dict[str, Any]]:
     generated_schedule_path = report_root / "generated_schedules" / f"{bid}__pass{int(pass_index)}.json"
+    request_purpose = ""
+    if bool(getattr(args, "paired_same_pool_diagnostic", False)):
+        selected = sorted(str(trader).strip().lower() for trader in traders if str(trader).strip())
+        if selected:
+            request_purpose = f"{selected[0]}_same_day_current_formal_baseline_evidence"
     derived_schedule = _build_high_budget_schedule(
         base_schedule=base_schedule,
         traders=traders,
@@ -1644,6 +1654,7 @@ def _build_high_budget_pass_schedule(
         pass_index=int(pass_index),
         pass_seed_stride=int(args.pass_seed_stride),
         continue_overrides_by_trader=continue_overrides,
+        request_purpose=request_purpose or None,
     )
     _write_json(generated_schedule_path, derived_schedule)
     return generated_schedule_path, derived_schedule

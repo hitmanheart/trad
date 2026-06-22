@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 
-import zservices.preflight.review_memory_service as svc
 from zservices.preflight.review_memory_service import generate_review_memory_report
 
 
@@ -218,16 +217,20 @@ def test_review_memory_reads_only_review_case_pack_inputs(
     _write_json(tmp_path / "runtime_data" / "promotion_evidence_last.json", {"recommendation": {"decision": "pass"}})
     _write_json(tmp_path / "runtime_data" / "paper_trading_feedback_last.json", {"status": "ok"})
 
-    original = svc._try_read_json
     visited: list[str] = []
 
     def _recording_try_read_json(path: Path) -> dict[str, Any] | None:
         visited.append(Path(path).as_posix())
-        return original(path)
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
 
-    monkeypatch.setattr(svc, "_try_read_json", _recording_try_read_json)
-
-    out = generate_review_memory_report(as_of_date="2026-03-06", write=False)
+    out = generate_review_memory_report(
+        as_of_date="2026-03-06",
+        write=False,
+        read_json=_recording_try_read_json,
+    )
 
     assert out["status"] == "ok"
     assert visited

@@ -528,6 +528,7 @@ def test_build_high_budget_schedule_applies_budget_overrides() -> None:
         base_seed=42,
         pass_index=2,
         pass_seed_stride=1000,
+        request_purpose="stable_same_day_current_formal_baseline_evidence",
     )
 
     assert _build_high_budget_schedule is manual_runtime_helpers._build_high_budget_schedule
@@ -542,10 +543,12 @@ def test_build_high_budget_schedule_applies_budget_overrides() -> None:
     assert out["stable"]["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert out["stable"]["shadow_reset_enabled"] is False
     assert out["stable"]["disable_incumbent_continue"] is True
+    assert out["stable"]["request_purpose"] == "stable_same_day_current_formal_baseline_evidence"
     assert out["trend"]["stage1_timesteps"] == 50000
     assert out["__manual_compat_training__"]["selected_traders"] == ["stable"]
     assert out["__manual_compat_training__"]["pass_index"] == 2
     assert out["__manual_compat_training__"]["pass_seed"] == 1042
+    assert out["__manual_compat_training__"]["request_purpose"] == "stable_same_day_current_formal_baseline_evidence"
     assert "__high_budget_training__" not in out
 
 
@@ -563,6 +566,7 @@ def test_build_high_budget_pass_schedule_uses_runtime_helper_and_writes_schedule
             "disable_incumbent_continue": True,
             "base_seed": 42,
             "pass_seed_stride": 1000,
+            "paired_same_pool_diagnostic": True,
         },
     )()
     base = {
@@ -599,9 +603,11 @@ def test_build_high_budget_pass_schedule_uses_runtime_helper_and_writes_schedule
     assert schedule["stable"]["stage1_timesteps"] == 200000
     assert schedule["stable"]["force_continue_artifact_id"] == "artifact_s"
     assert schedule["stable"]["force_continue_manifest_path"] == "manifest_s.json"
+    assert schedule["stable"]["request_purpose"] == "stable_same_day_current_formal_baseline_evidence"
     assert schedule["__manual_compat_training__"]["pass_index"] == 2
     assert schedule["__manual_compat_training__"]["pass_seed"] == 1042
     assert schedule["__manual_compat_training__"]["continue_override_traders"] == ["stable"]
+    assert schedule["__manual_compat_training__"]["request_purpose"] == "stable_same_day_current_formal_baseline_evidence"
     assert "__high_budget_training__" not in schedule
 
 
@@ -4280,7 +4286,6 @@ def test_show_rl_training_batch_summary_prints_cross_seed_and_stage_fit(monkeypa
                                 }
                             },
                         },
-                        "repeat_summary": {},
                         "repeat_search_reuse_diagnostics": {},
                     }
                 },
@@ -4553,6 +4558,8 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
     )
     batch_path = tmp_path / "rl_training_batch_last.json"
     out_dir = tmp_path / "handoff"
+    latest_batch_pointer = tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json"
+    latest_batch_pointer.parent.mkdir(parents=True, exist_ok=True)
     batch_path.write_text(
         json_dumps(
             {
@@ -4607,6 +4614,17 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
         ),
         encoding="utf-8",
     )
+    latest_batch_pointer.write_text(
+        json_dumps(
+            {
+                "batch_id": "batch_p4_handoff_001",
+                "mode": "formal",
+                "status": "finished",
+                "as_of_date": "2026-03-22",
+            }
+        ),
+        encoding="utf-8",
+    )
 
     monkeypatch.setattr(
         write_handoff_mod,
@@ -4615,6 +4633,7 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
             "market_stage_fit": {"summary_line": "当前阶段顺风｜跨seed=stable"},
         },
     )
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -4632,6 +4651,7 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
     assert '"status": "ok"' in payload
 
     handoff_text = (out_dir / "rl_training_handoff_last.md").read_text(encoding="utf-8")
+    assert "该 handoff 与 `rl_training_batch_last` 一致，可视为当前 formal 主线 latest 读板" in handoff_text
     assert "| trader | evidence_gate | eval_schema | epm_n | profitability_mean | sharpe_like | mdd_mean | hold/buy/sell | executed_buy/sell | fee_ratio(min0/min5) | env_cost_proxy(turnover/invalid/slippage) | formal_registry_gate | repeat_digest | run_id | manifest |" in handoff_text
     assert "正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary=degraded" in handoff_text
     assert "`primary#1/same_pool latest#2/same_pool best#2/net5=0.034567`" in handoff_text
@@ -4660,6 +4680,7 @@ def test_write_rl_training_handoff_auto_mode_formal_prefers_mainline_over_same_p
 ) -> None:
     batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
     out_dir = tmp_path / "handoff"
+    latest_batch_pointer = tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json"
     batch_dir.mkdir(parents=True, exist_ok=True)
 
     older_mainline = batch_dir / "42d727b375c4.json"
@@ -4759,6 +4780,17 @@ def test_write_rl_training_handoff_auto_mode_formal_prefers_mainline_over_same_p
     evidence_mtime = older_mtime + 30
     os.utime(newer_evidence, (evidence_mtime, evidence_mtime))
     os.utime(newer_diag, (newer_mtime, newer_mtime))
+    latest_batch_pointer.write_text(
+        json_dumps(
+            {
+                "batch_id": "42d727b375c4",
+                "mode": "formal",
+                "status": "finished",
+                "as_of_date": "2026-06-17",
+            }
+        ),
+        encoding="utf-8",
+    )
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
@@ -4783,6 +4815,7 @@ def test_write_rl_training_handoff_auto_mode_formal_prefers_mainline_over_same_p
     assert payload["batch_id"] == "42d727b375c4"
     handoff_text = (out_dir / "rl_training_handoff_last.md").read_text(encoding="utf-8")
     assert "- batch_id：`42d727b375c4`" in handoff_text
+    assert "该 handoff 与 `rl_training_batch_last` 一致，可视为当前 formal 主线 latest 读板" in handoff_text
 
 
 def test_load_monthly_return_summary_for_trader_uses_latest_window_end_file(tmp_path: Path) -> None:

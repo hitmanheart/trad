@@ -8,11 +8,10 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
-\
 from zservices.preflight.style_fit_shadow_report_service import (
     OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
 )
+
 
 def build_responsibility_layer_1_completion_summary(
     *,
@@ -2391,9 +2390,20 @@ def _add_responsibility_layer_formal_summary_fields(
         held_action_h3_stage_completion=summary.get("held_action_h3_stage_completion"),
         rl_step_c_system_reviews=summary.get("rl_step_c_system_reviews"),
     )
-'''
 
 
-def install_formal_evidence_summary_layers(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "STYLE_FIT_OUT_LAST_RELATIVE_PATH",
+    "build_responsibility_layer_1_completion_summary",
+    "build_responsibility_layer_1_capability_handoff_summary",
+    "build_responsibility_layer_2_completion_summary",
+    "build_responsibility_layer_3_completion_summary",
+    "build_responsibility_layer_4_completion_summary",
+    "build_responsibility_layer_5_completion_summary",
+    "_build_responsibility_layer_overview_row",
+    "build_responsibility_layers_completion_overview",
+    "_add_responsibility_layer_formal_summary_fields",
+)

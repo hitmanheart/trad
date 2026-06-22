@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
-\
+
 def _build_market_env_label_candidate_paired_review(
     *,
     frame: pd.DataFrame,
@@ -807,9 +806,14 @@ def _build_market_env_shadow_run_preflight_readiness(
             "team_gate_or_position_sizing_signal",
         ],
     }
-'''
 
 
-def install_validation_report_market_env_core(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_market_env_label_candidate_paired_review",
+    "_build_market_env_model_label_repair_design_review",
+    "_build_market_env_shadow_training_spec_review",
+    "_build_market_env_shadow_run_preflight_readiness",
+)

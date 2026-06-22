@@ -538,7 +538,7 @@ def _validate_current_incumbents(snapshot: dict[str, Any]) -> list[str]:
     return issues
 
 
-def _build_request_fingerprint(
+def build_request_fingerprint(
     *,
     request_payload: dict[str, Any],
     current_incumbents_snapshot: dict[str, Any] | None,
@@ -591,7 +591,7 @@ def _build_request_fingerprint(
     return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
-def _build_plan_inputs_for_snapshot(
+def build_plan_inputs_for_snapshot(
     snapshot_path: Path,
     trader_types: list[str],
     *,
@@ -660,7 +660,7 @@ def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     return bool(cash > 0.0 or total_value > 0.0 or has_position)
 
 
-def _build_historical_account_config_for_replay_day(
+def build_historical_account_config_for_replay_day(
     *,
     as_of_date: str,
     account_snapshot_root: Path | None = None,
@@ -875,7 +875,7 @@ def _rebuild_all_plans_with_current_incumbents(
             continue
 
         try:
-            account_config = _build_historical_account_config_for_replay_day(
+            account_config = build_historical_account_config_for_replay_day(
                 as_of_date=day.isoformat(),
                 account_snapshot_root=account_snapshot_root,
             )
@@ -902,7 +902,7 @@ def _rebuild_all_plans_with_current_incumbents(
                 trader_types=list(trader_types),
                 account_config=account_config,
                 output_dir=str(day_dir).replace("\\", "/"),
-                plan_inputs=_build_plan_inputs_for_snapshot(
+                plan_inputs=build_plan_inputs_for_snapshot(
                     snapshot_path,
                     trader_types,
                     research_experiment_flags=research_experiment_flags,
@@ -1202,7 +1202,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             else _build_current_incumbents_snapshot(trader_types=trader_types)
         )
 
-    request_fingerprint = _build_request_fingerprint(
+    request_fingerprint = build_request_fingerprint(
         request_payload={
             **asdict(request),
             "trader_types": list(trader_types),

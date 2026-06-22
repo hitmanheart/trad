@@ -81,7 +81,7 @@ def test_resolve_symbols_failfast_when_universe_unavailable(tmp_path: Path, monk
     snapshot_first = {DataType.STOCK, DataType.STOCK_FUNDAMENTAL, DataType.SHARE_CAPITAL}
 
     # A symbol_based type that is not snapshot-first and not global/date based.
-    out = svc._resolve_symbols_for_data_type(
+    out = svc.resolve_symbols_for_data_type(
         DataType.STOCK_TECHNICAL,
         snapshot_first_types=snapshot_first,
     )
@@ -96,7 +96,7 @@ def test_resolve_symbols_still_failfast_even_if_placeholder_env_is_set(tmp_path:
     svc.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
     snapshot_first = {DataType.STOCK, DataType.STOCK_FUNDAMENTAL, DataType.SHARE_CAPITAL}
 
-    out = svc._resolve_symbols_for_data_type(
+    out = svc.resolve_symbols_for_data_type(
         DataType.STOCK_TECHNICAL,
         snapshot_first_types=snapshot_first,
     )
@@ -114,7 +114,7 @@ def test_resolve_symbols_for_cyq_perf_uses_base_stock_pool(monkeypatch) -> None:
     svc.metadata_manager = None
     snapshot_first = {DataType.STOCK, DataType.STOCK_FUNDAMENTAL, DataType.SHARE_CAPITAL}
 
-    out = svc._resolve_symbols_for_data_type(
+    out = svc.resolve_symbols_for_data_type(
         DataType.CYQ_PERF,
         snapshot_first_types=snapshot_first,
     )
@@ -126,7 +126,7 @@ def test_resolve_symbols_for_index_minute_30m_uses_fixed_index_universe(tmp_path
     svc.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
     snapshot_first = {DataType.STOCK, DataType.STOCK_FUNDAMENTAL, DataType.SHARE_CAPITAL}
 
-    out = svc._resolve_symbols_for_data_type(
+    out = svc.resolve_symbols_for_data_type(
         DataType.INDEX_MINUTE_30M,
         snapshot_first_types=snapshot_first,
     )
@@ -477,7 +477,7 @@ def test_download_single_day_converts_index_daily_snapshot_to_symbol_store(monke
     monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
     monkeypatch.setattr(
         DataDownloadWebService,
-        "_resolve_symbols_for_data_type",
+        "resolve_symbols_for_data_type",
         lambda self, current_type, *, snapshot_first_types: ["000300.SH", "000905.SH"],
     )
 

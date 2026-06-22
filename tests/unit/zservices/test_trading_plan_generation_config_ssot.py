@@ -174,10 +174,10 @@ def test_trading_plan_generation_config_override_helper_inherits_ssot_base(monke
     )
 
     from zservices.trading.trading_plan_generation_service import (
-        _build_trading_plan_generation_config_with_overrides,
+        build_trading_plan_generation_config_with_overrides,
     )
 
-    cfg = _build_trading_plan_generation_config_with_overrides(
+    cfg = build_trading_plan_generation_config_with_overrides(
         local_market_data_max_behind_symbols=10,
         market_env_weight_policy_mode="shadow",
     )

@@ -8,7 +8,19 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
+from zservices.market_env.validation_report_utils import _safe_float
+
+REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURE_COUNT = 0
+REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURES: tuple[str, ...] = ()
+MARKET_ENV_PROBABILITY_LABEL_ORDER: tuple[str, ...] = (
+    "high_volatility",
+    "low_volatility",
+    "trend_up",
+    "trend_down",
+    "neutral",
+)
+
+
 def _build_recent_probability_state_no_write_evaluation_review(
     report: dict[str, Any],
 ) -> dict[str, Any]:
@@ -2107,8 +2119,20 @@ def _build_probability_market_unification_migration_audit_review(
     }
 
 
-'''
 
 
-def install_validation_report_probability_confidence_migration_helpers(target_globals: dict[str, Any]) -> None:
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_recent_probability_state_no_write_evaluation_review",
+    "_build_market_env_input_probability_consistency_review",
+    "_build_market_env_axis_probability_contract_design_review",
+    "_probability_observation_shape",
+    "_build_market_env_probability_observation_candidate_rows_review",
+    "_build_market_env_probability_vs_label_offline_ablation_design_review",
+    "_build_market_env_probability_vs_label_offline_ablation_readout_review",
+    "_build_rl_observation_probability_schema_precheck",
+    "_build_rl_observation_probability_candidate_feature_row",
+    "_build_rl_observation_probability_vs_legacy_offline_ablation_design_review",
+    "_build_rl_observation_probability_vs_legacy_offline_ablation_readout_review",
+    "_build_probability_market_unification_migration_audit_review",
+)

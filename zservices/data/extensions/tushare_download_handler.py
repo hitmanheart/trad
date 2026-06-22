@@ -84,9 +84,9 @@ class TushareDownloadHandler:
     def __init__(self):
         """初始化Tushare下载处理器"""
         self.tushare_loader: TushareLoader | None = None
-        self._init_tushare_loader()
+        self.initialize_tushare_loader()
 
-    def _init_tushare_loader(self):
+    def initialize_tushare_loader(self) -> None:
         """初始化TushareLoader"""
         try:
             token = resolve_tushare_token()

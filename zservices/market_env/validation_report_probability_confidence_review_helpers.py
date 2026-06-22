@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
+
 def _build_confidence_stability_axis_funnel_review(report: dict[str, Any]) -> dict[str, Any]:
     summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
     confidence = (
@@ -923,8 +923,12 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
     }
 
 
-'''
 
 
-def install_validation_report_probability_confidence_review_helpers(target_globals: dict[str, Any]) -> None:
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_confidence_stability_axis_funnel_review",
+    "_build_confidence_stability_axis_repair_strategy_review",
+    "_build_confidence_probability_trace_precheck_review",
+    "_build_confidence_probability_flatness_calibration_review",
+)

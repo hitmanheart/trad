@@ -96,21 +96,64 @@ class ValidationConfig:
 
 
 
-from zservices.market_env.validation_report_low_volatility import install_validation_report_low_volatility
-from zservices.market_env.validation_report_market_env_core import install_validation_report_market_env_core
-from zservices.market_env.validation_report_multi_index_axis import install_validation_report_multi_index_axis
-from zservices.market_env.validation_report_probability_boundary_helpers import install_validation_report_probability_boundary_helpers
-from zservices.market_env.validation_report_probability_confidence import install_validation_report_probability_confidence
-from zservices.market_env.validation_report_semantic import install_validation_report_semantic
-from zservices.market_env.validation_report_utils import install_validation_report_utils
+from types import FunctionType
 
-install_validation_report_utils(globals())
-install_validation_report_semantic(globals())
-install_validation_report_low_volatility(globals())
-install_validation_report_probability_confidence(globals())
-install_validation_report_probability_boundary_helpers(globals())
-install_validation_report_multi_index_axis(globals())
-install_validation_report_market_env_core(globals())
+from zservices.market_env import (
+    validation_report_low_volatility as _validation_report_low_volatility,
+    validation_report_market_env_core as _validation_report_market_env_core,
+    validation_report_multi_index_axis as _validation_report_multi_index_axis,
+    validation_report_multi_index_axis_boundary_helpers as _validation_report_multi_index_axis_boundary_helpers,
+    validation_report_multi_index_axis_consensus_helpers as _validation_report_multi_index_axis_consensus_helpers,
+    validation_report_multi_index_axis_contract_helpers as _validation_report_multi_index_axis_contract_helpers,
+    validation_report_multi_index_axis_location_helpers as _validation_report_multi_index_axis_location_helpers,
+    validation_report_multi_index_axis_review_helpers as _validation_report_multi_index_axis_review_helpers,
+    validation_report_probability_boundary_helpers as _validation_report_probability_boundary_helpers,
+    validation_report_probability_confidence as _validation_report_probability_confidence,
+    validation_report_probability_confidence_migration_helpers as _validation_report_probability_confidence_migration_helpers,
+    validation_report_probability_confidence_review_helpers as _validation_report_probability_confidence_review_helpers,
+    validation_report_semantic as _validation_report_semantic,
+    validation_report_utils as _validation_report_utils,
+)
+
+
+def _bind_service_export(function: FunctionType) -> FunctionType:
+    rebound = FunctionType(
+        function.__code__,
+        globals(),
+        function.__name__,
+        function.__defaults__,
+        function.__closure__,
+    )
+    rebound.__kwdefaults__ = function.__kwdefaults__
+    rebound.__annotations__ = dict(function.__annotations__)
+    rebound.__doc__ = function.__doc__
+    rebound.__module__ = __name__
+    return rebound
+
+
+def _install_service_exports(*modules: Any) -> None:
+    for module in modules:
+        for name in module.SERVICE_EXPORT_NAMES:
+            value = getattr(module, name)
+            globals()[name] = _bind_service_export(value) if isinstance(value, FunctionType) else value
+
+
+_install_service_exports(
+    _validation_report_utils,
+    _validation_report_semantic,
+    _validation_report_low_volatility,
+    _validation_report_probability_confidence,
+    _validation_report_probability_confidence_review_helpers,
+    _validation_report_probability_confidence_migration_helpers,
+    _validation_report_probability_boundary_helpers,
+    _validation_report_multi_index_axis,
+    _validation_report_multi_index_axis_location_helpers,
+    _validation_report_multi_index_axis_review_helpers,
+    _validation_report_multi_index_axis_contract_helpers,
+    _validation_report_multi_index_axis_boundary_helpers,
+    _validation_report_multi_index_axis_consensus_helpers,
+    _validation_report_market_env_core,
+)
 
 def _build_market_breadth_confirmation(
     *,

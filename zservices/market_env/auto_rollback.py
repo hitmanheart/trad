@@ -473,7 +473,7 @@ class MarketEnvAutoRollback:
                 logger.info("Created rollback point %s", rollback_point_id)
 
             # Execute model version switch
-            success = self._switch_model_version(event.current_version, event.target_version)
+            success = self.switch_model_version(event.current_version, event.target_version)
 
             if success:
                 event.status = AutoRollbackStatus.COMPLETED
@@ -482,7 +482,7 @@ class MarketEnvAutoRollback:
 
                 # Verify rollback success
                 if self.config.verify_rollback_success:
-                    verification_result = self._verify_rollback_success(event.target_version)
+                    verification_result = self.verify_rollback_success(event.target_version)
                     event.rollback_result["verification"] = verification_result
 
                 logger.info("Rollback success: %s", event.event_id)
@@ -540,7 +540,7 @@ class MarketEnvAutoRollback:
                 if self.current_event and self.current_event.event_id == event.event_id:
                     self.current_event = None
 
-    def _switch_model_version(self, from_version: str, to_version: str) -> bool:
+    def switch_model_version(self, from_version: str, to_version: str) -> bool:
         """Switch model version"""
         # Hard constraint: do NOT claim a version switch succeeded unless we actually
         # updated the runtime service and the registry "current version" mark.
@@ -553,7 +553,7 @@ class MarketEnvAutoRollback:
         )
         return False
 
-    def _verify_rollback_success(self, target_version: str) -> dict[str, Any]:
+    def verify_rollback_success(self, target_version: str) -> dict[str, Any]:
         """Verify rollback success"""
         try:
             # Verify current version

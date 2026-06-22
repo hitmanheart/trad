@@ -6,16 +6,17 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
-_SOURCE = r'''\
-\
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
 )
 from zservices.preflight.style_fit_shadow_report_service import (
     OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
 )
+
 
 def _try_read_json(path: Path) -> dict[str, Any] | None:
     try:
@@ -108,9 +109,15 @@ def _load_formal_evidence_summary_inputs(
     input_root_path = Path(input_root)
     paths = _formal_evidence_paths(input_root_path)
     return paths, _load_formal_evidence_raw_inputs(paths)
-'''
 
 
-def install_formal_evidence_summary_utils(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH",
+    "STYLE_FIT_OUT_LAST_RELATIVE_PATH",
+    "_try_read_json",
+    "_formal_evidence_paths",
+    "_load_formal_evidence_raw_inputs",
+    "_filter_formal_evidence_summary_sections",
+    "_build_formal_evidence_path_status",
+    "_load_formal_evidence_summary_inputs",
+)

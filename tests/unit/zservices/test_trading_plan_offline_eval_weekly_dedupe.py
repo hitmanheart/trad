@@ -13,6 +13,10 @@ from typing import Any, cast
 
 import pytest
 
+from zservices.trading.trading_plan_offline_evaluation_service import (
+    _build_window_end_plan_input_consistency_snapshot,
+)
+
 
 class _TradingDayCalendar:
     def is_trading_day(self, day: str) -> bool:
@@ -165,8 +169,6 @@ def test_build_window_end_plan_input_consistency_snapshot_marks_stale_for_missin
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import zservices.trading.trading_plan_offline_evaluation_service as svc
-
     monkeypatch.chdir(tmp_path)
     plan_dir = tmp_path / "reports" / "trader_plans" / "2026-01-10"
     plan_dir.mkdir(parents=True, exist_ok=True)
@@ -197,7 +199,7 @@ def test_build_window_end_plan_input_consistency_snapshot_marks_stale_for_missin
         },
     )
 
-    out = svc._build_window_end_plan_input_consistency_snapshot(
+    out = _build_window_end_plan_input_consistency_snapshot(
         plan_root=tmp_path / "reports" / "trader_plans",
         window_end_day=date.fromisoformat("2026-01-10"),
         trader_types=["default"],

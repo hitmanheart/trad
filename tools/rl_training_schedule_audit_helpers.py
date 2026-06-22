@@ -1068,6 +1068,14 @@ def _build_research_divergence_gate(
 ) -> dict[str, Any]:
     alert_level = str(divergence_alert_level or "ok").strip() or "ok"
     reasons = [str(x).strip() for x in (divergence_alert_reasons or []) if str(x).strip()]
+    if alert_level == "insufficient":
+        return {
+            "status": "insufficient_sample",
+            "can_claim_independent_alpha_leg": False,
+            "blocking_scope": "research_only",
+            "summary_line": "样本不足：当前不能据此宣称 trader 已完成有效分化",
+            "reasons": reasons,
+        }
     if alert_level == "critical":
         return {
             "status": "restricted_independent_alpha_claim",
@@ -2089,7 +2097,10 @@ def _build_style_divergence_report(
 
         alert_level = "ok"
         alert_reasons: list[str] = []
-        if critical_reasons:
+        if len(tts) < 2 or not pairs:
+            alert_level = "insufficient"
+            alert_reasons = [f"insufficient_trader_sample:{len(tts)}"]
+        elif critical_reasons:
             alert_level = "critical"
             alert_reasons = critical_reasons
         elif warning_reasons:

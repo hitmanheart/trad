@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ _CODE_SUMMARY = {
     "paper_execution_gap": "纸面执行与预期存在落差，说明想法到执行之间仍有断层。",
     "similar_history_probability_market_high_confidence": "历史相似概率市场较明确，说明这类盘面需要优先看历史表现和风控边界。",
 }
+JsonReader = Callable[[Path], dict[str, Any] | None]
 
 
 def _utc_now_iso() -> str:
@@ -108,13 +110,18 @@ def _resolve_review_inputs(review_root: Path) -> tuple[Path, Path]:
     return review_root / "review_case_pack_last.json", review_root / "review_case_pack_history"
 
 
-def _load_case_packs(*, review_root: Path, as_of_date: str | None) -> list[dict[str, Any]]:
+def _load_case_packs(
+    *,
+    review_root: Path,
+    as_of_date: str | None,
+    read_json: JsonReader = _try_read_json,
+) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     last_path, hist_dir = _resolve_review_inputs(review_root)
     seen_case_ids: set[str] = set()
     hist_files = sorted(hist_dir.glob("*.json")) if hist_dir.exists() else []
     for path in hist_files:
-        payload = _try_read_json(path)
+        payload = read_json(path)
         if not isinstance(payload, dict):
             continue
         meta = payload.get("case_meta") if isinstance(payload.get("case_meta"), dict) else {}
@@ -126,7 +133,7 @@ def _load_case_packs(*, review_root: Path, as_of_date: str | None) -> list[dict[
             continue
         seen_case_ids.add(case_id)
         out.append(payload)
-    last_payload = _try_read_json(last_path)
+    last_payload = read_json(last_path)
     if isinstance(last_payload, dict):
         meta = last_payload.get("case_meta") if isinstance(last_payload.get("case_meta"), dict) else {}
         case_id = str(meta.get("case_id") or "")
@@ -333,13 +340,14 @@ def generate_review_memory_report(
     write: bool = False,
     top_n: int = 3,
     output_root: str | Path | None = None,
+    read_json: JsonReader = _try_read_json,
 ) -> dict[str, Any]:
     out_root = Path(output_root) if output_root is not None else _default_output_root()
     review_root = out_root / "review"
     out_last = review_root / "review_memory_last.json"
     out_hist_dir = review_root / "review_memory_history"
 
-    case_packs = _load_case_packs(review_root=review_root, as_of_date=as_of_date)
+    case_packs = _load_case_packs(review_root=review_root, as_of_date=as_of_date, read_json=read_json)
     if not case_packs:
         out = {
             "schema_version": SCHEMA_VERSION,

@@ -10,14 +10,14 @@ from __future__ import annotations
 def test_phase0_compare_resolves_legacy_side_defaults() -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 
-    off = svc._resolve_side_config(  # noqa: SLF001
+    off = svc.resolve_side_config(
         side="off",
         position_sizing_mode=None,
         position_sizing_apply_mode=None,
         rebalance_scheduler_mode=None,
         rebalance_scheduler_apply_mode=None,
     )
-    on = svc._resolve_side_config(  # noqa: SLF001
+    on = svc.resolve_side_config(
         side="on",
         position_sizing_mode=None,
         position_sizing_apply_mode=None,
@@ -42,7 +42,7 @@ def test_phase0_compare_resolves_legacy_side_defaults() -> None:
 def test_phase0_compare_resolves_rebalance_scheduler_ab_overrides() -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 
-    out = svc._resolve_side_config(  # noqa: SLF001
+    out = svc.resolve_side_config(
         side="on",
         position_sizing_mode="market_regime_position_overlay_v1",
         position_sizing_apply_mode="enforce",
@@ -95,7 +95,7 @@ def test_phase0_compare_extracts_execution_cost_metrics() -> None:
         }
     }
 
-    metrics = svc._extract_metrics(rep, trader_key="default__20")  # noqa: SLF001
+    metrics = svc.extract_metrics(rep, trader_key="default__20")
 
     assert metrics["total_return"] == 0.12
     assert metrics["turnover"] == 12345.0
@@ -108,13 +108,13 @@ def test_phase0_compare_extracts_execution_cost_metrics() -> None:
 def test_phase0_compare_account_snapshot_requires_effective_context() -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 
-    assert svc._snapshot_has_effective_account_context(  # noqa: SLF001
+    assert svc.snapshot_has_effective_account_context(
         {"status": "ok", "cash": 0, "current_portfolio_value": 0, "positions": {}}
     ) is False
-    assert svc._snapshot_has_effective_account_context(  # noqa: SLF001
+    assert svc.snapshot_has_effective_account_context(
         {"status": "ok", "cash": 100000, "current_portfolio_value": 100000, "positions": {}}
     ) is True
-    assert svc._snapshot_has_effective_account_context(  # noqa: SLF001
+    assert svc.snapshot_has_effective_account_context(
         {"status": "ok", "cash": 0, "current_portfolio_value": 0, "positions": {"AAA": {"shares": 100}}}
     ) is True
 
@@ -139,7 +139,7 @@ def test_phase0_compare_builds_account_config_from_isolated_snapshot(tmp_path, m
         encoding="utf-8",
     )
 
-    cfg = svc._try_build_compare_account_config(  # noqa: SLF001
+    cfg = svc.try_build_compare_account_config(
         day="2026-05-08",
         account_snapshot_root="runtime_data/research_accounts",
     )
@@ -162,7 +162,7 @@ def test_phase0_compare_rejects_empty_isolated_account_snapshot(tmp_path, monkey
         encoding="utf-8",
     )
 
-    cfg = svc._try_build_compare_account_config(  # noqa: SLF001
+    cfg = svc.try_build_compare_account_config(
         day="2026-05-08",
         account_snapshot_root="runtime_data/research_accounts",
     )
@@ -344,7 +344,7 @@ def test_phase0_compare_print_json_writes_stdout(tmp_path, monkeypatch, capsys) 
 def test_phase0_compare_quality_rejects_missing_metrics() -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 
-    out = svc._assess_phase0_compare_quality(  # noqa: SLF001
+    out = svc.assess_phase0_compare_quality(
         metrics_off={"success": False, "plan_coverage_ratio": 0.0},
         metrics_on={"success": False, "plan_coverage_ratio": 0.0},
         effects={},
@@ -371,7 +371,7 @@ def test_phase0_compare_quality_rejects_scheduler_fallback() -> None:
         "fees_total": 5.0,
         "slippage_cost_abs": 1.0,
     }
-    out = svc._assess_phase0_compare_quality(  # noqa: SLF001
+    out = svc.assess_phase0_compare_quality(
         metrics_off=dict(metrics),
         metrics_on=dict(metrics),
         effects={
@@ -403,7 +403,7 @@ def test_phase0_compare_quality_accepts_effective_scheduler_without_order_diff()
         "fees_total": 5.0,
         "slippage_cost_abs": 1.0,
     }
-    out = svc._assess_phase0_compare_quality(  # noqa: SLF001
+    out = svc.assess_phase0_compare_quality(
         metrics_off=dict(metrics),
         metrics_on={**metrics, "total_return": 0.12},
         effects={
@@ -442,7 +442,7 @@ def test_phase0_compare_quality_rejects_scheduler_no_module_output_diff() -> Non
         "fees_total": 5.0,
         "slippage_cost_abs": 1.0,
     }
-    out = svc._assess_phase0_compare_quality(  # noqa: SLF001
+    out = svc.assess_phase0_compare_quality(
         metrics_off=dict(metrics),
         metrics_on=dict(metrics),
         effects={

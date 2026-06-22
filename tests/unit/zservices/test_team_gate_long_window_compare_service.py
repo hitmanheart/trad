@@ -162,7 +162,7 @@ def test_team_gate_long_window_compare_per_trader_plans_use_historical_account_c
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "trading_plan_stable.json").write_text("{}", encoding="utf-8")
 
-    monkeypatch.setattr(replay, "_build_historical_account_config_for_replay_day", _fake_build_account)
+    monkeypatch.setattr(replay, "build_historical_account_config_for_replay_day", _fake_build_account)
     monkeypatch.setattr(plan_gen, "generate_trading_plan_for_date", _fake_generate)
 
     res = m._generate_per_trader_plans(
@@ -205,7 +205,7 @@ def test_team_gate_long_window_compare_default_plans_use_research_policy_gate_ov
 
     monkeypatch.setattr(
         replay,
-        "_build_historical_account_config_for_replay_day",
+        "build_historical_account_config_for_replay_day",
         lambda **kwargs: {"as_of_date": kwargs["as_of_date"], "cash": 100000.0, "available_cash": 100000.0, "positions": {}},
     )
 

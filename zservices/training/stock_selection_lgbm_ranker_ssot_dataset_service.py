@@ -22,6 +22,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from types import FunctionType
 from typing import Any
 
 import numpy as np
@@ -49,13 +50,29 @@ from share.validation import (
     validate_feature_matrix_contract,
 )
 from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot
-from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers import (
-    install_stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers,
-)
+from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers as _scan_helpers
 
 logger = logging.getLogger(__name__)
 
-install_stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers(globals())
+
+def _bind_service_export(function: FunctionType) -> FunctionType:
+    rebound = FunctionType(
+        function.__code__,
+        globals(),
+        function.__name__,
+        function.__defaults__,
+        function.__closure__,
+    )
+    rebound.__kwdefaults__ = function.__kwdefaults__
+    rebound.__annotations__ = dict(function.__annotations__)
+    rebound.__doc__ = function.__doc__
+    rebound.__module__ = __name__
+    return rebound
+
+
+for _name in _scan_helpers.SERVICE_EXPORT_NAMES:
+    _value = getattr(_scan_helpers, _name)
+    globals()[_name] = _bind_service_export(_value) if isinstance(_value, FunctionType) else _value
 
 _R1_FUTURE_RETURN_HORIZONS = (5, 10, 20, 60)
 _DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS = 3

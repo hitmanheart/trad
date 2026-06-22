@@ -79,9 +79,9 @@ def test_get_existing_dates_prefers_ssot_and_avoids_legacy(tmp_path, monkeypatch
     svc.logger = Mock()
     svc.metadata_manager = mm
 
-    # _get_existing_dates 会调用 _get_expected_dates 来构造"存在日期集合"。
+    # get_existing_dates 会调用 get_expected_dates 来构造"存在日期集合"。
     # 这里用简单实现避免依赖交易日历服务。
-    svc._get_expected_dates = lambda _dt, s, e: [s] if s == e else [s, e]
+    svc.get_expected_dates = lambda _dt, s, e: [s] if s == e else [s, e]
 
     class _LegacyFactory:
         def get_manager(self, *_args, **_kwargs):
@@ -89,7 +89,7 @@ def test_get_existing_dates_prefers_ssot_and_avoids_legacy(tmp_path, monkeypatch
 
     svc.meta_factory = _LegacyFactory()
 
-    out = svc._get_existing_dates(symbol, GapDataType.STOCK, "2025-01-02", "2025-01-02")
+    out = svc.get_existing_dates(symbol, GapDataType.STOCK, "2025-01-02", "2025-01-02")
     assert out == ["2025-01-02"]
 
 
@@ -101,12 +101,12 @@ def test_get_existing_dates_returns_none_when_metadata_manager_missing(monkeypat
     svc.logger = Mock()
     svc.metadata_manager = None
 
-    out = svc._get_existing_dates(symbol, GapDataType.STOCK, "2025-01-02", "2025-01-02")
+    out = svc.get_existing_dates(symbol, GapDataType.STOCK, "2025-01-02", "2025-01-02")
     assert out is None
 
 
 def test_metadata_integrity_check_prefers_ssot(tmp_path, monkeypatch) -> None:
-    """_check_metadata_integrity 也应优先用 SSOT，避免触发 legacy。"""
+    """check_metadata_integrity 也应优先用 SSOT，避免触发 legacy。"""
     symbol = "000001.SZ"
     meta_root = tmp_path / "metadata"
     _write_symbol_based_meta(root=meta_root, data_type=GapDataType.STOCK, symbol=symbol)
@@ -123,7 +123,7 @@ def test_metadata_integrity_check_prefers_ssot(tmp_path, monkeypatch) -> None:
 
     svc.meta_factory = _LegacyFactory()
 
-    res = svc._check_metadata_integrity([symbol], GapDataType.STOCK, trace_id="t", force_refresh=True)
+    res = svc.check_metadata_integrity([symbol], GapDataType.STOCK, trace_id="t", force_refresh=True)
     assert res["status"] in {"healthy", "warning", "unknown"}
     assert res.get("metadata_mode") in {"symbol_based", "event_based", "date_based", "period_based", "unknown"}
 
@@ -152,10 +152,10 @@ def test_get_existing_dates_symbol_based_uses_index_mapping_cache(tmp_path) -> N
     svc = GapAnalysisService.__new__(GapAnalysisService)
     svc.logger = Mock()
     svc.metadata_manager = _NoPerSymbolMetadataMM(mm)
-    svc._get_expected_dates = lambda _dt, s, e: [s] if s == e else [s, e]
+    svc.get_expected_dates = lambda _dt, s, e: [s] if s == e else [s, e]
 
-    out1 = svc._get_existing_dates(symbol, GapDataType.STOCK, "2025-01-02", "2025-01-02")
-    out2 = svc._get_existing_dates(symbol, GapDataType.STOCK, "2025-01-02", "2025-01-02")
+    out1 = svc.get_existing_dates(symbol, GapDataType.STOCK, "2025-01-02", "2025-01-02")
+    out2 = svc.get_existing_dates(symbol, GapDataType.STOCK, "2025-01-02", "2025-01-02")
 
     assert out1 == ["2025-01-02"]
     assert out2 == ["2025-01-02"]

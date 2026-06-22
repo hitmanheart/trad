@@ -8,7 +8,21 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
+import numpy as np
+import pandas as pd
+
+from zservices.market_env.validation_report_probability_confidence import (
+    _build_low_confidence_high_position_detail,
+    _build_low_confidence_neutral_boundary_detail,
+)
+from zservices.market_env.validation_report_utils import (
+    _distribution,
+    _mean_if_present,
+    _safe_float,
+    _short_run_context_mask,
+)
+
+
 def _build_axis_driver_breakdown(
     *,
     frame_window: pd.DataFrame,
@@ -226,6 +240,126 @@ def _build_neutral_boundary_fact_classification(
         "candidate_read": candidate_read_by_type.get(dominant_boundary_type),
         "business_question": "low_volatility -> neutral 到底更像中性震荡、低置信边界、临近转折，还是 medium 波动导致边界不清。",
         "human_read": "这是只读分类，一条样本可能同时属于低置信和转折上下文；它只解释错配来源，不改正式标签。",
+        "must_not_read_as": [
+            "rl_observation_change",
+            "trading_decision_change",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _build_high_position_medium_neutral_detail(
+    *,
+    group: pd.DataFrame,
+    medium_mask: pd.Series,
+    near_high: pd.Series,
+    low_confidence: pd.Series,
+    turn_context: pd.Series,
+    short_run_context: pd.Series,
+    rsi_move: pd.Series,
+) -> dict[str, Any]:
+    sample_count = int(len(group))
+    high_position_medium = medium_mask & near_high
+    high_position_medium_count = int(high_position_medium.sum())
+    if high_position_medium_count <= 0:
+        return {
+            "status": "not_enough_high_position_medium_samples",
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "sample_count": sample_count,
+            "high_position_medium_count": 0,
+            "breakdown_counts": {},
+            "breakdown_rates_within_high_position_medium": {},
+            "candidate_expression_counts": {},
+            "dominant_high_position_read": None,
+            "must_not_read_as": [
+                "rl_observation_change",
+                "trading_decision_change",
+                "team_gate_or_position_sizing_signal",
+            ],
+        }
+
+    low_confidence_high_position = high_position_medium & low_confidence
+    turn_risk_high_position = high_position_medium & turn_context
+    rsi_move_high_position = high_position_medium & rsi_move
+    low_confidence_high_position_detail = _build_low_confidence_high_position_detail(
+        group=group,
+        low_confidence_high_position=low_confidence_high_position,
+        turn_context=turn_context,
+        short_run_context=short_run_context,
+        rsi_move=rsi_move,
+    )
+    calm_high_position = (
+        high_position_medium
+        & ~low_confidence
+        & ~turn_context
+        & ~short_run_context
+        & ~rsi_move
+    )
+    breakdown_counts = {
+        "high_position_medium_with_low_confidence": int(low_confidence_high_position.sum()),
+        "high_position_medium_with_turn_context": int(turn_risk_high_position.sum()),
+        "high_position_medium_with_short_run_context": int(
+            (high_position_medium & short_run_context).sum()
+        ),
+        "high_position_medium_with_rsi_move": int(rsi_move_high_position.sum()),
+        "high_position_medium_with_low_confidence_and_rsi_move": int(
+            (high_position_medium & low_confidence & rsi_move).sum()
+        ),
+        "high_position_medium_with_low_confidence_and_turn_context": int(
+            (high_position_medium & low_confidence & turn_context).sum()
+        ),
+        "isolated_high_position_medium_without_low_confidence_turn_short_or_rsi": int(
+            calm_high_position.sum()
+        ),
+    }
+    candidate_expression_counts = {
+        "low_confidence_high_position_boundary": int(low_confidence_high_position.sum()),
+        "high_position_turn_risk_neutral": int(turn_risk_high_position.sum()),
+        "high_position_rsi_move_neutral_boundary": int(rsi_move_high_position.sum()),
+        "high_position_calm_neutral": int(calm_high_position.sum()),
+    }
+    dominant_high_position_read = max(
+        candidate_expression_counts.items(),
+        key=lambda item: (int(item[1]), str(item[0])),
+    )[0]
+    high_position_group = group.loc[high_position_medium]
+    return {
+        "status": "candidate_observing",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "sample_count": sample_count,
+        "high_position_medium_count": high_position_medium_count,
+        "drawdown_from_60d_high_floor": -0.03,
+        "rsi_abs_move_threshold": 8.0,
+        "market_env_confidence_mean_within_high_position_medium": _mean_if_present(
+            high_position_group,
+            "market_env_confidence",
+        ),
+        "drawdown_from_60d_high_mean_within_high_position_medium": _mean_if_present(
+            high_position_group,
+            "drawdown_from_60d_high",
+        ),
+        "rsi_5d_change_mean_within_high_position_medium": _mean_if_present(
+            high_position_group,
+            "rsi_5d_change",
+        ),
+        "breakdown_counts": breakdown_counts,
+        "breakdown_rates_within_high_position_medium": {
+            key: float(value / high_position_medium_count) for key, value in breakdown_counts.items()
+        },
+        "low_confidence_high_position_detail": low_confidence_high_position_detail,
+        "candidate_expression_counts": candidate_expression_counts,
+        "candidate_expression_rates_within_high_position_medium": {
+            key: float(value / high_position_medium_count)
+            for key, value in candidate_expression_counts.items()
+        },
+        "dominant_high_position_read": dominant_high_position_read,
+        "business_question": "60日高位附近的 medium 波动 neutral 为什么被 low_volatility 吸收。",
+        "human_read": (
+            "高位 medium neutral 子画像：判断它更像低置信高位边界、变盘前震荡、"
+            "RSI 变化边界，还是单纯高位平静中性。"
+        ),
         "must_not_read_as": [
             "rl_observation_change",
             "trading_decision_change",
@@ -925,8 +1059,18 @@ def _build_multi_index_axis_consensus_review(by_index_symbol: dict[str, Any]) ->
             "team_gate_or_position_sizing_signal",
         ],
     }
-'''
 
 
-def install_validation_report_multi_index_axis_consensus_helpers(target_globals: dict[str, Any]) -> None:
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_axis_driver_breakdown",
+    "_build_neutral_boundary_fact_classification",
+    "_build_medium_volatility_neutral_boundary_detail",
+    "_merge_neutral_boundary_fact_classifications",
+    "_merge_medium_volatility_neutral_boundary_detail",
+    "_axis_driver_row_by_axis",
+    "_build_multi_window_axis_driver_summary",
+    "_build_multi_index_axis_consensus_review",
+)

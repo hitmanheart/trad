@@ -205,12 +205,17 @@ class DataDownloadWebService:
         self.metadata_manager = MetadataManager(metadata_root="trad_data/unified/metadata")
         logger.info("DataDownloadWebService initialized (using existing services)")
 
-    def _resolve_symbols_for_data_type(
+    def resolve_symbols_for_data_type(
         self,
         current_type: DataType,
         *,
         snapshot_first_types: set[DataType],
     ) -> list[str] | None:
+        """Resolve symbol universe for symbol-based download types.
+
+        This is a read-only adapter entry. The lower-level helper remains private
+        to DataDownloadWebService and must not become a separate consumer surface.
+        """
         return _helpers.resolve_symbols_for_data_type(
             service=self,
             current_type=current_type,
@@ -1045,11 +1050,7 @@ class DataDownloadWebService:
 
             # 1) 在线优先：用 Tushare 生成完整交易日历（包含未来窗口）
             if not is_offline_mode():
-                getter = getattr(calendar_service, "_get_from_tushare", None)
-                if callable(getter):
-                    days: list[str] | None = getter(start_date, end_date)
-                else:
-                    days = None
+                days = calendar_service.get_from_tushare(start_date, end_date)
                 if days:
                     self._write_trading_calendar_csv(file_path=file_path, trading_days=days)
                     result = TradingCalendarRefreshResult(
@@ -1064,7 +1065,7 @@ class DataDownloadWebService:
                     return result.__dict__
 
             # 2) 离线/无 token：使用本地 index_daily 文件名派生交易日（仅在覆盖完整范围时允许）
-            days_local = self._derive_trading_days_from_local_index_daily(
+            days_local = self.derive_trading_days_from_local_index_daily(
                 start_date=start_date,
                 end_date=end_date,
             )
@@ -1242,7 +1243,7 @@ class DataDownloadWebService:
             return diag
 
     @staticmethod
-    def _derive_trading_days_from_local_index_daily(
+    def derive_trading_days_from_local_index_daily(
         start_date: str,
         end_date: str,
     ) -> list[str]:
@@ -1365,7 +1366,7 @@ class DataDownloadWebService:
                                 trade_date=trade_date_yyyymmdd,
                             )
                     else:
-                        symbols = self._resolve_symbols_for_data_type(
+                        symbols = self.resolve_symbols_for_data_type(
                             data_type,
                             snapshot_first_types=snapshot_first_types,
                         )

@@ -591,6 +591,23 @@ def _auto_mode_formal_priority(batch_obj: dict[str, object]) -> int:
     return 1
 
 
+def _load_latest_batch_pointer_summary() -> dict[str, str]:
+    path = Path("runtime_data/tmp/rl_training_batch_last.json")
+    if not path.exists():
+        return {}
+    try:
+        obj = _read_json(path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return {}
+    return {
+        "batch_id": str(obj.get("batch_id") or "").strip(),
+        "mode": str(obj.get("mode") or "").strip(),
+        "status": str(obj.get("status") or "").strip(),
+        "as_of_date": str(obj.get("as_of_date") or "").strip(),
+        "last_path": str(path.as_posix()),
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -646,6 +663,10 @@ def main() -> int:
     as_of_date = str(batch_obj.get("as_of_date") or "")
     device = str(batch_obj.get("device") or "")
     traders = _as_list(batch_obj.get("trader_types"))
+    latest_batch_pointer = _load_latest_batch_pointer_summary()
+    latest_batch_id = str(latest_batch_pointer.get("batch_id") or "").strip()
+    batch_matches_latest_pointer = bool(batch_id) and batch_id == latest_batch_id
+    diagnostic_only_formal_batch = _is_diagnostic_only_formal_batch(batch_obj)
 
     duration_h, start_utc, finish_utc = _infer_batch_duration_from_receipts(batch_id)
     homo_avg, homo_path = _load_homogeneity_avg(batch_obj)
@@ -667,6 +688,21 @@ def main() -> int:
     lines.append(f"- batch_id：`{batch_id}`")
     lines.append(f"- mode：`{mode}`；status：`{status}`；as_of_date：`{as_of_date}`；device：`{device}`")
     lines.append(f"- duration：`{duration_h}`（start={start_utc} finish={finish_utc}）")
+    if mode == "formal":
+        if diagnostic_only_formal_batch:
+            lines.append("- 当前读法：`same_pool_paired_control` 补证批次（diagnostic-only），用于公平性/lineage 复核，不等于可开主线新轮。")
+        elif batch_matches_latest_pointer:
+            lines.append("- 当前读法：该 handoff 与 `rl_training_batch_last` 一致，可视为当前 formal 主线 latest 读板。")
+        else:
+            latest_mode = str(latest_batch_pointer.get("mode") or "").strip() or "-"
+            latest_status = str(latest_batch_pointer.get("status") or "").strip() or "-"
+            latest_as_of_date = str(latest_batch_pointer.get("as_of_date") or "").strip() or "-"
+            latest_path = str(latest_batch_pointer.get("last_path") or "").strip() or "runtime_data/tmp/rl_training_batch_last.json"
+            lines.append(
+                "- 当前读法：该 handoff 是主线优先/显式指定批次视角，不保证等于当前 runtime 最新 batch；"
+                f"latest 指针见 `{latest_path}` -> batch_id=`{latest_batch_id or '-'}`"
+                f"（mode={latest_mode} status={latest_status} as_of_date={latest_as_of_date}）。"
+            )
     if homo_path and homo_path != "-":
         lines.append(f"- 同质化（action_rates_cosine avg）：`{homo_avg}`；report：`{homo_path}`")
         try:

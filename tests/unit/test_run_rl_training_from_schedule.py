@@ -1898,6 +1898,80 @@ def test_main_formal_evidence_batch_does_not_overwrite_last_pointers(monkeypatch
     assert finish_payload["homogeneity_report_last_path"] == ""
 
 
+def test_main_manual_compat_child_batch_without_request_purpose_does_not_overwrite_last_pointers(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        (
+            '{"explorer":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500},'
+            '"__manual_compat_training__":{"enabled":true,"selected_traders":["explorer"],'
+            '"formal_repeat_runs":1,"stage1_timesteps":1000,"stage2_timesteps":500,'
+            '"eval_episodes":5,"base_seed":42,"pass_index":1,"pass_seed":42,'
+            '"pass_seed_stride":1000,"disable_shadow_reset":true,"disable_incumbent_continue":true}}\n'
+        ),
+        encoding="utf-8",
+    )
+    batch_last_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json"
+    batch_last_path.parent.mkdir(parents=True, exist_ok=True)
+    batch_last_path.write_text('{"batch_id":"outer_parent","status":"finished"}\n', encoding="utf-8")
+    homogeneity_last_path = tmp_path / "runtime_data" / "tmp" / "rl_training_homogeneity_last.json"
+    homogeneity_last_path.write_text('{"batch_id":"outer_parent","report_kind":"parent"}\n', encoding="utf-8")
+
+    receipts: list[dict[str, object]] = []
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: receipts.append(dict(kwargs)))
+    monkeypatch.setattr(
+        mod,
+        "run_scheduled_trader_rl_training_job",
+        lambda **kwargs: {
+            "success": True,
+            "run_id": "rl_explorer_manual_compat_child_finished",
+            "manifest_path": "runtime_data/training_runs/rl_explorer_manual_compat_child_finished/manifest.json",
+            "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
+            "evidence_gate": {"passed": True},
+            "promotion_decision": {"decision": "keep_incumbent"},
+        },
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "explorer",
+            "--max-parallel-traders",
+            "1",
+        ],
+    )
+
+    assert mod.main() == 0
+    capsys.readouterr()
+
+    batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
+    batch_files = sorted(batch_dir.glob("*.json"))
+    assert len(batch_files) == 1
+    assert json.loads(batch_files[0].read_text(encoding="utf-8"))["batch_id"] != "outer_parent"
+    batch_last_payload = json.loads(batch_last_path.read_text(encoding="utf-8"))
+    assert batch_last_payload["batch_id"] == "outer_parent"
+    assert batch_last_payload["status"] == "finished"
+    homogeneity_last_payload = json.loads(homogeneity_last_path.read_text(encoding="utf-8"))
+    assert homogeneity_last_payload["batch_id"] == "outer_parent"
+    assert homogeneity_last_payload["report_kind"] == "parent"
+    finish_receipt = next(
+        item for item in receipts if item.get("kind") == "rl_training_batch" and item.get("stage") == "finish"
+    )
+    finish_payload = dict(finish_receipt.get("payload") or {})
+    assert finish_payload["published_last"] is False
+    assert finish_payload["last_path"] == ""
+    assert finish_payload["homogeneity_report_last_path"] == ""
+
+
 def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 
@@ -2241,6 +2315,38 @@ def test_build_style_divergence_report_sets_critical_alert_when_overlap_too_high
     assert report["summary"]["research_gate_status"] == "restricted_independent_alpha_claim"
     assert report["summary"]["can_claim_independent_alpha_leg"] is False
     assert "不得宣称新增独立赚钱腿" in str(report["summary"]["research_gate_summary_line"])
+
+
+def test_build_style_divergence_report_marks_single_trader_batch_as_insufficient() -> None:
+    report = _build_style_divergence_report(
+        batch_id="batch_single_trader",
+        mode="formal",
+        as_of_date="2026-03-23",
+        results_by_trader_type={
+            "explorer": {
+                "status": "done",
+                "result": {
+                    "manifest_path": "runtime_data/training_runs/rl_explorer_x/manifest.json",
+                    "metrics": {
+                        "eval": {
+                            "action_diagnostics": {
+                                "action_rates": {"hold": 0.30, "buy": 0.50, "sell": 0.20},
+                                "symbol_diagnostics": {"symbols_traded": ["000001.SZ", "000002.SZ"]},
+                            }
+                        }
+                    },
+                },
+            },
+        },
+    )
+
+    assert report["pairwise"] == []
+    assert report["summary"]["divergence_alert_level"] == "insufficient"
+    assert report["summary"]["research_gate_status"] == "insufficient_sample"
+    assert report["summary"]["can_claim_independent_alpha_leg"] is False
+    reasons = report["summary"]["divergence_alert_reasons"]
+    assert isinstance(reasons, list)
+    assert "insufficient_trader_sample:1" in reasons
 
 
 def test_build_compare_score_weight_audit_groups_shared_weight_signatures() -> None:

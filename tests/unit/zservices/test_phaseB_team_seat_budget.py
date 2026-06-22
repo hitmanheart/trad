@@ -14,6 +14,10 @@ from typing import Any
 
 import pandas as pd
 
+from zservices.trading.trading_plan_offline_evaluation_service import (
+    _build_window_end_plan_diagnostics_snapshot,
+)
+
 
 class _FakeUnifiedDataManager:
     def get_stock_data(
@@ -686,8 +690,6 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_p
 
 
 def test_window_end_plan_diagnostics_snapshot_includes_team_budget_and_exposure_summaries(tmp_path: Path) -> None:
-    import zservices.trading.trading_plan_offline_evaluation_service as svc
-
     plan_root = tmp_path / "plans"
     day_dir = plan_root / "2026-01-08"
     day_dir.mkdir(parents=True, exist_ok=True)
@@ -802,7 +804,7 @@ def test_window_end_plan_diagnostics_snapshot_includes_team_budget_and_exposure_
         encoding="utf-8",
     )
 
-    out = svc._build_window_end_plan_diagnostics_snapshot(
+    out = _build_window_end_plan_diagnostics_snapshot(
         plan_root=plan_root,
         window_end_day=date.fromisoformat("2026-01-08"),
         trader_types=["default"],

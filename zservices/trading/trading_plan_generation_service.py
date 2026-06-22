@@ -516,7 +516,7 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
         return cfg
 
 
-def _build_trading_plan_generation_config_with_overrides(
+def build_trading_plan_generation_config_with_overrides(
     **overrides: Any,
 ) -> TradingPlanGenerationConfig:
     """Build config from SSOT base, then apply explicit overrides."""
@@ -524,6 +524,9 @@ def _build_trading_plan_generation_config_with_overrides(
     if not overrides:
         return base_cfg
     return replace(base_cfg, **overrides)
+
+
+_build_trading_plan_generation_config_with_overrides = build_trading_plan_generation_config_with_overrides
 
 
 def _get_unified_data_manager():  # noqa: ANN001
@@ -1750,6 +1753,7 @@ def build_default_trading_plan_generation_runtime() -> TradingPlanGenerationRunt
 __all__ = [
     "TradingPlanGenerationConfig",
     "TradingPlanGenerationRuntime",
+    "build_trading_plan_generation_config_with_overrides",
     "build_default_trading_plan_generation_runtime",
     "generate_trading_plan_for_date",
 ]

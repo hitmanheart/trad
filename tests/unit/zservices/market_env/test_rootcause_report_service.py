@@ -12,6 +12,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from zservices.market_env.market_env_rootcause_report_service import (
+    RootcauseConfig,
+    _build_feature_ablation_comparison,
+)
+
 
 def _write_validation_report(
     root: Path,
@@ -272,9 +277,9 @@ def test_build_feature_ablation_comparison_sanitizes_nonfinite_rows(tmp_path: Pa
     Path("models/registry/models").mkdir(parents=True, exist_ok=True)
     Path("models/registry/models/demo_v4.pkl").write_bytes(b"placeholder")
 
-    out = svc._build_feature_ablation_comparison(
+    out = _build_feature_ablation_comparison(
         right_payload,
-        config=svc.RootcauseConfig(),
+        config=RootcauseConfig(),
     )
 
     assert out.get("status") == "ok"

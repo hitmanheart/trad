@@ -6,17 +6,30 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
-from zservices.market_env.validation_report_probability_confidence_migration_helpers import (
-    install_validation_report_probability_confidence_migration_helpers,
-)
-from zservices.market_env.validation_report_probability_confidence_review_helpers import (
-    install_validation_report_probability_confidence_review_helpers,
+import numpy as np
+import pandas as pd
+
+from zservices.market_env.validation_report_utils import (
+    _distribution,
+    _mean_if_present,
+    _normalize_env_label,
+    _parse_probability_distribution,
+    _parse_probability_distribution_for_label,
+    _safe_float,
 )
 
-_SOURCE = r'''\
-\
+MARKET_ENV_PROBABILITY_LABEL_ORDER: tuple[str, ...] = (
+    "high_volatility",
+    "low_volatility",
+    "trend_up",
+    "trend_down",
+    "neutral",
+)
+
+
 def _probability_top1_label(value: Any) -> str:
     distribution = _parse_probability_distribution_for_label(value)
     if not distribution:
@@ -1204,8 +1217,11 @@ def _build_axis_probability_formal_migration_precheck(
             - (float(legacy_ranked[1][1]) if len(legacy_ranked) > 1 else 0.0)
         )
 
-        def _axis_margin(labels: list[str]) -> tuple[str, float | None]:
-            values = {label: float(normalized_distribution.get(label, 0.0)) for label in labels}
+        def _axis_margin(
+            labels: list[str],
+            distribution_by_label: dict[str, float],
+        ) -> tuple[str, float | None]:
+            values = {label: float(distribution_by_label.get(label, 0.0)) for label in labels}
             axis_total = float(sum(values.values()))
             if axis_total <= 0.0:
                 return "", None
@@ -1218,8 +1234,8 @@ def _build_axis_probability_formal_migration_precheck(
             second_probability = float(ranked[1][1]) if len(ranked) > 1 else 0.0
             return top_label, float(float(ranked[0][1]) - second_probability)
 
-        direction_top1, direction_margin = _axis_margin(direction_labels)
-        volatility_top1, volatility_margin = _axis_margin(volatility_labels)
+        direction_top1, direction_margin = _axis_margin(direction_labels, normalized_distribution)
+        volatility_top1, volatility_margin = _axis_margin(volatility_labels, normalized_distribution)
         combined_state = (
             f"{direction_top1}+{volatility_top1}"
             if direction_top1 and volatility_top1
@@ -2020,11 +2036,33 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
     }
 
 
-'''
 
 
-def install_validation_report_probability_confidence(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
-    install_validation_report_probability_confidence_review_helpers(target_globals)
-    install_validation_report_probability_confidence_migration_helpers(target_globals)
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_probability_top1_label",
+    "_serialize_probability_distribution",
+    "_apply_boundary_confidence_calibration_proxy",
+    "_build_low_confidence_high_position_detail",
+    "_build_low_confidence_neutral_boundary_detail",
+    "_merge_low_confidence_high_position_detail",
+    "_merge_low_confidence_neutral_boundary_detail",
+    "_probability_distribution_column",
+    "_probability_distribution_summary",
+    "_build_recent_probability_state_read",
+    "_summarize_low_confidence",
+    "_build_confidence_summary",
+    "_build_confidence_calibration",
+    "_build_confidence_bucket_rows",
+    "_build_confidence_traceability_review",
+    "_summarize_probability_shape_rows",
+    "_top_probability_boundary_rows",
+    "_build_flat_probability_label_boundary_review",
+    "_axis_probability_distribution_rows",
+    "_axis_probability_margin_summary",
+    "_build_axis_probability_combination_review",
+    "_build_axis_probability_formal_migration_precheck",
+    "_build_probability_distribution_shape_review",
+    "_build_confidence_system_review",
+    "_build_multi_index_confidence_system_review",
+)

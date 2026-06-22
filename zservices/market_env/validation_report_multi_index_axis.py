@@ -6,27 +6,29 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
-from zservices.market_env.validation_report_multi_index_axis_boundary_helpers import (
-    install_validation_report_multi_index_axis_boundary_helpers,
-)
-from zservices.market_env.validation_report_multi_index_axis_consensus_helpers import (
-    install_validation_report_multi_index_axis_consensus_helpers,
-)
-from zservices.market_env.validation_report_multi_index_axis_contract_helpers import (
-    install_validation_report_multi_index_axis_contract_helpers,
-)
-from zservices.market_env.validation_report_multi_index_axis_location_helpers import (
-    install_validation_report_multi_index_axis_location_helpers,
-)
-from zservices.market_env.validation_report_multi_index_axis_review_helpers import (
-    install_validation_report_multi_index_axis_review_helpers,
+import numpy as np
+import pandas as pd
+
+from zservices.market_env.validation_report_utils import (
+    MARKET_ENV_DAILY_FACTS_LAST_PATH,
+    _distribution,
+    _load_facts_frame,
+    _load_pointer_payload,
+    _mean_if_present,
+    _normalize_env_label,
+    _parse_probability_distribution,
+    _safe_float,
 )
 
-_SOURCE = r'''\
-\
-\
+INDEX_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "index" / "daily"
+MARKET_ENV_BOUNDARY_CANDIDATE_DIR_NAME = "market_env_boundary_candidate"
+MARKET_ENV_BOUNDARY_CANDIDATE_POINTER_NAME = "market_env_boundary_candidate_pointer_last.json"
+
+
 def _apply_downward_boundary_split_proxy(
     frame: pd.DataFrame,
     *,
@@ -2363,14 +2365,33 @@ def _summarize_boundary_shadow_frame(
             reverse=True,
         ),
     }
-'''
 
 
-def install_validation_report_multi_index_axis(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
-    install_validation_report_multi_index_axis_location_helpers(target_globals)
-    install_validation_report_multi_index_axis_review_helpers(target_globals)
-    install_validation_report_multi_index_axis_contract_helpers(target_globals)
-    install_validation_report_multi_index_axis_boundary_helpers(target_globals)
-    install_validation_report_multi_index_axis_consensus_helpers(target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_apply_downward_boundary_split_proxy",
+    "_narrow_downward_boundary_split_rows",
+    "_frame_numeric_mean",
+    "write_market_env_boundary_candidate_pointer_artifact",
+    "_build_market_state_axis_window_stability",
+    "_build_market_state_axis_review",
+    "_build_multi_index_divergence",
+    "_build_multi_index_weak_supervision_label_review",
+    "_build_multi_index_label_candidate_paired_review",
+    "_build_multi_index_transition_axis_review",
+    "_build_trend_axis_top_mismatch_window_sample_review",
+    "_build_market_env_four_axis_boundary_candidate_review",
+    "_boundary_fact_profile",
+    "_downtrend_boundary_shadow_candidate_id",
+    "_direction_axis_label_from_probability_row",
+    "_build_direction_axis_kline_proxy",
+    "_direction_axis_future_match_series",
+    "_direction_axis_match_rate",
+    "_summarize_direction_axis_read",
+    "_build_direction_axis_shadow_candidate_review",
+    "_build_confidence_improvement_feasibility_review",
+    "_boundary_shadow_rows_to_frame",
+    "_summarize_boundary_shadow_frame",
+)

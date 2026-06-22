@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
-\
+
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -354,9 +353,24 @@ def _build_style_fit_shadow_compact(raw: Any) -> dict[str, Any] | None:
     }
 
 
-'''
 
 
-def install_formal_evidence_summary_core_compacts(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted core compact builders into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_is_number",
+    "_extract_metrics_compact",
+    "_extract_delta_summary",
+    "_copy_numeric_fields",
+    "_extract_trader_final_score",
+    "_score_delta",
+    "_build_offline_eval_compact",
+    "_build_execution_by_trader_compact",
+    "_build_promotion_evidence_compact_row",
+    "_build_execution_sanity_compact",
+    "_build_promotion_evidence_compact",
+    "_build_compact_by_trader",
+    "_build_stock_selection_quality_compact",
+    "_build_stock_selection_quality_compact_row",
+    "_build_style_fit_shadow_compact_row",
+    "_build_style_fit_shadow_compact",
+)

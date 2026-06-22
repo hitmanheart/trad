@@ -8,8 +8,34 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
-\
+import numpy as np
+import pandas as pd
+
+from zservices.market_env.validation_report_multi_index_axis import (
+    _boundary_fact_profile,
+    _boundary_shadow_rows_to_frame,
+    _downtrend_boundary_shadow_candidate_id,
+    _summarize_boundary_shadow_frame,
+)
+from zservices.market_env.validation_report_probability_boundary_helpers import (
+    _probability_boundary_rows_for_frame,
+)
+from zservices.market_env.validation_report_utils import (
+    _build_turn_overlap_mask,
+    _candidate_metric_from_summary,
+    _detect_actual_turn_dates,
+    _distribution,
+    _mean_if_present,
+    _median_if_present,
+    _metrics_by_candidate_id,
+    _normalize_env_label,
+    _safe_float,
+    _shadow_candidate_rows_to_frame,
+    _summarize_future_by_label,
+    _summarize_shadow_candidate_validation_window,
+)
+
+
 def _low_volatility_proxy_remap_candidate(
     predicted: pd.Series,
     proxy: pd.Series,
@@ -2430,9 +2456,27 @@ def _build_low_volatility_shadow_candidate_history_validation_review(
         ),
         "must_not_read_as": base_must_not,
     }
-'''
 
 
-def install_validation_report_low_volatility(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_low_volatility_proxy_remap_candidate",
+    "_low_volatility_boundary_expression_candidate",
+    "_low_volatility_bucket_taxonomy_class",
+    "_build_low_volatility_bucket_taxonomy_review",
+    "_build_low_volatility_boundary_confidence_review",
+    "_build_low_volatility_mapping_review",
+    "_build_low_volatility_trend_down_neutral_boundary_review",
+    "_build_low_volatility_boundary_feature_expression_review",
+    "_build_low_volatility_trend_label_boundary_repair_plan_review",
+    "_build_low_volatility_downtrend_boundary_shadow_replay_review",
+    "_build_low_volatility_downtrend_annual_reversal_rootcause_review",
+    "_build_multi_index_low_volatility_boundary_confidence_review",
+    "_build_low_volatility_taxonomy_consensus_review",
+    "_build_low_volatility_label_governance_review",
+    "_build_low_volatility_rebuild_candidate_spec_review",
+    "_build_low_volatility_shadow_candidate_daily_rows_review",
+    "_build_low_volatility_shadow_candidate_history_validation_review",
+)

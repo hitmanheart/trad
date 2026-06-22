@@ -41,7 +41,7 @@ def test_production_aligned_replay_account_snapshot_root_accepts_accounting_dir(
         encoding="utf-8",
     )
 
-    account_config = svc._build_historical_account_config_for_replay_day(  # noqa: SLF001
+    account_config = svc.build_historical_account_config_for_replay_day(
         as_of_date=day,
         account_snapshot_root=accounting_root,
     )
@@ -66,14 +66,14 @@ def test_production_aligned_replay_request_fingerprint_includes_account_snapshot
         "generated_plan_root_base": "runtime_data/production_aligned_replay_generated_plans",
     }
 
-    fp_formal = svc._build_request_fingerprint(  # noqa: SLF001
+    fp_formal = svc.build_request_fingerprint(
         request_payload={
             **request_base,
             "account_snapshot_root": "",
         },
         current_incumbents_snapshot=None,
     )
-    fp_research = svc._build_request_fingerprint(  # noqa: SLF001
+    fp_research = svc.build_request_fingerprint(
         request_payload={
             **request_base,
             "account_snapshot_root": "runtime_data/research_accounts/demo",
@@ -385,10 +385,10 @@ def test_build_plan_inputs_for_snapshot_includes_research_flags_only_when_provid
     import zservices.trading.production_aligned_replay_service as svc
 
     snapshot_path = Path("runtime_data/stock_selection_history/2026-01-07_stock_selection_by_trader.json")
-    baseline = svc._build_plan_inputs_for_snapshot(snapshot_path, ["opportunistic"])
+    baseline = svc.build_plan_inputs_for_snapshot(snapshot_path, ["opportunistic"])
     assert "research_experiment_flags" not in baseline["opportunistic"]
 
-    flagged = svc._build_plan_inputs_for_snapshot(
+    flagged = svc.build_plan_inputs_for_snapshot(
         snapshot_path,
         ["opportunistic"],
         research_experiment_flags={"opportunistic_research_candidate_a": True},

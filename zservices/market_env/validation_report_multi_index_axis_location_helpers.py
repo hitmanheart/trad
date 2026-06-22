@@ -8,7 +8,15 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
+import pandas as pd
+
+from zservices.market_env.validation_report_utils import (
+    _distribution,
+    _mean_if_present,
+    _safe_float,
+)
+
+
 def _axis_priority_level(gap_score: float | None) -> str:
     if gap_score is None:
         return "evidence_gap"
@@ -680,8 +688,18 @@ def _build_market_env_axis_accuracy_priority_review(report: dict[str, Any]) -> d
             "team_gate_or_position_sizing_signal",
         ],
     }
-'''
 
 
-def install_validation_report_multi_index_axis_location_helpers(target_globals: dict[str, Any]) -> None:
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_axis_priority_level",
+    "_axis_readiness_from_gap",
+    "_location_axis_bucket",
+    "_summarize_location_axis_bucket_frame",
+    "_location_axis_target_vs_rest_row",
+    "_build_location_axis_stability_read",
+    "_build_location_axis_standalone_validation_review",
+    "_build_market_env_axis_accuracy_priority_review",
+)

@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
-\
+
 def _clean_string_list(values: Any) -> list[str]:
     return [str(item or "") for item in (values or []) if str(item or "")]
 
@@ -2861,9 +2860,17 @@ def _build_rl_responsibility_migration_progress_summary(
     }
 
 
-'''
 
 
-def install_formal_evidence_summary_rl_migration(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_LAYER4_TEAM_GATE_TRANSFERRED_RESPONSIBILITIES",
+    "_LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS",
+    "_LAYER4_TEAM_GATE_FORBIDDEN_FEEDBACK_TO_RL",
+    "_clean_string_list",
+    "_zero_behavior_cleanup_allowed",
+    "_zero_behavior_cleanup_blockers",
+    "_build_pair_evidence_by_selected_trader",
+    "_resolve_paired_control_evidence_status",
+    "_build_rl_responsibility_migration_progress_summary",
+)

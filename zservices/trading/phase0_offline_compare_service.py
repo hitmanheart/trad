@@ -29,7 +29,7 @@ from typing import Any
 
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
-    _build_trading_plan_generation_config_with_overrides,
+    build_trading_plan_generation_config_with_overrides,
     generate_trading_plan_for_date,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import (
@@ -151,7 +151,7 @@ def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | No
     return candidate if candidate.exists() else root
 
 
-def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
+def snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     try:
         cash = float(snapshot.get("cash") or 0.0)
     except (TypeError, ValueError, OverflowError):
@@ -206,7 +206,7 @@ def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], sou
     return out
 
 
-def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
+def try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
     hist_dir = _resolve_account_snapshot_history_dir(account_snapshot_root)
     if hist_dir is not None:
         snap = _try_read_json(hist_dir / f"{str(day)}_account_snapshot.json")
@@ -214,7 +214,7 @@ def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | 
             return {}
         if str(snap.get("status") or "").lower() != "ok":
             return {}
-        if not _snapshot_has_effective_account_context(snap):
+        if not snapshot_has_effective_account_context(snap):
             return {}
         return _build_compare_account_config_from_snapshot(
             snapshot=snap,
@@ -261,7 +261,7 @@ def _validate_phase0_compare_plan_roots(*, plan_root_off: Path, plan_root_on: Pa
     return {"ok": True, "facts_only": True}
 
 
-def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
+def extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
     res = rep.get("results") if isinstance(rep.get("results"), dict) else {}
     blk = res.get(trader_key) if isinstance(res.get(trader_key), dict) else {}
     cand = blk.get("candidate") if isinstance(blk.get("candidate"), dict) else {}
@@ -296,7 +296,7 @@ def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
     }
 
 
-def _resolve_side_config(
+def resolve_side_config(
     *,
     side: str,
     position_sizing_mode: str | None,
@@ -449,7 +449,7 @@ def _order_ab_diff(*, off_plan: dict[str, Any], on_plan: dict[str, Any]) -> dict
     }
 
 
-def _assess_phase0_compare_quality(
+def assess_phase0_compare_quality(
     *,
     metrics_off: dict[str, Any],
     metrics_on: dict[str, Any],
@@ -679,17 +679,17 @@ def generate_phase0_offline_compare_report(
     run_id = uuid.uuid4().hex[:8]
     generated_at = _utc_now_iso()
 
-    cfg = _build_trading_plan_generation_config_with_overrides(
+    cfg = build_trading_plan_generation_config_with_overrides(
         local_market_data_max_behind_symbols=10
     )
-    side_cfg_off = _resolve_side_config(
+    side_cfg_off = resolve_side_config(
         side="off",
         position_sizing_mode=args.position_sizing_mode_off,
         position_sizing_apply_mode=args.position_sizing_apply_mode_off,
         rebalance_scheduler_mode=args.rebalance_scheduler_mode_off,
         rebalance_scheduler_apply_mode=args.rebalance_scheduler_apply_mode_off,
     )
-    side_cfg_on = _resolve_side_config(
+    side_cfg_on = resolve_side_config(
         side="on",
         position_sizing_mode=args.position_sizing_mode_on,
         position_sizing_apply_mode=args.position_sizing_apply_mode_on,
@@ -802,7 +802,7 @@ def generate_phase0_offline_compare_report(
             generate_trading_plan_for_date(
                 as_of_date=str(d),
                 trader_types=None,
-                account_config=_try_build_compare_account_config(
+                account_config=try_build_compare_account_config(
                     day=str(d),
                     account_snapshot_root=account_snapshot_root,
                 ),
@@ -835,14 +835,14 @@ def generate_phase0_offline_compare_report(
     )
 
     trader_key = f"default__{int(hz)}"
-    m_off = _extract_metrics(rep_off, trader_key=trader_key)
-    m_on = _extract_metrics(rep_on, trader_key=trader_key)
+    m_off = extract_metrics(rep_off, trader_key=trader_key)
+    m_on = extract_metrics(rep_on, trader_key=trader_key)
 
     effects = _summarize_phase0_effects(
         plan_off_path=_plan_path_for(plan_root_off, day=str(window_end)),
         plan_on_path=_plan_path_for(plan_root_on, day=str(window_end)),
     )
-    compare_quality = _assess_phase0_compare_quality(
+    compare_quality = assess_phase0_compare_quality(
         metrics_off=m_off,
         metrics_on=m_on,
         effects=effects,

@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
-\
+
 def _build_rl_mainline_io_deletion_feasibility_summary(*, context: dict[str, Any]) -> dict[str, Any]:
     _LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS = context['_LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS']
     h3_owner_handoff_applied = context['h3_owner_handoff_applied']
@@ -740,9 +739,11 @@ def _build_rl_mainline_io_deletion_feasibility_summary(*, context: dict[str, Any
             "local_* 是当前 learning-intent 主读口，旧 learning-intent 字段只作为历史事实留痕且正式读板不再兜底。"
         ),
     }
-'''
 
 
-def install_formal_evidence_summary_rl_mainline_io(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_rl_mainline_io_deletion_feasibility_summary",
+)

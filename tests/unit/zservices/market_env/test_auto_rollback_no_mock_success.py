@@ -51,6 +51,6 @@ def test_auto_rollback_refuses_mock_version_switch(tmp_path: Path, monkeypatch: 
         config=AutoRollbackConfig(),
     )
 
-    assert svc._switch_model_version("v1", "v2") is False
-    verify = svc._verify_rollback_success("v1")
+    assert svc.switch_model_version("v1", "v2") is False
+    verify = svc.verify_rollback_success("v1")
     assert verify.get("model_available") is False

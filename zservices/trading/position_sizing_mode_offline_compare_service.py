@@ -37,7 +37,7 @@ from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
     _apply_position_sizing_to_signals,
     _build_executable_orders_from_signals,
-    _build_trading_plan_generation_config_with_overrides,
+    build_trading_plan_generation_config_with_overrides,
     generate_trading_plan_for_date,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import generate_trading_plan_offline_evaluation_report
@@ -65,7 +65,7 @@ def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
     }
 
 
-def _quiet_noisy_compare_loggers() -> None:
+def quiet_noisy_compare_loggers() -> None:
     """Reduce high-volume I/O debug logs during long offline compare runs."""
     if str(os.getenv(VERBOSE_IO_LOGS_ENV, "") or "").strip().lower() in {"1", "true", "yes", "on"}:
         return
@@ -83,12 +83,12 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def try_read_json(path: Path) -> dict[str, Any] | None:
     try:
         if not path.exists():
             return None
@@ -113,9 +113,9 @@ def _dedup_keep_order(values: list[str]) -> list[str]:
     return out
 
 
-def _build_compare_default_plan_inputs(*, snapshot_root: Path, day: str) -> dict[str, Any]:
+def build_compare_default_plan_inputs(*, snapshot_root: Path, day: str) -> dict[str, Any]:
     snap = _snapshot_path_for(snapshot_root, day=str(day))
-    snapshot = _try_read_json(snap) or {}
+    snapshot = try_read_json(snap) or {}
     selected = [str(x) for x in (snapshot.get("selected_symbols") or []) if str(x)]
     if not selected:
         by_trader = snapshot.get("stock_selection_by_trader") if isinstance(snapshot, dict) else {}
@@ -212,10 +212,10 @@ def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], sou
     return out
 
 
-def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
+def try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
     hist_dir = _resolve_account_snapshot_history_dir(account_snapshot_root)
     if hist_dir is not None:
-        snap = _try_read_json(hist_dir / f"{str(day)}_account_snapshot.json")
+        snap = try_read_json(hist_dir / f"{str(day)}_account_snapshot.json")
         if not isinstance(snap, dict):
             return {}
         if str(snap.get("status") or "").lower() != "ok":
@@ -251,7 +251,7 @@ def _load_or_build_offline_eval_report(
     if isinstance(cache_key, dict):
         cache_sha12 = _sha1_12(cache_key)
         cache_path = _off_eval_cache_dir() / f"{window_end}_{cache_sha12}_trading_plan_offline_eval.json"
-        cached = _try_read_json(cache_path)
+        cached = try_read_json(cache_path)
         if isinstance(cached, dict):
             return cached
 
@@ -268,7 +268,7 @@ def _load_or_build_offline_eval_report(
     if isinstance(payload.get("notes"), list):
         payload["notes"].append("generated_for=position_sizing_mode_offline_compare_service off-eval cache (facts-only)")
     if cache_path is not None:
-        _safe_write_json(cache_path, payload)
+        safe_write_json(cache_path, payload)
     return payload
 
 
@@ -292,8 +292,8 @@ def _build_off_eval_cache_key(
     }
 
 
-def _calibration_evidence_for_offline_compare() -> dict[str, Any] | None:
-    src = _try_read_json(Path("runtime_data/score_return_calibration_last.json"))
+def calibration_evidence_for_offline_compare() -> dict[str, Any] | None:
+    src = try_read_json(Path("runtime_data/score_return_calibration_last.json"))
     if not isinstance(src, dict):
         return None
     diag = src.get("diagnostics") if isinstance(src.get("diagnostics"), dict) else {}
@@ -482,7 +482,7 @@ def _delta(a: object, b: object) -> float | None:
 
 
 def _summarize_sizer_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
-    plan = _try_read_json(plan_path)
+    plan = try_read_json(plan_path)
     if not isinstance(plan, dict):
         return None
     diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
@@ -538,8 +538,8 @@ def _summarize_sizer_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
 def _preflight_evidence() -> dict[str, Any]:
     calib_path = Path("runtime_data/score_return_calibration_last.json")
     post_path = Path("runtime_data/position_sizing_posterior_last.json")
-    calib = _try_read_json(calib_path) or {}
-    post = _try_read_json(post_path) or {}
+    calib = try_read_json(calib_path) or {}
+    post = try_read_json(post_path) or {}
     calib_diag = calib.get("diagnostics") if isinstance(calib.get("diagnostics"), dict) else {}
     post_diag = post.get("diagnostics") if isinstance(post.get("diagnostics"), dict) else {}
     return {
@@ -567,7 +567,7 @@ def _preflight_evidence() -> dict[str, Any]:
     }
 
 
-def _inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
+def inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
     # Fingerprint should NOT include window_end, so resume works for batch loops.
     fp = {
         "schema_version": 2,
@@ -591,7 +591,7 @@ def _inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[
 
 
 def _is_fair_replay_plan_for_mode(plan_path: Path, *, mode: str) -> bool:
-    plan = _try_read_json(plan_path)
+    plan = try_read_json(plan_path)
     if not isinstance(plan, dict):
         return False
     diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
@@ -605,7 +605,7 @@ def _is_fair_replay_plan_for_mode(plan_path: Path, *, mode: str) -> bool:
     return True
 
 
-def _baseline_signals_for_position_sizing(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def baseline_signals_for_position_sizing(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
     signals = plan.get("signals") if isinstance(plan.get("signals"), list) else []
     diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
     ps = diag.get("position_sizing") if isinstance(diag.get("position_sizing"), dict) else {}
@@ -763,7 +763,7 @@ def _build_fair_replay_portfolio_context(
     )
 
 
-def _write_fair_replay_position_sizing_plan(
+def write_fair_replay_position_sizing_plan(
     *,
     source_plan_path: Path,
     target_plan_path: Path,
@@ -777,7 +777,7 @@ def _write_fair_replay_position_sizing_plan(
 ) -> None:
     if target_plan_path.exists() and not overwrite and _is_fair_replay_plan_for_mode(target_plan_path, mode=str(mode)):
         return
-    src = _try_read_json(source_plan_path)
+    src = try_read_json(source_plan_path)
     if not isinstance(src, dict):
         return
 
@@ -785,7 +785,7 @@ def _write_fair_replay_position_sizing_plan(
     diagnostics = target.get("diagnostics") if isinstance(target.get("diagnostics"), dict) else {}
     target["diagnostics"] = diagnostics
     source_diagnostics = src.get("diagnostics") if isinstance(src.get("diagnostics"), dict) else {}
-    signals = _baseline_signals_for_position_sizing(src)
+    signals = baseline_signals_for_position_sizing(src)
     as_of_date = str(((target.get("plan_metadata") or {}).get("as_of_date")) or source_plan_path.parent.name)
 
     if signals:
@@ -830,7 +830,7 @@ def _write_fair_replay_position_sizing_plan(
                         "team_account_exposure": dict(source_diagnostics.get("team_account_exposure") or {}),
                         "team_seat_budget": dict(source_diagnostics.get("team_seat_budget") or {}),
                     },
-                    load_json=lambda path: _try_read_json(Path(str(path))) if str(path or "").strip() else None,
+                    load_json=lambda path: try_read_json(Path(str(path))) if str(path or "").strip() else None,
                 )
             except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
                 seat_state_snapshot = None
@@ -889,7 +889,7 @@ def _write_fair_replay_position_sizing_plan(
         "status": "position_sizing_compare_replayed_orders",
         "reason": "orders_rebuilt_from_repriced_signals; offline_eval_replays_signals_and_orders",
     }
-    _safe_write_json(target_plan_path, target)
+    safe_write_json(target_plan_path, target)
 
 
 def _find_latest_history_for_window_end(window_end: str) -> Path | None:
@@ -911,7 +911,7 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
     p = _find_latest_history_for_window_end(window_end)
     if p is None:
         return None
-    prev = _try_read_json(p)
+    prev = try_read_json(p)
     if not isinstance(prev, dict):
         return None
     if str(prev.get("status") or "") != "ok":
@@ -961,7 +961,7 @@ def _utc_now_ts() -> float:
     return time.time()
 
 
-def _run_one(
+def run_one(
     *,
     args: argparse.Namespace,
     window_end: str,
@@ -988,8 +988,8 @@ def _run_one(
 
     # Evidence preflight: bayes_kelly requires both calibration + posterior to be ready.
     pre = dict(preflight)
-    compare_calibration_evidence = _calibration_evidence_for_offline_compare()
-    compare_posterior_evidence = _try_read_json(Path("runtime_data/position_sizing_posterior_last.json"))
+    compare_calibration_evidence = calibration_evidence_for_offline_compare()
+    compare_posterior_evidence = try_read_json(Path("runtime_data/position_sizing_posterior_last.json"))
     if bool(args.require_evidence):
         bayes_modes = {"bayes_kelly", "bayes_kelly_sizing_overlay_v0"}
         if mode_a in bayes_modes or mode_b in bayes_modes:
@@ -1041,11 +1041,11 @@ def _run_one(
             if not snap.exists():
                 # Skip: offline eval will carry-forward and record missing days (facts-only).
                 continue
-            plan_inputs = _build_compare_default_plan_inputs(snapshot_root=snapshot_root, day=str(d))
+            plan_inputs = build_compare_default_plan_inputs(snapshot_root=snapshot_root, day=str(d))
             generate_trading_plan_for_date(
                 as_of_date=str(d),
                 trader_types=None,
-                account_config=_try_build_compare_account_config(
+                account_config=try_build_compare_account_config(
                     day=str(d),
                     account_snapshot_root=getattr(args, "account_snapshot_root", None),
                 ),
@@ -1063,7 +1063,7 @@ def _run_one(
                 continue
             out_dir = plan_root / str(d)
             out_dir.mkdir(parents=True, exist_ok=True)
-            _write_fair_replay_position_sizing_plan(
+            write_fair_replay_position_sizing_plan(
                 source_plan_path=source_plan_path,
                 target_plan_path=_plan_path_for(plan_root, day=str(d)),
                 mode=str(mode),
@@ -1072,7 +1072,7 @@ def _run_one(
                 overwrite=bool(overwrite),
                 calibration_evidence=compare_calibration_evidence,
                 posterior_evidence=compare_posterior_evidence,
-                account_config=_try_build_compare_account_config(
+                account_config=try_build_compare_account_config(
                     day=str(d),
                     account_snapshot_root=getattr(args, "account_snapshot_root", None),
                 ),
@@ -1240,15 +1240,15 @@ def _run_one(
 
     OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
     out_hist = OUT_HIST_DIR / f"{window_end}_{run_id}_position_sizing_mode_offline_compare.json"
-    _safe_write_json(OUT_LAST, out)
-    _safe_write_json(out_hist, out)
+    safe_write_json(OUT_LAST, out)
+    safe_write_json(out_hist, out)
     out["artifacts"]["out_last_path"] = str(OUT_LAST).replace("\\", "/")
     out["artifacts"]["out_hist_path"] = str(out_hist).replace("\\", "/")
     return out
 
 
-def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
-    _quiet_noisy_compare_loggers()
+def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    quiet_noisy_compare_loggers()
 
     window_ends = _parse_window_ends(args)
     if not window_ends:
@@ -1269,7 +1269,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             "facts_only": True,
         }
 
-    fp_sha12, fp_obj = _inputs_fingerprint_sha1_12(args=args)
+    fp_sha12, fp_obj = inputs_fingerprint_sha1_12(args=args)
     off_eval_cache_key_a = {
         **_build_off_eval_cache_key(
             plan_root=str(args.plan_root_a),
@@ -1294,7 +1294,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
     is_batch = len(window_ends) > 1
     preflight = _preflight_evidence()
     cal_svc = get_calendar_service()
-    plan_cfg = _build_trading_plan_generation_config_with_overrides(
+    plan_cfg = build_trading_plan_generation_config_with_overrides(
         local_market_data_max_behind_symbols=10
     )
 
@@ -1349,11 +1349,11 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             apply_mode = str(args.apply_mode).strip()
             snapshot_root = Path(str(args.snapshot_root))
 
-            cfg = _build_trading_plan_generation_config_with_overrides(
+            cfg = build_trading_plan_generation_config_with_overrides(
                 local_market_data_max_behind_symbols=10
             )
-            compare_calibration_evidence = _calibration_evidence_for_offline_compare()
-            compare_posterior_evidence = _try_read_json(Path("runtime_data/position_sizing_posterior_last.json"))
+            compare_calibration_evidence = calibration_evidence_for_offline_compare()
+            compare_posterior_evidence = try_read_json(Path("runtime_data/position_sizing_posterior_last.json"))
 
             def _gen_all_days(*, plan_root: Path, mode: str) -> None:
                 plan_root.mkdir(parents=True, exist_ok=True)
@@ -1378,11 +1378,11 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     snap = _snapshot_path_for(snapshot_root, day=str(d))
                     if not snap.exists():
                         continue
-                    plan_inputs = _build_compare_default_plan_inputs(snapshot_root=snapshot_root, day=str(d))
+                    plan_inputs = build_compare_default_plan_inputs(snapshot_root=snapshot_root, day=str(d))
                     generate_trading_plan_for_date(
                         as_of_date=str(d),
                         trader_types=None,
-                        account_config=_try_build_compare_account_config(
+                        account_config=try_build_compare_account_config(
                             day=str(d),
                             account_snapshot_root=getattr(args, "account_snapshot_root", None),
                         ),
@@ -1400,7 +1400,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                         continue
                     out_dir = plan_root / str(d)
                     out_dir.mkdir(parents=True, exist_ok=True)
-                    _write_fair_replay_position_sizing_plan(
+                    write_fair_replay_position_sizing_plan(
                         source_plan_path=source_plan_path,
                         target_plan_path=_plan_path_for(plan_root, day=str(d)),
                         mode=str(mode),
@@ -1500,7 +1500,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         t0 = _utc_now_ts()
         started_at = _utc_now_iso()
         try:
-            out = _run_one(
+            out = run_one(
                 args=args,
                 window_end=we,
                 fp_sha12=fp_sha12,
@@ -1625,8 +1625,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             ],
         }
         out_hist = OUT_BATCH_HIST_DIR / f"{batch_started_at.replace(':', '').replace('-', '')}_{batch_id}_position_sizing_mode_offline_compare_batch.json"
-        _safe_write_json(OUT_BATCH_LAST, batch)
-        _safe_write_json(out_hist, batch)
+        safe_write_json(OUT_BATCH_LAST, batch)
+        safe_write_json(out_hist, batch)
         out_batch_posix = OUT_BATCH_LAST.as_posix()
         LOGGER.info(
             "position_sizing_mode_compare_batch_done n=%s duration_sec=%.2f out_batch_last=%s",
@@ -1687,11 +1687,11 @@ def generate_position_sizing_mode_offline_compare_report(
         require_evidence=bool(require_evidence),
         print_json=bool(print_json),
     )
-    return _run_compare_from_args(args)
+    return run_compare_from_args(args)
 
 
 def main() -> int:
-    _run_compare_from_args(_parse_args())
+    run_compare_from_args(_parse_args())
     return 0
 
 

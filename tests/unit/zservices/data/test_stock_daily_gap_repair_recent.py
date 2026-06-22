@@ -179,7 +179,7 @@ def test_repair_recent_stock_daily_snapshot_gaps_fails_when_calendar_unavailable
     def _unexpected_derive(*_args, **_kwargs):
         raise AssertionError("local index_daily calendar fallback must not run")
 
-    svc._derive_trading_days_from_local_index_daily = _unexpected_derive
+    svc.derive_trading_days_from_local_index_daily = _unexpected_derive
 
     diag = svc.repair_recent_stock_daily_snapshot_gaps(
         end_date="2026-02-11",

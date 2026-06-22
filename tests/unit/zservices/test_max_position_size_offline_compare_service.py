@@ -64,7 +64,7 @@ def test_max_position_size_single_window_summary_writes_stdout(tmp_path, monkeyp
         print_json=False,
     )
 
-    out = svc._run_compare_from_args(args)  # noqa: SLF001
+    out = svc.run_compare_from_args(args)
 
     assert out.get("status") == "ok"
     stdout = capsys.readouterr().out
@@ -156,7 +156,7 @@ def test_max_position_size_offline_compare_marks_null_metrics_invalid(tmp_path, 
         require_evidence=False,
         skip_plan_generation=False,
     )
-    out = svc._run_one(
+    out = svc.run_one(
         args=args,
         window_end="2026-03-31",
         fp_sha12="abc123",
@@ -221,7 +221,7 @@ def test_max_position_size_batch_summary_excludes_invalid_windows_from_rankings(
         },
     }
 
-    out = svc._build_batch_summary(reports=[invalid, valid], baseline_label="0.1", position_sizes=[0.10, 0.15])
+    out = svc.build_batch_summary(reports=[invalid, valid], baseline_label="0.1", position_sizes=[0.10, 0.15])
 
     assert out.get("n_reports") == 2
     assert out.get("effective_report_count") == 1
@@ -255,8 +255,8 @@ def test_max_position_size_plan_generation_uses_account_snapshot(tmp_path, monke
 
     monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate)
 
-    cfg = svc._build_trading_plan_generation_config_with_overrides(max_position_size=0.1)  # noqa: SLF001
-    svc._generate_plan_root_for_days(  # noqa: SLF001
+    cfg = svc.build_trading_plan_generation_config_with_overrides(max_position_size=0.1)
+    svc.generate_plan_root_for_days(
         snapshot_root=snapshot_root,
         plan_root=tmp_path / "plans",
         days_to_build=["2026-05-08"],
@@ -287,7 +287,7 @@ def test_max_position_size_rejects_empty_isolated_account_snapshot(tmp_path) -> 
         encoding="utf-8",
     )
 
-    out = svc._try_build_compare_account_config(  # noqa: SLF001
+    out = svc.try_build_compare_account_config(
         day="2026-05-08",
         account_snapshot_root=account_root,
     )
@@ -300,7 +300,7 @@ def test_max_position_size_research_initial_cash_builds_isolated_snapshots(tmp_p
 
     monkeypatch.chdir(tmp_path)
 
-    out = svc._build_research_account_snapshots(  # noqa: SLF001
+    out = svc.build_research_account_snapshots(
         days=["2026-01-06", "2026-01-07"],
         initial_cash=100000.0,
         fp_sha12="abc123",
@@ -315,7 +315,7 @@ def test_max_position_size_research_initial_cash_builds_isolated_snapshots(tmp_p
     )
     assert not (tmp_path / "runtime_data" / "accounting").exists()
 
-    cfg = svc._try_build_compare_account_config(  # noqa: SLF001
+    cfg = svc.try_build_compare_account_config(
         day="2026-01-07",
         account_snapshot_root=str(out.get("account_snapshot_root") or ""),
     )
@@ -358,7 +358,7 @@ def test_max_position_size_research_initial_cash_requires_formal_named_seats(tmp
     monkeypatch.setattr(svc, "_list_formal_named_seats", lambda: [])
 
     try:
-        svc._build_research_account_snapshots(  # noqa: SLF001
+        svc.build_research_account_snapshots(
             days=["2026-01-06"],
             initial_cash=100000.0,
             fp_sha12="abc123",
@@ -381,7 +381,7 @@ def test_max_position_size_research_initial_cash_requires_formal_seat_cash_seed(
     )
 
     try:
-        svc._build_research_account_snapshots(  # noqa: SLF001
+        svc.build_research_account_snapshots(
             days=["2026-01-06"],
             initial_cash=100000.0,
             fp_sha12="abc123",
@@ -397,7 +397,7 @@ def test_max_position_size_research_initial_cash_supports_custom_base_dir(tmp_pa
 
     monkeypatch.chdir(tmp_path)
 
-    out = svc._build_research_account_snapshots(  # noqa: SLF001
+    out = svc.build_research_account_snapshots(
         days=["2026-01-06", "2026-01-07"],
         initial_cash=100000.0,
         fp_sha12="abc123",
@@ -449,10 +449,10 @@ def test_max_position_size_skip_plan_generation_rejects_overwrite(tmp_path, monk
 def test_max_position_size_plan_generation_workers_clamped() -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 
-    assert svc._normalize_plan_generation_workers("bad") == 1  # noqa: SLF001
-    assert svc._normalize_plan_generation_workers(0) == 1  # noqa: SLF001
-    assert svc._normalize_plan_generation_workers(4) == 4  # noqa: SLF001
-    assert svc._normalize_plan_generation_workers(99) == 8  # noqa: SLF001
+    assert svc.normalize_plan_generation_workers("bad") == 1
+    assert svc.normalize_plan_generation_workers(0) == 1
+    assert svc.normalize_plan_generation_workers(4) == 4
+    assert svc.normalize_plan_generation_workers(99) == 8
 
 
 def test_max_position_size_plan_generation_workers_passthrough(tmp_path, monkeypatch) -> None:
@@ -464,7 +464,7 @@ def test_max_position_size_plan_generation_workers_passthrough(tmp_path, monkeyp
     def _fake_generate_root_for_days(**kwargs):
         seen["plan_generation_workers"] = kwargs.get("plan_generation_workers")
 
-    monkeypatch.setattr(svc, "_generate_plan_root_for_days", _fake_generate_root_for_days)
+    monkeypatch.setattr(svc, "generate_plan_root_for_days", _fake_generate_root_for_days)
     monkeypatch.setattr(
         svc,
         "_load_or_build_offline_eval_report",
@@ -499,7 +499,7 @@ def test_max_position_size_plan_generation_workers_passthrough(tmp_path, monkeyp
         require_evidence=False,
         skip_plan_generation=False,
     )
-    out = svc._run_one(
+    out = svc.run_one(
         args=args,
         window_end="2026-03-31",
         fp_sha12="abc123",

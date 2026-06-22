@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
-\
+
 def _build_held_action_score_compact_row(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "status": str(item.get("status") or ""),
@@ -867,9 +866,22 @@ def _add_held_action_formal_summary_fields(summary: dict[str, Any]) -> None:
         held_action_h3_independent_override_readiness=summary.get("held_action_h3_independent_override_readiness"),
         held_quality_for_team_gate_shadow=summary.get("held_quality_for_team_gate_shadow"),
     )
-'''
 
 
-def install_formal_evidence_summary_held_action(target_globals: dict[str, Any]) -> None:
-    """Install mechanically extracted functions into the legacy module namespace."""
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_held_action_score_compact_row",
+    "_build_held_action_score_compact",
+    "_build_held_action_formal_candidate_compact_row",
+    "_build_held_action_readiness_compact_row",
+    "_build_held_action_formal_candidate_example_rows",
+    "_build_held_action_formal_candidate_evidence_compact",
+    "build_held_action_same_direction_assist_apply_candidate_compare_summary",
+    "_held_action_compare_blocked_by_advisory_only",
+    "build_held_action_same_direction_assist_apply_request_summary",
+    "build_held_action_h3_stage_completion_summary",
+    "build_held_action_same_direction_assist_gate_summary",
+    "_add_held_action_formal_summary_fields",
+)

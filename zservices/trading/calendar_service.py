@@ -162,11 +162,11 @@ class TradingCalendarService:
         except (TypeError, ValueError):
             return False
 
-    def _get_from_tushare(self, start_date: str, end_date: str) -> list[str] | None:
+    def get_from_tushare(self, start_date: str, end_date: str) -> list[str] | None:
         """从Tushare获取交易日"""
         try:
             if not self._tushare_pro:
-                self._init_tushare()
+                self.initialize_tushare()
 
             if not self._tushare_pro:
                 return None
@@ -248,7 +248,7 @@ class TradingCalendarService:
         except (KeyError, TypeError, ValueError):
             return None
 
-    def _init_tushare(self):
+    def initialize_tushare(self) -> None:
         """初始化Tushare连接"""
         try:
             import tushare as ts

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-_SOURCE = r'''\
+
 def _build_axis_observation_candidate_spec_review(report: dict[str, Any]) -> dict[str, Any]:
     semantic_boundary = (
         report.get("probability_top1_label_semantic_boundary_candidate_review")
@@ -659,8 +659,13 @@ def _build_transition_axis_miss_false_positive_profile_review(report: dict[str, 
             "team_gate_or_position_sizing_signal",
         ],
     }
-'''
 
 
-def install_validation_report_multi_index_axis_contract_helpers(target_globals: dict[str, Any]) -> None:
-    exec(compile(_SOURCE, __file__, "exec"), target_globals)
+
+
+
+SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_build_axis_observation_candidate_spec_review",
+    "_build_location_axis_rl_observation_contract_precheck_review",
+    "_build_transition_axis_miss_false_positive_profile_review",
+)

@@ -11,6 +11,10 @@ from typing import Any
 
 import pytest
 
+from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_market_env import (
+    _try_get_market_env_evidence,
+)
+
 
 def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.trading.trading_plan_generation_service as svc
@@ -38,7 +42,7 @@ def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch: pytest.Mon
         _fake_daily_fact,
     )
 
-    out = svc._try_get_market_env_evidence(as_of_date="2026-03-19")
+    out = _try_get_market_env_evidence(as_of_date="2026-03-19")
     probability_distribution = out["probability_distribution"]
     assert isinstance(probability_distribution, Mapping)
 
