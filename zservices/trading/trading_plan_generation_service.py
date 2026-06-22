@@ -24,7 +24,6 @@ from __future__ import annotations
 import weakref
 from dataclasses import dataclass, replace
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -504,7 +503,7 @@ def build_trading_plan_generation_config_with_overrides(
     return replace(base_cfg, **overrides)
 
 
-def _get_unified_data_manager():  # noqa: ANN001
+def get_unified_data_manager():  # noqa: ANN001
     """Return the UnifiedDataManager via the canonical SSOT entrypoint.
 
     Note: call through the module attribute so tests can patch
@@ -517,7 +516,7 @@ def _get_unified_data_manager():  # noqa: ANN001
     return udm.get_local_unified_data_manager()
 
 
-def _normalize_iso_ymd(date_str: str) -> str | None:
+def normalize_iso_ymd(date_str: str) -> str | None:
     """Normalize date string to YYYY-MM-DD (best-effort, local-only helper)."""
     s = str(date_str or "").strip()
     if not s:
@@ -533,7 +532,7 @@ def _normalize_iso_ymd(date_str: str) -> str | None:
         return None
 
 
-def _compute_auto_exclusions_for_snapshot(
+def compute_auto_exclusions_for_snapshot(
     *,
     snapshot: dict[str, Any],
     as_of_date: str,
@@ -554,7 +553,7 @@ def _compute_auto_exclusions_for_snapshot(
     )
 
 
-def _select_eval_candidates(
+def select_eval_candidates(
     symbols: list[str],
     scores_by_symbol: dict[str, float],
     *,
@@ -569,30 +568,7 @@ def _select_eval_candidates(
     return select_eval_candidates(symbols=list(symbols or []), scores_by_symbol=dict(scores_by_symbol or {}), cap=int(cap))
 
 
-def _compute_auto_exclusions_for_symbol_list(
-    *,
-    symbols: list[str],
-    as_of_date: str,
-    cfg: TradingPlanGenerationConfig,
-    data_manager: Any | None,
-    context: dict[str, Any],
-) -> tuple[set[str], dict[str, Any]]:
-    """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
-    from zservices.trading.trading_plan_generation_service_modules import (
-        trading_plan_generation_service_auto_exclusions as _m,
-    )
-
-    compute_auto_exclusions = _m._compute_auto_exclusions_for_symbol_list
-    return compute_auto_exclusions(
-        symbols=list(symbols or []),
-        as_of_date=str(as_of_date),
-        cfg=cfg,
-        data_manager=data_manager,
-        context=dict(context or {}),
-    )
-
-
-def _redistribute_target_positions(
+def redistribute_target_positions(
     *,
     weights_by_symbol: dict[str, float],
     target_exposure: float,
@@ -682,7 +658,7 @@ def _redistribute_target_positions(
     return alloc, diag
 
 
-def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | None, str | None]:
+def try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | None, str | None]:
     # Thin wrapper: keep monkeypatch surface stable in this canonical module.
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_effective_limits as _m,
@@ -692,14 +668,14 @@ def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | N
     return load_override()
 
 
-def _predict_trader_rl_target_rows(**kwargs: Any) -> dict[str, Any]:
+def predict_trader_rl_target_rows(**kwargs: Any) -> dict[str, Any]:
     """Thin wrapper: keep RL serving prediction patch surface in this canonical module."""
     from zservices.training.rl_serving_runtime import predict_trader_rl_target_rows
 
     return predict_trader_rl_target_rows(**kwargs)
 
 
-def _build_trader_evidence_snapshot(
+def build_trader_evidence_snapshot(
     *,
     as_of_date: str,
     trader_type: str,
@@ -726,7 +702,7 @@ def _build_trader_evidence_snapshot(
     )
 
 
-def _build_trade_gate_fact(
+def build_trade_gate_fact(
     *,
     as_of_date: str,
     trader_type: str,
@@ -748,46 +724,6 @@ def _build_trade_gate_fact(
         )
     except _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS:
         return None
-
-
-def _build_signals_from_candidates(
-    *,
-    symbols_for_orders: list[str],
-    scores_by_symbol: dict[str, float],
-    cfg: TradingPlanGenerationConfig,
-) -> dict[str, dict[str, Any]]:
-    symbols = dedup_keep_order([str(s) for s in symbols_for_orders if str(s)])
-    if not symbols:
-        return {}
-
-    target = float(cfg.target_gross_exposure)
-    max_pos = float(cfg.max_position_size)
-
-    # Phase B: use StockSelector scores (if available) to allocate exposure.
-    # Long-only: negative scores are treated as 0.0.
-    raw_weights: list[float] = []
-    for sym in symbols:
-        try:
-            raw_weights.append(max(0.0, float(scores_by_symbol.get(sym, 0.0))))
-        except (TypeError, ValueError, OverflowError):
-            raw_weights.append(0.0)
-
-    total_w = float(sum(raw_weights))
-    if total_w <= 0.0:
-        # Do NOT fallback to "candidate => equal-weight orders" on missing/invalid scores.
-        return {}
-
-    out: dict[str, dict[str, Any]] = {}
-    for sym, w in zip(symbols, raw_weights, strict=False):
-        weight = float(w) / total_w if total_w > 0 else 0.0
-        pos = min(max_pos, target * weight)
-        out[sym] = {
-            "target_position": float(pos),
-            "signal_strength": float(weight),
-            "confidence": float(min(1.0, max(0.0, weight))),
-            "score": float(scores_by_symbol.get(sym, 0.0) or 0.0),
-        }
-    return out
 
 
 def with_plan_input_seat_state_snapshot(
@@ -839,7 +775,7 @@ def build_order_builder_seat_state_snapshot(
     )
 
 
-def _load_trader_weights_from_offline_eval(
+def load_trader_weights_from_offline_eval(
     *,
     cfg: TradingPlanGenerationConfig,
     trader_types: list[str],
@@ -856,30 +792,6 @@ def _load_trader_weights_from_offline_eval(
         trader_types=trader_types,
         as_of_date=as_of_date,
         market_env_trader_suggestions=market_env_trader_suggestions,
-    )
-
-
-def _try_carry_forward_last_weights(
-    *,
-    cfg: TradingPlanGenerationConfig,
-    trader_types: list[str],
-    as_of_date: str,
-    out_diag: dict[str, Any],
-    last: dict[str, Any] | None,
-    weights_last_path: Path,
-) -> tuple[dict[str, float], dict[str, Any]]:
-    """Thin wrapper: implementation moved to trading_plan_generation_service_modules/ (avoid drift)."""
-    from .trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
-        _try_carry_forward_last_weights as _impl,
-    )
-
-    return _impl(
-        cfg=cfg,
-        trader_types=trader_types,
-        as_of_date=as_of_date,
-        out_diag=out_diag,
-        last=last,
-        weights_last_path=weights_last_path,
     )
 
 
@@ -974,7 +886,7 @@ def _try_attach_cyq_features_best_effort(
     return df
 
 
-def _try_load_local_ohlcv(
+def try_load_local_ohlcv(
     *,
     data_manager: Any,
     symbol: str,
@@ -1022,7 +934,7 @@ def _try_load_local_ohlcv(
     return df
 
 
-def _try_get_last_close_price(
+def try_get_last_close_price(
     *,
     data_manager: Any | None,
     symbol: str,
@@ -1039,7 +951,7 @@ def _try_get_last_close_price(
         return None
     try:
         start_date = date_minus_days(str(as_of_date), days=int(lookback_days))
-        df = _try_load_local_ohlcv(
+        df = try_load_local_ohlcv(
             data_manager=data_manager,
             symbol=str(symbol),
             start_date=str(start_date),
@@ -1059,7 +971,7 @@ def _try_get_last_close_price(
     return None
 
 
-def _build_portfolio_snapshot(
+def build_portfolio_snapshot(
     *,
     cfg: TradingPlanGenerationConfig,
     as_of_date: str,
@@ -1074,7 +986,7 @@ def _build_portfolio_snapshot(
     return build_snapshot(cfg=cfg, as_of_date=str(as_of_date), account_config=account_config)
 
 
-def _build_executable_orders_from_signals(
+def build_executable_orders_from_signals(
     *,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
@@ -1102,7 +1014,7 @@ def _build_executable_orders_from_signals(
     )
 
 
-def _build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
+def build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
     # Thin wrapper: keep monkeypatch surface stable in this canonical module.
     from .trading_plan_generation_service_modules.trading_plan_generation_service_order_builder import (
         _build_executable_orders_summary as _impl,
@@ -1130,7 +1042,7 @@ def _as_yyyymmdd(dt: object) -> str | None:
     return None
 
 
-def _try_extract_df_max_date_yyyymmdd(df: object) -> str | None:
+def try_extract_df_max_date_yyyymmdd(df: object) -> str | None:
     try:
         if df is None or getattr(df, "empty", True):
             return None
@@ -1149,7 +1061,7 @@ def _try_extract_df_max_date_yyyymmdd(df: object) -> str | None:
     return None
 
 
-def _compute_local_ohlcv_freshness(
+def compute_local_ohlcv_freshness(
     *,
     data_manager: Any | None,
     symbols: list[str],
@@ -1179,13 +1091,13 @@ def _compute_local_ohlcv_freshness(
     max_dates: dict[str, str] = {}
     missing: list[str] = []
     for sym in syms:
-        df = _try_load_local_ohlcv(
+        df = try_load_local_ohlcv(
             data_manager=data_manager,
             symbol=str(sym),
             start_date=str(start_date),
             end_date=str(as_of_date),
         )
-        mx = _try_extract_df_max_date_yyyymmdd(df)
+        mx = try_extract_df_max_date_yyyymmdd(df)
         if mx is None:
             missing.append(str(sym))
         else:
@@ -1203,7 +1115,7 @@ def _compute_local_ohlcv_freshness(
     return out
 
 
-def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dict[str, Any]]:
+def estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dict[str, Any]]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_volatility_evidence as _m,
@@ -1213,7 +1125,7 @@ def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dic
     return estimate_days(as_of_date=str(as_of_date))
 
 
-def _compute_local_volatility_evidence(
+def compute_local_volatility_evidence(
     *,
     data_manager: Any | None,
     symbols: list[str],
@@ -1236,7 +1148,7 @@ def _compute_local_volatility_evidence(
     )
 
 
-def _apply_inverse_vol_governance_to_signals(
+def apply_inverse_vol_governance_to_signals(
     *,
     signals: dict[str, dict[str, Any]],
     vol_evidence: dict[str, Any],
@@ -1293,7 +1205,7 @@ def _apply_position_sizing_to_signals(
     )
 
 
-def _try_get_market_env_evidence(
+def try_get_market_env_evidence(
     *,
     as_of_date: str,
     index_symbol: str = "000001.SH",
@@ -1308,7 +1220,7 @@ def _try_get_market_env_evidence(
     return get_evidence(as_of_date=str(as_of_date), index_symbol=str(index_symbol), lookback_days=int(lookback_days))
 
 
-def _load_active_market_env_daily_fact(
+def load_active_market_env_daily_fact(
     *,
     as_of_date: str,
     index_symbol: str = "000001.SH",
@@ -1324,7 +1236,7 @@ def _load_active_market_env_daily_fact(
     )
 
 
-def _suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None) -> float:
+def suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None) -> float:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_market_env as _m,
@@ -1334,7 +1246,7 @@ def _suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None
     return suggest_cap_factor(evidence=dict(evidence or {}) if evidence is not None else None)
 
 
-def _merge_cap_factor(*, base: float, extra: float) -> float:
+def merge_cap_factor(*, base: float, extra: float) -> float:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_market_env as _m,
@@ -1369,7 +1281,7 @@ def _compute_effective_generation_config_for_day(
     )
 
 
-def _derive_market_env_trader_suggestions_from_evidence(
+def derive_market_env_trader_suggestions_from_evidence(
     *,
     as_of_date: str,
     evidence: dict[str, Any] | None,
@@ -1416,7 +1328,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
     )
 
 
-def _compute_team_signal_homogeneity(
+def compute_team_signal_homogeneity(
     *,
     per_trader_signals: dict[str, dict[str, dict[str, Any]]],
     ranked: list[tuple[str, float, int, float]],
@@ -1432,7 +1344,7 @@ def _compute_team_signal_homogeneity(
 
 
 
-def _compute_team_contribution_summary(
+def compute_team_contribution_summary(
     *,
     contribs: dict[str, list[tuple[str, float, float]]],
     chosen: list[str],
@@ -1473,7 +1385,7 @@ def _build_team_signals_from_trader_models(
     )
 
 
-def _load_team_offline_eval_verify_summary(
+def load_team_offline_eval_verify_summary(
     *,
     cfg: TradingPlanGenerationConfig,
     per_trader_diag: dict[str, Any],
@@ -1490,7 +1402,7 @@ def _load_team_offline_eval_verify_summary(
     )
 
 
-def _load_team_promotion_verify_summary() -> dict[str, Any]:
+def load_team_promotion_verify_summary() -> dict[str, Any]:
     """Thin wrapper: keep production callers on the canonical import surface."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_team_signals as _m,
@@ -1500,7 +1412,7 @@ def _load_team_promotion_verify_summary() -> dict[str, Any]:
     return load_summary()
 
 
-def _extract_candidate_symbols_from_stock_selection_snapshot(
+def extract_candidate_symbols_from_stock_selection_snapshot(
     snapshot: dict[str, Any],
     *,
     trader_type: str,
@@ -1528,7 +1440,7 @@ def _extract_candidate_symbols_from_stock_selection_snapshot(
     return [str(s) for s in syms if str(s)]
 
 
-def _extract_scores_from_stock_selection_snapshot(
+def extract_scores_from_stock_selection_snapshot(
     snapshot: dict[str, Any],
     *,
     trader_type: str,
@@ -1583,251 +1495,9 @@ def _extract_scores_from_stock_selection_snapshot(
     return _scores_from_payload(payload)
 
 
-def _resolve_candidate_pool_for_trader(
-    payload: dict[str, Any],
-    *,
-    trader_type: str,
-) -> tuple[list[str], dict[str, float]]:
-    snapshot_path = extract_stock_selection_snapshot_path(payload)
-    snapshot = try_load_json(snapshot_path)
-    if snapshot is None:
-        return [], {}
-
-    return (
-        _extract_candidate_symbols_from_stock_selection_snapshot(
-            snapshot,
-            trader_type=trader_type,
-        ),
-        _extract_scores_from_stock_selection_snapshot(
-            snapshot,
-            trader_type=trader_type,
-        ),
-    )
-
-
-def _rank_and_cap_symbols_for_orders(
-    symbols: list[str],
-    scores_by_symbol: dict[str, float],
-    *,
-    max_orders: int,
-) -> list[str]:
-    if not symbols:
-        return []
-    cap = int(max(0, max_orders))
-    if cap <= 0:
-        return []
-    if not scores_by_symbol:
-        return symbols[:cap]
-
-    scored: list[tuple[str, float]] = []
-    for sym in symbols:
-        try:
-            scored.append((sym, float(scores_by_symbol.get(sym, 0.0))))
-        except (TypeError, ValueError, OverflowError):
-            scored.append((sym, 0.0))
-    scored.sort(key=lambda x: x[1], reverse=True)
-    return [sym for sym, _ in scored[:cap]]
-
-
 def try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerationConfig:
     """Public helper wrapper for split modules; preserves the legacy patch surface."""
     return _try_build_trading_plan_generation_config_from_ssot()
-
-
-def get_unified_data_manager():  # noqa: ANN001
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _get_unified_data_manager()
-
-
-def normalize_iso_ymd(date_str: str) -> str | None:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _normalize_iso_ymd(date_str)
-
-
-def select_eval_candidates(
-    symbols: list[str],
-    scores_by_symbol: dict[str, float],
-    *,
-    cap: int,
-) -> list[str]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _select_eval_candidates(symbols, scores_by_symbol, cap=cap)
-
-
-def redistribute_target_positions(
-    *,
-    weights_by_symbol: dict[str, float],
-    target_exposure: float,
-    max_position_size: float,
-    max_iterations: int = 10,
-) -> tuple[dict[str, float], dict[str, Any]]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _redistribute_target_positions(
-        weights_by_symbol=weights_by_symbol,
-        target_exposure=target_exposure,
-        max_position_size=max_position_size,
-        max_iterations=max_iterations,
-    )
-
-
-def predict_trader_rl_target_rows(**kwargs: Any) -> dict[str, Any]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _predict_trader_rl_target_rows(**kwargs)
-
-
-def load_trader_weights_from_offline_eval(
-    *,
-    cfg: TradingPlanGenerationConfig,
-    trader_types: list[str],
-    as_of_date: str,
-    market_env_trader_suggestions: dict[str, Any] | None = None,
-) -> tuple[dict[str, float], dict[str, Any]]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _load_trader_weights_from_offline_eval(
-        cfg=cfg,
-        trader_types=trader_types,
-        as_of_date=as_of_date,
-        market_env_trader_suggestions=market_env_trader_suggestions,
-    )
-
-
-def load_team_offline_eval_verify_summary(
-    *,
-    cfg: TradingPlanGenerationConfig,
-    per_trader_diag: dict[str, Any],
-) -> dict[str, Any]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _load_team_offline_eval_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag)
-
-
-def load_team_promotion_verify_summary() -> dict[str, Any]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _load_team_promotion_verify_summary()
-
-
-def try_load_local_ohlcv(
-    *,
-    data_manager: Any,
-    symbol: str,
-    start_date: str,
-    end_date: str,
-) -> Any | None:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _try_load_local_ohlcv(
-        data_manager=data_manager,
-        symbol=symbol,
-        start_date=start_date,
-        end_date=end_date,
-    )
-
-
-def try_get_last_close_price(
-    *,
-    data_manager: Any | None,
-    symbol: str,
-    as_of_date: str,
-    lookback_days: int = 30,
-) -> float | None:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    if int(lookback_days) == 30:
-        return _try_get_last_close_price(
-            data_manager=data_manager,
-            symbol=symbol,
-            as_of_date=as_of_date,
-        )
-    return _try_get_last_close_price(
-        data_manager=data_manager,
-        symbol=symbol,
-        as_of_date=as_of_date,
-        lookback_days=lookback_days,
-    )
-
-
-def build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _build_executable_orders_summary(diag)
-
-
-def build_portfolio_snapshot(
-    *,
-    cfg: TradingPlanGenerationConfig,
-    as_of_date: str,
-    account_config: Any | None,
-) -> tuple[dict[str, Any], dict[str, float], dict[str, Any]]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _build_portfolio_snapshot(cfg=cfg, as_of_date=as_of_date, account_config=account_config)
-
-
-def build_executable_orders_from_signals(
-    *,
-    as_of_date: str,
-    cfg: TradingPlanGenerationConfig,
-    portfolio: dict[str, Any],
-    shares_by_symbol: dict[str, float],
-    signals: dict[str, dict[str, Any]],
-    seat_state_snapshot: dict[str, Any] | None = None,
-    risk_hard_limits: dict[str, Any] | None = None,
-    enable_rebalance: bool = False,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _build_executable_orders_from_signals(
-        as_of_date=as_of_date,
-        cfg=cfg,
-        portfolio=portfolio,
-        shares_by_symbol=shares_by_symbol,
-        signals=signals,
-        seat_state_snapshot=seat_state_snapshot,
-        risk_hard_limits=risk_hard_limits,
-        enable_rebalance=enable_rebalance,
-    )
-
-
-def try_extract_df_max_date_yyyymmdd(df: object) -> str | None:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _try_extract_df_max_date_yyyymmdd(df)
-
-
-def estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dict[str, Any]]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _estimate_trading_days_per_year(as_of_date=as_of_date)
-
-
-def load_active_market_env_daily_fact(
-    *,
-    as_of_date: str,
-    index_symbol: str = "000001.SH",
-    lookback_days: int = 120,
-) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _load_active_market_env_daily_fact(
-        as_of_date=as_of_date,
-        index_symbol=index_symbol,
-        lookback_days=lookback_days,
-    )
-
-
-def try_get_market_env_evidence(
-    *,
-    as_of_date: str,
-    index_symbol: str = "000001.SH",
-    lookback_days: int = 120,
-) -> dict[str, Any]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _try_get_market_env_evidence(
-        as_of_date=as_of_date,
-        index_symbol=index_symbol,
-        lookback_days=lookback_days,
-    )
-
-
-def suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None) -> float:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _suggest_cap_factor_from_market_env_evidence(evidence)
-
-
-def merge_cap_factor(*, base: float, extra: float) -> float:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _merge_cap_factor(base=base, extra=extra)
 
 
 def compute_effective_generation_config_for_day(
@@ -1847,91 +1517,6 @@ def compute_effective_generation_config_for_day(
         market_env_cap_factor=market_env_cap_factor,
         policy_config_override=policy_config_override,
         policy_config_override_source=policy_config_override_source,
-    )
-
-
-def derive_market_env_trader_suggestions_from_evidence(
-    *,
-    as_of_date: str,
-    evidence: dict[str, Any] | None,
-    traders: list[str],
-) -> dict[str, Any]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _derive_market_env_trader_suggestions_from_evidence(
-        as_of_date=as_of_date,
-        evidence=evidence,
-        traders=traders,
-    )
-
-
-def compute_local_ohlcv_freshness(
-    *,
-    data_manager: Any | None,
-    symbols: list[str],
-    as_of_date: str,
-    lookback_days: int,
-) -> dict[str, Any]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _compute_local_ohlcv_freshness(
-        data_manager=data_manager,
-        symbols=symbols,
-        as_of_date=as_of_date,
-        lookback_days=lookback_days,
-    )
-
-
-def compute_local_volatility_evidence(
-    *,
-    data_manager: Any | None,
-    symbols: list[str],
-    as_of_date: str,
-    lookback_days: int,
-    min_return_obs: int = 20,
-) -> dict[str, Any]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _compute_local_volatility_evidence(
-        data_manager=data_manager,
-        symbols=symbols,
-        as_of_date=as_of_date,
-        lookback_days=lookback_days,
-        min_return_obs=min_return_obs,
-    )
-
-
-def try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | None, str | None]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _try_load_paper_active_trading_policy_override()
-
-
-def compute_auto_exclusions_for_snapshot(
-    *,
-    snapshot: dict[str, Any],
-    as_of_date: str,
-    cfg: TradingPlanGenerationConfig,
-    data_manager: Any | None,
-) -> tuple[set[str], dict[str, Any]]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _compute_auto_exclusions_for_snapshot(
-        snapshot=snapshot,
-        as_of_date=as_of_date,
-        cfg=cfg,
-        data_manager=data_manager,
-    )
-
-
-def apply_inverse_vol_governance_to_signals(
-    *,
-    signals: dict[str, dict[str, Any]],
-    vol_evidence: dict[str, Any],
-    cfg: TradingPlanGenerationConfig,
-    cap: float,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _apply_inverse_vol_governance_to_signals(
-        signals=signals,
-        vol_evidence=vol_evidence,
-        cfg=cfg,
-        cap=cap,
     )
 
 
@@ -1958,46 +1543,6 @@ def apply_position_sizing_to_signals(
         calibration_evidence=calibration_evidence,
         posterior_evidence=posterior_evidence,
         mode_policy_evidence=mode_policy_evidence,
-    )
-
-
-def build_trade_gate_fact(
-    *,
-    as_of_date: str,
-    trader_type: str,
-    selected_symbols: list[str],
-    signals_summary: dict[str, Any] | None,
-    plan_summary: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _build_trade_gate_fact(
-        as_of_date=as_of_date,
-        trader_type=trader_type,
-        selected_symbols=selected_symbols,
-        signals_summary=signals_summary,
-        plan_summary=plan_summary,
-    )
-
-
-def build_trader_evidence_snapshot(
-    *,
-    as_of_date: str,
-    trader_type: str,
-    plan_inputs: dict[str, Any] | None,
-    diagnostics: dict[str, Any] | None,
-    signals_list: list[dict[str, Any]],
-    trading_plan: dict[str, Any] | None,
-    governance: dict[str, Any] | None,
-) -> dict[str, Any]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _build_trader_evidence_snapshot(
-        as_of_date=as_of_date,
-        trader_type=trader_type,
-        plan_inputs=plan_inputs,
-        diagnostics=diagnostics,
-        signals_list=signals_list,
-        trading_plan=trading_plan,
-        governance=governance,
     )
 
 
@@ -2043,52 +1588,6 @@ def build_team_signals_from_trader_models(
         plan_inputs=plan_inputs,
         account_config=account_config,
     )
-
-
-def compute_team_signal_homogeneity(
-    *,
-    per_trader_signals: dict[str, dict[str, dict[str, Any]]],
-    ranked: list[tuple[str, float, int, float]],
-    chosen: list[str],
-) -> dict[str, Any]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _compute_team_signal_homogeneity(
-        per_trader_signals=per_trader_signals,
-        ranked=ranked,
-        chosen=chosen,
-    )
-
-
-def compute_team_contribution_summary(
-    *,
-    contribs: dict[str, list[tuple[str, float, float]]],
-    chosen: list[str],
-    weights_by_trader: dict[str, float],
-) -> dict[str, Any]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _compute_team_contribution_summary(
-        contribs=contribs,
-        chosen=chosen,
-        weights_by_trader=weights_by_trader,
-    )
-
-
-def extract_candidate_symbols_from_stock_selection_snapshot(
-    snapshot: dict[str, Any],
-    *,
-    trader_type: str,
-) -> list[str]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _extract_candidate_symbols_from_stock_selection_snapshot(snapshot, trader_type=trader_type)
-
-
-def extract_scores_from_stock_selection_snapshot(
-    snapshot: dict[str, Any],
-    *,
-    trader_type: str,
-) -> dict[str, float]:
-    """Public helper wrapper for split modules; preserves the legacy patch surface."""
-    return _extract_scores_from_stock_selection_snapshot(snapshot, trader_type=trader_type)
 
 
 def generate_trading_plan_for_date(

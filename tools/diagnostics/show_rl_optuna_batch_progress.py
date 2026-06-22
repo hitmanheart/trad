@@ -347,9 +347,10 @@ def build_rl_optuna_batch_progress(
         )
         studies.append(item)
 
-    active = [item for item in studies if int(item.get("running_trials") or 0) > 0]
+    running = [item for item in studies if int(item.get("running_trials") or 0) > 0]
     completed = [item for item in studies if int(item.get("running_trials") or 0) == 0 and int(item.get("completed_trials") or 0) > 0]
-    stale_running = [item for item in active if str(item.get("runtime_health") or "").startswith("stale_running_")]
+    stale_running = [item for item in running if str(item.get("runtime_health") or "").startswith("stale_running_")]
+    active = [item for item in running if item not in stale_running]
     eta_values = [
         int(item.get("eta_sec"))
         for item in studies
@@ -372,7 +373,7 @@ def build_rl_optuna_batch_progress(
         )
     )
     batch_status = str(summary_payload.get("status") or "").strip()
-    if batch_status == "running" and active and len(stale_running) == len(active):
+    if batch_status == "running" and running and len(stale_running) == len(running):
         status = "stale_running_without_active_training_task"
     elif batch_status:
         status = batch_status

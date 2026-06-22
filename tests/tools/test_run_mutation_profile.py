@@ -8,14 +8,26 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from tools.checks import run_mutation_profile
 
 
-def test_run_mutation_profile_restores_mutated_target_file(monkeypatch, tmp_path: Path) -> None:
+@pytest.fixture
+def mutation_profile_target(tmp_path: Path) -> tuple[Path, str]:
     target = tmp_path / "tools" / "checks" / "quality_governance_gate.py"
     target.parent.mkdir(parents=True)
     original = "VALUE = True\n"
     target.write_text(original, encoding="utf-8")
+    return target, original
+
+
+def test_run_mutation_profile_restores_mutated_target_file(
+    monkeypatch,
+    tmp_path: Path,
+    mutation_profile_target: tuple[Path, str],
+) -> None:
+    target, original = mutation_profile_target
 
     def fake_run(*, command: list[str], repo_root: Path, timeout_seconds: int) -> run_mutation_profile.CommandResult:
         target.write_text("VALUE = False\n", encoding="utf-8")
@@ -40,11 +52,12 @@ def test_run_mutation_profile_restores_mutated_target_file(monkeypatch, tmp_path
     assert report["restored_files"] == ["tools/checks/quality_governance_gate.py"]
 
 
-def test_run_mutation_profile_restores_target_file_after_timeout(monkeypatch, tmp_path: Path) -> None:
-    target = tmp_path / "tools" / "checks" / "quality_governance_gate.py"
-    target.parent.mkdir(parents=True)
-    original = "VALUE = True\n"
-    target.write_text(original, encoding="utf-8")
+def test_run_mutation_profile_restores_target_file_after_timeout(
+    monkeypatch,
+    tmp_path: Path,
+    mutation_profile_target: tuple[Path, str],
+) -> None:
+    target, original = mutation_profile_target
 
     def fake_run(*, command: list[str], repo_root: Path, timeout_seconds: int) -> run_mutation_profile.CommandResult:
         target.write_text("VALUE = False\n", encoding="utf-8")
@@ -69,10 +82,12 @@ def test_run_mutation_profile_restores_target_file_after_timeout(monkeypatch, tm
     assert report["restored_files"] == ["tools/checks/quality_governance_gate.py"]
 
 
-def test_run_mutation_profile_clears_generated_mutmut_cache_file(monkeypatch, tmp_path: Path) -> None:
-    target = tmp_path / "tools" / "checks" / "quality_governance_gate.py"
-    target.parent.mkdir(parents=True)
-    target.write_text("VALUE = True\n", encoding="utf-8")
+def test_run_mutation_profile_clears_generated_mutmut_cache_file(
+    monkeypatch,
+    tmp_path: Path,
+    mutation_profile_target: tuple[Path, str],
+) -> None:
+    _target, _original = mutation_profile_target
     cache = tmp_path / ".mutmut-cache"
     cache.write_bytes(b"cache")
 

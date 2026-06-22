@@ -212,6 +212,7 @@ def test_build_rl_optuna_batch_progress_marks_stale_running_when_progress_is_cor
     )
 
     assert out["status"] == "stale_running_without_active_training_task"
+    assert out["diagnostics"]["active_study_count"] == 0
     assert out["diagnostics"]["active_training_task_count"] == 0
     assert out["diagnostics"]["stale_running_study_count"] == 1
     trend = out["studies"][0]

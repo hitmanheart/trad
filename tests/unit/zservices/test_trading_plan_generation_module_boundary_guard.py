@@ -304,3 +304,62 @@ def test_external_code_does_not_consume_trading_plan_generation_private_facade_n
             )
 
     assert not violations, "external private facade consumers detected:\n" + "\n".join(violations)
+
+
+def test_retired_private_facade_names_do_not_reappear() -> None:
+    facade_path = Path("zservices/trading/trading_plan_generation_service.py")
+    retired_names = {
+        "_build_executable_orders_summary",
+        "_build_executable_orders_from_signals",
+        "_build_portfolio_snapshot",
+        "_build_signals_from_candidates",
+        "_build_trade_gate_fact",
+        "_build_trader_evidence_snapshot",
+        "_apply_inverse_vol_governance_to_signals",
+        "_compute_auto_exclusions_for_snapshot",
+        "_compute_auto_exclusions_for_symbol_list",
+        "_compute_local_ohlcv_freshness",
+        "_compute_local_volatility_evidence",
+        "_compute_team_contribution_summary",
+        "_compute_team_signal_homogeneity",
+        "_extract_candidate_symbols_from_stock_selection_snapshot",
+        "_extract_scores_from_stock_selection_snapshot",
+        "_get_unified_data_manager",
+        "_derive_market_env_trader_suggestions_from_evidence",
+        "_load_active_market_env_daily_fact",
+        "_load_team_offline_eval_verify_summary",
+        "_load_team_promotion_verify_summary",
+        "_load_trader_weights_from_offline_eval",
+        "_merge_cap_factor",
+        "_normalize_iso_ymd",
+        "_predict_trader_rl_target_rows",
+        "_redistribute_target_positions",
+        "_resolve_candidate_pool_for_trader",
+        "_rank_and_cap_symbols_for_orders",
+        "_select_eval_candidates",
+        "_suggest_cap_factor_from_market_env_evidence",
+        "_estimate_trading_days_per_year",
+        "_try_get_market_env_evidence",
+        "_try_extract_df_max_date_yyyymmdd",
+        "_try_get_last_close_price",
+        "_try_carry_forward_last_weights",
+        "_try_load_paper_active_trading_policy_override",
+        "_try_load_local_ohlcv",
+    }
+    src = facade_path.read_text(encoding="utf-8", errors="ignore")
+    tree = ast.parse(src, filename=str(facade_path))
+
+    violations: list[str] = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in retired_names:
+            violations.append(f"{facade_path}:{node.lineno}: def {node.name}")
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in retired_names:
+                    violations.append(f"{facade_path}:{node.lineno}: {target.id} = ...")
+        elif isinstance(node, ast.AnnAssign):
+            target = node.target
+            if isinstance(target, ast.Name) and target.id in retired_names:
+                violations.append(f"{facade_path}:{node.lineno}: {target.id}: ...")
+
+    assert not violations, "retired private facade names reappeared:\n" + "\n".join(violations)

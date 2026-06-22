@@ -9,10 +9,8 @@ import asyncio
 import logging
 import os
 import re
-import shutil
 import sqlite3
 import sys
-import tempfile
 import warnings
 from collections.abc import Iterator
 from datetime import datetime
@@ -187,6 +185,8 @@ from tests.test_container_manager import ContainerContext, get_test_container_ma
 from tests.test_state_manager import TestContext, get_test_state_manager
 from zinfra.config.mongo_settings import resolve_mongo_db_name, resolve_mongo_uri
 from zinfra.config.redis_settings import resolve_redis_db, resolve_redis_host, resolve_redis_port
+
+pytest_plugins = ("tests.fixtures.common",)
 
 if TYPE_CHECKING:
     pass
@@ -447,72 +447,6 @@ def isolated_app_config(
 
 
 @pytest.fixture
-def temp_dir() -> Iterator[str]:
-    """Temporary directory fixture"""
-    temp_dir = tempfile.mkdtemp()
-    yield temp_dir
-    shutil.rmtree(temp_dir, ignore_errors=True)
-
-
-@pytest.fixture
-def mock_redis_client() -> Mock:
-    """Mock Redis client"""
-    mock_client = Mock()
-    mock_client.get.return_value = None
-    mock_client.set.return_value = True
-    mock_client.delete.return_value = 1
-    mock_client.exists.return_value = False
-    mock_client.ping.return_value = True
-    return mock_client
-
-
-@pytest.fixture
-def mock_mongo_client() -> Mock:
-    """Mock MongoDB client"""
-    mock_client = Mock()
-    mock_db = Mock()
-    mock_collection = Mock()
-
-    mock_client.__getitem__.return_value = mock_db
-    mock_db.__getitem__.return_value = mock_collection
-
-    # Simulate common operations
-    mock_collection.find.return_value = []
-    mock_collection.find_one.return_value = None
-    mock_collection.insert_one.return_value = Mock(inserted_id="test_id")
-    mock_collection.update_one.return_value = Mock(modified_count=1)
-    mock_collection.delete_one.return_value = Mock(deleted_count=1)
-
-    return mock_client
-
-
-@pytest.fixture
-def test_data() -> dict[str, list[object]]:
-    """Test data fixture"""
-    return {
-        "symbols": ["AAPL", "GOOGL", "MSFT"],
-        "dates": ["2023-01-01", "2023-01-02", "2023-01-03"],
-        "prices": [150.0, 151.0, 149.0],
-    }
-
-
-@pytest.fixture
-def sample_data() -> dict[str, object]:
-    """Provide test data"""
-    return {
-        "test_key": "test_value",
-        "timestamp": datetime.now().isoformat(),
-        "data": [1, 2, 3, 4, 5],
-    }
-
-
-@pytest.fixture
-def mock_logger() -> Mock:
-    """Mock logger"""
-    return Mock(spec=logging.Logger)
-
-
-@pytest.fixture
 def test_config() -> dict[str, object]:
     """Test configuration"""
     return TEST_CONFIG.copy()
@@ -563,54 +497,6 @@ def performance_test_data() -> dict[str, object]:
             "signals_count": 0,
             "estimated_memory_mb": 0,
         }
-
-
-@pytest.fixture
-def mock_database_service() -> Mock:
-    """Mock database service"""
-    mock_service = Mock()
-    mock_service.get_market_data.return_value = []
-    mock_service.save_signals.return_value = True
-    mock_service.get_positions.return_value = []
-    mock_service.update_position.return_value = True
-    return mock_service
-
-
-@pytest.fixture
-def mock_trading_service() -> Mock:
-    """Mock trading service"""
-    mock_service = Mock()
-    mock_service.place_order.return_value = {"order_id": "test_123", "status": "filled"}
-    mock_service.cancel_order.return_value = True
-    mock_service.get_account_info.return_value = {"balance": 100000, "available": 50000}
-    return mock_service
-
-
-@pytest.fixture
-def mock_risk_service() -> Mock:
-    """Mock risk management service"""
-    mock_service = Mock()
-    mock_service.check_risk.return_value = {"status": "pass", "risk_score": 0.3}
-    mock_service.calculate_position_size.return_value = 1000
-    mock_service.validate_order.return_value = True
-    return mock_service
-
-
-@pytest.fixture
-def integration_test_environment(
-    mock_database_service: Mock,
-    mock_trading_service: Mock,
-    mock_risk_service: Mock,
-    complete_workflow_data: dict[str, object],
-) -> dict[str, object]:
-    """Integration test environment"""
-    return {
-        "database": mock_database_service,
-        "trading": mock_trading_service,
-        "risk": mock_risk_service,
-        "test_data": complete_workflow_data,
-        "config": complete_workflow_data["config"],
-    }
 
 
 # Test utility functions
