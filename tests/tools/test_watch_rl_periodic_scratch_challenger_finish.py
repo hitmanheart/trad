@@ -9,21 +9,19 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import tools.watch_rl_periodic_scratch_challenger_finish as m
+from tests.fixtures.common import JsonFileWriter
 
 
-def _write_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def test_resolve_batch_path_from_report_payload_prefers_valid_final_batch_from_stdout(tmp_path: Path) -> None:
+def test_resolve_batch_path_from_report_payload_prefers_valid_final_batch_from_stdout(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     repo_root = tmp_path / "repo"
     batch_path = repo_root / "runtime_data" / "tmp" / "rl_training_batch" / "batch_final.json"
-    _write_json(
+    json_file_writer(
         batch_path,
         {
             "status": "finished",
@@ -46,12 +44,15 @@ def test_resolve_batch_path_from_report_payload_prefers_valid_final_batch_from_s
     assert out == batch_path
 
 
-def test_resolve_batch_path_from_report_payload_rejects_child_batch_without_tmp_scan(tmp_path: Path) -> None:
+def test_resolve_batch_path_from_report_payload_rejects_child_batch_without_tmp_scan(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     repo_root = tmp_path / "repo"
     batch_dir = repo_root / "runtime_data" / "tmp" / "rl_training_batch"
     child_path = batch_dir / "batch_child.json"
     final_path = batch_dir / "batch_final.json"
-    _write_json(
+    json_file_writer(
         child_path,
         {
             "status": "finished",
@@ -60,7 +61,7 @@ def test_resolve_batch_path_from_report_payload_rejects_child_batch_without_tmp_
             "trader_types": ["stable"],
         },
     )
-    _write_json(
+    json_file_writer(
         final_path,
         {
             "status": "finished",
@@ -82,11 +83,14 @@ def test_resolve_batch_path_from_report_payload_rejects_child_batch_without_tmp_
     assert out is None
 
 
-def test_resolve_batch_path_from_report_payload_requires_explicit_result_path(tmp_path: Path) -> None:
+def test_resolve_batch_path_from_report_payload_requires_explicit_result_path(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     repo_root = tmp_path / "repo"
     batch_dir = repo_root / "runtime_data" / "tmp" / "rl_training_batch"
     final_path = batch_dir / "matched.json"
-    _write_json(
+    json_file_writer(
         final_path,
         {
             "status": "finished",

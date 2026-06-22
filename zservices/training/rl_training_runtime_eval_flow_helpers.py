@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import json
 import time
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +70,156 @@ def _resolve_eval_symbol_map(
     if isinstance(holdout_map_effective, dict) and holdout_map_effective:
         return dict(holdout_map_effective)
     return dict(fine_map_effective)
+
+
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return {}
+    return obj if isinstance(obj, dict) else {}
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _estimate_formal_reference_start_date(*, as_of_date: str, horizons: list[int]) -> str:
+    try:
+        end_day = date.fromisoformat(str(as_of_date))
+    except ValueError:
+        return str(as_of_date)
+    max_horizon = max((int(item) for item in horizons), default=60)
+    calendar_lookback_days = max(120, int(max_horizon) * 3)
+    return (end_day - timedelta(days=calendar_lookback_days)).isoformat()
+
+
+def _build_formal_reference_eval_sidecar_contract(
+    *,
+    run_dir: Path,
+    run_id: str,
+    trader_type: str,
+    as_of_date: str,
+    artifact_id: str,
+    challenger_compare_summary: dict[str, Any],
+    challenger_compare_score: float,
+    promotion_decision: dict[str, Any],
+    compatibility_signature: dict[str, Any],
+) -> dict[str, Any]:
+    runtime_dir = run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data")
+    current_registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    current_registry_payload = _read_json_dict(current_registry_path)
+    incumbents = (
+        current_registry_payload.get("incumbents")
+        if isinstance(current_registry_payload.get("incumbents"), dict)
+        else {}
+    )
+    sidecar_dir = run_dir / "formal_reference_eval"
+    runtime_channel = f"research_formal_reference_{str(trader_type)[:12]}_{str(run_id)[:16]}"
+    request_path = sidecar_dir / "formal_reference_eval_request.json"
+    registry_override_path = sidecar_dir / "trader_rl_serving_registry_override.json"
+    generated_plan_root_base = sidecar_dir / "generated_plans"
+    requested_horizons = [5, 20, 60]
+    expected_traders = ["stable", "trend", "opportunistic", "explorer"]
+
+    if not incumbents:
+        return {
+            "status": "blocked",
+            "reason": "current_registry_missing_or_empty",
+            "engine_family": "unified_training_evaluator_real_daily_backtest",
+            "source": "research_only_formal_reference_sidecar_contract",
+            "facts_only": True,
+            "request_path": str(request_path.as_posix()),
+            "runtime_channel": str(runtime_channel),
+            "current_registry_path": str(current_registry_path.as_posix()),
+        }
+
+    registry_payload = dict(current_registry_payload)
+    registry_payload["schema_version"] = int(registry_payload.get("schema_version") or 1)
+    registry_incumbents = dict(incumbents)
+    registry_incumbents[str(trader_type)] = {
+        "artifact_id": str(artifact_id),
+        "trader_type": str(trader_type),
+        "as_of_date": str(as_of_date),
+        "manifest_path": str((run_dir / "manifest.json").as_posix()),
+        "signature": dict(compatibility_signature),
+        "summary": dict(challenger_compare_summary),
+        "compare_score": float(challenger_compare_score),
+        "promotion_decision": dict(promotion_decision),
+        "updated_at_utc": str(promotion_decision.get("generated_at_utc") or ""),
+    }
+    registry_payload["incumbents"] = dict(registry_incumbents)
+    registry_payload["updated_at_utc"] = str(promotion_decision.get("generated_at_utc") or "")
+    _write_json(registry_override_path, registry_payload)
+
+    missing_expected_traders = [
+        trader for trader in expected_traders if str(trader) not in set(registry_incumbents.keys())
+    ]
+    request_payload = {
+        "schema_version": 1,
+        "status": "planned",
+        "request_kind": "research_only_formal_reference_sidecar",
+        "request_source": "rl_training_post_eval_sidecar_contract",
+        "run_id": str(run_id),
+        "trader_type": str(trader_type),
+        "artifact_id": str(artifact_id),
+        "as_of_date": str(as_of_date),
+        "start_date": _estimate_formal_reference_start_date(
+            as_of_date=str(as_of_date),
+            horizons=list(requested_horizons),
+        ),
+        "end_date": str(as_of_date),
+        "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
+        "horizons": list(requested_horizons),
+        "replay_mode": "rebuild_all_with_current_incumbents",
+        "window_sampling": "latest_only",
+        "alignment_mode": "formal-current",
+        "runtime_channel": str(runtime_channel),
+        "generated_plan_root_base": str(generated_plan_root_base.as_posix()),
+        "trader_rl_serving_registry_override_path": str(registry_override_path.as_posix()),
+        "current_incumbents_snapshot_override_path": "",
+        "write_reports": True,
+        "write_last": False,
+        "write_history": True,
+        "refresh_derived": False,
+        "dry_run": False,
+        "prepare_only": False,
+        "use_resume": True,
+        "trace_id": f"formal_reference_{str(artifact_id)[:24]}",
+        "parent_trace_id": str(run_id),
+        "notes": [
+            "research_only_formal_reference_sidecar",
+            "do_not_refresh_official_latest",
+            "candidate_registry_override_only",
+        ],
+        "current_registry_path": str(current_registry_path.as_posix()),
+        "missing_expected_traders": list(missing_expected_traders),
+        "facts_only": True,
+    }
+    _write_json(request_path, request_payload)
+
+    status = "planned"
+    reason = "request_contract_generated_not_executed"
+    if missing_expected_traders:
+        status = "planned_registry_incomplete"
+        reason = "request_contract_generated_with_incomplete_registry"
+    return {
+        "status": str(status),
+        "reason": str(reason),
+        "engine_family": "unified_training_evaluator_real_daily_backtest",
+        "source": "research_only_formal_reference_sidecar_contract",
+        "facts_only": True,
+        "request_path": str(request_path.as_posix()),
+        "registry_override_path": str(registry_override_path.as_posix()),
+        "generated_plan_root_base": str(generated_plan_root_base.as_posix()),
+        "runtime_channel": str(runtime_channel),
+        "requested_horizons": list(requested_horizons),
+        "start_date": str(request_payload.get("start_date") or ""),
+        "end_date": str(as_of_date),
+        "missing_expected_traders": list(missing_expected_traders),
+        "current_registry_path": str(current_registry_path.as_posix()),
+    }
 
 
 def run_eval_once(
@@ -612,6 +764,36 @@ def run_post_training_eval_flow(
     record_timing("artifact_save", artifact_save_started)
     promotion_decision["challenger_artifact_id"] = str(artifact_id)
     bootstrap_incumbent_decision["challenger_artifact_id"] = str(artifact_id)
+    formal_reference_eval_sidecar = _build_formal_reference_eval_sidecar_contract(
+        run_dir=run_dir,
+        run_id=str(run_id),
+        trader_type=str(tt),
+        as_of_date=str(as_of_date),
+        artifact_id=str(artifact_id),
+        challenger_compare_summary=dict(challenger_compare_summary),
+        challenger_compare_score=float(challenger_compare_score),
+        promotion_decision=dict(promotion_decision),
+        compatibility_signature=dict(compatibility_signature),
+    )
+    challenger_compare_summary["formal_reference_eval"] = dict(formal_reference_eval_sidecar)
+    evaluation_alignment_review = (
+        dict(challenger_compare_summary.get("evaluation_alignment_review"))
+        if isinstance(challenger_compare_summary.get("evaluation_alignment_review"), dict)
+        else {}
+    )
+    evaluation_alignment_review["formal_reference_eval_status"] = str(
+        formal_reference_eval_sidecar.get("status") or ""
+    )
+    evaluation_alignment_review["formal_reference_eval_reason"] = str(
+        formal_reference_eval_sidecar.get("reason") or ""
+    )
+    evaluation_alignment_review["formal_reference_eval_request_path"] = str(
+        formal_reference_eval_sidecar.get("request_path") or ""
+    )
+    evaluation_alignment_review["formal_reference_eval_runtime_channel"] = str(
+        formal_reference_eval_sidecar.get("runtime_channel") or ""
+    )
+    challenger_compare_summary["evaluation_alignment_review"] = dict(evaluation_alignment_review)
 
     learning_fields_shadow_path = run_dir / "learning_fields_shadow.json"
     shadow_started = time.perf_counter()

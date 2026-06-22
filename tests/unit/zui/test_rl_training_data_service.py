@@ -1,7 +1,7 @@
-import json
 from pathlib import Path
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from tests.fixtures.common import write_json_test_file
 from zui.services.rl_training_data_service import (
     _build_incumbent_rows,
     _build_offline_eval_rows,
@@ -89,40 +89,37 @@ def test_build_rl_training_workspace_view_model_reads_training_post_eval(tmp_pat
     runtime_root = tmp_path / "runtime_data"
     review_root = runtime_root / "review" / "cloud_review_scene_last"
     review_root.mkdir(parents=True, exist_ok=True)
-    (runtime_root / "trader_rl_incumbent_registry.json").write_text(
-        json.dumps({"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}}, ensure_ascii=False),
-        encoding="utf-8",
+    write_json_test_file(
+        runtime_root / "trader_rl_incumbent_registry.json",
+        {"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}},
     )
-    (runtime_root / "training_history.json").write_text("[]", encoding="utf-8")
-    (review_root / "training_post_eval.json").write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "scene_label": "训练后复盘",
-                "generated_at": "2026-04-09T10:00:00Z",
-                "as_of_date": "2026-04-08",
-                "window_end": "2026-04-08",
-                "scene_context": {
-                    "training_tool": "run_rl_training_from_schedule",
-                    "trader_types": ["stable"],
-                    "completed_traders": ["stable"],
-                    "training_review_target": {
-                        "source_boundary": "formal_training_batch_latest",
-                        "source_path": "runtime_data/tmp/rl_training_batch_last.json",
-                    },
-                    "latest_research_training_hint": {
-                        "generated_at": "2026-04-09T11:00:00Z",
-                        "source_path": "runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_last.json",
-                        "completed_traders": ["stable", "trend", "opportunistic", "explorer"],
-                        "is_newer_than_reviewed_training": True,
-                    },
+    write_json_test_file(runtime_root / "training_history.json", [])
+    write_json_test_file(
+        review_root / "training_post_eval.json",
+        {
+            "status": "ok",
+            "scene_label": "训练后复盘",
+            "generated_at": "2026-04-09T10:00:00Z",
+            "as_of_date": "2026-04-08",
+            "window_end": "2026-04-08",
+            "scene_context": {
+                "training_tool": "run_rl_training_from_schedule",
+                "trader_types": ["stable"],
+                "completed_traders": ["stable"],
+                "training_review_target": {
+                    "source_boundary": "formal_training_batch_latest",
+                    "source_path": "runtime_data/tmp/rl_training_batch_last.json",
                 },
-                "primary_cause": {"summary": "训练方向需要先补正式证据"},
-                "recommendations": ["先看offline_eval", "再看promotion_evidence"],
+                "latest_research_training_hint": {
+                    "generated_at": "2026-04-09T11:00:00Z",
+                    "source_path": "runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_last.json",
+                    "completed_traders": ["stable", "trend", "opportunistic", "explorer"],
+                    "is_newer_than_reviewed_training": True,
+                },
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+            "primary_cause": {"summary": "训练方向需要先补正式证据"},
+            "recommendations": ["先看offline_eval", "再看promotion_evidence"],
+        },
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("zui.services.rl_training_data_service.list_active_training_tasks", lambda: [])
@@ -147,12 +144,12 @@ def test_build_rl_training_workspace_view_model_reads_training_post_eval(tmp_pat
 def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp_path: Path, monkeypatch) -> None:
     runtime_root = tmp_path / "runtime_data"
     runtime_root.mkdir(parents=True, exist_ok=True)
-    (runtime_root / "trader_rl_incumbent_registry.json").write_text(
-        json.dumps({"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}}, ensure_ascii=False),
-        encoding="utf-8",
+    write_json_test_file(
+        runtime_root / "trader_rl_incumbent_registry.json",
+        {"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}},
     )
-    (runtime_root / "training_history.json").write_text(
-        json.dumps(
+    write_json_test_file(
+        runtime_root / "training_history.json",
             [
                 {
                     "trainer": "trader_rl_runtime",
@@ -177,12 +174,9 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
                     },
                 }
             ],
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
     )
-    (runtime_root / "trading_plan_offline_eval_last.json").write_text(
-        json.dumps(
+    write_json_test_file(
+        runtime_root / "trading_plan_offline_eval_last.json",
             {
                 "results": {
                     "stable__20": {
@@ -195,9 +189,6 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
                     }
                 }
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("zui.services.rl_training_data_service.list_active_training_tasks", lambda: [])
@@ -220,14 +211,14 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
 def test_build_rl_training_workspace_view_model_exposes_manual_training_alias(tmp_path: Path, monkeypatch) -> None:
     runtime_root = tmp_path / "runtime_data"
     runtime_root.mkdir(parents=True, exist_ok=True)
-    (runtime_root / "trader_rl_incumbent_registry.json").write_text(
-        json.dumps({"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}}, ensure_ascii=False),
-        encoding="utf-8",
+    write_json_test_file(
+        runtime_root / "trader_rl_incumbent_registry.json",
+        {"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}},
     )
-    (runtime_root / "training_history.json").write_text("[]", encoding="utf-8")
+    write_json_test_file(runtime_root / "training_history.json", [])
     (runtime_root / "tmp").mkdir(parents=True, exist_ok=True)
-    (runtime_root / "tmp" / "rl_training_batch_last.json").write_text(
-        json.dumps(
+    write_json_test_file(
+        runtime_root / "tmp" / "rl_training_batch_last.json",
             {
                 "status": "success",
                 "started_at_utc": "2026-05-27T10:00:00Z",
@@ -235,9 +226,6 @@ def test_build_rl_training_workspace_view_model_exposes_manual_training_alias(tm
                 "_report_path": "runtime_data/tmp/rl_training_batch_last.json",
                 "results_by_trader_type": {},
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("zui.services.rl_training_data_service.list_active_training_tasks", lambda: [])
@@ -254,15 +242,15 @@ def test_build_rl_training_workspace_view_model_prefers_formal_mainline_batch_ov
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
     runtime_root.mkdir(parents=True, exist_ok=True)
-    (runtime_root / "trader_rl_incumbent_registry.json").write_text(
-        json.dumps({"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}}, ensure_ascii=False),
-        encoding="utf-8",
+    write_json_test_file(
+        runtime_root / "trader_rl_incumbent_registry.json",
+        {"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}},
     )
-    (runtime_root / "training_history.json").write_text("[]", encoding="utf-8")
+    write_json_test_file(runtime_root / "training_history.json", [])
     batch_dir = runtime_root / "tmp" / "rl_training_batch"
     batch_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_root / "tmp" / "rl_training_batch_last.json").write_text(
-        json.dumps(
+    write_json_test_file(
+        runtime_root / "tmp" / "rl_training_batch_last.json",
             {
                 "status": "finished",
                 "batch_id": "evidence-batch",
@@ -273,12 +261,9 @@ def test_build_rl_training_workspace_view_model_prefers_formal_mainline_batch_ov
                     }
                 },
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
     )
-    (batch_dir / "mainline.json").write_text(
-        json.dumps(
+    write_json_test_file(
+        batch_dir / "mainline.json",
             {
                 "status": "finished",
                 "batch_id": "mainline-batch",
@@ -291,9 +276,6 @@ def test_build_rl_training_workspace_view_model_prefers_formal_mainline_batch_ov
                     }
                 },
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("zui.services.rl_training_data_service.list_active_training_tasks", lambda: [])

@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixtures.common import write_json_test_file
+
 
 def _write_plan(*, path: Path, exposure_before: float, exposure_after: float, n: int = 2) -> None:
     # Minimal plan shape consumed by the report.
@@ -37,8 +39,7 @@ def _write_plan(*, path: Path, exposure_before: float, exposure_after: float, n:
             }
         },
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_json_test_file(path, obj)
 
 
 def test_generate_position_sizing_rootcause_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -70,23 +71,18 @@ def test_generate_position_sizing_rootcause_report(tmp_path: Path, monkeypatch: 
         "inputs": {"window_ends": ["2026-03-02"]},
         "items": [{"window_end": "2026-03-02", "out_hist_path": str(tmp_path / "hist.json")}],
     }
-    (tmp_path / "batch.json").write_text(json.dumps(batch, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_json_test_file(tmp_path / "batch.json", batch)
 
     # Provide minimal compare history (metrics)
-    (tmp_path / "hist.json").write_text(
-        json.dumps(
-            {
-                "metrics": {
-                    "a": {"total_return": 0.03, "max_drawdown": -0.02, "trade_count": 10, "plan_coverage_ratio": 1.0},
-                    "b": {"total_return": 0.031, "max_drawdown": -0.021, "trade_count": 11, "plan_coverage_ratio": 1.0},
-                    "delta": {"total_return": 0.001, "max_drawdown": -0.001, "trade_count": 1},
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    write_json_test_file(
+        tmp_path / "hist.json",
+        {
+            "metrics": {
+                "a": {"total_return": 0.03, "max_drawdown": -0.02, "trade_count": 10, "plan_coverage_ratio": 1.0},
+                "b": {"total_return": 0.031, "max_drawdown": -0.021, "trade_count": 11, "plan_coverage_ratio": 1.0},
+                "delta": {"total_return": 0.001, "max_drawdown": -0.001, "trade_count": 1},
+            }
+        },
     )
 
     # Provide minimal plans for window_end

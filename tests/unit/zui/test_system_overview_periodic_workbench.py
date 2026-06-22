@@ -2,6 +2,7 @@ import ast
 from pathlib import Path
 
 import zui.pages.system_overview_page as page
+from tests.fixtures.common import JsonFileWriter
 
 
 def test_system_overview_redis_readout_cache_import_stays_top_level() -> None:
@@ -89,24 +90,24 @@ def test_load_latest_rl_high_budget_training_report_prefers_non_dry_run(tmp_path
     assert out["_report_path"].endswith("runtime_data/tmp/rl_high_budget_training/formal.json")
 
 
-def test_load_latest_trader_rl_training_entries_marks_history_only_schema(tmp_path, monkeypatch) -> None:
+def test_load_latest_trader_rl_training_entries_marks_history_only_schema(
+    tmp_path,
+    monkeypatch,
+    json_file_writer: JsonFileWriter,
+) -> None:
     runtime_root = tmp_path / "runtime_data"
-    runtime_root.mkdir(parents=True)
-    (runtime_root / "training_history.json").write_text(
-        json.dumps(
-            [
-                {
-                    "trainer": "trader_rl_runtime",
-                    "trader_type": "stable",
-                    "timestamp": "2026-04-06T10:00:00Z",
-                    "status": "success",
-                    "run_id": "run_v5",
-                    "metadata": {"observation_schema_version": "d1_observation_v5"},
-                }
-            ],
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+    json_file_writer(
+        runtime_root / "training_history.json",
+        [
+            {
+                "trainer": "trader_rl_runtime",
+                "trader_type": "stable",
+                "timestamp": "2026-04-06T10:00:00Z",
+                "status": "success",
+                "run_id": "run_v5",
+                "metadata": {"observation_schema_version": "d1_observation_v5"},
+            }
+        ],
     )
     monkeypatch.chdir(tmp_path)
 
@@ -138,44 +139,37 @@ def test_load_latest_rl_high_budget_training_report_prefers_successful_formal_ov
 
 
 def test_load_latest_rl_manual_compat_training_report_prefers_mainline_batch_over_evidence_latest(
-    tmp_path, monkeypatch
+    tmp_path,
+    monkeypatch,
+    json_file_writer: JsonFileWriter,
 ) -> None:
     runtime_root = tmp_path / "runtime_data" / "tmp"
     batch_dir = runtime_root / "rl_training_batch"
-    batch_dir.mkdir(parents=True)
-    (runtime_root / "rl_training_batch_last.json").write_text(
-        json.dumps(
-            {
-                "status": "finished",
-                "batch_id": "evidence_batch",
-                "mode": "formal",
-                "results_by_trader_type": {
-                    "explorer": {
-                        "planned": {"meta": {"request_purpose": "explorer_same_day_current_formal_baseline_evidence"}}
-                    }
-                },
+    json_file_writer(
+        runtime_root / "rl_training_batch_last.json",
+        {
+            "status": "finished",
+            "batch_id": "evidence_batch",
+            "mode": "formal",
+            "results_by_trader_type": {
+                "explorer": {
+                    "planned": {"meta": {"request_purpose": "explorer_same_day_current_formal_baseline_evidence"}}
+                }
             },
-            ensure_ascii=False,
-        )
-        + "\n",
-        encoding="utf-8",
+        },
     )
-    (batch_dir / "mainline.json").write_text(
-        json.dumps(
-            {
-                "status": "finished",
-                "batch_id": "mainline_batch",
-                "mode": "formal",
-                "results_by_trader_type": {
-                    "stable": {
-                        "planned": {"meta": {"request_purpose": "periodic_scratch_challenger"}}
-                    }
-                },
+    json_file_writer(
+        batch_dir / "mainline.json",
+        {
+            "status": "finished",
+            "batch_id": "mainline_batch",
+            "mode": "formal",
+            "results_by_trader_type": {
+                "stable": {
+                    "planned": {"meta": {"request_purpose": "periodic_scratch_challenger"}}
+                }
             },
-            ensure_ascii=False,
-        )
-        + "\n",
-        encoding="utf-8",
+        },
     )
     monkeypatch.chdir(tmp_path)
 
@@ -812,4 +806,3 @@ def test_render_periodic_workbench_reads_history_before_build(monkeypatch) -> No
 
     assert recorded["training_history_entries"] == [{"task_type": "stock_price", "status": "completed"}]
     assert recorded["automation_history_entries"] == [{"task_type": "stock_price", "status": "completed"}]
-import json

@@ -9,17 +9,12 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
 import tools.watch_rl_optuna_batch_to_challenger as m
-
-
-def _write_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+from tests.fixtures.common import JsonFileWriter
 
 
 def test_build_launch_readiness_waits_for_batch_completion() -> None:
@@ -76,12 +71,15 @@ def test_scan_scheduler_iofast_conflicts_returns_scan_failed_when_docker_binary_
     assert "docker_compose_exec_unavailable" in str(out["stderr"])
 
 
-def test_read_matching_challenger_report_matches_batch_summary_path_from_app_runtime(tmp_path: Path) -> None:
+def test_read_matching_challenger_report_matches_batch_summary_path_from_app_runtime(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     repo_root = tmp_path / "repo"
     batch_summary_path = repo_root / "runtime_data" / "experiments" / "optuna_batch" / "demo" / "summary.json"
-    _write_json(batch_summary_path, {"status": "completed", "batch_id": "demo"})
+    json_file_writer(batch_summary_path, {"status": "completed", "batch_id": "demo"})
     report_path = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger" / "report_a.json"
-    _write_json(
+    json_file_writer(
         report_path,
         {
             "status": "running",
@@ -104,12 +102,15 @@ def test_read_matching_challenger_report_matches_batch_summary_path_from_app_run
     assert out["status"] == "running"
 
 
-def test_read_matching_challenger_report_filters_older_reports(tmp_path: Path) -> None:
+def test_read_matching_challenger_report_filters_older_reports(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     repo_root = tmp_path / "repo"
     batch_summary_path = repo_root / "runtime_data" / "experiments" / "optuna_batch" / "demo" / "summary.json"
-    _write_json(batch_summary_path, {"status": "completed", "batch_id": "demo"})
+    json_file_writer(batch_summary_path, {"status": "completed", "batch_id": "demo"})
     report_dir = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
-    _write_json(
+    json_file_writer(
         report_dir / "old.json",
         {
             "status": "finished",
@@ -120,7 +121,7 @@ def test_read_matching_challenger_report_filters_older_reports(tmp_path: Path) -
         },
     )
     fresh = report_dir / "fresh.json"
-    _write_json(
+    json_file_writer(
         fresh,
         {
             "status": "finished",
@@ -186,10 +187,13 @@ def test_extract_best_params_snapshot_from_completed_batch_summary() -> None:
     ]
 
 
-def test_try_acquire_launch_claim_is_exclusive_and_reusable(tmp_path: Path) -> None:
+def test_try_acquire_launch_claim_is_exclusive_and_reusable(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     repo_root = tmp_path / "repo"
     batch_summary_path = repo_root / "runtime_data" / "experiments" / "optuna_batch" / "demo" / "summary.json"
-    _write_json(batch_summary_path, {"status": "completed", "batch_id": "demo"})
+    json_file_writer(batch_summary_path, {"status": "completed", "batch_id": "demo"})
 
     first = m._try_acquire_launch_claim(repo_root=repo_root, batch_summary_path=batch_summary_path, stale_after_sec=900)
     second = m._try_acquire_launch_claim(repo_root=repo_root, batch_summary_path=batch_summary_path, stale_after_sec=900)
@@ -204,10 +208,14 @@ def test_try_acquire_launch_claim_is_exclusive_and_reusable(tmp_path: Path) -> N
     assert third["status"] == "acquired"
 
 
-def test_watch_returns_already_running_when_launch_claim_is_busy(tmp_path: Path, monkeypatch) -> None:
+def test_watch_returns_already_running_when_launch_claim_is_busy(
+    tmp_path: Path,
+    monkeypatch,
+    json_file_writer: JsonFileWriter,
+) -> None:
     repo_root = tmp_path / "repo"
     batch_summary_path = repo_root / "runtime_data" / "experiments" / "optuna_batch" / "demo" / "summary.json"
-    _write_json(batch_summary_path, {"status": "completed", "batch_id": "demo"})
+    json_file_writer(batch_summary_path, {"status": "completed", "batch_id": "demo"})
 
     claim = m._try_acquire_launch_claim(repo_root=repo_root, batch_summary_path=batch_summary_path, stale_after_sec=900)
     assert claim["status"] == "acquired"

@@ -48,9 +48,18 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
             "status": "not_ready",
             "path": "runtime_data/tmp/rl_optuna_batch_readiness.json",
             "generated_at_utc": "2026-06-03T01:08:00+00:00",
+            "readiness_batch_source": "last_completed_batch",
             "headline": "RL Optuna 高预算批次 readiness：not_ready｜batch=optuna_batch_rl_demo｜scheduler_iofast=busy",
             "latest_optuna_batch": {
                 "batch_id": "optuna_batch_rl_demo",
+            },
+            "last_completed_optuna_batch": {
+                "batch_id": "optuna_batch_rl_demo_completed",
+                "status": "completed",
+            },
+            "batch_used_for_readiness": {
+                "batch_id": "optuna_batch_rl_demo_completed",
+                "status": "completed",
             },
             "scheduler_iofast_scan": {
                 "status": "busy",
@@ -65,6 +74,8 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
         "optuna_batch_latest": {
             "status": "completed",
             "batch_id": "optuna_batch_rl_demo",
+            "trace_id": "trace_latest_demo",
+            "request_fingerprint": "fingerprint_latest_demo",
             "trader_types": ["stable", "trend"],
             "completed_trader_count": 2,
             "failed_trader_count": 0,
@@ -109,6 +120,13 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
                     },
                 ],
             },
+        },
+        "optuna_batch_last_completed": {
+            "status": "completed",
+            "batch_id": "optuna_batch_rl_demo_completed",
+            "trace_id": "trace_completed_demo",
+            "request_fingerprint": "fingerprint_completed_demo",
+            "summary_path": "runtime_data/experiments/optuna_batch/optuna_batch_rl_demo_completed/summary.json",
         },
         "optuna_latest": {
             "status": "completed",
@@ -242,6 +260,7 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
     assert any("当前能力状态" in text for text in markdown_calls)
     assert any("旧 HPO 退役状态" in text for text in markdown_calls)
     assert any("RL Optuna 高预算批次 Readiness" in text for text in markdown_calls)
+    assert any("最近一次 RL Optuna 批量研究" in text for text in markdown_calls)
     assert any("最近一次 Optuna 研究" in text for text in markdown_calls)
     assert any("最近一次 LGBM Optuna 研究" in text for text in markdown_calls)
     assert any("最近一次 QuantStats 报告" in text for text in markdown_calls)
@@ -255,10 +274,16 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
     assert any("正式相对冠军 20 日费后收益差锚点 v1" in text for text in write_calls)
     assert any("持仓天数带宽 + 回撤护栏 v1" in text for text in write_calls)
     assert any("收益弯折代理校验 v1" in text for text in write_calls)
+    assert any("最近成功完成 batch（last_completed）" in text for text in write_calls)
+    assert any("fingerprint_completed_demo" in text for text in write_calls)
+    assert any("导出与 challenger 默认应优先 last_completed" in text for text in write_calls)
     assert any("已对齐" in text for text in write_calls)
     assert any("签名不兼容" in text for text in write_calls)
     assert any("feature_set_id" in text for text in write_calls)
     assert any("scheduler_iofast_busy_with_conflicting_tasks" in text for text in write_calls)
+    assert any("readiness 取样来源" in text for text in write_calls)
+    assert any("last_completed_batch" in text for text in write_calls)
+    assert any("本次 readiness 实际使用 batch" in text for text in write_calls)
     assert not any("run_raw_intent_vs_formal_long_window_compare" in text for text in write_calls)
     assert any("reports/research/quantstats/quantstats_demo/tear_sheet.html" in text for text in write_calls)
     assert any("旧入口已改成 fail-fast" in text for text in write_calls)

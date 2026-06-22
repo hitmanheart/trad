@@ -35,6 +35,8 @@
 - 2026-06-21 追加：`import_surface_audit_service` 已纳入 `zservices.preflight.governance_inventory.index_service` canonical 导出；`tools/checks/no_scripts_imports_gate.py` 已迁移到 canonical 入口，并由 guard 防止回流到底层 service。本批只影响只读检查工具入口。
 - 2026-06-21 追加：`weekly_evidence_progress_service` 已纳入 `zservices.preflight.readout.index_service` canonical 导出；4 个周度证据进度相关工具消费者已迁移到 canonical 入口，并由 guard 防止回流到底层 service。本批只收口 facts-only 读板入口。
 - data/jobs/trading replay 已完成部分 canonical import surface 收口或 guard。
+- 2026-06-22 追加：`tools/rl_training_schedule_audit_helpers.py` 已将 trading-plan backfill 入口从底层 `trading_plan_backfill_service` 收口到 `zservices.trading.replay.index_service`；同文件的 plan generation / offline evaluation 直连仍保留 allowlist，避免触碰训练计划刷新相邻业务语义。
+- 2026-06-22 追加：`trading`、`preflight` 与 `trading/replay` direct service consumer guard 已增加 allowlist reason 校验；保留直连必须写明原因，防止无解释的底层 service 直连回流。
 - trading plan 生成链已锁定暂停区，防止为了降行数继续拆正式语义。
 
 ## 继续治理规则

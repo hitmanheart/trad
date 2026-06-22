@@ -140,11 +140,13 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     manifest_path = Path(str(artifacts["manifest_path"]))
     history_path = Path(str(artifacts["history_path"]))
     last_path = Path(str(artifacts["last_path"]))
+    last_completed_path = Path(str(artifacts["last_completed_path"]))
     stdout_path = Path(str(summary["trader_runs"][0]["stdout_path"]))
     assert summary_path.exists() is True
     assert manifest_path.exists() is True
     assert history_path.exists() is True
     assert last_path.exists() is True
+    assert last_completed_path.exists() is True
     assert stdout_path.exists() is True
     algo_overrides_path = Path(str(artifacts["algo_overrides_path"]))
     algo_overrides_report_path = Path(str(artifacts["algo_overrides_report_path"]))
@@ -157,7 +159,10 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
 
     persisted = json.loads(summary_path.read_text(encoding="utf-8"))
     last_payload = json.loads(last_path.read_text(encoding="utf-8"))
+    last_completed_payload = json.loads(last_completed_path.read_text(encoding="utf-8"))
     assert persisted["aggregate"]["aligned_best_trial_count"] == 1
+    assert isinstance(persisted["trace_id"], str)
+    assert persisted["request_fingerprint"] == persisted["inputs_fingerprint"]["sha1_12"]
     assert persisted["trader_runs"][0]["requested_child_study_tag"] == persisted["study_tag"]
     assert str((persisted.get("artifacts") or {}).get("algo_overrides_path") or "").endswith("algo_overrides_by_trader.json")
     assert last_payload["batch_id"] == persisted["batch_id"]
@@ -166,6 +171,8 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     assert last_payload["_pointer_target_id"] == persisted["batch_id"]
     assert last_payload["_pointer_target_path"] == str(summary_path).replace("\\", "/")
     assert isinstance(last_payload["_pointer_written_at_utc"], str)
+    assert last_completed_payload["_pointer_scope"] == "optuna_batch_completed"
+    assert last_completed_payload["_pointer_target_id"] == persisted["batch_id"]
 
 
 def test_run_optuna_research_batch_skip_last_pointer_and_failure_trace(tmp_path: Path, monkeypatch) -> None:
@@ -230,6 +237,7 @@ def test_run_optuna_research_batch_skip_last_pointer_and_failure_trace(tmp_path:
     assert summary["trader_runs"][0]["stdout_parse_ok"] is False
     assert "pandera_readonly_alerts.jsonl" in "\n".join(summary["followup_hints"])
     assert Path(str(summary["artifacts"]["last_path"])).exists() is False
+    assert Path(str(summary["artifacts"]["last_completed_path"])).exists() is False
     assert Path(str(summary["trader_runs"][0]["stderr_path"])).read_text(encoding="utf-8") == "training_failed"
 
 

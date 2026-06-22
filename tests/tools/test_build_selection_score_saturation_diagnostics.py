@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 import tools.diagnostics.build_selection_score_saturation_diagnostics as diagnostics
+from tests.fixtures.common import write_json_test_file
 from tools.diagnostics.build_selection_score_saturation_diagnostics import build_report
 
 
@@ -26,10 +27,7 @@ def _write_snapshot(root: Path, day: str, scores: list[float]) -> None:
             }
         },
     }
-    (root / f"{day}_stock_selection_by_trader.json").write_text(
-        json.dumps(payload, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    write_json_test_file(root / f"{day}_stock_selection_by_trader.json", payload)
 
 
 def _write_stock_daily(root: Path, symbol: str, closes: list[float]) -> None:
@@ -53,10 +51,7 @@ def _write_plan(root: Path) -> None:
             {"symbol": "AAA.SZ", "target_position": 0.1, "action": "buy"},
         ],
     }
-    (plan_dir / "trading_plan_stable.json").write_text(
-        json.dumps(payload, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    write_json_test_file(plan_dir / "trading_plan_stable.json", payload)
 
 
 def test_score_return_candidate_lane_is_readonly_and_formal_blocked(tmp_path: Path) -> None:
@@ -140,10 +135,7 @@ def _write_full_snapshot(root: Path, day: str, scores: list[float]) -> None:
             for trader in diagnostics.TRADERS
         },
     }
-    (root / f"{day}_stock_selection_by_trader.json").write_text(
-        json.dumps(payload, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    write_json_test_file(root / f"{day}_stock_selection_by_trader.json", payload)
 
 
 def _write_baseline_plans(root: Path) -> None:
@@ -157,10 +149,7 @@ def _write_baseline_plans(root: Path) -> None:
         },
     }
     for label in ["default", *diagnostics.TRADERS]:
-        (plan_dir / f"trading_plan_{label}.json").write_text(
-            json.dumps(payload, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        write_json_test_file(plan_dir / f"trading_plan_{label}.json", payload)
 
 
 def _write_accounting_snapshot(root: Path) -> None:
@@ -188,22 +177,10 @@ def _write_accounting_snapshot(root: Path) -> None:
             "owned_symbols": ["BBB.SZ"],
         },
     }
-    (snapshot_dir / "2026-01-03_account_snapshot.json").write_text(
-        json.dumps(snapshot, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    (accounting_root / "account_snapshot_last.json").write_text(
-        json.dumps(snapshot, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    (seat_dir / "2026-01-03_seat_ledger.json").write_text(
-        json.dumps(seat_ledger, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    (accounting_root / "seat_ledger_last.json").write_text(
-        json.dumps(seat_ledger, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    write_json_test_file(snapshot_dir / "2026-01-03_account_snapshot.json", snapshot)
+    write_json_test_file(accounting_root / "account_snapshot_last.json", snapshot)
+    write_json_test_file(seat_dir / "2026-01-03_seat_ledger.json", seat_ledger)
+    write_json_test_file(accounting_root / "seat_ledger_last.json", seat_ledger)
 
 
 def test_raw_score_blend_candidate_policy_keeps_raw_score_anchor() -> None:
@@ -302,10 +279,7 @@ def test_isolated_candidate_plan_diff_writes_only_to_isolated_root(tmp_path: Pat
                 "status": "success",
             },
         }
-        (output_dir / f"trading_plan_{label}.json").write_text(
-            json.dumps(payload, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        write_json_test_file(output_dir / f"trading_plan_{label}.json", payload)
 
     diff = diagnostics._run_isolated_candidate_plan_diff(
         report,

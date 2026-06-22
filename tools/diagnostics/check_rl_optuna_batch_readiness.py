@@ -114,7 +114,22 @@ def build_rl_optuna_batch_readiness(
     resolved_repo_root = Path(repo_root) if repo_root is not None else _REPO_ROOT
     resolved_runtime_root = Path(runtime_root) if runtime_root is not None else (resolved_repo_root / "runtime_data")
     view = build_optional_capabilities_view_model(repo_root=resolved_repo_root, runtime_root=resolved_runtime_root)
-    batch = view.get("optuna_batch_latest") if isinstance(view.get("optuna_batch_latest"), dict) else {}
+    latest_batch = view.get("optuna_batch_latest") if isinstance(view.get("optuna_batch_latest"), dict) else {}
+    last_completed_batch = (
+        view.get("optuna_batch_last_completed") if isinstance(view.get("optuna_batch_last_completed"), dict) else {}
+    )
+    batch = (
+        dict(last_completed_batch)
+        if isinstance(last_completed_batch, dict) and str(last_completed_batch.get("status") or "").strip() == "completed"
+        else dict(latest_batch)
+    )
+    readiness_batch_source = (
+        "last_completed_batch"
+        if batch is last_completed_batch or (
+            isinstance(last_completed_batch, dict) and str(last_completed_batch.get("status") or "").strip() == "completed"
+        )
+        else "latest_batch_fallback"
+    )
     diagnostics = batch.get("diagnostics") if isinstance(batch.get("diagnostics"), dict) else {}
     alignment_rows = [
         dict(item)
@@ -155,7 +170,33 @@ def build_rl_optuna_batch_readiness(
         "runtime_root": _normalize_path(resolved_runtime_root),
         "readiness_artifact_path": _normalize_path(get_readiness_artifact_path(runtime_root=resolved_runtime_root)),
         "required_traders": list(_FORMAL_TRADERS),
+        "readiness_batch_source": str(readiness_batch_source),
         "latest_optuna_batch": {
+            "pointer_kind": str(latest_batch.get("pointer_kind") or ""),
+            "status": str(latest_batch.get("status") or "missing"),
+            "batch_id": str(latest_batch.get("batch_id") or ""),
+            "study_tag": str(latest_batch.get("study_tag") or ""),
+            "headline": str(latest_batch.get("headline") or ""),
+            "trader_types": [str(item) for item in list(latest_batch.get("trader_types") or []) if str(item).strip()],
+            "completed_trader_count": int(latest_batch.get("completed_trader_count") or 0),
+            "failed_trader_count": int(latest_batch.get("failed_trader_count") or 0),
+            "summary_path": str(latest_batch.get("summary_path") or ""),
+            "manifest_path": str(latest_batch.get("manifest_path") or ""),
+        },
+        "last_completed_optuna_batch": {
+            "pointer_kind": str(last_completed_batch.get("pointer_kind") or ""),
+            "status": str(last_completed_batch.get("status") or "missing"),
+            "batch_id": str(last_completed_batch.get("batch_id") or ""),
+            "study_tag": str(last_completed_batch.get("study_tag") or ""),
+            "headline": str(last_completed_batch.get("headline") or ""),
+            "trader_types": [str(item) for item in list(last_completed_batch.get("trader_types") or []) if str(item).strip()],
+            "completed_trader_count": int(last_completed_batch.get("completed_trader_count") or 0),
+            "failed_trader_count": int(last_completed_batch.get("failed_trader_count") or 0),
+            "summary_path": str(last_completed_batch.get("summary_path") or ""),
+            "manifest_path": str(last_completed_batch.get("manifest_path") or ""),
+        },
+        "batch_used_for_readiness": {
+            "pointer_kind": str(batch.get("pointer_kind") or ""),
             "status": batch_status or "missing",
             "batch_id": str(batch.get("batch_id") or ""),
             "study_tag": str(batch.get("study_tag") or ""),
@@ -182,7 +223,7 @@ def build_rl_optuna_batch_readiness(
         "blockers": blockers,
         "warnings": warnings,
         "guidance": (
-            "ready 表示：最近一次 4-trader RL Optuna batch 已完成、4 个 trader 均与 incumbent registry 对齐，"
+            "ready 表示：最近一次成功完成的 4-trader RL Optuna batch 已完成、4 个 trader 均与 incumbent registry 对齐，"
             "且 scheduler_iofast 当前没有冲突长跑。"
         ),
     }

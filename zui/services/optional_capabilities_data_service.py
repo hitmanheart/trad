@@ -312,14 +312,25 @@ def _build_latest_optuna_summary(runtime_root: Path, *, repo_root: Path) -> dict
     }
 
 
-def _build_latest_optuna_batch_summary(runtime_root: Path, *, repo_root: Path) -> dict[str, Any]:
-    last_path = runtime_root / "experiments" / "optuna_batch" / "optuna_batch_last.json"
+def _build_latest_optuna_batch_summary(
+    runtime_root: Path,
+    *,
+    repo_root: Path,
+    pointer_name: str = "optuna_batch_last.json",
+    pointer_kind: str = "last_batch",
+) -> dict[str, Any]:
+    last_path = runtime_root / "experiments" / "optuna_batch" / pointer_name
     payload = _read_json_dict(last_path)
     if not payload:
         return {
             "status": "missing",
             "last_path": _normalize_path(last_path),
-            "headline": "当前还没有 RL Optuna 批量研究结果。",
+            "pointer_kind": str(pointer_kind),
+            "headline": (
+                "当前还没有 RL Optuna 批量研究结果。"
+                if pointer_kind == "last_batch"
+                else "当前还没有成功完成的 RL Optuna 批量研究结果。"
+            ),
         }
     artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
     aggregate = payload.get("aggregate") if isinstance(payload.get("aggregate"), dict) else {}
@@ -348,7 +359,10 @@ def _build_latest_optuna_batch_summary(runtime_root: Path, *, repo_root: Path) -
     )
     return {
         "status": str(payload.get("status") or "unknown"),
+        "pointer_kind": str(pointer_kind),
         "batch_id": str(payload.get("batch_id") or ""),
+        "trace_id": str(payload.get("trace_id") or ""),
+        "request_fingerprint": str(payload.get("request_fingerprint") or ""),
         "study_tag": str(payload.get("study_tag") or ""),
         "trader_types": list(payload.get("trader_types") or []),
         "completed_trader_count": int(payload.get("completed_trader_count") or 0),
@@ -377,7 +391,7 @@ def _build_latest_optuna_batch_summary(runtime_root: Path, *, repo_root: Path) -
             "incumbent_alignment_rows": trader_alignment_rows,
         },
         "headline": (
-            f"最近一次 RL Optuna 批量研究：{str(payload.get('batch_id') or '-')}"
+            f"{'最近一次 RL Optuna 批量研究' if pointer_kind == 'last_batch' else '最近一次成功完成的 RL Optuna 批量研究'}：{str(payload.get('batch_id') or '-')}"
             f"｜completed={int(payload.get('completed_trader_count') or 0)}"
             f"｜registry_aligned={int(registry_aligned_trader_count)}"
             f"｜best_trial_aligned={int(aggregate.get('aligned_best_trial_count') or 0)}"
@@ -509,17 +523,30 @@ def _build_rl_optuna_batch_readiness(runtime_root: Path) -> dict[str, Any]:
             "headline": "当前还没有 RL Optuna 高预算批次 readiness 摘要。",
         }
     latest_batch = payload.get("latest_optuna_batch") if isinstance(payload.get("latest_optuna_batch"), dict) else {}
+    last_completed_batch = (
+        payload.get("last_completed_optuna_batch")
+        if isinstance(payload.get("last_completed_optuna_batch"), dict)
+        else {}
+    )
+    batch_used_for_readiness = (
+        payload.get("batch_used_for_readiness")
+        if isinstance(payload.get("batch_used_for_readiness"), dict)
+        else {}
+    )
     scan = payload.get("scheduler_iofast_scan") if isinstance(payload.get("scheduler_iofast_scan"), dict) else {}
     return {
         "status": str(payload.get("status") or "unknown"),
         "path": _normalize_path(last_path),
         "generated_at_utc": str(payload.get("generated_at_utc") or ""),
+        "readiness_batch_source": str(payload.get("readiness_batch_source") or ""),
         "headline": (
             f"RL Optuna 高预算批次 readiness：{str(payload.get('status') or 'unknown')}"
             f"｜batch={str(latest_batch.get('batch_id') or '-')}"
             f"｜scheduler_iofast={str(scan.get('status') or '-')}"
         ),
         "latest_optuna_batch": latest_batch,
+        "last_completed_optuna_batch": last_completed_batch,
+        "batch_used_for_readiness": batch_used_for_readiness,
         "scheduler_iofast_scan": scan,
         "blockers": [str(x) for x in list(payload.get("blockers") or []) if str(x).strip()],
         "warnings": [str(x) for x in list(payload.get("warnings") or []) if str(x).strip()],
@@ -536,7 +563,18 @@ def build_optional_capabilities_view_model(
 
     capability_status = build_capability_status(repo_root=resolved_repo_root, runtime_root=resolved_runtime_root)
     pandera_summary = summarize_pandera_alerts(path=resolved_runtime_root / "tmp" / "pandera_readonly_alerts.jsonl")
-    optuna_batch_summary = _build_latest_optuna_batch_summary(resolved_runtime_root, repo_root=resolved_repo_root)
+    optuna_batch_summary = _build_latest_optuna_batch_summary(
+        resolved_runtime_root,
+        repo_root=resolved_repo_root,
+        pointer_name="optuna_batch_last.json",
+        pointer_kind="last_batch",
+    )
+    optuna_batch_last_completed_summary = _build_latest_optuna_batch_summary(
+        resolved_runtime_root,
+        repo_root=resolved_repo_root,
+        pointer_name="optuna_batch_last_completed.json",
+        pointer_kind="last_completed_batch",
+    )
     optuna_summary = _build_latest_optuna_summary(resolved_runtime_root, repo_root=resolved_repo_root)
     optuna_lgbm_summary = _build_latest_optuna_lgbm_summary(resolved_runtime_root, repo_root=resolved_repo_root)
     quantstats_summary = _build_latest_quantstats_summary(resolved_runtime_root)
@@ -552,6 +590,7 @@ def build_optional_capabilities_view_model(
         "legacy_hpo": _build_legacy_hpo_view(capability_status),
         "pandera_alert_summary": pandera_summary,
         "optuna_batch_latest": optuna_batch_summary,
+        "optuna_batch_last_completed": optuna_batch_last_completed_summary,
         "rl_optuna_batch_readiness": rl_optuna_batch_readiness,
         "optuna_latest": optuna_summary,
         "optuna_lgbm_latest": optuna_lgbm_summary,

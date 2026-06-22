@@ -344,6 +344,35 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
             "zservices.preflight.trading_plan_briefing_service",
         ),
     }
+    allowed_direct_import_reasons = {
+        "tools/diagnostics/analyze_continuation_shadow_held_windows.py": (
+            "仍消费 phase1a 私有 helper；不扩大 research_replay_sandbox canonical 到私有函数面。"
+        ),
+        "tools/diagnostics/build_held_action_formal_candidate_evidence.py": (
+            "formal candidate 证据入口，迁移前需单独复核正式候选证据语义。"
+        ),
+        "tools/diagnostics/build_held_action_h3_independent_override_readiness.py": (
+            "formal candidate adjacent 入口，迁移前需单独复核 override readiness 语义。"
+        ),
+        "tools/diagnostics/cognitive_review_smoke.py": (
+            "交易简报 smoke 入口，依赖 briefing 输出口径，暂不按普通 readout 强迁。"
+        ),
+        "tools/diagnostics/weekly_governance_review.py": (
+            "周治理聚合会写 last/history 并触发多项治理产物，暂不纳入普通 readout 收口。"
+        ),
+        "tools/run_distribution_t_track_adjustment_once.py": (
+            "T 轨与交易简报相邻入口，当前治理边界下暂停。"
+        ),
+        "tools/run_trader_plan_export_once.py": (
+            "交易计划导出 CLI 依赖 briefing 输出口径，迁移前需单独复核。"
+        ),
+    }
+    missing_reason_paths = sorted(
+        relative_path
+        for relative_path, _module in allowed_direct_imports
+        if not str(allowed_direct_import_reasons.get(relative_path) or "").strip()
+    )
+    assert missing_reason_paths == []
     direct_service_pattern = re.compile(r"^zservices\.preflight\.[A-Za-z0-9_]+_service$")
     scan_roots = [
         root / "tools",

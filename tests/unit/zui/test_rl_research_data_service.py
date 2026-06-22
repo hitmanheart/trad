@@ -1,14 +1,9 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+from tests.fixtures.common import write_json_test_file as _write_json
 from zui.services.rl_research_data_service import build_rl_research_view_model
-
-
-def _write_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
 def test_build_rl_research_view_model_reads_only_whitelisted_sources(

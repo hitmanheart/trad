@@ -76,7 +76,8 @@ def test_build_rl_optuna_batch_readiness_marks_not_ready_for_alignment_and_busy_
                         },
                     ],
                 },
-            }
+            },
+            "optuna_batch_last_completed": {},
         },
     )
     monkeypatch.setattr(
@@ -102,6 +103,7 @@ def test_build_rl_optuna_batch_readiness_marks_not_ready_for_alignment_and_busy_
     )
     assert out["scheduler_iofast_scan"]["status"] == "busy"
     assert out["latest_optuna_batch"]["batch_id"] == "optuna_batch_demo"
+    assert out["readiness_batch_source"] == "latest_batch_fallback"
 
 
 def test_write_rl_optuna_batch_readiness_artifact_and_ready_state(
@@ -146,7 +148,8 @@ def test_write_rl_optuna_batch_readiness_artifact_and_ready_state(
                         for trader in ("stable", "trend", "opportunistic", "explorer")
                     ],
                 },
-            }
+            },
+            "optuna_batch_last_completed": {},
         },
     )
     monkeypatch.setattr(
@@ -168,3 +171,80 @@ def test_write_rl_optuna_batch_readiness_artifact_and_ready_state(
     assert out["blockers"] == []
     assert path == runtime_root / "tmp" / "rl_optuna_batch_readiness.json"
     assert payload["status"] == "ready"
+
+
+def test_build_rl_optuna_batch_readiness_prefers_last_completed_batch_over_latest_failed_pointer(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(
+        m,
+        "build_optional_capabilities_view_model",
+        lambda **kwargs: {
+            "optuna_batch_latest": {
+                "status": "failed",
+                "batch_id": "optuna_batch_failed_latest",
+                "study_tag": "failed_latest",
+                "headline": "最近一次 RL Optuna 批量研究：optuna_batch_failed_latest",
+                "trader_types": ["stable", "trend"],
+                "completed_trader_count": 0,
+                "failed_trader_count": 2,
+                "summary_path": "runtime_data/experiments/optuna_batch/optuna_batch_failed_latest/summary.json",
+                "manifest_path": "runtime_data/experiments/optuna_batch/optuna_batch_failed_latest/manifest.json",
+            },
+            "optuna_batch_last_completed": {
+                "status": "completed",
+                "pointer_kind": "last_completed_batch",
+                "batch_id": "optuna_batch_ready_completed",
+                "study_tag": "ready_completed",
+                "headline": "最近一次成功完成的 RL Optuna 批量研究：optuna_batch_ready_completed",
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                "completed_trader_count": 4,
+                "failed_trader_count": 0,
+                "summary_path": "runtime_data/experiments/optuna_batch/optuna_batch_ready_completed/summary.json",
+                "manifest_path": "runtime_data/experiments/optuna_batch/optuna_batch_ready_completed/manifest.json",
+                "diagnostics": {
+                    "objective_mode": "formal_money_primary_v1",
+                    "secondary_acceptance_mode": "formal_quality_guard_v2_wide_v1",
+                    "schedule_mode": "formal",
+                    "n_trials_requested": 6,
+                    "stage1_timesteps": 200000,
+                    "stage2_timesteps": 80000,
+                    "eval_episodes": 12,
+                    "requested_max_parallel_traders": 4,
+                    "effective_max_parallel_traders": 4,
+                    "incumbent_alignment_rows": [
+                        {
+                            "trader_type": trader,
+                            "status": "aligned_to_registry",
+                            "incumbent_candidate_source": "registry",
+                            "mismatch_keys": [],
+                        }
+                        for trader in ("stable", "trend", "opportunistic", "explorer")
+                    ],
+                },
+            },
+        },
+    )
+    monkeypatch.setattr(
+        m,
+        "_scan_scheduler_iofast_conflicts",
+        lambda repo_root: {
+            "status": "ok",
+            "returncode": 0,
+            "conflicting_processes": [],
+            "stderr": "",
+        },
+    )
+
+    out = m.build_rl_optuna_batch_readiness(repo_root=repo_root, runtime_root=runtime_root)
+
+    assert out["status"] == "ready"
+    assert out["readiness_batch_source"] == "last_completed_batch"
+    assert out["latest_optuna_batch"]["status"] == "failed"
+    assert out["last_completed_optuna_batch"]["batch_id"] == "optuna_batch_ready_completed"
+    assert out["batch_used_for_readiness"]["batch_id"] == "optuna_batch_ready_completed"

@@ -1570,6 +1570,20 @@ def _apply_completed_manifest_metadata(
     manifest_metadata["model_compatibility_signature"] = dict(compatibility_signature)
     manifest_metadata["compare_summary"] = dict(challenger_compare_summary)
     manifest_metadata["compare_score"] = float(challenger_compare_score)
+    manifest_metadata["evaluation_engine_family"] = str(challenger_compare_summary.get("evaluation_engine_family") or "")
+    manifest_metadata["production_reference_engine_family"] = str(
+        challenger_compare_summary.get("production_reference_engine_family") or ""
+    )
+    manifest_metadata["formal_reference_eval"] = dict(
+        challenger_compare_summary.get("formal_reference_eval")
+        if isinstance(challenger_compare_summary.get("formal_reference_eval"), dict)
+        else {}
+    )
+    manifest_metadata["evaluation_alignment_review"] = dict(
+        challenger_compare_summary.get("evaluation_alignment_review")
+        if isinstance(challenger_compare_summary.get("evaluation_alignment_review"), dict)
+        else {}
+    )
     manifest_metadata["promotion_decision"] = dict(promotion_decision)
     manifest_metadata["bootstrap_incumbent_decision"] = dict(bootstrap_incumbent_decision)
     manifest_metadata["disable_incumbent_resolution"] = bool(disable_incumbent_resolution)
@@ -1577,6 +1591,20 @@ def _apply_completed_manifest_metadata(
     _apply_optimization_context_metadata(runtime_metadata, optimization_context)
     runtime_metadata["compare_summary"] = dict(challenger_compare_summary)
     runtime_metadata["compare_score"] = float(challenger_compare_score)
+    runtime_metadata["evaluation_engine_family"] = str(challenger_compare_summary.get("evaluation_engine_family") or "")
+    runtime_metadata["production_reference_engine_family"] = str(
+        challenger_compare_summary.get("production_reference_engine_family") or ""
+    )
+    runtime_metadata["formal_reference_eval"] = dict(
+        challenger_compare_summary.get("formal_reference_eval")
+        if isinstance(challenger_compare_summary.get("formal_reference_eval"), dict)
+        else {}
+    )
+    runtime_metadata["evaluation_alignment_review"] = dict(
+        challenger_compare_summary.get("evaluation_alignment_review")
+        if isinstance(challenger_compare_summary.get("evaluation_alignment_review"), dict)
+        else {}
+    )
     runtime_metadata["promotion_decision"] = dict(promotion_decision)
     runtime_metadata["bootstrap_incumbent_decision"] = dict(bootstrap_incumbent_decision)
     runtime_metadata["disable_incumbent_resolution"] = bool(disable_incumbent_resolution)
@@ -1773,6 +1801,20 @@ def _build_artifact_save_metadata_payload(
         "curriculum_window_plan": dict(curriculum_window_plan),
         "compare_summary": dict(challenger_compare_summary),
         "compare_score": float(challenger_compare_score),
+        "evaluation_engine_family": str(challenger_compare_summary.get("evaluation_engine_family") or ""),
+        "production_reference_engine_family": str(
+            challenger_compare_summary.get("production_reference_engine_family") or ""
+        ),
+        "formal_reference_eval": dict(
+            challenger_compare_summary.get("formal_reference_eval")
+            if isinstance(challenger_compare_summary.get("formal_reference_eval"), dict)
+            else {}
+        ),
+        "evaluation_alignment_review": dict(
+            challenger_compare_summary.get("evaluation_alignment_review")
+            if isinstance(challenger_compare_summary.get("evaluation_alignment_review"), dict)
+            else {}
+        ),
         "compare_score_formula": dict(compare_score_formula),
         "promotion_decision": dict(promotion_decision),
         "quality_gate": dict(quality_gate),

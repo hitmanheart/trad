@@ -13,6 +13,7 @@ import os
 import sqlite3
 from pathlib import Path
 
+from tests.fixtures.common import JsonFileWriter
 from tools.diagnostics import show_rl_optuna_batch_progress as m
 
 
@@ -64,7 +65,10 @@ def _seed_study_db(
         conn.close()
 
 
-def test_build_rl_optuna_batch_progress_reads_live_studies(tmp_path: Path) -> None:
+def test_build_rl_optuna_batch_progress_reads_live_studies(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     repo_root = tmp_path / "repo"
     runtime_root = repo_root / "runtime_data"
     batch_id = "optuna_batch_rl4trader_formal_hb_nt6_20260604_053617"
@@ -89,47 +93,38 @@ def test_build_rl_optuna_batch_progress_reads_live_studies(tmp_path: Path) -> No
     _seed_study_db(trend_root / "study.sqlite3", completed=[], running=[0])
 
     stable_progress = stable_root / "trial_runtime" / "trial_001" / "tmp" / "rl_training_progress" / "stable.json"
-    stable_progress.parent.mkdir(parents=True, exist_ok=True)
-    stable_progress.write_text(
-        json.dumps(
-            {
-                "trader_type": "stable",
-                "status": "running",
-                "stage": "stage1",
-                "updated_at_utc": "2026-06-04T08:50:50Z",
-                "overall": {"percent": 12.5},
-                "stage_progress": {"percent": 17.5, "eta_sec": 4800},
-            }
-        ),
-        encoding="utf-8",
+    json_file_writer(
+        stable_progress,
+        {
+            "trader_type": "stable",
+            "status": "running",
+            "stage": "stage1",
+            "updated_at_utc": "2026-06-04T08:50:50Z",
+            "overall": {"percent": 12.5},
+            "stage_progress": {"percent": 17.5, "eta_sec": 4800},
+        },
     )
     stable_manifest = stable_root / "trial_runtime" / "trial_001" / "training_runs" / "rl_stable_demo" / "manifest.json"
-    stable_manifest.parent.mkdir(parents=True, exist_ok=True)
-    stable_manifest.write_text(
-        json.dumps(
-            {
-                "status": "running",
-                "metrics": {
-                    "compare": {"challenger_score": 0.42},
-                    "eval": {"profitability_mean": 0.31, "max_drawdown_mean": -0.12, "win_rate_mean": 0.55},
-                },
-            }
-        ),
-        encoding="utf-8",
+    json_file_writer(
+        stable_manifest,
+        {
+            "status": "running",
+            "metrics": {
+                "compare": {"challenger_score": 0.42},
+                "eval": {"profitability_mean": 0.31, "max_drawdown_mean": -0.12, "win_rate_mean": 0.55},
+            },
+        },
     )
 
     trend_progress = trend_root / "trial_runtime" / "trial_000" / "tmp" / "rl_training_progress" / "trend.json"
-    trend_progress.parent.mkdir(parents=True, exist_ok=True)
-    trend_progress.write_text(
-        json.dumps(
-            {
-                "trader_type": "trend",
-                "status": "running",
-                "stage": "eval",
-                "updated_at_utc": "2026-06-04T08:38:23Z",
-            }
-        ),
-        encoding="utf-8",
+    json_file_writer(
+        trend_progress,
+        {
+            "trader_type": "trend",
+            "status": "running",
+            "stage": "eval",
+            "updated_at_utc": "2026-06-04T08:38:23Z",
+        },
     )
 
     out = m.build_rl_optuna_batch_progress(
@@ -185,16 +180,14 @@ def test_write_rl_optuna_batch_progress_artifact(tmp_path: Path) -> None:
 def test_build_rl_optuna_batch_progress_marks_stale_running_when_progress_is_corrupted_and_no_active_tasks(
     tmp_path: Path,
     monkeypatch,
+    json_file_writer: JsonFileWriter,
 ) -> None:
     repo_root = tmp_path / "repo"
     runtime_root = repo_root / "runtime_data"
     batch_id = "optuna_batch_rl4trader_formal_nt43_money_primary_pertrader_wide_v3_20260614_021132"
     batch_root = runtime_root / "experiments" / "optuna_batch" / batch_id
     batch_root.mkdir(parents=True, exist_ok=True)
-    (batch_root / "summary.json").write_text(
-        json.dumps({"status": "running"}, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    json_file_writer(batch_root / "summary.json", {"status": "running"})
 
     trend_root = runtime_root / "experiments" / "optuna" / "optuna_trend_rl4trader_formal_nt43_money_primary_pertrader_wide_v3_20260614_021138"
     _seed_study_db(trend_root / "study.sqlite3", completed=[(0, 0.01)], running=[1])
@@ -221,17 +214,17 @@ def test_build_rl_optuna_batch_progress_marks_stale_running_when_progress_is_cor
     assert trend["runtime_health"] == "stale_running_progress_corrupted"
 
 
-def test_resolve_latest_batch_id_prefers_newer_active_batch_dir_over_stale_last_pointer(tmp_path: Path) -> None:
+def test_resolve_latest_batch_id_prefers_newer_active_batch_dir_over_stale_last_pointer(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     runtime_root = tmp_path / "runtime_data"
     batch_root = runtime_root / "experiments" / "optuna_batch"
     batch_root.mkdir(parents=True, exist_ok=True)
 
     old_batch = batch_root / "optuna_batch_rl4trader_formal_delta_hb_nt7_20260605_102155"
     old_batch.mkdir(parents=True, exist_ok=True)
-    (batch_root / "optuna_batch_last.json").write_text(
-        json.dumps({"batch_id": old_batch.name}, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    json_file_writer(batch_root / "optuna_batch_last.json", {"batch_id": old_batch.name})
     old_mtime = (batch_root / "optuna_batch_last.json").stat().st_mtime
     os.utime(batch_root / "optuna_batch_last.json", (old_mtime - 60, old_mtime - 60))
 

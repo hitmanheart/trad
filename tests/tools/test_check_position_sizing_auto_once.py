@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 import tools.checks.check_position_sizing_auto_once as tool
+from tests.fixtures.common import write_json_test_file
 
 
 def _raise_if_called(**_: Any) -> None:
@@ -85,28 +86,25 @@ def test_allows_default_isolated_out_root(tmp_path: Path, monkeypatch: pytest.Mo
     def _fake_generate(**kwargs: Any) -> None:
         out_dir = tmp_path / str(kwargs["output_dir"])
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "trading_plan_default.json").write_text(
-            json.dumps(
-                {
-                    "diagnostics": {
-                        "position_sizing": {
-                            "mode_requested": "auto",
-                            "mode_effective": "bayes_kelly",
-                            "apply_mode_effective": "enforce",
-                            "status": "success",
-                            "inputs": {
-                                "mode_policy_status": "success",
-                                "mode_policy_mode_selected": "bayes_kelly",
-                                "mode_policy_reason": "test",
-                            },
-                        }
-                    },
-                    "signals": [],
-                    "trading_plan": {"status": "ok"},
+        write_json_test_file(
+            out_dir / "trading_plan_default.json",
+            {
+                "diagnostics": {
+                    "position_sizing": {
+                        "mode_requested": "auto",
+                        "mode_effective": "bayes_kelly",
+                        "apply_mode_effective": "enforce",
+                        "status": "success",
+                        "inputs": {
+                            "mode_policy_status": "success",
+                            "mode_policy_mode_selected": "bayes_kelly",
+                            "mode_policy_reason": "test",
+                        },
+                    }
                 },
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
+                "signals": [],
+                "trading_plan": {"status": "ok"},
+            },
         )
 
     monkeypatch.setattr(tool, "generate_trading_plan_for_date", _fake_generate)

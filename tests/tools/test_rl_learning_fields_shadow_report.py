@@ -18,12 +18,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from tests.fixtures.common import write_json_test_file as _write_json
 from tools import write_rl_learning_fields_shadow_report as tool
-
-
-def _write_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def test_build_shadow_report_selects_latest_ready_run_and_cross_trader(tmp_path, monkeypatch) -> None:

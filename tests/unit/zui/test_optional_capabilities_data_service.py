@@ -8,21 +8,17 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+from tests.fixtures.common import write_json_test_file as _write_json
 from zui.services.optional_capabilities_data_service import build_optional_capabilities_view_model
-
-
-def _write_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path: Path, monkeypatch) -> None:
     repo_root = tmp_path / "repo"
     runtime_root = repo_root / "runtime_data"
     optuna_batch_last = runtime_root / "experiments" / "optuna_batch" / "optuna_batch_last.json"
+    optuna_batch_last_completed = runtime_root / "experiments" / "optuna_batch" / "optuna_batch_last_completed.json"
     optuna_last = runtime_root / "experiments" / "optuna" / "optuna_research_last.json"
     optuna_lgbm_last = runtime_root / "experiments" / "optuna_lgbm" / "optuna_lgbm_research_last.json"
     quantstats_last = runtime_root / "experiments" / "quantstats" / "quantstats_readonly_last.json"
@@ -128,8 +124,17 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
         {
             "status": "not_ready",
             "generated_at_utc": "2026-06-03T01:08:00+00:00",
+            "readiness_batch_source": "last_completed_batch",
             "latest_optuna_batch": {
                 "batch_id": "optuna_batch_rl_demo",
+            },
+            "last_completed_optuna_batch": {
+                "batch_id": "optuna_batch_rl_demo_completed",
+                "status": "completed",
+            },
+            "batch_used_for_readiness": {
+                "batch_id": "optuna_batch_rl_demo_completed",
+                "status": "completed",
             },
             "scheduler_iofast_scan": {
                 "status": "busy",
@@ -147,6 +152,8 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
         {
             "status": "completed",
             "batch_id": "optuna_batch_rl_demo",
+            "trace_id": "optuna_batch_rl_demo:abcd1234",
+            "request_fingerprint": "abcd1234",
             "study_tag": "rl_batch",
             "trader_types": ["stable", "trend"],
             "completed_trader_count": 2,
@@ -170,6 +177,47 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
                 "summary_path": "runtime_data/experiments/optuna_batch/optuna_batch_rl_demo/summary.json",
                 "manifest_path": "runtime_data/experiments/optuna_batch/optuna_batch_rl_demo/manifest.json",
                 "report_summary_path": "reports/research/optuna_batch/optuna_batch_rl_demo/summary.json",
+            },
+            "trader_runs": [
+                {
+                    "trader_type": "stable",
+                    "returncode": 0,
+                    "summary_path": optuna_batch_stable_summary_container_path,
+                    "best_value": 0.11,
+                    "holding_alignment_status": "aligned",
+                    "best_trial_selection_reason": "secondary_acceptance_preferred",
+                },
+                {
+                    "trader_type": "trend",
+                    "returncode": 0,
+                    "summary_path": optuna_batch_trend_summary_container_path,
+                    "best_value": 0.07,
+                    "holding_alignment_status": "shorter_than_style_band",
+                    "best_trial_selection_reason": "objective_only_no_secondary_acceptance_pass",
+                },
+            ],
+        },
+    )
+    _write_json(
+        optuna_batch_last_completed,
+        {
+            "status": "completed",
+            "batch_id": "optuna_batch_rl_demo_completed",
+            "trace_id": "optuna_batch_rl_demo_completed:efgh5678",
+            "request_fingerprint": "efgh5678",
+            "study_tag": "rl_batch_completed",
+            "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+            "completed_trader_count": 4,
+            "failed_trader_count": 0,
+            "generated_at_utc": "2026-06-03T00:59:00+00:00",
+            "aggregate": {
+                "aligned_best_trial_count": 1,
+                "quality_gate_passed_count": 1,
+            },
+            "artifacts": {
+                "summary_path": "runtime_data/experiments/optuna_batch/optuna_batch_rl_demo_completed/summary.json",
+                "manifest_path": "runtime_data/experiments/optuna_batch/optuna_batch_rl_demo_completed/manifest.json",
+                "report_summary_path": "reports/research/optuna_batch/optuna_batch_rl_demo_completed/summary.json",
             },
             "trader_runs": [
                 {
@@ -489,9 +537,15 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
     assert out["legacy_hpo"]["physical_delete_keep_for_research_reuse"] == ["hpo_settings.direction 继续保留"]
     assert out["legacy_hpo"]["physical_delete_candidate_config_field_cleanup"] == ["param_space.env_config 可列为删除候选"]
     assert out["rl_optuna_batch_readiness"]["status"] == "not_ready"
+    assert out["rl_optuna_batch_readiness"]["readiness_batch_source"] == "last_completed_batch"
     assert out["rl_optuna_batch_readiness"]["scheduler_iofast_scan"]["status"] == "busy"
+    assert out["rl_optuna_batch_readiness"]["last_completed_optuna_batch"]["batch_id"] == "optuna_batch_rl_demo_completed"
+    assert out["rl_optuna_batch_readiness"]["batch_used_for_readiness"]["batch_id"] == "optuna_batch_rl_demo_completed"
     assert "scheduler_iofast_busy_with_conflicting_tasks" in out["rl_optuna_batch_readiness"]["blockers"]
     assert out["optuna_batch_latest"]["batch_id"] == "optuna_batch_rl_demo"
+    assert out["optuna_batch_latest"]["request_fingerprint"] == "abcd1234"
+    assert out["optuna_batch_last_completed"]["batch_id"] == "optuna_batch_rl_demo_completed"
+    assert out["optuna_batch_last_completed"]["request_fingerprint"] == "efgh5678"
     assert out["optuna_batch_latest"]["diagnostics"]["effective_max_parallel_traders"] == 2
     assert out["optuna_batch_latest"]["diagnostics"]["aligned_best_trial_count"] == 1
     assert out["optuna_batch_latest"]["diagnostics"]["registry_aligned_trader_count"] == 1

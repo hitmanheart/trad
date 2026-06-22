@@ -8,16 +8,18 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.fixtures.common import JsonFileWriter
+
 
 def test_generate_trading_policy_tuning_gate_preview_report(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    json_file_writer: JsonFileWriter,
 ) -> None:
     import tools.diagnostics.trading_policy_tuning_gate_preview as mod
 
@@ -53,18 +55,14 @@ def test_generate_trading_policy_tuning_gate_preview_report(
         },
         "facts_only": True,
     }
-    (tmp_path / "trading_policy_tuning_last.json").write_text(
-        json.dumps(tuning, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    json_file_writer(tmp_path / "trading_policy_tuning_last.json", tuning)
 
     # Provide rootcause_last (low exposure)
     rootcause = {
         "summary": {"main_bottleneck_guess": "trading_policy_cash_throttle", "key_numbers": {"policy_ratio_after_over_before_p50_b": 0.16}},
         "facts_only": True,
     }
-    (tmp_path / "position_sizing_rootcause_last.json").write_text(
-        json.dumps(rootcause, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    json_file_writer(tmp_path / "position_sizing_rootcause_last.json", rootcause)
 
     out = mod.generate_trading_policy_tuning_gate_preview_report(
         tuning_last_path=str(tmp_path / "trading_policy_tuning_last.json"),

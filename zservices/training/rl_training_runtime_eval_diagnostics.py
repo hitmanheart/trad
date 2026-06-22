@@ -162,6 +162,31 @@ def _build_post_eval_gate_and_compare_payloads(
         quality_passed=bool(quality_passed),
         evidence_gate=dict(evidence_gate),
     )
+    challenger_compare_summary["evaluation_engine_family"] = "sb3_rollout_env"
+    challenger_compare_summary["production_reference_engine_family"] = (
+        "unified_training_evaluator_real_daily_backtest"
+    )
+    challenger_compare_summary["formal_reference_eval"] = {
+        "status": "not_run",
+        "reason": "research_only_formal_reference_sidecar_not_yet_integrated",
+        "engine_family": "unified_training_evaluator_real_daily_backtest",
+        "source": "pending_sidecar",
+        "facts_only": True,
+    }
+    challenger_compare_summary["evaluation_alignment_review"] = {
+        "status": "production_reference_pending",
+        "facts_only": True,
+        "current_eval_engine_family": "sb3_rollout_env",
+        "current_eval_engine_scope": "training_post_eval_and_challenger_compare_summary",
+        "current_eval_engine_detail": "stable_baselines3.model.predict + training_env.step",
+        "production_reference_engine_family": "unified_training_evaluator_real_daily_backtest",
+        "production_reference_engine_scope": "formal_offline_eval_and_production_aligned_replay",
+        "production_reference_engine_detail": "UnifiedTrainingEvaluator(EvaluationRequest) + real_daily_backtest(T+1 open)",
+        "formal_reference_eval_status": "not_run",
+        "formal_reference_eval_reason": "research_only_formal_reference_sidecar_not_yet_integrated",
+        "sorting_guidance": "do_not_read_sb3_rollout_compare_score_as_formal_money_equivalent",
+        "next_action": "integrate_research_only_formal_reference_sidecar",
+    }
     challenger_compare_summary["trader_type"] = str(trader_type or meta.get("trader_type") or "")
     recent_compare_summary = build_eval_compare_summary_fn(
         eval_metrics=(recent_eval_metrics if isinstance(recent_eval_metrics, dict) else eval_metrics),

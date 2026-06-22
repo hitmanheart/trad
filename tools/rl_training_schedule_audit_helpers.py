@@ -380,7 +380,7 @@ def _refresh_training_plan_inputs_for_window_end(
     as_of_date: str,
     stale_traders: list[str],
 ) -> dict[str, Any]:
-    from zservices.trading.trading_plan_backfill_service import backfill_missing_trader_plans
+    from zservices.trading.replay.index_service import backfill_missing_trader_plans
     from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
 
     ordered_traders = _normalize_refresh_trader_order(stale_traders)

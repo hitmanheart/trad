@@ -114,7 +114,12 @@
   - 关键边界：
     - 默认不覆盖 `trading_plan_offline_eval_last.json`；
     - 默认不伪造缺件；
-    - 默认 `alignment_mode=historical-baseline`；
+    - `alignment_mode` 当前不要依赖隐含默认值理解业务语义：
+      - service `ProductionAlignedReplayRequest` 默认仍是 `historical-baseline`
+      - CLI `tools/run_production_aligned_replay.py` 默认已显式收口到 `formal-current`
+    - 当前执行纪律：
+      - 普通历史证据回放，显式写 `alignment_mode=historical-baseline`
+      - 任何要表达“按当前正式主链公平 compare / confirm”的回放，显式写 `alignment_mode=formal-current`
     - 只有显式要求 `alignment_mode=formal-current` 时，`historical_artifacts_only` 才会被拦下；人话：普通历史证据回放默认可以直接读，但如果你说"我要按当前正式主链对齐重放"，那就必须改走 current-formal 的重建模式。
     - `rebuild_missing_artifacts` 也只允许复用正式计划生成主链补缺口。
     - `rebuild_all_with_current_incumbents` 的研究/runtime 证据必须写在回放自己的隔离 `runtime_data/` 下；历史日生成计划时，不得读取正式全局 `runtime_data/trading_plan_offline_eval_last.json` 或 `runtime_data/trading_plan_arbitration_weights_last.json` 来给历史 Team Gate 调权。
@@ -220,6 +225,8 @@
   - 入口：`zservices/training/rl_training_runtime.py`
   - 适用场景：训练、快速试验、策略归因
   - 关键边界：不直接代表最终真实赚钱结论
+  - 固定读法：训练后 `compare_summary` 当前必须显式带上 `evaluation_engine_family=sb3_rollout_env`、`production_reference_engine_family=unified_training_evaluator_real_daily_backtest`；若 `formal_reference_eval.status=not_run`，只能读成“训练尺与正式参考尺尚未桥接完成”，不得把训练 compare score 直接当正式真钱等价分数。
+  - Sidecar 契约：当训练 run 已完成 artifact 保存后，研究链会在对应 `run_dir/formal_reference_eval/` 下生成 `formal_reference_eval_request.json` 与 `trader_rl_serving_registry_override.json`；它们只表示“后续如何用 production_aligned_replay 跑一份 research-only formal reference”，不是已经跑完的正式证据。
 
 - **选股弱组修复 / 对照重训**
   - 入口：

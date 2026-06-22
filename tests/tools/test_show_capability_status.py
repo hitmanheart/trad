@@ -12,10 +12,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from tests.fixtures.common import JsonFileWriter
 from tools.diagnostics import show_capability_status as m
 
 
-def _build_min_repo(tmp_path: Path) -> Path:
+def _build_min_repo(tmp_path: Path, write_json: JsonFileWriter) -> Path:
     (tmp_path / "zinfra" / "interfaces").mkdir(parents=True, exist_ok=True)
     (tmp_path / "zcore" / "interfaces").mkdir(parents=True, exist_ok=True)
     (tmp_path / "config").mkdir(parents=True, exist_ok=True)
@@ -52,36 +53,31 @@ def _build_min_repo(tmp_path: Path) -> Path:
         'config_data["hpo"] = hpo_data\n',
         encoding="utf-8",
     )
-    (tmp_path / "config" / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {
-                    "study_name": "demo",
-                    "storage": "sqlite:///demo.db",
-                    "direction": "maximize",
-                    "n_trials": 10,
-                    "timeout": None,
-                    "n_jobs": 1,
-                    "load_if_exists": True,
-                    "results_path": "hpo_results/demo",
-                },
-                "strategy_to_optimize": "trader_opportunistic",
-                "param_space": {
-                    "env_config": {"window_size": {"type": "int", "low": 5, "high": 30}},
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-3},
-                        "batch_size": {"type": "categorical", "values": [32, 64]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 20},
-                        "n_steps": {"type": "int", "low": 1024, "high": 4096},
-                    },
-                    "action_discretization": {"buy_threshold": {"type": "float", "low": 0.1, "high": 0.5}},
-                },
+    write_json(
+        tmp_path / "config" / "optuna_research_config.json",
+        {
+            "hpo_settings": {
+                "study_name": "demo",
+                "storage": "sqlite:///demo.db",
+                "direction": "maximize",
+                "n_trials": 10,
+                "timeout": None,
+                "n_jobs": 1,
+                "load_if_exists": True,
+                "results_path": "hpo_results/demo",
             },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+            "strategy_to_optimize": "trader_opportunistic",
+            "param_space": {
+                "env_config": {"window_size": {"type": "int", "low": 5, "high": 30}},
+                "ppo_train_config": {
+                    "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-3},
+                    "batch_size": {"type": "categorical", "values": [32, 64]},
+                    "n_epochs": {"type": "int", "low": 5, "high": 20},
+                    "n_steps": {"type": "int", "low": 1024, "high": 4096},
+                },
+                "action_discretization": {"buy_threshold": {"type": "float", "low": 0.1, "high": 0.5}},
+            },
+        },
     )
     (tmp_path / "tests" / "unit" / "zservices" / "test_production_import_surface_guard.py").write_text(
         'forbidden = ["optuna", "quantstats"]\n',
@@ -90,8 +86,12 @@ def _build_min_repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_build_capability_status_reports_legacy_hpo_and_fixed_entries(tmp_path: Path, monkeypatch) -> None:
-    repo_root = _build_min_repo(tmp_path)
+def test_build_capability_status_reports_legacy_hpo_and_fixed_entries(
+    tmp_path: Path,
+    monkeypatch,
+    json_file_writer: JsonFileWriter,
+) -> None:
+    repo_root = _build_min_repo(tmp_path, json_file_writer)
     runtime_root = repo_root / "runtime_data"
     monkeypatch.setattr(
         m,
@@ -151,8 +151,13 @@ def test_write_capability_status_artifact_writes_runtime_tmp_json(tmp_path: Path
     assert payload["capabilities"][0]["capability_id"] == "pandera_dataframe_validation"
 
 
-def test_main_json_output_supports_repo_root_and_write_json(tmp_path: Path, monkeypatch, capsys) -> None:
-    repo_root = _build_min_repo(tmp_path / "repo")
+def test_main_json_output_supports_repo_root_and_write_json(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+    json_file_writer: JsonFileWriter,
+) -> None:
+    repo_root = _build_min_repo(tmp_path / "repo", json_file_writer)
     runtime_root = repo_root / "runtime_data"
     monkeypatch.setattr(m, "_module_available", lambda _name: False)
     monkeypatch.setattr(
@@ -184,8 +189,9 @@ def test_main_json_output_supports_repo_root_and_write_json(tmp_path: Path, monk
 def test_build_capability_status_marks_retired_legacy_entrypoint_when_marker_present(
     tmp_path: Path,
     monkeypatch,
+    json_file_writer: JsonFileWriter,
 ) -> None:
-    repo_root = _build_min_repo(tmp_path / "repo_retired")
+    repo_root = _build_min_repo(tmp_path / "repo_retired", json_file_writer)
     runtime_root = repo_root / "runtime_data"
     (repo_root / "app.py").write_text(
         "\n".join(

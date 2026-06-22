@@ -6,9 +6,9 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+from tests.fixtures.common import JsonFileWriter
 from zui.pages.cloud_review_settings_page import (
     _build_auto_send_help_text,
     _build_delivery_notice,
@@ -71,20 +71,21 @@ def test_build_auto_send_help_text_mentions_real_auto_conditions() -> None:
     assert "source_signature" in text
 
 
-def test_build_scene_workbench_rows_marks_recommended_when_upstream_newer(tmp_path: Path) -> None:
+def test_build_scene_workbench_rows_marks_recommended_when_upstream_newer(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     runtime_root = tmp_path / "runtime_data"
     review_root = runtime_root / "review"
-    review_root.mkdir(parents=True, exist_ok=True)
 
-    (review_root / "review_case_pack_last.json").write_text(
-        json.dumps({"generated_at": "2026-04-09T10:00:00+00:00", "status": "ok"}, ensure_ascii=False),
-        encoding="utf-8",
+    json_file_writer(
+        review_root / "review_case_pack_last.json",
+        {"generated_at": "2026-04-09T10:00:00+00:00", "status": "ok"},
     )
     scene_last_dir = review_root / "cloud_review_scene_last"
-    scene_last_dir.mkdir(parents=True, exist_ok=True)
-    (scene_last_dir / "governance_case.json").write_text(
-        json.dumps({"generated_at": "2026-04-08T10:00:00+00:00", "status": "ok"}, ensure_ascii=False),
-        encoding="utf-8",
+    json_file_writer(
+        scene_last_dir / "governance_case.json",
+        {"generated_at": "2026-04-08T10:00:00+00:00", "status": "ok"},
     )
 
     rows = _build_scene_workbench_rows(runtime_root=runtime_root, review_root=review_root)
@@ -98,34 +99,30 @@ def test_build_scene_workbench_rows_marks_recommended_when_upstream_newer(tmp_pa
     assert "真实交易窗口独立上游 SSOT 尚未接好" in str(live_trading["recommend_text"])
 
 
-def test_build_scene_workbench_rows_training_post_eval_prefers_formal_batch_last(tmp_path: Path) -> None:
+def test_build_scene_workbench_rows_training_post_eval_prefers_formal_batch_last(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     runtime_root = tmp_path / "runtime_data"
     review_root = runtime_root / "review"
     review_root.mkdir(parents=True, exist_ok=True)
     tmp_dir = runtime_root / "tmp"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
 
-    (tmp_dir / "rl_training_batch_last.json").write_text(
-        json.dumps(
-            {
-                "status": "success",
-                "finished_at_utc": "2026-05-27T12:00:00+00:00",
-                "batch_id": "formal_batch_demo",
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+    json_file_writer(
+        tmp_dir / "rl_training_batch_last.json",
+        {
+            "status": "success",
+            "finished_at_utc": "2026-05-27T12:00:00+00:00",
+            "batch_id": "formal_batch_demo",
+        },
     )
-    (tmp_dir / "rl_high_budget_training_last.json").write_text(
-        json.dumps(
-            {
-                "status": "success",
-                "finished_at_utc": "2026-05-26T12:00:00+00:00",
-                "batch_id": "legacy_manual_demo",
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+    json_file_writer(
+        tmp_dir / "rl_high_budget_training_last.json",
+        {
+            "status": "success",
+            "finished_at_utc": "2026-05-26T12:00:00+00:00",
+            "batch_id": "legacy_manual_demo",
+        },
     )
 
     rows = _build_scene_workbench_rows(runtime_root=runtime_root, review_root=review_root)
@@ -138,47 +135,41 @@ def test_build_scene_workbench_rows_training_post_eval_prefers_formal_batch_last
 
 def test_build_scene_workbench_rows_training_post_eval_prefers_mainline_batch_over_evidence_latest(
     tmp_path: Path,
+    json_file_writer: JsonFileWriter,
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
     review_root = runtime_root / "review"
     review_root.mkdir(parents=True, exist_ok=True)
     tmp_dir = runtime_root / "tmp"
     batch_dir = tmp_dir / "rl_training_batch"
-    batch_dir.mkdir(parents=True, exist_ok=True)
 
-    (tmp_dir / "rl_training_batch_last.json").write_text(
-        json.dumps(
-            {
-                "status": "finished",
-                "finished_at_utc": "2026-05-28T12:00:00+00:00",
-                "batch_id": "evidence_batch_demo",
-                "mode": "formal",
-                "results_by_trader_type": {
-                    "explorer": {
-                        "planned": {"meta": {"request_purpose": "explorer_same_day_current_formal_baseline_evidence"}}
-                    }
-                },
+    json_file_writer(
+        tmp_dir / "rl_training_batch_last.json",
+        {
+            "status": "finished",
+            "finished_at_utc": "2026-05-28T12:00:00+00:00",
+            "batch_id": "evidence_batch_demo",
+            "mode": "formal",
+            "results_by_trader_type": {
+                "explorer": {
+                    "planned": {"meta": {"request_purpose": "explorer_same_day_current_formal_baseline_evidence"}}
+                }
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+        },
     )
-    (batch_dir / "mainline_batch.json").write_text(
-        json.dumps(
-            {
-                "status": "finished",
-                "finished_at_utc": "2026-05-27T12:00:00+00:00",
-                "batch_id": "formal_batch_demo",
-                "mode": "formal",
-                "results_by_trader_type": {
-                    "stable": {
-                        "planned": {"meta": {"request_purpose": "periodic_scratch_challenger"}}
-                    }
-                },
+    json_file_writer(
+        batch_dir / "mainline_batch.json",
+        {
+            "status": "finished",
+            "finished_at_utc": "2026-05-27T12:00:00+00:00",
+            "batch_id": "formal_batch_demo",
+            "mode": "formal",
+            "results_by_trader_type": {
+                "stable": {
+                    "planned": {"meta": {"request_purpose": "periodic_scratch_challenger"}}
+                }
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+        },
     )
 
     rows = _build_scene_workbench_rows(runtime_root=runtime_root, review_root=review_root)

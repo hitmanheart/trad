@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import importlib
-import json
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any, cast
@@ -16,6 +15,7 @@ import pytest
 
 import zui.pages.structure_intent_display as structure_display
 import zui.pages.trading_plan_page as page
+from tests.fixtures.common import write_json_test_file
 
 
 def test_build_h2_soft_gate_ui_readout_marks_profitability_advisory_as_soft_prompt() -> None:
@@ -119,48 +119,44 @@ def test_render_plan_evidence_shows_structure_intent_research_summary(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     brief_path = tmp_path / "runtime_data" / "trading_plan_brief_last.json"
-    brief_path.parent.mkdir(parents=True, exist_ok=True)
-    brief_path.write_text(
-        json.dumps(
-            {
-                "as_of_date": "2026-05-12",
-                "generated_at": "2026-05-12T16:00:00+08:00",
-                "structure_intent_research_summary": {
-                    "status": "ready",
-                    "mode": "phase1b_scores",
-                    "research_only": True,
-                    "formal_use_allowed": False,
-                    "phase1c_allowed": True,
-                    "score_acceptance_status": "passed",
-                    "window_count_ready": 6,
-                    "producer_task_type": "structure_intent_report_refresh",
-                    "score_rows": {
-                        "pullback_quality": {
-                            "high_bucket_sample_count": 22,
-                            "very_low_bucket_sample_count": 18,
-                            "mean_return_spread_5d_pct": 3.2,
-                        },
-                        "startup_strength": {
-                            "high_bucket_sample_count": 20,
-                            "very_low_bucket_sample_count": 16,
-                            "mean_return_spread_5d_pct": 2.1,
-                        },
-                        "distribution_risk_score": {
-                            "high_bucket_sample_count": 19,
-                            "very_low_bucket_sample_count": 21,
-                            "mean_return_spread_5d_pct": -2.4,
-                        },
-                        "breakdown_risk_score": {
-                            "high_bucket_sample_count": 17,
-                            "very_low_bucket_sample_count": 20,
-                            "mean_return_spread_5d_pct": -1.8,
-                        },
+    write_json_test_file(
+        brief_path,
+        {
+            "as_of_date": "2026-05-12",
+            "generated_at": "2026-05-12T16:00:00+08:00",
+            "structure_intent_research_summary": {
+                "status": "ready",
+                "mode": "phase1b_scores",
+                "research_only": True,
+                "formal_use_allowed": False,
+                "phase1c_allowed": True,
+                "score_acceptance_status": "passed",
+                "window_count_ready": 6,
+                "producer_task_type": "structure_intent_report_refresh",
+                "score_rows": {
+                    "pullback_quality": {
+                        "high_bucket_sample_count": 22,
+                        "very_low_bucket_sample_count": 18,
+                        "mean_return_spread_5d_pct": 3.2,
+                    },
+                    "startup_strength": {
+                        "high_bucket_sample_count": 20,
+                        "very_low_bucket_sample_count": 16,
+                        "mean_return_spread_5d_pct": 2.1,
+                    },
+                    "distribution_risk_score": {
+                        "high_bucket_sample_count": 19,
+                        "very_low_bucket_sample_count": 21,
+                        "mean_return_spread_5d_pct": -2.4,
+                    },
+                    "breakdown_risk_score": {
+                        "high_bucket_sample_count": 17,
+                        "very_low_bucket_sample_count": 20,
+                        "mean_return_spread_5d_pct": -1.8,
                     },
                 },
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+        },
     )
 
     fake_st = _FakeStreamlit()

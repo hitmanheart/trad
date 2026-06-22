@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from tests.fixtures.common import JsonFileWriter
 from tools import render_quantstats_report as m
 
 
@@ -29,16 +30,15 @@ class _FakeQuantStatsModule:
     reports = _FakeReports()
 
 
-def _write_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-def test_render_quantstats_readonly_report_prefers_daily_returns(tmp_path: Path, monkeypatch) -> None:
+def test_render_quantstats_readonly_report_prefers_daily_returns(
+    tmp_path: Path,
+    monkeypatch,
+    json_file_writer: JsonFileWriter,
+) -> None:
     repo_root = tmp_path / "repo"
     runtime_root = repo_root / "runtime_data"
     report_path = runtime_root / "trading_plan_offline_eval_last.json"
-    _write_json(
+    json_file_writer(
         report_path,
         {
             "window_end": "2026-01-10",
@@ -93,11 +93,15 @@ def test_render_quantstats_readonly_report_prefers_daily_returns(tmp_path: Path,
     assert "rows=3" in html_path.read_text(encoding="utf-8")
 
 
-def test_render_quantstats_readonly_report_falls_back_to_portfolio_history(tmp_path: Path, monkeypatch) -> None:
+def test_render_quantstats_readonly_report_falls_back_to_portfolio_history(
+    tmp_path: Path,
+    monkeypatch,
+    json_file_writer: JsonFileWriter,
+) -> None:
     repo_root = tmp_path / "repo"
     runtime_root = repo_root / "runtime_data"
     report_path = runtime_root / "paper_trading_last.json"
-    _write_json(
+    json_file_writer(
         report_path,
         {
             "result": {
@@ -124,11 +128,16 @@ def test_render_quantstats_readonly_report_falls_back_to_portfolio_history(tmp_p
     assert summary["returns_count"] == 2
 
 
-def test_main_supports_json_output(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_main_supports_json_output(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+    json_file_writer: JsonFileWriter,
+) -> None:
     repo_root = tmp_path / "repo"
     runtime_root = repo_root / "runtime_data"
     report_path = runtime_root / "trading_plan_offline_eval_last.json"
-    _write_json(
+    json_file_writer(
         report_path,
         {
             "results": {

@@ -6,11 +6,11 @@
 - 验证页面工厂已注册新页面入口。
 """
 
-import json
 from pathlib import Path
 
 import zui.services.system_tools_data_service as data_service
 from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
+from tests.fixtures.common import write_json_test_file
 from zservices.preflight.structure_intent_phase1a_probe_service import OUT_MANIFEST_LAST
 from zui.page_factory import PageFactory
 from zui.pages.profit_path_diagnostics_page import _SOURCE_LABELS as PROFIT_PATH_SOURCE_LABELS
@@ -64,229 +64,212 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     factor_governance_path = tmp_path / "runtime_data" / "stock_selection_factor_governance_last.json"
     selector_quality_repair_path = tmp_path / "runtime_data" / "stock_selector_quality_repair_last.json"
     fix_jiaqiang_rootcause_path = tmp_path / "runtime_data" / "review" / "fix_jiaqiang_stage1_rootcause_last.json"
-    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
-    snapshot_path.write_text(
-        json.dumps(
-            {
-                "as_of_date": "2026-04-05",
-                "window_start": "2026-03-28",
-                "window_end": "2026-04-04",
-                "feature_set_version": "stock_selection_features_v5",
-                "label_family_version": "label_v7",
-                "training_profile_id": "profile_demo",
-                "source": "candidate_history_live_scores",
-                "execution_mode": "candidate_history_backfill",
-                "canonical_horizons_days": [5, 10, 20, 60],
-                "by_trader": {
-                    "stable": {
-                        "candidate_pool_stats": {
-                            "avg_candidate_count": 10.0,
-                            "min_candidate_count": 10,
-                            "max_candidate_count": 10,
-                            "coverage_days": 2,
-                        },
-                        "rank_ic_by_horizon": {
-                            "5d": {
-                                "rank_ic_mean": 0.31,
-                                "ic_ir": 2.2,
+    write_json_test_file(
+        snapshot_path,
+        {
+            "as_of_date": "2026-04-05",
+            "window_start": "2026-03-28",
+            "window_end": "2026-04-04",
+            "feature_set_version": "stock_selection_features_v5",
+            "label_family_version": "label_v7",
+            "training_profile_id": "profile_demo",
+            "source": "candidate_history_live_scores",
+            "execution_mode": "candidate_history_backfill",
+            "canonical_horizons_days": [5, 10, 20, 60],
+            "by_trader": {
+                "stable": {
+                    "candidate_pool_stats": {
+                        "avg_candidate_count": 10.0,
+                        "min_candidate_count": 10,
+                        "max_candidate_count": 10,
+                        "coverage_days": 2,
+                    },
+                    "rank_ic_by_horizon": {
+                        "5d": {
+                            "rank_ic_mean": 0.31,
+                            "ic_ir": 2.2,
+                            "positive_rate": 1.0,
+                            "coverage": 1.0,
+                            "sample_days": 2,
+                        }
+                    },
+                    "decile_spread_by_horizon": {"5d": {"spread": 0.07}},
+                    "topk_quality_by_horizon": {"5d": {"avg_return": 0.03, "q10_return": 0.01, "max_loss": -0.02}},
+                    "feature_group_ic_by_horizon": {
+                        "5d": {
+                            "stock_daily_state": {
+                                "feature_count": 2,
+                                "rank_ic_mean": 0.2,
+                                "ic_ir": 1.1,
                                 "positive_rate": 1.0,
-                                "coverage": 1.0,
-                                "sample_days": 2,
                             }
+                        }
+                    },
+                    "ic_decay_summary": "5d=0.31 | decay=mixed",
+                }
+            },
+            "metadata": {"quality_window_splits": ["val"]},
+        },
+    )
+    write_json_test_file(
+        weekly_rollup_path,
+        {
+            "status": "ok",
+            "summary": {
+                "included_snapshot_count": 3,
+                "lane_snapshot_counts": {"real_weekly": 2, "replay_weekly": 1},
+            },
+            "weekly_rows": [
+                {
+                    "lane_label": "真实周度",
+                    "week_key": "2026-W14",
+                    "trader_type": "stable",
+                    "horizon": "5d",
+                    "rank_ic_mean": 0.28,
+                }
+            ],
+            "window_summaries": [
+                {
+                    "lane_label": "真实周度",
+                    "trader_type": "stable",
+                    "horizon": "5d",
+                    "weeks_requested": 4,
+                    "avg_rank_ic_mean": 0.29,
+                }
+            ],
+        },
+    )
+    write_json_test_file(
+        regime_slice_path,
+        {
+            "status": "ok",
+            "summary": {
+                "included_snapshot_count": 2,
+                "deduped_snapshot_count": 2,
+                "slice_row_count": 1,
+            },
+            "kind_summaries": [
+                {
+                    "slice_kind_label": "市场环境",
+                    "slice_value_count": 1,
+                    "row_count": 1,
+                    "avg_rank_ic_mean": 0.3,
+                    "avg_ic_ir": 2.1,
+                }
+            ],
+            "slice_rows": [
+                {
+                    "slice_kind_label": "市场环境",
+                    "slice_value": "trend_up",
+                    "trader_type": "stable",
+                    "horizon": "5d",
+                    "rank_ic_mean": 0.3,
+                }
+            ],
+        },
+    )
+    write_json_test_file(
+        structure_intent_path,
+        {
+            "status": "ready",
+            "mode": "phase1b_scores",
+            "research_only": True,
+            "formal_use_allowed": False,
+            "coverage_ratio": 0.75,
+            "quality_status": "degraded",
+            "missing_required_features": ["stock_behavior_missing_for_trade_date"],
+            "producer_task_type": "structure_intent_report_refresh",
+            "producer_trace_id": "trace-icir-1",
+            "artifacts": {
+                "report_last": (Path("runtime_data") / FULLSCOPE_RELATIVE_PATH).as_posix(),
+                "manifest_last": OUT_MANIFEST_LAST.as_posix(),
+            },
+            "results": {
+                "window_count_requested": 8,
+                "window_count_ready": 6,
+                "score_acceptance_read": {
+                    "status": "passed",
+                    "phase1c_allowed": True,
+                    "score_rows": {
+                        "pullback_quality": {
+                            "high_bucket_sample_count": 22,
+                            "very_low_bucket_sample_count": 18,
+                            "mean_return_spread_5d_pct": 3.2,
+                            "path_stat_confidence": 0.88,
+                            "path_stat_confidence_bucket": "high",
                         },
-                        "decile_spread_by_horizon": {"5d": {"spread": 0.07}},
-                        "topk_quality_by_horizon": {"5d": {"avg_return": 0.03, "q10_return": 0.01, "max_loss": -0.02}},
-                        "feature_group_ic_by_horizon": {
-                            "5d": {
-                                "stock_daily_state": {
-                                    "feature_count": 2,
-                                    "rank_ic_mean": 0.2,
-                                    "ic_ir": 1.1,
-                                    "positive_rate": 1.0,
-                                }
-                            }
+                        "startup_strength": {
+                            "high_bucket_sample_count": 20,
+                            "very_low_bucket_sample_count": 16,
+                            "mean_return_spread_5d_pct": 2.1,
+                            "path_stat_confidence": 0.62,
+                            "path_stat_confidence_bucket": "medium",
                         },
-                        "ic_decay_summary": "5d=0.31 | decay=mixed",
-                    }
-                },
-                "metadata": {"quality_window_splits": ["val"]},
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    weekly_rollup_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "summary": {
-                    "included_snapshot_count": 3,
-                    "lane_snapshot_counts": {"real_weekly": 2, "replay_weekly": 1},
-                },
-                "weekly_rows": [
-                    {
-                        "lane_label": "真实周度",
-                        "week_key": "2026-W14",
-                        "trader_type": "stable",
-                        "horizon": "5d",
-                        "rank_ic_mean": 0.28,
-                    }
-                ],
-                "window_summaries": [
-                    {
-                        "lane_label": "真实周度",
-                        "trader_type": "stable",
-                        "horizon": "5d",
-                        "weeks_requested": 4,
-                        "avg_rank_ic_mean": 0.29,
-                    }
-                ],
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    regime_slice_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "summary": {
-                    "included_snapshot_count": 2,
-                    "deduped_snapshot_count": 2,
-                    "slice_row_count": 1,
-                },
-                "kind_summaries": [
-                    {
-                        "slice_kind_label": "市场环境",
-                        "slice_value_count": 1,
-                        "row_count": 1,
-                        "avg_rank_ic_mean": 0.3,
-                        "avg_ic_ir": 2.1,
-                    }
-                ],
-                "slice_rows": [
-                    {
-                        "slice_kind_label": "市场环境",
-                        "slice_value": "trend_up",
-                        "trader_type": "stable",
-                        "horizon": "5d",
-                        "rank_ic_mean": 0.3,
-                    }
-                ],
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    structure_intent_path.parent.mkdir(parents=True, exist_ok=True)
-    structure_intent_path.write_text(
-        json.dumps(
-            {
-                "status": "ready",
-                "mode": "phase1b_scores",
-                "research_only": True,
-                "formal_use_allowed": False,
-                "coverage_ratio": 0.75,
-                "quality_status": "degraded",
-                "missing_required_features": ["stock_behavior_missing_for_trade_date"],
-                "producer_task_type": "structure_intent_report_refresh",
-                "producer_trace_id": "trace-icir-1",
-                "artifacts": {
-                    "report_last": (Path("runtime_data") / FULLSCOPE_RELATIVE_PATH).as_posix(),
-                    "manifest_last": OUT_MANIFEST_LAST.as_posix(),
-                },
-                "results": {
-                    "window_count_requested": 8,
-                    "window_count_ready": 6,
-                    "score_acceptance_read": {
-                        "status": "passed",
-                        "phase1c_allowed": True,
-                        "score_rows": {
-                            "pullback_quality": {
-                                "high_bucket_sample_count": 22,
-                                "very_low_bucket_sample_count": 18,
-                                "mean_return_spread_5d_pct": 3.2,
-                                "path_stat_confidence": 0.88,
-                                "path_stat_confidence_bucket": "high",
-                            },
-                            "startup_strength": {
-                                "high_bucket_sample_count": 20,
-                                "very_low_bucket_sample_count": 16,
-                                "mean_return_spread_5d_pct": 2.1,
-                                "path_stat_confidence": 0.62,
-                                "path_stat_confidence_bucket": "medium",
-                            },
-                            "distribution_risk_score": {
-                                "high_bucket_sample_count": 19,
-                                "very_low_bucket_sample_count": 21,
-                                "mean_return_spread_5d_pct": -2.4,
-                                "path_stat_confidence": 0.73,
-                                "path_stat_confidence_bucket": "medium",
-                            },
-                            "breakdown_risk_score": {
-                                "high_bucket_sample_count": 17,
-                                "very_low_bucket_sample_count": 20,
-                                "mean_return_spread_5d_pct": -1.8,
-                                "path_stat_confidence": 0.31,
-                                "path_stat_confidence_bucket": "low",
-                            },
+                        "distribution_risk_score": {
+                            "high_bucket_sample_count": 19,
+                            "very_low_bucket_sample_count": 21,
+                            "mean_return_spread_5d_pct": -2.4,
+                            "path_stat_confidence": 0.73,
+                            "path_stat_confidence_bucket": "medium",
+                        },
+                        "breakdown_risk_score": {
+                            "high_bucket_sample_count": 17,
+                            "very_low_bucket_sample_count": 20,
+                            "mean_return_spread_5d_pct": -1.8,
+                            "path_stat_confidence": 0.31,
+                            "path_stat_confidence_bucket": "low",
                         },
                     },
                 },
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+        },
     )
-    factor_governance_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "summary": {
-                    "feature_group_snapshot_count": 1,
-                    "group_rollup_count": 1,
-                    "claim_boundary": "只读",
-                },
-                "current_market_context": {
-                    "market_environment": "legacy_bull",
-                    "market_trend_direction": "legacy_up",
-                    "market_risk_level": "legacy_low",
-                    "probability_top1": "trend_up",
-                    "probability_top1_probability": 0.42,
-                    "probability_top2_margin": 0.08,
-                    "probability_market_top2_margin_scope": "legacy_cross_axis_five_label_compatibility",
-                    "probability_direction_top1": "trend_up",
-                    "probability_direction_top2_margin": 0.31,
-                    "probability_volatility_top1": "low_volatility",
-                    "probability_volatility_top2_margin": 0.44,
-                    "probability_combined_state": "trend_up+low_volatility",
-                    "probability_entropy": 1.31,
-                },
-                "group_rollups": [
-                    {
-                        "group_name": "stock_daily_state",
-                        "readonly_governance_code": "keep_observe",
-                        "avg_rank_ic_mean": 0.04,
-                        "avg_ic_ir": 0.8,
-                        "latest_as_of_date": "2026-04-05",
-                    }
-                ],
-                "detail_rows": [
-                    {
-                        "group_name": "stock_daily_state",
-                        "trader_type": "stable",
-                        "horizon": "5d",
-                        "readonly_governance_code": "keep_observe",
-                    }
-                ],
+    write_json_test_file(
+        factor_governance_path,
+        {
+            "status": "ok",
+            "summary": {
+                "feature_group_snapshot_count": 1,
+                "group_rollup_count": 1,
+                "claim_boundary": "只读",
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+            "current_market_context": {
+                "market_environment": "legacy_bull",
+                "market_trend_direction": "legacy_up",
+                "market_risk_level": "legacy_low",
+                "probability_top1": "trend_up",
+                "probability_top1_probability": 0.42,
+                "probability_top2_margin": 0.08,
+                "probability_market_top2_margin_scope": "legacy_cross_axis_five_label_compatibility",
+                "probability_direction_top1": "trend_up",
+                "probability_direction_top2_margin": 0.31,
+                "probability_volatility_top1": "low_volatility",
+                "probability_volatility_top2_margin": 0.44,
+                "probability_combined_state": "trend_up+low_volatility",
+                "probability_entropy": 1.31,
+            },
+            "group_rollups": [
+                {
+                    "group_name": "stock_daily_state",
+                    "readonly_governance_code": "keep_observe",
+                    "avg_rank_ic_mean": 0.04,
+                    "avg_ic_ir": 0.8,
+                    "latest_as_of_date": "2026-04-05",
+                }
+            ],
+            "detail_rows": [
+                {
+                    "group_name": "stock_daily_state",
+                    "trader_type": "stable",
+                    "horizon": "5d",
+                    "readonly_governance_code": "keep_observe",
+                }
+            ],
+        },
     )
-    selector_quality_repair_path.write_text(
-        json.dumps(
-            {
+    write_json_test_file(
+        selector_quality_repair_path,
+        {
                 "status": "review_required",
                 "inputs": {
                     "paired_control_history_keep_runs": 6,
@@ -360,39 +343,32 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
                     "kept_paired_control_run_ids": ["pair_demo_scope_001"],
                     "pruned_shared_dataset_cache_dirs": [],
                 },
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+        },
     )
-    fix_jiaqiang_rootcause_path.parent.mkdir(parents=True, exist_ok=True)
-    fix_jiaqiang_rootcause_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "homogeneity_section": {
-                    "trader_style_divergence_facts": {
-                        "selector_divergence_status": "diverged",
-                        "official_divergence_status": "partially_diverged",
-                    },
-                    "trader_style_divergence_review_readiness": {
-                        "status": "blocked_latest_official_sample_without_symbols",
-                        "summary_line": "latest official 当前无票可比；最近一次 informative 样本只作为历史参考。",
-                        "next_focus": "wait_next_official_signal",
-                        "official_latest_symbol_count_total": 0,
-                        "latest_informative_sample_role": "historical_reference_only",
-                        "latest_informative_sample_as_of_date": "2026-04-03",
-                        "latest_informative_sample_total_symbol_count": 7,
-                    },
-                    "latest_signal_homogeneity": {
-                        "avg_pairwise_jaccard": 0.0356,
-                        "trader_count": 4,
-                    },
+    write_json_test_file(
+        fix_jiaqiang_rootcause_path,
+        {
+            "status": "ok",
+            "homogeneity_section": {
+                "trader_style_divergence_facts": {
+                    "selector_divergence_status": "diverged",
+                    "official_divergence_status": "partially_diverged",
+                },
+                "trader_style_divergence_review_readiness": {
+                    "status": "blocked_latest_official_sample_without_symbols",
+                    "summary_line": "latest official 当前无票可比；最近一次 informative 样本只作为历史参考。",
+                    "next_focus": "wait_next_official_signal",
+                    "official_latest_symbol_count_total": 0,
+                    "latest_informative_sample_role": "historical_reference_only",
+                    "latest_informative_sample_as_of_date": "2026-04-03",
+                    "latest_informative_sample_total_symbol_count": 7,
+                },
+                "latest_signal_homogeneity": {
+                    "avg_pairwise_jaccard": 0.0356,
+                    "trader_count": 4,
                 },
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+        },
     )
     cache_root = tmp_path / "runtime_data" / "tmp" / "selector_quality_repair" / "shared_dataset_build_cache"
     cache_dir = cache_root / "pair_demo__12345678"
@@ -517,44 +493,38 @@ def test_build_production_aligned_replay_view_model_reads_runtime_and_history(tm
     (snapshot_root / "2026-04-03_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
     (plan_root / "2026-04-02").mkdir(parents=True, exist_ok=True)
     (plan_root / "2026-04-03").mkdir(parents=True, exist_ok=True)
-    runtime_path.write_text(
-        json.dumps({"status": "ok", "phase": "finished", "progress": {"completed_windows": 1}}, ensure_ascii=False),
-        encoding="utf-8",
+    write_json_test_file(
+        runtime_path,
+        {"status": "ok", "phase": "finished", "progress": {"completed_windows": 1}},
     )
-    last_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "duration_seconds": 12.3,
-                "request": {
-                    "start_date": "2026-04-02",
-                    "end_date": "2026-04-03",
-                    "replay_mode": "rebuild_all_with_current_incumbents",
-                    "window_sampling": "latest_only",
-                },
-                "results": {"offline_eval_replay": {"resume_hits": 1}},
-                "artifacts": {"history": "runtime_data/production_aligned_replay_history/demo.json"},
+    write_json_test_file(
+        last_path,
+        {
+            "status": "ok",
+            "duration_seconds": 12.3,
+            "request": {
+                "start_date": "2026-04-02",
+                "end_date": "2026-04-03",
+                "replay_mode": "rebuild_all_with_current_incumbents",
+                "window_sampling": "latest_only",
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+            "results": {"offline_eval_replay": {"resume_hits": 1}},
+            "artifacts": {"history": "runtime_data/production_aligned_replay_history/demo.json"},
+        },
     )
-    (history_dir / "demo.json").write_text(
-        json.dumps(
-            {
-                "generated_at": "2026-04-07T10:00:00+00:00",
-                "status": "ok",
-                "request": {
-                    "start_date": "2026-04-02",
-                    "end_date": "2026-04-03",
-                    "replay_mode": "rebuild_all_with_current_incumbents",
-                    "window_sampling": "latest_only",
-                },
-                "results": {"effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/demo"},
+    write_json_test_file(
+        history_dir / "demo.json",
+        {
+            "generated_at": "2026-04-07T10:00:00+00:00",
+            "status": "ok",
+            "request": {
+                "start_date": "2026-04-02",
+                "end_date": "2026-04-03",
+                "replay_mode": "rebuild_all_with_current_incumbents",
+                "window_sampling": "latest_only",
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+            "results": {"effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/demo"},
+        },
     )
 
     def _resolve(relative_path: str):
@@ -623,135 +593,125 @@ def test_build_production_aligned_replay_report_detail_reads_window_rows_and_sam
     stable_plan_path.parent.mkdir(parents=True, exist_ok=True)
     offline_eval_history_path.parent.mkdir(parents=True, exist_ok=True)
 
-    plan_path.write_text(
-        json.dumps(
-            {
-                "trading_plan": {"orders": [], "status": "ok"},
-                "signals": [
-                    {
-                        "symbol": "AAA.SZ",
-                        "owner_trader": "stable",
-                        "seat_id": "stable",
-                        "target_position": 0.10,
-                        "local_intended_target_position_before_position_sizing": 0.12,
-                        "current_position": 0.02,
-                        "delta_target_position": 0.10,
-                        "local_urgency_before_rebalance_scheduler": 0.88,
-                        "local_urgency_source": "learning_intent_successor_v1",
-                        "learning_intent_behavior_source": "learning_intent_successor_v1",
-                        "seat_budget_ok": True,
-                        "seat_action_mode": "active_buy",
-                        "decision_source": "trader_rl_incumbent_serving",
-                        "rl_artifact_id": "artifact-stable-001",
-                        "rl_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
-                        "policy_entry_score_source": "trader_rl_serving_composite_v1",
-                        "rl_signature_summary": {"feature_set_id": "d1_feature_v9"},
-                    }
-                ],
-                "diagnostics": {"position_sizing": {"mode_effective": "kelly_cap_only"}},
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    history_path.write_text(
-        json.dumps(
-            {
-                "generated_at": "2026-04-07T10:00:00+00:00",
-                "status": "ok",
-                "summary": "demo summary",
-                "request": {
-                    "start_date": "2026-04-02",
-                    "end_date": "2026-04-03",
-                    "replay_mode": "rebuild_all_with_current_incumbents",
-                    "window_sampling": "latest_only",
-                },
-                "results": {
-                    "effective_plan_root": str((tmp_path / "runtime_data" / "production_aligned_replay_generated_plans" / "demo_fp").as_posix()),
-                    "selected_window_ends": ["2026-04-03"],
-                    "offline_eval_replay": {
-                        "items": [
-                            {
-                                "window_end": "2026-04-03",
-                                "status": "ok",
-                                "summary": "window ok",
-                                "artifacts": {
-                                    "history": str(offline_eval_history_path.as_posix()),
-                                },
-                                "resumed": False,
-                            }
-                        ]
-                    },
-                },
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    offline_eval_history_path.write_text(
-        json.dumps(
-            {
-                "results": {
-                    "default__20": {
-                        "trader_type": "default",
-                        "horizon": 20,
-                        "window_start": "2026-03-10",
-                        "window_end": "2026-04-03",
-                        "candidate": {
-                            "raw": {"start_date": "2026-03-10", "end_date": "2026-04-03", "daily_returns": [0.01, -0.005, 0.02]},
-                            "metrics": {"success": True, "total_return": 0.0249, "max_drawdown": -0.03, "trade_count": 5},
-                            "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.64}},
-                        },
-                    },
-                    "stable__20": {
-                        "trader_type": "stable",
-                        "horizon": 20,
-                        "window_start": "2026-03-10",
-                        "window_end": "2026-04-03",
-                        "candidate": {
-                            "raw": {"start_date": "2026-03-10", "end_date": "2026-04-03", "daily_returns": [0.02, 0.0, 0.01]},
-                            "metrics": {"success": True, "total_return": 0.0302, "max_drawdown": -0.02, "trade_count": 4},
-                            "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.52}},
-                        },
-                    },
+    write_json_test_file(
+        plan_path,
+        {
+            "trading_plan": {"orders": [], "status": "ok"},
+            "signals": [
+                {
+                    "symbol": "AAA.SZ",
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "target_position": 0.10,
+                    "local_intended_target_position_before_position_sizing": 0.12,
+                    "current_position": 0.02,
+                    "delta_target_position": 0.10,
+                    "local_urgency_before_rebalance_scheduler": 0.88,
+                    "local_urgency_source": "learning_intent_successor_v1",
+                    "learning_intent_behavior_source": "learning_intent_successor_v1",
+                    "seat_budget_ok": True,
+                    "seat_action_mode": "active_buy",
+                    "decision_source": "trader_rl_incumbent_serving",
+                    "rl_artifact_id": "artifact-stable-001",
+                    "rl_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
+                    "policy_entry_score_source": "trader_rl_serving_composite_v1",
+                    "rl_signature_summary": {"feature_set_id": "d1_feature_v9"},
                 }
+            ],
+            "diagnostics": {"position_sizing": {"mode_effective": "kelly_cap_only"}},
+        },
+    )
+    write_json_test_file(
+        history_path,
+        {
+            "generated_at": "2026-04-07T10:00:00+00:00",
+            "status": "ok",
+            "summary": "demo summary",
+            "request": {
+                "start_date": "2026-04-02",
+                "end_date": "2026-04-03",
+                "replay_mode": "rebuild_all_with_current_incumbents",
+                "window_sampling": "latest_only",
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+            "results": {
+                "effective_plan_root": str(
+                    (tmp_path / "runtime_data" / "production_aligned_replay_generated_plans" / "demo_fp").as_posix()
+                ),
+                "selected_window_ends": ["2026-04-03"],
+                "offline_eval_replay": {
+                    "items": [
+                        {
+                            "window_end": "2026-04-03",
+                            "status": "ok",
+                            "summary": "window ok",
+                            "artifacts": {
+                                "history": str(offline_eval_history_path.as_posix()),
+                            },
+                            "resumed": False,
+                        }
+                    ]
+                },
+            },
+        },
+    )
+    write_json_test_file(
+        offline_eval_history_path,
+        {
+            "results": {
+                "default__20": {
+                    "trader_type": "default",
+                    "horizon": 20,
+                    "window_start": "2026-03-10",
+                    "window_end": "2026-04-03",
+                    "candidate": {
+                        "raw": {"start_date": "2026-03-10", "end_date": "2026-04-03", "daily_returns": [0.01, -0.005, 0.02]},
+                        "metrics": {"success": True, "total_return": 0.0249, "max_drawdown": -0.03, "trade_count": 5},
+                        "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.64}},
+                    },
+                },
+                "stable__20": {
+                    "trader_type": "stable",
+                    "horizon": 20,
+                    "window_start": "2026-03-10",
+                    "window_end": "2026-04-03",
+                    "candidate": {
+                        "raw": {"start_date": "2026-03-10", "end_date": "2026-04-03", "daily_returns": [0.02, 0.0, 0.01]},
+                        "metrics": {"success": True, "total_return": 0.0302, "max_drawdown": -0.02, "trade_count": 4},
+                        "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.52}},
+                    },
+                },
+            }
+        },
     )
 
     out = data_service.build_production_aligned_replay_report_detail(str(history_path.as_posix()))
-    stable_plan_path.write_text(
-        json.dumps(
-            {
-                "trading_plan": {"orders": [], "status": "ok"},
-                "signals": [
-                    {
-                        "symbol": "BBB.SZ",
-                        "owner_trader": "stable",
-                        "seat_id": "stable",
-                        "target_position": 0.08,
-                        "local_intended_target_position_before_position_sizing": 0.09,
-                        "current_position": 0.01,
-                        "delta_target_position": 0.08,
-                        "local_urgency_before_rebalance_scheduler": 0.81,
-                        "local_urgency_source": "learning_intent_successor_v1",
-                        "learning_intent_behavior_source": "learning_intent_successor_v1",
-                        "seat_budget_ok": True,
-                        "seat_action_mode": "active_buy",
-                        "decision_source": "trader_rl_incumbent_serving",
-                        "rl_artifact_id": "artifact-stable-002",
-                        "rl_manifest_path": "runtime_data/training_runs/rl_stable_002/manifest.json",
-                        "policy_entry_score_source": "trader_rl_serving_composite_v1",
-                        "rl_signature_summary": {"feature_set_id": "d1_feature_v9"},
-                    }
-                ],
-                "diagnostics": {"position_sizing": {"mode_effective": "kelly_cap_only"}},
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+    write_json_test_file(
+        stable_plan_path,
+        {
+            "trading_plan": {"orders": [], "status": "ok"},
+            "signals": [
+                {
+                    "symbol": "BBB.SZ",
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "target_position": 0.08,
+                    "local_intended_target_position_before_position_sizing": 0.09,
+                    "current_position": 0.01,
+                    "delta_target_position": 0.08,
+                    "local_urgency_before_rebalance_scheduler": 0.81,
+                    "local_urgency_source": "learning_intent_successor_v1",
+                    "learning_intent_behavior_source": "learning_intent_successor_v1",
+                    "seat_budget_ok": True,
+                    "seat_action_mode": "active_buy",
+                    "decision_source": "trader_rl_incumbent_serving",
+                    "rl_artifact_id": "artifact-stable-002",
+                    "rl_manifest_path": "runtime_data/training_runs/rl_stable_002/manifest.json",
+                    "policy_entry_score_source": "trader_rl_serving_composite_v1",
+                    "rl_signature_summary": {"feature_set_id": "d1_feature_v9"},
+                }
+            ],
+            "diagnostics": {"position_sizing": {"mode_effective": "kelly_cap_only"}},
+        },
     )
     stable_out = data_service.build_production_aligned_replay_report_detail(
         str(history_path.as_posix()),
@@ -799,42 +759,34 @@ def test_build_profit_path_diagnostics_view_model_reads_snapshot(tmp_path, monke
     scene_path = scene_dir / "official_offline_eval_latest.json"
     history_dir = tmp_path / "runtime_data" / "profit_path_diagnostics_history"
     history_dir.mkdir(parents=True, exist_ok=True)
-    latest_path.parent.mkdir(parents=True, exist_ok=True)
-    scene_dir.mkdir(parents=True, exist_ok=True)
-    scene_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "generated_at": "2026-04-09T10:00:00+00:00",
-                "scene_type": "official_offline_eval_latest",
-                "window_end": "2026-04-08",
-                "summary": {"headline": "team 近窗收益=0.0200"},
-                "results": {
-                    "team_value_add": {"status": "ready", "role_rows": [{"role": "default"}]},
-                    "trader_style_authenticity": {"rows": [{"trader_type": "stable"}]},
-                    "buy_path_dilution": {"rows": [{"symbol": "000001.SZ"}]},
-                    "seat_capacity_pressure": {"rows": [{"trader_type": "stable"}]},
-                    "behavior_quality_watch": {"recommendation_reason": "profitability_gate_failed"},
-                },
-                "diagnostics": {"missing_inputs": []},
+    write_json_test_file(
+        scene_path,
+        {
+            "status": "ok",
+            "generated_at": "2026-04-09T10:00:00+00:00",
+            "scene_type": "official_offline_eval_latest",
+            "window_end": "2026-04-08",
+            "summary": {"headline": "team 近窗收益=0.0200"},
+            "results": {
+                "team_value_add": {"status": "ready", "role_rows": [{"role": "default"}]},
+                "trader_style_authenticity": {"rows": [{"trader_type": "stable"}]},
+                "buy_path_dilution": {"rows": [{"symbol": "000001.SZ"}]},
+                "seat_capacity_pressure": {"rows": [{"trader_type": "stable"}]},
+                "behavior_quality_watch": {"recommendation_reason": "profitability_gate_failed"},
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+            "diagnostics": {"missing_inputs": []},
+        },
     )
-    latest_path.write_text("{}", encoding="utf-8")
-    (history_dir / "2026-04-08_profit_path_diagnostics__official_offline_eval_latest.json").write_text(
-        json.dumps(
-            {
-                "generated_at": "2026-04-09T10:00:00+00:00",
-                "scene_type": "official_offline_eval_latest",
-                "window_end": "2026-04-08",
-                "status": "ok",
-                "summary": {"headline": "team 近窗收益=0.0200"},
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+    write_json_test_file(latest_path, {})
+    write_json_test_file(
+        history_dir / "2026-04-08_profit_path_diagnostics__official_offline_eval_latest.json",
+        {
+            "generated_at": "2026-04-09T10:00:00+00:00",
+            "scene_type": "official_offline_eval_latest",
+            "window_end": "2026-04-08",
+            "status": "ok",
+            "summary": {"headline": "team 近窗收益=0.0200"},
+        },
     )
 
     monkeypatch.setattr(

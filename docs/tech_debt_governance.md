@@ -60,6 +60,13 @@
 - `docs/tech_debt_governance.md` 本轮已压缩为当前状态索引，完整历史迁入归档。
 - `tools/` 治理已先走“是否仍需存在”的前置筛选；首批 18 个 `tmp_*.py` 一次性研究探针与 5 个旧检查脚本已按零正式消费者证据删除，后续再治理仍有当前价值的大工具脚本。
 
+### 测试 fixture / mock 治理
+
+- 2026-06-22 只读盘点确认：`tests/conftest.py` 只有 1 个，fixture 已有 `tests/fixtures/common.py` 等模块化雏形，但 mock/patch/monkeypatch 使用量仍显著高于 fixture 定义。
+- 当前治理目标不是机械减少 mock，而是把重复、稳定、低风险的测试样板沉淀为 fixture/helper；已新增通用 JSON 测试写盘 helper，并补 fixture plugin 暴露护栏，避免新增 fixture 模块不可用。
+- 已完成多批 UI/readout/tools 低风险 JSON 写盘收口；剩余集中在 Optuna 主测试、RL reward regression、长窗口交易比较等高语义测试，后续不得为了降低 `json.dumps` 数量机械迁移。
+- 训练、交易主链、调度、资金、订单、仓位相关测试的 monkeypatch 暂不机械治理，只在有明确重复样板和领域测试覆盖时小批次迁移。
+
 ## 当前暂停区（测试依赖，保留在主文件）
 
 ### `generate.py` 剩余暂停区只读复核（2026-06-20，北京时间）

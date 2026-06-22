@@ -6,14 +6,55 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 import tempfile
 from collections.abc import Iterator
 from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol
 from unittest.mock import Mock
 
 import pytest
+
+
+class JsonFileWriter(Protocol):
+    def __call__(self, path: Path, payload: dict[str, Any] | list[Any]) -> Path: ...
+
+
+class JsonLinesFileWriter(Protocol):
+    def __call__(self, path: Path, rows: list[dict[str, Any] | str]) -> Path: ...
+
+
+def write_json_test_file(path: Path, payload: dict[str, Any] | list[Any]) -> Path:
+    """Write deterministic JSON test data and return the written path."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def write_jsonl_test_file(path: Path, rows: list[dict[str, Any] | str]) -> Path:
+    """Write deterministic JSONL test data; string rows are written as-is."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        row if isinstance(row, str) else json.dumps(row, ensure_ascii=False)
+        for row in rows
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def json_file_writer() -> JsonFileWriter:
+    """Reusable JSON writer for tests that only need stable local fixtures."""
+    return write_json_test_file
+
+
+@pytest.fixture
+def jsonl_file_writer() -> JsonLinesFileWriter:
+    """Reusable JSONL writer for tests that mix valid and invalid rows."""
+    return write_jsonl_test_file
 
 
 @pytest.fixture

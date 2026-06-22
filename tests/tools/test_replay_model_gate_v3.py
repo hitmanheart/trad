@@ -6,9 +6,9 @@ File purpose: Verify replay_model_gate_v3 reuses manifest trader_type when older
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+from tests.fixtures.common import write_json_test_file
 from tools.replay_model_gate_v3 import replay_manifest
 
 
@@ -115,7 +115,7 @@ def test_replay_manifest_falls_back_to_manifest_trader_type_for_gate_profile(tmp
             }
         },
     }
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json_test_file(manifest_path, manifest)
 
     row = replay_manifest(manifest_path)
 

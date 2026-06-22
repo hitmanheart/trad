@@ -15,10 +15,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixtures.common import JsonFileWriter
 from tools.diagnostics import backfill_unified_metadata_ssot as tool
 
 
-def test_backfill_rebuilds_wrong_storage_mode_to_ssot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_backfill_rebuilds_wrong_storage_mode_to_ssot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    json_file_writer: JsonFileWriter,
+) -> None:
     raw_root = tmp_path / "raw"
     meta_root = tmp_path / "meta"
     raw_root.mkdir(parents=True, exist_ok=True)
@@ -50,7 +55,7 @@ def test_backfill_rebuilds_wrong_storage_mode_to_ssot(tmp_path: Path, monkeypatc
             }
         },
     }
-    (meta_root / "margin.meta.json").write_text(json.dumps(wrong, ensure_ascii=False, indent=2), encoding="utf-8")
+    json_file_writer(meta_root / "margin.meta.json", wrong)
 
     # Act: run tool main() with argv patched.
     monkeypatch.setattr(

@@ -16,7 +16,6 @@ DIRECT_REPLAY_SERVICE_MODULES = {
 }
 
 ALLOWED_DIRECT_REPLAY_SERVICE_CONSUMERS = {
-    "tools/rl_training_schedule_audit_helpers.py",
     "tools/run_light_formal_vs_raw_compare_standard.py",
     "tools/run_raw_intent_vs_formal_long_window_compare.py",
     (
@@ -25,8 +24,28 @@ ALLOWED_DIRECT_REPLAY_SERVICE_CONSUMERS = {
     ),
     "zservices/trading/held_action_replay_sandbox_service.py",
     "zservices/trading/production_aligned_replay_service.py",
+    "zservices/trading/trading_plan_backfill_service.py",
     "zservices/trading/replay/index_service.py",
     "zservices/trading/team_gate_long_window_compare_service.py",
+}
+ALLOWED_DIRECT_REPLAY_SERVICE_CONSUMER_REASONS = {
+    "tools/run_light_formal_vs_raw_compare_standard.py": (
+        "launcher 仍读取 production replay 私有 incumbents helper，不能只替换 import surface。"
+    ),
+    "tools/run_raw_intent_vs_formal_long_window_compare.py": (
+        "raw-intent 长窗研究回放横跨 replay、calendar、账户快照与离线评估，需单独领域复核。"
+    ),
+    (
+        "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/"
+        "scheduler_training_mixin_trading_plan_offline_eval.py"
+    ): "scheduler 离线评估 mixin 属正式调度相邻链路，当前不强迁。",
+    "zservices/trading/held_action_replay_sandbox_service.py": "replay 子域内部实现互调。",
+    "zservices/trading/production_aligned_replay_service.py": "replay 子域内部实现互调。",
+    "zservices/trading/trading_plan_backfill_service.py": "replay 子域内部实现互调。",
+    "zservices/trading/replay/index_service.py": "canonical 入口自身允许导入底层实现并 re-export。",
+    "zservices/trading/team_gate_long_window_compare_service.py": (
+        "Team Gate 长窗 compare 研究回放入口，触碰 Team Gate compare 语义。"
+    ),
 }
 
 
@@ -43,6 +62,12 @@ def _imported_modules(path: Path) -> set[str]:
 
 def test_direct_replay_service_consumers_stay_classified_allowlisted() -> None:
     root = Path(__file__).resolve().parents[3]
+    missing_reasons = sorted(
+        relative
+        for relative in ALLOWED_DIRECT_REPLAY_SERVICE_CONSUMERS
+        if not str(ALLOWED_DIRECT_REPLAY_SERVICE_CONSUMER_REASONS.get(relative) or "").strip()
+    )
+    assert missing_reasons == []
     scan_roots = [
         root / "tools",
         root / "zservices",
@@ -85,6 +110,7 @@ def test_selected_replay_cli_consumers_use_canonical_entry() -> None:
         "tools/run_production_aligned_replay.py",
         "tools/backfill_trader_plans.py",
         "tools/diagnostics/build_held_action_replay_sandbox.py",
+        "tools/rl_training_schedule_audit_helpers.py",
     ]
 
     violations: list[str] = []

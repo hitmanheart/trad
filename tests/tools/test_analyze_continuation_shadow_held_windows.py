@@ -6,48 +6,61 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
+from typing import Any
 
+from tests.fixtures.common import JsonFileWriter
 from tools.diagnostics.analyze_continuation_shadow_held_windows import _load_market_ctx
 
 
-def test_load_market_ctx_prefers_continuation_policy_v1(tmp_path: Path) -> None:
+def _write_policy_plan(
+    write_json: JsonFileWriter,
+    plan_path: Path,
+    trading_policy: dict[str, Any],
+) -> Path:
+    return write_json(plan_path, {"diagnostics": {"trading_policy": trading_policy}})
+
+
+def test_load_market_ctx_prefers_continuation_policy_v1(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     plan_path = tmp_path / "plan.json"
-    payload = {
-        "diagnostics": {
-            "trading_policy": {
-                "continuation_policy_v1": {
-                    "market_regime_4state_context": {
-                        "bucket_4_state": "strong",
-                    }
-                },
-                "continuation_shadow_v1": {
-                    "market_regime_4state_context": {
-                        "bucket_4_state": "short_risk",
-                    }
-                },
-            }
-        }
-    }
-    plan_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    _write_policy_plan(
+        json_file_writer,
+        plan_path,
+        {
+            "continuation_policy_v1": {
+                "market_regime_4state_context": {
+                    "bucket_4_state": "strong",
+                }
+            },
+            "continuation_shadow_v1": {
+                "market_regime_4state_context": {
+                    "bucket_4_state": "short_risk",
+                }
+            },
+        },
+    )
 
     assert _load_market_ctx(plan_path) == "strong"
 
 
-def test_load_market_ctx_falls_back_to_legacy_continuation_shadow_v1(tmp_path: Path) -> None:
+def test_load_market_ctx_falls_back_to_legacy_continuation_shadow_v1(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     plan_path = tmp_path / "plan.json"
-    payload = {
-        "diagnostics": {
-            "trading_policy": {
-                "continuation_shadow_v1": {
-                    "market_regime_4state_context": {
-                        "bucket_4_state": "normal",
-                    }
+    _write_policy_plan(
+        json_file_writer,
+        plan_path,
+        {
+            "continuation_shadow_v1": {
+                "market_regime_4state_context": {
+                    "bucket_4_state": "normal",
                 }
             }
-        }
-    }
-    plan_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        },
+    )
 
     assert _load_market_ctx(plan_path) == "normal"

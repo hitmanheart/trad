@@ -488,6 +488,11 @@ def run_held_action_replay_sandbox(
     normalized_trace_id = _normalize_trace_id(trace_id)
     trader_types_resolved = _normalize_trader_types(trader_types)
     round1_replay_mode_resolved = _normalize_round1_replay_mode(round1_replay_mode)
+    round1_alignment_mode = (
+        "formal-current"
+        if round1_replay_mode_resolved == "rebuild_all_with_current_incumbents"
+        else "historical-baseline"
+    )
     runtime_input_root_path = Path(runtime_input_root)
     sandbox_root = Path(sandbox_root_base) / normalized_trace_id
     _validate_held_action_replay_sandbox_root(sandbox_root)
@@ -507,6 +512,7 @@ def run_held_action_replay_sandbox(
         end_date=str(end_date),
         trader_types=list(trader_types_resolved),
         replay_mode=str(round1_replay_mode_resolved),
+        alignment_mode=str(round1_alignment_mode),
         window_sampling="latest_only",
         plan_root=str(plan_root),
         snapshot_root=str(snapshot_root),
@@ -557,6 +563,7 @@ def run_held_action_replay_sandbox(
         end_date=str(end_date),
         trader_types=list(trader_types_resolved),
         replay_mode="rebuild_all_with_current_incumbents",
+        alignment_mode="formal-current",
         window_sampling="latest_only",
         plan_root=str(plan_root),
         snapshot_root=str(snapshot_root),

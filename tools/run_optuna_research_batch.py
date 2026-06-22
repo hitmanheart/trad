@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import signal
 import sys
@@ -32,6 +33,7 @@ _DEFAULT_SECONDARY_ACCEPTANCE_MODE = "formal_quality_guard_v2_wide_v1"
 _OPTUNA_LAST_PATH = "runtime_data/experiments/optuna/optuna_research_last.json"
 _PANDERA_ALERTS_PATH = "runtime_data/tmp/pandera_readonly_alerts.jsonl"
 _ABORT_STATUS_DEFAULT = "aborted"
+_OPTUNA_BATCH_LAST_COMPLETED_PATH = "experiments/optuna_batch/optuna_batch_last_completed.json"
 
 
 class _OptunaBatchAbort(RuntimeError):
@@ -158,6 +160,12 @@ def _normalize_trader_types(raw: str | None) -> list[str]:
         if trader and trader not in items:
             items.append(trader)
     return items or list(_DEFAULT_TRADERS)
+
+
+def _fingerprint_payload(payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    normalized = json.loads(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    encoded = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha1(encoded).hexdigest()[:12], normalized
 
 
 def _build_batch_id(*, study_tag: str) -> str:
@@ -340,12 +348,18 @@ def _build_running_batch_payload(
     logs_root: Path,
     objective_mode: str,
     secondary_acceptance_mode: str,
+    trace_id: str,
+    inputs_fingerprint: dict[str, Any],
+    last_completed_path: Path,
 ) -> dict[str, Any]:
     return {
         "schema_version": _BATCH_MANIFEST_VERSION,
         "status": "running",
         "generated_at_utc": _utc_now_iso(),
         "batch_id": str(batch_id),
+        "trace_id": str(trace_id),
+        "request_fingerprint": str((inputs_fingerprint.get("sha1_12") if isinstance(inputs_fingerprint, dict) else "") or ""),
+        "inputs_fingerprint": dict(inputs_fingerprint or {}),
         "study_tag": str(study_tag),
         "trader_types": list(trader_types),
         "requested_max_parallel_traders": int(max_parallel_traders),
@@ -400,6 +414,7 @@ def _build_running_batch_payload(
             "manifest_path": _normalize_path(manifest_path),
             "history_path": _normalize_path(history_path),
             "last_path": _normalize_path(last_path),
+            "last_completed_path": _normalize_path(last_completed_path),
             "report_summary_path": _normalize_path(report_summary_path),
             "logs_root": _normalize_path(logs_root),
         },
@@ -408,6 +423,7 @@ def _build_running_batch_payload(
             "research_only",
             "batch_running_metadata_preflight",
             "child_runs_force_skip_last_pointer",
+            "inputs_fingerprint_tracked",
         ],
     }
 
@@ -485,6 +501,39 @@ def run_optuna_research_batch(
         raise ValueError(f"mixed_param_targets_not_supported:{','.join(unique_targets)}")
     allowed_keys = list(trader_allowed_keys_by_trader.get(str(normalized_traders[0])) or allowed_keys)
     normalized_study_tag = _normalize_token(study_tag)
+    normalized_abort_reason = _normalize_abort_reason(abort_reason)
+    inputs_fingerprint_sha12, inputs_fingerprint_obj = _fingerprint_payload(
+        {
+            "trader_types": list(normalized_traders),
+            "max_parallel_traders": int(max_parallel_traders),
+            "param_section": str(section),
+            "param_section_by_trader": dict(normalized_section_by_trader),
+            "allowed_keys": list(allowed_keys),
+            "allowed_keys_by_trader": dict(trader_allowed_keys_by_trader),
+            "n_trials": int(n_trials),
+            "timeout_sec": int(timeout_sec) if timeout_sec is not None else None,
+            "schedule_mode": str(schedule_mode),
+            "stage1_timesteps": int(stage1_timesteps),
+            "stage2_timesteps": int(stage2_timesteps),
+            "eval_episodes": int(eval_episodes),
+            "window_days": int(window_days),
+            "window_size": int(window_size),
+            "initial_balance": float(initial_balance),
+            "max_broad_symbols": int(max_broad_symbols),
+            "max_fine_symbols": int(max_fine_symbols),
+            "base_seed": int(base_seed),
+            "symbols": list(symbols),
+            "candidate_file": str(normalized_candidate_file),
+            "candidate_file_by_trader": dict(normalized_candidate_file_by_trader),
+            "selection_artifact_path": str(normalized_selection_artifact_path),
+            "selection_artifact_path_by_trader": dict(normalized_selection_artifact_path_by_trader),
+            "objective_mode": str(objective_mode),
+            "secondary_acceptance_mode": str(secondary_acceptance_mode),
+            "write_last_pointer": bool(write_last_pointer),
+            "abort_reason": str(normalized_abort_reason),
+            "study_tag": str(normalized_study_tag),
+        }
+    )
     batch_id = _build_batch_id(study_tag=normalized_study_tag)
     experiment_root = base_runtime_root / "experiments" / "optuna_batch" / batch_id
     report_root = _REPO_ROOT / "reports" / "research" / "optuna_batch" / batch_id
@@ -493,9 +542,10 @@ def run_optuna_research_batch(
     manifest_path = experiment_root / "manifest.json"
     history_path = base_runtime_root / "experiments" / "optuna_batch" / "history" / f"{batch_id}.json"
     last_path = base_runtime_root / "experiments" / "optuna_batch" / "optuna_batch_last.json"
+    last_completed_path = base_runtime_root / _OPTUNA_BATCH_LAST_COMPLETED_PATH
     report_summary_path = report_root / "summary.json"
-    normalized_abort_reason = _normalize_abort_reason(abort_reason)
     abort_status = _derive_abort_status(normalized_abort_reason)
+    trace_id = f"{batch_id}:{inputs_fingerprint_sha12}"
     experiment_root.mkdir(parents=True, exist_ok=True)
     report_root.mkdir(parents=True, exist_ok=True)
     logs_root.mkdir(parents=True, exist_ok=True)
@@ -538,6 +588,9 @@ def run_optuna_research_batch(
         logs_root=logs_root,
         objective_mode=str(objective_mode),
         secondary_acceptance_mode=str(secondary_acceptance_mode),
+        trace_id=str(trace_id),
+        inputs_fingerprint={"sha1_12": str(inputs_fingerprint_sha12), "inputs": dict(inputs_fingerprint_obj)},
+        last_completed_path=last_completed_path,
     )
     running_manifest = {
         "schema_version": _BATCH_MANIFEST_VERSION,
@@ -774,6 +827,9 @@ def run_optuna_research_batch(
         "status": status,
         "generated_at_utc": _utc_now_iso(),
         "batch_id": str(batch_id),
+        "trace_id": str(trace_id),
+        "request_fingerprint": str(inputs_fingerprint_sha12),
+        "inputs_fingerprint": {"sha1_12": str(inputs_fingerprint_sha12), "inputs": dict(inputs_fingerprint_obj)},
         "study_tag": str(normalized_study_tag),
         "trader_types": list(normalized_traders),
         "requested_max_parallel_traders": int(max_parallel_traders),
@@ -830,6 +886,7 @@ def run_optuna_research_batch(
             "manifest_path": _normalize_path(manifest_path),
             "history_path": _normalize_path(history_path),
             "last_path": _normalize_path(last_path),
+            "last_completed_path": _normalize_path(last_completed_path),
             "report_summary_path": _normalize_path(report_summary_path),
             "logs_root": _normalize_path(logs_root),
         },
@@ -855,6 +912,9 @@ def run_optuna_research_batch(
         "status": status,
         "generated_at_utc": str(summary["generated_at_utc"]),
         "batch_id": str(batch_id),
+        "trace_id": str(trace_id),
+        "request_fingerprint": str(inputs_fingerprint_sha12),
+        "inputs_fingerprint": {"sha1_12": str(inputs_fingerprint_sha12), "inputs": dict(inputs_fingerprint_obj)},
         "study_tag": str(normalized_study_tag),
         "trader_types": list(normalized_traders),
         "requested_max_parallel_traders": int(max_parallel_traders),
@@ -870,6 +930,7 @@ def run_optuna_research_batch(
         "summary_path": _normalize_path(summary_path),
         "history_path": _normalize_path(history_path),
         "last_path": _normalize_path(last_path),
+        "last_completed_path": _normalize_path(last_completed_path),
         "report_summary_path": _normalize_path(report_summary_path),
         "algo_overrides_path": str((summary.get("artifacts") or {}).get("algo_overrides_path") or ""),
         "algo_overrides_report_path": str((summary.get("artifacts") or {}).get("algo_overrides_report_path") or ""),
@@ -890,6 +951,16 @@ def run_optuna_research_batch(
                 target_id=str(batch_id),
             ),
         )
+        if status == "completed":
+            _write_json(
+                last_completed_path,
+                _build_last_pointer_payload(
+                    payload=summary,
+                    target_path=summary_path,
+                    pointer_scope="optuna_batch_completed",
+                    target_id=str(batch_id),
+                ),
+            )
     return summary
 
 

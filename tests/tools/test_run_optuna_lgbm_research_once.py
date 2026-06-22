@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from tests.fixtures.common import write_json_test_file
 from tools import run_optuna_lgbm_research_once as m
 
 
@@ -66,25 +67,20 @@ def test_run_optuna_lgbm_research_once_writes_isolated_artifacts(tmp_path: Path,
     runtime_root.mkdir(parents=True, exist_ok=True)
     config_root.mkdir(parents=True, exist_ok=True)
 
-    (config_root / "lgbm_optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ranker_train_config": {
-                        "learning_rate": {"type": "float", "low": 0.01, "high": 0.1, "log": True},
-                        "num_leaves": {"type": "int", "low": 15, "high": 47, "step": 16},
-                        "max_depth": {"type": "categorical", "values": [-1, 6]},
-                        "min_child_samples": {"type": "int", "low": 10, "high": 30, "step": 10},
-                        "feature_fraction": {"type": "float", "low": 0.6, "high": 0.8, "step": 0.1},
-                    }
-                },
+    write_json_test_file(
+        config_root / "lgbm_optuna_research_config.json",
+        {
+            "hpo_settings": {"direction": "maximize"},
+            "param_space": {
+                "ranker_train_config": {
+                    "learning_rate": {"type": "float", "low": 0.01, "high": 0.1, "log": True},
+                    "num_leaves": {"type": "int", "low": 15, "high": 47, "step": 16},
+                    "max_depth": {"type": "categorical", "values": [-1, 6]},
+                    "min_child_samples": {"type": "int", "low": 10, "high": 30, "step": 10},
+                    "feature_fraction": {"type": "float", "low": 0.6, "high": 0.8, "step": 0.1},
+                }
             },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+        },
     )
 
     recorded_overrides: list[dict[str, object]] = []
@@ -200,25 +196,20 @@ def test_run_optuna_lgbm_research_once_readonly_minimal_smoke_excludes_stock_beh
     runtime_root.mkdir(parents=True, exist_ok=True)
     config_root.mkdir(parents=True, exist_ok=True)
 
-    (config_root / "lgbm_optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ranker_train_config": {
-                        "learning_rate": {"type": "float", "low": 0.01, "high": 0.1},
-                        "num_leaves": {"type": "int", "low": 31, "high": 31},
-                        "max_depth": {"type": "categorical", "values": [6]},
-                        "min_child_samples": {"type": "int", "low": 20, "high": 20},
-                        "feature_fraction": {"type": "float", "low": 0.8, "high": 0.8},
-                    }
-                },
+    write_json_test_file(
+        config_root / "lgbm_optuna_research_config.json",
+        {
+            "hpo_settings": {"direction": "maximize"},
+            "param_space": {
+                "ranker_train_config": {
+                    "learning_rate": {"type": "float", "low": 0.01, "high": 0.1},
+                    "num_leaves": {"type": "int", "low": 31, "high": 31},
+                    "max_depth": {"type": "categorical", "values": [6]},
+                    "min_child_samples": {"type": "int", "low": 20, "high": 20},
+                    "feature_fraction": {"type": "float", "low": 0.8, "high": 0.8},
+                }
             },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+        },
     )
 
     captured: dict[str, object] = {}
@@ -332,25 +323,20 @@ def test_run_optuna_lgbm_research_once_skip_last_pointer_does_not_overwrite_glob
     runtime_root.mkdir(parents=True, exist_ok=True)
     config_root.mkdir(parents=True, exist_ok=True)
 
-    (config_root / "lgbm_optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ranker_train_config": {
-                        "learning_rate": {"type": "float", "low": 0.01, "high": 0.01},
-                        "num_leaves": {"type": "int", "low": 31, "high": 31},
-                        "max_depth": {"type": "categorical", "values": [6]},
-                        "min_child_samples": {"type": "int", "low": 20, "high": 20},
-                        "feature_fraction": {"type": "float", "low": 0.8, "high": 0.8},
-                    }
-                },
+    write_json_test_file(
+        config_root / "lgbm_optuna_research_config.json",
+        {
+            "hpo_settings": {"direction": "maximize"},
+            "param_space": {
+                "ranker_train_config": {
+                    "learning_rate": {"type": "float", "low": 0.01, "high": 0.01},
+                    "num_leaves": {"type": "int", "low": 31, "high": 31},
+                    "max_depth": {"type": "categorical", "values": [6]},
+                    "min_child_samples": {"type": "int", "low": 20, "high": 20},
+                    "feature_fraction": {"type": "float", "low": 0.8, "high": 0.8},
+                }
             },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+        },
     )
 
     def _fake_training_runner(**kwargs: Any) -> dict[str, Any]:

@@ -214,7 +214,9 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, m
     assert calls["replay"][0]["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
     assert calls["replay"][1]["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
     assert calls["replay"][0]["replay_mode"] == "historical_artifacts_only"
+    assert calls["replay"][0]["alignment_mode"] == "historical-baseline"
     assert calls["replay"][1]["replay_mode"] == "rebuild_all_with_current_incumbents"
+    assert calls["replay"][1]["alignment_mode"] == "formal-current"
     assert calls["replay"][1]["account_snapshot_root"].endswith("account_snapshot_history")
     assert calls["replay"][1]["research_experiment_flags"] == {"opportunistic_research_candidate_a": False}
     assert calls["paper"][0]["trader_type"] == "trend"
@@ -282,6 +284,8 @@ def test_run_held_action_replay_sandbox_can_enable_candidate_a(tmp_path: Path, m
         enable_opportunistic_research_candidate_a=True,
     )
 
+    assert calls["replay"][0]["alignment_mode"] == "formal-current"
+    assert calls["replay"][1]["alignment_mode"] == "formal-current"
     assert calls["replay"][1]["research_experiment_flags"] == {
         "opportunistic_research_candidate_a": True
     }

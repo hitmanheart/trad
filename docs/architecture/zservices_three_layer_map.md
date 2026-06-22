@@ -59,6 +59,8 @@
 - 2026-06-21 追加护栏：`tools/zui` 中既有 `data.*_service` 直连消费者已显式 allowlist，原因集中在下载 UI/web adapter、data status、gap analysis 与下载 Core 相邻边界；新增直连会触发 data consumer guard。当前不改下载 Core、metadata SSOT、schema、缓存或数据库写入。
 - 2026-06-21 追加护栏：`tools/zui` 中既有 `training` / `jobs` 直连消费者已显式 allowlist，原因集中在训练运行、模型门禁回放、训练进度、scheduler request inbox、task defaults 与 UI 任务提交；新增直连会触发 training/jobs consumer guard。当前不改 reward、observation、action、registry、manifest/latest/history、模型产物或正式 scheduler request 入口。
 - 2026-06-21 追加护栏：`tools/zui` 中既有 `trading.*_service` 直连消费者已显式 allowlist，原因集中在交易计划、离线评估、promotion evidence、calibration/posterior、Team Gate compare、replay、stock selection、calendar 与研究 probe；新增直连会触发 trading consumer guard。当前不改 target_position、orders、TeamSignals、PositionSizing、ExitPolicy 或 RL serving。
+- 2026-06-22 追加收口：`tools/rl_training_schedule_audit_helpers.py` 的 `trading_plan_backfill_service` 直连已迁到 `trading/replay/index_service.py` canonical 入口；保留同文件对 plan generation / offline evaluation 的直连 allowlist，原因是它们仍属于训练计划刷新相邻链路，本批不改业务语义、写盘路径或输出 schema。
+- 2026-06-22 追加护栏：`trading`、`preflight` 与 `trading/replay` 的 direct service consumer guard 已要求 allowlist 同步写明保留原因；新增直连消费者若不能迁 canonical，必须在测试护栏中留下原因，避免无解释的万能桶回流。
 - 停止条件：
   - 需要移动正式消费者、修改调度主链、改变模型产物、改变数据 SSOT、改变交易/资金/仓位语义时，必须先单独做高风险方案与用户确认。
 

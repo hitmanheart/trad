@@ -8,13 +8,13 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import cast
 
 import pytest
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from tests.fixtures.common import write_json_test_file
 
 
 def _write_manifest(
@@ -47,8 +47,7 @@ def _write_manifest(
             },
         }
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_json_test_file(path, payload)
 
 
 def _dict_value(container: dict[str, object], key: str) -> dict[str, object]:
@@ -108,11 +107,7 @@ def test_generate_rl_plateau_diagnostics(tmp_path: Path, monkeypatch: pytest.Mon
             "manifest_path": trend_manifest.as_posix(),
         },
     ]
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "training_history.json").write_text(
-        json.dumps(history_rows, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    write_json_test_file(runtime_dir / "training_history.json", history_rows)
 
     batch_last = {
         "batch_id": "batch_demo",
@@ -124,11 +119,7 @@ def test_generate_rl_plateau_diagnostics(tmp_path: Path, monkeypatch: pytest.Mon
             "trend": {"status": "done", "result": {"run_id": "rl_trend_demo", "manifest_path": trend_manifest.as_posix()}},
         },
     }
-    (runtime_dir / "tmp").mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "tmp" / "rl_training_batch_last.json").write_text(
-        json.dumps(batch_last, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    write_json_test_file(runtime_dir / "tmp" / "rl_training_batch_last.json", batch_last)
 
     out = mod.generate_rl_plateau_diagnostics(output_root=runtime_dir, recent_runs=10, history_keep=5, write=True)
 

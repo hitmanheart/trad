@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from typing import Any, cast
 
+from tests.fixtures.common import JsonFileWriter
+
 
 def _as_dict(value: object) -> dict[str, Any]:
     return cast(dict[str, Any], value) if isinstance(value, dict) else {}
@@ -21,12 +23,11 @@ def _as_list_of_dict(value: object) -> list[dict[str, Any]]:
     return [cast(dict[str, Any], item) for item in value if isinstance(item, dict)]
 
 
-def test_generate_buy_path_compression_trace(tmp_path: Path) -> None:
+def test_generate_buy_path_compression_trace(tmp_path: Path, json_file_writer: JsonFileWriter) -> None:
     from zservices.review.buy_path_compression_trace_service import generate_buy_path_compression_trace
 
     plan_root = tmp_path / "plans"
     day_dir = plan_root / "2026-05-14"
-    day_dir.mkdir(parents=True, exist_ok=True)
     payload = {
         "signals": [
             {
@@ -77,10 +78,7 @@ def test_generate_buy_path_compression_trace(tmp_path: Path) -> None:
             ]
         },
     }
-    (day_dir / "trading_plan_default.json").write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    json_file_writer(day_dir / "trading_plan_default.json", payload)
 
     out = generate_buy_path_compression_trace(
         as_of_date="2026-05-14",
@@ -111,12 +109,14 @@ def test_generate_buy_path_compression_trace(tmp_path: Path) -> None:
     assert _as_dict(written.get("usage_contract")).get("result_usage_scope") == "buy_path_readonly_trace_only"
 
 
-def test_generate_buy_path_compression_trace_filters_symbols(tmp_path: Path) -> None:
+def test_generate_buy_path_compression_trace_filters_symbols(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
     from zservices.review.buy_path_compression_trace_service import generate_buy_path_compression_trace
 
     plan_root = tmp_path / "plans"
     day_dir = plan_root / "2026-05-15"
-    day_dir.mkdir(parents=True, exist_ok=True)
     payload = {
         "signals": [
             {
@@ -137,10 +137,7 @@ def test_generate_buy_path_compression_trace_filters_symbols(tmp_path: Path) -> 
         "diagnostics": {"rebalance_scheduler": {"per_symbol": {}}},
         "trading_plan": {"orders": []},
     }
-    (day_dir / "trading_plan_default.json").write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    json_file_writer(day_dir / "trading_plan_default.json", payload)
 
     out = generate_buy_path_compression_trace(
         as_of_date="2026-05-15",

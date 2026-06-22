@@ -192,6 +192,16 @@ class OptionalCapabilitiesPage(ZBasePage):
         node = view.get("rl_optuna_batch_readiness") if isinstance(view.get("rl_optuna_batch_readiness"), dict) else {}
         c1, c2, c3 = st.columns(3)
         latest_batch = node.get("latest_optuna_batch") if isinstance(node.get("latest_optuna_batch"), dict) else {}
+        last_completed_batch = (
+            node.get("last_completed_optuna_batch")
+            if isinstance(node.get("last_completed_optuna_batch"), dict)
+            else {}
+        )
+        batch_used_for_readiness = (
+            node.get("batch_used_for_readiness")
+            if isinstance(node.get("batch_used_for_readiness"), dict)
+            else {}
+        )
         scan = node.get("scheduler_iofast_scan") if isinstance(node.get("scheduler_iofast_scan"), dict) else {}
         with c1:
             st.metric("状态", _humanize_status(node.get("status")))
@@ -205,6 +215,17 @@ class OptionalCapabilitiesPage(ZBasePage):
             st.write(f"- **摘要**：{headline}")
         st.write(f"- **readiness 文件**：`{_fmt_text(node.get('path'))}`")
         st.write(f"- **生成时间**：`{_fmt_text(node.get('generated_at_utc'))}`")
+        st.write(f"- **readiness 取样来源**：`{_fmt_text(node.get('readiness_batch_source'))}`")
+        if last_completed_batch:
+            st.write(
+                f"- **最近成功完成 batch（last_completed）**：`{_fmt_text(last_completed_batch.get('batch_id'))}`"
+                f"｜状态=`{_humanize_status(last_completed_batch.get('status'))}`"
+            )
+        if batch_used_for_readiness:
+            st.write(
+                f"- **本次 readiness 实际使用 batch**：`{_fmt_text(batch_used_for_readiness.get('batch_id'))}`"
+                f"｜状态=`{_humanize_status(batch_used_for_readiness.get('status'))}`"
+            )
 
         blockers = [str(x) for x in list(node.get("blockers") or []) if str(x).strip()]
         warnings = [str(x) for x in list(node.get("warnings") or []) if str(x).strip()]
@@ -322,8 +343,13 @@ class OptionalCapabilitiesPage(ZBasePage):
 
     def _render_optuna_batch(self, view: dict[str, object]) -> None:
         st.markdown("### 最近一次 RL Optuna 批量研究")
-        st.caption("人话：这是多 Trader 并行调参批次，先看批次有没有完整跑完，再看并行度、失败数和各 Trader 简报。")
+        st.caption("人话：这是多 Trader 并行调参批次；latest 可能只是最近一次尝试，真正可复用的默认候选要额外确认最近成功完成的 last_completed。")
         node = view.get("optuna_batch_latest") if isinstance(view.get("optuna_batch_latest"), dict) else {}
+        last_completed_node = (
+            view.get("optuna_batch_last_completed")
+            if isinstance(view.get("optuna_batch_last_completed"), dict)
+            else {}
+        )
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             st.metric("状态", _humanize_status(node.get("status")))
@@ -339,9 +365,26 @@ class OptionalCapabilitiesPage(ZBasePage):
         if headline:
             st.write(f"- **摘要**：{headline}")
         st.write(f"- **批次编号（batch_id）**：`{_fmt_text(node.get('batch_id'))}`")
+        st.write(f"- **追踪 ID / 请求指纹**：`{_fmt_text(node.get('trace_id'))}` / `{_fmt_text(node.get('request_fingerprint'))}`")
         st.write(f"- **Trader 列表**：`{_fmt_list_text(node.get('trader_types'))}`")
         st.write(f"- **摘要文件**：`{_fmt_text(node.get('summary_path'))}`")
         st.write(f"- **清单文件**：`{_fmt_text(node.get('manifest_path'))}`")
+        if last_completed_node:
+            st.write(
+                f"- **最近成功完成 batch（last_completed）**：`{_fmt_text(last_completed_node.get('batch_id'))}`"
+                f"｜状态=`{_humanize_status(last_completed_node.get('status'))}`"
+            )
+            st.write(
+                f"- **last_completed 追踪 ID / 请求指纹**：`{_fmt_text(last_completed_node.get('trace_id'))}`"
+                f" / `{_fmt_text(last_completed_node.get('request_fingerprint'))}`"
+            )
+            st.write(f"- **last_completed 摘要文件**：`{_fmt_text(last_completed_node.get('summary_path'))}`")
+            if (
+                str(last_completed_node.get("batch_id") or "").strip()
+                and str(last_completed_node.get("batch_id") or "").strip()
+                != str(node.get("batch_id") or "").strip()
+            ):
+                st.write("- **提示**：当前 latest 与 last_completed 不同；若 latest 为 failed/aborted，导出与 challenger 默认应优先 last_completed。")
         if diagnostics:
             st.write("**固定诊断口径（底层字段对照）**")
             st.write(f"- **研究主目标（objective_mode）**：`{_fmt_humanized(diagnostics.get('objective_mode'), _OBJECTIVE_MODE_LABELS)}`")

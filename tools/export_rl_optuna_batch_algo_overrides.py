@@ -78,6 +78,13 @@ def _resolve_output_root(*, batch_summary: dict[str, Any], source_summary_path: 
     return source_summary_path.parent
 
 
+def _resolve_default_batch_summary_path(*, repo_root: Path) -> Path:
+    last_completed_path = repo_root / "runtime_data" / "experiments" / "optuna_batch" / "optuna_batch_last_completed.json"
+    if last_completed_path.exists():
+        return last_completed_path
+    return repo_root / "runtime_data" / "experiments" / "optuna_batch" / "optuna_batch_last.json"
+
+
 def build_algo_overrides_export(
     *,
     batch_summary: dict[str, Any],
@@ -219,8 +226,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="把已完成的 RL Optuna batch summary 提炼成 formal challenger 可直接消费的 algo_overrides")
     parser.add_argument(
         "--batch-summary-path",
-        default=str((_REPO_ROOT / "runtime_data" / "experiments" / "optuna_batch" / "optuna_batch_last.json").as_posix()),
-        help="默认读取 runtime_data/experiments/optuna_batch/optuna_batch_last.json，也可显式传某个 batch 的 summary.json",
+        default=str(_resolve_default_batch_summary_path(repo_root=_REPO_ROOT).as_posix()),
+        help=(
+            "默认优先读取 runtime_data/experiments/optuna_batch/optuna_batch_last_completed.json；"
+            "若不存在则退回 optuna_batch_last.json。也可显式传某个 batch 的 summary.json"
+        ),
     )
     parser.add_argument("--trader-types", default="", help="默认跟随 batch summary.trader_types；也可显式传 stable,trend 这种子集")
     parser.add_argument(

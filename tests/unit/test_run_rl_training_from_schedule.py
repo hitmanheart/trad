@@ -833,7 +833,7 @@ def test_ensure_latest_trading_plan_input_consistency_refreshes_and_clears_stale
         _fake_snapshot,
     )
     monkeypatch.setattr(
-        "zservices.trading.trading_plan_backfill_service.backfill_missing_trader_plans",
+        "zservices.trading.replay.index_service.backfill_missing_trader_plans",
         lambda **kwargs: SimpleNamespace(
             considered_days=1,
             days_with_missing_snapshot=0,
@@ -886,7 +886,7 @@ def test_ensure_latest_trading_plan_input_consistency_blocks_when_refresh_still_
         },
     )
     monkeypatch.setattr(
-        "zservices.trading.trading_plan_backfill_service.backfill_missing_trader_plans",
+        "zservices.trading.replay.index_service.backfill_missing_trader_plans",
         lambda **kwargs: SimpleNamespace(
             considered_days=1,
             days_with_missing_snapshot=0,
