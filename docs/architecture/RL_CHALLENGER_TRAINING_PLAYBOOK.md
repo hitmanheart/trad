@@ -183,13 +183,15 @@
 - 为什么它容易误判：
   - 这组 study 是 `formal_money_primary_v1 + formal_quality_guard_v2_wide_v1`
   - `completed_trial_count = 10`
-  - 有 trial 的 `rolling_20d_profitability_after_fee` 可以到 `0.0213158561`（约 `2.1316%`），肉眼看会误以为“已经快接近目标了”
+  - 有 trial 的 `rolling_20d_profitability_after_fee` 可以到 `0.0236819203`（约 `2.3682%`），肉眼看会误以为“已经快接近目标了”
+  - 但当前不应把某个 `1.95% / 2.13% / 2.37%` 的单点数值固定包装成阶段里程碑；真正该看的仍是 same-window 下 `after_fee / fill / blocked / relative incumbent` 是否一起成立
 - 但它为什么仍然不能当可晋级 challenger：
   - 真钱语义仍明显不成立：
-    - `profitability_after_fee = -0.3378469296`
+    - 即使 rolling20 最高那条，`profitability_after_fee` 仍只有 `-0.3282696894`
   - execution 质量也没恢复到健康状态：
-    - `buy_fill_ratio_total_mean = 0.4363236717`
-    - 仍低于当前最小补证通过线 `0.45`
+    - rolling20 最高那条的 `buy_fill_ratio_total_mean = 0.3308015387`
+    - 即便较常被引用的那条 `2.1316%` 样本，`buy_fill_ratio_total_mean = 0.4363236717`
+    - 这两条都仍低于当前最小补证通过线 `0.45`
   - `selection_reason` 也不是“通过”，而是 `drawdown_guard_missing` / `profitability_after_fee_too_low`
 - 和 explorer 历史强冠军相比，它更像哪类反模式：
   - 两者 `window_days` 都是 `365`，所以问题不只是课程长短
@@ -212,6 +214,14 @@
     - `min_ordered` 过宽到 `120`
     - `risk_pressure_reward_scale` 偏高
     - fill 只在 `0.43 ~ 0.47` 附近徘徊
+
+### 6.2）当前对外统一口径
+
+- 若后续需要一句话概括这组 research-only 样本，推荐固定写法：
+  - `2026-06-21` 这组 `formal_money_primary_v1 + formal_quality_guard_v2_wide_v1` 的 explorer study，单点最高 `rolling20` 可到 `2.3682%`，但 `after_fee` 仍为负、fill 仍不足，因此它不是可晋级 challenger。
+- 不推荐的说法：
+  - 把某个 `1.95% / 2.13% / 2.37%` 单点数值单独拿出来，包装成“已经接近目标”
+  - 只报 rolling20，不同时交代 `after_fee / fill / blocked`
 
 ## 7）当前推荐的 challenger-first 研究顺序
 
@@ -291,10 +301,23 @@
   - `objective_mode = formal_money_primary_v1`
   - `secondary_acceptance_mode = formal_quality_guard_v2_wide_v1`
   - `param_section = schedule_overrides_explorer_reconfirm_v1`
+- 当前已核到的 `schedule_overrides_explorer_reconfirm_v1` 关键显式值：
+  - `turnover_penalty_coef = 0.00018`
+  - `holding_count_penalty_coef = 0.006`
+  - `risk_pressure_reward_scale = 0.0`
+  - `fine_selection_priority_ratio = 0.3`
+  - `fine_selection_min_ordered_count = 48`
+  - `fine_selection_backfill_shuffle = true`
+  - `preferred_holding_count_min = 3~4`
+  - `preferred_holding_count_max = 6`
 - 选择这个起点的原因：
   - 它比 `exec_focus_v1 / v2` 更接近 explorer 历史强冠军；
   - 它保留 holding 软约束，但不把 holding 放到真钱能力前面；
   - 它把 `turnover / risk_pressure / priority_ratio / min_ordered` 拉回更有历史证据的区间。
+- 但要明确：
+  - 这不是对 explorer 历史强冠军的 1:1 复刻；
+  - 它更像“先把最关键的真钱能力相关参数拉回成功带，再保留一部分更宽松的 holding 空间”；
+  - 尤其 holding 目标仍比历史强冠军更松：历史强冠军更接近 `6~7`，而 `reconfirm_v1` 仍在 `3~4 / 6`。
 
 ## 8.3）当前 canonical explorer-only research 命令模板
 
@@ -343,6 +366,116 @@ docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optu
     3. `rolling20` 仍回不到 incumbent 同窗以上
     4. 若方向不对，不机械扩 trial，直接重写下一轮设计
 
+## 8.4）开跑前设计说明模板
+
+- 用途：
+  - 在真正开跑前，把本轮 research 的目的、依据、训练量、通过标准、失败标准写成固定口径；
+  - 避免又回到“先跑再解释”的混乱状态。
+- 当前 explorer-only challenger-first 推荐写法：
+  - 本轮目的：
+    - 只做 explorer，先做出 same-window / same-semantic 下有机会结构性打赢 incumbent 的 challenger
+  - 为什么现在跑：
+    - 近窗 formal 公平基线里 explorer 只有 `0.9933%`
+    - 最近 `exec_focus + hold_primary + v2` 已经 `6/6 hard prune`
+    - 当前 blocker 已收敛为 research 结构失配 + execution/fill/friction collapse
+  - 为什么不是继续原样跑：
+    - 原样跑只会继续把 holding 前置到真钱能力前面
+    - 最近失败批次已证明空 `selection_artifact_path`、低 fill、高 blocked 会系统性把 explorer 推进 hard prune
+  - 本轮固定结构：
+    - `trader = explorer`
+    - `selection_mode = reused_artifact`
+    - `objective_mode = formal_money_primary_v1`
+    - `secondary_acceptance_mode = formal_quality_guard_v2_wide_v1`
+    - `param_section = schedule_overrides_explorer_reconfirm_v1`
+  - 训练量：
+    - `stage1=200000`
+    - `stage2=80000`
+    - `eval_episodes=12`
+    - `n_trials=6`
+  - 通过标准：
+    1. 不再 `6/6 hard prune`
+    2. `profitability_after_fee >= 0`
+    3. `buy_fill_ratio_total_mean >= 0.45`
+    4. `rolling20 > 0.9933%`
+    5. 再判断是否值得进 confirm
+  - 失败标准：
+    1. 再次持续 fill / lot_blocked collapse
+    2. `after_fee` 继续整体为负
+    3. `rolling20` 仍回不到 incumbent 同窗以上
+    4. evidence 若继续指向错误方向，不机械扩 trial，直接重写下一轮设计
+
+## 8.5）当前 ready-to-send 决策卡（2026-06-23）
+
+- 当前主问题：
+  - 不是“4 个 trader 一起怎么追 `3.5%`”
+  - 而是“explorer 能不能先做出 same-window / same-semantic 下可晋级的 challenger”
+- 当前 formal 基线：
+  - `window_end = 2026-06-22`
+  - 当前公平 rolling20 窗口 = `2026-05-25 ~ 2026-06-22`
+  - explorer incumbent 同窗结果 = `0.9933%`
+- 当前 research 结论：
+  - 最近 `formal_money_primary_v1 + formal_quality_guard_v2_wide_v1` 的 explorer study 里，单点最高 `rolling20` 可到 `2.3682%`
+  - 但同一条样本仍是：
+    - `profitability_after_fee = -0.3283`
+    - `buy_fill_ratio_total_mean = 0.3308`
+  - 所以它不是可晋级 challenger，只能算“说明 rolling20 可能上探过，但真钱语义仍未成立”
+- 当前行动判断：
+  - research：可以开，但只建议按 explorer-only challenger-first 最小补证口径开
+  - confirm：暂不建议
+  - formal challenger：暂不建议
+- 当前最该先改什么：
+  - explorer research 的 objective + search structure
+- 为什么这比继续原样跑更重要：
+  - 最近 `exec_focus + hold_primary + v2` 已经 `6/6 hard prune`
+  - evidence 已明确指向 research 结构失配 + execution/fill/friction collapse
+- 当前推荐动作：
+  - 只做 explorer
+  - 用 reused artifact
+  - 用 `formal_money_primary_v1 + formal_quality_guard_v2_wide_v1`
+  - 优先恢复 `after_fee / fill / blocked / trade_win_rate`
+  - 不机械扩 trial
+
+## 8.6）可直接发送的开跑汇报词
+
+- 用途：
+  - 用户已同意进入第一轮最小补证 research 时，可直接复用这段汇报词，再执行 8.3 的 explorer-only 命令模板。
+- 推荐文案：
+
+```text
+结论小结（北京时间 YYYY-MM-DD HH:MM）
+
+- 本轮目的：
+  - 只做 explorer，先做出 same-window / same-semantic 下有机会结构性打赢 incumbent 的 challenger。
+- 为什么现在跑：
+  - 当前 formal 公平基线里，explorer 近窗同窗结果只有 0.9933%，是 4 个 trader 里最弱的。
+  - 最近 `exec_focus + hold_primary + v2` 已经让 explorer `6/6 hard prune`，继续原样跑大概率只会重复失败。
+  - 当前 blocker 已收敛为 research 结构失配 + execution/fill/friction collapse，不是 formal gate 本身。
+- 使用容器：
+  - `scheduler_iofast`
+- 训练量：
+  - `stage1=200000`
+  - `stage2=80000`
+  - `eval_episodes=12`
+  - `n_trials=6`
+- 本轮固定结构：
+  - `trader = explorer`
+  - `selection_mode = reused_artifact`
+  - `objective_mode = formal_money_primary_v1`
+  - `secondary_acceptance_mode = formal_quality_guard_v2_wide_v1`
+  - `param_section = schedule_overrides_explorer_reconfirm_v1`
+- 通过标准：
+  1. 不再 `6/6 hard prune`
+  2. `profitability_after_fee >= 0`
+  3. `buy_fill_ratio_total_mean >= 0.45`
+  4. `rolling20 > 0.9933%`
+  5. 再判断是否值得进 confirm
+- 失败标准：
+  1. 再次持续 fill / lot_blocked collapse
+  2. `after_fee` 继续整体为负
+  3. `rolling20` 仍回不到 incumbent 同窗以上
+  4. evidence 若继续指向错误方向，不机械扩 trial，直接重写下一轮设计
+```
+
 ## 9）何时更新本文
 
 - 只在以下情况更新：
@@ -373,6 +506,10 @@ docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optu
   - 证据：
     - `runtime_data/experiments/optuna_batch/optuna_batch_rl2trader_phase1_execfocus_traderaware_20260623c_20260623_034200/summary.json`
     - `runtime_data/experiments/optuna/optuna_explorer_rl2trader_phase1_execfocus_traderaware_20260623c_20260623_034204/summary.json`
+- `2026-06-23 | explorer | research-only`
+  - 结论：单点 `rolling20` 接近中期目标，不等于已经有 ready challenger；必须同时交代 `after_fee / fill / blocked / relative incumbent`。
+  - 证据：
+    - `runtime_data/experiments/optuna/optuna_explorer_explorer_moneyprimary_phase1_manual_20260621_1602_20260621_084118/summary.json`
 - `2026-06-19 | explorer | formal`
   - 结论：explorer 强冠军不是靠“更长 holding”赢的，更像是靠 reused-artifact、较稳 execution、较高 fill 和较高 trade win rate 赢的。
   - 证据：
