@@ -25,6 +25,7 @@
 - `README.md`
 - `docs/architecture/PROJECT_CONTRACTS.md`
 - `docs/architecture/RL_MAINLINE_GUIDE.md`
+- `docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`
 - `docs/architecture/RL_ENV_SPLIT_PLAN.md`
 - `zservices/training/rl_training_runtime.py`
 - `tools/run_rl_training_from_schedule.py`
@@ -33,6 +34,7 @@
 
 - 不新增第二条正式训练主链。
 - 不把运行期外壳、研究入口、诊断 howto 再各自写成独立治理主文档。
+- challenger 研究 / 挑战阶段的方法、经验教训与更新纪律，统一沉淀到 `docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`；它只负责方法手册，不替代本文治理红线。
 - RL 训练参数、归因、角色边界若未来变动，先更新本文和正式契约，再改代码。
 - 当前正式并发默认值：
   - 周期性正式 RL 训练：默认 `4 trader` 并发。
@@ -243,12 +245,12 @@
   - `explorer`：`20d > 10d > 5d`，`60d` 做修复续航参考
 - 后续若调 reward 或训练参数，默认目标是让 RL 本体行为更接近这组窗口，而不是让 gate 反过来迁就当前短跑行为。
 
-当前已知的 RL-only 行为偏差也一并固定下来，作为后续参数修订的起点：
+当前已知的 RL-only 行为偏差按阶段样本理解，作为后续参数修订的起点；下列数值不是永久 latest，实际调参前必须先读取当前 eval / manifest / challenger playbook 中的最新证据：
 
-- `stable`：最新 eval 平均持有约 `4.395d`，仍明显短于 `20d` 主窗
-- `trend`：最新 eval 平均持有约 `5.015d`，与 `20d ~= 10d` 的设计目标仍有明显偏短
-- `opportunistic`：最新 eval 平均持有约 `6.765d`，仍偏离 `10d` 主机会窗，但已明显长于 `5d`
-- `explorer`：最新 eval 平均持有约 `4.314d`，仍需看是否继续向 `20d` 修复窗靠拢
+- 阶段样本显示 `stable` 平均持有约 `4.395d`，仍明显短于 `20d` 主窗
+- 阶段样本显示 `trend` 平均持有约 `5.015d`，与 `20d ~= 10d` 的设计目标仍有明显偏短
+- 阶段样本显示 `opportunistic` 平均持有约 `6.765d`，仍偏离 `10d` 主机会窗，但已明显长于 `5d`
+- 阶段样本显示 `explorer` 平均持有约 `4.314d`，仍需看是否继续向 `20d` 修复窗靠拢
 
 当前统一纪律：
 
@@ -545,11 +547,12 @@
 ### 9.1 收敛判停
 
 - 当前正式状态：
-  - 保守型 `early stop / convergence stop` 已接入训练 runtime；
-  - 默认开启，但只在满足保守条件时触发。
+  - RL formal training 的 `early stop / convergence stop` 已从正式训练主链退役；
+  - 当前 metadata 仅保留兼容壳：`training_early_stop.enabled=false / status=retired / reason=retired_from_rl_formal_training / triggered=false`；
+  - 正式训练预算按 `stage1_timesteps / stage2_timesteps` 执行，不再因 early-stop knobs 提前截断。
 - 当前业务解释：
-  - 这是"减少明显白跑"的正式治理能力；
-  - 不是为了追求激进早停，更不是第二套训练主线。
+  - 当前优先保证正式训练证据可比和预算语义稳定；
+  - 如未来重新研究收敛判停，必须先走 research-only / diagnostic 证据链，再决定是否恢复正式默认。
 - 当前额外提醒：
   - 训练量不是越大越好，也不是越小越快越好；必须跟“本轮要回答什么问题”一起设计。
   - 当前推荐读法：
@@ -596,22 +599,13 @@
 ### 9.3 RL runtime 大文件治理边界
 
 - 当前正式状态：
-  - `rl_training_runtime.py` 已完成第一轮外围 helper 渐进拆分；
-  - 数据准备、env helper / builder 外围、部分模板/汇总/重复编排段已治理。
-  - 运行期 progress 文件写入、训练阶段计时与 stage learn 包装已迁入 `zservices/training/rl_training_runtime_progress.py`；`_ProgressCallback` 暂留主入口闭包内，因为它依赖 `_eval_once`、early-stop 状态和 manifest 写回。
-  - 训练 repeat plan 已迁入 `zservices/training/rl_training_runtime_schedule.py`；algo override contract、模型兼容签名、vector env consistency 初始 metadata 已迁入 `zservices/training/rl_training_runtime_metadata.py`。
-  - cost proxy note 与 runtime risk metadata view 已迁入 `zservices/training/rl_training_runtime_metadata.py`，主 runtime 保留旧名薄包装，避免破坏测试 / serving patch 面。
-  - fine selection policy 与 trader style profile 已迁入 `zservices/training/rl_training_runtime_metadata.py`；主 runtime 继续保留旧名薄包装，不改变默认池策略、训练参数、reward、observation、action 或 registry/manifest 语义。
-  - `_eval_once` 第一批子拆只允许迁移纯 eval payload 汇总 helper 到 `zservices/training/rl_training_runtime_eval.py`；不得改变 eval seed、symbol map、episode 数、action 选择、env 构造或 promotion/registry 读取字段名。
-  - registry 第一小批只允许迁移路径、JSON 读写、锁路径、锁重试与 gate audit helper 到 `zservices/training/rl_training_runtime_registry.py`；主 runtime 保留旧名薄包装与旧 monkeypatch 面，不改变 incumbent 选择顺序、registry write gate、serving snapshot、manifest/history/latest 路径或失败回退语义。
-  - finalization 第一小批只允许迁移 manifest 写入、history entry 构造和 finish timing helper 到 `zservices/training/rl_training_runtime_finalization.py`；暂不迁移 `_finalize_completed_training_run` / `_finalize_failed_training_run` 整体函数，不改变 manifest/history/receipt/progress 写入顺序。
-  - incumbent 第一小批只允许迁移 incumbent 候选解析、forced continue 解析、shadow reset policy 与相邻 eligibility/score helper 到 `zservices/training/rl_training_runtime_incumbent.py`；主 runtime 保留旧名薄包装与 `find_best_incumbent_model` monkeypatch 面，不改变 registry 优先于 fallback 的选择顺序、模型加载、续训预算、registry 写入或 shadow reset 正式边界。
-  - registry 第四小批允许迁移 `_publish_completed_incumbent_and_serving_snapshots` 到 `zservices/training/rl_training_runtime_registry.py`；主 runtime 必须注入旧路径 `_evaluate_registry_write_gate`、锁、registry 读写、entry payload、审计、serving snapshot 同步与 metadata helper，保证旧 monkeypatch 面继续作用，不改变 registry gate、bootstrap 清理、serving snapshot 或 metadata 字段语义。
-  - 阶段 4 前置小批只允许迁移 Env 构造 kwargs 组装与 observation/vector env 一致性 metadata 更新到既有 env/metadata helper 模块；不得改变 Env 构造参数名、默认值、observation contract 判断或 vector env contract 字段。
-  - 阶段 4 前置参数小批只允许迁移训练基础参数解析与 observation profile effective metadata 写入到既有 metadata helper 模块；不得改变默认窗口、默认步数、`as_of_date` 取值、profile status 字段或 override 字段语义。
+  - `rl_training_runtime.py` 已完成多批外围 helper 渐进拆分，当前存在数据、env、observation、state、reset、step、symbol view、progress、schedule、metadata、eval、registry、incumbent、finalization、risk / reward shaping 等 helper 模块。
+  - 文档不再逐条维护 helper 迁移流水；代码事实以当前 `zservices/training/rl_training_runtime*.py` 文件面和测试为准。
+  - 主 runtime 可继续保留旧名薄包装和必要 monkeypatch 面，用于保护既有测试、serving patch 面和历史读板兼容。
+  - 已拆 helper 的职责是降低文件复杂度，不是改变训练语义。
 - 当前停止边界：
-  - 暂不继续深拆 `reset / step / _build_state / _collect_state_symbol_views / 买卖执行链`。
-  - 暂不迁移 `_ProgressCallback`，除非先完成 `_eval_once` 子拆并证明 early-stop 语义不变。
+  - 不借 helper 迁移改变 env 构造参数、eval seed、episode 数、action 选择、reward、observation、action space、训练参数、incumbent 选择顺序、registry write gate、serving snapshot、manifest/history/latest 路径或失败回退语义。
+  - 不把拆文件当成新训练主链，也不恢复已退役 early-stop 正式行为。
 - 后续准入规则：
   - 只有"高频改动、重复两次以上、局部可验证、不牵动核心状态机"的片段，才允许进入下一轮治理。
 
@@ -654,7 +648,8 @@
 ## 11）RL 长训练阶段入口纪律
 
 - 当前正式纪律：
-  - 进入 RL 长训练阶段后，只从本治理文档、版本治理文档和正式训练入口脚本开始；
+  - 进入 RL 长训练阶段后，基础入口只从本治理文档、版本治理文档和正式训练入口脚本开始；
+  - 若本轮涉及 challenger / Optuna / fair_confirm / formal_challenger / promotion 调试，必须同步读取 `docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`；它只提供方法经验，治理红线仍以本文、`docs/architecture/PROJECT_CONTRACTS.md` 与 `docs/architecture/MODEL_VERSION_REGISTRY.md` 为准。
   - 不再使用任何 `123-*` 工作单作为执行入口。
 - 历史追溯入口：
   - `docs/architecture/RL_123_SERIES_ARCHIVE.md`
@@ -709,7 +704,8 @@
 
 - 当前正式消费者（升级时必须一起核对）：
   - `tools/run_rl_training_from_schedule.py`
-  - `tools/run_rl_high_budget_training.py`
+  - `tools/run_rl_manual_compat_training.py`
+  - `tools/run_rl_high_budget_training.py`（旧 CLI 薄兼容壳；不得作为新的正式实现入口）
   - `zservices/training/rl_training_runtime.py`
   - `zservices/training/rl_serving_runtime.py`
   - `runtime_data/trader_rl_incumbent_registry.json`

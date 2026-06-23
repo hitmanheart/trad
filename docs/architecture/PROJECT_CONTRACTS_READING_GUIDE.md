@@ -31,6 +31,7 @@
 
 - 当前主线：`docs/architecture/RL_MAINLINE_GUIDE.md`
 - 训练治理：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
+- Challenger / Optuna / fair confirm / promotion 调试：`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`
 - 模型版本：`docs/architecture/MODEL_VERSION_REGISTRY.md`
 - 人话：不要只看 `PROJECT_CONTRACTS.md` 里的历史段落决定训练或模型动作。
 

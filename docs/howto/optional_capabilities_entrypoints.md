@@ -223,16 +223,17 @@
   - `python tools/diagnostics/show_capability_status.py --capability optuna_research_hpo --json`
   - `python tools/diagnostics/check_rl_optuna_batch_readiness.py --json`
   - `python tools/diagnostics/show_rl_optuna_batch_progress.py --json`
-  - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json"`
-  - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --json"`
-  - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --param-section schedule_overrides_execution_focus_v1 --param-section-by-trader stable:schedule_overrides_stable_exec_focus_v1,trend:schedule_overrides_trend_exec_focus_v1,opportunistic:schedule_overrides_opportunistic_exec_focus_v1,explorer:schedule_overrides_explorer_exec_focus_v1 --n-trials 2 --json"`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json"`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --json"`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --param-section schedule_overrides_execution_focus_v1 --param-section-by-trader stable:schedule_overrides_stable_exec_focus_v1,trend:schedule_overrides_trend_exec_focus_v1,opportunistic:schedule_overrides_opportunistic_exec_focus_v1,explorer:schedule_overrides_explorer_exec_focus_v1 --n-trials 2 --json"`
   - `run_optuna_research_batch.py` 若未显式传 `--study-tag`，当前会自动把 batch_id 自身作为 child study tag 写入 summary / manifest，避免进度读板把 trader 名误读成 `*_optuna_batch`
   - `run_optuna_research_batch.py` 若在 `--schedule-mode formal` 下未显式传 `--max-broad-symbols / --max-fine-symbols`，当前会自动跟随 `config/training_schedule.json` 的正式池子上限；非 formal 模式才回落到 smoke 默认 `2 / 2`
   - 若当前主目标已明确需要 trader 间 `objective / acceptance` 差异化，可继续沿用同一批量入口并额外显式传：
-    - `--objective-mode-by-trader opportunistic:formal_money_primary_v1,explorer:formal_money_hold_primary_v1`
-    - `--secondary-acceptance-mode-by-trader opportunistic:formal_quality_guard_v2_wide_v1,explorer:formal_quality_guard_v2`
-  - 若当前证据已经说明 `opportunistic / explorer` 先要围绕已验证成功带做窄搜索，可切到：`schedule_overrides_opportunistic_exec_focus_confirm_v1` / `schedule_overrides_explorer_exec_focus_confirm_v1`
-  - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json"`
+    - `--objective-mode-by-trader opportunistic:formal_money_primary_v1,explorer:formal_money_primary_v1`
+    - `--secondary-acceptance-mode-by-trader opportunistic:formal_quality_guard_v2_wide_v1,explorer:formal_quality_guard_v2_wide_v1`
+  - 若当前主线已经明确切到 `explorer-first + challenger-first`，优先看 `docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`，并使用其中的 explorer-only `schedule_overrides_explorer_reconfirm_v1` 命令模板；不要再把 `explorer:formal_money_hold_primary_v1 + formal_quality_guard_v2` 当默认起手式。
+  - 若当前证据已经说明 `opportunistic / explorer` 先要围绕已验证成功带做窄搜索，可切到：`schedule_overrides_opportunistic_exec_focus_confirm_v1` / `schedule_overrides_explorer_reconfirm_v1`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json"`
 - 当前 objective / 结果解释：
   - 当前默认 `objective_mode=formal_money_primary_v1`
   - 当前默认 `secondary_acceptance_mode=formal_quality_guard_v2_wide_v1`

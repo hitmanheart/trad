@@ -6,6 +6,7 @@
   - downstream / light formal 正式专项入口：`docs/architecture/DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md`
   - 项目运行约束 / 容器路由 SSOT：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`（涉及正式验证、长跑、训练、重 I/O、正式 request 消费者时先看这个，再决定用哪个容器）
   - 当前主线实施入口：`docs/architecture/RL_MAINLINE_GUIDE.md`
+  - RL challenger 训练方法与经验入口：`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`
   - 模型治理入口：`docs/architecture/MODEL_VERSION_REGISTRY.md`、`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
   - 评估 / 回放入口：`docs/howto/evaluation_entrypoints.md`
   - `runtime_data/` 目录口径入口：`runtime_data/readme-runtime.md`
@@ -81,6 +82,7 @@
   - 当前交易能力增强与 RL 职责收口入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
   - RL 职责迁移状态核对表（重要，避免把只读诊断误当正式能力）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - 当前 RL 角色契约、训练治理与去同质化设计（重要）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
+    - RL challenger 研究 / 挑战阶段的方法、规则、经验教训与更新纪律：`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`
     - 当前长期目标结构（必须记住，不代表今天立刻改生产默认）：监督学习更负责找机会 / 风格适配 / 动作评分；Bayes/Kelly 更负责可信度 / 调仓证据 / 仓位缩放；Team Gate 更负责团队调权；RL 逐步收口到 trader 内局部动态决策。
     - 人话：以后不要再默认"所有不好解释的事情都让 RL 去学"，而是先看它到底属于上游选股、中游证据治理、团队调权，还是 RL 自己的局部动作。
     - 当前 RL 核心训练加速、`shadow reset` 与手工正式训练兼容外壳边界（重要）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
@@ -194,6 +196,7 @@
 - 命令、字段和验收承接：
   - 认知层读法与边界：`docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`
   - 评估 / 回放 / 只读诊断入口：`docs/howto/evaluation_entrypoints.md`
+  - RL 模型调试 / challenger 训练：先读 `docs/architecture/RL_TRAINING_GOVERNANCE.md`，涉及 Optuna / fair confirm / formal challenger / promotion 时同步读 `docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`
   - 项目契约、产物路径和禁止误读：`docs/architecture/PROJECT_CONTRACTS.md`
   - 工具命令总入口：`tools/readme-tools.md`
 ## 2.1) RL 历史归档提醒（重要）
@@ -213,6 +216,7 @@
   - 当前增强主线阶段 1 状态边界：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - 最小稳定契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - 当前 RL 角色契约与最小去同质化设计（4 trader 当前正式定位唯一入口）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
+  - RL challenger 研究 / Optuna / fair confirm / promotion 调试方法入口：`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`
   - 固定理解顺序（避免把所有问题都怪到 RL）
     - 先看：`stock_selection_quality / signal_homogeneity`
     - 再看：`score_return_calibration / position_sizing_posterior / Team Gate`

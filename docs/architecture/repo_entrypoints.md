@@ -37,6 +37,7 @@
   - `docs/architecture/MODEL_VERSION_REGISTRY.md`
   - `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
   - `docs/architecture/RL_TRAINING_GOVERNANCE.md`
+  - `docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`
   - `docs/architecture/TRAINING_CONTAINER_ROUTING.md`
 - 当前专题治理补充入口：
   - `docs/architecture/EXCEPTION_HANDLING_GOVERNANCE.md`
