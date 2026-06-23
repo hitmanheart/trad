@@ -18,11 +18,26 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from tools.optuna_research_runtime_helpers import (
+    build_curriculum_alignment as _build_curriculum_alignment,
+    load_trader_schedule_defaults as _load_trader_schedule_defaults,
+)
+from tools.run_optuna_research_once import (
+    _resolve_drawdown_guard as _optuna_resolve_drawdown_guard,
+    _resolve_formal_quality_metrics as _optuna_resolve_formal_quality_metrics,
+    _resolve_holding_alignment as _optuna_resolve_holding_alignment,
+    _resolve_rl_optuna_compare_summary as _optuna_resolve_compare_summary,
+    _resolve_secondary_acceptance as _optuna_resolve_secondary_acceptance,
+    _secondary_acceptance_proxy_score as _optuna_secondary_acceptance_proxy_score,
+    _select_best_trials as _optuna_select_best_trials,
+)
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ARTIFACT_NAME = "rl_optuna_batch_progress.json"
 _BATCH_TS_SUFFIX_RE = re.compile(r"_(\d{8}_\d{6})$")
 _TRIAL_PART_RE = re.compile(r"^trial_(\d+)$")
 _OPTUNA_CONFIG_PATH = _REPO_ROOT / "config" / "optuna_research_config.json"
+_TRAINING_SCHEDULE_PATH = _REPO_ROOT / "config" / "training_schedule.json"
 _STALE_PROGRESS_AGE_SEC = 900
 
 
@@ -103,6 +118,15 @@ def _read_json_if_exists(path: Path) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def _read_text_if_exists(path: Path) -> str:
+    if not path.exists():
+        return ""
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 def _list_active_rl_training_tasks() -> list[dict[str, Any]]:
     try:
         from zservices.training.training_activity_runtime import list_active_training_tasks
@@ -129,6 +153,46 @@ def _load_param_space(config_path: Path) -> dict[str, Any]:
     param_space = payload.get("param_space") if isinstance(payload.get("param_space"), dict) else {}
     section = param_space.get("ppo_train_config") if isinstance(param_space.get("ppo_train_config"), dict) else {}
     return dict(section)
+
+
+def _build_batch_curriculum_alignment(*, batch_summary_payload: dict[str, Any]) -> dict[str, Any]:
+    trader_types = [str(item).strip() for item in list(batch_summary_payload.get("trader_types") or []) if str(item).strip()]
+    requested_window_days = int(batch_summary_payload.get("window_days") or 0)
+    requested_window_size = int(batch_summary_payload.get("window_size") or 20)
+    schedule_mode = str(batch_summary_payload.get("schedule_mode") or "")
+    by_trader: dict[str, Any] = {}
+    statuses: list[str] = []
+    for trader in trader_types:
+        schedule_defaults = _load_trader_schedule_defaults(
+            training_schedule_path=_TRAINING_SCHEDULE_PATH,
+            trader_type=str(trader),
+        )
+        alignment = _build_curriculum_alignment(
+            trader_type=str(trader),
+            schedule_defaults=dict(schedule_defaults),
+            requested_window_days=int(requested_window_days),
+            requested_window_size=int(requested_window_size),
+            schedule_mode=str(schedule_mode),
+        )
+        by_trader[str(trader)] = alignment
+        statuses.append(str(alignment.get("status") or ""))
+    status = "unknown"
+    if statuses:
+        status = "aligned" if all(item == "aligned" for item in statuses) else "diverged_from_base_schedule"
+    summary_line = (
+        "batch 课程与当前正式基线对齐"
+        if status == "aligned"
+        else (
+            "batch 课程偏离当前正式基线；若这是旧课程或专项偏离研究，后续读取时应降权，不要直接当新课程 confirm 证据"
+            if status == "diverged_from_base_schedule"
+            else "batch curriculum alignment unavailable"
+        )
+    )
+    return {
+        "status": status,
+        "summary_line": summary_line,
+        "by_trader": by_trader,
+    }
 
 
 def _decode_param_value(*, name: str, value: float, param_space: dict[str, Any]) -> Any:
@@ -220,6 +284,117 @@ def _extract_compare_manifest_metrics(
         ),
         f"{metric_prefix}rolling_20d_profitability_after_fee_source": challenger_summary.get("rolling_20d_profitability_after_fee_source"),
         f"{metric_prefix}challenger_profitability_metric_used": promotion.get("challenger_profitability_metric_used"),
+        f"{metric_prefix}quality_gate_passed": challenger_summary.get("quality_gate_passed"),
+        f"{metric_prefix}evidence_gate_passed": challenger_summary.get("evidence_gate_passed"),
+        f"{metric_prefix}model_gate_reason": (
+            promotion.get("reason")
+            if str(promotion.get("reason") or "").strip()
+            else challenger_summary.get("model_gate_reason")
+        ),
+    }
+
+
+def _build_trial_record_from_manifest(
+    *,
+    manifest_path: Path,
+    trial_number: int,
+    objective_value: float,
+    trader_type: str,
+    secondary_acceptance_mode: str,
+) -> dict[str, Any]:
+    payload = _read_json_if_exists(manifest_path)
+    metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
+    compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
+    promotion_decision = (
+        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
+    )
+    challenger_summary = _optuna_resolve_compare_summary(compare)
+    eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
+    meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    holding_alignment = _optuna_resolve_holding_alignment(
+        dict(challenger_summary or {}),
+        trader_type=str(trader_type),
+    )
+    quality_metrics = _optuna_resolve_formal_quality_metrics(
+        dict(challenger_summary or {}),
+        dict(eval_metrics or {}),
+    )
+    drawdown_guard = _optuna_resolve_drawdown_guard(
+        promotion_decision=dict(promotion_decision or {}),
+        challenger_summary=dict(challenger_summary or {}),
+        meta=dict(meta or {}),
+    )
+    secondary_acceptance = _optuna_resolve_secondary_acceptance(
+        secondary_acceptance_mode=str(secondary_acceptance_mode or "formal_quality_guard_v2_wide_v1"),
+        holding_alignment=dict(holding_alignment),
+        drawdown_guard=dict(drawdown_guard),
+        quality_metrics=dict(quality_metrics),
+    )
+    evidence_gate = metrics.get("evidence_gate") if isinstance(metrics.get("evidence_gate"), dict) else {}
+    quality_gate = metrics.get("quality_gate") if isinstance(metrics.get("quality_gate"), dict) else {}
+    return {
+        "trial_number": int(trial_number),
+        "status": "completed",
+        "objective_value": float(objective_value),
+        "quality_gate_passed": bool(quality_gate.get("passed")),
+        "evidence_gate_passed": bool(evidence_gate.get("passed")),
+        "holding_alignment": dict(holding_alignment),
+        "drawdown_guard": dict(drawdown_guard),
+        "secondary_acceptance": dict(secondary_acceptance),
+        "manifest_path": _normalize_path(manifest_path),
+    }
+
+
+def _infer_preferred_best_from_completed_manifests(
+    *,
+    experiment_root: Path,
+    trader_type: str,
+    completed_trial_values: dict[int, float],
+    secondary_acceptance_mode: str,
+) -> dict[str, Any]:
+    trial_records: list[dict[str, Any]] = []
+    for trial_number, objective_value in sorted(completed_trial_values.items()):
+        manifest_root = experiment_root / "trial_runtime" / f"trial_{int(trial_number):03d}" / "training_runs"
+        manifests = sorted(manifest_root.glob("*/manifest.json"))
+        if not manifests:
+            continue
+        latest_manifest = max(manifests, key=lambda p: p.stat().st_mtime)
+        trial_records.append(
+            _build_trial_record_from_manifest(
+                manifest_path=latest_manifest,
+                trial_number=int(trial_number),
+                objective_value=float(objective_value),
+                trader_type=str(trader_type),
+                secondary_acceptance_mode=str(secondary_acceptance_mode),
+            )
+        )
+    if not trial_records:
+        return {}
+    (
+        _completed_trials,
+        _failed_trials,
+        _pruned_trials,
+        best_objective_trial_record,
+        best_trial_record,
+        best_trial_selection_reason,
+    ) = _optuna_select_best_trials(trial_records=list(trial_records))
+    if not isinstance(best_trial_record, dict) or not best_trial_record:
+        return {}
+    proxy_score = _optuna_secondary_acceptance_proxy_score(best_trial_record)
+    return {
+        "preferred_best_trial_number": int(best_trial_record.get("trial_number") or 0),
+        "preferred_best_value": float(best_trial_record.get("objective_value") or 0.0),
+        "preferred_best_quality_gate_passed": bool(best_trial_record.get("quality_gate_passed")),
+        "preferred_best_evidence_gate_passed": bool(best_trial_record.get("evidence_gate_passed")),
+        "preferred_best_selection_reason": str(best_trial_selection_reason),
+        "preferred_best_proxy_score": float(proxy_score),
+        "preferred_best_manifest_path": str(best_trial_record.get("manifest_path") or ""),
+        "preferred_best_differs_from_objective_best": bool(
+            isinstance(best_objective_trial_record, dict)
+            and best_objective_trial_record
+            and int(best_objective_trial_record.get("trial_number") or -1)
+            != int(best_trial_record.get("trial_number") or -1)
+        ),
     }
 
 
@@ -257,6 +432,10 @@ def _read_study_db(experiment_root: Path, *, param_space: dict[str, Any]) -> dic
     study_summary_path = experiment_root / "summary.json"
     study_summary_payload = _read_json_if_exists(study_summary_path)
     requested_trials_raw = study_summary_payload.get("n_trials_requested")
+    secondary_acceptance_mode = str(
+        study_summary_payload.get("secondary_acceptance_mode") or "formal_quality_guard_v2_wide_v1"
+    )
+    trader_type = str(study_summary_payload.get("trader_type") or _derive_trader_type(experiment_root.name, ""))
     out: dict[str, Any] = {
         "db_path": _normalize_path(db_path),
         "study_summary_path": _normalize_path(study_summary_path),
@@ -272,9 +451,33 @@ def _read_study_db(experiment_root: Path, *, param_space: dict[str, Any]) -> dic
         "best_completed_trial_number": None,
         "best_completed_value": None,
         "best_completed_params": {},
+        "preferred_best_trial_number": None,
+        "preferred_best_value": None,
+        "preferred_best_quality_gate_passed": None,
+        "preferred_best_evidence_gate_passed": None,
+        "preferred_best_selection_reason": str(study_summary_payload.get("best_trial_selection_reason") or ""),
+        "preferred_best_proxy_score": None,
+        "preferred_best_manifest_path": "",
     }
+    best_trial_summary = (
+        study_summary_payload.get("best_trial")
+        if isinstance(study_summary_payload.get("best_trial"), dict)
+        else {}
+    )
+    if best_trial_summary:
+        preferred_trial_number = best_trial_summary.get("trial_number")
+        preferred_value = best_trial_summary.get("objective_value")
+        if isinstance(preferred_trial_number, int):
+            out["preferred_best_trial_number"] = int(preferred_trial_number)
+        if isinstance(preferred_value, (int, float)):
+            out["preferred_best_value"] = float(preferred_value)
+        if "quality_gate_passed" in best_trial_summary:
+            out["preferred_best_quality_gate_passed"] = bool(best_trial_summary.get("quality_gate_passed"))
+        if "evidence_gate_passed" in best_trial_summary:
+            out["preferred_best_evidence_gate_passed"] = bool(best_trial_summary.get("evidence_gate_passed"))
     if not db_path.exists():
         return out
+    completed_trial_values: dict[int, float] = {}
     conn = sqlite3.connect(str(db_path))
     try:
         cur = conn.cursor()
@@ -303,6 +506,16 @@ def _read_study_db(experiment_root: Path, *, param_space: dict[str, Any]) -> dic
             out["last_completed_value"] = float(row[1])
         cur.execute(
             """
+            select t.number, v.value
+            from trials t
+            join trial_values v on v.trial_id=t.trial_id
+            where t.state='COMPLETE'
+            """
+        )
+        for trial_number, objective_value in cur.fetchall():
+            completed_trial_values[int(trial_number)] = float(objective_value)
+        cur.execute(
+            """
             select t.trial_id, t.number, v.value
             from trials t
             join trial_values v on v.trial_id=t.trial_id
@@ -326,6 +539,15 @@ def _read_study_db(experiment_root: Path, *, param_space: dict[str, Any]) -> dic
             }
     finally:
         conn.close()
+    if out["preferred_best_trial_number"] is None:
+        inferred = _infer_preferred_best_from_completed_manifests(
+            experiment_root=experiment_root,
+            trader_type=str(trader_type),
+            completed_trial_values=completed_trial_values,
+            secondary_acceptance_mode=str(secondary_acceptance_mode),
+        )
+        if inferred:
+            out.update(inferred)
     return out
 
 
@@ -377,6 +599,7 @@ def build_rl_optuna_batch_progress(
     batch_root = resolved_runtime_root / "experiments" / "optuna_batch" / resolved_batch_id if resolved_batch_id else Path("")
     summary_path = batch_root / "summary.json" if resolved_batch_id else Path("")
     summary_payload = _read_json_if_exists(summary_path)
+    curriculum_alignment = _build_batch_curriculum_alignment(batch_summary_payload=summary_payload)
     batch_requested_trials_raw = summary_payload.get("n_trials_requested")
     active_training_tasks = _list_active_rl_training_tasks()
 
@@ -439,6 +662,14 @@ def build_rl_optuna_batch_progress(
             "best_completed_challenger_profitability_metric_used": item.get(
                 "best_completed_challenger_profitability_metric_used"
             ),
+            "best_completed_quality_gate_passed": item.get("best_completed_quality_gate_passed"),
+            "best_completed_evidence_gate_passed": item.get("best_completed_evidence_gate_passed"),
+            "best_completed_model_gate_reason": item.get("best_completed_model_gate_reason"),
+            "preferred_best_trial_number": item.get("preferred_best_trial_number"),
+            "preferred_best_value": item.get("preferred_best_value"),
+            "preferred_best_quality_gate_passed": item.get("preferred_best_quality_gate_passed"),
+            "preferred_best_evidence_gate_passed": item.get("preferred_best_evidence_gate_passed"),
+            "preferred_best_selection_reason": item.get("preferred_best_selection_reason"),
         }
         for item in studies
         if item.get("best_completed_value") is not None
@@ -461,12 +692,27 @@ def build_rl_optuna_batch_progress(
     else:
         status = "missing"
 
+    refresh_cmd = "python tools/diagnostics/show_rl_optuna_batch_progress.py --json --write-json"
     return {
         "status": status,
         "generated_at_utc": _utc_now_iso(),
         "repo_root": _normalize_path(resolved_repo_root),
         "runtime_root": _normalize_path(resolved_runtime_root),
         "progress_artifact_path": _normalize_path(get_progress_artifact_path(runtime_root=resolved_runtime_root)),
+        "artifact_contract": {
+            "snapshot_only": True,
+            "requires_manual_refresh": True,
+            "refresh_command": refresh_cmd,
+            "consume_rule": (
+                "runtime_data/tmp/rl_optuna_batch_progress.json 只是最近一次显式 write-json 生成的只读快照；"
+                "读取前必须先刷新，并核对 batch.batch_id 与 generated_at_utc。"
+            ),
+            "live_read_rule": (
+                "若要看当前现场状态，以直接执行 "
+                f"`{refresh_cmd}` 或 `python tools/diagnostics/show_rl_optuna_batch_progress.py --json` "
+                "重建读板为准，不得盲信旧快照。"
+            ),
+        },
         "batch": {
             "batch_id": resolved_batch_id,
             "study_tag": resolved_study_tag,
@@ -475,6 +721,7 @@ def build_rl_optuna_batch_progress(
             "summary_exists": bool(summary_path and summary_path.exists()),
             "summary_status": batch_status,
         },
+        "curriculum_alignment": dict(curriculum_alignment),
         "diagnostics": {
             "study_count": len(studies),
             "active_study_count": len(active),
@@ -510,10 +757,15 @@ def write_rl_optuna_batch_progress_artifact(
 def _print_human_summary(payload: dict[str, Any]) -> None:
     batch = payload.get("batch") if isinstance(payload.get("batch"), dict) else {}
     diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+    curriculum_alignment = (
+        payload.get("curriculum_alignment") if isinstance(payload.get("curriculum_alignment"), dict) else {}
+    )
     print(f"status: {payload.get('status')}")
     print(f"batch_id: {batch.get('batch_id') or '-'}")
     print(f"study_tag: {batch.get('study_tag') or '-'}")
     print(f"summary_exists: {batch.get('summary_exists')}")
+    print(f"curriculum_alignment_status: {curriculum_alignment.get('status') or '-'}")
+    print(f"curriculum_alignment_summary: {curriculum_alignment.get('summary_line') or '-'}")
     print(f"study_count: {diagnostics.get('study_count')}")
     print("studies:")
     for item in list(payload.get("studies") or []):

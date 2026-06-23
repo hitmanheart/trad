@@ -160,10 +160,11 @@
 - **训练/训练验收**
   - `tools/run_rl_training_from_schedule.py`
     - 用途：RL 正式训练编排外壳
-    - 推荐容器：`scheduler`
+    - 推荐容器：`scheduler_iofast`
     - 当前正式版本：统一跟随 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL`
     - 人话：现在正式 RL 主链默认已经是"当前统一正式版本"；具体值看版本总表，不要在这里重复背具体版本号。
-    - 当前默认课程：`window_days=365`、`recent_adaptation_window_days=120`、`current_market_window_days=60`
+    - 当前默认课程：`window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
+    - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
     - 参考文档：`docs/architecture/RL_MAINLINE_GUIDE.md`
 - `tools/run_rl_manual_compat_training.py`
 - 兼容旧入口：`tools/run_rl_high_budget_training.py`
@@ -175,6 +176,9 @@
         - `formal_repeat_runs=1`
         - 默认 `disable_incumbent_continue=true`（人话：默认从 0 起训，不续旧冠军）
         - 默认 `disable_shadow_reset=true`
+    - 当前默认课程：`window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
+    - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
+    - 口径提醒：`25d` 同窗公平确认继续只属于 compare / formal reference，不等于训练课程窗
     - 推荐容器：`scheduler_iofast`
     - 当前正式版本：统一跟随 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL`
     - 当前说明：脚本名和部分汇总文件沿用 `high_budget` 只是兼容旧读板；业务语义已经收口为"手工正式训练兼容外壳"，不代表第二条正式训练主链

@@ -72,8 +72,11 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
         running_manifest = json.loads((batch_dirs[0] / "manifest.json").read_text(encoding="utf-8"))
         assert running_summary["status"] == "running"
         assert running_summary["n_trials_requested"] == 3
+        assert running_summary["curriculum_alignment"]["status"] == "diverged_from_base_schedule"
+        assert running_summary["curriculum_alignment"]["by_trader"]["stable"]["requested_window_days"] == 120
         assert running_manifest["status"] == "running"
         assert running_manifest["n_trials_requested"] == 3
+        assert running_manifest["curriculum_alignment"]["status"] == "diverged_from_base_schedule"
         return {
             "effective_max_parallel_traders": 2,
             "serial_fallback": False,
@@ -126,12 +129,14 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     )
 
     assert summary["status"] == "completed"
+    assert summary["param_section_resolution"]["status"] == "not_applicable"
     assert summary["completed_trader_count"] == 2
     assert summary["failed_trader_count"] == 0
     assert summary["aggregate"]["aligned_best_trial_count"] == 1
     assert summary["aggregate"]["quality_gate_passed_count"] == 2
     assert summary["aggregate"]["best_value_by_trader"]["stable"] == 0.11
     assert summary["aggregate"]["holding_alignment_status_by_trader"]["trend"] == "shorter_than_style_band"
+    assert summary["curriculum_alignment"]["status"] == "diverged_from_base_schedule"
     assert "rl_batch" in summary["batch_id"]
     assert len(summary["trader_runs"]) == 2
 
@@ -161,6 +166,8 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     last_payload = json.loads(last_path.read_text(encoding="utf-8"))
     last_completed_payload = json.loads(last_completed_path.read_text(encoding="utf-8"))
     assert persisted["aggregate"]["aligned_best_trial_count"] == 1
+    assert persisted["param_section_resolution"]["status"] == "not_applicable"
+    assert persisted["curriculum_alignment"]["by_trader"]["stable"]["base_window_days"] == 80
     assert isinstance(persisted["trace_id"], str)
     assert persisted["request_fingerprint"] == persisted["inputs_fingerprint"]["sha1_12"]
     assert persisted["trader_runs"][0]["requested_child_study_tag"] == persisted["study_tag"]
@@ -173,6 +180,189 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     assert isinstance(last_payload["_pointer_written_at_utc"], str)
     assert last_completed_payload["_pointer_scope"] == "optuna_batch_completed"
     assert last_completed_payload["_pointer_target_id"] == persisted["batch_id"]
+
+
+def test_run_optuna_research_batch_explicit_param_section_by_trader_overrides_auto_mapping(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    config_path = repo_root / "config" / "optuna_research_config.json"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    data_root.mkdir(parents=True, exist_ok=True)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(
+        json.dumps(
+            {
+                "section_targets": {
+                    "schedule_overrides_execution_focus_v1": "schedule_overrides",
+                    "schedule_overrides_stable_exec_confirm_v1": "schedule_overrides",
+                    "schedule_overrides_trend_exec_focus_v1": "schedule_overrides",
+                }
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    captured_commands: dict[str, list[str]] = {}
+
+    def _fake_run_trader_batches(**kwargs):
+        command_builder = kwargs["command_builder"]
+        base_command = list(kwargs["base_command"])
+        captured_commands["stable"] = list(command_builder("stable", base_command))
+        captured_commands["trend"] = list(command_builder("trend", base_command))
+        return {
+            "effective_max_parallel_traders": 1,
+            "serial_fallback": True,
+            "wave_count": 1,
+            "waves": [{"wave_index": 1, "traders": ["stable", "trend"], "returncodes": {"stable": 0, "trend": 0}}],
+            "wall_seconds": 1.0,
+            "clean_after": True,
+            "preflight_before": [],
+            "preflight_after": [],
+            "results_by_trader": {
+                "stable": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="stable", best_value=0.02, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 0.5,
+                },
+                "trend": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="trend", best_value=0.01, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 0.5,
+                },
+            },
+        }
+
+    monkeypatch.setattr(m, "run_trader_batches", _fake_run_trader_batches)
+
+    summary = m.run_optuna_research_batch(
+        config_path=config_path,
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_types=["stable", "trend"],
+        max_parallel_traders=1,
+        section="schedule_overrides_execution_focus_v1",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=1,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=32,
+        stage2_timesteps=16,
+        eval_episodes=2,
+        window_days=80,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=3,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        param_section_by_trader={"stable": "schedule_overrides_stable_exec_confirm_v1"},
+    )
+
+    stable_cmd = captured_commands["stable"]
+    trend_cmd = captured_commands["trend"]
+    assert stable_cmd[stable_cmd.index("--param-section") + 1] == "schedule_overrides_stable_exec_confirm_v1"
+    assert trend_cmd[trend_cmd.index("--param-section") + 1] == "schedule_overrides_trend_exec_focus_v1"
+    assert summary["param_section_resolution"]["status"] == "mixed_explicit_and_auto"
+    assert (
+        summary["param_section_resolution"]["effective_param_section_by_trader"]["stable"]
+        == "schedule_overrides_stable_exec_confirm_v1"
+    )
+
+
+def test_run_optuna_research_batch_auto_applies_trader_specific_execution_focus_sections(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    config_path = repo_root / "config" / "optuna_research_config.json"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    data_root.mkdir(parents=True, exist_ok=True)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(
+        json.dumps(
+            {
+                "section_targets": {
+                    "schedule_overrides_execution_focus_v1": "schedule_overrides",
+                    "schedule_overrides_stable_exec_focus_v1": "schedule_overrides",
+                    "schedule_overrides_trend_exec_focus_v1": "schedule_overrides",
+                }
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    captured_commands: dict[str, list[str]] = {}
+
+    def _fake_run_trader_batches(**kwargs):
+        command_builder = kwargs["command_builder"]
+        base_command = list(kwargs["base_command"])
+        captured_commands["stable"] = list(command_builder("stable", base_command))
+        captured_commands["trend"] = list(command_builder("trend", base_command))
+        return {
+            "effective_max_parallel_traders": 1,
+            "serial_fallback": True,
+            "wave_count": 1,
+            "waves": [{"wave_index": 1, "traders": ["stable", "trend"], "returncodes": {"stable": 0, "trend": 0}}],
+            "wall_seconds": 1.0,
+            "clean_after": True,
+            "preflight_before": [],
+            "preflight_after": [],
+            "results_by_trader": {
+                "stable": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="stable", best_value=0.02, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 0.5,
+                },
+                "trend": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="trend", best_value=0.01, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 0.5,
+                },
+            },
+        }
+
+    monkeypatch.setattr(m, "run_trader_batches", _fake_run_trader_batches)
+
+    summary = m.run_optuna_research_batch(
+        config_path=config_path,
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_types=["stable", "trend"],
+        max_parallel_traders=1,
+        section="schedule_overrides_execution_focus_v1",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=1,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=32,
+        stage2_timesteps=16,
+        eval_episodes=2,
+        window_days=80,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=3,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+    )
+
+    stable_cmd = captured_commands["stable"]
+    trend_cmd = captured_commands["trend"]
+    assert stable_cmd[stable_cmd.index("--param-section") + 1] == "schedule_overrides_stable_exec_focus_v1"
+    assert trend_cmd[trend_cmd.index("--param-section") + 1] == "schedule_overrides_trend_exec_focus_v1"
+    assert summary["param_section_resolution"]["status"] == "auto_applied"
 
 
 def test_run_optuna_research_batch_skip_last_pointer_and_failure_trace(tmp_path: Path, monkeypatch) -> None:

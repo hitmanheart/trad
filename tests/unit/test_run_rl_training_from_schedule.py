@@ -13,6 +13,7 @@ from tools.run_rl_training_from_schedule import (
     _build_behavior_profile_from_style_metrics,
     _build_behavior_profile_summary_line,
     _build_compare_score_weight_audit,
+    _build_curriculum_window_design_preflight,
     _build_parallel_child_command,
     _build_prewarm_trader_symbol_inputs,
     _build_reward_candidate_pack_summary,
@@ -379,6 +380,79 @@ def test_build_training_preflight_or_blocked_short_circuits_on_stale_compare_bas
     assert training_preflight["summary"]["market_env_status"] == "blocked_compare_baseline_preflight"
 
 
+def test_build_training_preflight_or_blocked_blocks_invalid_curriculum_window_design(
+    tmp_path, monkeypatch
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"status": "ready", "ready": True, "effective_source": "cache"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_ensure_latest_trading_plan_input_consistency",
+        lambda **kwargs: {
+            "status": "ready",
+            "latest_plan_window_end": "2026-06-22",
+            "stale_plan_inputs": False,
+            "stale_traders": [],
+            "refresh_status": "not_needed",
+            "blocked": False,
+            "summary_line": "",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_build_stock_selection_quality_quickcheck",
+        lambda trader_types: {
+            "status": "ready",
+            "recommended_action": "continue",
+            "stop_training_recommended": False,
+            "severe_traders": [],
+            "warning_traders": [],
+            "summary_line": "",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_prewarm_ohlcv_cache_for_batch",
+        lambda **kwargs: {
+            "status": "skipped",
+            "requested_symbols": 0,
+            "loaded_symbols": 0,
+            "missing_symbols": 0,
+            "wall_seconds": 0.0,
+            "per_trader": {},
+        },
+    )
+
+    training_preflight, blocked = mod._build_training_preflight_or_blocked(
+        args=_build_args(dry_run=False, mode="formal", inner_child_run=False),
+        sched={
+            "stable": {
+                "window_days": 80,
+                "recent_adaptation_window_days": 30,
+                "current_market_window_days": 25,
+                "window_size": 30,
+            }
+        },
+        sched_path=Path("config/training_schedule.json"),
+        traders=["stable"],
+        batch_id="batch_curriculum_guard",
+        as_of_date="2026-06-22",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert blocked is not None
+    assert blocked["reason"] == "curriculum_window_design_invalid"
+    assert training_preflight["curriculum_window_design"]["status"] == "blocked"
+    assert training_preflight["summary"]["curriculum_window_design_status"] == "blocked"
+
+
 def test_build_trader_plan_context_cli_schema_overrides_schedule_profile() -> None:
     args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS)
     cfg = {
@@ -632,6 +706,98 @@ def test_build_training_preflight_summary_includes_selector_quality_quickcheck_f
     assert out["selector_quality_quickcheck_severe_trader_count"] == 1
     assert out["selector_quality_quickcheck_warning_trader_count"] == 1
     assert "stable" in out["selector_quality_quickcheck_summary_line"]
+
+
+def test_build_training_preflight_summary_includes_curriculum_window_design_fields() -> None:
+    out = _build_training_preflight_summary(
+        {
+            "index_daily": {"status": "ready", "calendar_gap_days_vs_as_of_date": 0},
+            "market_env_cache_targets": {"index_symbols": ["000001.SH"], "lookback_days": 120},
+            "market_env_daily_facts": {"status": "ready", "ready": True, "effective_source": "cache"},
+            "curriculum_window_design": {
+                "status": "attention",
+                "blocked_traders": [],
+                "warning_traders": ["stable"],
+                "summary_line": "stable current window 被 min_rows_required 放大",
+            },
+        }
+    )
+
+    assert out["curriculum_window_design_status"] == "attention"
+    assert out["curriculum_window_design_blocked_trader_count"] == 0
+    assert out["curriculum_window_design_warning_trader_count"] == 1
+    assert "stable" in out["curriculum_window_design_summary_line"]
+
+
+def test_build_curriculum_window_design_preflight_blocks_tiny_recent_window() -> None:
+    out = _build_curriculum_window_design_preflight(
+        sched={
+            "stable": {
+                "window_days": 80,
+                "recent_adaptation_window_days": 30,
+                "current_market_window_days": 25,
+                "window_size": 30,
+            }
+        },
+        traders=["stable"],
+    )
+
+    assert out["status"] == "blocked"
+    assert out["blocked"] is True
+    assert out["blocked_traders"] == ["stable"]
+    stable = out["by_trader"]["stable"]
+    assert stable["status"] == "blocked"
+    assert any("configured_recent_window_30d_not_larger_than_window_size_30d" == item for item in stable["blocking_reasons"])
+
+
+def test_build_curriculum_window_design_preflight_warns_when_reward_horizon_exceeds_effective_window() -> None:
+    out = _build_curriculum_window_design_preflight(
+        sched={
+            "explorer": {
+                "window_days": 80,
+                "recent_adaptation_window_days": 45,
+                "current_market_window_days": 45,
+                "window_size": 30,
+                "min_rows_required": 32,
+                "reward_shaping_config": {
+                    "multi_horizon_return_weights": {"h20": 0.5, "h60": 0.2},
+                },
+            }
+        },
+        traders=["explorer"],
+    )
+
+    assert out["status"] == "attention"
+    assert out["blocked"] is False
+    assert out["warning_traders"] == ["explorer"]
+    explorer = out["by_trader"]["explorer"]
+    assert explorer["effective_recent_steps"] == 15
+    assert any("reward_horizon_60d_exceeds_effective_recent_window_45d" == item for item in explorer["warning_reasons"])
+
+
+def test_build_curriculum_window_design_preflight_accepts_aligned_current_schedule_window() -> None:
+    out = _build_curriculum_window_design_preflight(
+        sched={
+            "stable": {
+                "window_days": 80,
+                "recent_adaptation_window_days": 30,
+                "current_market_window_days": 30,
+                "window_size": 20,
+                "min_rows_required": 30,
+                "reward_shaping_config": {
+                    "multi_horizon_return_weights": {"h5": 0.1, "h10": 0.25, "h20": 0.5, "h60": 0.0},
+                },
+            }
+        },
+        traders=["stable"],
+    )
+
+    assert out["status"] == "ready"
+    stable = out["by_trader"]["stable"]
+    assert stable["effective_current_market_window_days"] == 30
+    assert stable["effective_current_steps"] == 10
+    assert stable["blocking_reasons"] == []
+    assert stable["warning_reasons"] == []
 
 
 def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_traders_are_persistently_negative(tmp_path: Path) -> None:
@@ -1010,7 +1176,7 @@ def test_main_parallel_parent_publishes_live_active_task_updates(monkeypatch, tm
         lambda **kwargs: removes.append(dict(kwargs)),
     )
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
-    monkeypatch.setattr(mod, "_acquire_trader_locks", lambda **kwargs: ([], {}, None))
+    monkeypatch.setattr(mod, "_acquire_outer_trader_locks", lambda **kwargs: ([], {}, None))
     monkeypatch.setattr(
         mod,
         "_collect_local_index_daily_coverage",
@@ -1146,7 +1312,7 @@ def test_main_parallel_child_failure_marks_batch_failed(monkeypatch, tmp_path, c
     )
 
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
-    monkeypatch.setattr(mod, "_acquire_trader_locks", lambda **kwargs: ([], {}, None))
+    monkeypatch.setattr(mod, "_acquire_outer_trader_locks", lambda **kwargs: ([], {}, None))
     monkeypatch.setattr(
         mod,
         "_collect_local_index_daily_coverage",
@@ -1323,7 +1489,7 @@ def test_main_serial_parent_publishes_live_active_task_updates(monkeypatch, tmp_
         lambda **kwargs: removes.append(dict(kwargs)),
     )
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
-    monkeypatch.setattr(mod, "_acquire_trader_locks", lambda **kwargs: ([], {}, None))
+    monkeypatch.setattr(mod, "_acquire_outer_trader_locks", lambda **kwargs: ([], {}, None))
     monkeypatch.setattr(
         mod,
         "_collect_local_index_daily_coverage",
@@ -1414,6 +1580,65 @@ def test_main_serial_parent_publishes_live_active_task_updates(monkeypatch, tmp_
     assert len(removes) == 1
 
 
+def test_run_serial_trader_training_batches_defaults_repeat_window_to_80_when_repeat_meta_missing_window(monkeypatch) -> None:
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    call_log: list[dict[str, object]] = []
+
+    def _fake_run_scheduled_trader_rl_training_job(**kwargs):
+        call_log.append(dict(kwargs))
+        return {
+            "success": True,
+            "run_id": "rl_stable_repeat_1",
+            "manifest_path": "runtime_data/training_runs/rl_stable_repeat_1/manifest.json",
+            "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
+            "evidence_gate": {"passed": True},
+            "promotion_decision": {"decision": "keep_incumbent"},
+        }
+
+    monkeypatch.setattr(helpers, "run_scheduled_trader_rl_training_job", _fake_run_scheduled_trader_rl_training_job)
+    monkeypatch.setattr(helpers, "build_repeat_search_signature", lambda **kwargs: {"ok": True, **kwargs})
+    monkeypatch.setattr(
+        helpers,
+        "build_repeat_candidate_report_from_training_result",
+        lambda **kwargs: {"stable": {"ok": True}},
+    )
+    monkeypatch.setattr(
+        helpers,
+        "merge_best_repeat_candidate_reports",
+        lambda **kwargs: dict(kwargs.get("candidate_reports") or {}),
+    )
+    monkeypatch.setattr(helpers, "_build_repeat_result_entry", lambda **kwargs: {"result": "ok", **kwargs})
+    monkeypatch.setattr(helpers, "_summarize_training_repeat_results", lambda **kwargs: {"summary": "ok", **kwargs})
+
+    results = {"results_by_trader_type": {"stable": {"status": "planned"}}}
+    trader_plan_contexts = {
+        "stable": {
+            "planned": {"trader_type": "stable"},
+            "repeat_plan": [
+                {
+                    "repeat_index": 1,
+                    "seed": 42,
+                    "repeat_selection_mode": "new_pool",
+                    "extra_metadata": {"repeat_index": 1},
+                }
+            ],
+        }
+    }
+
+    helpers._run_serial_trader_training_batches(
+        traders=["stable"],
+        trader_plan_contexts=trader_plan_contexts,
+        args=SimpleNamespace(dry_run=False),
+        results=results,
+        write_results=lambda: None,
+        publish_active_training_task_update=None,
+    )
+
+    assert len(call_log) == 1
+    assert call_log[0]["window_days"] == 80
+
+
 def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 
@@ -1442,7 +1667,7 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
         lambda **kwargs: removes.append(dict(kwargs)),
     )
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
-    monkeypatch.setattr(mod, "_acquire_trader_locks", lambda **kwargs: ([], {}, None))
+    monkeypatch.setattr(mod, "_acquire_outer_trader_locks", lambda **kwargs: ([], {}, None))
     monkeypatch.setattr(
         mod,
         "_collect_local_index_daily_coverage",
@@ -1574,7 +1799,7 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
     monkeypatch.setattr(mod, "upsert_active_training_task", lambda **kwargs: dict(kwargs.get("payload") or {}))
     monkeypatch.setattr(mod, "remove_active_training_task", lambda **kwargs: None)
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
-    monkeypatch.setattr(mod, "_acquire_trader_locks", lambda **kwargs: ([], {}, None))
+    monkeypatch.setattr(mod, "_acquire_outer_trader_locks", lambda **kwargs: ([], {}, None))
     monkeypatch.setattr(
         mod,
         "_collect_local_index_daily_coverage",

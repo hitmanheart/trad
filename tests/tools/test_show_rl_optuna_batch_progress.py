@@ -74,6 +74,17 @@ def test_build_rl_optuna_batch_progress_reads_live_studies(
     batch_id = "optuna_batch_rl4trader_formal_hb_nt6_20260604_053617"
     batch_root = runtime_root / "experiments" / "optuna_batch" / batch_id
     batch_root.mkdir(parents=True, exist_ok=True)
+    json_file_writer(
+        batch_root / "summary.json",
+        {
+            "status": "running",
+            "study_tag": "rl4trader_formal_hb_nt6",
+            "trader_types": ["stable", "trend"],
+            "schedule_mode": "formal",
+            "window_days": 80,
+            "window_size": 20,
+        },
+    )
 
     stable_root = runtime_root / "experiments" / "optuna" / "optuna_stable_rl4trader_formal_hb_nt6_20260604_053622"
     trend_root = runtime_root / "experiments" / "optuna" / "optuna_trend_rl4trader_formal_hb_nt6_20260604_053622"
@@ -179,6 +190,11 @@ def test_build_rl_optuna_batch_progress_reads_live_studies(
     assert out["status"] == "running"
     assert out["batch"]["batch_id"] == batch_id
     assert out["batch"]["study_tag"] == "rl4trader_formal_hb_nt6"
+    assert out["artifact_contract"]["snapshot_only"] is True
+    assert out["artifact_contract"]["requires_manual_refresh"] is True
+    assert "--write-json" in str(out["artifact_contract"]["refresh_command"])
+    assert out["curriculum_alignment"]["status"] == "aligned"
+    assert out["curriculum_alignment"]["by_trader"]["stable"]["base_window_days"] == 80
     assert out["diagnostics"]["study_count"] == 2
     assert out["diagnostics"]["n_trials_requested"] is None
     assert out["diagnostics"]["total_materialized_trials"] == 3
@@ -212,12 +228,104 @@ def test_build_rl_optuna_batch_progress_reads_live_studies(
     assert stable["best_completed_recent_profitability_after_fee"] == -0.01
     assert stable["best_completed_rolling_20d_profitability_after_fee_p50"] == 0.12
     assert stable["best_completed_rolling_20d_profitability_after_fee_mean"] == 0.15
+    assert stable["best_completed_quality_gate_passed"] is None
+    assert stable["best_completed_model_gate_reason"] is None
     assert stable["progress_file_age_sec"] >= 0
     assert stable["manifest_file_age_sec"] >= 0
     assert stable["progress_file_mtime_utc"]
     assert stable["manifest_file_mtime_utc"]
     assert trend["trial_number"] == 0
     assert trend["stage"] == "eval"
+
+
+def test_build_rl_optuna_batch_progress_exposes_preferred_best_and_quality_flags(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    batch_id = "optuna_batch_rl2trader_phase1_execfocus_20260622_075702"
+    batch_root = runtime_root / "experiments" / "optuna_batch" / batch_id
+    batch_root.mkdir(parents=True, exist_ok=True)
+    json_file_writer(
+        batch_root / "summary.json",
+        {
+            "status": "running",
+            "study_tag": "rl2trader_phase1_execfocus",
+            "trader_types": ["opportunistic"],
+            "schedule_mode": "formal",
+            "window_days": 80,
+            "window_size": 20,
+        },
+    )
+
+    study_root = runtime_root / "experiments" / "optuna" / "optuna_opportunistic_rl2trader_phase1_execfocus_20260622_075709"
+    _seed_study_db(study_root / "study.sqlite3", completed=[(0, -49.0), (1, -41.0)], running=[])
+    json_file_writer(
+        study_root / "summary.json",
+        {
+            "n_trials_requested": 6,
+            "best_trial_selection_reason": "secondary_proxy_preferred_no_full_pass",
+            "best_trial": {
+                "trial_number": 0,
+                "objective_value": -49.0,
+                "quality_gate_passed": False,
+                "evidence_gate_passed": True,
+            },
+        },
+    )
+    best_manifest = study_root / "trial_runtime" / "trial_001" / "training_runs" / "rl_opportunistic_best" / "manifest.json"
+    json_file_writer(
+        best_manifest,
+        {
+            "status": "completed",
+            "metrics": {
+                "compare": {
+                    "challenger_score": -0.61,
+                    "promotion_decision": {
+                        "reason": "challenger_quality_gate_failed",
+                        "challenger_profitability_metric_used": "rolling_20d_profitability_after_fee_p50",
+                        "challenger_compare_summary": {
+                            "quality_gate_passed": False,
+                            "evidence_gate_passed": True,
+                            "recent_profitability_after_fee": 0.008,
+                            "rolling_20d_profitability_after_fee_p50": -0.079,
+                            "rolling_20d_profitability_after_fee": {"mean": -0.076},
+                        },
+                    },
+                },
+                "eval": {
+                    "profitability_mean": -0.09,
+                    "max_drawdown_mean": -0.15,
+                    "win_rate_mean": 0.39,
+                    "profitability_after_fee_estimate": {"realistic_with_min_commission": -0.16},
+                },
+            },
+        },
+    )
+
+    out = m.build_rl_optuna_batch_progress(
+        repo_root=repo_root,
+        runtime_root=runtime_root,
+        batch_id=batch_id,
+    )
+
+    study = out["studies"][0]
+    leader = out["leaderboard"][0]
+    assert study["best_completed_trial_number"] == 1
+    assert study["best_completed_value"] == -41.0
+    assert study["preferred_best_trial_number"] == 0
+    assert study["preferred_best_value"] == -49.0
+    assert study["preferred_best_selection_reason"] == "secondary_proxy_preferred_no_full_pass"
+    assert study["preferred_best_quality_gate_passed"] is False
+    assert study["preferred_best_evidence_gate_passed"] is True
+    assert study["best_completed_quality_gate_passed"] is False
+    assert study["best_completed_evidence_gate_passed"] is True
+    assert study["best_completed_model_gate_reason"] == "challenger_quality_gate_failed"
+    assert leader["best_completed_quality_gate_passed"] is False
+    assert leader["best_completed_model_gate_reason"] == "challenger_quality_gate_failed"
+    assert leader["preferred_best_trial_number"] == 0
+    assert leader["preferred_best_selection_reason"] == "secondary_proxy_preferred_no_full_pass"
 
 
 def test_write_rl_optuna_batch_progress_artifact(tmp_path: Path) -> None:
@@ -228,6 +336,224 @@ def test_write_rl_optuna_batch_progress_artifact(tmp_path: Path) -> None:
 
     assert path == runtime_root / "tmp" / "rl_optuna_batch_progress.json"
     assert json.loads(path.read_text(encoding="utf-8"))["status"] == "running"
+
+
+def test_build_rl_optuna_batch_progress_infers_preferred_best_without_summary_best_trial(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    batch_id = "optuna_batch_rl2trader_phase1_execfocus_80d_realign_20260622_120755"
+    batch_root = runtime_root / "experiments" / "optuna_batch" / batch_id
+    batch_root.mkdir(parents=True, exist_ok=True)
+    json_file_writer(
+        batch_root / "summary.json",
+        {
+            "status": "running",
+            "study_tag": "rl2trader_phase1_execfocus_80d_realign_20260622",
+            "trader_types": ["opportunistic"],
+            "schedule_mode": "formal",
+            "window_days": 80,
+            "window_size": 20,
+        },
+    )
+
+    study_root = (
+        runtime_root
+        / "experiments"
+        / "optuna"
+        / "optuna_opportunistic_rl2trader_phase1_execfocus_80d_realign_20260622_20260622_120759"
+    )
+    _seed_study_db(study_root / "study.sqlite3", completed=[(0, -60.0), (2, -62.0), (1, -59.0)], running=[])
+    json_file_writer(
+        study_root / "summary.json",
+        {
+            "trader_type": "opportunistic",
+            "secondary_acceptance_mode": "formal_quality_guard_v2_wide_v1",
+            "n_trials_requested": 6,
+        },
+    )
+
+    trial0_manifest = study_root / "trial_runtime" / "trial_000" / "training_runs" / "rl_opportunistic_t0" / "manifest.json"
+    json_file_writer(
+        trial0_manifest,
+        {
+            "status": "completed",
+            "metadata": {"optuna_param_target": "schedule_overrides"},
+            "metrics": {
+                "quality_gate": {"passed": False},
+                "evidence_gate": {"passed": True},
+                "compare": {
+                    "challenger_score": -0.61,
+                    "promotion_decision": {
+                        "reason": "challenger_quality_gate_failed",
+                        "challenger_compare_summary": {
+                            "quality_gate_passed": False,
+                            "evidence_gate_passed": True,
+                            "recent_profitability_after_fee": 0.008,
+                            "rolling_20d_profitability_after_fee_p50": -0.079,
+                            "rolling_20d_profitability_after_fee": {"mean": -0.076},
+                            "profitability_after_fee": -0.16,
+                            "risk_adjusted_return": 0.2,
+                            "max_drawdown_mean": -0.15,
+                        },
+                    },
+                },
+                "eval": {
+                    "profitability_mean": -0.09,
+                    "max_drawdown_mean": -0.15,
+                    "win_rate_mean": 0.39,
+                    "risk_adjusted_return_mean": 0.2,
+                    "profitability_after_fee_estimate": {"realistic_with_min_commission": -0.16},
+                    "buy_execution_diagnostics": {
+                        "buy_request_count_mean": 10,
+                        "buy_zero_fill_count_mean": 1,
+                        "buy_partial_fill_count_mean": 0,
+                        "buy_lot_size_blocked_count_mean": 0,
+                        "buy_fill_ratio_total_mean": 0.82,
+                    },
+                },
+            },
+        },
+    )
+    trial1_manifest = study_root / "trial_runtime" / "trial_001" / "training_runs" / "rl_opportunistic_t1" / "manifest.json"
+    json_file_writer(
+        trial1_manifest,
+        {
+            "status": "completed",
+            "metadata": {"optuna_param_target": "schedule_overrides"},
+            "metrics": {
+                "quality_gate": {"passed": False},
+                "evidence_gate": {"passed": True},
+                "compare": {
+                    "challenger_score": -0.50,
+                    "promotion_decision": {
+                        "reason": "challenger_quality_gate_failed",
+                        "challenger_compare_summary": {
+                            "quality_gate_passed": False,
+                            "evidence_gate_passed": True,
+                            "recent_profitability_after_fee": 0.004,
+                            "rolling_20d_profitability_after_fee_p50": -0.12,
+                            "rolling_20d_profitability_after_fee": {"mean": -0.115},
+                            "profitability_after_fee": -0.26,
+                            "risk_adjusted_return": 0.1,
+                            "max_drawdown_mean": -0.16,
+                        },
+                    },
+                },
+                "eval": {
+                    "profitability_mean": -0.10,
+                    "max_drawdown_mean": -0.16,
+                    "win_rate_mean": 0.38,
+                    "risk_adjusted_return_mean": 0.1,
+                    "profitability_after_fee_estimate": {"realistic_with_min_commission": -0.26},
+                    "buy_execution_diagnostics": {
+                        "buy_request_count_mean": 10,
+                        "buy_zero_fill_count_mean": 7,
+                        "buy_partial_fill_count_mean": 2,
+                        "buy_lot_size_blocked_count_mean": 7,
+                        "buy_fill_ratio_total_mean": 0.20,
+                    },
+                },
+            },
+        },
+    )
+    trial2_manifest = study_root / "trial_runtime" / "trial_002" / "training_runs" / "rl_opportunistic_t2" / "manifest.json"
+    json_file_writer(
+        trial2_manifest,
+        {
+            "status": "completed",
+            "metadata": {"optuna_param_target": "schedule_overrides"},
+            "metrics": {
+                "quality_gate": {"passed": False},
+                "evidence_gate": {"passed": True},
+                "compare": {
+                    "challenger_score": -0.70,
+                    "promotion_decision": {
+                        "reason": "challenger_quality_gate_failed",
+                        "challenger_compare_summary": {
+                            "quality_gate_passed": False,
+                            "evidence_gate_passed": True,
+                            "recent_profitability_after_fee": -0.02,
+                            "rolling_20d_profitability_after_fee_p50": -0.11,
+                            "rolling_20d_profitability_after_fee": {"mean": -0.10},
+                            "profitability_after_fee": -0.22,
+                            "risk_adjusted_return": -0.1,
+                            "max_drawdown_mean": -0.20,
+                        },
+                    },
+                },
+                "eval": {
+                    "profitability_mean": -0.13,
+                    "max_drawdown_mean": -0.20,
+                    "win_rate_mean": 0.35,
+                    "risk_adjusted_return_mean": -0.1,
+                    "profitability_after_fee_estimate": {"realistic_with_min_commission": -0.22},
+                    "buy_execution_diagnostics": {
+                        "buy_request_count_mean": 10,
+                        "buy_zero_fill_count_mean": 5,
+                        "buy_partial_fill_count_mean": 2,
+                        "buy_lot_size_blocked_count_mean": 2,
+                        "buy_fill_ratio_total_mean": 0.30,
+                    },
+                },
+            },
+        },
+    )
+
+    out = m.build_rl_optuna_batch_progress(
+        repo_root=repo_root,
+        runtime_root=runtime_root,
+        batch_id=batch_id,
+    )
+
+    study = out["studies"][0]
+    leader = out["leaderboard"][0]
+    assert study["best_completed_trial_number"] == 1
+    assert study["best_completed_value"] == -59.0
+    assert study["preferred_best_trial_number"] == 0
+    assert study["preferred_best_value"] == -60.0
+    assert study["preferred_best_selection_reason"] == "secondary_proxy_preferred_no_full_pass"
+    assert study["preferred_best_quality_gate_passed"] is False
+    assert study["preferred_best_evidence_gate_passed"] is True
+    assert study["preferred_best_proxy_score"] is not None
+    assert study["preferred_best_manifest_path"].endswith("/trial_000/training_runs/rl_opportunistic_t0/manifest.json")
+    assert study["preferred_best_differs_from_objective_best"] is True
+    assert leader["preferred_best_trial_number"] == 0
+    assert leader["preferred_best_selection_reason"] == "secondary_proxy_preferred_no_full_pass"
+
+
+def test_build_rl_optuna_batch_progress_marks_curriculum_divergence_from_batch_summary(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    batch_id = "optuna_batch_rl2trader_phase1_execfocus_20260622_075702"
+    batch_root = runtime_root / "experiments" / "optuna_batch" / batch_id
+    batch_root.mkdir(parents=True, exist_ok=True)
+    json_file_writer(
+        batch_root / "summary.json",
+        {
+            "status": "running",
+            "study_tag": "rl2trader_phase1_execfocus",
+            "trader_types": ["opportunistic", "explorer"],
+            "schedule_mode": "formal",
+            "window_days": 365,
+            "window_size": 20,
+        },
+    )
+
+    out = m.build_rl_optuna_batch_progress(
+        repo_root=repo_root,
+        runtime_root=runtime_root,
+        batch_id=batch_id,
+    )
+
+    assert out["curriculum_alignment"]["status"] == "diverged_from_base_schedule"
+    assert out["curriculum_alignment"]["by_trader"]["opportunistic"]["requested_window_days"] == 365
+    assert out["curriculum_alignment"]["by_trader"]["opportunistic"]["base_window_days"] == 80
 
 
 def test_build_rl_optuna_batch_progress_marks_stale_running_when_progress_is_corrupted_and_no_active_tasks(

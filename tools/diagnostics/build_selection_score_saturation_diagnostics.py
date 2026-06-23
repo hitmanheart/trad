@@ -2393,18 +2393,14 @@ def _build_readiness(default_plan_diagnostics: dict[str, Any]) -> dict[str, Any]
     forward_status = str(forward.get("status") or "")
     forward_median = _safe_float(forward.get("buy_minus_held_return_median"))
     cost_covered_rate = _safe_float(forward.get("cost_covered_rate"))
-    if pair_count <= 0:
-        status = "not_ready_no_switch_pair_evidence"
-        reason = "default_team_plan_history_has_no_paired_new_buy_and_reduce_sell_samples"
-    elif forward_status == "ready" and ((forward_median or 0.0) < 0.0 or (cost_covered_rate or 0.0) < 0.5):
-        status = "ready_for_readonly_hysteresis_shadow_design"
-        reason = "paired_samples_exist_and_forward_return_cost_coverage_is_weak"
-    elif (gap_le_001_rate or 0.0) > 0.0 or (gap_le_005_rate or 0.0) >= 0.25:
-        status = "ready_for_readonly_hysteresis_review"
-        reason = "paired_samples_exist_and_small_score_gap_rate_is_nonzero"
-    else:
-        status = "not_ready_no_small_gap_switch_evidence"
-        reason = "paired_samples_exist_but_small_score_gap_evidence_is_weak"
+    status, reason = _resolve_hysteresis_readiness_status(
+        pair_count=pair_count,
+        gap_le_001_rate=gap_le_001_rate,
+        gap_le_005_rate=gap_le_005_rate,
+        forward_status=forward_status,
+        forward_median=forward_median,
+        cost_covered_rate=cost_covered_rate,
+    )
     return {
         "trading_policy_hysteresis_review": status,
         "reason": reason,
@@ -2415,22 +2411,52 @@ def _build_readiness(default_plan_diagnostics: dict[str, Any]) -> dict[str, Any]
         "default_team_buy_minus_held_return_median": _round_or_none(forward_median, 6),
         "default_team_cost_covered_rate": _round_or_none(cost_covered_rate, 4),
         "formal_behavior_change_allowed": False,
-        "next_action": (
-            "design_hysteresis_shadow_no_behavior_change"
-            if status == "ready_for_readonly_hysteresis_shadow_design"
-            else "review_cost_coverage_with_order_and_forward_return_evidence"
-            if status == "ready_for_readonly_hysteresis_review"
-            else "keep_monitoring_and_do_not_change_trading_policy"
-        ),
+        "next_action": _readiness_next_action(status),
     }
+
+
+def _resolve_hysteresis_readiness_status(
+    *,
+    pair_count: int,
+    gap_le_001_rate: float | None,
+    gap_le_005_rate: float | None,
+    forward_status: str,
+    forward_median: float | None,
+    cost_covered_rate: float | None,
+) -> tuple[str, str]:
+    if pair_count <= 0:
+        return (
+            "not_ready_no_switch_pair_evidence",
+            "default_team_plan_history_has_no_paired_new_buy_and_reduce_sell_samples",
+        )
+    if forward_status == "ready" and ((forward_median or 0.0) < 0.0 or (cost_covered_rate or 0.0) < 0.5):
+        return (
+            "ready_for_readonly_hysteresis_shadow_design",
+            "paired_samples_exist_and_forward_return_cost_coverage_is_weak",
+        )
+    if (gap_le_001_rate or 0.0) > 0.0 or (gap_le_005_rate or 0.0) >= 0.25:
+        return (
+            "ready_for_readonly_hysteresis_review",
+            "paired_samples_exist_and_small_score_gap_rate_is_nonzero",
+        )
+    return (
+        "not_ready_no_small_gap_switch_evidence",
+        "paired_samples_exist_but_small_score_gap_evidence_is_weak",
+    )
+
+
+def _readiness_next_action(status: str) -> str:
+    if status == "ready_for_readonly_hysteresis_shadow_design":
+        return "design_hysteresis_shadow_no_behavior_change"
+    if status == "ready_for_readonly_hysteresis_review":
+        return "review_cost_coverage_with_order_and_forward_return_evidence"
+    return "keep_monitoring_and_do_not_change_trading_policy"
 
 
 def _summarize_plan_stats(stats: dict[str, Any]) -> dict[str, Any]:
     effective_values = [float(v) for v in stats.get("effective_values") or []]
     new_buy_effective_values = [float(v) for v in stats.get("new_buy_effective_values") or []]
     effective_present = int(stats.get("effective_present_count") or 0)
-    micro_gaps = [float(v) for v in stats.get("micro_turnover_gap_values") or []]
-    micro_pair_count = int(stats.get("micro_turnover_pair_count") or 0)
     return {
         "plan_count": int(stats.get("plan_count") or 0),
         "signal_count": int(stats.get("signal_count") or 0),
@@ -2449,28 +2475,34 @@ def _summarize_plan_stats(stats: dict[str, Any]) -> dict[str, Any]:
         "new_buy_effective_ge_099_count": sum(1 for value in new_buy_effective_values if value >= 0.99),
         "confidence_ge_1_count": int(stats.get("confidence_ge_1_count") or 0),
         "policy_entry_ge_1_count": int(stats.get("policy_entry_ge_1_count") or 0),
-        "micro_turnover": {
-            "pair_count": micro_pair_count,
-            "missing_score_pair_count": int(stats.get("micro_turnover_pair_missing_score_count") or 0),
-            "gap_median": _round_or_none(_median(micro_gaps), 6),
-            "gap_min": _round_or_none(min(micro_gaps), 6) if micro_gaps else None,
-            "gap_le_001_rate": _round_or_none(
-                _rate(int(stats.get("micro_turnover_gap_le_001_count") or 0), micro_pair_count),
-                4,
-            ),
-            "gap_le_005_rate": _round_or_none(
-                _rate(int(stats.get("micro_turnover_gap_le_005_count") or 0), micro_pair_count),
-                4,
-            ),
-            "negative_gap_rate": _round_or_none(
-                _rate(int(stats.get("micro_turnover_gap_negative_count") or 0), micro_pair_count),
-                4,
-            ),
-            "near_full_score_pair_count": int(stats.get("micro_turnover_near_full_score_pair_count") or 0),
-            "cost_coverage_status": "not_evaluated_in_this_readonly_signal_diagnostic",
-            "cost_coverage_reason": "requires_order_fill_and_forward_return_evidence",
-            "samples_preview": list(stats.get("micro_turnover_samples") or [])[:10],
-        },
+        "micro_turnover": _summarize_micro_turnover_stats(stats),
+    }
+
+
+def _summarize_micro_turnover_stats(stats: dict[str, Any]) -> dict[str, Any]:
+    micro_gaps = [float(v) for v in stats.get("micro_turnover_gap_values") or []]
+    micro_pair_count = int(stats.get("micro_turnover_pair_count") or 0)
+    return {
+        "pair_count": micro_pair_count,
+        "missing_score_pair_count": int(stats.get("micro_turnover_pair_missing_score_count") or 0),
+        "gap_median": _round_or_none(_median(micro_gaps), 6),
+        "gap_min": _round_or_none(min(micro_gaps), 6) if micro_gaps else None,
+        "gap_le_001_rate": _round_or_none(
+            _rate(int(stats.get("micro_turnover_gap_le_001_count") or 0), micro_pair_count),
+            4,
+        ),
+        "gap_le_005_rate": _round_or_none(
+            _rate(int(stats.get("micro_turnover_gap_le_005_count") or 0), micro_pair_count),
+            4,
+        ),
+        "negative_gap_rate": _round_or_none(
+            _rate(int(stats.get("micro_turnover_gap_negative_count") or 0), micro_pair_count),
+            4,
+        ),
+        "near_full_score_pair_count": int(stats.get("micro_turnover_near_full_score_pair_count") or 0),
+        "cost_coverage_status": "not_evaluated_in_this_readonly_signal_diagnostic",
+        "cost_coverage_reason": "requires_order_fill_and_forward_return_evidence",
+        "samples_preview": list(stats.get("micro_turnover_samples") or [])[:10],
     }
 
 
@@ -2663,6 +2695,90 @@ def _build_hysteresis_shadow_candidates(
     return out
 
 
+def _build_report_inputs(
+    *,
+    snapshot_root: Path,
+    plan_root: Path,
+    extra_plan_roots: list[Path] | None,
+    include_reset_archives: bool,
+    recursive_extra_roots: bool,
+    evaluate_forward_returns: bool,
+    stock_daily_symbol_root: Path,
+    forward_horizon_days: int,
+    score_return_horizons: list[int] | None,
+    min_score_return_calibration_samples: int,
+    cost_floor: float,
+    max_snapshots: int,
+    max_plan_days: int,
+) -> dict[str, Any]:
+    return {
+        "snapshot_root": snapshot_root.as_posix(),
+        "plan_root": plan_root.as_posix(),
+        "extra_plan_roots": [path.as_posix() for path in list(extra_plan_roots or [])],
+        "include_reset_archives": bool(include_reset_archives),
+        "recursive_extra_roots": bool(recursive_extra_roots),
+        "evaluate_forward_returns": bool(evaluate_forward_returns),
+        "stock_daily_symbol_root": stock_daily_symbol_root.as_posix(),
+        "forward_horizon_days": int(forward_horizon_days),
+        "score_return_horizons": [int(horizon) for horizon in list(score_return_horizons or [])],
+        "min_score_return_calibration_samples": int(min_score_return_calibration_samples),
+        "cost_floor": float(cost_floor),
+        "max_snapshots": int(max_snapshots),
+        "max_plan_days": int(max_plan_days),
+    }
+
+
+def _build_report_interpretation() -> dict[str, Any]:
+    return {
+        "raw_scores_read": "LGBM/style_fit final selector score from stock_selection snapshots",
+        "effective_scores_read": "current rank_shift_v1 replayed for diagnostics only",
+        "open_interval_shadow_read": "rank-only n/(n+1) shadow; diagnostics only; formal order and behavior unchanged",
+        "micro_turnover_read": "same-plan buy vs reduce/sell score-gap approximation; cost coverage not evaluated here",
+        "score_return_calibration_read": "readonly score to forward-return calibration; no selector registry or behavior change",
+        "score_1_not_absolute_perfection": True,
+        "formal_behavior_changed": False,
+        "recommended_next_action": "monitor_selector_score_return_blend_v1_only",
+    }
+
+
+def _build_report_forbidden_reads() -> list[str]:
+    return [
+        "do_not_read_as_selector_adopt_evidence",
+        "do_not_read_as_order_or_position_change",
+        "do_not_read_as_rl_reward_observation_action_training_label_change",
+    ]
+
+
+def _build_report_payload(
+    *,
+    inputs: dict[str, Any],
+    snapshot_diagnostics: dict[str, Any],
+    plan_signal_diagnostics: dict[str, Any],
+    default_plan_diagnostics: dict[str, Any],
+    score_return_calibration: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _utc_now_iso(),
+        "status": "ok",
+        "diagnostics_only": True,
+        "no_behavior_change": True,
+        "inputs": inputs,
+        "snapshot_score_diagnostics": snapshot_diagnostics,
+        "plan_signal_diagnostics": plan_signal_diagnostics,
+        "default_plan_diagnostics": default_plan_diagnostics,
+        "selector_score_return_calibration": score_return_calibration,
+        "formal_score_change_review": _build_formal_score_change_review(score_return_calibration),
+        "trading_plan_candidate_diff_precheck": _build_trading_plan_candidate_diff_precheck(
+            score_return_calibration,
+            plan_root=Path(str(inputs.get("plan_root") or "")),
+        ),
+        "readiness": _build_readiness(default_plan_diagnostics),
+        "interpretation": _build_report_interpretation(),
+        "forbidden_reads": _build_report_forbidden_reads(),
+    }
+
+
 def build_report(
     *,
     snapshot_root: Path,
@@ -2704,53 +2820,28 @@ def build_report(
         if score_return_horizons
         else {"status": "not_requested"}
     )
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "generated_at": _utc_now_iso(),
-        "status": "ok",
-        "diagnostics_only": True,
-        "no_behavior_change": True,
-        "inputs": {
-            "snapshot_root": snapshot_root.as_posix(),
-            "plan_root": plan_root.as_posix(),
-            "extra_plan_roots": [path.as_posix() for path in list(extra_plan_roots or [])],
-            "include_reset_archives": bool(include_reset_archives),
-            "recursive_extra_roots": bool(recursive_extra_roots),
-            "evaluate_forward_returns": bool(evaluate_forward_returns),
-            "stock_daily_symbol_root": stock_daily_symbol_root.as_posix(),
-            "forward_horizon_days": int(forward_horizon_days),
-            "score_return_horizons": [int(horizon) for horizon in list(score_return_horizons or [])],
-            "min_score_return_calibration_samples": int(min_score_return_calibration_samples),
-            "cost_floor": float(cost_floor),
-            "max_snapshots": int(max_snapshots),
-            "max_plan_days": int(max_plan_days),
-        },
-        "snapshot_score_diagnostics": snapshot_diagnostics,
-        "plan_signal_diagnostics": plan_signal_diagnostics,
-        "default_plan_diagnostics": default_plan_diagnostics,
-        "selector_score_return_calibration": score_return_calibration,
-        "formal_score_change_review": _build_formal_score_change_review(score_return_calibration),
-        "trading_plan_candidate_diff_precheck": _build_trading_plan_candidate_diff_precheck(
-            score_return_calibration,
-            plan_root=plan_root,
-        ),
-        "readiness": _build_readiness(default_plan_diagnostics),
-        "interpretation": {
-            "raw_scores_read": "LGBM/style_fit final selector score from stock_selection snapshots",
-            "effective_scores_read": "current rank_shift_v1 replayed for diagnostics only",
-            "open_interval_shadow_read": "rank-only n/(n+1) shadow; diagnostics only; formal order and behavior unchanged",
-            "micro_turnover_read": "same-plan buy vs reduce/sell score-gap approximation; cost coverage not evaluated here",
-            "score_return_calibration_read": "readonly score to forward-return calibration; no selector registry or behavior change",
-            "score_1_not_absolute_perfection": True,
-            "formal_behavior_changed": False,
-            "recommended_next_action": "monitor_selector_score_return_blend_v1_only",
-        },
-        "forbidden_reads": [
-            "do_not_read_as_selector_adopt_evidence",
-            "do_not_read_as_order_or_position_change",
-            "do_not_read_as_rl_reward_observation_action_training_label_change",
-        ],
-    }
+    inputs = _build_report_inputs(
+        snapshot_root=snapshot_root,
+        plan_root=plan_root,
+        extra_plan_roots=extra_plan_roots,
+        include_reset_archives=include_reset_archives,
+        recursive_extra_roots=recursive_extra_roots,
+        evaluate_forward_returns=evaluate_forward_returns,
+        stock_daily_symbol_root=stock_daily_symbol_root,
+        forward_horizon_days=forward_horizon_days,
+        score_return_horizons=score_return_horizons,
+        min_score_return_calibration_samples=min_score_return_calibration_samples,
+        cost_floor=cost_floor,
+        max_snapshots=max_snapshots,
+        max_plan_days=max_plan_days,
+    )
+    return _build_report_payload(
+        inputs=inputs,
+        snapshot_diagnostics=snapshot_diagnostics,
+        plan_signal_diagnostics=plan_signal_diagnostics,
+        default_plan_diagnostics=default_plan_diagnostics,
+        score_return_calibration=score_return_calibration,
+    )
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -2815,19 +2906,21 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _print_summary(payload: dict[str, Any]) -> None:
-    print(f"build_selection_score_saturation_diagnostics {payload.get('status')}")
-    print("diagnostics_only true")
+def _build_summary_lines(payload: dict[str, Any]) -> list[str]:
+    lines = [
+        f"build_selection_score_saturation_diagnostics {payload.get('status')}",
+        "diagnostics_only true",
+    ]
     snapshot = _as_dict(payload.get("snapshot_score_diagnostics"))
     plan = _as_dict(payload.get("plan_signal_diagnostics"))
     default_plan = _as_dict(payload.get("default_plan_diagnostics"))
     readiness = _as_dict(payload.get("readiness"))
-    print(f"snapshot_files_considered {snapshot.get('file_count_considered')}")
-    print(f"plan_files_considered {plan.get('file_count_considered')}")
+    lines.append(f"snapshot_files_considered {snapshot.get('file_count_considered')}")
+    lines.append(f"plan_files_considered {plan.get('file_count_considered')}")
     default_combined = _as_dict(default_plan.get("combined"))
     default_summary = _as_dict(default_combined.get("summary"))
     default_micro = _as_dict(default_summary.get("micro_turnover"))
-    print(
+    lines.append(
         "default_plan "
         f"files={default_combined.get('plan_file_count_considered')} "
         f"signals={default_summary.get('signal_count')} "
@@ -2839,7 +2932,7 @@ def _print_summary(payload: dict[str, Any]) -> None:
     )
     forward = _as_dict(default_micro.get("forward_return"))
     if forward:
-        print(
+        lines.append(
             "default_plan_forward "
             f"status={forward.get('status')} "
             f"evaluated_pairs={forward.get('evaluated_pair_count')} "
@@ -2852,7 +2945,7 @@ def _print_summary(payload: dict[str, Any]) -> None:
         else {}
     )
     if calibration and calibration.get("status") != "not_requested":
-        print(
+        lines.append(
             "selector_score_return_calibration "
             f"status={calibration.get('status')} "
             f"evaluated={calibration.get('evaluated_candidate_return_count')} "
@@ -2862,7 +2955,7 @@ def _print_summary(payload: dict[str, Any]) -> None:
         snap = _as_dict(_as_dict(snapshot.get("by_trader")).get(trader))
         sig = _as_dict(_as_dict(plan.get("by_trader")).get(trader))
         micro = _as_dict(sig.get("micro_turnover"))
-        print(
+        lines.append(
             "snapshot "
             f"{trader} "
             f"count={snap.get('snapshot_count')} "
@@ -2873,7 +2966,7 @@ def _print_summary(payload: dict[str, Any]) -> None:
             f"shadow_open_interval_top1_ge_1_rate={snap.get('shadow_open_interval_top1_ge_1_rate')} "
             f"shadow_order_mismatch_rate={snap.get('shadow_open_interval_order_mismatch_rate')}"
         )
-        print(
+        lines.append(
             "plan_signal "
             f"{trader} "
             f"signals={sig.get('signal_count')} "
@@ -2884,7 +2977,13 @@ def _print_summary(payload: dict[str, Any]) -> None:
             f"micro_gap_median={micro.get('gap_median')} "
             f"micro_gap_le_001_rate={micro.get('gap_le_001_rate')}"
         )
-    print("不改 selector registry、RL latest/history/manifest、订单、仓位或正式计划。")
+    lines.append("不改 selector registry、RL latest/history/manifest、订单、仓位或正式计划。")
+    return lines
+
+
+def _print_summary(payload: dict[str, Any]) -> None:
+    for line in _build_summary_lines(payload):
+        print(line)
 
 
 def main(argv: list[str] | None = None) -> int:

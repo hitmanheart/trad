@@ -3,7 +3,7 @@
 文件路径：tools/diagnostics/check_rl_optuna_batch_readiness.py
 文件名：check_rl_optuna_batch_readiness.py
 文件职责：
-- 只读检查 RL Optuna 高预算 4-trader research-only 批次当前是否具备启动条件；
+- 只读检查 RL Optuna 较重 4-trader research-only 批次当前是否具备启动条件；
 - 汇总 scheduler_iofast 冲突进程、最近一次 RL Optuna batch 对齐结果与阻塞项；
 - 可选把 readiness 摘要写入 runtime_data/tmp，供新人、新 AI 与 UI 直接读取。
 """
@@ -22,7 +22,9 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from tools.diagnostics.show_rl_optuna_batch_progress import build_rl_optuna_batch_progress
 from zui.services.optional_capabilities_data_service import build_optional_capabilities_view_model
+from zservices.training.training_activity_runtime import list_active_training_tasks
 
 _STATUS_ARTIFACT_NAME = "rl_optuna_batch_readiness.json"
 _FORMAL_TRADERS = ("stable", "trend", "opportunistic", "explorer")
@@ -33,6 +35,11 @@ _CONFLICT_PATTERNS = (
     "run_rl_high_budget_training",
     "run_optuna_research_batch",
 )
+_RUNNING_RUNTIME_STATUSES = {"running", "starting", "started", "in_progress", "pending"}
+_NON_BLOCKING_ALIGNMENT_STATUSES = {
+    "aligned_to_registry",
+    "research_isolated_signature_aligned",
+}
 
 
 def _utc_now_iso() -> str:
@@ -48,9 +55,61 @@ def _write_json(path: Path, payload: dict[str, Any] | list[Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
 def get_readiness_artifact_path(*, runtime_root: Path | None = None) -> Path:
     root = Path(runtime_root) if runtime_root is not None else (_REPO_ROOT / "runtime_data")
     return root / "tmp" / _STATUS_ARTIFACT_NAME
+
+
+def _scan_scheduler_iofast_conflicts_from_runtime(repo_root: Path) -> dict[str, Any]:
+    runtime_root = repo_root / "runtime_data"
+    conflicts: list[str] = []
+
+    progress_payload = build_rl_optuna_batch_progress(repo_root=repo_root, runtime_root=runtime_root)
+    progress_status = str(progress_payload.get("status") or "").strip().lower()
+    progress_batch = progress_payload.get("batch") if isinstance(progress_payload.get("batch"), dict) else {}
+    progress_batch_id = str(progress_batch.get("batch_id") or "").strip()
+    if progress_status in _RUNNING_RUNTIME_STATUSES:
+        conflicts.append(
+            f"runtime_progress:rl_optuna_batch:{progress_batch_id or 'unknown_batch'}:status={progress_status}"
+        )
+
+    active_rows = list_active_training_tasks(path=runtime_root / "tmp" / "active_training_tasks.json")
+    for item in active_rows:
+        if not isinstance(item, dict):
+            continue
+        task_status = str(item.get("status") or "").strip().lower()
+        if task_status and task_status not in _RUNNING_RUNTIME_STATUSES:
+            continue
+        job_key = str(item.get("job_key") or "").strip()
+        task_id = str(item.get("task_id") or "").strip()
+        if job_key:
+            conflicts.append(f"runtime_active_training:{job_key}:{task_id or '-'}")
+
+    replay_runtime_path = runtime_root / "production_aligned_replay_runtime.json"
+    replay_payload = _read_json_dict(replay_runtime_path)
+    replay_status = str(replay_payload.get("status") or "").strip().lower()
+    replay_channel = str(replay_payload.get("channel") or replay_payload.get("request_channel") or "").strip()
+    if replay_status in _RUNNING_RUNTIME_STATUSES:
+        conflicts.append(
+            f"runtime_replay:production_aligned_replay:{replay_channel or 'default'}:status={replay_status}"
+        )
+
+    return {
+        "status": "busy" if conflicts else "ok",
+        "returncode": 0,
+        "conflicting_processes": conflicts,
+        "stderr": "",
+        "scan_mode": "runtime_fallback",
+        "fallback_reason": "docker_binary_unavailable_or_host_scan_unavailable",
+    }
 
 
 def _scan_scheduler_iofast_conflicts(repo_root: Path) -> dict[str, Any]:
@@ -59,13 +118,16 @@ def _scan_scheduler_iofast_conflicts(repo_root: Path) -> dict[str, Any]:
         "if [ -r \"$d/cmdline\" ]; then tr \"\\000\" \" \" < \"$d/cmdline\"; echo; fi; "
         "done"
     )
-    proc = subprocess.run(
-        ["docker", "compose", "exec", "-T", "scheduler_iofast", "sh", "-lc", shell_script],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["docker", "compose", "exec", "-T", "scheduler_iofast", "sh", "-lc", shell_script],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except (FileNotFoundError, OSError):
+        return _scan_scheduler_iofast_conflicts_from_runtime(repo_root)
     stdout_lines = [str(line).strip() for line in str(proc.stdout or "").splitlines() if str(line).strip()]
     matches = [
         line
@@ -84,6 +146,7 @@ def _scan_scheduler_iofast_conflicts(repo_root: Path) -> dict[str, Any]:
         "returncode": int(proc.returncode or 0),
         "conflicting_processes": matches,
         "stderr": error,
+        "scan_mode": "docker_compose_exec",
     }
 
 
@@ -94,7 +157,7 @@ def _build_alignment_blockers(alignment_rows: list[dict[str, Any]]) -> list[str]
         status = str(row.get("status") or "").strip()
         mismatch_keys = [str(x) for x in list(row.get("mismatch_keys") or []) if str(x).strip()]
         root_cause_hints = [str(x) for x in list(row.get("root_cause_hints") or []) if str(x).strip()]
-        if status == "aligned_to_registry":
+        if status in _NON_BLOCKING_ALIGNMENT_STATUSES:
             continue
         detail = (
             f"rl_optuna_alignment_not_ready:{trader}:status={status or 'unknown'}"
@@ -223,7 +286,7 @@ def build_rl_optuna_batch_readiness(
         "blockers": blockers,
         "warnings": warnings,
         "guidance": (
-            "ready 表示：最近一次成功完成的 4-trader RL Optuna batch 已完成、4 个 trader 均与 incumbent registry 对齐，"
+            "ready 表示：最近一次成功完成的 4-trader RL Optuna batch 已完成、4 个 trader 均与 incumbent 签名兼容对齐，"
             "且 scheduler_iofast 当前没有冲突长跑。"
         ),
     }
@@ -255,7 +318,7 @@ def _print_human_summary(payload: dict[str, Any]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="检查 RL Optuna 高预算 4-trader batch 是否具备启动条件")
+    parser = argparse.ArgumentParser(description="检查 RL Optuna 较重 4-trader research-only batch 是否具备启动条件")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     parser.add_argument("--write-json", action="store_true", help="写入 runtime_data/tmp/rl_optuna_batch_readiness.json")
     parser.add_argument("--repo-root", default="", help="默认使用仓库根目录")

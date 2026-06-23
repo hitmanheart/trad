@@ -202,7 +202,7 @@
 ## 4）升级同步清单
 
 - 总原则（RL observation / serving 版本升级，强约束）：
-  - 优先使用统一正式版本来源，不允许在训练、serving、registry、周训 schedule、高预算外壳里各自硬编码一份版本号。
+  - 优先使用统一正式版本来源，不允许在训练、serving、registry、周训 schedule、手工正式训练兼容外壳里各自硬编码一份版本号。
   - 当前 RL observation 的统一正式来源以 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 为准；训练入口、serving 入口、默认 schedule 和文档都应围绕这一来源折算，不应再复制第二套正式默认值。
   - 人话：以后改 RL 正式输入版本，第一步不是`全仓库搜字符串逐个改`，而是先改统一来源，再检查哪些正式消费者必须一起对齐。
   - 清单不是主同步机制，只是兜底复核。真正的主同步机制应是：

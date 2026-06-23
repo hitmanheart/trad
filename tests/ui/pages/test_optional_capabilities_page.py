@@ -49,7 +49,7 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
             "path": "runtime_data/tmp/rl_optuna_batch_readiness.json",
             "generated_at_utc": "2026-06-03T01:08:00+00:00",
             "readiness_batch_source": "last_completed_batch",
-            "headline": "RL Optuna 高预算批次 readiness：not_ready｜batch=optuna_batch_rl_demo｜scheduler_iofast=busy",
+            "headline": "RL Optuna 较重批次 readiness：not_ready｜batch=optuna_batch_rl_demo｜scheduler_iofast=busy",
             "latest_optuna_batch": {
                 "batch_id": "optuna_batch_rl_demo",
             },
@@ -147,7 +147,7 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
                 "study_tag": "rl_band",
                 "write_last_pointer": True,
                 "schedule_mode": "smoke",
-                "window_days": 90,
+                "window_days": 80,
                 "stage1_timesteps": 8,
                 "stage2_timesteps": 4,
                 "eval_episodes": 1,
@@ -259,7 +259,7 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
     assert any("外挂能力的当前状态与最近产物" in text for text in info_calls)
     assert any("当前能力状态" in text for text in markdown_calls)
     assert any("旧 HPO 退役状态" in text for text in markdown_calls)
-    assert any("RL Optuna 高预算批次 Readiness" in text for text in markdown_calls)
+    assert any("RL Optuna 较重批次 Readiness" in text for text in markdown_calls)
     assert any("最近一次 RL Optuna 批量研究" in text for text in markdown_calls)
     assert any("最近一次 Optuna 研究" in text for text in markdown_calls)
     assert any("最近一次 LGBM Optuna 研究" in text for text in markdown_calls)

@@ -189,6 +189,69 @@ def load_trader_schedule_defaults(*, training_schedule_path: Path, trader_type: 
     return dict(node)
 
 
+def _safe_int(raw: object, default: int) -> int:
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return int(default)
+
+
+def build_curriculum_alignment(
+    *,
+    trader_type: str,
+    schedule_defaults: dict[str, Any],
+    requested_window_days: int,
+    requested_window_size: int,
+    schedule_mode: str,
+) -> dict[str, Any]:
+    defaults = dict(schedule_defaults or {})
+    base_window_days = _safe_int(defaults.get("window_days"), 80)
+    base_recent_days = _safe_int(defaults.get("recent_adaptation_window_days"), 30)
+    base_current_days = _safe_int(defaults.get("current_market_window_days"), 30)
+    base_window_size = _safe_int(defaults.get("window_size"), 20)
+    base_min_rows_required = _safe_int(defaults.get("min_rows_required"), max(base_window_size + 2, 30))
+    requested_window_days = int(requested_window_days)
+    requested_window_size = int(requested_window_size)
+    window_days_match_base = int(requested_window_days) == int(base_window_days)
+    window_size_match_base = int(requested_window_size) == int(base_window_size)
+    status = "aligned" if window_days_match_base and window_size_match_base else "diverged_from_base_schedule"
+    source = "training_schedule.json" if defaults else "formal_default_fallback"
+    divergence_reasons: list[str] = []
+    if not window_days_match_base:
+        divergence_reasons.append(
+            f"requested_window_days_{int(requested_window_days)}_vs_base_window_days_{int(base_window_days)}"
+        )
+    if not window_size_match_base:
+        divergence_reasons.append(
+            f"requested_window_size_{int(requested_window_size)}_vs_base_window_size_{int(base_window_size)}"
+        )
+    summary_line = (
+        f"{str(trader_type)} 课程与当前正式基线对齐"
+        if status == "aligned"
+        else (
+            f"{str(trader_type)} research 课程偏离当前正式基线：requested window={int(requested_window_days)}/"
+            f"window_size={int(requested_window_size)}，base={int(base_window_days)}/{int(base_window_size)}"
+        )
+    )
+    return {
+        "trader_type": str(trader_type),
+        "schedule_mode": str(schedule_mode or ""),
+        "status": status,
+        "base_schedule_source": source,
+        "requested_window_days": int(requested_window_days),
+        "requested_window_size": int(requested_window_size),
+        "base_window_days": int(base_window_days),
+        "base_recent_adaptation_window_days": int(base_recent_days),
+        "base_current_market_window_days": int(base_current_days),
+        "base_window_size": int(base_window_size),
+        "base_min_rows_required": int(base_min_rows_required),
+        "window_days_match_base": bool(window_days_match_base),
+        "window_size_match_base": bool(window_size_match_base),
+        "divergence_reasons": divergence_reasons,
+        "summary_line": summary_line,
+    }
+
+
 def normalize_study_tag(raw: str | None) -> str:
     text = str(raw or "").strip().lower()
     if not text:

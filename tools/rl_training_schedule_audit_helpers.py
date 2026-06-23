@@ -52,6 +52,7 @@ __all__ = [
     '_build_index_daily_preflight',
     '_collect_market_env_cache_targets',
     '_build_training_preflight_summary',
+    '_build_curriculum_window_design_preflight',
     '_build_training_preflight_bundle',
     '_build_plan_input_consistency_summary_fields',
     '_build_plan_input_consistency_missing_window_payload',
@@ -65,6 +66,7 @@ __all__ = [
     '_build_prewarm_trader_symbol_inputs',
     '_build_selector_quality_quickcheck_summary_fields',
     '_build_ohlcv_prewarm_summary_fields',
+    '_build_curriculum_window_design_summary_fields',
     '_try_read_json_dict',
     '_training_plan_path_for',
     '_clone_jsonable_dict',
@@ -221,6 +223,7 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
         **_build_plan_input_consistency_summary_fields(raw.get("plan_input_consistency")),
         **_build_selector_quality_quickcheck_summary_fields(raw.get("stock_selection_quality_quickcheck")),
         **_build_ohlcv_prewarm_summary_fields(ohlcv_prewarm),
+        **_build_curriculum_window_design_summary_fields(raw.get("curriculum_window_design")),
     }
 
 
@@ -229,6 +232,7 @@ def _build_training_preflight_bundle(
     index_daily_preflight: dict[str, Any],
     market_env_cache_targets: dict[str, Any],
     market_env_daily_facts_preflight: dict[str, Any],
+    curriculum_window_design_preflight: dict[str, Any],
     plan_input_consistency_preflight: dict[str, Any],
     stock_selection_quality_quickcheck: dict[str, Any],
     ohlcv_prewarm: dict[str, Any],
@@ -239,6 +243,7 @@ def _build_training_preflight_bundle(
         "index_daily": dict(index_daily_preflight),
         "market_env_cache_targets": dict(market_env_cache_targets),
         "market_env_daily_facts": dict(market_env_daily_facts_preflight),
+        "curriculum_window_design": dict(curriculum_window_design_preflight),
         "plan_input_consistency": dict(plan_input_consistency_preflight),
         "stock_selection_quality_quickcheck": dict(stock_selection_quality_quickcheck),
         "ohlcv_prewarm": dict(ohlcv_prewarm),
@@ -254,6 +259,15 @@ def _build_training_preflight_bundle(
             "status": "blocked",
             "reason": str(plan_input_consistency_preflight.get("reason") or "stale_plan_inputs_after_refresh"),
             "message": str(plan_input_consistency_preflight.get("summary_line") or ""),
+            "schedule_path": str(sched_path.as_posix()),
+            "trader_types": list(traders),
+            "training_preflight": dict(training_preflight),
+        }
+    if bool(curriculum_window_design_preflight.get("blocked")):
+        return training_preflight, {
+            "status": "blocked",
+            "reason": str(curriculum_window_design_preflight.get("reason") or "curriculum_window_design_invalid"),
+            "message": str(curriculum_window_design_preflight.get("summary_line") or ""),
             "schedule_path": str(sched_path.as_posix()),
             "trader_types": list(traders),
             "training_preflight": dict(training_preflight),
@@ -301,6 +315,159 @@ def _build_ohlcv_prewarm_summary_fields(payload: object) -> dict[str, Any]:
         "ohlcv_prewarm_requested_symbols": int(ohlcv_prewarm.get("requested_symbols") or 0),
         "ohlcv_prewarm_loaded_symbols": int(ohlcv_prewarm.get("loaded_symbols") or 0),
         "ohlcv_prewarm_wall_seconds": float(ohlcv_prewarm.get("wall_seconds") or 0.0),
+    }
+
+
+def _extract_positive_reward_horizons(reward_shaping_config: object) -> list[int]:
+    cfg = reward_shaping_config if isinstance(reward_shaping_config, dict) else {}
+    raw_weights = cfg.get("multi_horizon_return_weights") if isinstance(cfg.get("multi_horizon_return_weights"), dict) else {}
+    out: list[int] = []
+    for key, raw_val in raw_weights.items():
+        key_text = str(key or "").strip().lower()
+        if not key_text.startswith("h"):
+            continue
+        try:
+            horizon = int(key_text[1:])
+            weight = float(raw_val or 0.0)
+        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
+            continue
+        if horizon > 0 and weight > 0.0:
+            out.append(int(horizon))
+    return sorted(set(out))
+
+
+def _build_curriculum_window_design_preflight(
+    *,
+    sched: dict[str, Any],
+    traders: list[str],
+) -> dict[str, Any]:
+    by_trader: dict[str, Any] = {}
+    blocked_traders: list[str] = []
+    warning_traders: list[str] = []
+    normalized_traders = [str(x).strip() for x in (traders or []) if str(x).strip()]
+    for trader in normalized_traders:
+        cfg = sched.get(str(trader)) if isinstance(sched.get(str(trader)), dict) else {}
+        if not cfg:
+            continue
+        window_size = int(cfg.get("window_size") or 20)
+        min_rows_required = int(cfg.get("min_rows_required") or max(window_size + 2, 30))
+        configured_total_window = int(cfg.get("window_days") or 80)
+        effective_total_window = max(int(min_rows_required), int(configured_total_window))
+        configured_recent_window = int(cfg.get("recent_adaptation_window_days") or min(effective_total_window, 30))
+        configured_current_window = int(cfg.get("current_market_window_days") or min(effective_total_window, 30))
+        effective_recent_window = max(
+            int(min_rows_required),
+            min(int(effective_total_window), int(configured_recent_window)),
+        )
+        effective_current_window = max(
+            int(min_rows_required),
+            min(int(effective_recent_window), int(configured_current_window)),
+        )
+        effective_recent_steps = max(0, int(effective_recent_window) - int(window_size))
+        effective_current_steps = max(0, int(effective_current_window) - int(window_size))
+        reward_horizons = _extract_positive_reward_horizons(cfg.get("reward_shaping_config"))
+        max_reward_horizon = max(reward_horizons) if reward_horizons else 0
+
+        blocking_reasons: list[str] = []
+        warning_reasons: list[str] = []
+        if int(configured_recent_window) <= int(window_size):
+            blocking_reasons.append(
+                f"configured_recent_window_{int(configured_recent_window)}d_not_larger_than_window_size_{int(window_size)}d"
+            )
+        if int(configured_current_window) <= int(window_size):
+            blocking_reasons.append(
+                f"configured_current_window_{int(configured_current_window)}d_not_larger_than_window_size_{int(window_size)}d"
+            )
+        if int(configured_recent_window) < int(min_rows_required):
+            warning_reasons.append(
+                f"configured_recent_window_{int(configured_recent_window)}d_below_min_rows_required_{int(min_rows_required)}d_effective_{int(effective_recent_window)}d"
+            )
+        if int(configured_current_window) < int(min_rows_required):
+            warning_reasons.append(
+                f"configured_current_window_{int(configured_current_window)}d_below_min_rows_required_{int(min_rows_required)}d_effective_{int(effective_current_window)}d"
+            )
+        if int(configured_current_window) > int(configured_recent_window):
+            warning_reasons.append(
+                f"configured_current_window_{int(configured_current_window)}d_exceeds_recent_window_{int(configured_recent_window)}d_effective_clamped_to_{int(effective_current_window)}d"
+            )
+        if int(configured_recent_window) > int(configured_total_window):
+            warning_reasons.append(
+                f"configured_recent_window_{int(configured_recent_window)}d_exceeds_total_window_{int(configured_total_window)}d_effective_clamped_to_{int(effective_recent_window)}d"
+            )
+        if int(effective_recent_steps) < 10:
+            warning_reasons.append(f"effective_recent_steps_only_{int(effective_recent_steps)}")
+        if int(effective_current_steps) < 10:
+            warning_reasons.append(f"effective_current_steps_only_{int(effective_current_steps)}")
+        if int(max_reward_horizon) > 0 and int(effective_recent_window) < int(max_reward_horizon):
+            warning_reasons.append(
+                f"reward_horizon_{int(max_reward_horizon)}d_exceeds_effective_recent_window_{int(effective_recent_window)}d"
+            )
+        if int(max_reward_horizon) > 0 and int(effective_current_window) < int(max_reward_horizon):
+            warning_reasons.append(
+                f"reward_horizon_{int(max_reward_horizon)}d_exceeds_effective_current_window_{int(effective_current_window)}d"
+            )
+
+        status = "ready"
+        if blocking_reasons:
+            status = "blocked"
+            blocked_traders.append(str(trader))
+        elif warning_reasons:
+            status = "attention"
+            warning_traders.append(str(trader))
+        by_trader[str(trader)] = {
+            "status": status,
+            "configured_window_days": int(configured_total_window),
+            "configured_recent_adaptation_window_days": int(configured_recent_window),
+            "configured_current_market_window_days": int(configured_current_window),
+            "window_size": int(window_size),
+            "min_rows_required": int(min_rows_required),
+            "effective_window_days": int(effective_total_window),
+            "effective_recent_adaptation_window_days": int(effective_recent_window),
+            "effective_current_market_window_days": int(effective_current_window),
+            "effective_recent_steps": int(effective_recent_steps),
+            "effective_current_steps": int(effective_current_steps),
+            "reward_horizons": list(reward_horizons),
+            "blocking_reasons": list(blocking_reasons),
+            "warning_reasons": list(warning_reasons),
+        }
+
+    status = "ready"
+    summary_line = "课程窗口设计通过：当前未发现会把训练训空或隐式改宽的明显配置冲突。"
+    if blocked_traders:
+        status = "blocked"
+        summary_line = (
+            f"课程窗口设计阻断：{','.join(blocked_traders)} 的 configured recent/current 窗口不大于 observation window，"
+            "会导致 second stage/current market 语义失真。"
+        )
+    elif warning_traders:
+        status = "attention"
+        summary_line = (
+            f"课程窗口设计提示：{','.join(warning_traders)} 存在窗口被 min_rows_required 放大或 reward horizon 超窗，"
+            "建议先收口课程设计再开长跑。"
+        )
+    return {
+        "facts_only": True,
+        "status": status,
+        "blocked": bool(blocked_traders),
+        "reason": "curriculum_window_design_invalid" if blocked_traders else "",
+        "summary_line": summary_line,
+        "blocked_traders": list(blocked_traders),
+        "warning_traders": list(warning_traders),
+        "by_trader": by_trader,
+    }
+
+
+def _build_curriculum_window_design_summary_fields(payload: object) -> dict[str, Any]:
+    curriculum_window_design = payload if isinstance(payload, dict) else {}
+    return {
+        "curriculum_window_design_status": str(curriculum_window_design.get("status") or ""),
+        "curriculum_window_design_blocked_trader_count": int(
+            len(curriculum_window_design.get("blocked_traders") or [])
+        ),
+        "curriculum_window_design_warning_trader_count": int(
+            len(curriculum_window_design.get("warning_traders") or [])
+        ),
+        "curriculum_window_design_summary_line": str(curriculum_window_design.get("summary_line") or ""),
     }
 
 
@@ -714,9 +881,9 @@ def _build_prewarm_trader_symbol_inputs(
     data_root = Path(str(meta.get("data_root") or default_symbol_dir))
     data_root = resolve_symbol_daily_dir(raw_or_symbol_dir=data_root)
     seed = int(meta.get("seed") or args_seed)
-    window_days = int(meta.get("window_days") or 365)
-    window_size = int(meta.get("window_size") or 30)
-    min_rows_required = int(meta.get("min_rows_required") or max(window_size + 2, 70))
+    window_days = int(meta.get("window_days") or 80)
+    window_size = int(meta.get("window_size") or 20)
+    min_rows_required = int(meta.get("min_rows_required") or max(window_size + 2, 30))
     max_broad = int(meta.get("max_broad_symbols") or 200)
     max_fine = int(meta.get("max_fine_symbols") or 300)
 

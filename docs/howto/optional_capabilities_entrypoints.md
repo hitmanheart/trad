@@ -25,11 +25,12 @@
   - 产物路径：`runtime_data/tmp/rl_optuna_batch_readiness.json`
   - `python tools/diagnostics/show_rl_optuna_batch_progress.py --json --write-json`
   - 产物路径：`runtime_data/tmp/rl_optuna_batch_progress.json`
+    - 快照纪律：这份文件不是自动实时推送；它只代表最近一次显式 `--write-json` 的结果。读取前先刷新，并核对 `batch.batch_id` 与 `generated_at_utc`；若要看当前现场，以直接执行 `show_rl_optuna_batch_progress.py --json` 为准。
 - 2026-06-04 当前 RL Optuna readiness 补充结论：
   - 最近一次 4-trader 对齐 smoke：`optuna_batch_schedule_seed_4t_smoke_realign_20260604_024358`
   - `stable / trend / opportunistic / explorer` 已全部 `aligned_to_registry`
   - `stable.enable_distribution_risk_candidate_features` 已回收为 `false`；原因是 `R轨 / drisk6` 已退役归档且实现入口已删除，不应继续从正式 `training_schedule` 漂进默认训练口径
-  - 当前唯一 blocker 是 `scheduler_iofast_busy_with_conflicting_tasks`；也就是在冲突长跑结束前，不要启动高预算 4-trader RL Optuna batch
+  - 当前唯一 blocker 是 `scheduler_iofast_busy_with_conflicting_tasks`；也就是在冲突长跑结束前，不要启动较重的 `4-trader` RL Optuna 研究 batch
 - 这份入口文档只负责"发现、边界、查看命令、产物路径"。
   - 它不是新的运行时平台；
   - 不是调度中心；
@@ -182,15 +183,15 @@
     - `training_release_lane=research_only`
   - 预算读法：
     - runner 默认值更像"最小 research smoke"，不是正式研究预算
-    - 当前默认：`n_trials=3`、`stage1_timesteps=24`、`stage2_timesteps=12`、`eval_episodes=1`、`window_days=90`
+    - 当前默认：`n_trials=3`、`stage1_timesteps=24`、`stage2_timesteps=12`、`eval_episodes=1`、`window_days=80`
     - 若要做正式研究，应该显式抬高预算，不建议把默认小预算结果直接当可靠结论
   - 正式化 research 建议：
     - 预算尽量向正式训练默认值靠拢，再讨论结果根因，否则容易把"小预算噪声"误判成策略问题
     - 当前 RL Optuna runner 的每个 trial 直接调用底层 `run_scheduled_trader_rl_training_job`；即使 `schedule_mode=formal`，trial 内也不会自动展开 `formal_repeat_runs`
     - 人话：Optuna 这一步负责"更宽覆盖地找方向"，`cross-seed / repeat / confirm` 仍应放到后续中间确认阶段或最终 formal challenger，不要把单 trial 结果误读成已经完成跨 seed 复核
-    - 一条可复用的高预算示例命令：
-      - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --window-days 365 --stage1-timesteps 800000 --stage2-timesteps 320000 --eval-episodes 25 --max-broad-symbols 240 --max-fine-symbols 360 --schedule-mode formal --allowed-keys learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps --study-tag rl4trader_formal_hb --json"`
-    - 人话：先让训练量、股票池、评估轮次接近正式口径，再用更合适的参数空间去搜，之后再看"为什么赚钱/为什么不赚钱"才更有意义
+    - 一条可复用的较重 research 示例命令：
+      - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --window-days 80 --stage1-timesteps 400000 --stage2-timesteps 160000 --eval-episodes 25 --max-broad-symbols 240 --max-fine-symbols 360 --schedule-mode formal --allowed-keys learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps --study-tag rl4trader_formal_80d_course --json"`
+    - 人话：如果要让 Optuna 研究更贴近当前正式课程，就把训练量、股票池和评估轮次先拉到与正式主线接近；`schedule_mode=formal` 会继续从 base schedule 继承 `recent/current=30`、`window_size=20` 和 `min_rows_required=30`。当前正式读法要按 `80+30` 两阶段训练主课程理解，其中 `current_market_window_days=30` 只负责 current-eval/current-market 切片，避免研究链又退回旧 `365/120/60` 课表，也避免把 `current=30` 误读成第三段训练。
   - 当前产物路径：
     - `runtime_data/experiments/optuna/...`
     - `reports/research/optuna/...`
@@ -203,6 +204,10 @@
     - `runtime_data/experiments/optuna/<study_id>/trials.json`
     - `runtime_data/experiments/optuna/history/<study_id>.json`
     - `runtime_data/experiments/optuna/optuna_research_last.json`
+  - 课程对齐读法补充：
+    - study `summary.json / manifest.json` 现在会额外写 `curriculum_alignment`
+    - batch `summary.json / manifest.json` 现在会额外写 `curriculum_alignment.by_trader`
+    - 人话：先看这轮 research 是不是还贴着当前正式课程；如果已经偏到旧 `365d` 或其他专项窗口，就先按“偏离研究”降权解读，不要直接拿去和新课程 confirm 混读
 - 当前真实 smoke 结论（2026-06-02 复核口径）：
   - `app` 容器里已完成一次 `1 trial` 的 research-only smoke；
   - trial 产物已确认写入 `runtime_data/experiments/optuna/...` 与 `reports/research/optuna/...`；
@@ -301,7 +306,7 @@
     - `scheduler_iofast` 当前是否还有冲突长跑
     - 最近一次 4-trader RL Optuna batch 是否完整完成
     - 每个 trader 当前是不是 `aligned_to_registry`
-    - 人话：准备开高预算 4-trader batch 前，先跑这条命令，别靠手工猜容器是不是空着、口径是不是已经对齐
+    - 人话：准备开较重的 `4-trader` Optuna 研究 batch 前，先跑这条命令，别靠手工猜容器是不是空着、口径是不是已经对齐
   - 新增 progress 只读命令会额外汇总：
     - 当前 batch 顶层 `summary.json` 是否已写出
     - 每个 trader 当前跑到第几个 `trial`
@@ -337,7 +342,7 @@
     - 先看 capability status / UI 看板
     - 再跑最小 research 命令
     - 再看 `best_trial.training_manifest_path`、`quality_gate_passed`、`evidence_gate_passed`
-    - 最后才决定是否值得进下一轮正式研究或高预算训练
+    - 最后才决定是否值得进下一轮正式研究或手工正式训练兼容壳
 
 ### 2.3 Optuna（LGBM）
 

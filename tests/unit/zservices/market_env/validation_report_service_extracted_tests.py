@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import numpy as np
@@ -76,6 +77,23 @@ from zservices.market_env.validation_report_utils import _load_index_daily_frame
 
 def _assert_no_team_gate_or_position_signal(review: dict[str, object]) -> None:
     assert "team_gate_or_position_sizing_signal" in (review.get("must_not_read_as") or [])
+
+
+def test_retired_validation_report_zero_consumer_helpers_stay_removed() -> None:
+    root = Path(__file__).resolve().parents[4]
+    path = root / "zservices" / "market_env" / "validation_report_service.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.as_posix())
+
+    retired_names = {"_rate_for_mask"}
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name in retired_names:
+                violations.append(f"{path.as_posix()}:{node.lineno}: definition {node.name}")
+        elif isinstance(node, ast.Constant) and node.value in retired_names:
+            violations.append(f"{path.as_posix()}:{node.lineno}: retired helper name {node.value}")
+
+    assert violations == []
 
 
 def _build_low_volatility_shadow_candidate_daily_review() -> dict[str, object]:

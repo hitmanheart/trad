@@ -74,9 +74,7 @@ def export_trading_plan_as_csv(full_plan: dict[str, Any]) -> str:
     headers = [
         "股票代码",
         "操作类型",
-        "当前仓位",
-        "订单目标仓位",
-        "订单仓位变化",
+        "订单股数",
         "交易金额",
         "止损",
         "止盈",
@@ -99,9 +97,7 @@ def export_trading_plan_as_csv(full_plan: dict[str, Any]) -> str:
         row = [
             order.get("symbol", ""),
             action_str,
-            f"{order.get('current_position', 0):.2%}",
-            f"{order.get('target_position', 0):.2%}",
-            f"{order.get('position_change', 0):.2%}",
+            str(order.get("quantity") or order.get("shares") or ""),
             f"{order.get('value', 0):.2f}",
             order.get("stop_loss", "待定"),
             order.get("target_profit", "待定"),

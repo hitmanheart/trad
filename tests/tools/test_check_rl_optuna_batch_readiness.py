@@ -2,7 +2,7 @@
 文件路径：tests/tools/test_check_rl_optuna_batch_readiness.py
 文件名：test_check_rl_optuna_batch_readiness.py
 文件职责：
-- 验证 RL Optuna 高预算批次 readiness 工具会汇总最近 batch 对齐状态与 scheduler_iofast 占用结论；
+- 验证 RL Optuna 较重 research-only 批次 readiness 工具会汇总最近 batch 对齐状态与 scheduler_iofast 占用结论；
 - 确保该工具只写 runtime_data/tmp 只读产物，不改正式 latest/history/manifest。
 """
 
@@ -173,6 +173,70 @@ def test_write_rl_optuna_batch_readiness_artifact_and_ready_state(
     assert payload["status"] == "ready"
 
 
+def test_build_rl_optuna_batch_readiness_allows_research_isolated_signature_aligned_rows(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(
+        m,
+        "build_optional_capabilities_view_model",
+        lambda **kwargs: {
+            "optuna_batch_latest": {
+                "status": "completed",
+                "batch_id": "optuna_batch_research_isolated",
+                "study_tag": "research_isolated",
+                "headline": "最近一次 RL Optuna 批量研究：optuna_batch_research_isolated",
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                "completed_trader_count": 4,
+                "failed_trader_count": 0,
+                "summary_path": "runtime_data/experiments/optuna_batch/optuna_batch_research_isolated/summary.json",
+                "manifest_path": "runtime_data/experiments/optuna_batch/optuna_batch_research_isolated/manifest.json",
+                "diagnostics": {
+                    "objective_mode": "formal_money_primary_v1",
+                    "secondary_acceptance_mode": "formal_quality_guard_v2_wide_v1",
+                    "schedule_mode": "formal",
+                    "n_trials_requested": 6,
+                    "stage1_timesteps": 200000,
+                    "stage2_timesteps": 80000,
+                    "eval_episodes": 12,
+                    "requested_max_parallel_traders": 4,
+                    "effective_max_parallel_traders": 4,
+                    "incumbent_alignment_rows": [
+                        {
+                            "trader_type": trader,
+                            "status": "research_isolated_signature_aligned",
+                            "incumbent_candidate_source": "disabled_by_metadata",
+                            "mismatch_keys": [],
+                        }
+                        for trader in ("stable", "trend", "opportunistic", "explorer")
+                    ],
+                },
+            },
+            "optuna_batch_last_completed": {},
+        },
+    )
+    monkeypatch.setattr(
+        m,
+        "_scan_scheduler_iofast_conflicts",
+        lambda repo_root: {
+            "status": "ok",
+            "returncode": 0,
+            "conflicting_processes": [],
+            "stderr": "",
+        },
+    )
+
+    out = m.build_rl_optuna_batch_readiness(repo_root=repo_root, runtime_root=runtime_root)
+
+    assert out["status"] == "ready"
+    assert out["blockers"] == []
+    assert "incumbent 签名兼容对齐" in out["guidance"]
+
+
 def test_build_rl_optuna_batch_readiness_prefers_last_completed_batch_over_latest_failed_pointer(
     tmp_path: Path,
     monkeypatch,
@@ -248,3 +312,46 @@ def test_build_rl_optuna_batch_readiness_prefers_last_completed_batch_over_lates
     assert out["latest_optuna_batch"]["status"] == "failed"
     assert out["last_completed_optuna_batch"]["batch_id"] == "optuna_batch_ready_completed"
     assert out["batch_used_for_readiness"]["batch_id"] == "optuna_batch_ready_completed"
+
+
+def test_scan_scheduler_iofast_conflicts_falls_back_to_runtime_when_docker_unavailable(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    (runtime_root / "tmp").mkdir(parents=True, exist_ok=True)
+    (runtime_root / "production_aligned_replay_runtime.json").write_text(
+        json.dumps({"status": "running", "channel": "demo_compare"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    def _raise_docker_missing(*args, **kwargs):
+        del args, kwargs
+        raise FileNotFoundError("docker")
+
+    monkeypatch.setattr(m.subprocess, "run", _raise_docker_missing)
+    monkeypatch.setattr(
+        m,
+        "build_rl_optuna_batch_progress",
+        lambda **kwargs: {
+            "status": "running",
+            "batch": {"batch_id": "optuna_batch_running_demo"},
+        },
+    )
+    monkeypatch.setattr(
+        m,
+        "list_active_training_tasks",
+        lambda **kwargs: [
+            {"job_key": "rl_manual_compat_training", "task_id": "demo_task", "status": "running"}
+        ],
+    )
+
+    out = m._scan_scheduler_iofast_conflicts(repo_root)
+
+    assert out["status"] == "busy"
+    assert out["scan_mode"] == "runtime_fallback"
+    assert any("runtime_progress:rl_optuna_batch:optuna_batch_running_demo:status=running" == item for item in out["conflicting_processes"])
+    assert any("runtime_active_training:rl_manual_compat_training:demo_task" == item for item in out["conflicting_processes"])
+    assert any("runtime_replay:production_aligned_replay:demo_compare:status=running" == item for item in out["conflicting_processes"])

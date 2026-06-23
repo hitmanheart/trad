@@ -16,6 +16,7 @@ from typing import Any
 from tests.tools.optuna_research_test_helpers import (
     _AssertingStorageOptunaModule,
     _FakeOptunaModule,
+    _formal_training_schedule_entry,
     _ppo_train_param_space,
     _setup_test_repo,
     _write_json,
@@ -191,6 +192,9 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     assert summary["study_tag"] == "rl_band"
     assert summary["best_value"] == 0.2
     assert summary["best_trial_selection_reason"] == "secondary_acceptance_preferred"
+    assert summary["curriculum_alignment"]["status"] == "diverged_from_base_schedule"
+    assert summary["curriculum_alignment"]["requested_window_days"] == 90
+    assert summary["curriculum_alignment"]["base_window_days"] == 80
     assert recorded_overrides[0]["n_epochs"] == 5
     assert "learning_rate" in recorded_overrides[0]
     assert "rl_band" in summary["study_id"]
@@ -226,11 +230,125 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     assert manifest["secondary_acceptance_mode"] == "holding_band_guard_v1"
     assert manifest["study_tag"] == "rl_band"
     assert manifest["write_last_pointer"] is True
+    assert manifest["curriculum_alignment"]["status"] == "diverged_from_base_schedule"
+    assert "curriculum_diverged_from_base_schedule" in list(manifest["notes"] or [])
     assert len(trials) == 2
     assert all("training_manifest_path" in row for row in trials)
     assert trials[0]["objective_source"].endswith("rolling_20d_profitability_after_fee_p50")
     assert trials[0]["holding_alignment"]["status"] == "aligned"
     assert trials[0]["secondary_acceptance"]["accepted"] is True
+
+
+def test_run_optuna_research_once_writes_running_summary_during_active_study(tmp_path: Path, monkeypatch) -> None:
+    repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
+
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(
+            learning_rate_high=1e-5,
+            batch_sizes=[32],
+            n_epochs_high=5,
+            n_epochs_step=1,
+        ),
+    )
+    _write_training_schedule_config(
+        config_root,
+        {"stable": _formal_training_schedule_entry()},
+    )
+
+    observed_running_summaries: list[dict[str, Any]] = []
+
+    def _fake_training_runner(
+        *,
+        trader_type: str,
+        window_days: int | None = None,
+        trigger_source: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del window_days, trigger_source
+        meta = dict(extra_metadata or {})
+        trial_number = int(meta.get("optuna_trial_number") or 0)
+        trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
+        study_root = trial_runtime_root.parents[1]
+        summary_path = study_root / "summary.json"
+        if summary_path.exists():
+            observed_running_summaries.append(json.loads(summary_path.read_text(encoding="utf-8")))
+        run_id = f"rl_{trader_type}_{trial_number}"
+        return _write_training_run_artifacts(
+            trial_runtime_root,
+            run_id,
+            {
+                "run_id": run_id,
+                "metadata": {
+                    "algo_overrides_effective": dict(meta.get("algo_overrides") or {}),
+                    "training_mode": str(meta.get("schedule_mode") or ""),
+                },
+                "metrics": {
+                    "quality_gate": {"passed": True},
+                    "evidence_gate": {"passed": True},
+                    "compare": {
+                        "challenger_score": 1.0 + trial_number,
+                        "promotion_decision": {
+                            "challenger_compare_summary": {
+                                "rolling_20d_profitability_after_fee_p50": 0.05 + 0.01 * trial_number,
+                                "rolling_20d_profitability_after_fee_mean": 0.04 + 0.01 * trial_number,
+                                "trader_window_band_eval_summaries": {
+                                    "band_20d": {
+                                        "min_window_days": 18,
+                                        "max_window_days": 22,
+                                        "profitability_after_fee": 0.03 + 0.01 * trial_number,
+                                    }
+                                },
+                                "position_holding_days": {"p50": 20.0, "mean": 20.0},
+                                "profitability_mean": 0.02 + 0.01 * trial_number,
+                            }
+                        },
+                    },
+                },
+            },
+            eval_metrics={
+                "rolling_20d_profitability_after_fee": {
+                    "p50": 0.05 + 0.01 * trial_number,
+                    "mean": 0.04 + 0.01 * trial_number,
+                }
+            },
+        )
+
+    monkeypatch.setattr(m, "_load_optuna_module", lambda: _FakeOptunaModule())
+    monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
+    monkeypatch.setattr(m, "_TRAINING_SCHEDULE_PATH", config_root / "training_schedule.json")
+
+    summary = m.run_optuna_research_once(
+        config_path=config_root / "optuna_research_config.json",
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_type="stable",
+        section="ppo_train_config",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=2,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=80,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        objective_mode="formal_anchor_v1",
+        secondary_acceptance_mode="holding_band_guard_v1",
+    )
+
+    assert summary["completed_trial_count"] == 2
+    assert len(observed_running_summaries) >= 1
+    running_snapshot = observed_running_summaries[-1]
+    assert running_snapshot["status"] == "running"
+    assert running_snapshot["n_trials_requested"] == 2
+    assert running_snapshot["completed_trial_count"] >= 1
+    assert isinstance(running_snapshot["best_trial"], dict)
 
 
 def test_run_optuna_research_once_prefers_explicit_candidate_file(tmp_path: Path, monkeypatch) -> None:

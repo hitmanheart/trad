@@ -54,6 +54,262 @@ def _write_plan(root: Path) -> None:
     write_json_test_file(plan_dir / "trading_plan_stable.json", payload)
 
 
+def test_build_report_inputs_keeps_output_contract(tmp_path: Path) -> None:
+    inputs = diagnostics._build_report_inputs(
+        snapshot_root=tmp_path / "runtime_data" / "stock_selection_history",
+        plan_root=tmp_path / "reports" / "trader_plans",
+        extra_plan_roots=[tmp_path / "extra_a", tmp_path / "extra_b"],
+        include_reset_archives=True,
+        recursive_extra_roots=True,
+        evaluate_forward_returns=True,
+        stock_daily_symbol_root=tmp_path / "trad_data" / "stock_daily",
+        forward_horizon_days=7,
+        score_return_horizons=[1, 5],
+        min_score_return_calibration_samples=123,
+        cost_floor=0.003,
+        max_snapshots=10,
+        max_plan_days=20,
+    )
+
+    assert inputs == {
+        "snapshot_root": (tmp_path / "runtime_data" / "stock_selection_history").as_posix(),
+        "plan_root": (tmp_path / "reports" / "trader_plans").as_posix(),
+        "extra_plan_roots": [(tmp_path / "extra_a").as_posix(), (tmp_path / "extra_b").as_posix()],
+        "include_reset_archives": True,
+        "recursive_extra_roots": True,
+        "evaluate_forward_returns": True,
+        "stock_daily_symbol_root": (tmp_path / "trad_data" / "stock_daily").as_posix(),
+        "forward_horizon_days": 7,
+        "score_return_horizons": [1, 5],
+        "min_score_return_calibration_samples": 123,
+        "cost_floor": 0.003,
+        "max_snapshots": 10,
+        "max_plan_days": 20,
+    }
+
+
+def test_build_report_payload_keeps_readonly_top_level_contract(tmp_path: Path) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans"
+    score_return_calibration = {
+        "status": "not_requested",
+    }
+    default_plan_diagnostics = {
+        "combined": {
+            "summary": {
+                "micro_turnover": {
+                    "pair_count": 0,
+                }
+            }
+        }
+    }
+
+    payload = diagnostics._build_report_payload(
+        inputs={"plan_root": plan_root.as_posix()},
+        snapshot_diagnostics={"status": "ok"},
+        plan_signal_diagnostics={"status": "ok"},
+        default_plan_diagnostics=default_plan_diagnostics,
+        score_return_calibration=score_return_calibration,
+    )
+
+    assert payload["schema_version"] == diagnostics.SCHEMA_VERSION
+    assert payload["status"] == "ok"
+    assert payload["diagnostics_only"] is True
+    assert payload["no_behavior_change"] is True
+    assert payload["snapshot_score_diagnostics"] == {"status": "ok"}
+    assert payload["plan_signal_diagnostics"] == {"status": "ok"}
+    assert payload["default_plan_diagnostics"] == default_plan_diagnostics
+    assert payload["selector_score_return_calibration"] == score_return_calibration
+    assert payload["formal_score_change_review"]["formal_score_change_allowed_now"] is False
+    assert "orders_or_positions_change" in payload["formal_score_change_review"]["forbidden_changes"]
+    assert payload["trading_plan_candidate_diff_precheck"]["formal_behavior_change_allowed_now"] is False
+    assert payload["readiness"]["formal_behavior_change_allowed"] is False
+    assert payload["interpretation"]["formal_behavior_changed"] is False
+    assert "do_not_read_as_order_or_position_change" in payload["forbidden_reads"]
+
+
+def test_build_report_readonly_guidance_blocks_behavior_reads() -> None:
+    interpretation = diagnostics._build_report_interpretation()
+    forbidden_reads = diagnostics._build_report_forbidden_reads()
+
+    assert interpretation["score_return_calibration_read"].startswith("readonly score")
+    assert interpretation["formal_behavior_changed"] is False
+    assert interpretation["recommended_next_action"] == "monitor_selector_score_return_blend_v1_only"
+    assert forbidden_reads == [
+        "do_not_read_as_selector_adopt_evidence",
+        "do_not_read_as_order_or_position_change",
+        "do_not_read_as_rl_reward_observation_action_training_label_change",
+    ]
+
+
+def test_resolve_hysteresis_readiness_status_keeps_branch_contract() -> None:
+    assert diagnostics._resolve_hysteresis_readiness_status(
+        pair_count=0,
+        gap_le_001_rate=None,
+        gap_le_005_rate=None,
+        forward_status="",
+        forward_median=None,
+        cost_covered_rate=None,
+    ) == (
+        "not_ready_no_switch_pair_evidence",
+        "default_team_plan_history_has_no_paired_new_buy_and_reduce_sell_samples",
+    )
+    assert diagnostics._resolve_hysteresis_readiness_status(
+        pair_count=3,
+        gap_le_001_rate=0.0,
+        gap_le_005_rate=0.0,
+        forward_status="ready",
+        forward_median=-0.01,
+        cost_covered_rate=0.9,
+    ) == (
+        "ready_for_readonly_hysteresis_shadow_design",
+        "paired_samples_exist_and_forward_return_cost_coverage_is_weak",
+    )
+    assert diagnostics._resolve_hysteresis_readiness_status(
+        pair_count=3,
+        gap_le_001_rate=0.0,
+        gap_le_005_rate=0.25,
+        forward_status="not_requested",
+        forward_median=None,
+        cost_covered_rate=None,
+    ) == (
+        "ready_for_readonly_hysteresis_review",
+        "paired_samples_exist_and_small_score_gap_rate_is_nonzero",
+    )
+    assert diagnostics._resolve_hysteresis_readiness_status(
+        pair_count=3,
+        gap_le_001_rate=0.0,
+        gap_le_005_rate=0.1,
+        forward_status="not_requested",
+        forward_median=None,
+        cost_covered_rate=None,
+    ) == (
+        "not_ready_no_small_gap_switch_evidence",
+        "paired_samples_exist_but_small_score_gap_evidence_is_weak",
+    )
+
+
+def test_readiness_next_action_keeps_status_mapping() -> None:
+    assert (
+        diagnostics._readiness_next_action("ready_for_readonly_hysteresis_shadow_design")
+        == "design_hysteresis_shadow_no_behavior_change"
+    )
+    assert (
+        diagnostics._readiness_next_action("ready_for_readonly_hysteresis_review")
+        == "review_cost_coverage_with_order_and_forward_return_evidence"
+    )
+    assert (
+        diagnostics._readiness_next_action("not_ready_no_small_gap_switch_evidence")
+        == "keep_monitoring_and_do_not_change_trading_policy"
+    )
+
+
+def test_summarize_micro_turnover_stats_keeps_output_contract() -> None:
+    samples = [{"idx": idx} for idx in range(12)]
+    out = diagnostics._summarize_micro_turnover_stats(
+        {
+            "micro_turnover_pair_count": 4,
+            "micro_turnover_pair_missing_score_count": 1,
+            "micro_turnover_gap_values": [0.03, 0.01, -0.02, 0.005],
+            "micro_turnover_gap_le_001_count": 2,
+            "micro_turnover_gap_le_005_count": 4,
+            "micro_turnover_gap_negative_count": 1,
+            "micro_turnover_near_full_score_pair_count": 1,
+            "micro_turnover_samples": samples,
+        }
+    )
+
+    assert out == {
+        "pair_count": 4,
+        "missing_score_pair_count": 1,
+        "gap_median": 0.0075,
+        "gap_min": -0.02,
+        "gap_le_001_rate": 0.5,
+        "gap_le_005_rate": 1.0,
+        "negative_gap_rate": 0.25,
+        "near_full_score_pair_count": 1,
+        "cost_coverage_status": "not_evaluated_in_this_readonly_signal_diagnostic",
+        "cost_coverage_reason": "requires_order_fill_and_forward_return_evidence",
+        "samples_preview": samples[:10],
+    }
+
+
+def test_build_summary_lines_keeps_readonly_stdout_contract() -> None:
+    payload = {
+        "status": "ready",
+        "snapshot_score_diagnostics": {
+            "file_count_considered": 3,
+            "by_trader": {
+                "stable": {
+                    "snapshot_count": 3,
+                    "raw_top1_ge_1_rate": 0.0,
+                    "top1_top2_gap_le_001_rate": 0.5,
+                    "top10_min_gap_median": 0.02,
+                    "effective_top1_ge_1_rate": 0.0,
+                    "shadow_open_interval_top1_ge_1_rate": 0.0,
+                    "shadow_open_interval_order_mismatch_rate": 0.25,
+                }
+            },
+        },
+        "plan_signal_diagnostics": {
+            "file_count_considered": 2,
+            "by_trader": {
+                "stable": {
+                    "signal_count": 4,
+                    "effective_ge_1_rate": 0.0,
+                    "effective_median": 0.42,
+                    "new_buy_effective_median": 0.51,
+                    "micro_turnover": {
+                        "pair_count": 2,
+                        "gap_median": 0.03,
+                        "gap_le_001_rate": 0.0,
+                    },
+                }
+            },
+        },
+        "default_plan_diagnostics": {
+            "combined": {
+                "plan_file_count_considered": 2,
+                "summary": {
+                    "signal_count": 4,
+                    "new_buy_count": 1,
+                    "reduce_sell_count": 1,
+                    "micro_turnover": {
+                        "pair_count": 2,
+                        "gap_median": 0.03,
+                        "forward_return": {
+                            "status": "ready",
+                            "evaluated_pair_count": 2,
+                            "buy_minus_held_return_median": 0.01,
+                            "cost_covered_rate": 0.5,
+                        },
+                    },
+                },
+            },
+        },
+        "readiness": {"trading_policy_hysteresis_review": "watch"},
+        "selector_score_return_calibration": {
+            "status": "ready",
+            "evaluated_candidate_return_count": 8,
+            "missing_forward_return_count": 1,
+        },
+    }
+
+    lines = diagnostics._build_summary_lines(payload)
+
+    assert lines[:2] == [
+        "build_selection_score_saturation_diagnostics ready",
+        "diagnostics_only true",
+    ]
+    assert "snapshot_files_considered 3" in lines
+    assert "plan_files_considered 2" in lines
+    assert any(line.startswith("default_plan files=2 signals=4") for line in lines)
+    assert any(line.startswith("default_plan_forward status=ready") for line in lines)
+    assert any(line.startswith("selector_score_return_calibration status=ready") for line in lines)
+    assert any(line.startswith("snapshot stable count=3") for line in lines)
+    assert any(line.startswith("plan_signal stable signals=4") for line in lines)
+    assert lines[-1] == "不改 selector registry、RL latest/history/manifest、订单、仓位或正式计划。"
+
+
 def test_score_return_candidate_lane_is_readonly_and_formal_blocked(tmp_path: Path) -> None:
     snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
     plan_root = tmp_path / "reports" / "trader_plans"

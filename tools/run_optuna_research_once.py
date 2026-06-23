@@ -26,6 +26,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from tools.optuna_research_runtime_helpers import (
     OptunaResearchAbort as _OptunaResearchAbort,
+    build_curriculum_alignment as _build_curriculum_alignment,
     build_trial_runtime_root as _build_trial_runtime_root,
     copy_base_candidate_file as _copy_base_candidate_file,
     copy_explicit_candidate_file as _copy_explicit_candidate_file,
@@ -134,6 +135,11 @@ _FORMAL_QUALITY_GUARD_V2_FILL_RATIO_FLOOR = 0.45
 _FORMAL_QUALITY_GUARD_V2_BLOCKED_RATIO_CEILING = 0.60
 _FORMAL_QUALITY_GUARD_V2_LOT_BLOCKED_RATIO_CEILING = 0.60
 _FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR = -0.05
+_FORMAL_MONEY_PRIMARY_SEVERE_AFTER_FEE_PRUNE_FLOOR = -0.20
+_FORMAL_MONEY_PRIMARY_SEVERE_FILL_RATIO_PRUNE_FLOOR = 0.45
+_FORMAL_MONEY_PRIMARY_PERSISTENT_AFTER_FEE_PRUNE_FLOOR = -0.10
+_FORMAL_MONEY_PRIMARY_PERSISTENT_ROLL20_PRUNE_FLOOR = -0.03
+_FORMAL_MONEY_PRIMARY_PERSISTENT_FILL_RATIO_PRUNE_FLOOR = 0.35
 _TRAINING_SCHEDULE_PATH = _REPO_ROOT / "config" / "training_schedule.json"
 _RL_PRIMARY_STYLE_BAND_BY_TRADER = {
     "stable": "band_20d",
@@ -387,15 +393,15 @@ def _resolve_secondary_acceptance(
         drawdown_passed = bool(drawdown_guard.get("accepted"))
         quality_passed = bool(quality_guard.get("accepted"))
         accepted = bool((drawdown_not_applicable or (drawdown_available and drawdown_passed)) and quality_passed)
-        if not drawdown_available and not drawdown_not_applicable:
+        if not quality_passed:
+            status = str(quality_guard.get("status") or "formal_quality_guard_failed")
+            reason = str(quality_guard.get("reason") or "formal_quality_guard_failed")
+        elif not drawdown_available and not drawdown_not_applicable:
             status = "drawdown_guard_missing"
             reason = "drawdown_guard_missing"
         elif not drawdown_not_applicable and not drawdown_passed:
             status = "drawdown_guard_failed"
             reason = str(drawdown_guard.get("reason") or "drawdown_guard_failed")
-        elif not quality_passed:
-            status = str(quality_guard.get("status") or "formal_quality_guard_failed")
-            reason = str(quality_guard.get("reason") or "formal_quality_guard_failed")
         elif not holding_aligned:
             status = "accepted_with_holding_alignment_warning"
             reason = (
@@ -475,6 +481,21 @@ def _safe_ratio(numerator: object, denominator: object) -> float | None:
     if num is None or den is None or den <= 0.0:
         return None
     return float(num / den)
+
+
+def _merge_eval_metrics_prefer_manifest(
+    manifest_eval_metrics: dict[str, Any],
+    result_eval_metrics: dict[str, Any],
+) -> dict[str, Any]:
+    out: dict[str, Any] = dict(manifest_eval_metrics or {})
+    for key, value in dict(result_eval_metrics or {}).items():
+        existing = out.get(key)
+        if isinstance(existing, dict) and isinstance(value, dict):
+            out[str(key)] = _merge_eval_metrics_prefer_manifest(dict(existing), dict(value))
+            continue
+        if key not in out or existing is None:
+            out[str(key)] = value
+    return out
 
 
 def _resolve_formal_quality_metrics(
@@ -627,10 +648,60 @@ def _resolve_formal_after_fee_hard_prune(
     objective_mode: str,
     secondary_acceptance_mode: str,
 ) -> dict[str, Any]:
-    _ = quality_metrics, objective_mode, secondary_acceptance_mode
-    # Root profitability_after_fee is no longer used as a formal-quality hard prune
-    # anchor in research. Keep it as a diagnostics field only.
-    return {}
+    normalized_objective_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE
+    normalized_secondary_mode = (
+        str(secondary_acceptance_mode or _DEFAULT_SECONDARY_ACCEPTANCE_MODE).strip().lower()
+        or _DEFAULT_SECONDARY_ACCEPTANCE_MODE
+    )
+    if (
+        normalized_objective_mode not in {"formal_money_primary_v1", "formal_money_hold_primary_v1"}
+        or normalized_secondary_mode not in {"formal_quality_guard_v2", "formal_quality_guard_v2_wide_v1"}
+    ):
+        return {}
+    profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
+    fill_ratio = _safe_float_or_none(quality_metrics.get("buy_fill_ratio_total_mean"))
+    if profitability_after_fee is None or fill_ratio is None:
+        return {}
+    if (
+        profitability_after_fee > _FORMAL_MONEY_PRIMARY_SEVERE_AFTER_FEE_PRUNE_FLOOR
+        or fill_ratio >= _FORMAL_MONEY_PRIMARY_SEVERE_FILL_RATIO_PRUNE_FLOOR
+    ):
+        rolling_20d = _safe_float_or_none(quality_metrics.get("rolling_20d_profitability_after_fee"))
+        if (
+            rolling_20d is None
+            or profitability_after_fee > _FORMAL_MONEY_PRIMARY_PERSISTENT_AFTER_FEE_PRUNE_FLOOR
+            or rolling_20d > _FORMAL_MONEY_PRIMARY_PERSISTENT_ROLL20_PRUNE_FLOOR
+            or fill_ratio >= _FORMAL_MONEY_PRIMARY_PERSISTENT_FILL_RATIO_PRUNE_FLOOR
+        ):
+            return {}
+        return {
+            "status": "persistent_after_fee_roll20_fill_collapse_hard_pruned",
+            "reason": "persistent_after_fee_roll20_fill_collapse_hard_pruned",
+            "observed": {
+                "profitability_after_fee": profitability_after_fee,
+                "rolling_20d_profitability_after_fee": rolling_20d,
+                "buy_fill_ratio_total_mean": fill_ratio,
+            },
+            "thresholds": {
+                "profitability_after_fee_max": float(_FORMAL_MONEY_PRIMARY_PERSISTENT_AFTER_FEE_PRUNE_FLOOR),
+                "rolling_20d_profitability_after_fee_max": float(_FORMAL_MONEY_PRIMARY_PERSISTENT_ROLL20_PRUNE_FLOOR),
+                "buy_fill_ratio_total_mean_max_for_prune": float(
+                    _FORMAL_MONEY_PRIMARY_PERSISTENT_FILL_RATIO_PRUNE_FLOOR
+                ),
+            },
+        }
+    return {
+        "status": "severe_after_fee_fill_collapse_hard_pruned",
+        "reason": "severe_after_fee_fill_collapse_hard_pruned",
+        "observed": {
+            "profitability_after_fee": profitability_after_fee,
+            "buy_fill_ratio_total_mean": fill_ratio,
+        },
+        "thresholds": {
+            "profitability_after_fee_max": float(_FORMAL_MONEY_PRIMARY_SEVERE_AFTER_FEE_PRUNE_FLOOR),
+            "buy_fill_ratio_total_mean_max_for_prune": float(_FORMAL_MONEY_PRIMARY_SEVERE_FILL_RATIO_PRUNE_FLOOR),
+        },
+    }
 
 
 def _resolve_compare_ready_precheck_hard_prune(
@@ -849,6 +920,246 @@ def _secondary_acceptance_proxy_score(trial_record: dict[str, Any]) -> float:
     return float(objective_value) - holding_penalty - drawdown_penalty - quality_penalty
 
 
+def _select_best_trials(
+    *,
+    trial_records: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None, dict[str, Any] | None, str]:
+    completed_trials = [item for item in trial_records if str(item.get("status") or "") == "completed"]
+    failed_trials = [item for item in trial_records if str(item.get("status") or "") == "failed"]
+    pruned_trials = [item for item in trial_records if str(item.get("status") or "") == "pruned"]
+    accepted_trials = [
+        item
+        for item in completed_trials
+        if bool((item.get("secondary_acceptance") or {}).get("accepted"))
+    ]
+    best_objective_trial_record = (
+        max(completed_trials, key=lambda item: float(item.get("objective_value") or float("-inf")))
+        if completed_trials else None
+    )
+    if accepted_trials:
+        best_trial_record = max(accepted_trials, key=lambda item: float(item.get("objective_value") or float("-inf")))
+        best_trial_selection_reason = "secondary_acceptance_preferred"
+    else:
+        if completed_trials:
+            best_trial_record = max(
+                completed_trials,
+                key=lambda item: (
+                    float(_secondary_acceptance_proxy_score(item)),
+                    float(item.get("objective_value") or float("-inf")),
+                    -int(item.get("trial_number") or 0),
+                ),
+            )
+            best_trial_selection_reason = (
+                "secondary_proxy_preferred_no_full_pass"
+                if best_trial_record and best_objective_trial_record and best_trial_record != best_objective_trial_record
+                else "objective_only_no_secondary_acceptance_pass"
+            )
+        else:
+            best_trial_record = None
+            best_trial_selection_reason = "no_completed_trials"
+    return (
+        completed_trials,
+        failed_trials,
+        pruned_trials,
+        best_objective_trial_record,
+        best_trial_record,
+        best_trial_selection_reason,
+    )
+
+
+def _build_running_summary_payload(
+    *,
+    study_id: str,
+    trader_type: str,
+    direction: str,
+    section: str,
+    param_target: str,
+    allowed_keys: list[str],
+    objective_mode: str,
+    secondary_acceptance_mode: str,
+    normalized_study_tag: str,
+    write_last_pointer: bool,
+    n_trials: int,
+    timeout_sec: int | None,
+    schedule_mode: str,
+    window_days: int,
+    window_size: int,
+    curriculum_alignment: dict[str, Any],
+    stage1_timesteps: int,
+    stage2_timesteps: int,
+    eval_episodes: int,
+    base_runtime_root: Path,
+    data_root: Path,
+    symbols: list[str],
+    normalized_candidate_file: Path | None,
+    normalized_selection_artifact_path: Path | None,
+    experiment_root: Path,
+    storage_path: Path,
+    manifest_path: Path,
+    summary_path: Path,
+    trials_path: Path,
+    history_path: Path,
+    last_path: Path,
+    report_summary_path: Path,
+    trial_records: list[dict[str, Any]],
+    status: str,
+    caught_error: str = "",
+    abort_reason: str = "",
+) -> dict[str, Any]:
+    (
+        completed_trials,
+        failed_trials,
+        pruned_trials,
+        best_objective_trial_record,
+        best_trial_record,
+        best_trial_selection_reason,
+    ) = _select_best_trials(trial_records=list(trial_records))
+    return {
+        "schema_version": _MANIFEST_VERSION,
+        "status": str(status),
+        "generated_at_utc": _utc_now_iso(),
+        "study_id": str(study_id),
+        "trader_type": str(trader_type),
+        "direction": str(direction),
+        "param_section": str(section),
+        "param_target": str(param_target),
+        "allowed_keys": list(allowed_keys),
+        "objective_mode": str(objective_mode),
+        "secondary_acceptance_mode": str(secondary_acceptance_mode),
+        "study_tag": str(normalized_study_tag),
+        "write_last_pointer": bool(write_last_pointer),
+        "n_trials_requested": int(n_trials),
+        "timeout_sec": int(timeout_sec) if timeout_sec is not None else None,
+        "schedule_mode": str(schedule_mode),
+        "window_days": int(window_days),
+        "window_size": int(window_size),
+        "curriculum_alignment": dict(curriculum_alignment),
+        "stage1_timesteps": int(stage1_timesteps),
+        "stage2_timesteps": int(stage2_timesteps),
+        "eval_episodes": int(eval_episodes),
+        "base_runtime_root": _normalize_path(base_runtime_root),
+        "data_root": _normalize_path(data_root),
+        "symbols": list(symbols),
+        "candidate_file": _normalize_path(normalized_candidate_file) if normalized_candidate_file is not None else "",
+        "selection_artifact_path": (
+            _normalize_path(normalized_selection_artifact_path)
+            if normalized_selection_artifact_path is not None
+            else ""
+        ),
+        "completed_trial_count": int(len(completed_trials)),
+        "failed_trial_count": int(len(failed_trials)),
+        "pruned_trial_count": int(len(pruned_trials)),
+        "best_trial": dict(best_trial_record or {}),
+        "best_objective_trial": dict(best_objective_trial_record or {}),
+        "best_trial_selection_reason": str(best_trial_selection_reason),
+        "best_params": dict((best_trial_record or {}).get("params_effective") or (best_trial_record or {}).get("params_requested") or {}),
+        "best_algo_overrides": dict(
+            (best_trial_record or {}).get("algo_overrides_effective")
+            or (best_trial_record or {}).get("algo_overrides_requested")
+            or {}
+        ),
+        "best_schedule_overrides": dict(
+            (best_trial_record or {}).get("schedule_overrides_effective")
+            or (best_trial_record or {}).get("schedule_overrides_requested")
+            or {}
+        ),
+        "best_value": float(best_trial_record.get("objective_value")) if best_trial_record else None,
+        "caught_error": str(caught_error or ""),
+        "abort_reason": str(abort_reason or ""),
+        "artifacts": {
+            "experiment_root": _normalize_path(experiment_root),
+            "study_storage_path": _normalize_path(storage_path),
+            "manifest_path": _normalize_path(manifest_path),
+            "summary_path": _normalize_path(summary_path),
+            "trials_path": _normalize_path(trials_path),
+            "history_path": _normalize_path(history_path),
+            "last_path": _normalize_path(last_path),
+            "report_summary_path": _normalize_path(report_summary_path),
+        },
+        "trials": list(trial_records),
+    }
+
+
+def _build_manifest_payload_from_summary(
+    *,
+    summary: dict[str, Any],
+    study_id: str,
+    trader_type: str,
+    direction: str,
+    section: str,
+    param_target: str,
+    allowed_keys: list[str],
+    objective_mode: str,
+    secondary_acceptance_mode: str,
+    normalized_study_tag: str,
+    write_last_pointer: bool,
+    window_days: int,
+    window_size: int,
+    curriculum_alignment: dict[str, Any],
+    normalized_candidate_file: Path | None,
+    normalized_selection_artifact_path: Path | None,
+    storage_path: Path,
+    summary_path: Path,
+    trials_path: Path,
+    history_path: Path,
+    last_path: Path,
+    report_summary_path: Path,
+    caught_abort: str | None,
+) -> dict[str, Any]:
+    manifest_payload = {
+        "schema_version": _MANIFEST_VERSION,
+        "status": str(summary["status"]),
+        "generated_at_utc": str(summary["generated_at_utc"]),
+        "study_id": str(study_id),
+        "trader_type": str(trader_type),
+        "direction": str(direction),
+        "param_section": str(section),
+        "param_target": str(param_target),
+        "allowed_keys": list(allowed_keys),
+        "objective_mode": str(objective_mode),
+        "secondary_acceptance_mode": str(secondary_acceptance_mode),
+        "study_tag": str(normalized_study_tag),
+        "write_last_pointer": bool(write_last_pointer),
+        "window_days": int(window_days),
+        "window_size": int(window_size),
+        "curriculum_alignment": dict(curriculum_alignment),
+        "candidate_file": _normalize_path(normalized_candidate_file) if normalized_candidate_file is not None else "",
+        "selection_artifact_path": (
+            _normalize_path(normalized_selection_artifact_path)
+            if normalized_selection_artifact_path is not None
+            else ""
+        ),
+        "best_trial": dict(summary.get("best_trial") or {}),
+        "best_objective_trial": dict(summary.get("best_objective_trial") or {}),
+        "best_trial_selection_reason": str(summary.get("best_trial_selection_reason") or ""),
+        "best_params": dict(summary.get("best_params") or {}),
+        "best_algo_overrides": dict(summary.get("best_algo_overrides") or {}),
+        "best_schedule_overrides": dict(summary.get("best_schedule_overrides") or {}),
+        "best_value": summary.get("best_value"),
+        "abort_reason": str(summary.get("abort_reason") or ""),
+        "trial_count": int(len(summary.get("trials") or [])),
+        "completed_trial_count": int(summary.get("completed_trial_count") or 0),
+        "failed_trial_count": int(summary.get("failed_trial_count") or 0),
+        "pruned_trial_count": int(summary.get("pruned_trial_count") or 0),
+        "study_storage_path": _normalize_path(storage_path),
+        "summary_path": _normalize_path(summary_path),
+        "trials_path": _normalize_path(trials_path),
+        "history_path": _normalize_path(history_path),
+        "last_path": _normalize_path(last_path),
+        "report_summary_path": _normalize_path(report_summary_path),
+        "notes": [
+            "research_only",
+            "isolated_runtime_root_per_trial",
+            "must_not_read_as_formal_training_current",
+        ],
+    }
+    if caught_abort is not None:
+        manifest_payload["notes"].append("aborted_by_signal")
+    if str(curriculum_alignment.get("status") or "") != "aligned":
+        manifest_payload["notes"].append("curriculum_diverged_from_base_schedule")
+    return manifest_payload
+
+
 def _extract_objective_snapshot(
     *,
     result: dict[str, Any],
@@ -860,12 +1171,21 @@ def _extract_objective_snapshot(
     manifest = _read_json(manifest_path)
     metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
     compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
+    manifest_eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
     promotion_decision = (
         compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
     )
     challenger_summary = _resolve_rl_optuna_compare_summary(compare)
     holding_alignment = _resolve_holding_alignment(challenger_summary, trader_type=str(trader_type))
-    eval_metrics = (result.get("metrics") or {}).get("eval") if isinstance((result.get("metrics") or {}).get("eval"), dict) else {}
+    result_eval_metrics = (
+        (result.get("metrics") or {}).get("eval")
+        if isinstance((result.get("metrics") or {}).get("eval"), dict)
+        else {}
+    )
+    eval_metrics = _merge_eval_metrics_prefer_manifest(
+        dict(manifest_eval_metrics or {}),
+        dict(result_eval_metrics or {}),
+    )
     quality_metrics = _resolve_formal_quality_metrics(
         dict(challenger_summary or {}),
         dict(eval_metrics or {}),
@@ -1376,6 +1696,17 @@ def run_optuna_research_once(
         raise FileNotFoundError(
             f"selection_artifact_path_not_found:{normalized_selection_artifact_path.as_posix()}"
         )
+    schedule_defaults = _load_trader_schedule_defaults(
+        training_schedule_path=_TRAINING_SCHEDULE_PATH,
+        trader_type=str(trader_type),
+    )
+    curriculum_alignment = _build_curriculum_alignment(
+        trader_type=str(trader_type),
+        schedule_defaults=dict(schedule_defaults),
+        requested_window_days=int(window_days),
+        requested_window_size=int(window_size),
+        schedule_mode=str(schedule_mode),
+    )
 
     study_ts = datetime.now(tz=timezone.utc).strftime("%Y%m%d_%H%M%S")
     normalized_study_tag = _normalize_study_tag(study_tag)
@@ -1410,6 +1741,75 @@ def run_optuna_research_once(
 
     trial_records: list[dict[str, Any]] = []
 
+    def _write_running_artifacts(*, status: str, caught_error: str = "") -> None:
+        summary = _build_running_summary_payload(
+            study_id=str(study_id),
+            trader_type=str(trader_type),
+            direction=str(direction),
+            section=str(section),
+            param_target=str(param_target),
+            allowed_keys=list(param_specs.keys()),
+            objective_mode=str(normalized_objective_mode),
+            secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
+            normalized_study_tag=str(normalized_study_tag),
+            write_last_pointer=bool(write_last_pointer),
+            n_trials=int(n_trials),
+            timeout_sec=timeout_sec,
+            schedule_mode=str(schedule_mode),
+            window_days=int(window_days),
+            window_size=int(window_size),
+            curriculum_alignment=dict(curriculum_alignment),
+            stage1_timesteps=int(stage1_timesteps),
+            stage2_timesteps=int(stage2_timesteps),
+            eval_episodes=int(eval_episodes),
+            base_runtime_root=base_runtime_root,
+            data_root=data_root,
+            symbols=list(symbols),
+            normalized_candidate_file=normalized_candidate_file,
+            normalized_selection_artifact_path=normalized_selection_artifact_path,
+            experiment_root=experiment_root,
+            storage_path=storage_path,
+            manifest_path=manifest_path,
+            summary_path=summary_path,
+            trials_path=trials_path,
+            history_path=history_path,
+            last_path=last_path,
+            report_summary_path=report_summary_path,
+            trial_records=list(trial_records),
+            status=str(status),
+            caught_error=str(caught_error or ""),
+            abort_reason=str(normalized_abort_reason or ""),
+        )
+        manifest_payload = _build_manifest_payload_from_summary(
+            summary=summary,
+            study_id=str(study_id),
+            trader_type=str(trader_type),
+            direction=str(direction),
+            section=str(section),
+            param_target=str(param_target),
+            allowed_keys=list(param_specs.keys()),
+            objective_mode=str(normalized_objective_mode),
+            secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
+            normalized_study_tag=str(normalized_study_tag),
+            write_last_pointer=bool(write_last_pointer),
+            window_days=int(window_days),
+            window_size=int(window_size),
+            curriculum_alignment=dict(curriculum_alignment),
+            normalized_candidate_file=normalized_candidate_file,
+            normalized_selection_artifact_path=normalized_selection_artifact_path,
+            storage_path=storage_path,
+            summary_path=summary_path,
+            trials_path=trials_path,
+            history_path=history_path,
+            last_path=last_path,
+            report_summary_path=report_summary_path,
+            caught_abort=None,
+        )
+        _write_json(trials_path, list(trial_records))
+        _write_json(summary_path, summary)
+        _write_json(manifest_path, manifest_payload)
+        _write_json(report_summary_path, summary)
+
     def _objective(trial: _OptunaTrialLike) -> float:
         sampled_params = {
             key: _suggest_value(trial, key, spec)
@@ -1443,10 +1843,7 @@ def run_optuna_research_once(
                 symbols=symbols,
             )
 
-        meta = _load_trader_schedule_defaults(
-            training_schedule_path=_TRAINING_SCHEDULE_PATH,
-            trader_type=str(trader_type),
-        )
+        meta = dict(schedule_defaults)
         meta.setdefault("schedule_source", "training_schedule.json")
         meta.setdefault("training_schedule_trigger_source", "optuna_research_runner")
         meta.update(dict(extra_metadata or {}))
@@ -1513,6 +1910,7 @@ def run_optuna_research_once(
                     "runtime_dir": _normalize_path(trial_runtime_root),
                 }
             )
+            _write_running_artifacts(status="running", caught_error=str(result.get("error") or "training_failed"))
             raise RuntimeError(str(result.get("error") or "training_failed"))
 
         training_manifest_path = Path(str(result.get("manifest_path") or ""))
@@ -1540,6 +1938,7 @@ def run_optuna_research_once(
                     "runtime_dir": _normalize_path(trial_runtime_root),
                 }
             )
+            _write_running_artifacts(status="running", caught_error=str(exc))
             raise
         trial_record = {
             "trial_number": int(getattr(trial, "number", 0) or 0),
@@ -1576,11 +1975,13 @@ def run_optuna_research_once(
             trial_record["hard_prune"] = dict(hard_prune)
             trial_record["prune_reason"] = str(hard_prune.get("reason") or "formal_quality_hard_pruned")
             trial_records.append(trial_record)
+            _write_running_artifacts(status="running")
             trial_pruned_exc = getattr(getattr(optuna, "exceptions", None), "TrialPruned", None)
             if trial_pruned_exc is None:
                 raise RuntimeError("optuna_trial_pruned_unavailable")
             raise trial_pruned_exc(str(trial_record["prune_reason"]))
         trial_records.append(trial_record)
+        _write_running_artifacts(status="running")
         return float(snapshot["objective_value"])
 
     optimize_kwargs: dict[str, Any] = {"n_trials": int(n_trials)}
@@ -1607,153 +2008,74 @@ def run_optuna_research_once(
     finally:
         _restore_abort_signal_handlers(previous_handlers)
 
-    completed_trials = [item for item in trial_records if str(item.get("status") or "") == "completed"]
-    failed_trials = [item for item in trial_records if str(item.get("status") or "") == "failed"]
-    pruned_trials = [item for item in trial_records if str(item.get("status") or "") == "pruned"]
-    accepted_trials = [
-        item
-        for item in completed_trials
-        if bool((item.get("secondary_acceptance") or {}).get("accepted"))
-    ]
-    best_objective_trial_record = (
-        max(completed_trials, key=lambda item: float(item.get("objective_value") or float("-inf")))
-        if completed_trials else None
-    )
-    if accepted_trials:
-        best_trial_record = max(accepted_trials, key=lambda item: float(item.get("objective_value") or float("-inf")))
-        best_trial_selection_reason = "secondary_acceptance_preferred"
-    else:
-        if completed_trials:
-            best_trial_record = max(
-                completed_trials,
-                key=lambda item: (
-                    float(_secondary_acceptance_proxy_score(item)),
-                    float(item.get("objective_value") or float("-inf")),
-                    -int(item.get("trial_number") or 0),
-                ),
-            )
-            best_trial_selection_reason = (
-                "secondary_proxy_preferred_no_full_pass"
-                if best_trial_record and best_objective_trial_record and best_trial_record != best_objective_trial_record
-                else "objective_only_no_secondary_acceptance_pass"
-            )
-        else:
-            best_trial_record = None
-            best_trial_selection_reason = "no_completed_trials"
-
-    summary = {
-        "schema_version": _MANIFEST_VERSION,
-        "status": (
+    summary = _build_running_summary_payload(
+        study_id=str(study_id),
+        trader_type=str(trader_type),
+        direction=str(direction),
+        section=str(section),
+        param_target=str(param_target),
+        allowed_keys=list(param_specs.keys()),
+        objective_mode=str(normalized_objective_mode),
+        secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
+        normalized_study_tag=str(normalized_study_tag),
+        write_last_pointer=bool(write_last_pointer),
+        n_trials=int(n_trials),
+        timeout_sec=timeout_sec,
+        schedule_mode=str(schedule_mode),
+        window_days=int(window_days),
+        window_size=int(window_size),
+        curriculum_alignment=dict(curriculum_alignment),
+        stage1_timesteps=int(stage1_timesteps),
+        stage2_timesteps=int(stage2_timesteps),
+        eval_episodes=int(eval_episodes),
+        base_runtime_root=base_runtime_root,
+        data_root=data_root,
+        symbols=list(symbols),
+        normalized_candidate_file=normalized_candidate_file,
+        normalized_selection_artifact_path=normalized_selection_artifact_path,
+        experiment_root=experiment_root,
+        storage_path=storage_path,
+        manifest_path=manifest_path,
+        summary_path=summary_path,
+        trials_path=trials_path,
+        history_path=history_path,
+        last_path=last_path,
+        report_summary_path=report_summary_path,
+        trial_records=list(trial_records),
+        status=(
             abort_status
             if caught_abort is not None
-            else ("completed" if completed_trials or pruned_trials else "failed")
+            else ("completed" if trial_records else "failed")
         ),
-        "generated_at_utc": _utc_now_iso(),
-        "study_id": str(study_id),
-        "trader_type": str(trader_type),
-        "direction": str(direction),
-        "param_section": str(section),
-        "param_target": str(param_target),
-        "allowed_keys": list(param_specs.keys()),
-        "objective_mode": str(normalized_objective_mode),
-        "secondary_acceptance_mode": str(normalized_secondary_acceptance_mode),
-        "study_tag": str(normalized_study_tag),
-        "write_last_pointer": bool(write_last_pointer),
-        "n_trials_requested": int(n_trials),
-        "timeout_sec": int(timeout_sec) if timeout_sec is not None else None,
-        "schedule_mode": str(schedule_mode),
-        "window_days": int(window_days),
-        "stage1_timesteps": int(stage1_timesteps),
-        "stage2_timesteps": int(stage2_timesteps),
-        "eval_episodes": int(eval_episodes),
-        "base_runtime_root": _normalize_path(base_runtime_root),
-        "data_root": _normalize_path(data_root),
-        "symbols": list(symbols),
-        "candidate_file": _normalize_path(normalized_candidate_file) if normalized_candidate_file is not None else "",
-        "selection_artifact_path": (
-            _normalize_path(normalized_selection_artifact_path)
-            if normalized_selection_artifact_path is not None
-            else ""
-        ),
-        "completed_trial_count": int(len(completed_trials)),
-        "failed_trial_count": int(len(failed_trials)),
-        "pruned_trial_count": int(len(pruned_trials)),
-        "best_trial": dict(best_trial_record or {}),
-        "best_objective_trial": dict(best_objective_trial_record or {}),
-        "best_trial_selection_reason": str(best_trial_selection_reason),
-        "best_params": dict((best_trial_record or {}).get("params_effective") or (best_trial_record or {}).get("params_requested") or {}),
-        "best_algo_overrides": dict(
-            (best_trial_record or {}).get("algo_overrides_effective")
-            or (best_trial_record or {}).get("algo_overrides_requested")
-            or {}
-        ),
-        "best_schedule_overrides": dict(
-            (best_trial_record or {}).get("schedule_overrides_effective")
-            or (best_trial_record or {}).get("schedule_overrides_requested")
-            or {}
-        ),
-        "best_value": float(best_trial_record.get("objective_value")) if best_trial_record else None,
-        "caught_error": str(caught_error or ""),
-        "abort_reason": str(normalized_abort_reason or ""),
-        "artifacts": {
-            "experiment_root": _normalize_path(experiment_root),
-            "study_storage_path": _normalize_path(storage_path),
-            "manifest_path": _normalize_path(manifest_path),
-            "summary_path": _normalize_path(summary_path),
-            "trials_path": _normalize_path(trials_path),
-            "history_path": _normalize_path(history_path),
-            "last_path": _normalize_path(last_path),
-            "report_summary_path": _normalize_path(report_summary_path),
-        },
-        "trials": list(trial_records),
-    }
+        caught_error=str(caught_error or ""),
+        abort_reason=str(normalized_abort_reason or ""),
+    )
 
-    manifest_payload = {
-        "schema_version": _MANIFEST_VERSION,
-        "status": str(summary["status"]),
-        "generated_at_utc": str(summary["generated_at_utc"]),
-        "study_id": str(study_id),
-        "trader_type": str(trader_type),
-        "direction": str(direction),
-        "param_section": str(section),
-        "param_target": str(param_target),
-        "allowed_keys": list(param_specs.keys()),
-        "objective_mode": str(normalized_objective_mode),
-        "secondary_acceptance_mode": str(normalized_secondary_acceptance_mode),
-        "study_tag": str(normalized_study_tag),
-        "write_last_pointer": bool(write_last_pointer),
-        "candidate_file": _normalize_path(normalized_candidate_file) if normalized_candidate_file is not None else "",
-        "selection_artifact_path": (
-            _normalize_path(normalized_selection_artifact_path)
-            if normalized_selection_artifact_path is not None
-            else ""
-        ),
-        "best_trial": dict(best_trial_record or {}),
-        "best_objective_trial": dict(best_objective_trial_record or {}),
-        "best_trial_selection_reason": str(best_trial_selection_reason),
-        "best_params": dict(summary["best_params"] or {}),
-        "best_algo_overrides": dict(summary.get("best_algo_overrides") or {}),
-        "best_schedule_overrides": dict(summary.get("best_schedule_overrides") or {}),
-        "best_value": summary["best_value"],
-        "abort_reason": str(normalized_abort_reason or ""),
-        "trial_count": int(len(trial_records)),
-        "completed_trial_count": int(len(completed_trials)),
-        "failed_trial_count": int(len(failed_trials)),
-        "pruned_trial_count": int(len(pruned_trials)),
-        "study_storage_path": _normalize_path(storage_path),
-        "summary_path": _normalize_path(summary_path),
-        "trials_path": _normalize_path(trials_path),
-        "history_path": _normalize_path(history_path),
-        "last_path": _normalize_path(last_path),
-        "report_summary_path": _normalize_path(report_summary_path),
-        "notes": [
-            "research_only",
-            "isolated_runtime_root_per_trial",
-            "must_not_read_as_formal_training_current",
-        ],
-    }
-    if caught_abort is not None:
-        manifest_payload["notes"].append("aborted_by_signal")
+    manifest_payload = _build_manifest_payload_from_summary(
+        summary=summary,
+        study_id=str(study_id),
+        trader_type=str(trader_type),
+        direction=str(direction),
+        section=str(section),
+        param_target=str(param_target),
+        allowed_keys=list(param_specs.keys()),
+        objective_mode=str(normalized_objective_mode),
+        secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
+        normalized_study_tag=str(normalized_study_tag),
+        write_last_pointer=bool(write_last_pointer),
+        window_days=int(window_days),
+        window_size=int(window_size),
+        curriculum_alignment=dict(curriculum_alignment),
+        normalized_candidate_file=normalized_candidate_file,
+        normalized_selection_artifact_path=normalized_selection_artifact_path,
+        storage_path=storage_path,
+        summary_path=summary_path,
+        trials_path=trials_path,
+        history_path=history_path,
+        last_path=last_path,
+        report_summary_path=report_summary_path,
+        caught_abort=caught_abort,
+    )
 
     _write_json(trials_path, list(trial_records))
     _write_json(summary_path, summary)
@@ -1779,7 +2101,7 @@ def main() -> int:
     parser.add_argument("--timeout-sec", type=int, default=0, help="可选 study timeout，0 表示不限制")
     parser.add_argument("--runtime-root", default=str((_REPO_ROOT / "runtime_data").as_posix()), help="基础 runtime root；research 产物写到其 experiments/optuna 下")
     parser.add_argument("--data-root", default=str((_REPO_ROOT / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol").as_posix()), help="默认读取本地 stock_daily/symbol SSOT")
-    parser.add_argument("--window-days", type=int, default=90, help="训练窗口天数")
+    parser.add_argument("--window-days", type=int, default=80, help="训练窗口天数；默认贴近当前正式课程 base window")
     parser.add_argument("--stage1-timesteps", type=int, default=24, help="smoke/research 默认 stage1 步数")
     parser.add_argument("--stage2-timesteps", type=int, default=12, help="smoke/research 默认 stage2 步数")
     parser.add_argument("--eval-episodes", type=int, default=1, help="smoke/research 默认 eval episodes")

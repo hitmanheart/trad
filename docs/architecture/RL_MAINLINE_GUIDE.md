@@ -18,8 +18,9 @@
   - trader-aware `window_score_ranges`
   - `max_drawdown / win_rate / RAR / turnover_cost` 也按 trader `primary window` 读取
   - `soft_tol + hard_cap + compensation` 回撤联动门
-  - `120d recent market window` 降级为 `business_advisory` 只读提示，不再作为正式硬门
-  - `730d long horizon` 退出训练页主表，只保留为训练窗口 / manifest metadata reference
+  - 旧 `120d recent market window` 已退役为历史口径，只允许按 `business_advisory` 只读提示理解，不再作为正式硬门
+  - 当前训练课程统一按 `window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`；`25d` 同窗公平确认单独属于 compare / formal reference
+  - 历史 `730d long horizon` 只允许按旧 run 的 manifest metadata 追溯理解，不得再当成当前训练课程 reference
   - 对历史 run 的只读重判统一走 `tools/replay_model_gate_v3.py`
 
 ## 3）当前结构与边界

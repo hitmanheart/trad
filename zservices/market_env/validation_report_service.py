@@ -1668,12 +1668,6 @@ def _build_turn_overlap_mask(
     return turn_overlap_mask
 
 
-def _rate_for_mask(mask: pd.Series, denominator: int) -> float | None:
-    if denominator <= 0:
-        return None
-    return float(mask.fillna(False).sum() / denominator)
-
-
 def _build_symbol_report(
     *,
     symbol: str,

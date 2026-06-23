@@ -1442,7 +1442,7 @@ def _build_acceptance_summary(*, trader_reports: dict[str, dict[str, Any]], regi
         "registry_present_after_run": registry_present,
         "turnover_cost_ratio_mean": round(sum(turnover_values) / float(len(turnover_values)), 6) if turnover_values else None,
         "turnover_cost_ratio_by_trader": turnover_by_trader,
-        "note": "高预算长跑是否值钱，先看是否产出更强 challenger / 正式冠军，再看收益、回撤、换手成本是否一起改善。",
+        "note": "手工正式训练兼容长跑是否值钱，先看是否产出更强 challenger / 正式冠军，再看收益、回撤、换手成本是否一起改善。",
     }
 
 
@@ -1474,7 +1474,7 @@ def _build_training_vs_live_metric_summary(
         "best_so_far_selection_basis": "compare_score",
         "compare_score_profitability_priority": "profitability_after_fee",
         "formal_release_decision_basis": "model_gate",
-        "note": "高预算只是正式训练外壳；compare_score 保留为历史对照，正式是否替换冠军由 model_gate 决定；legacy release_gate 仅保留兼容留痕。",
+        "note": "手工正式训练兼容外壳只是正式训练的兼容入口；compare_score 保留为历史对照，正式是否替换冠军由 model_gate 决定；legacy release_gate 仅保留兼容留痕。",
         "latest_plan_input_consistency": {
             "status": str((plan_input_consistency or {}).get("status") or ""),
             "window_end": str((plan_input_consistency or {}).get("latest_plan_window_end") or ""),
@@ -1522,11 +1522,23 @@ def _build_high_budget_report_profile_from_args(args: argparse.Namespace) -> dic
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="标准化执行 RL 高预算长跑训练并输出固定验收报告")
+    parser = argparse.ArgumentParser(
+        description=(
+            "标准化执行 RL 手工正式训练兼容长跑并输出固定验收报告；"
+            "训练课程窗口继续继承 base schedule，兼容壳只放大预算，不再私藏旧 365/120/730 默认课表。"
+        )
+    )
     parser.add_argument("--trader-types", default="stable,trend,opportunistic,explorer")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--as-of-date", default="")
-    parser.add_argument("--base-schedule-path", default="config/training_schedule.json")
+    parser.add_argument(
+        "--base-schedule-path",
+        default="config/training_schedule.json",
+        help=(
+            "正式 base schedule 路径；当前手工兼容壳继续继承其中的课程窗口、recent/current 切片、"
+            "window_size 与 min_rows_required，只覆盖训练预算、repeat 和 continue/shadow_reset 控制。"
+        ),
+    )
     parser.add_argument("--observation-schema-version", default="")
     parser.add_argument("--formal-repeat-runs", type=int, default=1)
     parser.add_argument("--stage1-timesteps", type=int, default=1000000)
@@ -1618,7 +1630,11 @@ def _build_high_budget_schedule(
         "disable_incumbent_continue": bool(disable_incumbent_continue),
         "continue_override_traders": sorted(str(x) for x in continue_overrides.keys()),
         "request_purpose": request_purpose_value,
-        "note": "手工正式训练兼容外壳：默认按 scratch challenger 从零训练，并统一放大正式/冷启动/shadow_reset 的训练预算；如需续训，必须显式打开。",
+        "note": (
+            "手工正式训练兼容外壳：默认按 scratch challenger 从零训练，并统一放大正式/冷启动/"
+            "shadow_reset 的训练预算；课程窗口、recent/current 切片、window_size 和 min_rows_required "
+            "继续继承 base schedule，如需续训必须显式打开。"
+        ),
     }
     out["__manual_compat_training__"] = dict(manual_compat_meta)
     return out
@@ -2491,18 +2507,18 @@ def _build_high_budget_pass_failure_report(
     inner_batch: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     report: dict[str, Any] = {
-        "status": str(status),
-        "facts_only": True,
-        "batch_id": bid,
-        "tool": _MANUAL_COMPAT_TOOL,
-        "reason": str(reason),
+        **_build_high_budget_report_base_fields(
+            status=status,
+            bid=bid,
+            reason=reason,
+            traders=traders,
+            base_schedule_path=base_schedule_path,
+            generated_schedule_path=generated_schedule_path,
+            preflight=preflight,
+            market_env_preflight=market_env_preflight,
+            plan_input_consistency_preflight=plan_input_consistency_preflight,
+        ),
         "failed_pass_index": int(pass_index),
-        "trader_types": list(traders),
-        "base_schedule_path": str(base_schedule_path.as_posix()),
-        "generated_schedule_path": str(generated_schedule_path.as_posix()),
-        "preflight": dict(preflight),
-        "market_env_daily_facts_preflight": dict(market_env_preflight),
-        "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
         "passes": list(pass_reports),
     }
     if execution is not None:
@@ -2512,6 +2528,33 @@ def _build_high_budget_pass_failure_report(
     if inner_batch is not None:
         report["inner_batch"] = dict(inner_batch)
     return report
+
+
+def _build_high_budget_report_base_fields(
+    *,
+    status: str,
+    bid: str,
+    reason: str,
+    traders: list[str],
+    base_schedule_path: Path,
+    generated_schedule_path: Path,
+    preflight: dict[str, Any],
+    market_env_preflight: dict[str, Any],
+    plan_input_consistency_preflight: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "status": str(status),
+        "facts_only": True,
+        "batch_id": bid,
+        "tool": _MANUAL_COMPAT_TOOL,
+        "reason": str(reason),
+        "trader_types": list(traders),
+        "base_schedule_path": str(base_schedule_path.as_posix()),
+        "generated_schedule_path": str(generated_schedule_path.as_posix()),
+        "preflight": dict(preflight),
+        "market_env_daily_facts_preflight": dict(market_env_preflight),
+        "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+    }
 
 
 def _build_high_budget_pass_failure_exit_kwargs(
@@ -2561,9 +2604,34 @@ def _build_high_budget_pass_failure_exit_kwargs(
         "pass_index": int(pass_index),
         "reason": str(reason),
         "status": str(status),
+        "update_progress": update_progress,
+        **_build_high_budget_exit_control_fields(
+            generated_schedule_path=generated_schedule_path,
+            receipt_id=receipt_id,
+            last_event=last_event,
+            last_event_detail=last_event_detail,
+            exit_code=exit_code,
+            receipt_payload_extra=receipt_payload_extra,
+            emit_receipt=emit_receipt,
+            emit_summary=emit_summary,
+        ),
+    }
+
+
+def _build_high_budget_exit_control_fields(
+    *,
+    generated_schedule_path: Path,
+    receipt_id: str,
+    last_event: str,
+    last_event_detail: dict[str, Any],
+    exit_code: int,
+    receipt_payload_extra: dict[str, Any] | None = None,
+    emit_receipt: bool = False,
+    emit_summary: bool = False,
+) -> dict[str, Any]:
+    return {
         "generated_schedule_path": generated_schedule_path,
         "receipt_id": str(receipt_id),
-        "update_progress": update_progress,
         "last_event": str(last_event),
         "last_event_detail": dict(last_event_detail),
         "exit_code": int(exit_code),
@@ -2589,17 +2657,17 @@ def _build_high_budget_preflight_block_report(
     extra_fields: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     report: dict[str, Any] = {
-        "status": "blocked",
-        "facts_only": True,
-        "batch_id": bid,
-        "tool": _MANUAL_COMPAT_TOOL,
-        "reason": str(reason),
-        "trader_types": list(traders),
-        "base_schedule_path": str(base_schedule_path.as_posix()),
-        "generated_schedule_path": str(generated_schedule_path.as_posix()),
-        "preflight": dict(preflight),
-        "market_env_daily_facts_preflight": dict(market_env_preflight),
-        "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+        **_build_high_budget_report_base_fields(
+            status="blocked",
+            bid=bid,
+            reason=reason,
+            traders=traders,
+            base_schedule_path=base_schedule_path,
+            generated_schedule_path=generated_schedule_path,
+            preflight=preflight,
+            market_env_preflight=market_env_preflight,
+            plan_input_consistency_preflight=plan_input_consistency_preflight,
+        ),
         "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
         "profile": dict(profile),
     }
@@ -2685,18 +2753,20 @@ def _build_high_budget_preflight_block_exit_kwargs_from_args(
         "report": report,
         "traders": list(traders),
         "args": args,
-        "receipt_id": str(receipt_id),
-        "generated_schedule_path": generated_schedule_path,
         "reason": str(exit_reason if exit_reason is not None else report.get("reason") or reason),
-        "last_event": str(last_event),
-        "last_event_detail": dict(last_event_detail),
         "started_at_utc": str(started_at_utc),
         "current_pass_index": current_pass_index,
         "total_units": len(traders) * max(1, int(args.sequential_passes)),
-        "receipt_payload_extra": dict(receipt_payload_extra or {}),
-        "emit_receipt": bool(emit_receipt),
-        "emit_summary": bool(emit_summary),
-        "exit_code": int(exit_code),
+        **_build_high_budget_exit_control_fields(
+            generated_schedule_path=generated_schedule_path,
+            receipt_id=receipt_id,
+            last_event=last_event,
+            last_event_detail=last_event_detail,
+            exit_code=exit_code,
+            receipt_payload_extra=receipt_payload_extra,
+            emit_receipt=emit_receipt,
+            emit_summary=emit_summary,
+        ),
     }
 
 
@@ -2727,35 +2797,57 @@ def _build_high_budget_success_report(
     command: list[str],
 ) -> dict[str, Any]:
     return {
-        "status": "success",
-        "facts_only": True,
-        "batch_id": bid,
-        "tool": _MANUAL_COMPAT_TOOL,
-        "mode": "formal",
-        "dry_run": bool(args.dry_run),
-        "started_at_utc": str(run_started_at_utc),
-        "finished_at_utc": _utc_now_iso(),
-        "trader_types": list(traders),
-        "base_schedule_path": str(base_schedule_path.as_posix()),
-        "generated_schedule_path": str(generated_schedule_path.as_posix()),
-        "generated_schedule_paths": list(pass_schedule_paths),
-        "inner_batch_result_path": str(inner_batches[0].get("inner_batch_result_path") or "") if len(inner_batches) == 1 else "",
-        "inner_batch_id": str(inner_batches[0].get("inner_batch_id") or "") if len(inner_batches) == 1 else "",
-        "inner_batches": list(inner_batches),
+        **_build_high_budget_success_report_identity(
+            bid=bid,
+            dry_run=bool(args.dry_run),
+            run_started_at_utc=run_started_at_utc,
+            traders=traders,
+            base_schedule_path=base_schedule_path,
+            generated_schedule_path=generated_schedule_path,
+            pass_schedule_paths=pass_schedule_paths,
+            inner_batches=inner_batches,
+        ),
         "observation_schema_version_requested": str(args.observation_schema_version or ""),
         "profile": _build_high_budget_report_profile_from_args(args),
-        "preflight": dict(preflight),
-        "market_env_daily_facts_preflight": dict(market_env_preflight),
-        "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
-        "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
-        "screening": dict(screening_summary),
-        "paired_same_pool_diagnostic": dict(paired_same_pool_diagnostic_summary),
+        **_build_high_budget_success_report_preflight_sections(
+            preflight=preflight,
+            market_env_preflight=market_env_preflight,
+            plan_input_consistency_preflight=plan_input_consistency_preflight,
+            selector_quality_quickcheck=selector_quality_quickcheck,
+            screening_summary=screening_summary,
+            paired_same_pool_diagnostic_summary=paired_same_pool_diagnostic_summary,
+        ),
         "continue_source_preflight": _build_continue_source_preflight_payload(
             required=bool(args.require_continue_source),
             observation_schema_version=str(args.observation_schema_version or ""),
             blocked_continue_traders=blocked_continue_traders,
             continue_source_snapshot=continue_source_snapshot,
         ),
+        **_build_high_budget_success_report_diagnostics_sections(
+            final_execution=final_execution,
+            pass_reports=pass_reports,
+            training_schedule_profile_audit=training_schedule_profile_audit,
+            per_trader_min_profile=per_trader_min_profile,
+            trader_reports=trader_reports,
+            plan_input_consistency_preflight=plan_input_consistency_preflight,
+            registry_after=registry_after,
+        ),
+        "traders": trader_reports,
+        "command": list(command),
+    }
+
+
+def _build_high_budget_success_report_diagnostics_sections(
+    *,
+    final_execution: dict[str, Any],
+    pass_reports: list[dict[str, Any]],
+    training_schedule_profile_audit: dict[str, Any],
+    per_trader_min_profile: dict[str, Any],
+    trader_reports: dict[str, dict[str, Any]],
+    plan_input_consistency_preflight: dict[str, Any],
+    registry_after: dict[str, Any],
+) -> dict[str, Any]:
+    return {
         "execution": _build_high_budget_final_execution_summary(
             final_execution=final_execution,
             pass_reports=pass_reports,
@@ -2774,8 +2866,55 @@ def _build_high_budget_success_report(
             trader_reports=trader_reports,
             registry_after=registry_after,
         ),
-        "traders": trader_reports,
-        "command": list(command),
+    }
+
+
+def _build_high_budget_success_report_preflight_sections(
+    *,
+    preflight: dict[str, Any],
+    market_env_preflight: dict[str, Any],
+    plan_input_consistency_preflight: dict[str, Any],
+    selector_quality_quickcheck: dict[str, Any],
+    screening_summary: dict[str, Any],
+    paired_same_pool_diagnostic_summary: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "preflight": dict(preflight),
+        "market_env_daily_facts_preflight": dict(market_env_preflight),
+        "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+        "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
+        "screening": dict(screening_summary),
+        "paired_same_pool_diagnostic": dict(paired_same_pool_diagnostic_summary),
+    }
+
+
+def _build_high_budget_success_report_identity(
+    *,
+    bid: str,
+    dry_run: bool,
+    run_started_at_utc: str,
+    traders: list[str],
+    base_schedule_path: Path,
+    generated_schedule_path: Path,
+    pass_schedule_paths: list[str],
+    inner_batches: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "status": "success",
+        "facts_only": True,
+        "batch_id": str(bid),
+        "tool": _MANUAL_COMPAT_TOOL,
+        "mode": "formal",
+        "dry_run": bool(dry_run),
+        "started_at_utc": str(run_started_at_utc),
+        "finished_at_utc": _utc_now_iso(),
+        "trader_types": list(traders),
+        "base_schedule_path": str(base_schedule_path.as_posix()),
+        "generated_schedule_path": str(generated_schedule_path.as_posix()),
+        "generated_schedule_paths": list(pass_schedule_paths),
+        "inner_batch_result_path": str(inner_batches[0].get("inner_batch_result_path") or "") if len(inner_batches) == 1 else "",
+        "inner_batch_id": str(inner_batches[0].get("inner_batch_id") or "") if len(inner_batches) == 1 else "",
+        "inner_batches": list(inner_batches),
     }
 
 
@@ -2913,10 +3052,11 @@ def _build_progress_payload(
     reason: str = "",
     finished_at_utc: str = "",
 ) -> dict[str, Any]:
-    total = max(int(total_units), 1)
-    completed = max(0, min(int(completed_units), total))
+    completed, total, progress_pct = _resolve_progress_units(
+        completed_units=completed_units,
+        total_units=total_units,
+    )
     now = _utc_now()
-    progress_pct = round((completed / total) * 100.0, 2)
     return {
         "tool": _MANUAL_COMPAT_TOOL,
         "batch_id": str(batch_id),
@@ -2944,8 +3084,14 @@ def _build_progress_payload(
         "require_continue_source": bool(require_continue_source),
         "observation_schema_version": str(observation_schema_version or ""),
         "report_path": str(report_path or ""),
-        "note": "facts-only：用于盯高预算长跑当前跑到几成、当前在跑哪些 trader、预计还要多久；不替代最终固定报告。",
+        "note": "facts-only：用于盯手工正式训练兼容长跑当前跑到几成、当前在跑哪些 trader、预计还要多久；不替代最终固定报告。",
     }
+
+
+def _resolve_progress_units(*, completed_units: int, total_units: int) -> tuple[int, int, float]:
+    total = max(int(total_units), 1)
+    completed = max(0, min(int(completed_units), total))
+    return completed, total, round((completed / total) * 100.0, 2)
 
 
 def _write_progress(payload: dict[str, Any]) -> None:
@@ -3472,6 +3618,10 @@ def _build_trader_report(
         manifest_meta=manifest_meta,
     )
     repeat_summary_digest = _build_repeat_summary_digest(batch_node)
+    report_metrics = _build_trader_report_metrics(
+        eval_metrics=evalm,
+        monthly_summary=monthly_summary,
+    )
     return {
         "status": status or "-",
         "run_id": str(result.get("run_id") or ""),
@@ -3526,17 +3676,25 @@ def _build_trader_report(
             if isinstance(manifest_meta.get("training_schedule_profile"), dict)
             else {}
         ),
-        "metrics": {
-            "profitability_mean": evalm.get("profitability_mean"),
-            "positive_day_rate_mean": evalm.get("positive_day_rate_mean"),
-            "trade_win_rate_mean": evalm.get("trade_win_rate_mean"),
-            "risk_adjusted_return_mean": evalm.get("risk_adjusted_return_mean"),
-            "max_drawdown_mean": evalm.get("max_drawdown_mean"),
-            "turnover_cost_ratio": _extract_turnover_cost_ratio(evalm),
-            "profitability_after_fee": _extract_profitability_after_fee(evalm),
-            "offline_eval_window_average_return_20d": monthly_summary.get("offline_eval_window_average_return_20d"),
-            "profitable_month_ratio_20d": monthly_summary.get("profitable_month_ratio_20d"),
-        },
+        "metrics": report_metrics,
+    }
+
+
+def _build_trader_report_metrics(
+    *,
+    eval_metrics: dict[str, Any],
+    monthly_summary: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "profitability_mean": eval_metrics.get("profitability_mean"),
+        "positive_day_rate_mean": eval_metrics.get("positive_day_rate_mean"),
+        "trade_win_rate_mean": eval_metrics.get("trade_win_rate_mean"),
+        "risk_adjusted_return_mean": eval_metrics.get("risk_adjusted_return_mean"),
+        "max_drawdown_mean": eval_metrics.get("max_drawdown_mean"),
+        "turnover_cost_ratio": _extract_turnover_cost_ratio(eval_metrics),
+        "profitability_after_fee": _extract_profitability_after_fee(eval_metrics),
+        "offline_eval_window_average_return_20d": monthly_summary.get("offline_eval_window_average_return_20d"),
+        "profitable_month_ratio_20d": monthly_summary.get("profitable_month_ratio_20d"),
     }
 
 

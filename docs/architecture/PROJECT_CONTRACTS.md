@@ -2278,7 +2278,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
         - `D2-action` 开工后，训练 `manifest` 当前还必须稳定留痕：`metadata.action_space_family / metadata.action_space_version / metadata.action_space_projection_mode`。当前正式支持的 `action_space_family` 取值只有：`bucketed_target_position`（固定几档目标仓位桶）与 `continuous_target_position`（每槽位直接输出 `0.00~1.00` 连续目标仓位比例）。最小语义分别是"当前内部动作属于哪一类表达""当前动作方案是哪一版""环境如何把内部动作投影回统一 `target_position_ratio` 主链"。人话：以后如果训练结果变了，必须先知道到底是桶位动作还是更接近连续动作，不然会把"工具换了"误看成"模型突然更会赚钱了"。
         - 自 `2026-03-16` 起，`config/training_schedule.json` 中 `stable / trend / opportunistic / explorer` 的默认训练入口统一使用 `continuous_target_position`；`bucketed_target_position` 仅保留为历史对照、实验回退与兼容旧 run 的辅助入口。人话：默认训练主路已经切到连续动作，但桶位实现短期仍保留做对照和兜底，不等于彻底删除旧代码。
         - 因此，正式默认训练、正式回测结论和正式信号生产语义都按 `seat_portfolio_v1 + continuous_target_position` 理解；正式生产信号看 trader 的 `generate_signals(...)`，不得按单票动作枚举解释当前赚钱主链。人话：现在赚钱主链按多资产席位和目标仓位调度，不按"只会买卖持有"的三按钮语境解释。
-          - 自 `2026-05-26` 起，正式训练主链的默认优化状态改为"4 trader 按批准 pack 读取正式默认训练配方"：`stable -> reward_candidate + stable_reward_regression_v2`、`trend -> reward_candidate + trend_reward_regression_v1`、`opportunistic -> reward_candidate + opportunistic_reward_regression_v2a1`、`explorer -> reward_candidate + explorer_reward_regression_v1_1`。其共同语义是：这些配置不再视为临时研究 pack，而是已经并入正式默认训练入口；后续统一高预算训练时，应直接以该默认入口产出新模型。人话：不是额外开第二条研究主线，而是 4 个 trader 当前都已经升格到统一的正式默认训练配方。
+          - 自 `2026-05-26` 起，正式训练主链的默认优化状态改为"4 trader 按批准 pack 读取正式默认训练配方"：`stable -> reward_candidate + stable_reward_regression_v2`、`trend -> reward_candidate + trend_reward_regression_v1`、`opportunistic -> reward_candidate + opportunistic_reward_regression_v2a1`、`explorer -> reward_candidate + explorer_reward_regression_v1_1`。其共同语义是：这些配置不再视为临时研究 pack，而是已经并入正式默认训练入口；后续手工正式训练兼容壳或正式 challenger 都应直接以该默认入口产出新模型。人话：不是额外开第二条研究主线，而是 4 个 trader 当前都已经升格到统一的正式默认训练配方。
           - 自 `2026-05-25` 起，正式 RL 候选的冠军替换契约收口为：
             - `promotion_decision.promoted = model_gate_passed`
             - `business_advisory` 只做只读解释，不阻断接班
@@ -2289,8 +2289,9 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - `V2` 当前正式口径：
             - `model_gate` 主收益门优先消费完整 eval 交易路径上的 `rolling_20d_profitability_after_fee_p50 / mean`
             - `5d / 10d / 20d / 60d` 只保留为 trader 风格辅助解释，不再承担赚钱硬门
-            - `120d recent market window` 只保留在 `business_advisory`，不再硬阻断 `current` 替换
-            - `730d long horizon` 继续保留为训练窗口 / manifest metadata reference，不再进入正式 `model_gate`，也不再作为训练页主表字段
+            - 旧 `120d recent market window` 只允许按 `business_advisory` 历史提示理解，不再硬阻断 `current` 替换
+            - 当前统一训练课程改按 `window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`；正式读法统一按 `80+30` 两阶段训练主课程理解，`current_market_window_days=30` 只负责 current-eval/current-market 切片；`25d` 同窗公平确认继续只属于 compare / formal reference
+            - 历史 `730d long horizon` 只允许按旧 run manifest metadata 追溯理解，不再进入正式 `model_gate`，也不得再被表述成当前训练页主表或当前训练课程 reference
             - 但仍只允许使用现有稳定管线字段：
               - `rolling_20d_profitability_after_fee_p50`
               - `rolling_20d_profitability_after_fee.mean`
@@ -2302,7 +2303,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
               - `primary / secondary / tertiary` 窗口收益改读 trader-aware `window_score_ranges`
               - `max_drawdown / win_rate / RAR / turnover_cost` 也按 trader `primary window` 读取，不再回退成根节点总窗口硬门
               - 回撤主门改为 `soft_tol + hard_cap + compensation`
-              - `120d recent market window` 继续只保留在 `business_advisory`，不再以统一负向 floor 硬阻断 `model_gate`
+              - 旧 `120d recent market window` 继续只保留在 `business_advisory`，不再以统一负向 floor 硬阻断 `model_gate`
               - 只读重判入口固定为 `tools/replay_model_gate_v3.py`
             - `V1` 还必须保留一条"急性塌方" hard floor，用于挡 recent 维度的塌方级退化，但不得把 recent 恢复成主裁决中心
           - `V2` 目标口径：

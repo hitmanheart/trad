@@ -46,6 +46,18 @@ def test_stock_selector_quality_repair_cli_top_level_functions_stay_allowlisted(
     ]
 
 
+def test_stock_selector_quality_repair_parser_group_helpers_stay_internal() -> None:
+    path = Path("tools/run_stock_selector_quality_repair.py")
+    source = path.read_text(encoding="utf-8")
+
+    assert "_add_selector_repair_core_cli_args" not in source
+    assert "_add_selector_repair_retrain_experiment_cli_args" not in source
+    assert "_add_selector_repair_feature_experiment_cli_args" not in source
+    assert "_add_selector_repair_label_experiment_cli_args" not in source
+    assert "_add_selector_repair_retrain_control_cli_args" not in source
+    assert "_add_selector_repair_maintenance_cli_args" not in source
+
+
 def test_run_stock_selector_quality_repair_builds_review_report(tmp_path: Path) -> None:
     from tools.run_stock_selector_quality_repair import run_stock_selector_quality_repair
 
@@ -302,6 +314,202 @@ def test_build_experiment_accounting_domain_note_uses_flow_helper() -> None:
     )[0] == "mixed_domain"
 
 
+def test_collect_scope_delta_traders_keeps_sorted_delta_contract() -> None:
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    assert flow_helpers._collect_scope_delta_traders(
+        {
+            "trend": {"scope_id": "shared_scope"},
+            "stable": {"scope_id": "stable_scope", "fit_reason": "quality repair"},
+            "explorer": {"scope_id": "explorer_scope", "risk_guardrail": "tail guard"},
+            "ignored": "not-a-dict",
+        }
+    ) == ["explorer", "stable", "trend"]
+
+
+def test_normalize_experiment_accounting_payloads_keep_report_inputs() -> None:
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    label_payload = flow_helpers._normalize_experiment_accounting_label_payload(
+        {
+            "experiment_code": " research_label_v1 ",
+            "experiment_kind": " research_only_trader_label_domain ",
+            "experiment_note": " label note ",
+            "label_spec_overrides_by_trader": {"explorer": {"label_family": "money_tail"}},
+            "sample_time_decay_half_life_days": "42",
+        }
+    )
+    feature_set_payload = flow_helpers._normalize_experiment_accounting_feature_set_payload(
+        {
+            "experiment_code": " feature_set_exp_v1 ",
+            "feature_set_version": " candidate_v1 ",
+            "experiment_note": " feature note ",
+        }
+    )
+
+    assert label_payload == {
+        "experiment_code": "research_label_v1",
+        "experiment_kind": "research_only_trader_label_domain",
+        "experiment_note": "label note",
+        "label_spec_overrides_by_trader": {"explorer": {"label_family": "money_tail"}},
+        "sample_time_decay_half_life_days": "42",
+    }
+    assert feature_set_payload == {
+        "experiment_code": "feature_set_exp_v1",
+        "feature_set_version": "candidate_v1",
+        "experiment_note": "feature note",
+    }
+
+
+def test_build_experiment_accounting_label_change_item_keeps_contract() -> None:
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    preset = flow_helpers._build_experiment_accounting_label_change_item(
+        label_experiment_code="shared_label_v1",
+        label_experiment_kind="shared_label_domain",
+        label_note="shared label note",
+        label_overrides={"trend": {}, "stable": {}},
+        sample_half_life=None,
+    )
+    manual = flow_helpers._build_experiment_accounting_label_change_item(
+        label_experiment_code="",
+        label_experiment_kind="",
+        label_note="",
+        label_overrides={"opportunistic": {"industry_neutral_label": True}},
+        sample_half_life=20,
+    )
+    unchanged = flow_helpers._build_experiment_accounting_label_change_item(
+        label_experiment_code="",
+        label_experiment_kind="",
+        label_note="",
+        label_overrides={},
+        sample_half_life=None,
+    )
+
+    assert preset == {
+        "change_kind": "shared_label_domain",
+        "change_code": "shared_label_v1",
+        "change_note": "shared label note",
+        "changed_traders": ["stable", "trend"],
+    }
+    assert manual == {
+        "change_kind": "manual_label_domain_adjustment",
+        "change_code": "manual_label_domain_adjustment",
+        "change_note": "手工覆盖 label_family / industry_neutral_label / sample_time_decay_half_life_days",
+        "changed_traders": ["opportunistic"],
+    }
+    assert unchanged is None
+
+
+def test_build_experiment_accounting_global_factor_change_item_keeps_contract() -> None:
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    out = flow_helpers._build_experiment_accounting_global_factor_change_item(
+        feature_groups=["legacy_group"],
+        feature_names=["factor_a"],
+    )
+
+    assert out == {
+        "change_kind": "global_factor_adjustment",
+        "change_code": "global_factor_adjustment",
+        "change_note": "全局排除部分因子组或单因子",
+        "excluded_feature_groups": ["legacy_group"],
+        "excluded_features": ["factor_a"],
+    }
+    assert (
+        flow_helpers._build_experiment_accounting_global_factor_change_item(
+            feature_groups=[],
+            feature_names=[],
+        )
+        is None
+    )
+
+
+def test_build_experiment_accounting_scope_change_item_keeps_contract() -> None:
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    out = flow_helpers._build_experiment_accounting_scope_change_item(
+        effective_by_trader={
+            "stable": {"scope_id": "stable_scope_v1"},
+            "explorer": {"scope_id": "explorer_scope_v1"},
+        },
+        effective_scope_delta_traders=["stable", "explorer"],
+    )
+
+    assert out == {
+        "change_kind": "per_trader_scope_adjustment",
+        "change_code": "per_trader_scope_adjustment",
+        "change_note": "按 trader 区分输入范围",
+        "changed_traders": ["stable", "explorer"],
+        "scope_ids_by_trader": {"stable": "stable_scope_v1", "explorer": "explorer_scope_v1"},
+    }
+    assert (
+        flow_helpers._build_experiment_accounting_scope_change_item(
+            effective_by_trader={},
+            effective_scope_delta_traders=[],
+        )
+        is None
+    )
+
+
+def test_build_experiment_accounting_feature_scope_change_item_keeps_contract() -> None:
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    out = flow_helpers._build_experiment_accounting_feature_scope_change_item(
+        feature_scope_experiment_code="scope_preset_v1",
+        feature_scope_experiment_note="scope note",
+    )
+
+    assert out == {
+        "change_kind": "feature_scope_experiment_preset",
+        "change_code": "scope_preset_v1",
+        "change_note": "scope note",
+    }
+    assert (
+        flow_helpers._build_experiment_accounting_feature_scope_change_item(
+            feature_scope_experiment_code="",
+            feature_scope_experiment_note="",
+        )
+        is None
+    )
+
+
+def test_build_experiment_accounting_feature_set_change_item_keeps_contract() -> None:
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    preset = flow_helpers._build_experiment_accounting_feature_set_change_item(
+        feature_set_experiment_code="feature_set_exp_v1",
+        feature_set_version="feature_set_candidate_v2",
+        feature_set_experiment_note="feature set note",
+    )
+    manual = flow_helpers._build_experiment_accounting_feature_set_change_item(
+        feature_set_experiment_code="",
+        feature_set_version="manual_feature_set_v1",
+        feature_set_experiment_note="manual feature set",
+    )
+
+    assert preset == {
+        "change_kind": "candidate_feature_set_experiment",
+        "change_code": "feature_set_exp_v1",
+        "feature_set_version": "feature_set_candidate_v2",
+        "change_note": "feature set note",
+    }
+    assert manual == {
+        "change_kind": "candidate_feature_set_experiment",
+        "change_code": "manual_feature_set_version",
+        "feature_set_version": "manual_feature_set_v1",
+        "change_note": "manual feature set",
+    }
+    assert (
+        flow_helpers._build_experiment_accounting_feature_set_change_item(
+            feature_set_experiment_code="",
+            feature_set_version="",
+            feature_set_experiment_note="",
+        )
+        is None
+    )
+
+
 def test_build_experiment_accounting_change_items_uses_flow_helper_and_preserves_payload() -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
@@ -474,6 +682,200 @@ def test_build_experiment_accounting_uses_flow_helper_and_preserves_payload() ->
         "candidate_feature_set_experiment",
     ]
     assert out["change_items"][2]["scope_ids_by_trader"] == {"stable": "stable_effective_scope_v1"}
+
+
+def test_selector_quality_repair_report_path_and_retrain_fields_keep_contract(tmp_path: Path) -> None:
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    path_fields = flow_helpers._build_selector_quality_repair_report_path_fields(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        as_of_date="2026-06-19",
+        trader_types=["stable", "trend"],
+        paths={
+            "quality": tmp_path / "quality.json",
+            "weekly_rollup": tmp_path / "weekly.json",
+            "factor_governance": tmp_path / "factor.json",
+            "promotion_evidence": tmp_path / "promotion.json",
+        },
+        manifest_path=tmp_path / "manifest.json",
+    )
+    retrain_fields = flow_helpers._build_selector_quality_repair_report_retrain_fields(
+        retrain_exclude_feature_groups=["legacy_group"],
+        retrain_exclude_features=["factor_a"],
+        retrain_context_parts={
+            "resolved_label_domain": {
+                "experiment_code": "shared_label_v1",
+                "experiment_kind": "shared_label_domain",
+                "experiment_note": "label note",
+                "allow_experimental_research_label_families": True,
+                "sample_time_decay_half_life_days": "42",
+                "label_spec_overrides_by_trader": {"stable": {"label_family": "money"}},
+            },
+            "resolved_feature_set_experiment": {
+                "experiment_code": "feature_set_exp_v1",
+                "feature_set_version": "feature_set_v2",
+                "experiment_note": "feature set note",
+            },
+            "resolved_feature_scope_experiment": {
+                "experiment_code": "scope_exp_v1",
+                "experiment_note": "scope note",
+            },
+            "merged_feature_scope_spec": {"by_trader": {"stable": {"scope_id": "raw_scope"}}},
+            "effective_feature_scope_spec": {"by_trader": {"stable": {"scope_id": "effective_scope"}}},
+            "resolved_paired_control_role": "shared_domain_delta",
+        },
+        retrain_new_feature_coverage_gate_mode="repair_strict",
+        retrain_max_date_yyyymmdd="20260619",
+        paired_control_history_keep_runs=5,
+        retrain_paired_control_run_id="paired_run_1",
+    )
+
+    assert path_fields["as_of_date"] == "2026-06-19"
+    assert path_fields["trader_types"] == ["stable", "trend"]
+    assert path_fields["quality_path"].endswith("quality.json")
+    assert path_fields["manifest_path"].endswith("manifest.json")
+    assert retrain_fields["retrain_exclude_feature_groups"] == ["legacy_group"]
+    assert retrain_fields["retrain_exclude_features"] == ["factor_a"]
+    assert retrain_fields["retrain_feature_scope_experiment"] == "scope_exp_v1"
+    assert retrain_fields["retrain_feature_set_experiment"] == "feature_set_exp_v1"
+    assert retrain_fields["retrain_feature_set_version"] == "feature_set_v2"
+    assert retrain_fields["retrain_shared_label_domain_experiment"] == "shared_label_v1"
+    assert retrain_fields["retrain_trader_label_domain_experiment"] == ""
+    assert retrain_fields["retrain_allow_experimental_research_label_families"] is True
+    assert retrain_fields["retrain_sample_time_decay_half_life_days"] == 42
+    assert retrain_fields["retrain_paired_control_run_id"] == "paired_run_1"
+    assert retrain_fields["retrain_paired_control_role"] == "shared_domain_delta"
+    assert retrain_fields["retrain_new_feature_coverage_gate_mode"] == "repair_strict"
+    assert retrain_fields["paired_control_history_keep_runs"] == 5
+
+
+def test_selector_quality_repair_acceptance_evidence_paths_do_not_reuse_manifest_history(
+    tmp_path: Path,
+) -> None:
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    manifest_path = tmp_path / "manifest.json"
+    _write_json(
+        manifest_path,
+        {
+            "stock_selection_quality_snapshot_path": "manifest_snapshot.json",
+            "stock_selection_quality_frozen_snapshot_path": "manifest_frozen.json",
+            "stock_selection_quality_history_path": "manifest_history.json",
+        },
+    )
+    refresh_result = {
+        "stock_selection_quality_snapshot_path": "refresh_snapshot.json",
+        "stock_selection_quality_history_path": "refresh_history.json",
+    }
+    retrain_result = {
+        "stock_selection_quality_snapshot_path": "retrain_snapshot.json",
+        "stock_selection_quality_history_path": "retrain_history.json",
+    }
+
+    facts_only = flow_helpers._resolve_selector_quality_repair_acceptance_evidence_paths(
+        manifest_path=manifest_path,
+        refresh_result=refresh_result,
+        retrain_result={},
+        run_retrain=False,
+    )
+    retrained = flow_helpers._resolve_selector_quality_repair_acceptance_evidence_paths(
+        manifest_path=manifest_path,
+        refresh_result=refresh_result,
+        retrain_result=retrain_result,
+        run_retrain=True,
+    )
+    no_manifest_history = flow_helpers._resolve_selector_quality_repair_acceptance_evidence_paths(
+        manifest_path=None,
+        refresh_result=refresh_result,
+        retrain_result={},
+        run_retrain=False,
+    )
+
+    assert facts_only == {
+        "stock_selection_quality_snapshot_path": "refresh_snapshot.json",
+        "stock_selection_quality_frozen_snapshot_path": "refresh_history.json",
+        "stock_selection_quality_history_path": "refresh_history.json",
+    }
+    assert retrained == {
+        "stock_selection_quality_snapshot_path": "retrain_snapshot.json",
+        "stock_selection_quality_frozen_snapshot_path": "retrain_history.json",
+        "stock_selection_quality_history_path": "retrain_history.json",
+    }
+    assert no_manifest_history == {
+        "stock_selection_quality_snapshot_path": "refresh_snapshot.json",
+        "stock_selection_quality_frozen_snapshot_path": "refresh_history.json",
+        "stock_selection_quality_history_path": "refresh_history.json",
+    }
+
+
+def test_selector_quality_repair_report_core_and_delivery_fields_keep_contract(monkeypatch) -> None:
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    monkeypatch.setattr(flow_helpers, "_utc_now_iso", lambda: "2026-06-20T03:14:00Z")
+    decision_context = {
+        "intervention_summary": {"status": "review_required"},
+        "decision": {"status": "review_required"},
+        "reference_classification": {"kind": "paired_control"},
+        "experiment_accounting": {"experiment_domain": "mixed_domain"},
+        "priority_repair_plan": {"status": "ready"},
+        "paired_control_plan": {"role": "shared_domain_delta"},
+    }
+    adopt_section = {
+        "adopt_readiness": {"status": "blocked"},
+        "acceptance_summary": {"status": "watch"},
+        "quality_evidence_paths": {
+            "stock_selection_quality_snapshot_path": "snapshot.json",
+            "stock_selection_quality_frozen_snapshot_path": "frozen.json",
+            "stock_selection_quality_history_path": "history.json",
+        },
+    }
+
+    core = flow_helpers._build_selector_quality_repair_report_core_fields(
+        run_id="run_1",
+        run_retrain=False,
+        auto_adopt=False,
+        report_inputs={"as_of_date": "2026-06-19"},
+        decision_context=decision_context,
+        adopt_section=adopt_section,
+        profitability_gate={"status": "fail"},
+        weekly_rollup_payload={"status": "ok"},
+        factor_governance_payload={"status": "watch"},
+    )
+    delivery = flow_helpers._build_selector_quality_repair_report_delivery_fields(
+        weak_traders=[{"trader_type": "stable"}],
+        global_group_candidates={"g": []},
+        training_group_candidates={"t": []},
+        group_candidates={"c": []},
+        decision_context=decision_context,
+        refresh_result={"success": True},
+        retrain_result=None,
+        adopt_result=None,
+    )
+
+    assert core["run_id"] == "run_1"
+    assert core["generated_at"] == "2026-06-20T03:14:00Z"
+    assert core["facts_only"] is True
+    assert core["status"] == "review_required"
+    assert core["inputs"] == {"as_of_date": "2026-06-19"}
+    assert core["decision"] == {"status": "review_required"}
+    assert core["reference_classification"] == {"kind": "paired_control"}
+    assert core["experiment_accounting"] == {"experiment_domain": "mixed_domain"}
+    assert core["adopt_readiness"] == {"status": "blocked"}
+    assert core["acceptance_summary"] == {"status": "watch"}
+    assert core["stock_selection_quality_history_path"] == "history.json"
+    assert core["weekly_rollup_status"] == "ok"
+    assert core["factor_governance_status"] == "watch"
+    assert delivery == {
+        "weak_traders": [{"trader_type": "stable"}],
+        "global_group_candidates": {"g": []},
+        "training_group_candidates": {"t": []},
+        "group_candidates": {"c": []},
+        "intervention_summary": {"status": "review_required"},
+        "refresh_training_manifest_snapshot_result": {"success": True},
+        "retrain_result": None,
+        "adopt_result": None,
+    }
 
 
 def test_build_feature_scope_hypothesis_uses_flow_helper_and_preserves_payload() -> None:

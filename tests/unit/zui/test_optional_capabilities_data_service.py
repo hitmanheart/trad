@@ -162,7 +162,7 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
             "secondary_acceptance_mode": "holding_drawdown_guard_v1",
             "schedule_mode": "smoke",
             "n_trials_requested": 3,
-            "window_days": 120,
+            "window_days": 80,
             "stage1_timesteps": 32,
             "stage2_timesteps": 16,
             "eval_episodes": 2,
@@ -268,7 +268,7 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
             "study_tag": "rl_band",
             "write_last_pointer": True,
             "schedule_mode": "smoke",
-            "window_days": 90,
+            "window_days": 80,
             "stage1_timesteps": 8,
             "stage2_timesteps": 4,
             "eval_episodes": 1,
@@ -549,6 +549,7 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
     assert out["optuna_batch_latest"]["diagnostics"]["effective_max_parallel_traders"] == 2
     assert out["optuna_batch_latest"]["diagnostics"]["aligned_best_trial_count"] == 1
     assert out["optuna_batch_latest"]["diagnostics"]["registry_aligned_trader_count"] == 1
+    assert out["optuna_batch_latest"]["diagnostics"]["signature_aligned_trader_count"] == 1
     assert out["optuna_latest"]["study_id"] == "optuna_stable_demo"
     assert out["optuna_lgbm_latest"]["study_id"] == "optuna_lgbm_stable_demo"
     assert out["optuna_lgbm_latest"]["best_params"]["num_leaves"] == 31
@@ -581,3 +582,71 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
     assert out["capability_rows"][0]["能力"] == "pandera_dataframe_validation"
     assert out["capability_rows"][1]["默认启用"] == "否"
     assert out["capability_rows"][2]["能力"] == "optuna_lgbm_research_hpo"
+
+
+def test_build_rl_optuna_incumbent_alignment_marks_disabled_by_metadata_with_matching_signature_as_research_isolated(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    registry_path = runtime_root / "trader_rl_incumbent_registry.json"
+    manifest_path = runtime_root / "experiments" / "optuna" / "optuna_demo" / "trial_runtime" / "trial_000" / "training_runs" / "demo" / "manifest.json"
+
+    _write_json(
+        registry_path,
+        {
+            "schema_version": 1,
+            "incumbents": {
+                "opportunistic": {
+                    "artifact_id": "formal_opportunistic_incumbent",
+                    "as_of_date": "2026-06-22",
+                    "signature": {
+                        "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
+                        "feature_set_id": "fs_v1",
+                        "observation_feature_count": 597,
+                        "env_family": "seat_portfolio_v1",
+                        "seat_symbol_count": 8,
+                        "action_space_family": "continuous_target_position",
+                        "action_space_version": "v1",
+                        "action_space_projection_mode": "target_position_ratio_v1",
+                        "policy_arch": "MlpPolicy",
+                        "algo": "PPO",
+                    },
+                }
+            },
+        },
+    )
+    _write_json(
+        manifest_path,
+        {
+            "metadata": {
+                "incumbent_candidate_source": "disabled_by_metadata",
+                "schedule_source": "training_schedule.json",
+                "model_compatibility_signature": {
+                    "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
+                    "feature_set_id": "fs_v1",
+                    "observation_feature_count": 597,
+                    "env_family": "seat_portfolio_v1",
+                    "seat_symbol_count": 8,
+                    "action_space_family": "continuous_target_position",
+                    "action_space_version": "v1",
+                    "action_space_projection_mode": "target_position_ratio_v1",
+                    "policy_arch": "MlpPolicy",
+                    "algo": "PPO",
+                },
+            }
+        },
+    )
+
+    from zui.services.optional_capabilities_data_service import _build_rl_optuna_incumbent_alignment
+
+    out = _build_rl_optuna_incumbent_alignment(
+        runtime_root=runtime_root,
+        trader_type="opportunistic",
+        training_manifest_path=str(manifest_path),
+        repo_root=repo_root,
+    )
+
+    assert out["status"] == "research_isolated_signature_aligned"
+    assert out["incumbent_candidate_source"] == "disabled_by_metadata"
+    assert out["mismatch_keys"] == []

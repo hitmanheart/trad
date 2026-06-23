@@ -1442,6 +1442,340 @@ def test_build_compare_lock_path_is_stable_for_same_sandbox(tmp_path: Path) -> N
     assert left.as_posix().startswith("runtime_data/locks/raw_intent_vs_formal_long_window_compare__sandbox__")
 
 
+def test_build_compare_identity_keeps_fingerprint_inputs(tmp_path: Path) -> None:
+    parser = m._build_arg_parser()
+    args = parser.parse_args(
+        [
+            "--start-date",
+            "2026-03-03",
+            "--end-date",
+            "2026-03-04",
+            "--snapshot-root",
+            str(tmp_path / "runtime_data" / "stock_selection_history"),
+            "--sandbox-root",
+            "sandbox",
+            "--compare-mode",
+            "snapshot_aligned",
+            "--snapshot-aligned-segment-mode",
+            "quarter",
+            "--snapshot-aligned-segment-plan-days",
+            "5",
+            "--prepare-segment-mode",
+            "fixed_days",
+            "--prepare-segment-plan-days",
+            "10",
+            "--initial-cash",
+            "123456.7",
+            "--frozen-raw-root",
+            "frozen/raw",
+        ]
+    )
+
+    identity = m._build_compare_identity(
+        args=args,
+        snapshot_root=tmp_path / "runtime_data" / "stock_selection_history",
+        trader_types=["default", "stable"],
+        frozen_raw_root=Path("frozen/raw"),
+        bootstrap_current_incumbents_source=Path("sandbox/_launcher/current_incumbents_source.json"),
+        auto_bootstrap_current_incumbents=True,
+    )
+
+    assert identity == {
+        "start_date": "2026-03-03",
+        "end_date": "2026-03-04",
+        "snapshot_root": (tmp_path / "runtime_data" / "stock_selection_history").as_posix(),
+        "trader_types": ["default", "stable"],
+        "compare_mode": "snapshot_aligned",
+        "snapshot_aligned_segment_mode": "quarter",
+        "snapshot_aligned_segment_plan_days": 5,
+        "prepare_segment_mode": "fixed_days",
+        "prepare_segment_plan_days": 10,
+        "initial_cash": 123456.7,
+        "frozen_raw_root": "frozen/raw",
+        "bootstrap_current_incumbents_source": "sandbox/_launcher/current_incumbents_source.json",
+        "bootstrap_current_incumbents_mode": "auto_live_snapshot_at_launch",
+    }
+
+
+def test_build_busy_payload_keeps_runtime_status_contract(tmp_path: Path) -> None:
+    parser = m._build_arg_parser()
+    args = parser.parse_args(
+        [
+            "--start-date",
+            "2026-03-03",
+            "--end-date",
+            "2026-03-04",
+            "--snapshot-root",
+            str(tmp_path / "runtime_data" / "stock_selection_history"),
+            "--sandbox-root",
+            "sandbox",
+            "--request-source",
+            "demo_request",
+        ]
+    )
+    runtime_status_path = tmp_path / "sandbox" / "raw_intent_vs_formal_long_window_compare_runtime.json"
+    _write_json(runtime_status_path, {"status": "running", "phase": "round2_prepare", "trace_id": "existing_trace"})
+
+    payload = m._build_busy_payload(
+        args=args,
+        snapshot_root=tmp_path / "runtime_data" / "stock_selection_history",
+        sandbox_root=tmp_path / "sandbox",
+        trader_types=["default", "stable"],
+        resume_mode="none",
+        trace_id="trace_demo",
+        compare_fingerprint="fp_demo",
+        bootstrap_current_incumbents_source=Path("sandbox/_launcher/current_incumbents_source.json"),
+        auto_bootstrap_current_incumbents=True,
+        lock_path=Path("runtime_data/locks/demo.lock"),
+        runtime_status_path=runtime_status_path,
+    )
+
+    assert payload["status"] == "busy"
+    assert payload["reason"] == "sandbox_root_already_running"
+    assert payload["inputs"]["sandbox_root"] == (tmp_path / "sandbox").as_posix()
+    assert payload["inputs"]["request_source"] == "demo_request"
+    assert payload["inputs"]["compare_fingerprint"] == "fp_demo"
+    assert payload["inputs"]["bootstrap_current_incumbents_mode"] == "auto_live_snapshot_at_launch"
+    assert payload["diagnostics"]["lock_path"] == "runtime_data/locks/demo.lock"
+    assert payload["diagnostics"]["runtime_status_path"] == runtime_status_path.as_posix()
+    assert payload["diagnostics"]["busy_runtime_state"]["trace_id"] == "existing_trace"
+    assert payload["facts_only"] is True
+
+
+def test_build_initial_runtime_state_keeps_runtime_contract(tmp_path: Path) -> None:
+    parser = m._build_arg_parser()
+    args = parser.parse_args(
+        [
+            "--start-date",
+            "2026-03-03",
+            "--end-date",
+            "2026-03-04",
+            "--snapshot-root",
+            str(tmp_path / "runtime_data" / "stock_selection_history"),
+            "--sandbox-root",
+            "sandbox",
+            "--prepare-segment-execution-mode",
+            "subprocess",
+            "--request-source",
+            "demo_request",
+        ]
+    )
+
+    state = m._build_initial_runtime_state(
+        args=args,
+        snapshot_root=tmp_path / "runtime_data" / "stock_selection_history",
+        sandbox_root=tmp_path / "sandbox",
+        resume_mode="none",
+        trace_id="trace_demo",
+        pid=123,
+        lock_path=Path("runtime_data/locks/demo.lock"),
+        compare_fingerprint="fp_demo",
+        frozen_raw_root=None,
+        bootstrap_current_incumbents_source=Path("sandbox/_launcher/current_incumbents_source.json"),
+        auto_bootstrap_current_incumbents=True,
+    )
+
+    assert state["status"] == "running"
+    assert state["phase"] == "initializing"
+    assert state["trace_id"] == "trace_demo"
+    assert state["pid"] == 123
+    assert state["lock_path"] == "runtime_data/locks/demo.lock"
+    assert state["sandbox_root"] == (tmp_path / "sandbox").as_posix()
+    assert state["snapshot_root"] == (tmp_path / "runtime_data" / "stock_selection_history").as_posix()
+    assert state["compare_fingerprint"] == "fp_demo"
+    assert state["inputs"]["prepare_segment_execution_mode"] == "subprocess"
+    assert state["inputs"]["bootstrap_current_incumbents_mode"] == "auto_live_snapshot_at_launch"
+    assert state["facts_only"] is True
+
+
+def test_build_result_inputs_keeps_output_contract(tmp_path: Path) -> None:
+    parser = m._build_arg_parser()
+    args = parser.parse_args(
+        [
+            "--start-date",
+            "2026-03-03",
+            "--end-date",
+            "2026-03-04",
+            "--snapshot-root",
+            str(tmp_path / "runtime_data" / "stock_selection_history"),
+            "--sandbox-root",
+            "sandbox",
+            "--compare-mode",
+            "single_seed",
+            "--prepare-segment-execution-mode",
+            "inprocess",
+            "--initial-cash",
+            "100001",
+            "--request-source",
+            "demo_request",
+        ]
+    )
+
+    inputs = m._build_result_inputs(
+        args=args,
+        snapshot_root=tmp_path / "runtime_data" / "stock_selection_history",
+        sandbox_root=tmp_path / "sandbox",
+        trader_types=["default", "stable"],
+        compare_mode="single_seed",
+        resume_mode="compare_only",
+        compare_fingerprint="fp_demo",
+        frozen_raw_root=Path("frozen/raw"),
+        bootstrap_current_incumbents_source=Path("sandbox/_launcher/current_incumbents_source.json"),
+        auto_bootstrap_current_incumbents=False,
+    )
+
+    assert inputs == {
+        "start_date": "2026-03-03",
+        "end_date": "2026-03-04",
+        "snapshot_root": (tmp_path / "runtime_data" / "stock_selection_history").as_posix(),
+        "sandbox_root": (tmp_path / "sandbox").as_posix(),
+        "trader_types": ["default", "stable"],
+        "compare_mode": "single_seed",
+        "resume_mode": "compare_only",
+        "snapshot_aligned_segment_mode": "quarter",
+        "snapshot_aligned_segment_plan_days": 0,
+        "prepare_segment_mode": "quarter",
+        "prepare_segment_plan_days": 0,
+        "prepare_segment_execution_mode": "inprocess",
+        "initial_cash": 100001.0,
+        "request_source": "demo_request",
+        "compare_fingerprint": "fp_demo",
+        "frozen_raw_root": "frozen/raw",
+        "bootstrap_current_incumbents_source": "sandbox/_launcher/current_incumbents_source.json",
+        "bootstrap_current_incumbents_mode": "explicit_source",
+    }
+
+
+def test_build_window_summary_keeps_output_contract() -> None:
+    out = m._build_window_summary(
+        trading_days=["2026-03-03", "2026-03-04", "2026-03-05"],
+        snapshot_days=["2026-03-02", "2026-03-03"],
+    )
+
+    assert out == {
+        "calendar_trading_day_count": 3,
+        "calendar_first_day": "2026-03-03",
+        "calendar_last_day": "2026-03-05",
+        "snapshot_day_count": 2,
+        "snapshot_first_day": "2026-03-02",
+        "snapshot_last_day": "2026-03-03",
+    }
+
+
+def test_build_compare_plan_roots_payload_keeps_output_contract() -> None:
+    payload = m._build_compare_plan_roots_payload(
+        formal_resolved_root=Path("sandbox/compare/formal_resolved"),
+        raw_root=Path("sandbox/compare/raw_intent"),
+        adapter_summary={"status": "ok", "counts": {"written": 2}},
+        raw_root_source="rebuilt_from_current_round2_formal",
+        raw_root_validation={"status": "not_applicable", "facts_only": True},
+        frozen_current_incumbents={"status": "ok", "traders": ["stable"]},
+        compare_result={"initial_account_snapshot_path": "sandbox/round2/accounting/2026-03-03.json"},
+    )
+
+    assert payload == {
+        "formal_resolved_root": "sandbox/compare/formal_resolved",
+        "raw_root": "sandbox/compare/raw_intent",
+        "adapter_summary": {"status": "ok", "counts": {"written": 2}},
+        "raw_root_source": "rebuilt_from_current_round2_formal",
+        "raw_root_validation": {"status": "not_applicable", "facts_only": True},
+        "frozen_current_incumbents": {"status": "ok", "traders": ["stable"]},
+        "initial_account_snapshot_path": "sandbox/round2/accounting/2026-03-03.json",
+    }
+
+
+def test_build_result_diagnostics_payload_keeps_output_contract() -> None:
+    payload = m._build_result_diagnostics_payload(
+        resume_mode="continue_partial",
+        formal_generation_blockers={"status": "ok"},
+        round2_snapshot_build_monitor={"status": "warning", "missing": 1},
+        lock_path=Path("runtime_data/locks/demo.lock"),
+        runtime_status_path=Path("sandbox/raw_intent_vs_formal_long_window_compare_runtime.json"),
+        compare_result={
+            "diagnostics": {
+                "snapshot_aligned_window": {"status": "ok"},
+                "compare_execution": {"chunk_count": 2},
+            }
+        },
+    )
+
+    assert payload == {
+        "resume_mode": "continue_partial",
+        "formal_generation_blockers": {"status": "ok"},
+        "round2_snapshot_build_monitor": {"status": "warning", "missing": 1},
+        "lock_path": "runtime_data/locks/demo.lock",
+        "runtime_status_path": "sandbox/raw_intent_vs_formal_long_window_compare_runtime.json",
+        "snapshot_aligned_window": {"status": "ok"},
+        "compare_execution": {"chunk_count": 2},
+    }
+
+
+def test_build_round_payloads_keep_output_contract() -> None:
+    round1 = {"status": "prepare_only", "results": {"effective_plan_root": "round1/root"}}
+    round1_paper = {
+        "status": "ok",
+        "window_end": "2026-03-04",
+        "result": {
+            "metrics_basic": {
+                "total_return": 0.01,
+                "final_value": 101000.0,
+                "max_drawdown": -0.02,
+                "sharpe_ratio": 1.0,
+                "trade_count": 3,
+            },
+            "execution_diagnostics": {
+                "cash_utilization": {"avg_invested_ratio": 0.6, "avg_cash_ratio": 0.4},
+                "plan_coverage": {
+                    "plan_coverage_ratio": 1.0,
+                    "window_start": "2026-03-03",
+                    "window_end": "2026-03-04",
+                },
+            },
+        },
+    }
+
+    out1 = m._build_round1_payload(
+        round1=round1,
+        round1_plan_root=Path("sandbox/round1/prepared_plans"),
+        round1_paper=round1_paper,
+        round1_paper_path=Path("sandbox/round1/paper_trading_last.json"),
+    )
+    out2 = m._build_round2_payload(
+        round2_snapshot_build={"status": "ok", "snapshot_count": 2},
+        round2={"status": "prepare_only"},
+        round2_plan_root=Path("sandbox/round2/prepared_plans"),
+    )
+
+    assert out1["replay"] == round1
+    assert out1["plan_root"] == "sandbox/round1/prepared_plans"
+    assert out1["paper_payload_path"] == "sandbox/round1/paper_trading_last.json"
+    assert out1["paper_metrics"]["total_return"] == 0.01
+    assert out1["paper_metrics"]["avg_invested_ratio"] == 0.6
+    assert out1["paper_metrics"]["plan_coverage_ratio"] == 1.0
+    assert out2 == {
+        "snapshot_build": {"status": "ok", "snapshot_count": 2},
+        "replay": {"status": "prepare_only"},
+        "plan_root": "sandbox/round2/prepared_plans",
+    }
+
+
+def test_build_compare_side_payload_keeps_report_fallback() -> None:
+    ok = m._build_compare_side_payload(
+        metrics={"total_return": 0.02},
+        report={"status": "ok", "mode": "snapshot_aligned"},
+    )
+    fallback = m._build_compare_side_payload(metrics={"total_return": None}, report=None)
+
+    assert ok == {
+        "metrics": {"total_return": 0.02},
+        "report": {"status": "ok", "mode": "snapshot_aligned"},
+    }
+    assert fallback == {
+        "metrics": {"total_return": None},
+        "report": {"status": "error"},
+    }
+
+
 def test_main_returns_busy_when_same_sandbox_is_already_running(
     tmp_path: Path,
     monkeypatch,

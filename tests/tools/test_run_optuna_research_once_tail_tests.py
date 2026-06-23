@@ -671,6 +671,7 @@ def test_run_optuna_research_once_secondary_proxy_penalizes_formal_quality_failu
     assert (
         summary["best_objective_trial"]["secondary_acceptance"]["quality_guard"]["failed_checks"]
         == [
+            "profitability_after_fee_too_low",
             "buy_fill_ratio_too_low",
             "buy_blocked_ratio_too_high",
             "buy_lot_size_blocked_ratio_too_high",
@@ -773,6 +774,83 @@ def test_resolve_secondary_acceptance_formal_quality_guard_v2_wide_rejects_too_n
     assert out["status"] == "profitability_after_fee_too_low"
     assert out["quality_guard"]["failed_checks"] == ["profitability_after_fee_too_low"]
     assert out["quality_guard"]["thresholds"]["profitability_after_fee_min"] == -0.05
+
+
+def test_resolve_secondary_acceptance_formal_quality_guard_v2_wide_prefers_quality_reason_over_missing_drawdown() -> None:
+    out = m._resolve_secondary_acceptance(
+        secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+        holding_alignment={},
+        drawdown_guard={
+            "available": False,
+            "accepted": False,
+            "status": "missing",
+            "reason": "drawdown_summary_missing",
+        },
+        quality_metrics={
+            "rolling_20d_profitability_after_fee": 0.02,
+            "profitability_after_fee": -0.06,
+            "buy_fill_ratio_total_mean": 0.80,
+            "buy_blocked_ratio": 0.10,
+            "buy_lot_size_blocked_ratio": 0.10,
+        },
+    )
+
+    assert out["accepted"] is False
+    assert out["status"] == "profitability_after_fee_too_low"
+    assert out["selection_reason"] == "profitability_after_fee_too_low"
+    assert out["drawdown_guard"]["status"] == "missing"
+    assert out["quality_guard"]["failed_checks"] == ["profitability_after_fee_too_low"]
+
+
+def test_resolve_formal_after_fee_hard_prune_prunes_severe_after_fee_fill_collapse() -> None:
+    out = m._resolve_formal_after_fee_hard_prune(
+        {
+            "profitability_after_fee": -0.31,
+            "buy_fill_ratio_total_mean": 0.41,
+        },
+        objective_mode="formal_money_primary_v1",
+        secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+    )
+
+    assert out["status"] == "severe_after_fee_fill_collapse_hard_pruned"
+    assert out["observed"]["profitability_after_fee"] == pytest.approx(-0.31)
+    assert out["observed"]["buy_fill_ratio_total_mean"] == pytest.approx(0.41)
+    assert out["thresholds"]["profitability_after_fee_max"] == -0.20
+    assert out["thresholds"]["buy_fill_ratio_total_mean_max_for_prune"] == 0.45
+
+
+def test_resolve_formal_after_fee_hard_prune_keeps_mild_after_fee_decline_searchable() -> None:
+    out = m._resolve_formal_after_fee_hard_prune(
+        {
+            "profitability_after_fee": -0.08,
+            "rolling_20d_profitability_after_fee": -0.01,
+            "buy_fill_ratio_total_mean": 0.42,
+        },
+        objective_mode="formal_money_primary_v1",
+        secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+    )
+
+    assert out == {}
+
+
+def test_resolve_formal_after_fee_hard_prune_prunes_persistent_negative_after_fee_roll20_low_fill() -> None:
+    out = m._resolve_formal_after_fee_hard_prune(
+        {
+            "profitability_after_fee": -0.12,
+            "rolling_20d_profitability_after_fee": -0.05,
+            "buy_fill_ratio_total_mean": 0.31,
+        },
+        objective_mode="formal_money_primary_v1",
+        secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+    )
+
+    assert out["status"] == "persistent_after_fee_roll20_fill_collapse_hard_pruned"
+    assert out["observed"]["profitability_after_fee"] == pytest.approx(-0.12)
+    assert out["observed"]["rolling_20d_profitability_after_fee"] == pytest.approx(-0.05)
+    assert out["observed"]["buy_fill_ratio_total_mean"] == pytest.approx(0.31)
+    assert out["thresholds"]["profitability_after_fee_max"] == -0.10
+    assert out["thresholds"]["rolling_20d_profitability_after_fee_max"] == -0.03
+    assert out["thresholds"]["buy_fill_ratio_total_mean_max_for_prune"] == 0.35
 
 
 def test_resolve_drawdown_guard_marks_no_incumbent_as_not_applicable() -> None:

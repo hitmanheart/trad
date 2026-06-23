@@ -24,6 +24,10 @@ from tools.export_rl_optuna_batch_algo_overrides import (
     build_algo_overrides_export,
     write_algo_overrides_export,
 )
+from tools.optuna_research_runtime_helpers import (
+    build_curriculum_alignment as _build_curriculum_alignment,
+    load_trader_schedule_defaults as _load_trader_schedule_defaults,
+)
 from tools.rl_formal_batch_runner import run_trader_batches
 
 _BATCH_MANIFEST_VERSION = "optuna_research_batch_manifest_v1"
@@ -34,6 +38,7 @@ _OPTUNA_LAST_PATH = "runtime_data/experiments/optuna/optuna_research_last.json"
 _PANDERA_ALERTS_PATH = "runtime_data/tmp/pandera_readonly_alerts.jsonl"
 _ABORT_STATUS_DEFAULT = "aborted"
 _OPTUNA_BATCH_LAST_COMPLETED_PATH = "experiments/optuna_batch/optuna_batch_last_completed.json"
+_TRAINING_SCHEDULE_PATH = _REPO_ROOT / "config" / "training_schedule.json"
 
 
 class _OptunaBatchAbort(RuntimeError):
@@ -236,6 +241,90 @@ def _resolve_allowed_keys_for_section(
     return out or list(allowed_keys)
 
 
+_TRADER_SPECIFIC_SECTION_DEFAULTS: dict[str, dict[str, str]] = {
+    "schedule_overrides_execution_focus_v1": {
+        "stable": "schedule_overrides_stable_exec_focus_v1",
+        "trend": "schedule_overrides_trend_exec_focus_v1",
+        "opportunistic": "schedule_overrides_opportunistic_exec_focus_v1",
+        "explorer": "schedule_overrides_explorer_exec_focus_v1",
+    },
+    "schedule_overrides_hold_exec_focus_v1": {
+        "stable": "schedule_overrides_stable_hold_exec_focus_v1",
+        "trend": "schedule_overrides_trend_hold_exec_focus_v1",
+        "opportunistic": "schedule_overrides_opportunistic_hold_exec_focus_v1",
+        "explorer": "schedule_overrides_explorer_hold_exec_focus_v1",
+    },
+    "schedule_overrides_exec_confirm_v1": {
+        "stable": "schedule_overrides_stable_exec_confirm_v1",
+        "trend": "schedule_overrides_trend_exec_confirm_v1",
+        "opportunistic": "schedule_overrides_opportunistic_exec_confirm_v1",
+        "explorer": "schedule_overrides_explorer_exec_confirm_v1",
+    },
+    "schedule_overrides_hold_realign_v1": {
+        "stable": "schedule_overrides_stable_hold_realign_v1",
+        "trend": "schedule_overrides_trend_hold_realign_v1",
+        "opportunistic": "schedule_overrides_opportunistic_hold_realign_v1",
+        "explorer": "schedule_overrides_explorer_hold_realign_v1",
+    },
+}
+
+
+def _resolve_effective_section_by_trader(
+    *,
+    config_payload: dict[str, Any],
+    trader_types: list[str],
+    section: str,
+    param_section_by_trader: dict[str, str],
+) -> tuple[dict[str, str], dict[str, Any]]:
+    normalized_explicit = {
+        str(trader): str(section_name)
+        for trader, section_name in dict(param_section_by_trader or {}).items()
+        if str(trader) and str(section_name)
+    }
+    normalized_traders = [str(trader) for trader in trader_types if str(trader)]
+    section_targets = config_payload.get("section_targets") if isinstance(config_payload.get("section_targets"), dict) else {}
+    available_sections = set(section_targets.keys())
+    shared_mapping = dict(_TRADER_SPECIFIC_SECTION_DEFAULTS.get(str(section)) or {})
+    effective: dict[str, str] = {}
+    auto_applied: dict[str, str] = {}
+    missing_specific: dict[str, str] = {}
+    for trader in normalized_traders:
+        explicit = str(normalized_explicit.get(trader) or "")
+        if explicit:
+            effective[trader] = explicit
+            continue
+        candidate = str(shared_mapping.get(trader) or "")
+        if candidate and candidate in available_sections:
+            effective[trader] = candidate
+            auto_applied[trader] = candidate
+            continue
+        effective[trader] = str(section)
+        if candidate:
+            missing_specific[trader] = candidate
+    status = "not_applicable"
+    summary_line = "未启用 trader-specific param section 自动映射"
+    if auto_applied:
+        status = "auto_applied"
+        auto_desc = ",".join(f"{trader}->{name}" for trader, name in sorted(auto_applied.items()))
+        summary_line = f"通用 section 已自动映射到 trader-specific：{auto_desc}"
+    elif missing_specific:
+        status = "fallback_shared_section"
+        missing_desc = ",".join(f"{trader}->{name}" for trader, name in sorted(missing_specific.items()))
+        summary_line = f"未找到 trader-specific section，回退共用 section：{missing_desc}"
+    if normalized_explicit:
+        status = "explicit_override" if not auto_applied else "mixed_explicit_and_auto"
+        summary_line = "存在显式 param_section_by_trader 覆盖，优先按显式映射执行"
+    return effective, {
+        "status": status,
+        "shared_section": str(section),
+        "explicit_overrides": dict(normalized_explicit),
+        "auto_applied": dict(auto_applied),
+        "missing_trader_specific": dict(missing_specific),
+        "effective_param_section_by_trader": dict(effective),
+        "summary_line": summary_line,
+    }
+
+
 def _replace_arg_value(*, base_command: list[str], flag_name: str, value: str) -> list[str]:
     out = list(base_command)
     for idx, token in enumerate(out[:-1]):
@@ -309,6 +398,42 @@ def _build_followup_hints() -> list[str]:
     ]
 
 
+def _build_batch_curriculum_alignment_by_trader(
+    *,
+    trader_types: list[str],
+    window_days: int,
+    window_size: int,
+    schedule_mode: str,
+) -> dict[str, Any]:
+    by_trader: dict[str, Any] = {}
+    statuses: list[str] = []
+    for trader in list(trader_types):
+        schedule_defaults = _load_trader_schedule_defaults(
+            training_schedule_path=_TRAINING_SCHEDULE_PATH,
+            trader_type=str(trader),
+        )
+        alignment = _build_curriculum_alignment(
+            trader_type=str(trader),
+            schedule_defaults=dict(schedule_defaults),
+            requested_window_days=int(window_days),
+            requested_window_size=int(window_size),
+            schedule_mode=str(schedule_mode),
+        )
+        by_trader[str(trader)] = alignment
+        statuses.append(str(alignment.get("status") or ""))
+    aggregate_status = "aligned" if statuses and all(item == "aligned" for item in statuses) else "diverged_from_base_schedule"
+    summary_line = (
+        "batch research 课程与当前正式基线对齐"
+        if aggregate_status == "aligned"
+        else "batch research 课程至少有一个 trader 偏离当前正式基线；读取结果前应先区分是否为旧课程或专项偏离研究"
+    )
+    return {
+        "status": aggregate_status,
+        "summary_line": summary_line,
+        "by_trader": by_trader,
+    }
+
+
 def _build_running_batch_payload(
     *,
     batch_id: str,
@@ -352,7 +477,13 @@ def _build_running_batch_payload(
     inputs_fingerprint: dict[str, Any],
     last_completed_path: Path,
 ) -> dict[str, Any]:
-    return {
+    curriculum_alignment = _build_batch_curriculum_alignment_by_trader(
+        trader_types=list(trader_types),
+        window_days=int(window_days),
+        window_size=int(window_size),
+        schedule_mode=str(schedule_mode),
+    )
+    payload = {
         "schema_version": _BATCH_MANIFEST_VERSION,
         "status": "running",
         "generated_at_utc": _utc_now_iso(),
@@ -376,6 +507,7 @@ def _build_running_batch_payload(
         "schedule_mode": str(schedule_mode),
         "window_days": int(window_days),
         "window_size": int(window_size),
+        "curriculum_alignment": dict(curriculum_alignment),
         "stage1_timesteps": int(stage1_timesteps),
         "stage2_timesteps": int(stage2_timesteps),
         "eval_episodes": int(eval_episodes),
@@ -426,6 +558,9 @@ def _build_running_batch_payload(
             "inputs_fingerprint_tracked",
         ],
     }
+    if str(curriculum_alignment.get("status") or "") != "aligned":
+        payload["notes"].append("curriculum_diverged_from_base_schedule")
+    return payload
 
 
 def run_optuna_research_batch(
@@ -464,11 +599,12 @@ def run_optuna_research_batch(
 ) -> dict[str, Any]:
     config_payload = _read_json_dict(config_path)
     normalized_traders = _normalize_trader_types(",".join(trader_types))
-    normalized_section_by_trader = {
-        str(trader): str(section_name)
-        for trader, section_name in dict(param_section_by_trader or {}).items()
-        if str(trader) and str(section_name)
-    }
+    effective_section_by_trader, param_section_resolution = _resolve_effective_section_by_trader(
+        config_payload=config_payload,
+        trader_types=normalized_traders,
+        section=str(section),
+        param_section_by_trader=dict(param_section_by_trader or {}),
+    )
     normalized_candidate_file = str(candidate_file or "").strip()
     normalized_candidate_file_by_trader = {
         str(trader): str(path_text)
@@ -485,7 +621,7 @@ def run_optuna_research_batch(
     trader_target_by_trader: dict[str, str] = {}
     trader_allowed_keys_by_trader: dict[str, list[str]] = {}
     for trader in normalized_traders:
-        trader_section = str(normalized_section_by_trader.get(str(trader)) or section)
+        trader_section = str(effective_section_by_trader.get(str(trader)) or section)
         trader_target = _resolve_param_target(config_payload, section=trader_section)
         trader_allowed_keys = _resolve_allowed_keys_for_section(
             config_payload,
@@ -507,7 +643,8 @@ def run_optuna_research_batch(
             "trader_types": list(normalized_traders),
             "max_parallel_traders": int(max_parallel_traders),
             "param_section": str(section),
-            "param_section_by_trader": dict(normalized_section_by_trader),
+            "param_section_by_trader": dict(effective_section_by_trader),
+            "param_section_resolution": dict(param_section_resolution),
             "allowed_keys": list(allowed_keys),
             "allowed_keys_by_trader": dict(trader_allowed_keys_by_trader),
             "n_trials": int(n_trials),
@@ -592,6 +729,7 @@ def run_optuna_research_batch(
         inputs_fingerprint={"sha1_12": str(inputs_fingerprint_sha12), "inputs": dict(inputs_fingerprint_obj)},
         last_completed_path=last_completed_path,
     )
+    running_summary["param_section_resolution"] = dict(param_section_resolution)
     running_manifest = {
         "schema_version": _BATCH_MANIFEST_VERSION,
         "status": "running",
@@ -605,8 +743,12 @@ def run_optuna_research_batch(
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
         "param_section": str(section),
         "param_section_by_trader": dict(trader_section_by_trader),
+        "param_section_resolution": dict(param_section_resolution),
         "allowed_keys": list(allowed_keys),
         "allowed_keys_by_trader": dict(trader_allowed_keys_by_trader),
+        "window_days": int(window_days),
+        "window_size": int(window_size),
+        "curriculum_alignment": dict(running_summary.get("curriculum_alignment") or {}),
         "candidate_file": str(normalized_candidate_file),
         "candidate_file_by_trader": dict(normalized_candidate_file_by_trader),
         "selection_artifact_path": str(normalized_selection_artifact_path),
@@ -626,6 +768,8 @@ def run_optuna_research_batch(
             "child_runs_force_skip_last_pointer",
         ],
     }
+    if str(((running_summary.get("curriculum_alignment") or {}).get("status")) or "") != "aligned":
+        running_manifest["notes"].append("curriculum_diverged_from_base_schedule")
     _write_json(summary_path, running_summary)
     _write_json(manifest_path, running_manifest)
     _write_json(report_summary_path, running_summary)
@@ -799,6 +943,12 @@ def run_optuna_research_batch(
         for item in trader_runs
         if str(item.get("trader_type") or "")
     }
+    curriculum_alignment = _build_batch_curriculum_alignment_by_trader(
+        trader_types=list(normalized_traders),
+        window_days=int(window_days),
+        window_size=int(window_size),
+        schedule_mode=str(schedule_mode),
+    )
     holding_status_by_trader = {
         str(item.get("trader_type") or ""): str(item.get("holding_alignment_status") or "")
         for item in trader_runs
@@ -821,6 +971,8 @@ def run_optuna_research_batch(
         notes.append("do_not_run_challenger")
         if not accepted_best_runs:
             notes.append("no_secondary_acceptance_preferred_trials")
+    if str(curriculum_alignment.get("status") or "") != "aligned":
+        notes.append("curriculum_diverged_from_base_schedule")
 
     summary = {
         "schema_version": _BATCH_MANIFEST_VERSION,
@@ -839,6 +991,7 @@ def run_optuna_research_batch(
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
         "param_section": str(section),
         "param_section_by_trader": dict(trader_section_by_trader),
+        "param_section_resolution": dict(param_section_resolution),
         "allowed_keys": list(allowed_keys),
         "allowed_keys_by_trader": dict(trader_allowed_keys_by_trader),
         "n_trials_requested": int(n_trials),
@@ -846,6 +999,7 @@ def run_optuna_research_batch(
         "schedule_mode": str(schedule_mode),
         "window_days": int(window_days),
         "window_size": int(window_size),
+        "curriculum_alignment": dict(curriculum_alignment),
         "stage1_timesteps": int(stage1_timesteps),
         "stage2_timesteps": int(stage2_timesteps),
         "eval_episodes": int(eval_episodes),
@@ -921,6 +1075,9 @@ def run_optuna_research_batch(
         "effective_max_parallel_traders": int(summary["effective_max_parallel_traders"]),
         "objective_mode": str(objective_mode),
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
+        "window_days": int(window_days),
+        "window_size": int(window_size),
+        "curriculum_alignment": dict(curriculum_alignment),
         "param_section": str(section),
         "allowed_keys": list(allowed_keys),
         "n_trials_requested": int(n_trials),
@@ -987,7 +1144,7 @@ def main() -> int:
         default=str((_REPO_ROOT / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol").as_posix()),
         help="默认读取本地 stock_daily/symbol SSOT",
     )
-    parser.add_argument("--window-days", type=int, default=90, help="训练窗口天数")
+    parser.add_argument("--window-days", type=int, default=80, help="训练窗口天数；默认贴近当前正式课程 base window")
     parser.add_argument("--stage1-timesteps", type=int, default=24, help="每个 child 的 stage1 timesteps")
     parser.add_argument("--stage2-timesteps", type=int, default=12, help="每个 child 的 stage2 timesteps")
     parser.add_argument("--eval-episodes", type=int, default=1, help="每个 child 的 eval episodes")

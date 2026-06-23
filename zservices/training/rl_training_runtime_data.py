@@ -412,8 +412,8 @@ def _build_curriculum_window_plan(
     min_rows_required: int,
 ) -> dict[str, Any]:
     total_window = max(int(min_rows_required), int(window_days))
-    recent_default = min(int(total_window), 365)
-    current_default = min(int(total_window), 120)
+    recent_default = min(int(total_window), 30)
+    current_default = min(int(total_window), 30)
     recent_days = max(
         int(min_rows_required),
         min(int(total_window), _safe_int(meta.get("recent_adaptation_window_days"), recent_default)),
@@ -427,7 +427,11 @@ def _build_curriculum_window_plan(
         "long_cycle_window_days": int(total_window),
         "recent_adaptation_window_days": int(recent_days),
         "current_market_window_days": int(current_days),
-        "notes": "broad uses long-cycle base window; stage2 fine uses recent adaptation window; eval uses current market window",
+        "notes": (
+            "training uses a two-stage curriculum: broad uses the long-cycle base window and "
+            "stage2 fine uses the recent adaptation window; current_market_window_days is the "
+            "current-eval/current-market slice, not a third training stage"
+        ),
     }
 
 

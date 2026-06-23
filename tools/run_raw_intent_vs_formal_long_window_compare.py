@@ -34,7 +34,7 @@ from zservices.trading.held_action_replay_sandbox_service import (
     build_isolated_account_snapshots_from_portfolio_history,
 )
 from zservices.trading.max_position_size_offline_compare_service import (
-    _build_research_account_snapshots,
+    build_research_account_snapshots as _build_research_account_snapshots,
 )
 from zservices.trading.production_aligned_replay_service import (
     generate_production_aligned_replay_report,
@@ -265,6 +265,261 @@ def _build_compare_lock_path(*, sandbox_root: Path) -> Path:
 
 def _build_runtime_status_path(*, sandbox_root: Path) -> Path:
     return sandbox_root / "raw_intent_vs_formal_long_window_compare_runtime.json"
+
+
+def _build_compare_identity(
+    *,
+    args: argparse.Namespace,
+    snapshot_root: Path,
+    trader_types: list[str],
+    frozen_raw_root: Path | None,
+    bootstrap_current_incumbents_source: Path | None,
+    auto_bootstrap_current_incumbents: bool,
+) -> dict[str, Any]:
+    compare_identity = {
+        "start_date": str(args.start_date),
+        "end_date": str(args.end_date),
+        "snapshot_root": snapshot_root.as_posix(),
+        "trader_types": list(trader_types),
+        "compare_mode": str(args.compare_mode),
+        "snapshot_aligned_segment_mode": str(args.snapshot_aligned_segment_mode),
+        "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
+        "prepare_segment_mode": str(args.prepare_segment_mode),
+        "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
+        "initial_cash": float(args.initial_cash),
+        "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
+    }
+    if bootstrap_current_incumbents_source is not None:
+        compare_identity["bootstrap_current_incumbents_source"] = (
+            bootstrap_current_incumbents_source.as_posix()
+        )
+    compare_identity["bootstrap_current_incumbents_mode"] = (
+        "auto_live_snapshot_at_launch" if auto_bootstrap_current_incumbents else "explicit_source"
+    )
+    return compare_identity
+
+
+def _build_busy_payload(
+    *,
+    args: argparse.Namespace,
+    snapshot_root: Path,
+    sandbox_root: Path,
+    trader_types: list[str],
+    resume_mode: str,
+    trace_id: str,
+    compare_fingerprint: str,
+    bootstrap_current_incumbents_source: Path | None,
+    auto_bootstrap_current_incumbents: bool,
+    lock_path: Path,
+    runtime_status_path: Path,
+) -> dict[str, Any]:
+    return {
+        "status": "busy",
+        "reason": "sandbox_root_already_running",
+        "generated_at": _utc_now_iso(),
+        "trace_id": trace_id,
+        "inputs": {
+            "start_date": str(args.start_date),
+            "end_date": str(args.end_date),
+            "snapshot_root": snapshot_root.as_posix(),
+            "sandbox_root": sandbox_root.as_posix(),
+            "trader_types": list(trader_types),
+            "compare_mode": str(args.compare_mode),
+            "resume_mode": resume_mode,
+            "request_source": str(args.request_source),
+            "compare_fingerprint": str(compare_fingerprint),
+            "bootstrap_current_incumbents_source": (
+                bootstrap_current_incumbents_source.as_posix()
+                if bootstrap_current_incumbents_source is not None
+                else ""
+            ),
+            "bootstrap_current_incumbents_mode": (
+                "auto_live_snapshot_at_launch" if auto_bootstrap_current_incumbents else "explicit_source"
+            ),
+        },
+        "diagnostics": {
+            "lock_path": lock_path.as_posix(),
+            "runtime_status_path": runtime_status_path.as_posix(),
+            "busy_runtime_state": _try_read_json_dict(runtime_status_path),
+        },
+        "facts_only": True,
+    }
+
+
+def _build_initial_runtime_state(
+    *,
+    args: argparse.Namespace,
+    snapshot_root: Path,
+    sandbox_root: Path,
+    resume_mode: str,
+    trace_id: str,
+    pid: int,
+    lock_path: Path,
+    compare_fingerprint: str,
+    frozen_raw_root: Path | None,
+    bootstrap_current_incumbents_source: Path | None,
+    auto_bootstrap_current_incumbents: bool,
+) -> dict[str, Any]:
+    return {
+        "status": "running",
+        "phase": "initializing",
+        "started_at": _utc_now_iso(),
+        "trace_id": trace_id,
+        "pid": int(pid),
+        "lock_path": lock_path.as_posix(),
+        "sandbox_root": sandbox_root.as_posix(),
+        "snapshot_root": snapshot_root.as_posix(),
+        "compare_fingerprint": str(compare_fingerprint),
+        "inputs": {
+            "start_date": str(args.start_date),
+            "end_date": str(args.end_date),
+            "compare_mode": str(args.compare_mode),
+            "resume_mode": resume_mode,
+            "snapshot_aligned_segment_mode": str(args.snapshot_aligned_segment_mode),
+            "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
+            "prepare_segment_mode": str(args.prepare_segment_mode),
+            "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
+            "prepare_segment_execution_mode": str(args.prepare_segment_execution_mode),
+            "request_source": str(args.request_source),
+            "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
+            "bootstrap_current_incumbents_source": (
+                bootstrap_current_incumbents_source.as_posix()
+                if bootstrap_current_incumbents_source is not None
+                else ""
+            ),
+            "bootstrap_current_incumbents_mode": (
+                "auto_live_snapshot_at_launch" if auto_bootstrap_current_incumbents else "explicit_source"
+            ),
+        },
+        "facts_only": True,
+    }
+
+
+def _build_result_inputs(
+    *,
+    args: argparse.Namespace,
+    snapshot_root: Path,
+    sandbox_root: Path,
+    trader_types: list[str],
+    compare_mode: str,
+    resume_mode: str,
+    compare_fingerprint: str,
+    frozen_raw_root: Path | None,
+    bootstrap_current_incumbents_source: Path | None,
+    auto_bootstrap_current_incumbents: bool,
+) -> dict[str, Any]:
+    return {
+        "start_date": str(args.start_date),
+        "end_date": str(args.end_date),
+        "snapshot_root": snapshot_root.as_posix(),
+        "sandbox_root": sandbox_root.as_posix(),
+        "trader_types": list(trader_types),
+        "compare_mode": compare_mode,
+        "resume_mode": resume_mode,
+        "snapshot_aligned_segment_mode": str(args.snapshot_aligned_segment_mode),
+        "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
+        "prepare_segment_mode": str(args.prepare_segment_mode),
+        "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
+        "prepare_segment_execution_mode": str(args.prepare_segment_execution_mode),
+        "initial_cash": float(args.initial_cash),
+        "request_source": str(args.request_source),
+        "compare_fingerprint": str(compare_fingerprint),
+        "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
+        "bootstrap_current_incumbents_source": (
+            bootstrap_current_incumbents_source.as_posix()
+            if bootstrap_current_incumbents_source is not None
+            else ""
+        ),
+        "bootstrap_current_incumbents_mode": (
+            "auto_live_snapshot_at_launch" if auto_bootstrap_current_incumbents else "explicit_source"
+        ),
+    }
+
+
+def _build_window_summary(*, trading_days: list[str], snapshot_days: list[str]) -> dict[str, Any]:
+    return {
+        "calendar_trading_day_count": int(len(trading_days)),
+        "calendar_first_day": trading_days[0],
+        "calendar_last_day": trading_days[-1],
+        "snapshot_day_count": int(len(snapshot_days)),
+        "snapshot_first_day": snapshot_days[0],
+        "snapshot_last_day": snapshot_days[-1],
+    }
+
+
+def _build_compare_plan_roots_payload(
+    *,
+    formal_resolved_root: Path,
+    raw_root: Path,
+    adapter_summary: dict[str, Any],
+    raw_root_source: str,
+    raw_root_validation: dict[str, Any],
+    frozen_current_incumbents: dict[str, Any],
+    compare_result: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "formal_resolved_root": str(formal_resolved_root).replace("\\", "/"),
+        "raw_root": str(raw_root).replace("\\", "/"),
+        "adapter_summary": adapter_summary,
+        "raw_root_source": raw_root_source,
+        "raw_root_validation": raw_root_validation,
+        "frozen_current_incumbents": frozen_current_incumbents,
+        "initial_account_snapshot_path": str(compare_result.get("initial_account_snapshot_path") or ""),
+    }
+
+
+def _build_result_diagnostics_payload(
+    *,
+    resume_mode: str,
+    formal_generation_blockers: dict[str, Any],
+    round2_snapshot_build_monitor: dict[str, Any],
+    lock_path: Path,
+    runtime_status_path: Path,
+    compare_result: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "resume_mode": resume_mode,
+        "formal_generation_blockers": formal_generation_blockers,
+        "round2_snapshot_build_monitor": round2_snapshot_build_monitor,
+        "lock_path": lock_path.as_posix(),
+        "runtime_status_path": runtime_status_path.as_posix(),
+        **(_dict_or_empty(compare_result.get("diagnostics"))),
+    }
+
+
+def _build_round1_payload(
+    *,
+    round1: dict[str, Any],
+    round1_plan_root: Path,
+    round1_paper: dict[str, Any],
+    round1_paper_path: Path,
+) -> dict[str, Any]:
+    return {
+        "replay": round1,
+        "plan_root": str(round1_plan_root).replace("\\", "/"),
+        "paper_metrics": _extract_metrics(round1_paper if isinstance(round1_paper, dict) else {}),
+        "paper_payload_path": round1_paper_path.as_posix(),
+    }
+
+
+def _build_round2_payload(
+    *,
+    round2_snapshot_build: dict[str, Any],
+    round2: dict[str, Any],
+    round2_plan_root: Path,
+) -> dict[str, Any]:
+    return {
+        "snapshot_build": round2_snapshot_build,
+        "replay": round2,
+        "plan_root": str(round2_plan_root).replace("\\", "/"),
+    }
+
+
+def _build_compare_side_payload(*, metrics: dict[str, Any], report: Any) -> dict[str, Any]:
+    return {
+        "metrics": metrics,
+        "report": report if isinstance(report, dict) else {"status": "error"},
+    }
 
 
 def _persist_runtime_state(
@@ -1989,25 +2244,13 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("trading_days_empty_in_requested_window")
 
     resume_mode = str(args.resume_mode)
-    compare_identity = {
-        "start_date": str(args.start_date),
-        "end_date": str(args.end_date),
-        "snapshot_root": snapshot_root.as_posix(),
-        "trader_types": list(trader_types),
-        "compare_mode": str(args.compare_mode),
-        "snapshot_aligned_segment_mode": str(args.snapshot_aligned_segment_mode),
-        "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
-        "prepare_segment_mode": str(args.prepare_segment_mode),
-        "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
-        "initial_cash": float(args.initial_cash),
-        "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
-    }
-    if bootstrap_current_incumbents_source is not None:
-        compare_identity["bootstrap_current_incumbents_source"] = (
-            bootstrap_current_incumbents_source.as_posix()
-        )
-    compare_identity["bootstrap_current_incumbents_mode"] = (
-        "auto_live_snapshot_at_launch" if auto_bootstrap_current_incumbents else "explicit_source"
+    compare_identity = _build_compare_identity(
+        args=args,
+        snapshot_root=snapshot_root,
+        trader_types=trader_types,
+        frozen_raw_root=frozen_raw_root,
+        bootstrap_current_incumbents_source=bootstrap_current_incumbents_source,
+        auto_bootstrap_current_incumbents=auto_bootstrap_current_incumbents,
     )
     fp_sha12 = _sha1_12(compare_identity)
     run_identity = {
@@ -2022,37 +2265,19 @@ def main(argv: list[str] | None = None) -> int:
 
     lock = try_acquire_process_lock(path=lock_path.as_posix())
     if lock is None:
-        out = {
-            "status": "busy",
-            "reason": "sandbox_root_already_running",
-            "generated_at": _utc_now_iso(),
-            "trace_id": trace_id,
-            "inputs": {
-                "start_date": str(args.start_date),
-                "end_date": str(args.end_date),
-                "snapshot_root": snapshot_root.as_posix(),
-                "sandbox_root": sandbox_root.as_posix(),
-                "trader_types": list(trader_types),
-                "compare_mode": str(args.compare_mode),
-                "resume_mode": resume_mode,
-                "request_source": str(args.request_source),
-                "compare_fingerprint": str(fp_sha12),
-                "bootstrap_current_incumbents_source": (
-                    bootstrap_current_incumbents_source.as_posix()
-                    if bootstrap_current_incumbents_source is not None
-                    else ""
-                ),
-                "bootstrap_current_incumbents_mode": (
-                    "auto_live_snapshot_at_launch" if auto_bootstrap_current_incumbents else "explicit_source"
-                ),
-            },
-            "diagnostics": {
-                "lock_path": lock_path.as_posix(),
-                "runtime_status_path": runtime_status_path.as_posix(),
-                "busy_runtime_state": _try_read_json_dict(runtime_status_path),
-            },
-            "facts_only": True,
-        }
+        out = _build_busy_payload(
+            args=args,
+            snapshot_root=snapshot_root,
+            sandbox_root=sandbox_root,
+            trader_types=trader_types,
+            resume_mode=resume_mode,
+            trace_id=trace_id,
+            compare_fingerprint=str(fp_sha12),
+            bootstrap_current_incumbents_source=bootstrap_current_incumbents_source,
+            auto_bootstrap_current_incumbents=auto_bootstrap_current_incumbents,
+            lock_path=lock_path,
+            runtime_status_path=runtime_status_path,
+        )
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
 
@@ -2070,39 +2295,19 @@ def main(argv: list[str] | None = None) -> int:
                 + ";pass --bootstrap-current-incumbents-source to repair old sandbox or start a new compare"
             )
 
-    runtime_state: dict[str, Any] = {
-        "status": "running",
-        "phase": "initializing",
-        "started_at": _utc_now_iso(),
-        "trace_id": trace_id,
-        "pid": int(os.getpid()),
-        "lock_path": lock_path.as_posix(),
-        "sandbox_root": sandbox_root.as_posix(),
-        "snapshot_root": snapshot_root.as_posix(),
-        "compare_fingerprint": str(fp_sha12),
-        "inputs": {
-            "start_date": str(args.start_date),
-            "end_date": str(args.end_date),
-            "compare_mode": str(args.compare_mode),
-            "resume_mode": resume_mode,
-            "snapshot_aligned_segment_mode": str(args.snapshot_aligned_segment_mode),
-            "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
-            "prepare_segment_mode": str(args.prepare_segment_mode),
-            "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
-            "prepare_segment_execution_mode": str(args.prepare_segment_execution_mode),
-            "request_source": str(args.request_source),
-            "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
-            "bootstrap_current_incumbents_source": (
-                bootstrap_current_incumbents_source.as_posix()
-                if bootstrap_current_incumbents_source is not None
-                else ""
-            ),
-            "bootstrap_current_incumbents_mode": (
-                "auto_live_snapshot_at_launch" if auto_bootstrap_current_incumbents else "explicit_source"
-            ),
-        },
-        "facts_only": True,
-    }
+    runtime_state: dict[str, Any] = _build_initial_runtime_state(
+        args=args,
+        snapshot_root=snapshot_root,
+        sandbox_root=sandbox_root,
+        resume_mode=resume_mode,
+        trace_id=trace_id,
+        pid=int(os.getpid()),
+        lock_path=lock_path,
+        compare_fingerprint=str(fp_sha12),
+        frozen_raw_root=frozen_raw_root,
+        bootstrap_current_incumbents_source=bootstrap_current_incumbents_source,
+        auto_bootstrap_current_incumbents=auto_bootstrap_current_incumbents,
+    )
     _persist_runtime_state(runtime_status_path=runtime_status_path, runtime_state=runtime_state)
 
     try:
@@ -2460,78 +2665,60 @@ def main(argv: list[str] | None = None) -> int:
             "status": "ok",
             "generated_at": _utc_now_iso(),
             "trace_id": trace_id,
-            "inputs": {
-                "start_date": str(args.start_date),
-                "end_date": str(args.end_date),
-                "snapshot_root": snapshot_root.as_posix(),
-                "sandbox_root": sandbox_root.as_posix(),
-                "trader_types": list(trader_types),
-                "compare_mode": compare_mode,
-                "resume_mode": resume_mode,
-                "snapshot_aligned_segment_mode": str(args.snapshot_aligned_segment_mode),
-                "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
-                "prepare_segment_mode": str(args.prepare_segment_mode),
-                "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
-                "prepare_segment_execution_mode": str(args.prepare_segment_execution_mode),
-                "initial_cash": float(args.initial_cash),
-                "request_source": str(args.request_source),
-                "compare_fingerprint": str(fp_sha12),
-                "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
-                "bootstrap_current_incumbents_source": (
-                    bootstrap_current_incumbents_source.as_posix()
-                    if bootstrap_current_incumbents_source is not None
-                    else ""
-                ),
-                "bootstrap_current_incumbents_mode": (
-                    "auto_live_snapshot_at_launch" if auto_bootstrap_current_incumbents else "explicit_source"
-                ),
-            },
-            "window": {
-                "calendar_trading_day_count": int(len(trading_days)),
-                "calendar_first_day": trading_days[0],
-                "calendar_last_day": trading_days[-1],
-                "snapshot_day_count": int(len(snapshot_days)),
-                "snapshot_first_day": snapshot_days[0],
-                "snapshot_last_day": snapshot_days[-1],
-            },
+            "inputs": _build_result_inputs(
+                args=args,
+                snapshot_root=snapshot_root,
+                sandbox_root=sandbox_root,
+                trader_types=trader_types,
+                compare_mode=compare_mode,
+                resume_mode=resume_mode,
+                compare_fingerprint=str(fp_sha12),
+                frozen_raw_root=frozen_raw_root,
+                bootstrap_current_incumbents_source=bootstrap_current_incumbents_source,
+                auto_bootstrap_current_incumbents=auto_bootstrap_current_incumbents,
+            ),
+            "window": _build_window_summary(
+                trading_days=list(trading_days),
+                snapshot_days=list(snapshot_days),
+            ),
             "research_account_bootstrap": research_accounts,
-            "round1": {
-                "replay": round1,
-                "plan_root": str(round1_plan_root).replace("\\", "/"),
-                "paper_metrics": _extract_metrics(round1_paper if isinstance(round1_paper, dict) else {}),
-                "paper_payload_path": round1_paper_path.as_posix(),
-            },
-            "round2": {
-                "snapshot_build": round2_snapshot_build,
-                "replay": round2,
-                "plan_root": str(round2_plan_root).replace("\\", "/"),
-            },
-            "compare_plan_roots": {
-                "formal_resolved_root": str(formal_resolved_root).replace("\\", "/"),
-                "raw_root": str(raw_root).replace("\\", "/"),
-                "adapter_summary": adapter_summary,
-                "raw_root_source": raw_root_source,
-                "raw_root_validation": raw_root_validation,
-                "frozen_current_incumbents": frozen_current_incumbents,
-                "initial_account_snapshot_path": str(compare_result.get("initial_account_snapshot_path") or ""),
-            },
-            "formal": {
-                "metrics": formal_metrics,
-                "report": compare_result.get("formal_report") if isinstance(compare_result.get("formal_report"), dict) else {"status": "error"},
-            },
-            "raw": {
-                "metrics": raw_metrics,
-                "report": compare_result.get("raw_report") if isinstance(compare_result.get("raw_report"), dict) else {"status": "error"},
-            },
+            "round1": _build_round1_payload(
+                round1=round1,
+                round1_plan_root=round1_plan_root,
+                round1_paper=round1_paper if isinstance(round1_paper, dict) else {},
+                round1_paper_path=round1_paper_path,
+            ),
+            "round2": _build_round2_payload(
+                round2_snapshot_build=round2_snapshot_build,
+                round2=round2,
+                round2_plan_root=round2_plan_root,
+            ),
+            "compare_plan_roots": _build_compare_plan_roots_payload(
+                formal_resolved_root=formal_resolved_root,
+                raw_root=raw_root,
+                adapter_summary=adapter_summary,
+                raw_root_source=raw_root_source,
+                raw_root_validation=raw_root_validation,
+                frozen_current_incumbents=frozen_current_incumbents,
+                compare_result=compare_result,
+            ),
+            "formal": _build_compare_side_payload(
+                metrics=formal_metrics,
+                report=compare_result.get("formal_report"),
+            ),
+            "raw": _build_compare_side_payload(
+                metrics=raw_metrics,
+                report=compare_result.get("raw_report"),
+            ),
             "compare": compare,
-            "diagnostics": {
-                "resume_mode": resume_mode,
-                "formal_generation_blockers": blocker_summary,
-                "round2_snapshot_build_monitor": snapshot_build_monitor,
-                "lock_path": lock_path.as_posix(),
-                "runtime_status_path": runtime_status_path.as_posix(),
-                **(_dict_or_empty(compare_result.get("diagnostics"))),
-            },
+            "diagnostics": _build_result_diagnostics_payload(
+                resume_mode=resume_mode,
+                formal_generation_blockers=blocker_summary,
+                round2_snapshot_build_monitor=snapshot_build_monitor,
+                lock_path=lock_path,
+                runtime_status_path=runtime_status_path,
+                compare_result=compare_result,
+            ),
             "facts_only": True,
         }
         output_path = sandbox_root / "raw_intent_vs_formal_long_window_compare_last.json"

@@ -581,6 +581,14 @@ def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, 
     return _impl(full_plan)
 
 
+def _build_executable_order_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, Any]]:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+        _build_executable_order_summary_rows as _impl,
+    )
+
+    return _impl(full_plan)
+
+
 def _to_float_or_none(value: object) -> float | None:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _to_float_or_none as _impl,
@@ -2074,7 +2082,7 @@ class TradingPlanPage(ZBasePage):
 
     def _render_current_holdings_vs_plan_section(self, full_plan: dict[str, Any]) -> None:
         holdings = _load_current_holdings_readout()
-        plan_rows = _build_final_plan_summary_rows(full_plan)
+        order_rows = _build_executable_order_summary_rows(full_plan)
         holdings_rows = holdings.get("rows") if isinstance(holdings.get("rows"), list) else []
         holdings_count = int(holdings.get("row_count") or len(holdings_rows) or 0)
         plan_date_label = _format_cn_date_label(full_plan.get("display_date") or full_plan.get("date"))
@@ -2112,8 +2120,9 @@ class TradingPlanPage(ZBasePage):
             st.caption(f"来源：`{holdings.get('source_path') or ''}`")
 
         with right:
-            st.markdown(f"#### 今日最终计划 {plan_date_label}")
-            if plan_rows:
+            st.markdown(f"#### 今日最终订单 {plan_date_label}")
+            st.caption("这张表只显示今天真正会执行的订单；候选信号、RL 意图和目标仓位不在这里。")
+            if order_rows:
                 st.dataframe(
                     [
                         {
@@ -2125,17 +2134,16 @@ class TradingPlanPage(ZBasePage):
                             ) + str(row.get("symbol") or ""),
                             "股数": int(float(row.get("quantity") or 0.0)) if row.get("quantity") not in {None, ""} else 0,
                             "计划金额": _format_money_metric(row.get("value")),
-                            "目标仓位": _format_ratio_metric(row.get("target_position")),
                             "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
                         }
-                        for row in plan_rows
+                        for row in order_rows
                         if isinstance(row, dict)
                     ],
                     use_container_width=True,
                     hide_index=True,
                 )
             else:
-                st.info("今天最终计划没有生成新的持仓动作。")
+                st.info("今天最终订单为空：不买、不卖、不调仓。")
 
     def _render_funding_status_section(self, full_plan: dict[str, Any]) -> None:
         title_col, note_col = st.columns(2)
@@ -2525,7 +2533,6 @@ class TradingPlanPage(ZBasePage):
             "ADD": [],
             "NEW": [],
             "HOLD": [],
-            "SWAP": [],
             "WATCH": [],
         }
 

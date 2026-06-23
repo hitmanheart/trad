@@ -97,6 +97,9 @@ class _FakeStreamlit:
     def code(self, message: object = "", *_args: object, **_kwargs: object) -> None:
         self.codes.append(str(message))
 
+    def json(self, message: object = "", *_args: object, **_kwargs: object) -> None:
+        self.writes.append(str(message))
+
     def checkbox(self, *_args: object, **_kwargs: object) -> bool:
         return False
 
@@ -259,6 +262,53 @@ def test_position_sizing_reason_sheet_reads_light_formal_boundary() -> None:
     assert row_map["Bayes候选阻断输出"] == "return_original_signals"
     assert "返回原信号" in row_map["Bayes候选阻断原因"]
     assert str(out.get("headline") or "").startswith("今天最终仓位模式：基础仓位上限")
+
+
+def test_render_plan_evidence_keeps_exposure_cash_utilization_readout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_st = _FakeStreamlit()
+    evidence_page = importlib.import_module(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers"
+    )
+    monkeypatch.setattr(evidence_page, "st", fake_st, raising=True)
+
+    evidence_page.render_plan_evidence(
+        full_plan={
+            "_source": {"plan_path": "reports/trader_plans/2026-06-22/trading_plan_default.json"},
+            "diagnostics": {
+                "contract_validation": {"ok": True, "issues": []},
+                "generation_limits": {
+                    "status": "success",
+                    "derived": {
+                        "target_gross_exposure_effective": 0.82,
+                        "target_cash_ratio": 0.18,
+                        "max_orders_per_trader_effective": 7,
+                        "policy_version": "policy_v1",
+                        "market_regime_position": {"bucket_4_state": "strong"},
+                    },
+                },
+                "position_budget": {
+                    "status": "success",
+                    "target_exposure": 0.82,
+                    "total_exposure_after": 0.76,
+                    "remaining_unallocated": 0.06,
+                },
+            },
+            "signals": [],
+            "trading_plan": {"orders": []},
+        },
+        expected_trader_types=("stable", "trend", "opportunistic", "explorer"),
+    )
+
+    metric_map = {label: value for label, value in fake_st.metric_calls}
+    assert metric_map["有效目标总仓位上限"] == "82.0%"
+    assert metric_map["目标现金比例"] == "18.0%"
+    assert metric_map["单 Trader 最大订单数（有效）"] == "7"
+    assert metric_map["目标总仓位(预算)"] == "82.0%"
+    assert metric_map["预算分配后总仓位"] == "76.0%"
+    assert metric_map["未分配预算"] == "6.0%"
+    assert any("资金利用率与仓位上限" in item for item in fake_st.markdowns)
 
 
 def test_render_position_sizing_reason_sheet_moves_rl_research_blocks_out_of_trading_plan_page(

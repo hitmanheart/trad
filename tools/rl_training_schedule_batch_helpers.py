@@ -520,7 +520,7 @@ def _run_serial_trader_training_batches(
             )
             res = run_scheduled_trader_rl_training_job(
                 trader_type=str(tt),
-                window_days=int(repeat_meta.get("window_days", 365)),
+                window_days=int(repeat_meta.get("window_days", 80)),
                 trigger_source="manual_batch.run_rl_training_from_schedule",
                 extra_metadata=repeat_meta,
             )

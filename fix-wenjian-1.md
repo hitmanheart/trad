@@ -182,6 +182,18 @@
 - 删除前已确认上述 4 个 helper 只有定义命中，无生产、测试或文档消费者；删除后补 `tests/unit/zui/test_system_overview_periodic_workbench.py::test_system_overview_retired_zero_consumer_helpers_stay_removed` 防止回流。
 - 本批不改 zservices 数据服务、不改页面路由、不改交易计划字段、不改训练、selector、manifest/latest/history、调度、资金、订单或仓位。
 
+#### 生产 UI 第 1 批续作执行结果（北京时间 2026-06-22 18:17）
+
+- 已继续治理 `zui/pages/trading_plan_page_modules/trading_plan_page_evidence_renderers.py` 的 `render_plan_evidence` 巨型渲染函数。
+- 本批只把“资金利用率与仓位上限 / 仓位预算”只读展示块抽成同文件私有 helper `_render_exposure_cash_utilization_summary`，并将原局部百分比格式化收口为 `_fmt_pct_metric`。
+- 已补 `tests/unit/zui/test_trading_plan_page_evidence_renderers.py::test_render_plan_evidence_keeps_exposure_cash_utilization_readout`，锁定原有 UI 指标标签和值：
+  - 有效目标总仓位上限；
+  - 目标现金比例；
+  - 单 Trader 最大订单数；
+  - 目标总仓位、预算分配后总仓位、未分配预算。
+- 本批不改 `render_plan_evidence` 对外入口、不改交易计划字段、不改底层交易计划数据读取、不改订单/仓位/资金、不改 `PositionSizing`、`Team Gate`、`TradingPolicy` 或正式调度语义。
+- 相关 Docker/app 验证：`ruff` 通过；`tests/unit/zui/test_trading_plan_page_evidence_renderers.py` 与 `tests/unit/zui/test_light_formal_source_labels_guard.py` 共 9 个测试通过；`git diff --check` 无错误，仅有该文件 CRLF/LF 转换提示。
+
 #### 生产第 1 批：UI 大文件低风险拆分
 
 优先对象：
@@ -236,6 +248,17 @@ docker compose exec -T app sh -lc "cd /app && ruff check zservices/market_env/va
 docker compose exec -T app sh -lc "cd /app && pytest --no-cov tests/unit/zservices/market_env/test_validation_report_service.py tests/unit/zservices/market_env/validation_report_service_extracted_tests.py tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py"
 ```
 
+#### 生产第 2 批执行结果（北京时间 2026-06-22 18:22）
+
+- 已安全退役 `zservices/market_env/validation_report_service.py::_rate_for_mask`。
+- 删除前已确认：
+  - `validation_report_service.py` 与相关测试均为 Git 跟踪文件；
+  - 文本扫描只命中自身定义；
+  - AST 扫描 `zservices/tests/tools/zui` 等 Python 文件仅发现自身定义，没有直接调用、属性访问、import-star、patch 或 monkeypatch 消费者。
+- 已补 `tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_retired_validation_report_zero_consumer_helpers_stay_removed`，防止旧 helper 以定义或导出形式回流。
+- 本批只删除未使用纯统计 helper，不改 validation 指标计算口径、不改 report payload 字段、不恢复动态 `exec(compile(...))` 或私有测试调用、不改 market-env manifest/latest/history。
+- 相关 Docker/app 验证：`ruff` 通过；`validation_report_service_extracted_tests.py`、`test_validation_report_service.py`、`test_dynamic_exec_install_guard.py` 共 33 个测试通过；`git diff --check` 无错误，仅有相关文件 CRLF/LF 转换提示。
+
 #### 生产第 3 批：preflight summary 单函数拆分
 
 优先对象：
@@ -259,6 +282,17 @@ docker compose exec -T app sh -lc "cd /app && pytest --no-cov tests/unit/zservic
 docker compose exec -T app sh -lc "cd /app && ruff check zservices/preflight/formal_evidence_summary_rl_migration.py"
 docker compose exec -T app sh -lc "cd /app && pytest --no-cov tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py <formal-evidence-summary-related-tests>"
 ```
+
+#### 生产第 3 批执行结果（北京时间 2026-06-22 18:32）
+
+- 已继续治理 `zservices/preflight/formal_evidence_summary_rl_migration.py` 的巨型 `_build_rl_responsibility_migration_progress_summary`。
+- 本批只把重复出现的 `priority_1_to_3_closure` 固定 summary block 抽成 `_build_priority_1_to_3_closure_summary`，并纳入 `SERVICE_EXPORT_NAMES`，保持旧命名空间安装后的解析能力。
+- 已补 `tests/unit/test_formal_evidence_summary_service_overview_tail_tests.py::test_priority_1_to_3_closure_summary_keeps_training_contract_frozen`，锁定：
+  - money behavior 仍只消费 `position_sizing / rebalance_scheduler`；
+  - shared contract 仍保留 `effective_scores / ranked_symbols`；
+  - training surface 仍冻结 `reward / observation / action_space / training_label`。
+- 本批不改 `rl_responsibility_migration_progress_summary` 字段名、状态值、正式 preflight pass/fail 口径、latest/history/manifest、训练 reward/observation/action/training label、订单、仓位或资金。
+- 相关 Docker/app 验证：`ruff` 通过；`test_formal_evidence_summary_service_overview_tail_tests.py` 与 `test_dynamic_exec_install_guard.py` 共 6 个测试通过；`git diff --check` 无错误，仅有相关文件 CRLF/LF 转换提示。
 
 #### 生产第 4 批：training runtime 只读边界拆分
 
@@ -608,6 +642,128 @@ docker compose exec -T app sh -lc "cd /app && pytest --no-cov tests/unit/zservic
 - 只拆纯计算和纯组装，不改变是否写盘。
 - 写盘函数如要移动，必须单独高风险评估。
 
+#### tools 第 3 批执行结果（北京时间 2026-06-22 18:31）
+
+- 已治理 `tools/diagnostics/build_selection_score_saturation_diagnostics.py` 的 stdout summary/report 壳层。
+- 本批将 `_print_summary` 内的摘要行构造拆成纯 helper `_build_summary_lines`，`_print_summary` 仅负责逐行打印，CLI 输出顺序和值保持不变。
+- 已补 `tests/tools/test_build_selection_score_saturation_diagnostics.py::test_build_summary_lines_keeps_readonly_stdout_contract`，锁定：
+  - `diagnostics_only true`；
+  - snapshot / plan / default_plan / forward / score-return calibration 摘要；
+  - stable trader 的 snapshot 与 plan_signal 行；
+  - “不改 selector registry、RL latest/history/manifest、订单、仓位或正式计划”只读边界提示。
+- 本批不改 `build_report`、不改 score-return 评估口径、不改隔离候选计划 diff 写盘路径、不改 selector registry、模型 latest/history/manifest、订单、仓位或正式交易计划。
+- 相关 Docker/app 验证：`ruff` 通过；`test_build_selection_score_saturation_diagnostics.py`、`test_tools_large_file_governance.py`、`test_trading_direct_consumer_guard.py` 共 9 个测试通过；`git diff --check` 通过。
+
+#### tools 第 4 批执行结果（北京时间 2026-06-22 18:35）
+
+- 已治理 `tools/run_raw_intent_vs_formal_long_window_compare.py` 的 compare fingerprint 输入组装。
+- 本批 no-write 复核结论：该 CLI 仍被 README、evaluation howto、标准入口、replay canonical guard、direct consumer guard 和工具测试引用，不能退役；只能拆薄只读 payload/context 壳层。
+- 本批将 `main()` 内的 `compare_identity` 字段组装抽成纯 helper `_build_compare_identity`，让缓存 fingerprint、续跑 sandbox 和 frozen incumbents bootstrap 的输入口径集中可测。
+- 同批将占锁时的 busy 状态输出组装抽成纯 helper `_build_busy_payload`，`main()` 只负责检测锁、打印 JSON 和返回码，运行状态字段保持不变。
+- 已补 `tests/tools/test_run_raw_intent_vs_formal_long_window_compare.py::test_build_compare_identity_keeps_fingerprint_inputs`，锁定 start/end、snapshot root、trader types、segment mode、prepare mode、initial cash、frozen raw root 和 bootstrap mode/source 等 fingerprint 字段。
+- 已补 `tests/tools/test_run_raw_intent_vs_formal_long_window_compare.py::test_build_busy_payload_keeps_runtime_status_contract`，锁定 busy 状态、输入字段、lock path、runtime status path、既有运行状态读取和 `facts_only`。
+- 自动纠偏：Docker/app 测试收集暴露 `tools/run_raw_intent_vs_formal_long_window_compare.py` 与 `tools/diagnostics/build_research_account_snapshots.py` 仍导入已退役的 `zservices.trading.max_position_size_offline_compare_service._build_research_account_snapshots`。当前 canonical 公开入口是 `build_research_account_snapshots`，已迁移两个 tools 消费者；`run_raw...` 仅在本文件内保留 `_build_research_account_snapshots` 别名以维持既有 monkeypatch 测试面，不恢复 zservices 私有 wrapper。
+- 已补 `tests/tools/test_tools_large_file_governance.py::test_tools_do_not_reimport_retired_private_zservices_symbols`，防止 tools 重新导入该退役私有符号。
+- 本批不改 CLI 参数、不改默认值、不改 compare 模式、不改 runtime status 路径、不改 sandbox 输出路径、不改 replay/offline eval/paper trading 语义，不写正式 latest/history/manifest。
+- 相关 Docker/app 验证：`ruff` 通过；`test_run_raw_intent_vs_formal_long_window_compare.py`、`test_tools_large_file_governance.py`、`test_trading_direct_consumer_guard.py` 共 23 个测试通过；`git diff --check` 通过。
+- 回滚方式：如后续发现 helper 抽取影响续跑 fingerprint，不使用破坏性 Git 操作，按本批补丁反向恢复 `main()` 内联组装，并移除新增测试。
+
+#### tools 第 5 批执行结果（北京时间 2026-06-22 18:46）
+
+- 已继续治理 `tools/run_raw_intent_vs_formal_long_window_compare.py` 的 runtime/result payload 壳层。
+- 本批 no-write 复核结论：候选块只负责 `main()` 中的运行状态 JSON 与最终结果 `inputs` 组装，不涉及 replay、offline eval、paper trading、adapter、compare 计算或写盘路径。
+- 已将初始 runtime status payload 抽成 `_build_initial_runtime_state`，把 `status/phase/pid/lock_path/sandbox_root/snapshot_root/compare_fingerprint/inputs/facts_only` 字段集中可测。
+- 已将最终输出的 `inputs` 字段抽成 `_build_result_inputs`，保持 start/end、snapshot/sandbox root、trader types、compare/resume mode、segment mode、prepare mode、initial cash、request source、fingerprint、frozen raw root 和 bootstrap source/mode 不变。
+- 已补 `tests/tools/test_run_raw_intent_vs_formal_long_window_compare.py::test_build_initial_runtime_state_keeps_runtime_contract` 与 `test_build_result_inputs_keeps_output_contract`。
+- 本批不改 CLI 参数、不改默认值、不改 runtime status 路径、不改 sandbox 输出路径、不改 replay/offline eval/paper trading/compare 语义，不写正式 latest/history/manifest。
+- 相关 Docker/app 验证：`ruff` 通过；`test_run_raw_intent_vs_formal_long_window_compare.py`、`test_tools_large_file_governance.py`、`test_trading_direct_consumer_guard.py` 共 25 个测试通过；`git diff --check` 通过。
+
+#### tools 第 6 批执行结果（北京时间 2026-06-22 18:48）
+
+- 已继续治理 `tools/run_raw_intent_vs_formal_long_window_compare.py` 的最终结果 `window` 摘要壳层。
+- 本批将交易日/快照日窗口摘要抽成 `_build_window_summary`，只汇总 `calendar_trading_day_count/calendar_first_day/calendar_last_day/snapshot_day_count/snapshot_first_day/snapshot_last_day`。
+- 已补 `tests/tools/test_run_raw_intent_vs_formal_long_window_compare.py::test_build_window_summary_keeps_output_contract`，锁定该只读输出字段。
+- 本批不改交易日解析、不改 snapshot 收集、不改 compare 计算、不改 sandbox 输出路径，不写正式 latest/history/manifest。
+- 相关 Docker/app 验证：`ruff` 通过；`test_run_raw_intent_vs_formal_long_window_compare.py`、`test_tools_large_file_governance.py`、`test_trading_direct_consumer_guard.py` 共 26 个测试通过；`git diff --check` 通过。
+
+#### tools 第 7 批执行结果（北京时间 2026-06-22 18:50）
+
+- 已继续治理 `tools/run_raw_intent_vs_formal_long_window_compare.py` 的最终结果 `compare_plan_roots` 与 `diagnostics` 壳层。
+- 本批 no-write 复核结论：两个候选块只负责最终 JSON 读板字段，不控制 replay、adapter、offline eval、paper trading 或 compare 执行，也不写正式产物。
+- 已将 `compare_plan_roots` 抽成 `_build_compare_plan_roots_payload`，保持 formal resolved root、raw root、adapter summary、raw root source/validation、frozen incumbents 和 initial account snapshot path 字段不变。
+- 已将最终 `diagnostics` 抽成 `_build_result_diagnostics_payload`，保持 resume mode、formal generation blockers、round2 snapshot build monitor、lock/runtime status path，并继续合并 compare 结果里的 diagnostics。
+- 已补 `tests/tools/test_run_raw_intent_vs_formal_long_window_compare.py::test_build_compare_plan_roots_payload_keeps_output_contract` 与 `test_build_result_diagnostics_payload_keeps_output_contract`。
+- 本批不改 compare 计算、不改 sandbox 输出路径、不改 runtime status 路径、不写正式 latest/history/manifest。
+- 相关 Docker/app 验证：`ruff` 通过；`test_run_raw_intent_vs_formal_long_window_compare.py`、`test_tools_large_file_governance.py`、`test_trading_direct_consumer_guard.py` 共 28 个测试通过；`git diff --check` 通过。
+
+#### tools 第 8 批执行结果（北京时间 2026-06-22 18:53）
+
+- 已继续治理 `tools/run_raw_intent_vs_formal_long_window_compare.py` 的最终结果 `round1/round2/formal/raw` 输出壳层。
+- 本批 no-write 复核结论：这些候选块只读取已完成的 replay/paper/compare 结果并组装最终 JSON，不控制 replay、adapter、offline eval、paper trading 或 compare 执行。
+- 已将 `round1` 输出抽成 `_build_round1_payload`，保持 replay、plan root、paper metrics 和 paper payload path 字段不变；其中 `paper_metrics` 继续复用原 `_extract_metrics` 口径。
+- 已将 `round2` 输出抽成 `_build_round2_payload`，保持 snapshot build、replay 和 plan root 字段不变。
+- 已将 `formal/raw` 输出抽成 `_build_compare_side_payload`，保持 metrics 与 report 字段不变，并保留原 `report` 非 dict 时回退 `{"status": "error"}` 的语义。
+- 已补 `tests/tools/test_run_raw_intent_vs_formal_long_window_compare.py::test_build_round_payloads_keep_output_contract` 与 `test_build_compare_side_payload_keeps_report_fallback`。
+- 本批不改 compare 计算、不改 replay/offline eval/paper trading 语义、不改 sandbox 输出路径、不写正式 latest/history/manifest。
+- 相关 Docker/app 验证：`ruff` 通过；`test_run_raw_intent_vs_formal_long_window_compare.py`、`test_tools_large_file_governance.py`、`test_trading_direct_consumer_guard.py` 共 30 个测试通过；`git diff --check` 通过。
+
+#### tools 第 9 批执行结果（北京时间 2026-06-22 18:56）
+
+- 已治理 `tools/diagnostics/build_selection_score_saturation_diagnostics.py` 的 `build_report()` 顶层 payload 壳层。
+- 本批 no-write 复核结论：候选块只组织已经算出的 snapshot/plan/default-plan/score-return 诊断结果，不改分数统计、score-return 标定、candidate diff、readiness 或 formal review 逻辑。
+- 已将报告输入字段抽成 `_build_report_inputs`，保持 snapshot root、plan root、extra plan roots、reset archive、recursive extra root、forward return、stock daily root、horizon、min samples、cost floor、max snapshots 和 max plan days 字段不变。
+- 已将顶层报告 dict 抽成 `_build_report_payload`，保持 schema/status/diagnostics_only/no_behavior_change、各诊断块、formal score change review、candidate diff precheck、readiness、interpretation 和 forbidden reads 不变。
+- 已补 `tests/tools/test_build_selection_score_saturation_diagnostics.py::test_build_report_inputs_keeps_output_contract` 与 `test_build_report_payload_keeps_readonly_top_level_contract`。
+- 本批不改 selector registry、不改 RL latest/history/manifest、不改订单/仓位/正式计划、不改 score-return 计算或候选计划 diff 写盘路径。
+- 相关 Docker/app 验证：`ruff` 通过；`test_build_selection_score_saturation_diagnostics.py`、`test_tools_large_file_governance.py`、`test_trading_direct_consumer_guard.py` 共 12 个测试通过；`git diff --check` 通过。
+
+#### tools 第 10 批执行结果（北京时间 2026-06-22 18:58）
+
+- 已继续治理 `tools/diagnostics/build_selection_score_saturation_diagnostics.py` 的报告只读说明块。
+- 本批 no-write 复核结论：`interpretation` 和 `forbidden_reads` 只用于人读报告解释，不参与分数统计、score-return 标定、candidate diff、readiness、formal review 或任何写盘。
+- 已将 `interpretation` 抽成 `_build_report_interpretation`，保持 raw/effective/open interval/micro-turnover/score-return 读法、`formal_behavior_changed=False` 和 `recommended_next_action` 不变。
+- 已将 `forbidden_reads` 抽成 `_build_report_forbidden_reads`，保持“不得读作 selector adopt 证据、订单/仓位变化、RL reward/observation/action/training label 变化”的红线不变。
+- 已补 `tests/tools/test_build_selection_score_saturation_diagnostics.py::test_build_report_readonly_guidance_blocks_behavior_reads`。
+- 本批不改 selector registry、不改 RL latest/history/manifest、不改订单/仓位/正式计划、不改 score-return 计算或候选计划 diff 写盘路径。
+- 相关 Docker/app 验证：`ruff` 通过；`test_build_selection_score_saturation_diagnostics.py`、`test_tools_large_file_governance.py`、`test_trading_direct_consumer_guard.py` 共 13 个测试通过；`git diff --check` 通过。
+
+#### tools 第 11 批执行结果（北京时间 2026-06-22 19:00）
+
+- 已继续治理 `tools/diagnostics/build_selection_score_saturation_diagnostics.py` 的 readiness 状态选择逻辑。
+- 本批 no-write 复核结论：`_build_readiness` 只产生只读诊断状态、原因和下一步建议，不改正式 TradingPolicy、selector、订单、仓位或任何写盘。
+- 已将 hysteresis readiness 的状态/原因选择抽成 `_resolve_hysteresis_readiness_status`，保持无样本、forward 弱、small-gap、证据不足四个分支的状态和原因不变。
+- 已将 readiness 的 `next_action` 映射抽成 `_readiness_next_action`，保持 shadow design、cost coverage review、keep monitoring 三类建议不变。
+- 已补 `tests/tools/test_build_selection_score_saturation_diagnostics.py::test_resolve_hysteresis_readiness_status_keeps_branch_contract` 与 `test_readiness_next_action_keeps_status_mapping`。
+- 本批不改 selector registry、不改 RL latest/history/manifest、不改订单/仓位/正式计划、不改 score-return 计算或候选计划 diff 写盘路径。
+- 相关 Docker/app 验证：`ruff` 通过；`test_build_selection_score_saturation_diagnostics.py`、`test_tools_large_file_governance.py`、`test_trading_direct_consumer_guard.py` 共 15 个测试通过；`git diff --check` 通过。
+
+#### tools 第 12 批执行结果（北京时间 2026-06-22 19:03）
+
+- 已继续治理 `tools/diagnostics/build_selection_score_saturation_diagnostics.py` 的 plan stats 中 `micro_turnover` summary 壳层。
+- 本批 no-write 复核结论：该块只读取 `_collect_plan_micro_turnover_pairs` 已写入的统计字段，做 median/rate/preview 组装；不改变配对样本收集、阈值、正式计划或任何写盘。
+- 已将 `micro_turnover` 子字典抽成 `_summarize_micro_turnover_stats`，保持 pair count、missing score count、gap median/min/rate、negative gap、near full score count、cost coverage 说明和 samples preview 截断规则不变。
+- 已补 `tests/tools/test_build_selection_score_saturation_diagnostics.py::test_summarize_micro_turnover_stats_keeps_output_contract`。
+- 本批不改 selector registry、不改 RL latest/history/manifest、不改订单/仓位/正式计划、不改 score-return 计算或候选计划 diff 写盘路径。
+- 相关 Docker/app 验证：`ruff` 通过；`test_build_selection_score_saturation_diagnostics.py`、`test_tools_large_file_governance.py`、`test_trading_direct_consumer_guard.py` 共 16 个测试通过；`git diff --check` 通过。
+
+#### `build_selection_score_saturation_diagnostics.py` 当前收口状态（北京时间 2026-06-22 19:05）
+
+- 当前状态：已完成一轮低风险 report/readiness/summary 壳层治理，可暂时接受现状。
+- 已完成拆薄范围：
+  - stdout summary：`_build_summary_lines`；
+  - `build_report()` 顶层 inputs/payload：`_build_report_inputs`、`_build_report_payload`；
+  - 只读解释与禁止误读边界：`_build_report_interpretation`、`_build_report_forbidden_reads`；
+  - readiness 状态选择：`_resolve_hysteresis_readiness_status`、`_readiness_next_action`；
+  - plan stats 的 `micro_turnover` summary：`_summarize_micro_turnover_stats`。
+- 保留不继续机械拆的范围：
+  - score-return 统计、calibration stability、candidate lane preview、candidate plan diff precheck、隔离候选计划生成前置检查。
+- 保留原因：
+  - 这些范围虽然仍有体量，但更接近诊断算法、候选计划 diff 边界或只读实验口径；继续拆分需要逐段证明不会改变 score-return、candidate diff、formal signoff 或隔离输出路径。
+  - 当前低风险收益已主要兑现：报告输出字段、readiness、summary 和只读边界已有直接测试保护。
+- 后续条件：
+  - 只有在需要改 score-return / candidate diff 时，再单独 no-write 复核并拆相邻纯函数。
+  - 禁止为了降行数继续拆到 selector registry、正式计划、RL latest/history/manifest、订单或仓位相关边界。
+
 ### 第 4 批：只读路径解析和 context 拆薄
 
 优先对象：
@@ -699,6 +855,21 @@ docker compose exec -T app sh -lc "cd /app && pytest --no-cov tests/unit/zservic
   - hard prune 业务阈值；
   - research-only 边界。
 
+#### `run_optuna_research_once.py` 当前暂停壳层治理状态（北京时间 2026-06-22 19:06）
+
+- 当前状态：暂停在本 goal 内继续做普通 parser/report 壳层治理。
+- no-write 复核结论：
+  - `tools/run_optuna_research_once.py`、`tests/tools/test_run_optuna_research_once_tail_objective_tests.py`、`tests/tools/test_run_optuna_research_once_tail_tests.py` 当前已有实质脏改；
+  - 现有改动新增 `formal_money_primary_v1/formal_money_hold_primary_v1` 下 severe after-fee + fill collapse hard prune；
+  - 该改动影响 research objective / secondary acceptance / hard prune 语义，不是单纯 parser/report/payload 拆薄。
+- 暂停原因：
+  - 继续在同文件叠加壳层治理，会混淆“大文件治理”与“研究目标门禁语义变更”的验证边界；
+  - 该文件涉及 RL research-only 训练搜索，虽然不写正式 latest/history/manifest，但仍需要单独确认 objective、prune、best trial selection 和测试期望。
+- 后续处理：
+  - 先把当前 hard prune 改动作为独立语义批次完成验证；
+  - 验证通过并稳定后，再回到 parser/report 壳层拆薄；
+  - 本 goal 内不得为了降行数改 objective 权重、hard prune 阈值、secondary acceptance 语义或训练调用边界。
+
 ### 7.4 `run_rl_training_from_schedule.py`
 
 - 当前作用：正式周期训练 schedule CLI。
@@ -732,6 +903,49 @@ docker compose exec -T app sh -lc "cd /app && pytest --no-cov tests/unit/zservic
   - registry/manifest；
   - shared dataset cache 的写入和清理语义。
 
+#### `stock_selector_quality_repair_flow_helpers.py` CLI parser 壳层治理结果（北京时间 2026-06-22 19:15）
+
+- 本批 no-write 复核结论：该文件当前 Git 已跟踪且未脏；`run_stock_selector_quality_repair.py` 通过旧 `_build_parser` 入口消费 parser，测试已锁定默认值和 CLI 参数映射。
+- 已将 `_build_parser` 中混合的参数声明拆为同文件内部 helper：
+  - `_add_selector_repair_core_cli_args`
+  - `_add_selector_repair_retrain_experiment_cli_args`
+  - `_add_selector_repair_feature_experiment_cli_args`
+  - `_add_selector_repair_label_experiment_cli_args`
+  - `_add_selector_repair_retrain_control_cli_args`
+  - `_add_selector_repair_maintenance_cli_args`
+- 本批只整理 CLI 参数声明结构；后续同批继续把 feature experiment 参数和 label experiment 参数拆为独立内部 helper，不改参数名、默认值、choices、action、返回码、写盘路径、训练参数、selector retrain/adopt、registry、manifest/latest/history 或 factor matrix current production。
+- 已补 `tests/unit/tools/test_run_stock_selector_quality_repair.py::test_stock_selector_quality_repair_parser_group_helpers_stay_internal`，确认新增分组 helper 不暴露到旧 CLI 兼容面，避免把内部拆分误当成新的公共 API。
+- 回滚方式：还原 `tools/stock_selector_quality_repair_flow_helpers.py`、`tests/unit/tools/test_run_stock_selector_quality_repair.py` 与本节记录即可；不涉及 runtime 数据或模型产物回滚。
+
+#### `stock_selector_quality_repair_flow_helpers.py` experiment accounting 壳层治理结果（北京时间 2026-06-22 19:20）
+
+- 本批 no-write 复核结论：`_build_experiment_accounting` 属于 selector repair report 的实验归因摘要，只读组装 label/factor/scope 变化说明，不执行 retrain、adopt、registry、manifest 或 factor matrix current production。
+- 已将重复的 scope delta trader 提取逻辑抽成 `_collect_scope_delta_traders`，保持排序和 `_scope_node_has_delta` 判定口径不变。
+- 后续同批继续将 label / feature-set experiment 输入归一化抽成 `_normalize_experiment_accounting_label_payload` 与 `_normalize_experiment_accounting_feature_set_payload`，保持 report 字段和原始 sample half-life 值不变。
+- 后续同批继续将 label change item 构造抽成 `_build_experiment_accounting_label_change_item`，保持 preset label、manual label 和 no-change 三类输出不变。
+- 后续同批继续将 global factor change item 构造抽成 `_build_experiment_accounting_global_factor_change_item`，保持 excluded feature groups / features 输出不变。
+- 后续同批继续将 per-trader scope adjustment change item 构造抽成 `_build_experiment_accounting_scope_change_item`，保持 changed_traders 顺序与 scope_ids_by_trader 映射不变。
+- 后续同批继续将 feature scope preset 与 candidate feature-set change item 构造抽成 `_build_experiment_accounting_feature_scope_change_item` / `_build_experiment_accounting_feature_set_change_item`，保持 preset code、manual fallback code 与 feature_set_version 输出不变。
+- 已补 `tests/unit/tools/test_run_stock_selector_quality_repair.py::test_collect_scope_delta_traders_keeps_sorted_delta_contract`，锁定沿用 `_scope_node_has_delta` 既有口径识别 delta 节点并按 trader 名排序。
+- 已补 `tests/unit/tools/test_run_stock_selector_quality_repair.py::test_normalize_experiment_accounting_payloads_keep_report_inputs`，锁定 label / feature-set 输入归一化规则。
+- 已补 `tests/unit/tools/test_run_stock_selector_quality_repair.py::test_build_experiment_accounting_label_change_item_keeps_contract`，锁定 label change item 输出契约。
+- 已补 `tests/unit/tools/test_run_stock_selector_quality_repair.py::test_build_experiment_accounting_global_factor_change_item_keeps_contract`，锁定 global factor change item 输出契约。
+- 已补 `tests/unit/tools/test_run_stock_selector_quality_repair.py::test_build_experiment_accounting_scope_change_item_keeps_contract`，锁定 per-trader scope adjustment 输出契约。
+- 已补 `tests/unit/tools/test_run_stock_selector_quality_repair.py::test_build_experiment_accounting_feature_scope_change_item_keeps_contract`，锁定 feature scope preset 输出契约。
+- 已补 `tests/unit/tools/test_run_stock_selector_quality_repair.py::test_build_experiment_accounting_feature_set_change_item_keeps_contract`，锁定 candidate feature-set preset/manual 输出契约。
+- 本批不改 `experiment_accounting` 输出字段、不改 evidence_strength、不改 change_items、不改 report decision、不改 selector 训练、adopt 或正式 registry。
+- 回滚方式：还原 `tools/stock_selector_quality_repair_flow_helpers.py`、`tests/unit/tools/test_run_stock_selector_quality_repair.py` 与本节记录即可；不涉及 runtime 数据或模型产物回滚。
+
+#### `stock_selector_quality_repair_flow_helpers.py` report/context 契约护栏治理结果（北京时间 2026-06-22 21:33）
+
+- 本批 no-write 复核结论：report path、retrain fields、acceptance evidence paths、core fields 与 delivery fields 已有函数边界，继续机械拆分收益低于补契约护栏。
+- 已补 `tests/unit/tools/test_run_stock_selector_quality_repair.py::test_selector_quality_repair_report_path_and_retrain_fields_keep_contract`，锁定 report 输入路径、trader list、retrain feature/label/paired-control 字段。
+- 已补 `tests/unit/tools/test_run_stock_selector_quality_repair.py::test_selector_quality_repair_acceptance_evidence_paths_do_not_reuse_manifest_history`，锁定 facts-only 未重训场景不得复用 manifest 旧质量证据路径，只展示本次 refresh/retrain 明确产出的证据路径。
+- 已补 `tests/unit/tools/test_run_stock_selector_quality_repair.py::test_selector_quality_repair_report_core_and_delivery_fields_keep_contract`，锁定 core/delivery 顶层字段、质量证据路径透传、weekly/factor 状态与 delivery payload。
+- 本批 fallback 判断修正：只读报告也不应拿 manifest 旧证据冒充当前报告证据；当前已退役 manifest evidence path fallback。报告宁可显示本次没有质量证据，也不复用旧证据造成读板污染。
+- 本批不改 selector 训练、不改 adopt、不改 registry、不改 manifest/latest/history、不改 factor matrix current production、不改 evidence/adopt 判定逻辑；仅修正 report 证据路径来源口径。
+- 回滚方式：还原 `tools/stock_selector_quality_repair_flow_helpers.py`、`tests/unit/tools/test_run_stock_selector_quality_repair.py` 与本节记录即可；不涉及 runtime 数据或模型产物回滚。
+
 ### 7.6 `rl_manual_compat_runtime_helpers.py`
 
 - 当前作用：手工正式训练兼容 runtime helper。
@@ -748,6 +962,62 @@ docker compose exec -T app sh -lc "cd /app && pytest --no-cov tests/unit/zservic
   - manifest/latest/history；
   - activity task 真实写入语义。
 
+#### `rl_manual_compat_runtime_helpers.py` progress payload 壳层治理结果（北京时间 2026-06-22 19:27）
+
+- 本批 no-write 复核结论：该文件当前 Git 已跟踪且未脏；`_build_progress_payload` 只组装 facts-only 训练进度读板 payload，不启动训练、不选择 schedule、不写 registry、不改 manifest/latest/history。
+- 已将 progress 的完成量/总量/百分比归一化抽成 `_resolve_progress_units`，保持原有规则：`total_units` 至少为 1，`completed_units` 截断到 `[0,total]`，`progress_pct` 保留两位小数。
+- 已补 `tests/unit/test_run_rl_high_budget_training.py::test_resolve_progress_units_clamps_bounds_and_pct`，锁定负数、超上限和三分之一进度边界。
+- 本批不改 progress 写盘路径、不改 active training task 更新、不改终态回执、不改训练参数、reward、observation、action、registry、manifest/latest/history 或正式训练入口。
+- 回滚方式：还原 `tools/rl_manual_compat_runtime_helpers.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本节记录即可；不涉及 runtime 数据或模型产物回滚。
+
+#### `rl_manual_compat_runtime_helpers.py` trader report metrics 壳层治理结果（北京时间 2026-06-22 19:31）
+
+- 本批 no-write 复核结论：`_build_trader_report` 仍需要读取 manifest/registry/monthly/evaluation facts，不能整体拆动；其中 `metrics` 子块只是整理已读 eval 和 monthly summary 字段，可低风险抽纯函数。
+- 已将 trader report 的 `metrics` 子字典抽成 `_build_trader_report_metrics`，保持 profitability、positive_day_rate、trade_win_rate、risk_adjusted_return、max_drawdown、turnover_cost_ratio、profitability_after_fee、offline_eval_window_average_return_20d、profitable_month_ratio_20d 字段不变。
+- 已补 `tests/unit/test_run_rl_high_budget_training.py::test_build_trader_report_metrics_keeps_eval_and_monthly_contract`，锁定 eval/monthly 输入到 report metrics 的字段映射。
+- 本批不改模型晋级判断、不改 registry write gate、不改 bootstrap incumbent、不改 manifest/latest/history、不改训练参数、reward、observation、action 或正式训练入口。
+- 回滚方式：还原 `tools/rl_manual_compat_runtime_helpers.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本节记录即可；不涉及 runtime 数据或模型产物回滚。
+
+#### `rl_manual_compat_runtime_helpers.py` success report identity 壳层治理结果（北京时间 2026-06-22 19:27）
+
+- 本批 no-write 复核结论：`_build_high_budget_success_report` 是成功报告纯组装；顶层 identity 字段只描述 batch、路径、时间、trader 列表和 inner batch 指针，不决定训练成败、晋级或 registry 写入。
+- 已将 success report 顶层 identity 字段抽成 `_build_high_budget_success_report_identity`，保持 `status/facts_only/batch_id/tool/mode/dry_run/started_at_utc/finished_at_utc/trader_types/base_schedule_path/generated_schedule_path/generated_schedule_paths/inner_batch_result_path/inner_batch_id/inner_batches` 字段不变。
+- 已补 `tests/unit/test_run_rl_high_budget_training.py::test_build_high_budget_success_report_identity_keeps_inner_batch_pointer_contract`，锁定单 inner batch 时保留指针、多 inner batch 时顶层指针为空的原有规则。
+- 本批不改 final execution、不改 pass reports、不改 acceptance summary、不改模型晋级、registry write gate、manifest/latest/history、训练参数、reward、observation、action 或正式训练入口。
+- 回滚方式：还原 `tools/rl_manual_compat_runtime_helpers.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本节记录即可；不涉及 runtime 数据或模型产物回滚。
+
+#### `rl_manual_compat_runtime_helpers.py` success report preflight sections 壳层治理结果（北京时间 2026-06-22 19:35）
+
+- 本批 no-write 复核结论：`_build_high_budget_success_report` 中的 preflight/readout sections 只把已经计算出的 preflight、market env、plan input consistency、selector quality quickcheck、screening、paired diagnostic 摘要写入最终报告，不改变任何阻断条件或训练行为。
+- 已将这组六个 readout section 抽成 `_build_high_budget_success_report_preflight_sections`，保持字段名和 payload 来源不变。
+- 已补 `tests/unit/test_run_rl_high_budget_training.py::test_build_high_budget_success_report_preflight_sections_keeps_payload_contract`，锁定六个 section 的输出字段。
+- 本批不改 preflight block 条件、不改 screening/paired diagnostic 执行、不改 final execution、不改 pass reports、不改 acceptance summary、不改模型晋级、registry、manifest/latest/history、训练参数、reward、observation、action 或正式训练入口。
+- 回滚方式：还原 `tools/rl_manual_compat_runtime_helpers.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本节记录即可；不涉及 runtime 数据或模型产物回滚。
+
+#### `rl_manual_compat_runtime_helpers.py` success report diagnostics sections 壳层治理结果（北京时间 2026-06-22 19:38）
+
+- 本批 no-write 复核结论：`_build_high_budget_success_report` 中 execution / passes / search reuse / training-vs-live / acceptance summary 都是已完成结果的只读报告 section，不改变子报告算法和训练行为。
+- 已将这些 report section 抽成 `_build_high_budget_success_report_diagnostics_sections`，保持 `execution/passes/training_schedule_profile_audit/per_trader_min_profile/search_reuse_diagnostics/training_vs_live_metric_summary/acceptance_summary` 字段不变。
+- 已补 `tests/unit/test_run_rl_high_budget_training.py::test_build_high_budget_success_report_diagnostics_sections_keeps_payload_contract`，锁定关键字段映射和 acceptance summary。
+- 本批不改 final execution 计算、不改 pass reports、不改 search reuse 诊断算法、不改 training-vs-live 口径、不改 acceptance summary 逻辑、不改模型晋级、registry、manifest/latest/history、训练参数、reward、observation、action 或正式训练入口。
+- 回滚方式：还原 `tools/rl_manual_compat_runtime_helpers.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本节记录即可；不涉及 runtime 数据或模型产物回滚。
+
+#### `rl_manual_compat_runtime_helpers.py` failure/preflight base report 壳层治理结果（北京时间 2026-06-22 20:42）
+
+- 本批 no-write 复核结论：`_build_high_budget_pass_failure_report` 与 `_build_high_budget_preflight_block_report` 共享基础 report 字段，均为 facts-only 输出组装，不改变 pass failure 判定、preflight block 条件、训练命令、schedule 或 registry 写入。
+- 已将共享字段抽成 `_build_high_budget_report_base_fields`，保持 `status/facts_only/batch_id/tool/reason/trader_types/base_schedule_path/generated_schedule_path/preflight/market_env_daily_facts_preflight/plan_input_consistency_preflight` 输出不变。
+- 已补 `tests/unit/test_run_rl_high_budget_training.py::test_build_high_budget_report_base_fields_keep_shared_contract`，锁定基础 report 字段契约。
+- 本批不改 preflight block 条件、不改 pass failure exit kwargs、不改 receipt、progress、summary、不改模型晋级、registry、manifest/latest/history、训练参数、reward、observation、action 或正式训练入口。
+- 回滚方式：还原 `tools/rl_manual_compat_runtime_helpers.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本节记录即可；不涉及 runtime 数据或模型产物回滚。
+
+#### `rl_manual_compat_runtime_helpers.py` exit control fields 壳层治理结果（北京时间 2026-06-22 21:22）
+
+- 本批 no-write 复核结论：`_build_high_budget_pass_failure_exit_kwargs` 与 `_build_high_budget_preflight_block_exit_kwargs_from_args` 共享 receipt、last event、generated schedule path、emit flags 与 exit code 字段，均为返回给上层退出处理的 kwargs 片段，不执行退出、不写 receipt、不更新 progress。
+- 已将共享字段抽成 `_build_high_budget_exit_control_fields`，保持 `generated_schedule_path/receipt_id/last_event/last_event_detail/exit_code/receipt_payload_extra/emit_receipt/emit_summary` 输出不变，其中 `generated_schedule_path` 仍保持 `Path` 对象。
+- 已补 `tests/unit/test_run_rl_high_budget_training.py::test_build_high_budget_exit_control_fields_keep_shared_contract`，锁定 exit control 字段契约。
+- 本批不改 pass failure/preflight block 判定、不改 receipt 写入、不改 progress 更新、不改 terminal summary、不改模型晋级、registry、manifest/latest/history、训练参数、reward、observation、action 或正式训练入口。
+- 回滚方式：还原 `tools/rl_manual_compat_runtime_helpers.py`、`tests/unit/test_run_rl_high_budget_training.py` 与本节记录即可；不涉及 runtime 数据或模型产物回滚。
+
 ### 7.7 `rl_training_schedule_audit_helpers.py`
 
 - 当前作用：训练 schedule 审计、输入一致性、prewarm、style divergence helper。
@@ -762,6 +1032,22 @@ docker compose exec -T app sh -lc "cd /app && pytest --no-cov tests/unit/zservic
   - offline eval 直连；
   - post-eval cloud review；
   - 正式训练调度相邻语义。
+
+#### `rl_training_schedule_audit_helpers.py` 当前暂停壳层治理状态（北京时间 2026-06-22 19:31）
+
+- 当前状态：暂停在本 goal 内继续做普通 report/summary 壳层治理。
+- no-write 复核结论：
+  - `tools/rl_training_schedule_audit_helpers.py` 当前已有较大脏改；
+  - 现有改动新增 curriculum window design preflight，并把该 preflight 接入 `_build_training_preflight_bundle` 阻断链路；
+  - 同一 diff 还调整了 `_build_prewarm_trader_symbol_inputs` 的默认 `window_days/window_size/min_rows_required`；
+  - 这些都属于训练前置检查和预热默认窗口语义，不是单纯 report/payload 拆薄。
+- 暂停原因：
+  - 继续叠加大文件治理会混淆“训练课程窗口设计语义变更”和“壳层拆分”的验证边界；
+  - 该文件靠近正式训练 schedule、preflight block 和训练输入准备，必须作为独立训练前置语义批次验证。
+- 后续处理：
+  - 先把当前 curriculum/prewarm 改动作为独立语义批次完成验证；
+  - 验证通过并稳定后，再回到只读 audit summary / style divergence report 壳层治理；
+  - 本 goal 内不得为了降行数改 training schedule 默认值、preflight block 条件或训练输入窗口。
 
 ## 8. 允许顺手优化的范围
 

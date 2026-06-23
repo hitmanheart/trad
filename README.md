@@ -422,9 +422,10 @@
 - 可插拔外挂能力入口（Pandera / RL Optuna / LGBM Optuna / QuantStats）：`docs/howto/optional_capabilities_entrypoints.md`
   - 固定查看命令：`python tools/diagnostics/show_capability_status.py --json`
   - UI 入口：侧边栏 `系统工具 -> 外挂能力看板`
-  - 高预算 4-trader RL Optuna 前置检查：`python tools/diagnostics/check_rl_optuna_batch_readiness.py --json`
+  - 较重 `4-trader` RL Optuna 研究前置检查：`python tools/diagnostics/check_rl_optuna_batch_readiness.py --json`
   - 运行中 RL Optuna batch 进度：`python tools/diagnostics/show_rl_optuna_batch_progress.py --json`
   - 只读产物：`runtime_data/tmp/capability_status_overview.json`、`runtime_data/tmp/rl_optuna_batch_readiness.json`、`runtime_data/tmp/rl_optuna_batch_progress.json`
+    - 读法补充：`rl_optuna_batch_progress.json` 只是显式 `--write-json` 刷出来的只读快照，不保证自动跟随当前 batch；读取前先刷新，并核对 `batch.batch_id` 与 `generated_at_utc`。
   - 入口红线：
     - `Optuna (RL)` 与 `Optuna (LGBM)` 当前都是 `research-only`，默认关闭，只能显式触发。
     - Optuna 结果不能直接理解成正式冠军、正式 selector current 或可直接替换 current 的模型。

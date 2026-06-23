@@ -1296,7 +1296,7 @@ def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries:
             "job_key": "rl_manual_compat_training",
             "job_name_en": "RL Manual Formal Batch",
             "job_name_zh": "RL 手工正式训练",
-            "business_meaning_zh": "手工触发正式训练批次，允许按需要放大训练量或指定 trader，但不再维护第二套高预算训练入口。",
+            "business_meaning_zh": "手工触发正式训练批次，允许按需要放大训练量或指定 trader，但不再维护第二套独立训练主链；旧 high_budget 只按兼容别名理解。",
             "frequency": "人工触发",
             "cron": "-",
             "last_started_at": _normalize_utc_text(

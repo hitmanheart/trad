@@ -31,6 +31,11 @@ _RETIRED_UTILITY_TOOL_PATHS = (
 _RETIRED_RL_TRAINING_SCHEDULE_AUDIT_HELPERS = {
     "_selected_schedule_lanes",
 }
+_RETIRED_PRIVATE_ZSERVICES_IMPORTS = {
+    "zservices.trading.max_position_size_offline_compare_service": {
+        "_build_research_account_snapshots",
+    },
+}
 
 
 def test_large_tools_stay_explicitly_classified() -> None:
@@ -91,5 +96,25 @@ def test_retired_rl_training_schedule_audit_helpers_stay_removed() -> None:
                 violations.append(f"{path.as_posix()}:{node.lineno}: definition {node.name}")
         elif isinstance(node, ast.Constant) and node.value in _RETIRED_RL_TRAINING_SCHEDULE_AUDIT_HELPERS:
             violations.append(f"{path.as_posix()}:{node.lineno}: exported retired helper {node.value}")
+
+    assert violations == []
+
+
+def test_tools_do_not_reimport_retired_private_zservices_symbols() -> None:
+    root = Path(__file__).resolve().parents[2]
+    violations: list[str] = []
+    for path in sorted((root / "tools").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.as_posix())
+        rel = path.relative_to(root).as_posix()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            module = str(node.module or "")
+            retired_names = _RETIRED_PRIVATE_ZSERVICES_IMPORTS.get(module)
+            if not retired_names:
+                continue
+            for alias in node.names:
+                if alias.name in retired_names:
+                    violations.append(f"{rel}:{node.lineno}: {module}.{alias.name}")
 
     assert violations == []

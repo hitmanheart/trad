@@ -693,7 +693,7 @@ def _build_runtime_env(
     )
     env = _SeatPortfolioEnv(
         symbol_to_df={str(sym): symbol_to_df[str(sym)] for sym in active_symbols},
-        window_size=max(1, int(meta.get("window_size") or 30)),
+        window_size=max(1, int(meta.get("window_size") or 20)),
         initial_balance=float(max(1.0, float(initial_balance or 1.0))),
         trader_id=f"{str(bundle.get('entry', {}).get('trader_type') or 'unknown')}_rl_serving",
         seed=int(meta.get("seed") or 42),

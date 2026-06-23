@@ -17,9 +17,17 @@ _ACTION_CONFIG = {
     "REDUCE": {"title": "🟠 减仓", "color": "orange", "icon": "⬇️"},
     "ADD": {"title": "🟢 增仓", "color": "green", "icon": "⬆️"},
     "NEW": {"title": "🟢 新建仓", "color": "green", "icon": "🆕"},
-    "SWAP": {"title": "🔵 换仓", "color": "blue", "icon": "🔄"},
     "HOLD": {"title": "⚪ 持有", "color": "gray", "icon": "➖"},
 }
+
+
+def _to_float(value: object, default: float = 0.0) -> float:
+    try:
+        if value is None:
+            return default
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def render_orders_by_action(
@@ -88,9 +96,10 @@ def render_order_card(
             st.text(f"股票代码: {symbol}")
             if stock_name:
                 st.text(f"股票名称: {stock_name}")
-            st.text(f"当前仓位: {order.get('current_position', 0):.1%}")
-            st.text(f"订单目标仓位: {order.get('target_position', 0):.1%}")
-            st.text(f"订单仓位变化: {order.get('position_change', 0):.1%}")
+            st.text(f"订单股数: {int(_to_float(order.get('quantity') or order.get('shares')))}")
+            st.text(f"订单金额: ¥{_to_float(order.get('value')):,.2f}")
+            if order.get("price") not in {None, ""}:
+                st.text(f"参考价格: ¥{_to_float(order.get('price')):,.2f}")
 
         with col2:
             st.markdown("**风控信息**")

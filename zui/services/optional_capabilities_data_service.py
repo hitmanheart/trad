@@ -28,6 +28,10 @@ _RL_SIGNATURE_KEYS = (
     "policy_arch",
     "algo",
 )
+_RL_SIGNATURE_ALIGNED_STATUSES = {
+    "aligned_to_registry",
+    "research_isolated_signature_aligned",
+}
 
 
 def _repo_root() -> Path:
@@ -136,6 +140,8 @@ def _build_rl_optuna_incumbent_alignment(
         status = "missing_registry_entry"
     elif incumbent_source == "registry":
         status = "aligned_to_registry"
+    elif incumbent_source == "disabled_by_metadata":
+        status = "research_isolated_signature_aligned" if not mismatch_keys else "research_isolated_signature_mismatch"
     elif incumbent_source.startswith("registry_signature_mismatch"):
         status = "registry_signature_mismatch"
     elif incumbent_source.startswith("registry_missing_artifact_id"):
@@ -357,6 +363,9 @@ def _build_latest_optuna_batch_summary(
     registry_aligned_trader_count = sum(
         1 for item in trader_alignment_rows if str(item.get("status") or "") == "aligned_to_registry"
     )
+    signature_aligned_trader_count = sum(
+        1 for item in trader_alignment_rows if str(item.get("status") or "") in _RL_SIGNATURE_ALIGNED_STATUSES
+    )
     return {
         "status": str(payload.get("status") or "unknown"),
         "pointer_kind": str(pointer_kind),
@@ -386,6 +395,7 @@ def _build_latest_optuna_batch_summary(
             "effective_max_parallel_traders": int(payload.get("effective_max_parallel_traders") or 0),
             "aligned_best_trial_count": int(aggregate.get("aligned_best_trial_count") or 0),
             "registry_aligned_trader_count": int(registry_aligned_trader_count),
+            "signature_aligned_trader_count": int(signature_aligned_trader_count),
             "quality_gate_passed_count": int(aggregate.get("quality_gate_passed_count") or 0),
             "failed_traders": failed_traders,
             "incumbent_alignment_rows": trader_alignment_rows,
@@ -393,6 +403,7 @@ def _build_latest_optuna_batch_summary(
         "headline": (
             f"{'最近一次 RL Optuna 批量研究' if pointer_kind == 'last_batch' else '最近一次成功完成的 RL Optuna 批量研究'}：{str(payload.get('batch_id') or '-')}"
             f"｜completed={int(payload.get('completed_trader_count') or 0)}"
+            f"｜signature_aligned={int(signature_aligned_trader_count)}"
             f"｜registry_aligned={int(registry_aligned_trader_count)}"
             f"｜best_trial_aligned={int(aggregate.get('aligned_best_trial_count') or 0)}"
         ),
@@ -520,7 +531,7 @@ def _build_rl_optuna_batch_readiness(runtime_root: Path) -> dict[str, Any]:
         return {
             "status": "missing",
             "path": _normalize_path(last_path),
-            "headline": "当前还没有 RL Optuna 高预算批次 readiness 摘要。",
+            "headline": "当前还没有 RL Optuna 较重批次 readiness 摘要。",
         }
     latest_batch = payload.get("latest_optuna_batch") if isinstance(payload.get("latest_optuna_batch"), dict) else {}
     last_completed_batch = (
@@ -540,7 +551,7 @@ def _build_rl_optuna_batch_readiness(runtime_root: Path) -> dict[str, Any]:
         "generated_at_utc": str(payload.get("generated_at_utc") or ""),
         "readiness_batch_source": str(payload.get("readiness_batch_source") or ""),
         "headline": (
-            f"RL Optuna 高预算批次 readiness：{str(payload.get('status') or 'unknown')}"
+            f"RL Optuna 较重批次 readiness：{str(payload.get('status') or 'unknown')}"
             f"｜batch={str(latest_batch.get('batch_id') or '-')}"
             f"｜scheduler_iofast={str(scan.get('status') or '-')}"
         ),

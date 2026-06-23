@@ -17,6 +17,7 @@ from zui.pages.trading_plan_page import (
     TradingPlanPage,
     _build_distribution_plan_adjustment_readout,
     _build_distribution_t_track_formal_pre_review_readout,
+    _build_executable_order_summary_rows,
     _build_final_plan_summary_rows,
     _build_opening_overview_readout,
     _build_same_day_workflow_plan_compare_readout,
@@ -31,6 +32,7 @@ from zui.pages.trading_plan_page import (
     _load_current_holdings_readout,
     _resolve_next_trading_day_for_display,
 )
+from zui.pages.trading_plan_page_modules.trading_plan_page_exporters import export_trading_plan_as_csv
 
 
 def test_trading_plan_page_no_ui_signal_generation_methods() -> None:
@@ -202,6 +204,12 @@ def test_build_final_plan_summary_rows_prefers_orders_and_signal_targets() -> No
             "signals": [
                 {"symbol": "601991.SH", "target_position": 0.25, "owner_trader": "stable"},
                 {"symbol": "688981.SH", "target_position": 0.0, "owner_trader": "explorer"},
+                {
+                    "symbol": "300750.SZ",
+                    "current_position": 0.0,
+                    "target_position": 0.3,
+                    "owner_trader": "stable",
+                },
             ],
             "trading_plan": {
                 "orders": [
@@ -217,6 +225,7 @@ def test_build_final_plan_summary_rows_prefers_orders_and_signal_targets() -> No
     assert keyed["601991.SH"]["target_position"] == 0.25
     assert keyed["600000.SH"]["action"] == "新建仓"
     assert keyed["688981.SH"]["action"] == "观察"
+    assert keyed["300750.SZ"]["action"] == "候选买入（未进最终订单）"
 
 
 def test_build_final_plan_summary_rows_keeps_stock_name_column() -> None:
@@ -231,11 +240,65 @@ def test_build_final_plan_summary_rows_keeps_stock_name_column() -> None:
     assert "quantity" in rows[0]
 
 
+def test_build_executable_order_summary_rows_excludes_signal_only_candidates() -> None:
+    rows = _build_executable_order_summary_rows(
+        {
+            "signals": [
+                {"symbol": "300274.SZ", "target_position": 0.3, "owner_trader": "stable"},
+                {
+                    "symbol": "300750.SZ",
+                    "current_position": 0.0,
+                    "target_position": 0.3,
+                    "owner_trader": "stable",
+                },
+                {"symbol": "600031.SH", "target_position": 0.3, "owner_trader": "stable"},
+            ],
+            "trading_plan": {
+                "orders": [
+                    {"symbol": "300274.SZ", "action": "buy", "quantity": 100, "value": 16346.0},
+                    {"symbol": "600031.SH", "action": "buy", "quantity": 1500, "value": 28425.0},
+                ],
+            },
+        }
+    )
+
+    keyed = {str(row["symbol"]): row for row in rows}
+    assert set(keyed) == {"300274.SZ", "600031.SH"}
+    assert keyed["300274.SZ"]["action"] == "买入"
+    assert keyed["600031.SH"]["quantity"] == 1500
+    assert "target_position" not in keyed["300274.SZ"]
+
+
 def test_trading_plan_page_group_orders_maps_buy_to_new() -> None:
     page = TradingPlanPage()
     grouped = page._group_orders_by_action([{"symbol": "000725.SZ", "action": "buy"}])
     assert len(grouped["NEW"]) == 1
     assert grouped["HOLD"] == []
+    assert "SWAP" not in grouped
+
+
+def test_export_trading_plan_as_csv_keeps_actionable_order_fields_only() -> None:
+    csv_text = export_trading_plan_as_csv(
+        {
+            "trading_plan": {
+                "orders": [
+                    {
+                        "symbol": "300274.SZ",
+                        "action": "buy",
+                        "quantity": 100,
+                        "target_position": 0.3,
+                        "position_change": 0.3,
+                        "value": 16346.0,
+                    }
+                ]
+            }
+        }
+    )
+
+    assert "订单股数" in csv_text
+    assert "订单目标仓位" not in csv_text
+    assert "订单仓位变化" not in csv_text
+    assert "300274.SZ,buy,100,16346.00" in csv_text
 
 
 def test_resolve_next_trading_day_for_display_uses_calendar() -> None:
@@ -589,7 +652,7 @@ def test_build_today_workflow_plan_status_does_not_fallback_to_previous_day(tmp_
     assert status["final_status_text"] == "今日最终计划未生成"
 
 
-def test_build_today_workflow_plan_status_does_not_treat_previous_as_of_date_as_today_plan(tmp_path: Path) -> None:
+def test_build_today_workflow_plan_status_treats_previous_as_of_date_as_t1_today_plan(tmp_path: Path) -> None:
     source_dir = tmp_path / "reports" / "trader_plans" / "2026-06-01"
     source_dir.mkdir(parents=True, exist_ok=True)
     write_json(
@@ -599,10 +662,42 @@ def test_build_today_workflow_plan_status_does_not_treat_previous_as_of_date_as_
         },
     )
 
-    with patch("zui.pages.trading_plan_page._resolve_next_trading_day_for_display", return_value="2026-06-02"):
+    with patch(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._resolve_next_trading_day_for_display",
+        return_value="2026-06-02",
+    ):
         status = _build_today_workflow_plan_status(
             plan_root=tmp_path / "reports" / "trader_plans",
             today=date(2026, 6, 2),
+        )
+
+    assert status["today_dir_exists"] is False
+    assert status["baseline_exists"] is True
+    assert status["default_exists"] is True
+    assert status["current_formal_exists"] is True
+    assert status["current_formal_plan_role"] == "formal_default_entry"
+    assert status["resolved_source_as_of_date"] == "2026-06-01"
+    assert status["resolved_plan_dir_path"].endswith("reports/trader_plans/2026-06-01")
+    assert "T+1 正式计划" in status["today_formal_plan_banner_text"]
+
+
+def test_build_today_workflow_plan_status_does_not_treat_stale_previous_as_of_date_as_today_plan(tmp_path: Path) -> None:
+    source_dir = tmp_path / "reports" / "trader_plans" / "2026-06-01"
+    source_dir.mkdir(parents=True, exist_ok=True)
+    write_json(
+        source_dir / "trading_plan_default.json",
+        {
+            "plan_metadata": {"generated_at": "2026-05-30T17:30:00+08:00"},
+        },
+    )
+
+    with patch(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._resolve_next_trading_day_for_display",
+        return_value="2026-06-02",
+    ):
+        status = _build_today_workflow_plan_status(
+            plan_root=tmp_path / "reports" / "trader_plans",
+            today=date(2026, 6, 3),
         )
 
     assert status["today_dir_exists"] is False

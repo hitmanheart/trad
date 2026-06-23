@@ -989,9 +989,449 @@ def test_run_optuna_research_once_formal_model_gate_margin_prefers_stronger_mode
         secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
     )
 
-    assert summary["best_objective_trial"]["trial_number"] == 1
-    assert summary["best_trial"]["trial_number"] == 1
+    assert summary["best_objective_trial"]["trial_number"] == 0
+    assert summary["best_trial"]["trial_number"] == 0
     assert summary["best_trial"]["objective_mode"] == "formal_money_primary_v1"
     assert summary["best_trial"]["objective_source"] == (
         "profitability_after_fee_primary_with_recent_roll20_rar_drawdown_and_execution_penalty"
     )
+
+
+def test_run_optuna_research_once_formal_money_primary_prunes_severe_after_fee_fill_collapse(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
+
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(
+            learning_rate_high=1e-5,
+            batch_sizes=[32],
+            n_epochs_high=5,
+            n_epochs_step=1,
+        ),
+    )
+    _write_training_schedule_config(
+        config_root,
+        {"stable": _formal_training_schedule_entry()},
+    )
+
+    def _fake_training_runner(
+        *,
+        trader_type: str,
+        window_days: int | None = None,
+        trigger_source: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del window_days, trigger_source
+        meta = dict(extra_metadata or {})
+        trial_number = int(meta.get("optuna_trial_number") or 0)
+        trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
+        run_id = f"rl_{trader_type}_{trial_number}"
+        run_dir = trial_runtime_root / "training_runs" / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = run_dir / "manifest.json"
+        if trial_number == 0:
+            root_after_fee = -0.28
+            recent_after_fee = -0.12
+            roll20_p50 = 0.014
+            fill_ratio = 0.41
+        else:
+            root_after_fee = -0.01
+            recent_after_fee = 0.012
+            roll20_p50 = 0.021
+            fill_ratio = 0.72
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "metadata": {"training_mode": str(meta.get("schedule_mode") or "")},
+                    "metrics": {
+                        "quality_gate": {"passed": True},
+                        "evidence_gate": {"passed": True},
+                        "compare": {
+                            "promotion_decision": {
+                                "challenger_compare_summary": {
+                                    "rolling_20d_profitability_after_fee_p50": roll20_p50,
+                                    "rolling_20d_profitability_after_fee_mean": roll20_p50 + 0.002,
+                                    "recent_profitability_after_fee": recent_after_fee,
+                                    "profitability_after_fee": root_after_fee,
+                                    "risk_adjusted_return_mean": 0.8,
+                                    "max_drawdown_mean": -0.09,
+                                    "position_holding_days": {"p50": 20.0, "mean": 20.0},
+                                    "trader_window_band_eval_summaries": {
+                                        "band_20d": {
+                                            "min_window_days": 18,
+                                            "max_window_days": 22,
+                                            "profitability_after_fee": roll20_p50,
+                                        }
+                                    },
+                                    "profitability_mean": roll20_p50,
+                                }
+                            }
+                        },
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        history_path = run_dir / "history.json"
+        history_path.write_text("[]\n", encoding="utf-8")
+        return {
+            "success": True,
+            "run_id": run_id,
+            "manifest_path": manifest_path.as_posix(),
+            "history_path": history_path.as_posix(),
+            "metrics": {
+                "eval": {
+                    "rolling_20d_profitability_after_fee": {
+                        "p50": roll20_p50,
+                        "mean": roll20_p50 + 0.002,
+                    },
+                    "profitability_after_fee": root_after_fee,
+                    "recent_profitability_after_fee": recent_after_fee,
+                    "risk_adjusted_return_mean": 0.8,
+                    "buy_execution_diagnostics": {
+                        "buy_request_count_mean": 100.0,
+                        "buy_zero_fill_count_mean": 4.0,
+                        "buy_partial_fill_count_mean": 3.0,
+                        "buy_lot_size_blocked_count_mean": 2.0,
+                        "buy_fill_ratio_total_mean": fill_ratio,
+                    },
+                }
+            },
+        }
+
+    monkeypatch.setattr(m, "_load_optuna_module", lambda: _FakeOptunaModule())
+    monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
+
+    summary = m.run_optuna_research_once(
+        config_path=config_root / "optuna_research_config.json",
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_type="stable",
+        section="ppo_train_config",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=2,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=90,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        objective_mode="formal_money_primary_v1",
+        secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+    )
+
+    assert summary["completed_trial_count"] == 1
+    assert summary["pruned_trial_count"] == 1
+    assert summary["best_trial"]["trial_number"] == 1
+    assert summary["trials"][0]["status"] == "pruned"
+    assert summary["trials"][0]["prune_reason"] == "severe_after_fee_fill_collapse_hard_pruned"
+    assert summary["trials"][0]["hard_prune"]["observed"]["profitability_after_fee"] == pytest.approx(-0.28)
+
+
+def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negative_after_fee_roll20_low_fill(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
+
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(
+            learning_rate_high=1e-5,
+            batch_sizes=[32],
+            n_epochs_high=5,
+            n_epochs_step=1,
+        ),
+    )
+    _write_training_schedule_config(
+        config_root,
+        {"stable": _formal_training_schedule_entry()},
+    )
+
+    def _fake_training_runner(
+        *,
+        trader_type: str,
+        window_days: int | None = None,
+        trigger_source: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del window_days, trigger_source
+        meta = dict(extra_metadata or {})
+        trial_number = int(meta.get("optuna_trial_number") or 0)
+        trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
+        run_id = f"rl_{trader_type}_{trial_number}"
+        run_dir = trial_runtime_root / "training_runs" / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = run_dir / "manifest.json"
+        if trial_number == 0:
+            root_after_fee = -0.12
+            recent_after_fee = 0.004
+            roll20_p50 = -0.05
+            fill_ratio = 0.31
+        else:
+            root_after_fee = -0.01
+            recent_after_fee = 0.012
+            roll20_p50 = 0.021
+            fill_ratio = 0.72
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "metadata": {"training_mode": str(meta.get("schedule_mode") or "")},
+                    "metrics": {
+                        "quality_gate": {"passed": True},
+                        "evidence_gate": {"passed": True},
+                        "compare": {
+                            "promotion_decision": {
+                                "challenger_compare_summary": {
+                                    "rolling_20d_profitability_after_fee_p50": roll20_p50,
+                                    "rolling_20d_profitability_after_fee_mean": roll20_p50 + 0.002,
+                                    "recent_profitability_after_fee": recent_after_fee,
+                                    "profitability_after_fee": root_after_fee,
+                                    "risk_adjusted_return_mean": 0.6,
+                                    "max_drawdown_mean": -0.11,
+                                    "position_holding_days": {"p50": 20.0, "mean": 20.0},
+                                    "trader_window_band_eval_summaries": {
+                                        "band_20d": {
+                                            "min_window_days": 18,
+                                            "max_window_days": 22,
+                                            "profitability_after_fee": roll20_p50,
+                                        }
+                                    },
+                                    "profitability_mean": roll20_p50,
+                                }
+                            }
+                        },
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        history_path = run_dir / "history.json"
+        history_path.write_text("[]\n", encoding="utf-8")
+        return {
+            "success": True,
+            "run_id": run_id,
+            "manifest_path": manifest_path.as_posix(),
+            "history_path": history_path.as_posix(),
+            "metrics": {
+                "eval": {
+                    "rolling_20d_profitability_after_fee": {
+                        "p50": roll20_p50,
+                        "mean": roll20_p50 + 0.002,
+                    },
+                    "profitability_after_fee": root_after_fee,
+                    "recent_profitability_after_fee": recent_after_fee,
+                    "risk_adjusted_return_mean": 0.6,
+                    "buy_execution_diagnostics": {
+                        "buy_request_count_mean": 100.0,
+                        "buy_zero_fill_count_mean": 6.0,
+                        "buy_partial_fill_count_mean": 4.0,
+                        "buy_lot_size_blocked_count_mean": 3.0,
+                        "buy_fill_ratio_total_mean": fill_ratio,
+                    },
+                }
+            },
+        }
+
+    monkeypatch.setattr(m, "_load_optuna_module", lambda: _FakeOptunaModule())
+    monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
+
+    summary = m.run_optuna_research_once(
+        config_path=config_root / "optuna_research_config.json",
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_type="stable",
+        section="ppo_train_config",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=2,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=90,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        objective_mode="formal_money_primary_v1",
+        secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+    )
+
+    assert summary["completed_trial_count"] == 1
+    assert summary["pruned_trial_count"] == 1
+    assert summary["best_trial"]["trial_number"] == 1
+    assert summary["trials"][0]["status"] == "pruned"
+    assert summary["trials"][0]["prune_reason"] == "persistent_after_fee_roll20_fill_collapse_hard_pruned"
+    assert summary["trials"][0]["hard_prune"]["observed"]["profitability_after_fee"] == pytest.approx(-0.12)
+    assert summary["trials"][0]["hard_prune"]["observed"]["rolling_20d_profitability_after_fee"] == pytest.approx(-0.048)
+
+
+def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_result_eval_is_incomplete(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
+
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(
+            learning_rate_high=1e-5,
+            batch_sizes=[32],
+            n_epochs_high=5,
+            n_epochs_step=1,
+        ),
+    )
+    _write_training_schedule_config(
+        config_root,
+        {"stable": _formal_training_schedule_entry()},
+    )
+
+    def _fake_training_runner(
+        *,
+        trader_type: str,
+        window_days: int | None = None,
+        trigger_source: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del window_days, trigger_source
+        meta = dict(extra_metadata or {})
+        trial_number = int(meta.get("optuna_trial_number") or 0)
+        trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
+        run_id = f"rl_{trader_type}_{trial_number}"
+        run_dir = trial_runtime_root / "training_runs" / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = run_dir / "manifest.json"
+        if trial_number == 0:
+            root_after_fee = -0.15
+            recent_after_fee = 0.004
+            roll20_p50 = -0.06
+            fill_ratio = 0.30
+        else:
+            root_after_fee = 0.01
+            recent_after_fee = 0.015
+            roll20_p50 = 0.025
+            fill_ratio = 0.72
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "metadata": {"training_mode": str(meta.get("schedule_mode") or "")},
+                    "metrics": {
+                        "quality_gate": {"passed": True},
+                        "evidence_gate": {"passed": True},
+                        "eval": {
+                            "rolling_20d_profitability_after_fee": {
+                                "p50": roll20_p50,
+                                "mean": roll20_p50 + 0.002,
+                            },
+                            "profitability_after_fee_estimate": {
+                                "realistic_with_min_commission": root_after_fee
+                            },
+                            "risk_adjusted_return_mean": 0.6,
+                            "buy_execution_diagnostics": {
+                                "buy_request_count_mean": 100.0,
+                                "buy_zero_fill_count_mean": 6.0,
+                                "buy_partial_fill_count_mean": 4.0,
+                                "buy_lot_size_blocked_count_mean": 3.0,
+                                "buy_fill_ratio_total_mean": fill_ratio,
+                            },
+                        },
+                        "compare": {
+                            "promotion_decision": {
+                                "challenger_compare_summary": {
+                                    "rolling_20d_profitability_after_fee_p50": roll20_p50,
+                                    "rolling_20d_profitability_after_fee_mean": roll20_p50 + 0.002,
+                                    "recent_profitability_after_fee": recent_after_fee,
+                                    "profitability_after_fee": root_after_fee,
+                                    "risk_adjusted_return": 0.6,
+                                    "max_drawdown_mean": -0.11,
+                                    "position_holding_days": {"p50": 20.0, "mean": 20.0},
+                                    "trader_window_band_eval_summaries": {
+                                        "band_20d": {
+                                            "min_window_days": 18,
+                                            "max_window_days": 22,
+                                            "profitability_after_fee": roll20_p50,
+                                        }
+                                    },
+                                    "profitability_mean": roll20_p50,
+                                }
+                            }
+                        },
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        history_path = run_dir / "history.json"
+        history_path.write_text("[]\n", encoding="utf-8")
+        return {
+            "success": True,
+            "run_id": run_id,
+            "manifest_path": manifest_path.as_posix(),
+            "history_path": history_path.as_posix(),
+            "metrics": {
+                "eval": {
+                    "rolling_20d_profitability_after_fee": {
+                        "p50": roll20_p50,
+                        "mean": roll20_p50 + 0.002,
+                    },
+                    "risk_adjusted_return_mean": 0.6,
+                }
+            },
+        }
+
+    monkeypatch.setattr(m, "_load_optuna_module", lambda: _FakeOptunaModule())
+    monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
+
+    summary = m.run_optuna_research_once(
+        config_path=config_root / "optuna_research_config.json",
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_type="stable",
+        section="ppo_train_config",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=2,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=90,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        objective_mode="formal_money_primary_v1",
+        secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+    )
+
+    assert summary["completed_trial_count"] == 1
+    assert summary["pruned_trial_count"] == 1
+    assert summary["trials"][0]["status"] == "pruned"
+    assert summary["trials"][0]["prune_reason"] == "persistent_after_fee_roll20_fill_collapse_hard_pruned"
+    assert summary["trials"][0]["hard_prune"]["observed"]["buy_fill_ratio_total_mean"] == pytest.approx(0.30)

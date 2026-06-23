@@ -22,7 +22,7 @@
       1.0
     ],
     "disable_dynamic_risk_scaling": true,
-    "window_days": 365,
+    "window_days": 80,
     "reward_mode": "log_return_net_fee",
     "turnover_penalty_coef": 0.0006,
     "invalid_action_penalty": 0.001,
@@ -36,8 +36,10 @@
     "continue_stage1_scale": 0.45,
     "continue_stage2_scale": 0.95,
     "continue_lr_scale": 0.20,
-    "recent_adaptation_window_days": 120,
-    "current_market_window_days": 60,
+    "recent_adaptation_window_days": 30,
+    "current_market_window_days": 30,
+    "window_size": 20,
+    "min_rows_required": 30,
     "max_broad_symbols": 240,
     "max_fine_symbols": 360,
     "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
@@ -66,7 +68,7 @@
         "h5": 0.10,
         "h10": 0.25,
         "h20": 0.50,
-        "h60": 0.15
+        "h60": 0.0
       },
       "retrace_penalty_coef": 0.18,
       "extension_gate": {
@@ -109,7 +111,7 @@
       1.0
     ],
     "disable_dynamic_risk_scaling": true,
-    "window_days": 365,
+    "window_days": 80,
     "reward_mode": "log_return_net_fee",
     "turnover_penalty_coef": 0.00035,
     "invalid_action_penalty": 0.001,
@@ -123,8 +125,10 @@
     "continue_stage1_scale": 0.42,
     "continue_stage2_scale": 1.0,
     "continue_lr_scale": 0.24,
-    "recent_adaptation_window_days": 120,
-    "current_market_window_days": 60,
+    "recent_adaptation_window_days": 30,
+    "current_market_window_days": 30,
+    "window_size": 20,
+    "min_rows_required": 30,
     "max_broad_symbols": 240,
     "max_fine_symbols": 360,
     "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
@@ -149,7 +153,7 @@
         "h5": 0.15,
         "h10": 0.35,
         "h20": 0.35,
-        "h60": 0.15
+        "h60": 0.0
       },
       "retrace_penalty_coef": 0.22,
       "extension_gate": {
@@ -192,7 +196,7 @@
       1.0
     ],
     "disable_dynamic_risk_scaling": true,
-    "window_days": 365,
+    "window_days": 80,
     "reward_mode": "log_return_net_fee",
     "turnover_penalty_coef": 0.00022,
     "invalid_action_penalty": 0.001,
@@ -206,8 +210,10 @@
     "continue_stage1_scale": 0.4,
     "continue_stage2_scale": 0.8,
     "continue_lr_scale": 0.26,
-    "recent_adaptation_window_days": 120,
-    "current_market_window_days": 60,
+    "recent_adaptation_window_days": 30,
+    "current_market_window_days": 30,
+    "window_size": 20,
+    "min_rows_required": 30,
     "max_broad_symbols": 240,
     "max_fine_symbols": 360,
     "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
@@ -235,7 +241,7 @@
         "h5": 0.30,
         "h10": 0.45,
         "h20": 0.20,
-        "h60": 0.05
+        "h60": 0.0
       },
       "retrace_penalty_coef": 0.12,
       "extension_gate": {
@@ -278,7 +284,7 @@
       1.0
     ],
     "disable_dynamic_risk_scaling": true,
-    "window_days": 365,
+    "window_days": 80,
     "reward_mode": "log_return_net_fee",
     "turnover_penalty_coef": 9e-05,
     "invalid_action_penalty": 0.001,
@@ -292,8 +298,10 @@
     "continue_stage1_scale": 0.55,
     "continue_stage2_scale": 1.25,
     "continue_lr_scale": 0.2,
-    "recent_adaptation_window_days": 120,
-    "current_market_window_days": 60,
+    "recent_adaptation_window_days": 30,
+    "current_market_window_days": 30,
+    "window_size": 20,
+    "min_rows_required": 30,
     "max_broad_symbols": 240,
     "max_fine_symbols": 360,
     "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
@@ -318,7 +326,7 @@
         "h5": 0.10,
         "h10": 0.25,
         "h20": 0.45,
-        "h60": 0.20
+        "h60": 0.0
       },
       "retrace_penalty_coef": 0.20,
       "extension_gate": {

@@ -549,19 +549,19 @@ def _build_experiment_accounting(
     merged_feature_scope_spec: dict[str, Any] | None,
     effective_feature_scope_spec: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    label_domain_payload = dict(resolved_label_domain or {})
-    label_experiment_code = str(label_domain_payload.get("experiment_code") or "").strip()
-    label_experiment_kind = str(label_domain_payload.get("experiment_kind") or "").strip()
-    label_note = str(label_domain_payload.get("experiment_note") or "").strip()
-    label_overrides = dict(label_domain_payload.get("label_spec_overrides_by_trader") or {})
-    sample_half_life = label_domain_payload.get("sample_time_decay_half_life_days")
+    label_payload = _normalize_experiment_accounting_label_payload(resolved_label_domain)
+    label_experiment_code = str(label_payload["experiment_code"])
+    label_experiment_kind = str(label_payload["experiment_kind"])
+    label_note = str(label_payload["experiment_note"])
+    label_overrides = dict(label_payload["label_spec_overrides_by_trader"])
+    sample_half_life = label_payload["sample_time_decay_half_life_days"]
     feature_scope_experiment_payload = dict(resolved_feature_scope_experiment or {})
     feature_scope_experiment_code = str(feature_scope_experiment_payload.get("experiment_code") or "").strip()
     feature_scope_experiment_note = str(feature_scope_experiment_payload.get("experiment_note") or "").strip()
-    feature_set_payload = dict(resolved_feature_set_experiment or {})
-    feature_set_experiment_code = str(feature_set_payload.get("experiment_code") or "").strip()
-    feature_set_version = str(feature_set_payload.get("feature_set_version") or "").strip()
-    feature_set_experiment_note = str(feature_set_payload.get("experiment_note") or "").strip()
+    feature_set_payload = _normalize_experiment_accounting_feature_set_payload(resolved_feature_set_experiment)
+    feature_set_experiment_code = str(feature_set_payload["experiment_code"])
+    feature_set_version = str(feature_set_payload["feature_set_version"])
+    feature_set_experiment_note = str(feature_set_payload["experiment_note"])
 
     feature_groups = [str(x) for x in list(retrain_exclude_feature_groups or []) if str(x).strip()]
     feature_names = [str(x) for x in list(retrain_exclude_features or []) if str(x).strip()]
@@ -571,16 +571,8 @@ def _build_experiment_accounting(
     raw_by_trader = raw_scope_spec.get("by_trader") if isinstance(raw_scope_spec.get("by_trader"), dict) else {}
     effective_by_trader = effective_scope.get("by_trader") if isinstance(effective_scope.get("by_trader"), dict) else {}
 
-    raw_scope_delta_traders = sorted(
-        str(trader_type)
-        for trader_type, node in dict(raw_by_trader).items()
-        if isinstance(node, dict) and _scope_node_has_delta(node)
-    )
-    effective_scope_delta_traders = sorted(
-        str(trader_type)
-        for trader_type, node in dict(effective_by_trader).items()
-        if isinstance(node, dict) and _scope_node_has_delta(node)
-    )
+    raw_scope_delta_traders = _collect_scope_delta_traders(dict(raw_by_trader))
+    effective_scope_delta_traders = _collect_scope_delta_traders(dict(effective_by_trader))
     feature_scope_hypothesis_by_trader = _build_feature_scope_hypothesis_by_trader(
         raw_by_trader=dict(raw_by_trader),
         effective_by_trader=dict(effective_by_trader),
@@ -642,6 +634,26 @@ def _build_experiment_accounting(
     }
 
 
+def _normalize_experiment_accounting_label_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    node = dict(payload or {})
+    return {
+        "experiment_code": str(node.get("experiment_code") or "").strip(),
+        "experiment_kind": str(node.get("experiment_kind") or "").strip(),
+        "experiment_note": str(node.get("experiment_note") or "").strip(),
+        "label_spec_overrides_by_trader": dict(node.get("label_spec_overrides_by_trader") or {}),
+        "sample_time_decay_half_life_days": node.get("sample_time_decay_half_life_days"),
+    }
+
+
+def _normalize_experiment_accounting_feature_set_payload(payload: dict[str, Any]) -> dict[str, str]:
+    node = dict(payload or {})
+    return {
+        "experiment_code": str(node.get("experiment_code") or "").strip(),
+        "feature_set_version": str(node.get("feature_set_version") or "").strip(),
+        "experiment_note": str(node.get("experiment_note") or "").strip(),
+    }
+
+
 def _build_experiment_accounting_change_items(
     *,
     label_experiment_code: str,
@@ -660,65 +672,131 @@ def _build_experiment_accounting_change_items(
     feature_set_experiment_note: str,
 ) -> list[dict[str, Any]]:
     change_items: list[dict[str, Any]] = []
-    if label_experiment_code:
-        change_items.append(
-            {
-                "change_kind": label_experiment_kind or "label_domain_experiment",
-                "change_code": label_experiment_code,
-                "change_note": label_note,
-                "changed_traders": sorted(label_overrides.keys()),
-            }
-        )
-    elif label_overrides or sample_half_life is not None:
-        change_items.append(
-            {
-                "change_kind": "manual_label_domain_adjustment",
-                "change_code": "manual_label_domain_adjustment",
-                "change_note": "手工覆盖 label_family / industry_neutral_label / sample_time_decay_half_life_days",
-                "changed_traders": sorted(label_overrides.keys()),
-            }
-        )
-    if feature_groups or feature_names:
-        change_items.append(
-            {
-                "change_kind": "global_factor_adjustment",
-                "change_code": "global_factor_adjustment",
-                "change_note": "全局排除部分因子组或单因子",
-                "excluded_feature_groups": list(feature_groups),
-                "excluded_features": list(feature_names),
-            }
-        )
-    if effective_scope_delta_traders:
-        change_items.append(
-            {
-                "change_kind": "per_trader_scope_adjustment",
-                "change_code": "per_trader_scope_adjustment",
-                "change_note": "按 trader 区分输入范围",
-                "changed_traders": list(effective_scope_delta_traders),
-                "scope_ids_by_trader": {
-                    str(trader_type): str((effective_by_trader.get(str(trader_type)) or {}).get("scope_id") or "")
-                    for trader_type in effective_scope_delta_traders
-                },
-            }
-        )
-    if feature_scope_experiment_code:
-        change_items.append(
-            {
-                "change_kind": "feature_scope_experiment_preset",
-                "change_code": feature_scope_experiment_code,
-                "change_note": feature_scope_experiment_note,
-            }
-        )
-    if feature_set_version:
-        change_items.append(
-            {
-                "change_kind": "candidate_feature_set_experiment",
-                "change_code": feature_set_experiment_code or "manual_feature_set_version",
-                "feature_set_version": feature_set_version,
-                "change_note": feature_set_experiment_note,
-            }
-        )
+    label_change_item = _build_experiment_accounting_label_change_item(
+        label_experiment_code=label_experiment_code,
+        label_experiment_kind=label_experiment_kind,
+        label_note=label_note,
+        label_overrides=label_overrides,
+        sample_half_life=sample_half_life,
+    )
+    if label_change_item:
+        change_items.append(label_change_item)
+    global_factor_change_item = _build_experiment_accounting_global_factor_change_item(
+        feature_groups=feature_groups,
+        feature_names=feature_names,
+    )
+    if global_factor_change_item:
+        change_items.append(global_factor_change_item)
+    scope_change_item = _build_experiment_accounting_scope_change_item(
+        effective_by_trader=effective_by_trader,
+        effective_scope_delta_traders=effective_scope_delta_traders,
+    )
+    if scope_change_item:
+        change_items.append(scope_change_item)
+    feature_scope_change_item = _build_experiment_accounting_feature_scope_change_item(
+        feature_scope_experiment_code=feature_scope_experiment_code,
+        feature_scope_experiment_note=feature_scope_experiment_note,
+    )
+    if feature_scope_change_item:
+        change_items.append(feature_scope_change_item)
+    feature_set_change_item = _build_experiment_accounting_feature_set_change_item(
+        feature_set_experiment_code=feature_set_experiment_code,
+        feature_set_version=feature_set_version,
+        feature_set_experiment_note=feature_set_experiment_note,
+    )
+    if feature_set_change_item:
+        change_items.append(feature_set_change_item)
     return change_items
+
+
+def _build_experiment_accounting_label_change_item(
+    *,
+    label_experiment_code: str,
+    label_experiment_kind: str,
+    label_note: str,
+    label_overrides: dict[str, Any],
+    sample_half_life: Any,
+) -> dict[str, Any] | None:
+    if label_experiment_code:
+        return {
+            "change_kind": label_experiment_kind or "label_domain_experiment",
+            "change_code": label_experiment_code,
+            "change_note": label_note,
+            "changed_traders": sorted(label_overrides.keys()),
+        }
+    if label_overrides or sample_half_life is not None:
+        return {
+            "change_kind": "manual_label_domain_adjustment",
+            "change_code": "manual_label_domain_adjustment",
+            "change_note": "手工覆盖 label_family / industry_neutral_label / sample_time_decay_half_life_days",
+            "changed_traders": sorted(label_overrides.keys()),
+        }
+    return None
+
+
+def _build_experiment_accounting_global_factor_change_item(
+    *,
+    feature_groups: list[str],
+    feature_names: list[str],
+) -> dict[str, Any] | None:
+    if not (feature_groups or feature_names):
+        return None
+    return {
+        "change_kind": "global_factor_adjustment",
+        "change_code": "global_factor_adjustment",
+        "change_note": "全局排除部分因子组或单因子",
+        "excluded_feature_groups": list(feature_groups),
+        "excluded_features": list(feature_names),
+    }
+
+
+def _build_experiment_accounting_scope_change_item(
+    *,
+    effective_by_trader: dict[str, Any],
+    effective_scope_delta_traders: list[str],
+) -> dict[str, Any] | None:
+    if not effective_scope_delta_traders:
+        return None
+    return {
+        "change_kind": "per_trader_scope_adjustment",
+        "change_code": "per_trader_scope_adjustment",
+        "change_note": "按 trader 区分输入范围",
+        "changed_traders": list(effective_scope_delta_traders),
+        "scope_ids_by_trader": {
+            str(trader_type): str((effective_by_trader.get(str(trader_type)) or {}).get("scope_id") or "")
+            for trader_type in effective_scope_delta_traders
+        },
+    }
+
+
+def _build_experiment_accounting_feature_scope_change_item(
+    *,
+    feature_scope_experiment_code: str,
+    feature_scope_experiment_note: str,
+) -> dict[str, Any] | None:
+    if not feature_scope_experiment_code:
+        return None
+    return {
+        "change_kind": "feature_scope_experiment_preset",
+        "change_code": feature_scope_experiment_code,
+        "change_note": feature_scope_experiment_note,
+    }
+
+
+def _build_experiment_accounting_feature_set_change_item(
+    *,
+    feature_set_experiment_code: str,
+    feature_set_version: str,
+    feature_set_experiment_note: str,
+) -> dict[str, Any] | None:
+    if not feature_set_version:
+        return None
+    return {
+        "change_kind": "candidate_feature_set_experiment",
+        "change_code": feature_set_experiment_code or "manual_feature_set_version",
+        "feature_set_version": feature_set_version,
+        "change_note": feature_set_experiment_note,
+    }
 
 
 def _build_experiment_accounting_domain_note(
@@ -736,6 +814,14 @@ def _build_experiment_accounting_domain_note(
     if has_factor_domain_delta:
         return "factor_domain", "本轮主要在改因子输入，适合回答哪些因子在拖后腿或帮助赚钱。"
     return "baseline_or_replay", "本轮没有显式改老师或因子，更多是基线重放或证据刷新。"
+
+
+def _collect_scope_delta_traders(scope_by_trader: dict[str, Any]) -> list[str]:
+    return sorted(
+        str(trader_type)
+        for trader_type, node in dict(scope_by_trader or {}).items()
+        if isinstance(node, dict) and _scope_node_has_delta(node)
+    )
 
 
 def _build_feature_scope_hypothesis_by_trader(
@@ -780,8 +866,7 @@ def _load_json_text_or_path(text: str) -> dict[str, Any] | None:
         return None
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="运行选股质量修复编排入口。")
+def _add_selector_repair_core_cli_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--runtime-dir", default="", help="可选：runtime_data 根目录")
     parser.add_argument("--model-dir", default="", help="可选：models 根目录")
     parser.add_argument("--as-of-date", default="", help="可选：重训日期（YYYY-MM-DD）")
@@ -799,8 +884,16 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--auto-adopt", action="store_true", help="在重训成功后 adopt 新 manifest")
     parser.add_argument("--env-tag", default="global", help="adopt 使用的 env_tag")
     parser.add_argument("--note", default="selector_quality_repair", help="adopt 备注")
+
+
+def _add_selector_repair_retrain_experiment_cli_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--retrain-exclude-feature-groups", default="", help="可选：重训时排除的 source_provider 组名，逗号分隔")
     parser.add_argument("--retrain-exclude-features", default="", help="可选：重训时排除的 feature_name，逗号分隔")
+    _add_selector_repair_feature_experiment_cli_args(parser)
+    _add_selector_repair_label_experiment_cli_args(parser)
+
+
+def _add_selector_repair_feature_experiment_cli_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--retrain-feature-scope-by-trader-json",
         default="",
@@ -828,6 +921,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default="",
         help="可选：手工指定候选 feature_set_version；仅用于 paired-control compare，不改正式默认。",
     )
+
+
+def _add_selector_repair_label_experiment_cli_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--retrain-label-spec-overrides-by-trader-json",
         default="",
@@ -872,6 +968,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default=0,
         help="可选：重训时覆盖样本时间衰减半衰期；0 表示沿用默认值",
     )
+
+
+def _add_selector_repair_retrain_control_cli_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--retrain-new-feature-coverage-gate-mode",
         default="repair_soft_drop",
@@ -891,6 +990,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "opportunistic_only_delta / explorer_only_delta"
         ),
     )
+
+
+def _add_selector_repair_maintenance_cli_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--paired-control-history-keep-runs",
         type=int,
@@ -903,6 +1005,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help="只从 stock_selector_quality_repair_history 重建独立因子矩阵；不重训、不 adopt",
     )
     parser.add_argument("--history-only", action="store_true", help="只打印结果，不落盘 last/history")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="运行选股质量修复编排入口。")
+    _add_selector_repair_core_cli_args(parser)
+    _add_selector_repair_retrain_experiment_cli_args(parser)
+    _add_selector_repair_retrain_control_cli_args(parser)
+    _add_selector_repair_maintenance_cli_args(parser)
     return parser
 
 
@@ -4108,16 +4218,10 @@ def _resolve_selector_quality_repair_acceptance_evidence_paths(
     retrain_result: dict[str, Any],
     run_retrain: bool,
 ) -> dict[str, str]:
-    quality_evidence_paths = _resolve_report_quality_evidence_paths(
+    return _resolve_report_quality_evidence_paths(
         refresh_result=refresh_result,
         retrain_result=retrain_result,
     )
-    if bool(run_retrain):
-        return quality_evidence_paths
-    manifest_quality_paths = _resolve_manifest_quality_evidence_paths(manifest_path)
-    if str(manifest_quality_paths.get("stock_selection_quality_history_path") or "").strip():
-        return manifest_quality_paths
-    return quality_evidence_paths
 
 
 def _selector_retrain_failed_without_fresh_quality(

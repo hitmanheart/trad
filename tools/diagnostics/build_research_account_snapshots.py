@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.trading.max_position_size_offline_compare_service import (
-    _build_research_account_snapshots,
+    build_research_account_snapshots,
 )
 
 
@@ -56,7 +56,7 @@ def main() -> int:
     if not days:
         raise SystemExit("research_account_snapshot_days_empty")
 
-    payload = _build_research_account_snapshots(
+    payload = build_research_account_snapshots(
         days=list(days),
         initial_cash=float(args.initial_cash),
         fp_sha12=str(args.tag),

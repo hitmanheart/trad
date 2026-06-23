@@ -1488,6 +1488,46 @@ def test_build_runtime_env_prefers_manifest_observation_contract_switches(monkey
     assert captured["enable_distribution_risk_candidate_features"] is True
 
 
+def test_build_runtime_env_defaults_window_size_to_current_course_window(monkeypatch) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    captured: dict[str, object] = {}
+
+    class _FakeSeatPortfolioEnv:
+        def __init__(self, **kwargs) -> None:
+            captured.update(kwargs)
+
+        def reset(self, *args, **kwargs):
+            return None
+
+    monkeypatch.setattr(mod, "_SeatPortfolioEnv", _FakeSeatPortfolioEnv)
+
+    bundle = {
+        "entry": {"trader_type": "explorer", "artifact_id": "artifact-demo"},
+        "meta": {
+            "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
+            "seed": 42,
+        },
+        "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
+        "manifest_path": "runtime_data/training_runs/demo/manifest.json",
+        "observation_contract": {"feature_count": 501},
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position",
+        "seat_symbol_count": 8,
+        "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0],
+        "model": object(),
+    }
+
+    mod._build_runtime_env(
+        bundle=bundle,
+        active_symbols=["AAA.SZ"],
+        symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 80)},
+        initial_balance=100000.0,
+    )
+
+    assert captured["window_size"] == 20
+
+
 def test_predict_live_target_position_ratios_uses_runtime_max_position_size(monkeypatch) -> None:
     from zservices.training import rl_serving_runtime as mod
 

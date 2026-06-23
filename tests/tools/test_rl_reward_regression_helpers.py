@@ -187,13 +187,15 @@ def test_regression_dry_run_keeps_formal_schedule_meta(tmp_path, monkeypatch) ->
     Path("runtime_data/tmp").mkdir(parents=True, exist_ok=True)
     Path("config/training_schedule.json").write_text(
         json.dumps(
-            {
-                "stable": {
-                    "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
-                    "window_days": 90,
-                    "stage1_timesteps": 50000,
-                    "stage2_timesteps": 20000,
-                    "eval_episodes": 6,
+                {
+                    "stable": {
+                        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                        "window_days": 90,
+                        "recent_adaptation_window_days": 90,
+                        "current_market_window_days": 90,
+                        "stage1_timesteps": 50000,
+                        "stage2_timesteps": 20000,
+                        "eval_episodes": 6,
                     "max_broad_symbols": 240,
                     "max_fine_symbols": 360,
                     "window_size": 64,
@@ -256,13 +258,15 @@ def test_smoke_dry_run_applies_small_pool_guardrails(tmp_path, monkeypatch) -> N
     Path("runtime_data/tmp").mkdir(parents=True, exist_ok=True)
     Path("config/training_schedule.json").write_text(
         json.dumps(
-            {
-                "stable": {
-                    "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
-                    "window_days": 90,
-                    "stage1_timesteps": 50000,
-                    "stage2_timesteps": 20000,
-                    "eval_episodes": 6,
+                {
+                    "stable": {
+                        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                        "window_days": 90,
+                        "recent_adaptation_window_days": 90,
+                        "current_market_window_days": 90,
+                        "stage1_timesteps": 50000,
+                        "stage2_timesteps": 20000,
+                        "eval_episodes": 6,
                     "max_broad_symbols": 240,
                     "max_fine_symbols": 360,
                     "window_size": 64,
@@ -304,7 +308,7 @@ def test_smoke_dry_run_applies_small_pool_guardrails(tmp_path, monkeypatch) -> N
     assert int(meta.get("max_broad_symbols") or 0) == 20
     assert int(meta.get("max_fine_symbols") or 0) == 20
     assert int(meta.get("window_size") or 0) == 20
-    assert int(meta.get("min_rows_required") or 0) == 70
+    assert int(meta.get("min_rows_required") or 0) == 30
 
 
 
@@ -517,6 +521,22 @@ def test_formal_dry_run_records_selection_reuse_and_compare_baseline(tmp_path, m
     monkeypatch.chdir(tmp_path)
     Path("config").mkdir(parents=True, exist_ok=True)
     Path("runtime_data/tmp").mkdir(parents=True, exist_ok=True)
+    baseline_manifest = tmp_path / "runtime_data" / "training_runs" / "stable_control_run_001" / "manifest.json"
+    baseline_manifest.parent.mkdir(parents=True, exist_ok=True)
+    baseline_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "stable_control_run_001",
+                "as_of_date": "2026-03-18",
+                "status": "completed",
+                "finished_at_utc": "2026-03-18T08:00:00Z",
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     Path("config/training_schedule.json").write_text(
         json.dumps(
             {

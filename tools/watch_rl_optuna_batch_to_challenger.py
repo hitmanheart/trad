@@ -3,7 +3,7 @@
 文件路径：tools/watch_rl_optuna_batch_to_challenger.py
 文件名：watch_rl_optuna_batch_to_challenger.py
 文件职责：
-- 轮询 RL Optuna batch summary，等待高预算 4-trader batch 完成；
+- 轮询 RL Optuna batch summary，等待较重的 4-trader research batch 完成；
 - 在 scheduler_iofast 空闲且无冲突长跑时，自动启动 formal periodic scratch challenger；
 - 避免对同一个 batch 重复开跑 challenger，并可选继续等待 challenger 完成后自动收口最终 formal 4-trader batch。
 """

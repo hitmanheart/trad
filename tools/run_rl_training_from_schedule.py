@@ -37,6 +37,7 @@ from tools.rl_formal_batch_runner import ResidualTrainingProcessesError, run_tra
 from tools.rl_training_schedule_audit_helpers import (
     _build_active_task_payload_from_parallel_event,
     _build_compare_score_weight_audit as _build_compare_score_weight_audit_audit,
+    _build_curriculum_window_design_preflight,
     _build_index_daily_preflight,
     _build_selection_reuse_summary_line,
     _build_stock_selection_quality_quickcheck,
@@ -675,7 +676,7 @@ def _build_trader_plan_context(
         meta["max_broad_symbols"] = min(int(meta.get("max_broad_symbols", 20)), 20)
         meta["max_fine_symbols"] = min(int(meta.get("max_fine_symbols", 20)), 20)
         meta["window_size"] = 20
-        meta["min_rows_required"] = 70
+        meta["min_rows_required"] = 30
 
     repeat_plan = _build_training_repeat_plan(
         trader_type=str(trader_type),
@@ -686,7 +687,7 @@ def _build_trader_plan_context(
     )
     planned = {
         "trader_type": str(trader_type),
-        "window_days": int(meta.get("window_days", 365)),
+        "window_days": int(meta.get("window_days", 80)),
         "meta": meta,
         "repeat_plan": _build_planned_repeat_view(repeat_plan),
     }
@@ -881,8 +882,8 @@ def _prewarm_ohlcv_cache_for_batch(
         enable_cyq_features = bool(symbol_inputs.get("enable_cyq_features"))
         data_root = Path(str(symbol_inputs.get("data_root") or default_symbol_dir))
         seed = int(symbol_inputs.get("seed") or args.seed)
-        window_days = int(symbol_inputs.get("window_days") or 365)
-        min_rows_required = int(symbol_inputs.get("min_rows_required") or 70)
+        window_days = int(symbol_inputs.get("window_days") or 80)
+        min_rows_required = int(symbol_inputs.get("min_rows_required") or 30)
         max_broad = int(symbol_inputs.get("max_broad") or 200)
         max_fine = int(symbol_inputs.get("max_fine") or 300)
         universe_symbols = list(symbol_inputs.get("universe_symbols") or [])
@@ -1047,6 +1048,8 @@ def _add_training_schedule_runtime_args(ap: argparse.ArgumentParser) -> None:
         default="config/training_schedule.json",
         help=(
             "训练计划配置文件路径（默认 config/training_schedule.json）。"
+            "当前正式课程窗口、recent/current 切片、window_size 和最小样本都继承这份 schedule，"
+            "本工具不再额外硬编码旧 365/120/730 课表。"
             "人话：想做桶位实验时，直接换一份 schedule，不用改正式默认配置。"
         ),
     )
@@ -1174,6 +1177,16 @@ def _build_training_preflight_or_blocked(
                     "severe_traders": [],
                     "warning_traders": [],
                 },
+                "curriculum_window_design": {
+                    "facts_only": True,
+                    "status": "skipped",
+                    "blocked": False,
+                    "reason": "",
+                    "summary_line": "inner-child smoke 跳过课程窗口设计体检；外层 formal/research 入口已负责统一前检。",
+                    "blocked_traders": [],
+                    "warning_traders": [],
+                    "by_trader": {},
+                },
                 "ohlcv_prewarm": {
                     "status": "skipped",
                     "reason": "inner_child_run",
@@ -1203,6 +1216,10 @@ def _build_training_preflight_or_blocked(
             lookback_days=int(market_env_cache_targets.get("lookback_days") or 120),
             allow_refresh=not bool(args.dry_run),
         )
+        curriculum_window_design_preflight = _build_curriculum_window_design_preflight(
+            sched=sched,
+            traders=list(traders),
+        )
         plan_input_consistency_preflight = _ensure_latest_trading_plan_input_consistency(
             trader_types=list(traders),
             allow_refresh=not bool(args.dry_run),
@@ -1224,6 +1241,7 @@ def _build_training_preflight_or_blocked(
             index_daily_preflight=index_daily_preflight,
             market_env_cache_targets=market_env_cache_targets,
             market_env_daily_facts_preflight=market_env_daily_facts_preflight,
+            curriculum_window_design_preflight=curriculum_window_design_preflight,
             plan_input_consistency_preflight=plan_input_consistency_preflight,
             stock_selection_quality_quickcheck=stock_selection_quality_quickcheck,
             ohlcv_prewarm=ohlcv_prewarm,

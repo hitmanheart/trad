@@ -92,12 +92,28 @@ def _humanize_plan_action(action: object) -> str:
         "REDUCE": "减仓",
         "ADD": "增仓",
         "NEW": "新建仓",
-        "SWAP": "换仓",
         "HOLD": "持有",
         "SELL": "卖出",
         "BUY": "买入",
     }
     return mapping.get(text, text or "待定")
+
+
+def _infer_signal_action_for_display(signal: dict[str, Any]) -> str:
+    current_position = _to_float_or_none(signal.get("current_position"))
+    target_position = _to_float_or_none(signal.get("target_position"))
+    current = float(current_position or 0.0)
+    target = float(target_position or 0.0)
+    epsilon = 1e-9
+    if target <= epsilon:
+        return "候选清仓（未进最终订单）" if current > epsilon else "观察"
+    if current <= epsilon:
+        return "候选买入（未进最终订单）"
+    if target > current + epsilon:
+        return "候选加仓（未进最终订单）"
+    if target < current - epsilon:
+        return "候选减仓（未进最终订单）"
+    return "候选持有（未进最终订单）"
 
 
 def _to_float_or_none(value: object) -> float | None:
@@ -194,6 +210,14 @@ def _resolve_today_workflow_plan_source_dir(
     if expected_today_dir.exists() and expected_today_dir.is_dir():
         if resolve_existing_formal_team_plan_path(expected_today_dir, include_baseline=True) is not None:
             return today_str, expected_today_dir
+
+    for source_as_of_date, source_dir in reversed(_iter_workflow_plan_date_dirs(plan_root)):
+        if source_as_of_date >= today_str:
+            continue
+        if resolve_existing_formal_team_plan_path(source_dir, include_baseline=True) is None:
+            continue
+        if _resolve_next_trading_day_for_display(source_as_of_date) == today_str:
+            return source_as_of_date, source_dir
     return None, None
 
 
@@ -377,10 +401,17 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
     baseline_exists = baseline_path.exists()
     final_exists = final_path.exists()
     formal_exists = formal_plan_path is not None
+    history_as_of_date = str(source_as_of_date or today_str)
     history_status = _build_today_formal_plan_history_status(
-        as_of_date=today_str,
+        as_of_date=history_as_of_date,
         formal_plan_path=formal_plan_path,
     )
+    if formal_exists and source_as_of_date and source_as_of_date != today_str:
+        if str(history_status.get("today_formal_plan_banner_level") or "").strip().lower() == "success":
+            history_status["today_formal_plan_banner_text"] = (
+                f"今日执行计划已存在，来源快照日为 {source_as_of_date}；"
+                "这是按 as_of_date 生成的 T+1 正式计划。"
+            )
     effective_role = "missing"
     if formal_plan_path is not None:
         described_role = str(describe_workflow_plan_file(formal_plan_path.name).get("role") or "missing")
@@ -701,12 +732,7 @@ def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, 
         order = order_map.get(symbol) if isinstance(order_map.get(symbol), dict) else {}
         action = _humanize_plan_action(order.get("action_type") or order.get("action"))
         if action == "待定":
-            target_position = signal.get("target_position")
-            try:
-                target_position_f = float(target_position) if target_position is not None else 0.0
-            except (TypeError, ValueError, OverflowError):
-                target_position_f = 0.0
-            action = "持有" if target_position_f > 0.0 else "观察"
+            action = _infer_signal_action_for_display(signal)
         rows.append(
             {
                 "symbol": symbol,
@@ -752,9 +778,53 @@ def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, 
         "减仓": 2,
         "清仓": 3,
         "卖出": 3,
-        "换仓": 4,
         "持有": 8,
         "观察": 9,
+    }
+    rows.sort(key=lambda row: (action_rank.get(str(row.get("action") or ""), 99), str(row.get("symbol") or "")))
+    return rows
+
+
+def _build_executable_order_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, Any]]:
+    trading_plan = full_plan.get("trading_plan") if isinstance(full_plan.get("trading_plan"), dict) else {}
+    signals = full_plan.get("signals") if isinstance(full_plan.get("signals"), list) else []
+    orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+    name_map = _load_stock_name_map_for_ui()
+    signal_map: dict[str, dict[str, Any]] = {}
+    for row in signals:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get("symbol") or "").strip()
+        if symbol:
+            signal_map[symbol] = row
+
+    rows: list[dict[str, Any]] = []
+    for order in orders:
+        if not isinstance(order, dict):
+            continue
+        symbol = str(order.get("symbol") or "").strip()
+        if not symbol:
+            continue
+        signal = signal_map.get(symbol) if isinstance(signal_map.get(symbol), dict) else {}
+        rows.append(
+            {
+                "symbol": symbol,
+                "name": _lookup_stock_name_for_ui(symbol, name_map),
+                "owner_trader": str(order.get("owner_trader") or signal.get("owner_trader") or "-"),
+                "action": _humanize_plan_action(order.get("action_type") or order.get("action")),
+                "value": order.get("value"),
+                "quantity": order.get("quantity", order.get("shares")),
+            }
+        )
+
+    action_rank = {
+        "新建仓": 0,
+        "买入": 0,
+        "增仓": 1,
+        "减仓": 2,
+        "清仓": 3,
+        "卖出": 3,
+        "持有": 8,
     }
     rows.sort(key=lambda row: (action_rank.get(str(row.get("action") or ""), 99), str(row.get("symbol") or "")))
     return rows

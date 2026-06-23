@@ -960,10 +960,10 @@ def _resolve_trader_rl_training_basic_params(
     window_days: int | None,
     trigger_source: str | None,
 ) -> dict[str, Any]:
-    window_size = _safe_int(meta.get("window_size"), 30)
+    window_size = _safe_int(meta.get("window_size"), 20)
     return {
         "tt": str(normalize_trader_type(trader_type)),
-        "window": int(window_days) if window_days is not None else _safe_int(meta.get("window_days"), 365),
+        "window": int(window_days) if window_days is not None else _safe_int(meta.get("window_days"), 80),
         "trigger": str(trigger_source or meta.get("trigger_source") or "manual"),
         "seed": _safe_int(meta.get("seed"), 42),
         "as_of_date": str(meta.get("as_of_date") or date.today().isoformat()),
@@ -972,7 +972,7 @@ def _resolve_trader_rl_training_basic_params(
         "stage1_steps": _safe_int(meta.get("stage1_timesteps"), 50_000),
         "stage2_steps": _safe_int(meta.get("stage2_timesteps"), 20_000),
         "window_size": int(window_size),
-        "min_rows_required": _safe_int(meta.get("min_rows_required"), max(int(window_size) + 2, 70)),
+        "min_rows_required": _safe_int(meta.get("min_rows_required"), max(int(window_size) + 2, 30)),
         "eval_episodes": _safe_int(meta.get("eval_episodes"), 15),
         "initial_balance": float(safe_float(meta.get("initial_balance"), 100000.0)),
         "device": str(meta.get("device") or "cpu"),

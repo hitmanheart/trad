@@ -87,9 +87,16 @@
   - 人话：
     - 正式周训仍只有一条主线，但 4 个 trader 当前都已经读取批准后的 reward pack 默认配方，不再存在 `2` 个 baseline、`2` 个 reward_candidate 的过渡态。
   - 当前窗口口径：
-    - `window_days=365`
-    - `recent_adaptation_window_days=120`
-    - `current_market_window_days=60`
+    - `window_days=80`
+    - `recent_adaptation_window_days=30`
+    - `current_market_window_days=30`
+    - `window_size=20`
+    - `min_rows_required=30`
+  - 课程缩窗纪律：
+    - 当前正式读法应统一理解为：`80+30` 两阶段训练主课程；其中 `current_market_window_days=30` 只负责 current-eval/current-market 切片，不单独算第三段训练
+    - `25d` 公平确认窗继续只属于 compare / formal reference，不等于训练课程里的 `current_market_window_days`
+    - 若要缩短课程，`recent_adaptation_window_days` 与 `current_market_window_days` 必须大于 `window_size`
+    - 当前 formal / research 共用 base schedule 已把 `h60` 退到 `0.0`；若未来要重启 `h60`，必须先证明课程窗与目标语义重新对齐
   - 当前默认训练量：
     - `stage1_timesteps=400000`
     - `stage2_timesteps=160000`
@@ -119,7 +126,9 @@
     - 旧 observation 冠军不得继续表述成"最新版正式冠军"。
   - 当前窗口口径：
     - 默认复用正式 `config/training_schedule.json`
-    - 当前默认课程：`window_days=365`、`recent_adaptation_window_days=120`、`current_market_window_days=60`
+    - 当前默认课程：`window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
+    - 当前正式读法：这是 `80+30` 两阶段训练主课程；`current_market_window_days=30` 只用于训练内 current-eval/current-market 切片，不单独算第三段训练
+    - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
   - 人话：
     - 这是"给 RL 一次更大训练量"的手工兼容壳，不是新的训练主链。脚本名和部分汇总文件仍保留 `high_budget` 只是兼容旧读板，不代表系统里还有第二套正式训练方法。
 
@@ -180,7 +189,7 @@
   - `V1` 当前正式口径：
     - 仍只允许使用现有稳定管线字段：
       - 长周期 fee 后收益
-      - `current_market_window_days=120` 的 recent fee 后收益
+      - 当前近期确认窗口上的 recent fee 后收益（不再默认绑定旧 `120d` 训练课程窗）
       - 最大回撤
       - 胜率
       - 风险调整收益
@@ -252,14 +261,17 @@
     - 则不得给 `model_gate_passed`
     - 人话：防止“整体扣费后仍为负、近期还在塌”的候选，仅靠其它项勉强过中间 acceptance。
   - `5d / 10d / 20d / 60d` 邻域窗口只保留为 trader 风格辅助解释，不再承担赚钱硬门
-  - `120d recent market window` 只保留在 `business_advisory`
-  - `730d long horizon` 只保留为训练窗口 / manifest metadata reference，不再参与正式 `model_gate` 计分或硬阻断，也不再作为训练页主表字段
+  - 旧 `120d recent market window` 只保留在 `business_advisory`
+  - 当前统一训练课程按 `window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
+  - 当前正式读法应统一理解为：`80+30` 两阶段训练主课程；`current_market_window_days=30` 只负责训练内 current-eval/current-market 切片，不单独算第三段训练
+  - `25d` 同窗公平确认继续只属于 compare / formal reference，不得混写成训练课程窗
+  - 历史 `730d long horizon` 只保留为旧 run manifest metadata 追溯字段，不再参与正式 `model_gate` 计分或硬阻断，也不再作为当前训练页主表字段
   - 自 `2026-05-26` 起，`V3-card-1` 已进入该默认主门实现：
     - `primary / secondary / tertiary` 窗口收益改读独立 `window_score_ranges`
     - `max_drawdown / win_rate / RAR / turnover_cost` 也改按 trader `primary window` 读取，不再回退成根节点总窗口硬门
     - 回撤主门从单一 `max_drawdown_degrade_tolerance` 升级为 `soft_tol + hard_cap + compensation`
     - `compensation` 的默认读法改为：主窗口先更强、总收益明显更高、收益/回撤交换比达标、`RAR` 只做防塌地板
-    - `120d recent market window` 继续只留在 `business_advisory`，不再作为 `model_gate` 硬失败
+    - 旧 `120d recent market window` 继续只留在 `business_advisory`，不再作为 `model_gate` 硬失败
     - 只读重判入口固定为 `tools/replay_model_gate_v3.py`
 
 - 这张表是 reward / 训练 / model gate / business_advisory 的共同契约；
@@ -356,7 +368,8 @@
     - `wide_search`：更宽覆盖找真钱方向
     - `fair_confirm`：固定同日 baseline + 固定 selection artifact 做公平确认
     - `formal_challenger`：正式挑战当前冠军
-  - 未说明本轮属于哪一类前，不得直接开高预算长跑。
+  - 未说明本轮属于哪一类前，不得直接开重预算长跑。
+  - 未说明本轮属于哪一类前，不得直接开较重长跑；这里的“较重”是预算与证据要求更高，不是另一套训练主链。
 
 - 第 1 阶段：`wide_search`
   - 默认入口：`Optuna research-only`
@@ -449,6 +462,7 @@
   - 跟随周日正式链，保持现状
 
 - 手工正式训练兼容外壳（兼容旧称呼 `高预算训练`）
+  - 人话：这里说的是旧称呼兼容，不代表系统里仍存在名为“高预算训练”的独立正式方法。
   - 手动执行
   - 不建议与周日正式链同天抢资源
 
@@ -541,7 +555,7 @@
   - 当前推荐读法：
     - `wide_search`：轻量、重覆盖
     - `fair_confirm`：中等预算、重公平可比
-    - `formal_challenger`：高预算、重正式证据
+    - `formal_challenger`：重预算、重正式证据
   - 不得继续把“Optuna 太轻、formal 太重、中间没有 confirm 层”的结构性问题，误当成单纯 PPO 参数问题。
 
 ### 9.2 风险塑形

@@ -48,7 +48,7 @@ def test_create_training_schedule_tasks_sets_formal_observation_schema_version(t
                 "stable": {
                     "enabled": True,
                     "frequency": "daily",
-                    "window_days": 90,
+                    "window_days": 80,
                 }
             },
             ensure_ascii=False,
@@ -88,7 +88,7 @@ def test_create_training_schedule_tasks_promotes_legacy_observation_profile_to_s
                 "stable": {
                     "enabled": True,
                     "frequency": "daily",
-                    "window_days": 90,
+                    "window_days": 80,
                     "observation_profile": "d1_observation_v1",
                 }
             },
@@ -158,12 +158,12 @@ def test_create_training_schedule_tasks_skips_retired_moe_selector(tmp_path, mon
                 "MoESelector": {
                     "enabled": True,
                     "frequency": "daily",
-                    "window_days": 90,
+                    "window_days": 80,
                 },
                 "stable": {
                     "enabled": True,
                     "frequency": "daily",
-                    "window_days": 90,
+                    "window_days": 80,
                 },
             },
             ensure_ascii=False,

@@ -104,6 +104,49 @@ def _resolve_paired_control_evidence_status(
     return "selected_pair_evidence_missing"
 
 
+def _build_priority_1_to_3_closure_summary(
+    *,
+    legacy_learning_intent_unsupported_fields: list[str],
+) -> dict[str, Any]:
+    return {
+        "status": "complete_scoped_behavior_release_deletion_review_closed_training_contract_frozen",
+        "priority_1_money_behavior": {
+            "status": "complete_scoped_fail_safe_released",
+            "behavior_source": "formal_default_upstream_target_plus_static_urgency_local_candidates_compare_diagnostics_only",
+            "consumers": [
+                "position_sizing",
+                "rebalance_scheduler",
+            ],
+            "guardrails": [
+                "fail_safe_no_missing_or_stale_candidate",
+                "no_unbounded_orders_positions_target_position_release",
+                "manual_backup_restore_policy_retained",
+            ],
+        },
+        "priority_2_field_deletion": {
+            "status": "complete_legacy_learning_intent_runtime_stop_history_readout_unsupported",
+            "shared_contract_fields_kept": [
+                "effective_scores",
+                "ranked_symbols",
+            ],
+            "runtime_outputs_stopped": list(legacy_learning_intent_unsupported_fields),
+            "legacy_readout_unsupported_fields": list(legacy_learning_intent_unsupported_fields),
+            "result": "legacy_learning_intent_runtime_outputs_stopped_physical_delete_or_rename_completed",
+            "future_condition": "no_additional_shared_field_deletion_without_replacement_contract",
+        },
+        "priority_3_training_surface": {
+            "status": "complete_review_closed_keep_frozen",
+            "frozen_surfaces": [
+                "reward",
+                "observation",
+                "action_space",
+                "training_label",
+            ],
+            "future_condition": "model_contract_first_workflow_required_before_change",
+        },
+    }
+
+
 def _build_rl_responsibility_migration_progress_summary(
     *,
     layer_rows: dict[str, dict[str, Any]],
@@ -2464,43 +2507,9 @@ def _build_rl_responsibility_migration_progress_summary(
         "full_formal_release_roadmap": dict(full_formal_release_roadmap),
         "full_formal_release_boundary_summary": dict(full_formal_release_boundary_summary),
         "rl_mainline_io_deletion_independent_workflow": dict(rl_mainline_io_deletion_independent_workflow),
-        "priority_1_to_3_closure": {
-            "status": "complete_scoped_behavior_release_deletion_review_closed_training_contract_frozen",
-            "priority_1_money_behavior": {
-                "status": "complete_scoped_fail_safe_released",
-                "behavior_source": "formal_default_upstream_target_plus_static_urgency_local_candidates_compare_diagnostics_only",
-                "consumers": [
-                    "position_sizing",
-                    "rebalance_scheduler",
-                ],
-                "guardrails": [
-                    "fail_safe_no_missing_or_stale_candidate",
-                    "no_unbounded_orders_positions_target_position_release",
-                    "manual_backup_restore_policy_retained",
-                ],
-            },
-            "priority_2_field_deletion": {
-                "status": "complete_legacy_learning_intent_runtime_stop_history_readout_unsupported",
-                "shared_contract_fields_kept": [
-                    "effective_scores",
-                    "ranked_symbols",
-                ],
-                "runtime_outputs_stopped": list(legacy_learning_intent_unsupported_fields),
-                "legacy_readout_unsupported_fields": list(legacy_learning_intent_unsupported_fields),
-                "result": "legacy_learning_intent_runtime_outputs_stopped_physical_delete_or_rename_completed",
-                "future_condition": "no_additional_shared_field_deletion_without_replacement_contract",
-            },
-            "priority_3_training_surface": {
-                "status": "complete_review_closed_keep_frozen",
-                "frozen_surfaces": [
-                    "reward",
-                    "observation",
-                    "action_space",
-                    "training_label",
-                ],
-                "future_condition": "model_contract_first_workflow_required_before_change",
-            },
-        },
+        "priority_1_to_3_closure": _build_priority_1_to_3_closure_summary(
+            legacy_learning_intent_unsupported_fields=legacy_learning_intent_unsupported_fields,
+        ),
         "final_acceptance_readout": {
             "status": "reuse_existing_overview_no_new_checklist",
             "single_read_entry": "responsibility_layers_completion_overview",
@@ -2575,43 +2584,9 @@ def _build_rl_responsibility_migration_progress_summary(
                 "formal_behavior_change_allowed_after_visibility": False,
                 "deletion_allowed_after_visibility": False,
             },
-            "priority_1_to_3_closure": {
-                "status": "complete_scoped_behavior_release_deletion_review_closed_training_contract_frozen",
-                "priority_1_money_behavior": {
-                    "status": "complete_scoped_fail_safe_released",
-                    "behavior_source": "formal_default_upstream_target_plus_static_urgency_local_candidates_compare_diagnostics_only",
-                    "consumers": [
-                        "position_sizing",
-                        "rebalance_scheduler",
-                    ],
-                    "guardrails": [
-                        "fail_safe_no_missing_or_stale_candidate",
-                        "no_unbounded_orders_positions_target_position_release",
-                        "manual_backup_restore_policy_retained",
-                    ],
-                },
-                "priority_2_field_deletion": {
-                    "status": "complete_legacy_learning_intent_runtime_stop_history_readout_unsupported",
-                    "shared_contract_fields_kept": [
-                        "effective_scores",
-                        "ranked_symbols",
-                    ],
-                    "runtime_outputs_stopped": list(legacy_learning_intent_unsupported_fields),
-                    "legacy_readout_unsupported_fields": list(legacy_learning_intent_unsupported_fields),
-                    "result": "legacy_learning_intent_runtime_outputs_stopped_physical_delete_or_rename_completed",
-                    "future_condition": "no_additional_shared_field_deletion_without_replacement_contract",
-                },
-                "priority_3_training_surface": {
-                    "status": "complete_review_closed_keep_frozen",
-                    "frozen_surfaces": [
-                        "reward",
-                        "observation",
-                        "action_space",
-                        "training_label",
-                    ],
-                    "future_condition": "model_contract_first_workflow_required_before_change",
-                },
-            },
+            "priority_1_to_3_closure": _build_priority_1_to_3_closure_summary(
+                legacy_learning_intent_unsupported_fields=legacy_learning_intent_unsupported_fields,
+            ),
             "final_closure_matrix": {
                 "status": "complete_current_phase_archive_no_new_readboard",
                 "scope": "fix_jiaqiang_1_rl_responsibility_migration_current_phase",
@@ -2872,5 +2847,6 @@ SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "_zero_behavior_cleanup_blockers",
     "_build_pair_evidence_by_selected_trader",
     "_resolve_paired_control_evidence_status",
+    "_build_priority_1_to_3_closure_summary",
     "_build_rl_responsibility_migration_progress_summary",
 )

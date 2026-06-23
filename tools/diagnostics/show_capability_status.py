@@ -425,7 +425,7 @@ def _build_capabilities(repo_root: Path, runtime_root: Path) -> list[dict[str, A
                 "tools/run_optuna_research_batch.py",
                 "人工复核候选参数包",
             ],
-            "newcomer_hint": "先看旧 HPO 审计结论；高预算 4-trader batch 前先跑 check_rl_optuna_batch_readiness.py，再决定是否开跑。",
+            "newcomer_hint": "先看旧 HPO 审计结论；较重的 4-trader batch 前先跑 check_rl_optuna_batch_readiness.py，再决定是否开跑。",
         },
         {
             "capability_id": "optuna_lgbm_research_hpo",

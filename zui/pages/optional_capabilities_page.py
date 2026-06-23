@@ -187,8 +187,8 @@ class OptionalCapabilitiesPage(ZBasePage):
                 st.write(f"- {item}")
 
     def _render_rl_optuna_batch_readiness(self, view: dict[str, object]) -> None:
-        st.markdown("### RL Optuna 高预算批次 Readiness")
-        st.caption("人话：这是开高预算 4-trader research-only 批次前的只读预检。先看 ready 不 ready，再看卡在 scheduler_iofast 还是签名对齐。")
+        st.markdown("### RL Optuna 较重批次 Readiness")
+        st.caption("人话：这是开较重的 4-trader research-only 批次前的只读预检。先看 ready 不 ready，再看卡在 scheduler_iofast 还是签名对齐。")
         node = view.get("rl_optuna_batch_readiness") if isinstance(view.get("rl_optuna_batch_readiness"), dict) else {}
         c1, c2, c3 = st.columns(3)
         latest_batch = node.get("latest_optuna_batch") if isinstance(node.get("latest_optuna_batch"), dict) else {}
