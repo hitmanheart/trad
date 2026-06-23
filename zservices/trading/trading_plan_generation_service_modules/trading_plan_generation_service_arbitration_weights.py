@@ -2,7 +2,7 @@
 文件路径：zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py
 文件名：trading_plan_generation_service_arbitration_weights.py
 文件职责：
-- 从 trading_plan_generation_service.py 拆分：Phase B2 离线评估权重读取/归一化/平滑/持久化，以及 bounded carry-forward 逻辑；
+- 从 trading_plan_generation_service.py 拆分：Phase B2 离线评估权重读取/归一化/平滑/持久化，以及等权 fallback 逻辑；
 - 主文件保留稳定入口（thin wrapper），本模块仅被主文件调用/导入。
 """
 
@@ -60,9 +60,6 @@ def _load_trader_weights_from_offline_eval(
         "horizon": int(cfg.offline_eval_horizon),
         "as_of_date": str(as_of_date),
         "max_staleness_trading_days": int(cfg.offline_eval_max_staleness_trading_days),
-        "carry_forward_max_staleness_trading_days": int(
-            cfg.offline_eval_carry_forward_max_staleness_trading_days
-        ),
         "smoothing": {
             "ema_alpha": float(cfg.offline_eval_weight_ema_alpha),
             "max_delta_per_update": float(cfg.offline_eval_weight_max_delta_per_update),
@@ -78,8 +75,8 @@ def _load_trader_weights_from_offline_eval(
     #
     # Why we need a separate SSOT:
     # - Offline-eval can be missing or stale (weekly job failure / data gap).
-    # - We still want plan generation to be stable (carry-forward last applied weights),
-    #   but only within a bounded trading-day window to avoid "stable but wrong forever".
+    # - We persist only evidence-backed formal weights; missing/stale/low-quality evidence
+    #   uses same-run equal-weight fallback and must not overwrite this SSOT.
     weights_last_override = str(getattr(cfg, "arbitration_weights_last_path_override", "") or "").strip()
     weights_history_override = str(getattr(cfg, "arbitration_weights_history_dir_override", "") or "").strip()
     WEIGHTS_LAST = Path(weights_last_override) if weights_last_override else Path("runtime_data") / "trading_plan_arbitration_weights_last.json"
@@ -435,38 +432,31 @@ def _load_trader_weights_from_offline_eval(
                 "generated_at": str(generated_at),
             }
 
+    def _equal_weight_fallback(reason: str) -> tuple[dict[str, float], dict[str, Any]]:
+        n = int(len(trader_types))
+        weights = {str(tr): 1.0 / float(n) for tr in trader_types} if n > 0 else {}
+        out_diag["mode"] = "equal_weight_fallback"
+        out_diag["reason"] = str(reason or out_diag.get("reason") or "offline_eval_unusable")
+        out_diag["weights"] = dict(weights)
+        out_diag["fallback"] = {
+            "applied": True,
+            "type": "equal_weight",
+            "reason": str(out_diag.get("reason") or ""),
+            "trader_types": list(trader_types),
+        }
+        return weights, out_diag
+
     path = str(cfg.offline_eval_report_path or "").strip()
     if not path or not os.path.exists(path):
         out_diag["reason"] = "offline_eval_missing"
-        # Try carry-forward last applied weights (bounded).
-        last = _load_last_weights()
-        if isinstance(last, dict) and isinstance(last.get("weights"), dict):
-            out_diag["carry_forward"] = {"available": True, "source": str(WEIGHTS_LAST).replace("\\", "/")}
-        else:
-            out_diag["carry_forward"] = {"available": False, "reason": "weights_last_missing"}
-        return _try_carry_forward_last_weights(
-            cfg=cfg,
-            trader_types=trader_types,
-            as_of_date=as_of_date,
-            out_diag=out_diag,
-            last=last,
-            weights_last_path=WEIGHTS_LAST,
-        )
+        return _equal_weight_fallback("offline_eval_missing")
 
     try:
         with open(path, encoding="utf-8") as f:
             payload = json.load(f)
     except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
         out_diag["reason"] = f"offline_eval_load_error: {exc}"
-        last = _load_last_weights()
-        return _try_carry_forward_last_weights(
-            cfg=cfg,
-            trader_types=trader_types,
-            as_of_date=as_of_date,
-            out_diag=out_diag,
-            last=last,
-            weights_last_path=WEIGHTS_LAST,
-        )
+        return _equal_weight_fallback(str(out_diag["reason"]))
 
     # Staleness guard (facts-only): ignore weights when evidence is too old vs current as_of_date.
     # Motivation: a stale offline_eval report can silently bias weights away from current market regime.
@@ -479,15 +469,7 @@ def _load_trader_weights_from_offline_eval(
     as_of_ymd = _as_yyyymmdd(as_of_date)
     if rep_end_ymd and as_of_ymd and rep_end_ymd > as_of_ymd:
         out_diag["reason"] = "offline_eval_future_window_end"
-        last = _load_last_weights()
-        return _try_carry_forward_last_weights(
-            cfg=cfg,
-            trader_types=trader_types,
-            as_of_date=as_of_date,
-            out_diag=out_diag,
-            last=last,
-            weights_last_path=WEIGHTS_LAST,
-        )
+        return _equal_weight_fallback("offline_eval_future_window_end")
 
     def _read_local_open_days_upto(end_ymd: str) -> list[str]:
         try:
@@ -545,39 +527,15 @@ def _load_trader_weights_from_offline_eval(
     out_diag["staleness_trading_days"] = gap
     if gap is None:
         out_diag["reason"] = "offline_eval_staleness_unknown"
-        last = _load_last_weights()
-        return _try_carry_forward_last_weights(
-            cfg=cfg,
-            trader_types=trader_types,
-            as_of_date=as_of_date,
-            out_diag=out_diag,
-            last=last,
-            weights_last_path=WEIGHTS_LAST,
-        )
+        return _equal_weight_fallback("offline_eval_staleness_unknown")
     if gap > int(cfg.offline_eval_max_staleness_trading_days):
         out_diag["reason"] = "offline_eval_stale"
-        last = _load_last_weights()
-        return _try_carry_forward_last_weights(
-            cfg=cfg,
-            trader_types=trader_types,
-            as_of_date=as_of_date,
-            out_diag=out_diag,
-            last=last,
-            weights_last_path=WEIGHTS_LAST,
-        )
+        return _equal_weight_fallback("offline_eval_stale")
 
     results = payload.get("results") or {}
     if not isinstance(results, dict) or not results:
         out_diag["reason"] = "offline_eval_empty_results"
-        last = _load_last_weights()
-        return _try_carry_forward_last_weights(
-            cfg=cfg,
-            trader_types=trader_types,
-            as_of_date=as_of_date,
-            out_diag=out_diag,
-            last=last,
-            weights_last_path=WEIGHTS_LAST,
-        )
+        return _equal_weight_fallback("offline_eval_empty_results")
 
     raw_scores: dict[str, float] = {}
     raw_meta: dict[str, Any] = {}
@@ -822,11 +780,12 @@ def _load_trader_weights_from_offline_eval(
 
     if not raw_scores:
         out_diag["reason"] = "offline_eval_no_trader_keys"
-        return {}, out_diag
+        return _equal_weight_fallback("offline_eval_no_trader_keys")
 
     # Evidence-quality gate (赚钱语义优先):
-    # - If offline-eval exists but provides weak/partial evidence, do NOT overwrite last weights.
-    # - Carry-forward last weights instead (bounded by cfg.offline_eval_carry_forward_max_staleness_trading_days).
+    # - If offline-eval exists but provides weak/partial evidence, do NOT overwrite
+    #   the formal weight SSOT and do NOT reuse stale old weights.
+    # - Use equal-weight fallback for this run only.
     try:
         def _f(d: dict[str, Any] | None, key: str, default: float) -> float:
             try:
@@ -884,40 +843,16 @@ def _load_trader_weights_from_offline_eval(
             or len(low_quality) > int(cfg.offline_eval_max_low_quality_traders)
         ):
             out_diag["reason"] = "offline_eval_quality_insufficient"
-            last = _load_last_weights()
-            return _try_carry_forward_last_weights(
-                cfg=cfg,
-                trader_types=trader_types,
-                as_of_date=as_of_date,
-                out_diag=out_diag,
-                last=last,
-                weights_last_path=WEIGHTS_LAST,
-            )
+            return _equal_weight_fallback("offline_eval_quality_insufficient")
     except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
         # Be conservative if we cannot assess evidence quality.
         out_diag["reason"] = f"offline_eval_quality_gate_error:{exc}"
-        last = _load_last_weights()
-        return _try_carry_forward_last_weights(
-            cfg=cfg,
-            trader_types=trader_types,
-            as_of_date=as_of_date,
-            out_diag=out_diag,
-            last=last,
-            weights_last_path=WEIGHTS_LAST,
-        )
+        return _equal_weight_fallback(str(out_diag["reason"]))
 
     total = float(sum(raw_scores.values()))
     if total <= 0.0:
         out_diag["reason"] = "offline_eval_invalid_weights"
-        last = _load_last_weights()
-        return _try_carry_forward_last_weights(
-            cfg=cfg,
-            trader_types=trader_types,
-            as_of_date=as_of_date,
-            out_diag=out_diag,
-            last=last,
-            weights_last_path=WEIGHTS_LAST,
-        )
+        return _equal_weight_fallback("offline_eval_invalid_weights")
 
     weights_new = {k: float(v) / total for k, v in raw_scores.items()}
 
@@ -976,7 +911,8 @@ def _load_trader_weights_from_offline_eval(
     out_diag["weights"] = dict(weights)
     out_diag["raw"] = dict(raw_meta)
 
-    # Persist applied weights as SSOT (for bounded carry-forward).
+    # Persist only applied evidence-backed weights as SSOT. Equal-weight fallback is a
+    # same-run safety behavior and must not overwrite the formal weight history.
     try:
         mode = "offline_eval_applied"
         try:
@@ -1000,127 +936,4 @@ def _load_trader_weights_from_offline_eval(
         out_diag["weights_persist_error"] = str(exc)
 
     out_diag["mode"] = str(mode)
-    return weights, out_diag
-
-
-def _try_carry_forward_last_weights(
-    *,
-    cfg: TradingPlanGenerationConfig,
-    trader_types: list[str],
-    as_of_date: str,
-    out_diag: dict[str, Any],
-    last: dict[str, Any] | None,
-    weights_last_path: Path,
-) -> tuple[dict[str, float], dict[str, Any]]:
-    """Carry-forward last applied arbitration weights (bounded), else fall back to equal-weight.
-
-    This function is facts-only: it never invents performance; it only reuses previously applied
-    weights within a bounded trading-day window.
-    """
-    def _read_local_open_days_upto(end_ymd: str) -> list[str]:
-        try:
-            from config.path_manager import PathManager
-
-            pm = PathManager()
-            p = pm.get_data_dir() / "trading_calendar.csv"
-            if not p.exists():
-                return []
-            df = pd.read_csv(p, dtype=str)
-            if df.empty:
-                return []
-            col = None
-            for c in ("cal_date", "trade_date", "date"):
-                if c in df.columns:
-                    col = c
-                    break
-            if col is None:
-                return []
-            if "is_open" in df.columns:
-                try:
-                    df = df[df["is_open"].astype(int) == 1]
-                except (TypeError, ValueError, OverflowError):
-                    pass
-            s = df[col].astype(str).str.replace("-", "", regex=False)
-            s = s[s.str.len() >= 8]
-            days = sorted({str(x)[:8] for x in s.tolist() if str(x)[:8].isdigit()})
-            return [d for d in days if d <= str(end_ymd)[:8]]
-        except (ImportError, OSError, KeyError, TypeError, ValueError):
-            return []
-
-    def _trading_day_gap(start_ymd: str, end_ymd2: str) -> int | None:
-        if not start_ymd or not end_ymd2:
-            return None
-        if str(end_ymd2) <= str(start_ymd):
-            return 0
-        days = _read_local_open_days_upto(end_ymd2)
-        if not days:
-            return None
-        s_idx = None
-        e_idx = None
-        for i, d in enumerate(days):
-            if d <= str(start_ymd):
-                s_idx = i
-            if d <= str(end_ymd2):
-                e_idx = i
-        if s_idx is None or e_idx is None:
-            return None
-        return max(0, int(e_idx) - int(s_idx))
-
-    def _normalize(weights_raw: dict[str, Any]) -> dict[str, float]:
-        base: dict[str, float] = {}
-        for tr in trader_types:
-            try:
-                base[str(tr)] = float(weights_raw.get(str(tr), 0.0) or 0.0)
-            except (AttributeError, TypeError, ValueError, OverflowError):
-                base[str(tr)] = 0.0
-        total = float(sum(base.values()))
-        if total <= 0.0:
-            n = int(len(trader_types))
-            if n <= 0:
-                return {}
-            return {str(tr): 1.0 / float(n) for tr in trader_types}
-        return {k: float(v) / total for k, v in base.items()}
-
-    weights_raw = (last or {}).get("weights") if isinstance(last, dict) else None
-    if not isinstance(weights_raw, dict) or not weights_raw:
-        out_diag["mode"] = "blocked_missing_arbitration_weights"
-        out_diag["carry_forward"] = {"applied": False, "reason": "weights_last_missing_or_empty"}
-        return {}, out_diag
-
-    # Determine staleness for bounded carry-forward.
-    last_end = (last or {}).get("window_end") or (last or {}).get("as_of_date")
-    last_end_ymd = _as_yyyymmdd(last_end)
-    as_of_ymd = _as_yyyymmdd(as_of_date)
-    gap = _trading_day_gap(last_end_ymd, as_of_ymd) if last_end_ymd and as_of_ymd else None
-    out_diag["carry_forward"] = {
-        "available": True,
-        "last_path": str(weights_last_path).replace("\\", "/"),
-        "last_window_end": str(last_end or ""),
-        "last_generated_at": str((last or {}).get("generated_at") or ""),
-        "last_mode": str((last or {}).get("mode") or ""),
-        "staleness_trading_days": gap,
-    }
-    if last_end_ymd and as_of_ymd and last_end_ymd > as_of_ymd:
-        out_diag["mode"] = "blocked_missing_arbitration_weights"
-        out_diag["carry_forward"]["applied"] = False
-        out_diag["carry_forward"]["reason"] = "weights_future_window_end"
-        return {}, out_diag
-    if gap is None:
-        out_diag["mode"] = "blocked_missing_arbitration_weights"
-        out_diag["carry_forward"]["applied"] = False
-        out_diag["carry_forward"]["reason"] = "weights_staleness_unknown"
-        return {}, out_diag
-
-    max_gap = int(cfg.offline_eval_carry_forward_max_staleness_trading_days)
-    if gap > max_gap:
-        out_diag["mode"] = "blocked_missing_arbitration_weights"
-        out_diag["carry_forward"]["applied"] = False
-        out_diag["carry_forward"]["reason"] = "weights_expired"
-        out_diag["carry_forward"]["max_staleness_trading_days"] = int(max_gap)
-        return {}, out_diag
-
-    weights = _normalize(weights_raw)
-    out_diag["mode"] = "carry_forward_last_weights"
-    out_diag["carry_forward"]["applied"] = True
-    out_diag["weights"] = dict(weights)
     return weights, out_diag

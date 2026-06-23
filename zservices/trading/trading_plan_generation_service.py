@@ -101,11 +101,11 @@ class TradingPlanGenerationConfig:
     offline_eval_horizon: int = 60
     # If offline-eval evidence is too stale vs the current as_of_date, ignore it (facts-only safeguard).
     offline_eval_max_staleness_trading_days: int = 10
-    # If offline-eval evidence is missing/stale, carry-forward the last applied weights for up to this many
-    # *trading days*. Beyond the limit, fall back to equal-weight and require fresh evidence.
+    # Deprecated compatibility field. Current formal fallback is equal-weight when offline-eval
+    # evidence is missing/stale/low-quality; old weight carry-forward is no longer used.
     offline_eval_carry_forward_max_staleness_trading_days: int = 30
     # Evidence quality gate: when offline-eval is present but too weak (short window / partial data / missing days),
-    # do NOT overwrite last weights; instead carry-forward last applied weights.
+    # do NOT overwrite formal weights; use equal-weight fallback for this run.
     offline_eval_min_evidence_quality: float = 0.7
     offline_eval_min_data_quality: float = 0.9
     offline_eval_min_plan_coverage: float = 0.9
@@ -117,7 +117,7 @@ class TradingPlanGenerationConfig:
     offline_eval_weight_ema_alpha: float = 0.2
     offline_eval_weight_max_delta_per_update: float = 0.1
     # Optional research isolation: formal default writes to runtime_data/trading_plan_arbitration_weights_*.
-    # Sandbox compare callers may override this to avoid polluting formal carry-forward weights.
+    # Sandbox compare callers may override this to avoid polluting formal evidence-backed weights.
     arbitration_weights_last_path_override: str | None = None
     arbitration_weights_history_dir_override: str | None = None
     # Phase B3-x: MarketEnv -> trader weight policy (monitoring-only by default).

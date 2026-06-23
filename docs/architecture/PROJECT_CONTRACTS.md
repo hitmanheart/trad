@@ -1878,7 +1878,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `trading_plan_generation.enable_offline_eval_weights`：是否启用 offline-eval 权重链（默认 `true`）
     - `trading_plan_generation.offline_eval_horizon`：offline-eval 主窗口（默认 `60` 交易日）
     - `trading_plan_generation.offline_eval_max_staleness_trading_days`：offline-eval 新鲜度门禁（默认 `10` 交易日）
-    - `trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days`：旧权重最多允许沿用多久（默认 `30` 交易日）
+    - `trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days`：兼容残留字段；当前正式权重证据缺失/过期/质量不足时直接等权 fallback，不再沿用旧权重
     - `trading_plan_generation.market_env_weight_policy_mode`: `off|shadow|apply`
       - `off`：不读取、不应用（仅 offline-eval 权重）
       - `shadow`：读取并落盘诊断"将如何调整"（不改变权重）
@@ -1901,7 +1901,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `config/config.json::trading_plan_generation.enable_offline_eval_weights = true`
     - `config/config.json::trading_plan_generation.offline_eval_horizon = 60`
     - `config/config.json::trading_plan_generation.offline_eval_max_staleness_trading_days = 10`
-    - `config/config.json::trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days = 30`
+    - `config/config.json::trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days = 30`（兼容残留；当前正式 fallback 不使用旧权重 carry-forward）
   - 固定语义（防止把代码配置误解成"人工开关"）
     - `off|shadow|apply` 这类模式轴允许继续存在，但主要用于离线回放/测试/证据对照；不应被理解成生产运行时让人手动切换的入口。
     - Web `trade_switches` 页面只做 SSOT 只读展示，不提供写配置/改模式入口；若未来某个模式已不再需要，应通过文档+代码发布级收口，而不是继续保留人工切换心智。
@@ -1915,8 +1915,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 若离线评估证据满足新鲜度门槛（默认：`<= 10` 交易日滞后）且质量门槛满足：从离线评估计算权重并写入 weights SSOT；
     - 质量门槛：evidence_quality / data_quality / plan_coverage；
     - 允许最多 `<= 1` 个 trader 质量不足不阻断更新（默认常见是 `explorer`），超过则视为质量不足。
-  - 若离线评估缺失/过旧/质量不足：允许沿用上一期已生效权重（carry-forward），但必须满足"最大沿用期限"（默认：`<= 30` 交易日滞后）；
-  - 若超过最大沿用期限或 staleness 无法判定：必须回退为等权，并在 diagnostics 中显式标记 `equal_weight_due_to_expired_weights` 或 `weights_staleness_unknown`（禁止静默）。
+  - 若离线评估缺失/过旧/质量不足：直接使用四个正式 Trader 等权 fallback，并在 diagnostics 中显式标记 `equal_weight_fallback` 与具体原因；不得沿用上一期旧权重。
 - 平滑与限幅（强约束，降低换手与成本）
   - EMA 平滑：`w = 0.2 * w_new + 0.8 * w_prev`（默认 alpha=0.2）
   - 单次更新限幅：每个 trader 权重变化绝对值 `<= 0.1`（默认 max_delta=0.1）

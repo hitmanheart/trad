@@ -213,6 +213,92 @@ def test_offline_eval_single_trader_data_is_handled(tmp_path, monkeypatch) -> No
         assert "trend" in [str(x) for x in mt]
 
 
+def test_low_quality_offline_eval_uses_equal_weight_fallback(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """Low coverage should use simple equal-weight fallback, not stale carry-forward weights."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+
+    offline_path = tmp_path / "offline_eval_low_coverage.json"
+    offline = _make_offline_eval_payload(
+        window_end="2026-02-14",
+        results={
+            "stable__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.10, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 0.10,
+            },
+            "trend__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.02, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 0.10,
+            },
+            "opportunistic__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.05, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 0.10,
+            },
+            "explorer__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.01, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 0.10,
+            },
+        },
+    )
+    _write_json(offline_path, offline)
+    weights_last_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    _write_json(
+        weights_last_path,
+        {
+            "generated_at": "2026-02-14T00:00:00Z",
+            "window_end": "2026-02-14",
+            "mode": "offline_eval_applied",
+            "weights": {"stable": 1.0},
+        },
+    )
+
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(offline_path),
+        arbitration_weights_last_path_override=str(weights_last_path),
+        offline_eval_horizon=60,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_carry_forward_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.0,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.90,
+        offline_eval_max_low_quality_traders=1,
+        enable_local_market_data_preflight=False,
+    )
+
+    weights, diag = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
+        cfg=cfg,
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        as_of_date="2026-02-14",
+        market_env_trader_suggestions=None,
+    )
+
+    assert str((diag or {}).get("reason") or "") == "offline_eval_quality_insufficient"
+    assert str((diag or {}).get("mode") or "") == "equal_weight_fallback"
+    assert weights == {
+        "stable": 0.25,
+        "trend": 0.25,
+        "opportunistic": 0.25,
+        "explorer": 0.25,
+    }
+    fallback = (diag or {}).get("fallback") or {}
+    assert fallback.get("applied") is True
+    assert fallback.get("type") == "equal_weight"
+    assert "carry_forward" not in (diag or {})
+
+
 def test_market_env_weight_policy_shadow_does_not_change_generated_signals(tmp_path, monkeypatch) -> None:
     """Integration-ish: shadow mode must not change fused signals vs off (only diagnostics differ)."""
     from zservices.trading import trading_plan_generation_service as m

@@ -307,7 +307,8 @@ def test_offline_eval_future_window_end_is_rejected_for_historical_as_of(tmp_pat
     aw = (payload.get("diagnostics") or {}).get("arbitration_weights") or {}
     assert aw.get("enabled") is True
     assert str(aw.get("reason") or "") == "offline_eval_future_window_end"
-    assert str(aw.get("mode") or "") == "blocked_missing_arbitration_weights"
-    carry_forward = aw.get("carry_forward") or {}
-    assert carry_forward.get("applied") is False
-    assert str(carry_forward.get("reason") or "") == "weights_future_window_end"
+    assert str(aw.get("mode") or "") == "equal_weight_fallback"
+    fallback = aw.get("fallback") or {}
+    assert fallback.get("applied") is True
+    assert fallback.get("type") == "equal_weight"
+    assert "carry_forward" not in aw

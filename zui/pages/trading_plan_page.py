@@ -589,6 +589,92 @@ def _build_executable_order_summary_rows(full_plan: dict[str, Any]) -> list[dict
     return _impl(full_plan)
 
 
+def _humanize_team_weight_source_mode(value: object) -> str:
+    key = str(value or "").strip().lower()
+    mapping = {
+        "offline_eval_applied": "正式离线评估权重",
+        "offline_eval_applied_market_env_policy": "正式离线评估权重 + MarketEnv策略",
+        "equal_weight_fallback": "等权兜底",
+        "blocked_missing_arbitration_weights": "权重缺失/过期阻断",
+        "disabled": "未启用动态权重",
+    }
+    return mapping.get(key, _display_text_or_dash(value))
+
+
+def _humanize_arbitration_reason(value: object) -> str:
+    key = str(value or "").strip().lower()
+    mapping = {
+        "offline_eval_quality_insufficient": "近期离线评估证据不足，暂不直接更新权重",
+        "offline_eval_missing": "离线评估报告缺失",
+        "offline_eval_stale": "离线评估报告过期",
+        "offline_eval_future_window_end": "离线评估窗口晚于计划日期",
+    }
+    return mapping.get(key, _display_text_or_dash(value))
+
+
+def _build_team_gate_weight_strategy_readout(full_plan: dict[str, Any]) -> dict[str, Any]:
+    diagnostics = full_plan.get("diagnostics") if isinstance(full_plan.get("diagnostics"), dict) else {}
+    team_gate = diagnostics.get("team_gate") if isinstance(diagnostics.get("team_gate"), dict) else {}
+    arbitration = (
+        diagnostics.get("arbitration_weights")
+        if isinstance(diagnostics.get("arbitration_weights"), dict)
+        else {}
+    )
+    weights_raw = team_gate.get("weights_by_trader")
+    if not isinstance(weights_raw, dict) or not weights_raw:
+        weights_raw = arbitration.get("weights")
+    if not isinstance(weights_raw, dict) or not weights_raw:
+        return {"available": False, "rows": []}
+
+    rows: list[dict[str, Any]] = []
+    for trader in _EXPECTED_TRADER_TYPES:
+        weight = _to_float_or_none(weights_raw.get(trader))
+        rows.append(
+            {
+                "Trader": _humanize_trader_label(trader),
+                "权重": _format_ratio_metric(weight),
+                "原始值": round(float(weight), 6) if weight is not None else None,
+            }
+        )
+
+    mode = _first_present(team_gate.get("weights_source_mode"), arbitration.get("mode"))
+    reason = _first_present(arbitration.get("reason"), team_gate.get("reason"))
+    carry_forward = (
+        arbitration.get("carry_forward")
+        if isinstance(arbitration.get("carry_forward"), dict)
+        else {}
+    )
+    regularized = bool(carry_forward.get("regularized"))
+    regularized_to = str(carry_forward.get("regularized_to") or "").strip()
+    original_weights = (
+        carry_forward.get("original_weights")
+        if isinstance(carry_forward.get("original_weights"), dict)
+        else {}
+    )
+    original_top = ""
+    if original_weights:
+        try:
+            top_key, top_value = max(
+                ((str(k), float(v or 0.0)) for k, v in original_weights.items()),
+                key=lambda item: item[1],
+            )
+            original_top = f"{_humanize_trader_label(top_key)} {_format_ratio_metric(top_value)}"
+        except (TypeError, ValueError, OverflowError):
+            original_top = ""
+
+    return {
+        "available": True,
+        "mode": str(mode or ""),
+        "mode_label": _humanize_team_weight_source_mode(mode),
+        "reason": str(reason or ""),
+        "reason_label": _humanize_arbitration_reason(reason),
+        "regularized": regularized,
+        "regularized_to": regularized_to,
+        "original_top": original_top,
+        "rows": rows,
+    }
+
+
 def _to_float_or_none(value: object) -> float | None:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _to_float_or_none as _impl,
@@ -2144,6 +2230,32 @@ class TradingPlanPage(ZBasePage):
                 )
             else:
                 st.info("今天最终订单为空：不买、不卖、不调仓。")
+            self._render_team_gate_weight_strategy(full_plan)
+
+    def _render_team_gate_weight_strategy(self, full_plan: dict[str, Any]) -> None:
+        readout = _build_team_gate_weight_strategy_readout(full_plan)
+        if not bool(readout.get("available")):
+            return
+
+        st.markdown("##### 当前权重策略")
+        mode_label = str(readout.get("mode_label") or "-")
+        mode = str(readout.get("mode") or "").strip()
+        reason_label = str(readout.get("reason_label") or "-")
+        reason = str(readout.get("reason") or "").strip()
+        if bool(readout.get("regularized")):
+            original_top = str(readout.get("original_top") or "").strip()
+            regularized_to = str(readout.get("regularized_to") or "").strip()
+            st.caption(
+                f"{mode_label}（{mode or '-'}）；原因：{reason_label}（{reason or '-'}）。"
+                f"本次已从旧权重集中状态{('（' + original_top + '）') if original_top else ''}"
+                f"正则化为 {regularized_to or 'equal_weight'}。"
+            )
+        else:
+            st.caption(f"{mode_label}（{mode or '-'}）；原因：{reason_label}（{reason or '-'}）。")
+
+        rows = readout.get("rows") if isinstance(readout.get("rows"), list) else []
+        if rows:
+            st.dataframe(rows, use_container_width=True, hide_index=True)
 
     def _render_funding_status_section(self, full_plan: dict[str, Any]) -> None:
         title_col, note_col = st.columns(2)

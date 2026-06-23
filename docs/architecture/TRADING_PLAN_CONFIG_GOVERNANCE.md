@@ -112,7 +112,7 @@
   - 口径：offline-eval 新鲜度门禁
 - `offline_eval_carry_forward_max_staleness_trading_days`
   - 现状：已接入 SSOT
-  - 口径：旧权重最多允许沿用多久
+  - 口径：兼容残留字段；当前正式 fallback 不再沿用旧权重，离线评估缺失/过期/质量不足时直接等权
 - `market_env_weight_policy_mode`
   - 现状：已接入 SSOT
   - 口径：`off|shadow|apply`

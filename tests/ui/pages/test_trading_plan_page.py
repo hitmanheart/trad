@@ -21,6 +21,7 @@ from zui.pages.trading_plan_page import (
     _build_final_plan_summary_rows,
     _build_opening_overview_readout,
     _build_same_day_workflow_plan_compare_readout,
+    _build_team_gate_weight_strategy_readout,
     _build_today_workflow_plan_status,
     _humanize_breadth_signal,
     _humanize_distribution_usage_boundary,
@@ -267,6 +268,66 @@ def test_build_executable_order_summary_rows_excludes_signal_only_candidates() -
     assert keyed["300274.SZ"]["action"] == "买入"
     assert keyed["600031.SH"]["quantity"] == 1500
     assert "target_position" not in keyed["300274.SZ"]
+
+
+def test_build_team_gate_weight_strategy_readout_exposes_equal_weight_fallback() -> None:
+    out = _build_team_gate_weight_strategy_readout(
+        {
+            "diagnostics": {
+                "team_gate": {
+                    "weights_by_trader": {
+                        "stable": 0.25,
+                        "trend": 0.25,
+                        "opportunistic": 0.25,
+                        "explorer": 0.25,
+                    },
+                    "weights_source_mode": "equal_weight_fallback",
+                },
+                "arbitration_weights": {
+                    "reason": "offline_eval_quality_insufficient",
+                    "fallback": {"applied": True, "type": "equal_weight"},
+                },
+            }
+        }
+    )
+
+    assert out["available"] is True
+    assert out["mode_label"] == "等权兜底"
+    assert out["reason_label"] == "近期离线评估证据不足，暂不直接更新权重"
+    assert out["regularized"] is False
+    assert out["original_top"] == ""
+    rows = {str(row["Trader"]): row for row in out["rows"]}
+    assert rows["稳健席位"]["权重"] == "25.0%"
+    assert rows["趋势席位"]["权重"] == "25.0%"
+    assert rows["机会席位"]["权重"] == "25.0%"
+    assert rows["探索席位"]["权重"] == "25.0%"
+
+
+def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> None:
+    page = TradingPlanPage()
+    full_plan = {
+        "diagnostics": {
+            "team_gate": {
+                "weights_by_trader": {
+                    "stable": 0.25,
+                    "trend": 0.25,
+                    "opportunistic": 0.25,
+                    "explorer": 0.25,
+                },
+                "weights_source_mode": "equal_weight_fallback",
+            },
+            "arbitration_weights": {"reason": "offline_eval_quality_insufficient"},
+        }
+    }
+
+    with patch("zui.pages.trading_plan_page.st") as mock_st:
+        page._render_team_gate_weight_strategy(full_plan)
+
+    assert any("当前权重策略" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    mock_st.dataframe.assert_called_once()
+    rows = mock_st.dataframe.call_args.args[0]
+    assert [row["Trader"] for row in rows] == ["稳健席位", "趋势席位", "机会席位", "探索席位"]
+    assert {row["权重"] for row in rows} == {"25.0%"}
 
 
 def test_trading_plan_page_group_orders_maps_buy_to_new() -> None:

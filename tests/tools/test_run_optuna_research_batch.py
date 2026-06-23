@@ -182,6 +182,109 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     assert last_completed_payload["_pointer_target_id"] == persisted["batch_id"]
 
 
+def test_run_optuna_research_batch_formal_defaults_follow_schedule_and_persist_resolved_study_tag(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    config_path = repo_root / "config" / "optuna_research_config.json"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    training_schedule_path = repo_root / "config" / "training_schedule.json"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    data_root.mkdir(parents=True, exist_ok=True)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("{}\n", encoding="utf-8")
+    training_schedule_path.write_text(
+        json.dumps(
+            {
+                "opportunistic": {"max_broad_symbols": 220, "max_fine_symbols": 330},
+                "explorer": {"max_broad_symbols": 240, "max_fine_symbols": 360},
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(m, "_TRAINING_SCHEDULE_PATH", training_schedule_path)
+
+    def _fake_run_trader_batches(**kwargs):
+        base_command = list(kwargs["base_command"])
+        assert base_command[base_command.index("--max-broad-symbols") + 1] == "240"
+        assert base_command[base_command.index("--max-fine-symbols") + 1] == "360"
+        resolved_study_tag = base_command[base_command.index("--study-tag") + 1]
+        assert resolved_study_tag.startswith("optuna_batch_")
+        batch_dirs = list((runtime_root / "experiments" / "optuna_batch").glob("optuna_batch_*"))
+        assert len(batch_dirs) == 1
+        running_summary = json.loads((batch_dirs[0] / "summary.json").read_text(encoding="utf-8"))
+        running_manifest = json.loads((batch_dirs[0] / "manifest.json").read_text(encoding="utf-8"))
+        assert running_summary["study_tag"] == running_summary["batch_id"]
+        assert running_summary["max_broad_symbols"] == 240
+        assert running_summary["max_fine_symbols"] == 360
+        assert running_manifest["study_tag"] == running_summary["batch_id"]
+        assert running_manifest["study_tag"] == resolved_study_tag
+        return {
+            "effective_max_parallel_traders": 2,
+            "serial_fallback": False,
+            "wave_count": 1,
+            "waves": [
+                {
+                    "wave_index": 1,
+                    "traders": ["opportunistic", "explorer"],
+                    "returncodes": {"opportunistic": 0, "explorer": 0},
+                }
+            ],
+            "wall_seconds": 1.0,
+            "clean_after": True,
+            "preflight_before": [],
+            "preflight_after": [],
+            "results_by_trader": {
+                "opportunistic": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="opportunistic", best_value=0.02, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 0.5,
+                },
+                "explorer": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="explorer", best_value=0.03, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 0.5,
+                },
+            },
+        }
+
+    monkeypatch.setattr(m, "run_trader_batches", _fake_run_trader_batches)
+
+    summary = m.run_optuna_research_batch(
+        config_path=config_path,
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_types=["opportunistic", "explorer"],
+        max_parallel_traders=2,
+        section="ppo_train_config",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=1,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=32,
+        stage2_timesteps=16,
+        eval_episodes=2,
+        window_days=80,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=0,
+        max_fine_symbols=0,
+        base_seed=123,
+        symbols=[],
+    )
+
+    assert summary["study_tag"] == summary["batch_id"]
+    assert summary["max_broad_symbols"] == 240
+    assert summary["max_fine_symbols"] == 360
+    assert all(item["requested_child_study_tag"] == summary["study_tag"] for item in summary["trader_runs"])
+
+
 def test_run_optuna_research_batch_explicit_param_section_by_trader_overrides_auto_mapping(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -274,6 +377,128 @@ def test_run_optuna_research_batch_explicit_param_section_by_trader_overrides_au
         summary["param_section_resolution"]["effective_param_section_by_trader"]["stable"]
         == "schedule_overrides_stable_exec_confirm_v1"
     )
+
+
+def test_run_optuna_research_batch_supports_objective_and_acceptance_overrides_by_trader(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    config_path = repo_root / "config" / "optuna_research_config.json"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    data_root.mkdir(parents=True, exist_ok=True)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("{}\n", encoding="utf-8")
+
+    captured_commands: dict[str, list[str]] = {}
+
+    def _fake_run_trader_batches(**kwargs):
+        base_command = list(kwargs["base_command"])
+        assert base_command[base_command.index("--objective-mode") + 1] == "formal_money_primary_v1"
+        assert (
+            base_command[base_command.index("--secondary-acceptance-mode") + 1]
+            == "formal_quality_guard_v2_wide_v1"
+        )
+        command_builder = kwargs["command_builder"]
+        captured_commands["opportunistic"] = list(command_builder("opportunistic", base_command))
+        captured_commands["explorer"] = list(command_builder("explorer", base_command))
+        batch_dirs = list((runtime_root / "experiments" / "optuna_batch").glob("optuna_batch_*"))
+        assert len(batch_dirs) == 1
+        running_summary = json.loads((batch_dirs[0] / "summary.json").read_text(encoding="utf-8"))
+        running_manifest = json.loads((batch_dirs[0] / "manifest.json").read_text(encoding="utf-8"))
+        assert running_summary["objective_mode_by_trader"] == {
+            "opportunistic": "formal_money_primary_v1",
+            "explorer": "formal_money_hold_primary_v1",
+        }
+        assert running_summary["secondary_acceptance_mode_by_trader"] == {
+            "opportunistic": "formal_quality_guard_v2_wide_v1",
+            "explorer": "formal_quality_guard_v2",
+        }
+        assert running_manifest["objective_mode_by_trader"] == running_summary["objective_mode_by_trader"]
+        assert (
+            running_manifest["secondary_acceptance_mode_by_trader"]
+            == running_summary["secondary_acceptance_mode_by_trader"]
+        )
+        return {
+            "effective_max_parallel_traders": 2,
+            "serial_fallback": False,
+            "wave_count": 1,
+            "waves": [
+                {
+                    "wave_index": 1,
+                    "traders": ["opportunistic", "explorer"],
+                    "returncodes": {"opportunistic": 0, "explorer": 0},
+                }
+            ],
+            "wall_seconds": 1.0,
+            "clean_after": True,
+            "preflight_before": [],
+            "preflight_after": [],
+            "results_by_trader": {
+                "opportunistic": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="opportunistic", best_value=0.02, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 0.5,
+                },
+                "explorer": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="explorer", best_value=0.03, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 0.5,
+                },
+            },
+        }
+
+    monkeypatch.setattr(m, "run_trader_batches", _fake_run_trader_batches)
+
+    summary = m.run_optuna_research_batch(
+        config_path=config_path,
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_types=["opportunistic", "explorer"],
+        max_parallel_traders=2,
+        section="ppo_train_config",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=1,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=32,
+        stage2_timesteps=16,
+        eval_episodes=2,
+        window_days=80,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=3,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        objective_mode="formal_money_primary_v1",
+        secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+        objective_mode_by_trader={"explorer": "formal_money_hold_primary_v1"},
+        secondary_acceptance_mode_by_trader={"explorer": "formal_quality_guard_v2"},
+    )
+
+    opportunistic_cmd = captured_commands["opportunistic"]
+    explorer_cmd = captured_commands["explorer"]
+    assert opportunistic_cmd[opportunistic_cmd.index("--objective-mode") + 1] == "formal_money_primary_v1"
+    assert explorer_cmd[explorer_cmd.index("--objective-mode") + 1] == "formal_money_hold_primary_v1"
+    assert (
+        opportunistic_cmd[opportunistic_cmd.index("--secondary-acceptance-mode") + 1]
+        == "formal_quality_guard_v2_wide_v1"
+    )
+    assert explorer_cmd[explorer_cmd.index("--secondary-acceptance-mode") + 1] == "formal_quality_guard_v2"
+    assert summary["objective_mode_by_trader"] == {
+        "opportunistic": "formal_money_primary_v1",
+        "explorer": "formal_money_hold_primary_v1",
+    }
+    assert summary["secondary_acceptance_mode_by_trader"] == {
+        "opportunistic": "formal_quality_guard_v2_wide_v1",
+        "explorer": "formal_quality_guard_v2",
+    }
+    assert summary["objective_mode_resolution"]["status"] == "explicit_override"
+    assert summary["secondary_acceptance_mode_resolution"]["status"] == "explicit_override"
 
 
 def test_run_optuna_research_batch_auto_applies_trader_specific_execution_focus_sections(

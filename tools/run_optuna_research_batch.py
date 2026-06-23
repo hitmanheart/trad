@@ -39,6 +39,8 @@ _PANDERA_ALERTS_PATH = "runtime_data/tmp/pandera_readonly_alerts.jsonl"
 _ABORT_STATUS_DEFAULT = "aborted"
 _OPTUNA_BATCH_LAST_COMPLETED_PATH = "experiments/optuna_batch/optuna_batch_last_completed.json"
 _TRAINING_SCHEDULE_PATH = _REPO_ROOT / "config" / "training_schedule.json"
+_SMOKE_DEFAULT_MAX_BROAD_SYMBOLS = 2
+_SMOKE_DEFAULT_MAX_FINE_SYMBOLS = 2
 
 
 class _OptunaBatchAbort(RuntimeError):
@@ -130,7 +132,7 @@ def _normalize_allowed_keys(raw: str | None) -> list[str]:
     return items or ["learning_rate", "batch_size", "n_epochs"]
 
 
-def _normalize_section_by_trader(raw: str | None) -> dict[str, str]:
+def _normalize_text_by_trader(raw: str | None) -> dict[str, str]:
     mapping: dict[str, str] = {}
     for token in str(raw or "").split(","):
         piece = str(token or "").strip()
@@ -144,18 +146,12 @@ def _normalize_section_by_trader(raw: str | None) -> dict[str, str]:
     return mapping
 
 
+def _normalize_section_by_trader(raw: str | None) -> dict[str, str]:
+    return _normalize_text_by_trader(raw)
+
+
 def _normalize_path_by_trader(raw: str | None) -> dict[str, str]:
-    mapping: dict[str, str] = {}
-    for token in str(raw or "").split(","):
-        piece = str(token or "").strip()
-        if not piece or ":" not in piece:
-            continue
-        trader_raw, path_raw = piece.split(":", 1)
-        trader = _normalize_token(trader_raw)
-        path_text = str(path_raw or "").strip()
-        if trader and path_text:
-            mapping[trader] = path_text
-    return mapping
+    return _normalize_text_by_trader(raw)
 
 
 def _normalize_trader_types(raw: str | None) -> list[str]:
@@ -180,6 +176,55 @@ def _build_batch_id(*, study_tag: str) -> str:
     if tag:
         prefix = f"{prefix}_{tag}"
     return f"{prefix}_{ts}"
+
+
+def _resolve_batch_study_tag(*, requested_study_tag: str, batch_id: str) -> str:
+    normalized = _normalize_token(requested_study_tag)
+    return normalized or str(batch_id)
+
+
+def _resolve_default_symbol_caps(
+    *,
+    trader_types: list[str],
+    schedule_mode: str,
+    max_broad_symbols: int | None,
+    max_fine_symbols: int | None,
+) -> tuple[int, int]:
+    requested_broad = int(max_broad_symbols or 0)
+    requested_fine = int(max_fine_symbols or 0)
+    if requested_broad > 0 and requested_fine > 0:
+        return requested_broad, requested_fine
+
+    if str(schedule_mode or "").strip().lower() == "formal":
+        broad_values: list[int] = []
+        fine_values: list[int] = []
+        for trader in list(trader_types or []):
+            defaults = _load_trader_schedule_defaults(
+                training_schedule_path=_TRAINING_SCHEDULE_PATH,
+                trader_type=str(trader),
+            )
+            try:
+                broad = int(defaults.get("max_broad_symbols") or 0)
+            except (TypeError, ValueError):
+                broad = 0
+            try:
+                fine = int(defaults.get("max_fine_symbols") or 0)
+            except (TypeError, ValueError):
+                fine = 0
+            if broad > 0:
+                broad_values.append(broad)
+            if fine > 0:
+                fine_values.append(fine)
+        if broad_values:
+            requested_broad = max(broad_values)
+        if fine_values:
+            requested_fine = max(fine_values)
+
+    if requested_broad <= 0:
+        requested_broad = _SMOKE_DEFAULT_MAX_BROAD_SYMBOLS
+    if requested_fine <= 0:
+        requested_fine = _SMOKE_DEFAULT_MAX_FINE_SYMBOLS
+    return int(requested_broad), int(requested_fine)
 
 
 def _load_child_summary(stdout_text: str) -> dict[str, Any]:
@@ -321,6 +366,38 @@ def _resolve_effective_section_by_trader(
         "auto_applied": dict(auto_applied),
         "missing_trader_specific": dict(missing_specific),
         "effective_param_section_by_trader": dict(effective),
+        "summary_line": summary_line,
+    }
+
+
+def _resolve_effective_text_by_trader(
+    *,
+    trader_types: list[str],
+    shared_value: str,
+    explicit_by_trader: dict[str, str],
+    field_name: str,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    normalized_explicit = {
+        str(trader): str(value)
+        for trader, value in dict(explicit_by_trader or {}).items()
+        if str(trader) and str(value)
+    }
+    normalized_traders = [str(trader) for trader in trader_types if str(trader)]
+    effective = {
+        trader: str(normalized_explicit.get(trader) or shared_value)
+        for trader in normalized_traders
+    }
+    status = "explicit_override" if normalized_explicit else "not_applicable"
+    summary_line = (
+        f"存在显式 {field_name}_by_trader 覆盖，优先按显式映射执行"
+        if normalized_explicit
+        else f"未启用 {field_name}_by_trader 覆盖，全部 trader 复用共享 {field_name}"
+    )
+    return effective, {
+        "status": status,
+        "shared_value": str(shared_value),
+        "explicit_overrides": dict(normalized_explicit),
+        "effective_by_trader": dict(effective),
         "summary_line": summary_line,
     }
 
@@ -473,6 +550,8 @@ def _build_running_batch_payload(
     logs_root: Path,
     objective_mode: str,
     secondary_acceptance_mode: str,
+    objective_mode_by_trader: dict[str, str],
+    secondary_acceptance_mode_by_trader: dict[str, str],
     trace_id: str,
     inputs_fingerprint: dict[str, Any],
     last_completed_path: Path,
@@ -498,6 +577,8 @@ def _build_running_batch_payload(
         "serial_fallback": None,
         "objective_mode": str(objective_mode),
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
+        "objective_mode_by_trader": dict(objective_mode_by_trader),
+        "secondary_acceptance_mode_by_trader": dict(secondary_acceptance_mode_by_trader),
         "param_section": str(section),
         "param_section_by_trader": dict(section_by_trader),
         "allowed_keys": list(allowed_keys),
@@ -589,6 +670,8 @@ def run_optuna_research_batch(
     selection_artifact_path: str = "",
     objective_mode: str = _DEFAULT_OBJECTIVE_MODE,
     secondary_acceptance_mode: str = _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
+    objective_mode_by_trader: dict[str, str] | None = None,
+    secondary_acceptance_mode_by_trader: dict[str, str] | None = None,
     abort_reason: str = "",
     study_tag: str = "",
     write_last_pointer: bool = True,
@@ -617,6 +700,18 @@ def run_optuna_research_batch(
         for trader, path_text in dict(selection_artifact_path_by_trader or {}).items()
         if str(trader) and str(path_text)
     }
+    effective_objective_mode_by_trader, objective_mode_resolution = _resolve_effective_text_by_trader(
+        trader_types=normalized_traders,
+        shared_value=str(objective_mode),
+        explicit_by_trader=dict(objective_mode_by_trader or {}),
+        field_name="objective_mode",
+    )
+    effective_secondary_acceptance_mode_by_trader, secondary_acceptance_mode_resolution = _resolve_effective_text_by_trader(
+        trader_types=normalized_traders,
+        shared_value=str(secondary_acceptance_mode),
+        explicit_by_trader=dict(secondary_acceptance_mode_by_trader or {}),
+        field_name="secondary_acceptance_mode",
+    )
     trader_section_by_trader: dict[str, str] = {}
     trader_target_by_trader: dict[str, str] = {}
     trader_allowed_keys_by_trader: dict[str, list[str]] = {}
@@ -638,6 +733,12 @@ def run_optuna_research_batch(
     allowed_keys = list(trader_allowed_keys_by_trader.get(str(normalized_traders[0])) or allowed_keys)
     normalized_study_tag = _normalize_token(study_tag)
     normalized_abort_reason = _normalize_abort_reason(abort_reason)
+    resolved_max_broad_symbols, resolved_max_fine_symbols = _resolve_default_symbol_caps(
+        trader_types=normalized_traders,
+        schedule_mode=str(schedule_mode),
+        max_broad_symbols=max_broad_symbols,
+        max_fine_symbols=max_fine_symbols,
+    )
     inputs_fingerprint_sha12, inputs_fingerprint_obj = _fingerprint_payload(
         {
             "trader_types": list(normalized_traders),
@@ -656,8 +757,8 @@ def run_optuna_research_batch(
             "window_days": int(window_days),
             "window_size": int(window_size),
             "initial_balance": float(initial_balance),
-            "max_broad_symbols": int(max_broad_symbols),
-            "max_fine_symbols": int(max_fine_symbols),
+            "max_broad_symbols": int(resolved_max_broad_symbols),
+            "max_fine_symbols": int(resolved_max_fine_symbols),
             "base_seed": int(base_seed),
             "symbols": list(symbols),
             "candidate_file": str(normalized_candidate_file),
@@ -666,12 +767,15 @@ def run_optuna_research_batch(
             "selection_artifact_path_by_trader": dict(normalized_selection_artifact_path_by_trader),
             "objective_mode": str(objective_mode),
             "secondary_acceptance_mode": str(secondary_acceptance_mode),
+            "objective_mode_by_trader": dict(effective_objective_mode_by_trader),
+            "secondary_acceptance_mode_by_trader": dict(effective_secondary_acceptance_mode_by_trader),
             "write_last_pointer": bool(write_last_pointer),
             "abort_reason": str(normalized_abort_reason),
             "study_tag": str(normalized_study_tag),
         }
     )
     batch_id = _build_batch_id(study_tag=normalized_study_tag)
+    resolved_study_tag = _resolve_batch_study_tag(requested_study_tag=normalized_study_tag, batch_id=batch_id)
     experiment_root = base_runtime_root / "experiments" / "optuna_batch" / batch_id
     report_root = _REPO_ROOT / "reports" / "research" / "optuna_batch" / batch_id
     logs_root = experiment_root / "child_logs"
@@ -689,7 +793,7 @@ def run_optuna_research_batch(
 
     running_summary = _build_running_batch_payload(
         batch_id=batch_id,
-        study_tag=str(normalized_study_tag),
+        study_tag=str(resolved_study_tag),
         trader_types=list(normalized_traders),
         max_parallel_traders=int(max_parallel_traders),
         section=str(section),
@@ -705,8 +809,8 @@ def run_optuna_research_batch(
         window_days=int(window_days),
         window_size=int(window_size),
         initial_balance=float(initial_balance),
-        max_broad_symbols=int(max_broad_symbols),
-        max_fine_symbols=int(max_fine_symbols),
+        max_broad_symbols=int(resolved_max_broad_symbols),
+        max_fine_symbols=int(resolved_max_fine_symbols),
         base_seed=int(base_seed),
         symbols=list(symbols),
         candidate_file=str(normalized_candidate_file),
@@ -725,25 +829,33 @@ def run_optuna_research_batch(
         logs_root=logs_root,
         objective_mode=str(objective_mode),
         secondary_acceptance_mode=str(secondary_acceptance_mode),
+        objective_mode_by_trader=dict(effective_objective_mode_by_trader),
+        secondary_acceptance_mode_by_trader=dict(effective_secondary_acceptance_mode_by_trader),
         trace_id=str(trace_id),
         inputs_fingerprint={"sha1_12": str(inputs_fingerprint_sha12), "inputs": dict(inputs_fingerprint_obj)},
         last_completed_path=last_completed_path,
     )
     running_summary["param_section_resolution"] = dict(param_section_resolution)
+    running_summary["objective_mode_resolution"] = dict(objective_mode_resolution)
+    running_summary["secondary_acceptance_mode_resolution"] = dict(secondary_acceptance_mode_resolution)
     running_manifest = {
         "schema_version": _BATCH_MANIFEST_VERSION,
         "status": "running",
         "generated_at_utc": str(running_summary["generated_at_utc"]),
         "batch_id": str(batch_id),
-        "study_tag": str(normalized_study_tag),
+        "study_tag": str(resolved_study_tag),
         "trader_types": list(normalized_traders),
         "requested_max_parallel_traders": int(max_parallel_traders),
         "effective_max_parallel_traders": None,
         "objective_mode": str(objective_mode),
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
+        "objective_mode_by_trader": dict(effective_objective_mode_by_trader),
+        "secondary_acceptance_mode_by_trader": dict(effective_secondary_acceptance_mode_by_trader),
         "param_section": str(section),
         "param_section_by_trader": dict(trader_section_by_trader),
         "param_section_resolution": dict(param_section_resolution),
+        "objective_mode_resolution": dict(objective_mode_resolution),
+        "secondary_acceptance_mode_resolution": dict(secondary_acceptance_mode_resolution),
         "allowed_keys": list(allowed_keys),
         "allowed_keys_by_trader": dict(trader_allowed_keys_by_trader),
         "window_days": int(window_days),
@@ -804,9 +916,9 @@ def run_optuna_research_batch(
         "--initial-balance",
         str(float(initial_balance)),
         "--max-broad-symbols",
-        str(int(max_broad_symbols)),
+        str(int(resolved_max_broad_symbols)),
         "--max-fine-symbols",
-        str(int(max_fine_symbols)),
+        str(int(resolved_max_fine_symbols)),
         "--seed",
         str(int(base_seed)),
         "--candidate-file",
@@ -820,7 +932,7 @@ def run_optuna_research_batch(
         "--secondary-acceptance-mode",
         str(secondary_acceptance_mode),
         "--study-tag",
-        str(normalized_study_tag or batch_id),
+        str(resolved_study_tag),
         "--skip-last-pointer",
         "--json",
     ]
@@ -862,6 +974,16 @@ def run_optuna_research_batch(
                 normalized_selection_artifact_path_by_trader.get(trader_key)
                 or normalized_selection_artifact_path
             ),
+        )
+        trader_command = _replace_arg_value(
+            base_command=trader_command,
+            flag_name="--objective-mode",
+            value=str(effective_objective_mode_by_trader[trader_key]),
+        )
+        trader_command = _replace_arg_value(
+            base_command=trader_command,
+            flag_name="--secondary-acceptance-mode",
+            value=str(effective_secondary_acceptance_mode_by_trader[trader_key]),
         )
         return trader_command
 
@@ -926,7 +1048,7 @@ def run_optuna_research_batch(
     for trader in normalized_traders:
         result = dict(results_by_trader.get(trader) or {})
         trader_run = _extract_trader_run(trader_type=trader, result=result, logs_root=logs_root)
-        trader_run["requested_child_study_tag"] = str(normalized_study_tag or batch_id)
+        trader_run["requested_child_study_tag"] = str(resolved_study_tag)
         trader_runs.append(trader_run)
 
     completed_runs = [item for item in trader_runs if int(item.get("returncode") or 0) == 0]
@@ -982,16 +1104,20 @@ def run_optuna_research_batch(
         "trace_id": str(trace_id),
         "request_fingerprint": str(inputs_fingerprint_sha12),
         "inputs_fingerprint": {"sha1_12": str(inputs_fingerprint_sha12), "inputs": dict(inputs_fingerprint_obj)},
-        "study_tag": str(normalized_study_tag),
+        "study_tag": str(resolved_study_tag),
         "trader_types": list(normalized_traders),
         "requested_max_parallel_traders": int(max_parallel_traders),
         "effective_max_parallel_traders": int(batch_execution.get("effective_max_parallel_traders") or 1),
         "serial_fallback": bool(batch_execution.get("serial_fallback")),
         "objective_mode": str(objective_mode),
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
+        "objective_mode_by_trader": dict(effective_objective_mode_by_trader),
+        "secondary_acceptance_mode_by_trader": dict(effective_secondary_acceptance_mode_by_trader),
         "param_section": str(section),
         "param_section_by_trader": dict(trader_section_by_trader),
         "param_section_resolution": dict(param_section_resolution),
+        "objective_mode_resolution": dict(objective_mode_resolution),
+        "secondary_acceptance_mode_resolution": dict(secondary_acceptance_mode_resolution),
         "allowed_keys": list(allowed_keys),
         "allowed_keys_by_trader": dict(trader_allowed_keys_by_trader),
         "n_trials_requested": int(n_trials),
@@ -1004,8 +1130,8 @@ def run_optuna_research_batch(
         "stage2_timesteps": int(stage2_timesteps),
         "eval_episodes": int(eval_episodes),
         "initial_balance": float(initial_balance),
-        "max_broad_symbols": int(max_broad_symbols),
-        "max_fine_symbols": int(max_fine_symbols),
+        "max_broad_symbols": int(resolved_max_broad_symbols),
+        "max_fine_symbols": int(resolved_max_fine_symbols),
         "base_seed": int(base_seed),
         "symbols": list(symbols),
         "candidate_file": str(normalized_candidate_file),
@@ -1075,10 +1201,16 @@ def run_optuna_research_batch(
         "effective_max_parallel_traders": int(summary["effective_max_parallel_traders"]),
         "objective_mode": str(objective_mode),
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
+        "objective_mode_by_trader": dict(effective_objective_mode_by_trader),
+        "secondary_acceptance_mode_by_trader": dict(effective_secondary_acceptance_mode_by_trader),
         "window_days": int(window_days),
         "window_size": int(window_size),
         "curriculum_alignment": dict(curriculum_alignment),
         "param_section": str(section),
+        "param_section_by_trader": dict(trader_section_by_trader),
+        "param_section_resolution": dict(param_section_resolution),
+        "objective_mode_resolution": dict(objective_mode_resolution),
+        "secondary_acceptance_mode_resolution": dict(secondary_acceptance_mode_resolution),
         "allowed_keys": list(allowed_keys),
         "n_trials_requested": int(n_trials),
         "completed_trader_count": int(len(completed_runs)),
@@ -1150,8 +1282,18 @@ def main() -> int:
     parser.add_argument("--eval-episodes", type=int, default=1, help="每个 child 的 eval episodes")
     parser.add_argument("--window-size", type=int, default=20, help="训练窗口 size")
     parser.add_argument("--initial-balance", type=float, default=10000.0, help="研究态初始资金")
-    parser.add_argument("--max-broad-symbols", type=int, default=2, help="每个 child 的 broad 池上限")
-    parser.add_argument("--max-fine-symbols", type=int, default=2, help="每个 child 的 fine 池上限")
+    parser.add_argument(
+        "--max-broad-symbols",
+        type=int,
+        default=0,
+        help="每个 child 的 broad 池上限；0 表示 formal 模式跟随 training_schedule.json，其他模式回落到 smoke 默认 2",
+    )
+    parser.add_argument(
+        "--max-fine-symbols",
+        type=int,
+        default=0,
+        help="每个 child 的 fine 池上限；0 表示 formal 模式跟随 training_schedule.json，其他模式回落到 smoke 默认 2",
+    )
     parser.add_argument("--seed", type=int, default=123, help="child study 基础 seed")
     parser.add_argument("--schedule-mode", default="smoke", help="默认 smoke")
     parser.add_argument(
@@ -1175,6 +1317,16 @@ def main() -> int:
             "或 formal_quality_guard_v1 / formal_quality_guard_v2 / formal_quality_guard_v2_wide_v1 "
             "作为更贴近正式 replace 目标的研究预筛"
         ),
+    )
+    parser.add_argument(
+        "--objective-mode-by-trader",
+        default="",
+        help="可选：按 trader 覆盖 child objective_mode，例如 opportunistic:formal_money_primary_v1,explorer:formal_money_hold_primary_v1",
+    )
+    parser.add_argument(
+        "--secondary-acceptance-mode-by-trader",
+        default="",
+        help="可选：按 trader 覆盖 child secondary_acceptance_mode，例如 opportunistic:formal_quality_guard_v2_wide_v1,explorer:formal_quality_guard_v2",
     )
     parser.add_argument("--abort-reason", default="", help="可选：收到 SIGTERM/SIGINT 时写入的中止原因，例如 wall_clock_redesign")
     parser.add_argument("--study-tag", default="", help="可选 batch study tag，会写进 batch_id 与 child study_tag")
@@ -1210,14 +1362,16 @@ def main() -> int:
         window_days=max(1, int(args.window_days)),
         window_size=max(2, int(args.window_size)),
         initial_balance=float(args.initial_balance),
-        max_broad_symbols=max(1, int(args.max_broad_symbols)),
-        max_fine_symbols=max(1, int(args.max_fine_symbols)),
+        max_broad_symbols=int(args.max_broad_symbols),
+        max_fine_symbols=int(args.max_fine_symbols),
         base_seed=int(args.seed),
         symbols=[str(item).strip() for item in str(args.symbols or "").split(",") if str(item).strip()],
         candidate_file=str(args.candidate_file or "").strip(),
         selection_artifact_path=str(args.selection_artifact_path or "").strip(),
         objective_mode=str(args.objective_mode).strip() or _DEFAULT_OBJECTIVE_MODE,
         secondary_acceptance_mode=str(args.secondary_acceptance_mode).strip() or _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
+        objective_mode_by_trader=_normalize_text_by_trader(str(args.objective_mode_by_trader or "")),
+        secondary_acceptance_mode_by_trader=_normalize_text_by_trader(str(args.secondary_acceptance_mode_by_trader or "")),
         abort_reason=str(args.abort_reason or ""),
         study_tag=str(args.study_tag or ""),
         write_last_pointer=not bool(args.skip_last_pointer),
