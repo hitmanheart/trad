@@ -7,8 +7,9 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum, EnumMeta
-from typing import Any, Protocol
+from enum import Enum, EnumMeta, FlagBoundary
+from collections.abc import Iterable, Mapping
+from typing import Any, NoReturn, Protocol, overload
 
 import pandas as pd
 
@@ -34,17 +35,55 @@ class EvolutionCustomTimeRange:
 class EvolutionTimeRangeMeta(EnumMeta):
     """扩展枚举元类，允许通过关键字参数创建自定义时间范围对象。"""
 
-    def __call__(cls, *args: object, **kwargs: object) -> object:
+    @overload
+    def __call__(cls, value: Any, names: None = None) -> NoReturn: ...
+
+    @overload
+    def __call__(
+        cls,
+        value: str,
+        names: str | Iterable[str] | Iterable[Iterable[str | Any]] | Mapping[str, Any],
+        *,
+        module: str | None = None,
+        qualname: str | None = None,
+        type: type | None = None,
+        start: int = 1,
+        boundary: FlagBoundary | None = None,
+    ) -> type[Enum]: ...
+
+    @overload
+    def __call__(
+        cls,
+        *,
+        start_generation: int | None = None,
+        end_generation: int | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> EvolutionCustomTimeRange: ...
+
+    def __call__(cls, value: Any = None, names: object = None, **kwargs: Any) -> object:
         if kwargs:
             return EvolutionCustomTimeRange(
-                start_generation=kwargs.get("start_generation"),
-                end_generation=kwargs.get("end_generation"),
-                start_time=kwargs.get("start_time"),
-                end_time=kwargs.get("end_time"),
+                start_generation=_optional_int(kwargs.get("start_generation")),
+                end_generation=_optional_int(kwargs.get("end_generation")),
+                start_time=_optional_datetime(kwargs.get("start_time")),
+                end_time=_optional_datetime(kwargs.get("end_time")),
                 value="custom",
                 label="custom_range",
             )
-        return super().__call__(*args, **kwargs)
+        if names is None:
+            return super().__call__(value)
+        if isinstance(value, str) and isinstance(names, str):
+            return super().__call__(value, names)
+        return super().__call__(value)
+
+
+def _optional_int(value: object) -> int | None:
+    return value if isinstance(value, int) else None
+
+
+def _optional_datetime(value: object) -> datetime | None:
+    return value if isinstance(value, datetime) else None
 
 
 class EvolutionVisualizationType(Enum):

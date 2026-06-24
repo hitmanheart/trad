@@ -37,6 +37,8 @@
   - 不允许拿新模型的近期表现去对比 incumbent 的历史表现。
   - 历史冠军自己的旧窗口成绩，不得当作未来每一轮研究的永久基线。
   - 当前 challenger 是否更强，默认必须回到当前近期同窗、同语义、正式 fairness compare 口径重新判断。
+  - 若数值来自 training manifest 内部的 `compare_baseline_source=explicit_metadata`、`compare` 摘要或类似训练侧对照卡，只能当训练侧诊断摘要，不能直接当当前 formal-current 公平基线。
+  - 当前是否可替换 incumbent，默认优先读取当前 `production_aligned_replay -> trading_plan_offline_eval_history` 同窗结果；训练期自带 compare 只负责帮助解释“这轮训练相对基线为什么失败/成功”。
   - 开跑前最小核对项只有 3 个：
     - 训练 `as_of_date` 是否已固定
     - 候选池 / selection artifact `as_of_date` 是否与训练日一致
@@ -146,6 +148,8 @@
   - 这样会把“历史上曾经强”误读成“当前近期市场里仍然同样强”，会直接破坏 challenger 判断。
 - 反模式 2.2：训练日、候选池日、compare 基线日混着用，但口头上仍说“同窗公平”。
   - 这会把结构进步、候选池变化和市场窗口变化混在一起，最后无法判断 challenger 到底是真的更强，还是只是换了比较口径。
+- 反模式 2.3：把 training manifest 里的 compare 摘要，和 formal-current replay / offline eval 的公平基线混成同一个数。
+  - 这样会把“训练侧诊断摘要”误读成“当前可替换判断基线”，直接导致后续目标阈值、confirm 结论和晋级判断一起跑偏。
 - 反模式 3：一轮失败后只会加 trial、加 timesteps、加预算，不先判断是不是结构失配。
 - 反模式 3.1：把“历史强冠军当时用了更大训练量”直接解释成“当前失败的首要原因就是训练量不够”。
   - 历史强冠军可以提示预算上限，但不能替代当前窗口的结构诊断；只有先证明当前结构真钱语义成立，训练量升级才有业务意义。

@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, TypedDict, cast
 
 from share.contracts.model_version_contracts import (
     DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION,
@@ -35,6 +35,30 @@ _ADJUSTMENT_STATUSES = {
     "final_generated_research_only",
     "final_applied_formal",
     "failed_closed_to_baseline",
+}
+
+_RISK_LEVEL_BY_VALUE: dict[str, DistributionRiskLevel] = {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "critical": "critical",
+}
+_CONFIDENCE_LEVEL_BY_VALUE: dict[str, DistributionConfidenceLevel] = {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+}
+_USAGE_BOUNDARY_BY_VALUE: dict[str, DistributionUsageBoundary] = {
+    "facts_only": "facts_only",
+    "research_only": "research_only",
+    "formal_candidate": "formal_candidate",
+    "formal_active": "formal_active",
+}
+_ADJUSTMENT_STATUS_BY_VALUE: dict[str, DistributionAdjustmentStatus] = {
+    "baseline_only": "baseline_only",
+    "final_generated_research_only": "final_generated_research_only",
+    "final_applied_formal": "final_applied_formal",
+    "failed_closed_to_baseline": "failed_closed_to_baseline",
 }
 
 DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS: tuple[str, ...] = (
@@ -94,6 +118,8 @@ def _coerce_optional_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None
+        if not isinstance(value, str | int | float):
+            return None
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return None
@@ -108,9 +134,41 @@ def _coerce_int(value: object) -> int | None:
     try:
         if value is None or value == "":
             return None
+        if not isinstance(value, str | int | float):
+            return None
         return int(value)
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _coerce_risk_level(value: object) -> DistributionRiskLevel:
+    return _RISK_LEVEL_BY_VALUE.get(str(value or "low"), "low")
+
+
+def _coerce_confidence_level(value: object) -> DistributionConfidenceLevel:
+    return _CONFIDENCE_LEVEL_BY_VALUE.get(str(value or "low"), "low")
+
+
+def _coerce_usage_boundary(
+    value: object,
+    *,
+    default: DistributionUsageBoundary,
+) -> DistributionUsageBoundary:
+    return _USAGE_BOUNDARY_BY_VALUE.get(str(value or default), default)
+
+
+def _coerce_adjustment_status(value: object) -> DistributionAdjustmentStatus:
+    return _ADJUSTMENT_STATUS_BY_VALUE.get(str(value or "baseline_only"), "baseline_only")
+
+
+def _coerce_source_dates(value: object) -> DistributionRiskSourceDatesDict:
+    if not isinstance(value, dict):
+        return {}
+    return cast(DistributionRiskSourceDatesDict, dict(value))
+
+
+def _empty_source_dates() -> DistributionRiskSourceDatesDict:
+    return {}
 
 
 @dataclass(frozen=True)
@@ -125,7 +183,7 @@ class DistributionRiskFact:
     dragon_tiger_sell_pressure_score: float | None = None
     market_confirmation_score: float | None = None
     hit_reasons: list[str] = field(default_factory=list)
-    source_dates: DistributionRiskSourceDatesDict = field(default_factory=dict)
+    source_dates: DistributionRiskSourceDatesDict = field(default_factory=_empty_source_dates)
     data_freshness: int | None = None
     usage_boundary: DistributionUsageBoundary = "facts_only"
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -144,7 +202,7 @@ class DistributionRiskFact:
             "dragon_tiger_sell_pressure_score": self.dragon_tiger_sell_pressure_score,
             "market_confirmation_score": self.market_confirmation_score,
             "hit_reasons": [str(item) for item in self.hit_reasons],
-            "source_dates": dict(self.source_dates),
+            "source_dates": cast(DistributionRiskSourceDatesDict, dict(self.source_dates)),
             "data_freshness": self.data_freshness,
             "usage_boundary": self.usage_boundary,
             "metadata": dict(self.metadata),
@@ -158,27 +216,18 @@ class DistributionRiskFact:
             as_of_date=str(data.get("as_of_date") or ""),
             ts_code=str(data.get("ts_code") or ""),
             risk_score=_coerce_optional_float(data.get("risk_score")),
-            risk_level=str(data.get("risk_level") or "low") if str(data.get("risk_level") or "low") in _RISK_LEVELS else "low",
+            risk_level=_coerce_risk_level(data.get("risk_level")),
             confidence_score=_coerce_float(data.get("confidence_score"), default=0.0),
-            confidence_level=(
-                str(data.get("confidence_level") or "low")
-                if str(data.get("confidence_level") or "low") in _CONFIDENCE_LEVELS
-                else "low"
-            ),
+            confidence_level=_coerce_confidence_level(data.get("confidence_level")),
             structure_distribution_risk_score=_coerce_optional_float(data.get("structure_distribution_risk_score")),
             dragon_tiger_sell_pressure_score=_coerce_optional_float(data.get("dragon_tiger_sell_pressure_score")),
             market_confirmation_score=_coerce_optional_float(data.get("market_confirmation_score")),
             hit_reasons=[str(item) for item in (data.get("hit_reasons") or []) if str(item).strip()],
-            source_dates=(
-                dict(data.get("source_dates") or {})
-                if isinstance(data.get("source_dates"), dict)
-                else {}
-            ),
+            source_dates=_coerce_source_dates(data.get("source_dates")),
             data_freshness=_coerce_int(data.get("data_freshness")),
-            usage_boundary=(
-                str(data.get("usage_boundary") or "facts_only")
-                if str(data.get("usage_boundary") or "facts_only") in _USAGE_BOUNDARIES
-                else "facts_only"
+            usage_boundary=_coerce_usage_boundary(
+                data.get("usage_boundary"),
+                default="facts_only",
             ),
             metadata=dict(data.get("metadata") or {}) if isinstance(data.get("metadata"), dict) else {},
         )
@@ -261,11 +310,7 @@ class DistributionPlanAdjustment:
             baseline_plan_path=str(data.get("baseline_plan_path") or ""),
             final_plan_path=str(data.get("final_plan_path") or ""),
             default_plan_path_after_apply=str(data.get("default_plan_path_after_apply") or ""),
-            adjustment_status=(
-                str(data.get("adjustment_status") or "baseline_only")
-                if str(data.get("adjustment_status") or "baseline_only") in _ADJUSTMENT_STATUSES
-                else "baseline_only"
-            ),
+            adjustment_status=_coerce_adjustment_status(data.get("adjustment_status")),
             generated_at=str(data.get("generated_at") or ""),
             dragon_tiger_data_ready=bool(data.get("dragon_tiger_data_ready")),
             adjusted_symbols=[str(item) for item in (data.get("adjusted_symbols") or []) if str(item).strip()],
@@ -273,10 +318,9 @@ class DistributionPlanAdjustment:
             diff_summary=dict(data.get("diff_summary") or {}) if isinstance(data.get("diff_summary"), dict) else {},
             reason_summary=[str(item) for item in (data.get("reason_summary") or []) if str(item).strip()],
             risk_snapshot=dict(data.get("risk_snapshot") or {}) if isinstance(data.get("risk_snapshot"), dict) else {},
-            usage_boundary=(
-                str(data.get("usage_boundary") or "research_only")
-                if str(data.get("usage_boundary") or "research_only") in _USAGE_BOUNDARIES
-                else "research_only"
+            usage_boundary=_coerce_usage_boundary(
+                data.get("usage_boundary"),
+                default="research_only",
             ),
             metadata=dict(data.get("metadata") or {}) if isinstance(data.get("metadata"), dict) else {},
         )

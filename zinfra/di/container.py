@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable
 from enum import Enum
 from types import TracebackType
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -257,7 +257,7 @@ class Container:
 
             # 处理实例
             if registration.is_instance:
-                return registration.instance
+                return cast(T, registration.instance)
 
             # 检查单例
             if registration.scope == LifecycleScope.SINGLETON:
@@ -275,7 +275,7 @@ class Container:
                 if registration.scope == LifecycleScope.SINGLETON:
                     self._singletons[key] = instance
 
-                return instance
+                return cast(T, instance)
             finally:
                 # 从解析栈移除
                 self._resolution_stack.remove(key)

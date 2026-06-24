@@ -89,6 +89,8 @@ MARKET_ENV_PROBE_FEATURE_NAMES: tuple[str, ...] = (
 
 def _safe_probability_float(value: object) -> float | None:
     try:
+        if not isinstance(value, str | int | float):
+            return None
         out = float(value)
     except (TypeError, ValueError, OverflowError):
         return None

@@ -46,6 +46,22 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
     ]
     assert isinstance(mypy["strict_island_count"], int)
     assert mypy["strict_island_count"] > 0
+    assert mypy["production_strict_island_count"] >= 66
+    assert mypy["production_strict_island_minimum"] == 66
+    assert mypy["production_strict_island_no_regression"] is True
+    production_modules = mypy["production_strict_island_modules"]
+    assert isinstance(production_modules, list)
+    assert {
+        "share.interfaces",
+        "share.interfaces.i_indicator_calculator",
+        "share.interfaces.i_gap_analysis_service",
+        "share.contracts.evaluation_contracts",
+        "share.contracts.training_contracts",
+        "share.contracts.rl_environment_contracts",
+        "share.types.trading_types",
+        "zinfra.interfaces.i_data_integrity_service",
+        "zinfra.di.container",
+    } <= set(production_modules)
 
 
 def test_quality_governance_report_exposes_mutation_profile_scope() -> None:
@@ -103,6 +119,8 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["coverage_ci_gate_mode"] == "baseline_no_regression"
     assert payload["mypy_global_ignore_errors"] is True
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
+    assert payload["mypy_production_strict_island_count"] >= 66
+    assert payload["mypy_production_strict_no_regression"] is True
     assert payload["mutation_profile_count"] >= 4
     assert payload["logging_test_files"] > 0
     assert payload["logging_migration_candidates"] == 0

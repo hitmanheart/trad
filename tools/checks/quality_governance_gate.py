@@ -24,6 +24,18 @@ MYPY_STRICT_ISLAND_FILES = (
     "tools/checks/run_mutation_profile.py",
 )
 MYPY_STRICT_ISLAND_COMMAND = "mypy --strict " + " ".join(MYPY_STRICT_ISLAND_FILES)
+MYPY_PRODUCTION_STRICT_ISLAND_MINIMUM = 66
+MYPY_PRODUCTION_PREFIXES = (
+    "share.",
+    "zinfra.",
+    "zcore.",
+    "zservices.",
+    "strategies.",
+    "traders.",
+    "indicators.",
+    "trad_data.",
+    "zapi.",
+)
 
 
 @dataclass(frozen=True)
@@ -237,6 +249,14 @@ def _pyproject_coverage(pyproject: JsonObject) -> JsonObject:
     return {"fail_under": fail_under}
 
 
+def _strict_island_modules(strict_sections: list[str]) -> list[str]:
+    modules: list[str] = []
+    for section in strict_sections:
+        section_modules = section.removeprefix("mypy-").split(",")
+        modules.extend(module.strip() for module in section_modules if module.strip())
+    return sorted(modules)
+
+
 def _mypy_governance(repo_root: Path, ci_text: str) -> JsonObject:
     config = configparser.ConfigParser()
     config.read(repo_root / "mypy.ini", encoding="utf-8")
@@ -256,10 +276,19 @@ def _mypy_governance(repo_root: Path, ci_text: str) -> JsonObject:
         ci_semantics = "strict_island_gate"
     elif "not full strict type safety" in ci_text:
         ci_semantics = "migration_gate"
+    strict_modules = _strict_island_modules(strict_sections)
+    production_strict_modules = [
+        module for module in strict_modules if module.startswith(MYPY_PRODUCTION_PREFIXES)
+    ]
     return {
         "global_ignore_errors": config.getboolean("mypy", "ignore_errors", fallback=False),
         "strict_island_count": len(strict_sections),
         "strict_island_sections": strict_sections,
+        "production_strict_island_count": len(production_strict_modules),
+        "production_strict_island_modules": production_strict_modules,
+        "production_strict_island_minimum": MYPY_PRODUCTION_STRICT_ISLAND_MINIMUM,
+        "production_strict_island_no_regression": len(production_strict_modules)
+        >= MYPY_PRODUCTION_STRICT_ISLAND_MINIMUM,
         "ci_mypy_command": ci_mypy_command,
         "ci_semantics": ci_semantics,
         "strict_island_gate_files": list(MYPY_STRICT_ISLAND_FILES),
@@ -360,6 +389,13 @@ def _summary(report: JsonObject) -> JsonObject:
         "coverage_full_repo_gate": _get_str(coverage, "current_full_repo_gate"),
         "mypy_global_ignore_errors": bool(mypy.get("global_ignore_errors")),
         "mypy_strict_island_count": _get_int(mypy, "strict_island_count"),
+        "mypy_production_strict_island_count": _get_int(
+            mypy,
+            "production_strict_island_count",
+        ),
+        "mypy_production_strict_no_regression": bool(
+            mypy.get("production_strict_island_no_regression"),
+        ),
         "mypy_ci_semantics": _get_str(mypy, "ci_semantics"),
         "mutation_scope_mismatch": bool(mutation.get("scope_mismatch")),
         "mutation_profile_count": len(_get_list(mutation, "profiles")),

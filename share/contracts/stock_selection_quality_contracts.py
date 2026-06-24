@@ -15,6 +15,12 @@ from typing import Any, TypedDict
 from share.contracts.model_version_contracts import STOCK_SELECTION_QUALITY_SCHEMA_VERSION
 
 
+def _object_dict(value: object) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return dict(value)
+    return {}
+
+
 class CandidatePoolStatsDict(TypedDict, total=False):
     avg_candidate_count: float
     min_candidate_count: int
@@ -282,14 +288,10 @@ class TraderQualitySnapshot:
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> TraderQualitySnapshot:
         payload = dict(data or {})
-        rank_ic_payload = payload.get("rank_ic_by_horizon") if isinstance(payload.get("rank_ic_by_horizon"), dict) else {}
-        decile_payload = payload.get("decile_spread_by_horizon") if isinstance(payload.get("decile_spread_by_horizon"), dict) else {}
-        topk_payload = payload.get("topk_quality_by_horizon") if isinstance(payload.get("topk_quality_by_horizon"), dict) else {}
-        feature_group_payload = (
-            payload.get("feature_group_ic_by_horizon")
-            if isinstance(payload.get("feature_group_ic_by_horizon"), dict)
-            else {}
-        )
+        rank_ic_payload = _object_dict(payload.get("rank_ic_by_horizon"))
+        decile_payload = _object_dict(payload.get("decile_spread_by_horizon"))
+        topk_payload = _object_dict(payload.get("topk_quality_by_horizon"))
+        feature_group_payload = _object_dict(payload.get("feature_group_ic_by_horizon"))
         return cls(
             trader_type=str(payload.get("trader_type", "") or ""),
             candidate_pool_stats=CandidatePoolStats.from_dict(
@@ -310,7 +312,7 @@ class TraderQualitySnapshot:
             feature_group_ic_by_horizon={
                 str(horizon_key): {
                     str(group_name): FeatureGroupICSummary.from_dict(group_value if isinstance(group_value, dict) else {})
-                    for group_name, group_value in (group_payload.items() if isinstance(group_payload, dict) else [])
+                    for group_name, group_value in _object_dict(group_payload).items()
                 }
                 for horizon_key, group_payload in feature_group_payload.items()
             },
@@ -359,7 +361,7 @@ class StockSelectionQualitySnapshot:
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> StockSelectionQualitySnapshot:
         payload = dict(data or {})
-        by_trader_payload = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+        by_trader_payload = _object_dict(payload.get("by_trader"))
         return cls(
             schema_version=str(payload.get("schema_version") or STOCK_SELECTION_QUALITY_SCHEMA_VERSION),
             quality_run_id=str(payload.get("quality_run_id", "") or ""),
