@@ -1,93 +1,76 @@
 # 文件路径：docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md
 # 文件名：RL_CHALLENGER_TRAINING_PLAYBOOK.md
-# 文件职责：沉淀 RL challenger 研究/挑战阶段的方法、规则、经验教训与更新纪律，帮助新窗口 AI 复用已验证经验，减少重复试错。
+# 文件职责：沉淀 RL challenger 研究/挑战阶段的方法、规则、成功经验与更新纪律，帮助新窗口 AI 复用已验证经验，减少重复试错。
 #
 # 开头注释：
 # - 后续每次 RL 研究，只在“方法结论真的变了”时更新本文。
 # - 不要把普通 batch 日志、单次漂亮 trial 数值或还没复现的直觉继续灌进本文。
+# - 只记录三类内容：稳定规则、成功配置带、稳定反模式。
 
 # RL Challenger 训练方法手册
 
 ## 结论小结
 
-- 目标：沉淀会改变训练方法选择的稳定经验，帮助新窗口 / 新 AI 先做出可晋级 challenger，而不是重复追逐单次漂亮数值。
-- 为什么要做：如果这些经验只存在于聊天上下文、handoff 或零散 runtime 产物里，新窗口很容易重复走弯路，尤其会反复忘记 same-window 公平对比、relative incumbent 主逻辑、以及 explorer 当前真正的主矛盾。
-- 做完如何判断有没有用：后续 AI 进入 RL 研究 / Optuna / challenger / promotion 相关任务时，能按本文先做 fair baseline、识别重点 trader、继承已验证有效的搜索结构，并在方法判断变化时持续更新本文。
+- 本文只记录“什么方法更容易做出可晋级 challenger”。
+- 本文不记录具体调试过程、单次实验过程、阶段流水或临时结论。
+- 新窗口 AI 进入 RL 研究时，应先继承本文经验，再读取当前窗口事实。
 
 ## 1）定位与边界
 
 - 本文只负责：
-  - challenger 研究 / 挑战阶段的方法、规则、经验教训；
-  - 4 trader 共享训练骨架与 trader 个性参数的读法；
-  - research gate 和 formal promotion gate 如何对齐业务语义；
-  - 什么时候该继续跑，什么时候该止损改结构。
+  - challenger 研究阶段的稳定方法规则；
+  - 4 trader 共享骨架与个性参数的经验边界；
+  - 已被历史结果反复支持的成功经验；
+  - 已重复出现的稳定反模式。
 - 本文不替代：
-  - `docs/architecture/RL_TRAINING_GOVERNANCE.md` 的正式治理与红线；
+  - `docs/architecture/RL_TRAINING_GOVERNANCE.md` 的正式治理；
   - `docs/architecture/RL_MAINLINE_GUIDE.md` 的正式主线入口；
-  - `docs/architecture/PROJECT_CONTRACTS.md` 的发布级契约。
+  - `docs/architecture/PROJECT_CONTRACTS.md` 的正式发布契约。
 - 人话：
-  - 本文是“怎么更容易训出可晋级 challenger”的方法手册，不是第二份治理母文档。
+  - 这是一份“经验手册”，不是“本轮工作纪要”。
 
-## 2）新窗口 / 新 AI 固定读法
+## 2）稳定方法规则
 
-本节路径是截至 `2026-06-23` 的当前证据样本；进入实际调试前，必须先查 current / latest 事实，再把下列路径作为方法证据或历史对照，不得把它们默认当成永久最新结果。
-
-1. 先看当前 incumbent 事实：
-   - `runtime_data/trader_rl_incumbent_registry.json`
-2. 再看 current-formal same-window 公平基线：
-   - `runtime_data/production_aligned_replay_last__fair25d_roll20_formal_current_20260623c.json`
-   - `runtime_data/trading_plan_offline_eval_history/2026-06-22_c872741db37a_trading_plan_offline_eval.json`
-3. 再判断当前应该优先挑战哪个 trader：
-   - 优先选近窗最弱、最有望先做出可晋级 challenger 的 trader；
-   - 不默认 4 个 trader 一起重训。
-4. 再看最近失败 batch 和最近强冠军 manifest：
-   - 先继承有效结构，再决定下一轮 search space。
-
-### 2.1）公平基线字段口径
-
-- `window_end`、plan root、history 路径与 replay 运行上下文：
-  - 先读 `runtime_data/production_aligned_replay_last__fair25d_roll20_formal_current_20260623c.json`
-- 4 trader 同窗公平结果：
-  - 读 `runtime_data/trading_plan_offline_eval_history/2026-06-22_c872741db37a_trading_plan_offline_eval.json`
-  - 当前 4 个 trader 的固定读法是：
-    - `results.stable__20.candidate.metrics.total_return = 10.4343%`
-    - `results.trend__20.candidate.metrics.total_return = 8.5763%`
-    - `results.opportunistic__20.candidate.metrics.total_return = 15.3152%`
-    - `results.explorer__20.candidate.metrics.total_return = 0.9933%`
-- 不要误读：
-  - 当前 same-window 公平结果直接看 `candidate.metrics.total_return`
-  - 不要把顶层空字段、baseline 字段或别的历史窗口字段误当当前公平基线
-
-## 3）固定方法规则
-
-- 规则 1：研究阶段先做“可晋级 challenger”，不是先追绝对 `3.5%`。
-  - 正确问题：在 same-window、same-semantic、relative-incumbent 下，是否有结构性更优 challenger。
-- 规则 2：所有公平对比先同窗。
-  - 当前推荐公平基线：近期 `25` 交易日 current-formal replay，再读其中 rolling20。
-  - 不允许拿新模型的近期市场表现去对比 incumbent 的历史市场表现。
+- 规则 1：研究阶段先追“可晋级 challenger”，不是先追某个绝对收益数字。
+  - 关键问题是：在同窗、同语义、相对 incumbent 下，是否已经出现结构性更优 challenger。
+- 规则 2：所有赚钱对比必须同窗。
+  - 不允许拿新模型的近期表现去对比 incumbent 的历史表现。
+  - 历史冠军自己的旧窗口成绩，不得当作未来每一轮研究的永久基线。
+  - 当前 challenger 是否更强，默认必须回到当前近期同窗、同语义、正式 fairness compare 口径重新判断。
+  - 开跑前最小核对项只有 3 个：
+    - 训练 `as_of_date` 是否已固定
+    - 候选池 / selection artifact `as_of_date` 是否与训练日一致
+    - compare baseline / fairness replay 的 `as_of_date` 与 `window_end` 是否与本轮公平确认口径一致
+  - 这 3 项只要有 1 项没对齐，本轮最多只能叫 discovery / wide-search 结果，不能叫“已完成同窗公平打赢 incumbent”。
 - 规则 3：research objective 默认先贴真钱 after-fee 语义。
   - 默认优先 `formal_money_primary_v1`。
-  - `formal_money_hold_primary_v1` 只在“已经有 viable challenger，且要专项修 holding 风格”时再上。
-- 规则 4：quality guard 要保护真钱质量，但不要过早把非主矛盾写成第一排序目标。
+  - `formal_money_hold_primary_v1` 只在真钱可行性已经成立后，再用于 holding 风格专项优化。
+- 规则 4：quality guard 的作用是保护真钱质量，不是提前否定整条研究链。
   - 默认优先 `formal_quality_guard_v2_wide_v1`。
-  - 若 fill / after-fee / lot-blocked 持续塌陷，再收紧或改结构。
-- 规则 5：若 batch 出现系统性 execution / fill collapse，不机械扩 trial。
-  - 先改 objective、param section、selection reuse、trader focus，再决定是否继续。
+- 规则 5：出现系统性 execution / fill collapse 时，先改结构，不机械加预算。
 - 规则 6：正式晋级继续看 relative incumbent 的结构性改进。
-  - 如果 challenger 在同窗、同语义下已经结构性打赢 incumbent，不应被“没达到某个绝对数值目标”机械卡死。
+  - 若 challenger 在同窗、同语义下已结构性打赢 incumbent，不应被绝对收益阈值机械卡死。
+- 规则 7：同一个 `optimization_pack_id`，不等于同一套训练语义。
+  - 若当前 base schedule / reward shaping / action bucket / holding 偏好，已经和历史强冠军 manifest 不一致，本轮不得口头称为“复现历史强结构”。
+  - 进入 explorer 研究前，至少应比对 4 组事实：
+    - `reward_params_effective`
+    - `seat_target_position_buckets_effective`
+    - `fine_selection_priority_ratio`
+    - 训练课程窗口（`window_days`、`recent_adaptation_window_days`、`current_market_window_days`）
+  - 若这些关键语义已漂移，本轮应按“新结构研究”理解，而不是把旧冠军经验机械外推。
 
-## 4）4 trader 共享骨架与个性化参数的读法
+## 3）4 Trader 的共享骨架与个性边界
 
 ### 4.1 该共享的
 
-- 共享 observation / env / action 家族：当前正式仍以 `seat_portfolio_v1` + `continuous_target_position` 为主。
-- 共享课程主框架：
-  - `window_days=80`
-  - `recent_adaptation_window_days=30`
-  - `current_market_window_days=30`
-  - `window_size=20`
-- 共享 formal repeat 语义：`formal_repeat_selection_mode=same_pool`，减少 compare 噪音。
-- 共享 challenger 验收思路：after-fee、recent、rolling20、drawdown、execution friction 都要看，不能只盯单个漂亮指标。
+- observation / env / action 主骨架可以共享。
+- 训练课程主框架可以共享。
+- same-pool repeat 语义可以共享。
+- challenger 的验收视角可以共享：
+  - after-fee
+  - rolling20
+  - drawdown
+  - fill / blocked / friction
 
 ### 4.2 不该强行共享的
 
@@ -99,418 +82,131 @@
 - `fine_selection_backfill_shuffle`
 - `ent_coef` / continuation scales
 - trader 风格目标
-- 人话：
-  - 4 个 trader 可以共用训练骨架，但不能用一把尺子把 4 个性格抹平。
 
-## 5）当前已验证的经验
+方法结论：
+
+- 4 个 trader 可以共享训练骨架。
+- 4 个 trader 不应被训练成同一种性格。
+- 当前总体设计应继续坚持“共享骨架 + trader 个性参数分流”。
+
+## 4）已验证的成功经验
 
 ### 5.1 共享经验
 
-- `2026-06-16 ~ 2026-06-19` 当前 4 个 incumbent 都沿正式主链晋级，且当前冠军 manifest 普遍保留 `selection_mode=reused_artifact` 与 same-pool 语义，说明“固定候选池、减少票池抖动”对公平 compare 和晋级是有帮助的。
-- 近窗公平基线（`window_end=2026-06-22`，rolling20 窗口 `2026-05-25 ~ 2026-06-22`）显示：
-  - `stable = 10.4343%`
-  - `trend = 8.5763%`
-  - `opportunistic = 15.3152%`
-  - `explorer = 0.9933%`
-- 方法结论：
-  - 当前主矛盾在 `explorer`，不是 4 个 trader 都需要同等强度重训。
+- 历史已晋级冠军普遍保留 `selection_mode=reused_artifact` 与 same-pool 语义。
+  - 经验含义：固定候选池、减少票池抖动，通常更有利于公平 compare 和 challenger 判断。
+- 当 4 个 trader 里只有 1 个 trader 明显偏弱时，优先策略通常是 weakest-trader-first。
+  - 经验含义：研究资源应先打主矛盾，不要平均摊薄。
+- 能稳定产出强冠军的 trader，通常不是靠“更多随机搜索”赢出来的，而是靠“共享课程正确 + 个性参数贴合 trader 风格”。
 
 ### 5.2 stable / trend / opportunistic
 
-- 这 3 个 trader 当前近窗 rolling20 明显强于中期目标，说明“共享课程 + trader-aware reward shaping + 个性参数分流”这条总体设计是成立的。
-- 对这 3 个 trader，优先策略不是频繁重写正式 schedule，而是用 same-window challenger-first 方式看有没有新 challenger 真能打赢 incumbent。
+- 这 3 类 trader 的历史强冠军说明：当前总体训练主线是成立的。
+- 对已强 trader，更有效的经验不是频繁重写主线，而是优先判断有没有新 challenger 真正打赢 incumbent。
+- 对这 3 类 trader，研究重点通常不在“重新证明主线是否成立”，而在“是否出现可替换现任冠军的新 challenger”。
 
-### 5.3 explorer 专项
+### 5.3 explorer
 
-- 强 explorer 冠军证据：
-  - `runtime_data/training_runs/rl_explorer_20260619_094003_130/manifest.json`
-- 这次强冠军的可借鉴结构：
+- explorer 不是“天然训不出来”，而是更容易被错误研究结构带偏。
+- explorer 历史强冠军更接近以下成功带：
   - `selection_mode=reused_artifact`
-  - 可把候选池结构简记为 `24 / 48 / 4`：
-    - `broad_symbol_count=24`
-    - `fine_symbol_count=48`
-    - `holdout_count=4`
-  - 这个 `4` 指的是 holdout 数，不是 preferred holding
-  - `fine_selection_priority_ratio=0.3`
-  - `fine_selection_min_ordered_count=48`
-  - `turnover_penalty_coef=0.00018`
-  - `holding_count_penalty_coef=0.006`
+  - 候选池结构接近 `24 / 48 / 4`
+  - `fine_selection_priority_ratio` 接近 `0.3`
+  - `fine_selection_min_ordered_count` 接近 `48`
+  - `turnover_penalty_coef` 接近 `0.00018`
+  - `holding_count_penalty_coef` 接近 `0.006`
   - `risk_pressure_reward_scale=0.0`
-  - `buy_fill_ratio_total_mean=0.8424`
-  - `trade_win_rate_mean=0.5657`
-  - `profitability_after_fee=1.2535`
-  - `rolling_20d_profitability_after_fee_p50=8.4293%`
-- 当前正式 explorer base schedule 与这组强冠军存在明显偏移：
-  - 当前 base schedule 更像：
-    - `preferred_holding_count_min/max = 4/6`
-    - `holding_count_penalty_coef = 0.004`
-    - `turnover_penalty_coef = 0.00009`
-    - `risk_pressure_reward_scale = 0.30`
-    - `fine_selection_priority_ratio = 0.2`
-    - `fine_selection_min_ordered_count = 48`
-- 方法结论：
-  - explorer 当前更像“研究结构失配”，不是“explorer 天生训不出来”。
-  - explorer 先该回到更接近强冠军的 execution / fill 友好结构，再谈 holding 修形。
+- explorer 若要声称“在复现历史强冠军结构”，不能只看票池与 `priority_ratio`。
+  - 还必须同时核对：
+    - `seat_target_position_buckets`
+    - `preferred_holding_count_*`
+    - `reward_shaping_config`
+    - continuation scales
+  - 人话： explorer 很容易出现“表面像旧冠军，动作语义其实已经换了”，这类半复现常会导致 buy request / fill 断崖式塌缩。
+- 这类成功带的共同特征不是“holding 更长”，而是：
+  - fill 更健康
+  - execution friction 更低
+  - after-fee 与 rolling20 更容易转正
+- 经验含义：
+  - explorer 的进步通常先来自 execution / fill 友好的研究结构，而不是先来自 holding 修形。
 
-## 6）最近失败样本给出的稳定教训
+## 5）稳定反模式
 
-- 失败 batch：
-  - `runtime_data/experiments/optuna_batch/optuna_batch_rl2trader_phase1_execfocus_traderaware_20260623c_20260623_034200/summary.json`
-  - `runtime_data/experiments/optuna/optuna_explorer_rl2trader_phase1_execfocus_traderaware_20260623c_20260623_034204/summary.json`
-- 关键事实：
-  - explorer 被显式覆盖为：
-    - `objective_mode = formal_money_hold_primary_v1`
-    - `secondary_acceptance_mode = formal_quality_guard_v2`
-    - `selection_artifact_path = ""`
-  - 结果：
-    - `completed_trial_count = 0`
-    - `pruned_trial_count = 6`
-    - `6/6` 全部落在 `persistent_after_fee_roll20_fill_collapse_hard_pruned`
-  - 首个 trial 的典型塌陷读法：
-    - `buy_fill_ratio_total_mean = 0.2457`
-    - `lot_blocked_ratio = 0.6216`
-    - `preferred_holding_count_min/max = 4/5`
-    - `fine_selection_priority_ratio = 0.45`
-    - `fine_selection_min_ordered_count = 64`
-- 方法结论：
-  - 对 explorer，holding-first 在当前窗口下会过早放大非主矛盾。
-  - 当 `after_fee`、`rolling20`、`fill_ratio`、`lot_blocked_ratio` 同时塌陷时，应先修 research structure，不应继续把 holding 罚则前置。
+### 6.1 通用反模式
 
-### 6.1）“接近 3.5%”但不能晋级的典型误判样本
+- 反模式 1：把单次漂亮数值当成可晋级 challenger。
+  - 单点漂亮 `rolling20` 不等于 ready challenger。
+- 反模式 2：不做同窗公平对比，直接宣布“新模型更强”。
+- 反模式 2.1：把历史冠军旧窗口里的漂亮成绩，当作当前 incumbent 的永久基线。
+  - 这样会把“历史上曾经强”误读成“当前近期市场里仍然同样强”，会直接破坏 challenger 判断。
+- 反模式 2.2：训练日、候选池日、compare 基线日混着用，但口头上仍说“同窗公平”。
+  - 这会把结构进步、候选池变化和市场窗口变化混在一起，最后无法判断 challenger 到底是真的更强，还是只是换了比较口径。
+- 反模式 3：一轮失败后只会加 trial、加 timesteps、加预算，不先判断是不是结构失配。
 
-- 代表样本：
-  - `runtime_data/experiments/optuna/optuna_explorer_explorer_moneyprimary_phase1_manual_20260621_1602_20260621_084118/summary.json`
-- 为什么它容易误判：
-  - 这组 study 是 `formal_money_primary_v1 + formal_quality_guard_v2_wide_v1`
-  - `completed_trial_count = 10`
-  - 有 trial 的 `rolling_20d_profitability_after_fee` 可以到 `0.0236819203`（约 `2.3682%`），肉眼看会误以为“已经快接近目标了”
-  - 但当前不应把某个 `1.95% / 2.13% / 2.37%` 的单点数值固定包装成阶段里程碑；真正该看的仍是 same-window 下 `after_fee / fill / blocked / relative incumbent` 是否一起成立
-- 但它为什么仍然不能当可晋级 challenger：
-  - 真钱语义仍明显不成立：
-    - 即使 rolling20 最高那条，`profitability_after_fee` 仍只有 `-0.3282696894`
-  - execution 质量也没恢复到健康状态：
-    - rolling20 最高那条的 `buy_fill_ratio_total_mean = 0.3308015387`
-    - 即便较常被引用的那条 `2.1316%` 样本，`buy_fill_ratio_total_mean = 0.4363236717`
-    - 这两条都仍低于当前最小补证通过线 `0.45`
-  - `selection_reason` 也不是“通过”，而是 `drawdown_guard_missing` / `profitability_after_fee_too_low`
-- 和 explorer 历史强冠军相比，它更像哪类反模式：
-  - 两者 `window_days` 都是 `365`，所以问题不只是课程长短
-  - 真正差异更集中在：
-    - 强冠军：`selection_mode=reused_artifact`
-    - 近目标无效样本：`selection_artifact_path=""`
-    - 强冠军：`fine_selection_min_ordered_count=48`
-    - 近目标无效样本：`fine_selection_min_ordered_count=120`
-    - 强冠军：`risk_pressure_reward_scale=0.0`
-    - 近目标无效样本：`risk_pressure_reward_scale=0.1 ~ 0.3`
-    - 强冠军：`buy_fill_ratio_total_mean=0.8424`
-    - 近目标无效样本：`buy_fill_ratio_total_mean=0.4363 ~ 0.4697`
-    - 强冠军：`profitability_after_fee=1.2535`
-    - 近目标无效样本：`profitability_after_fee=-0.3378 ~ -0.3646`
-- 方法结论：
-  - “rolling20 数值接近”不等于“可晋级 challenger”
-  - 若不同时满足 same-window、after-fee、fill 和 relative-incumbent 语义，不能把这类样本包装成 ready 候选
-  - 对 explorer 来说，当前更该优先避开的反模式是：
-    - 空 `selection_artifact_path`
-    - `min_ordered` 过宽到 `120`
-    - `risk_pressure_reward_scale` 偏高
-    - fill 只在 `0.43 ~ 0.47` 附近徘徊
+### 6.2 explorer 反模式
 
-### 6.2）当前对外统一口径
+- 反模式 1：过早把 holding 风格放到真钱能力前面。
+  - 当 after-fee、rolling20、fill、blocked 一起恶化时，优先判断为研究结构失配。
+- 反模式 2：空 artifact 或明显偏离历史成功带的过宽票池设置。
+  - 这类结构更容易把 explorer 推向 execution / fill collapse。
+- 反模式 2.1：明明想验证 current candidate pool，却没有先固定成可复用 artifact。
+  - 若研究目标是“current pool vs incumbent pool”的公平 A/B，必须先使用 fixed artifact 语义；否则结果会退回 sampled / 动态池，不具备同口径可比性。
+- 反模式 3：把 repeated prune 简单解释成“训练量不够”。
+  - 若中低训练量已稳定表现为负 after-fee、低 fill、高 blocked，应先改研究结构。
 
-- 若后续需要一句话概括这组 research-only 样本，推荐固定写法：
-  - `2026-06-21` 这组 `formal_money_primary_v1 + formal_quality_guard_v2_wide_v1` 的 explorer study，单点最高 `rolling20` 可到 `2.3682%`，但 `after_fee` 仍为负、fill 仍不足，因此它不是可晋级 challenger。
-- 不推荐的说法：
-  - 把某个 `1.95% / 2.13% / 2.37%` 单点数值单独拿出来，包装成“已经接近目标”
-  - 只报 rolling20，不同时交代 `after_fee / fill / blocked`
-
-## 7）当前推荐的 challenger-first 研究顺序
-
-1. 先跑 fair baseline，确认 current winner 和 weakest trader。
-2. 若 3 个 trader 近窗已显著强于中期目标，而 1 个 trader 明显落后，优先 trader-first，不默认 4-trader 并行。
-3. 优先沿最近强冠军附近开局：
-   - reused selection artifact
-   - same-pool repeat
-   - money-primary objective
-   - wide quality guard
-   - 保 execution / fill 不塌
-4. 出现 below-zero after-fee + low fill + high lot-blocked 的组合时，直接当结构问题，不当“多跑几次就会好”。
-5. 只有当 challenger 已经能稳定超过 incumbent 同窗基线后，再进入 confirm 或更细的 holding / 风格专项优化。
-
-## 8）研究门禁与正式门禁如何对齐
+## 6）研究门禁与正式门禁的协调原则
 
 - research gate 的任务：
-  - 更快找出有希望的 challenger；
-  - 尽早淘汰 execution / fill 崩坏的方向；
-  - 不把研究阶段变成第二套正式发布门。
+  - 快速筛掉明显错误方向；
+  - 尽快找到有希望的 challenger；
+  - 不把研究阶段做成第二套正式发布门。
 - formal gate 的任务：
-  - 在 same-window、same-semantic 下判断是否能替换 incumbent；
-  - 防止把 research-only 漂亮数值直接误晋级。
-- 当前协调判断：
-  - 正式晋级门 `relative incumbent` 主逻辑应保持；
-  - 研究阶段默认也应尽量贴近同一业务语义，所以默认 `formal_money_primary_v1 + formal_quality_guard_v2_wide_v1` 比 `holding-first` 更协调；
-  - 真正失配的不是 formal gate，而是 explorer 某些 research override 把 holding 过早前置。
+  - 在同窗、同语义下判断是否能替换 incumbent；
+  - 防止把 research-only 的漂亮数值直接误晋级。
 
-## 8.1）当前整体设计协调性判断
+方法结论：
 
-- 共享骨架：总体协调
-  - 4 trader 当前正式课程仍统一在 `80/30/30/20` 语义上；
-  - `formal_repeat_selection_mode=same_pool` 统一保留；
-  - `seat_portfolio_v1 + continuous_target_position` 没有脑裂出第二套主训练骨架。
-- trader 个性参数：总体协调
-  - `stable / trend / opportunistic` 的当前正式 schedule 已体现不同换手、持有、选池优先级与风险偏好；
-  - 这说明“共享训练骨架 + trader 个性参数分流”这条总设计本身是成立的。
-- research gate 默认值：基本协调
-  - `tools/run_optuna_research_batch.py` 与 `tools/run_optuna_research_once.py` 当前默认就是
-    - `formal_money_primary_v1`
-    - `formal_quality_guard_v2_wide_v1`
-  - 这和“先找可晋级 challenger”的业务目标是一致的。
-- formal gate：当前协调，不建议先动
-  - 正式晋级仍看同窗、同语义、relative incumbent 的结构性改进；
-  - 这和当前业务目标一致，不是 explorer 当前主矛盾。
-- explorer 当前失配点：research override 层
-  - 当前 explorer 正式 base schedule 是：
-    - `turnover_penalty_coef=0.00009`
-    - `holding_count_penalty_coef=0.004`
-    - `risk_pressure_reward_scale=0.30`
-    - `fine_selection_priority_ratio=0.2`
-    - `fine_selection_min_ordered_count=48`
-  - explorer 历史强冠军更接近：
-    - `selection_mode=reused_artifact`
-    - `turnover_penalty_coef=0.00018`
-    - `holding_count_penalty_coef=0.006`
-    - `risk_pressure_reward_scale=0.0`
-    - `fine_selection_priority_ratio=0.3`
-    - `fine_selection_min_ordered_count=48`
-  - explorer 最近失败的 `exec_focus` 搜索空间更偏向：
-    - `preferred_holding=4~5`
-    - `fine_selection_priority_ratio=0.3~0.45`
-    - `fine_selection_min_ordered_count=64/80`
-    - 再叠加 `formal_money_hold_primary_v1 + formal_quality_guard_v2`
-  - 结果就是：research search space 离 explorer 最近强证据更远，离“holding 更像”更近。
-- 当前最值得优化的层次顺序：
-  1. explorer research objective / search space
-  2. explorer execution / fill / lot-blocked 恢复
-  3. explorer confirm 候选筛选
-  4. 最后才考虑 formal gate 是否要改
+- research gate 应尽量贴近 formal gate 的赚钱语义。
+- formal gate 继续保留 relative incumbent 主逻辑。
+- 如果研究阶段长期训不出 challenger，优先反思研究结构，不优先归因于正式门太严。
 
-## 8.2）当前 explorer-first 最小研究起点
+## 7）优先继承的经验顺序
 
-- 若下一轮只做最小补证，优先从以下结构起跑：
-  - `trader = explorer`
-  - `selection_mode = reused_artifact`
-  - `objective_mode = formal_money_primary_v1`
-  - `secondary_acceptance_mode = formal_quality_guard_v2_wide_v1`
-  - `param_section = schedule_overrides_explorer_reconfirm_v1`
-- 当前已核到的 `schedule_overrides_explorer_reconfirm_v1` 关键显式值：
-  - `turnover_penalty_coef = 0.00018`
-  - `holding_count_penalty_coef = 0.006`
-  - `risk_pressure_reward_scale = 0.0`
-  - `fine_selection_priority_ratio = 0.3`
-  - `fine_selection_min_ordered_count = 48`
-  - `fine_selection_backfill_shuffle = true`
-  - `preferred_holding_count_min = 3~4`
-  - `preferred_holding_count_max = 6`
-- 选择这个起点的原因：
-  - 它比 `exec_focus_v1 / v2` 更接近 explorer 历史强冠军；
-  - 它保留 holding 软约束，但不把 holding 放到真钱能力前面；
-  - 它把 `turnover / risk_pressure / priority_ratio / min_ordered` 拉回更有历史证据的区间。
-- 但要明确：
-  - 这不是对 explorer 历史强冠军的 1:1 复刻；
-  - 它更像“先把最关键的真钱能力相关参数拉回成功带，再保留一部分更宽松的 holding 空间”；
-  - 尤其 holding 目标仍比历史强冠军更松：历史强冠军更接近 `6~7`，而 `reconfirm_v1` 仍在 `3~4 / 6`。
+- 先继承 same-window 公平 compare 语义，再谈“更强”。
+- 先继承 weakest-trader-first 的资源分配思路，再决定是否全员重训。
+- 先继承历史强冠军的成功结构，再决定要不要改研究方向。
+- 先继承 execution / fill / friction 的真钱约束，再谈 holding 风格修形。
+- 若要研究 current candidate pool，本轮起手优先使用自动物化 fixed artifact 的方式，不再依赖手工补 JSON。
 
-## 8.3）当前 canonical explorer-only research 命令模板
-
-- 用途：
-  - 只做 explorer 的 challenger-first 最小补证；
-  - 先验证能否恢复 `after_fee / fill / rolling20`，不直接冒充 confirm 或 formal challenger。
-- 当前入口支持：
-  - `tools/run_optuna_research_batch.py --help` 已确认支持：
-    - `--trader-types`
-    - `--max-parallel-traders`
-    - `--param-section-by-trader`
-    - `--selection-artifact-path-by-trader`
-    - `--objective-mode-by-trader`
-    - `--secondary-acceptance-mode-by-trader`
-    - `--schedule-mode`
-    - `--window-days`
-    - `--stage1-timesteps`
-    - `--stage2-timesteps`
-    - `--eval-episodes`
-    - `--n-trials`
-    - `--study-tag`
-- explorer-only 读取注意：
-  - `python tools/diagnostics/check_rl_optuna_batch_readiness.py --json` 当前主要服务“较重 4-trader batch readiness”；
-  - 若最近成功完成的 batch 不是完整 `stable,trend,opportunistic,explorer`，它会因为 `trader_set_mismatch` 报 `not_ready`；
-  - 对当前 `explorer-only` 最小补证，这个结果不能直接当成 explorer 方案本身不可开跑，只能当成“它不是完整 4-trader batch readiness 绿灯”来理解。
-- 当前可直接复用的命令模板：
-
-```bash
-docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types explorer --max-parallel-traders 1 --param-section-by-trader explorer:schedule_overrides_explorer_reconfirm_v1 --selection-artifact-path-by-trader explorer:runtime_data/training_runs/rl_explorer_20260619_094003_130/selection_symbols.json --objective-mode-by-trader explorer:formal_money_primary_v1 --secondary-acceptance-mode-by-trader explorer:formal_quality_guard_v2_wide_v1 --schedule-mode formal --window-days 80 --stage1-timesteps 200000 --stage2-timesteps 80000 --eval-episodes 12 --max-broad-symbols 240 --max-fine-symbols 360 --n-trials 6 --study-tag explorer_challenger_first_reconfirm_v1 --json"
-```
-
-- 开跑前固定汇报口径：
-  - 本轮目的：只做 explorer，先做出 same-window / same-semantic 下有机会结构性打赢 incumbent 的 challenger
-  - 为什么现在跑：explorer 当前主矛盾已收敛到 research 结构失配，继续原样跑只会重复 prune
-  - 使用容器：`scheduler_iofast`
-  - 训练量：`stage1=200000`、`stage2=80000`、`eval_episodes=12`、`n_trials=6`
-  - 通过标准：
-    1. 不再 `6/6 hard prune`
-    2. `profitability_after_fee >= 0`
-    3. `buy_fill_ratio_total_mean >= 0.45`
-    4. `rolling20 > 0.9933%`
-    5. 再判断是否值得进 confirm
-  - 失败标准：
-    1. 再次持续 fill / lot_blocked collapse
-    2. `after_fee` 继续整体为负
-    3. `rolling20` 仍回不到 incumbent 同窗以上
-    4. 若方向不对，不机械扩 trial，直接重写下一轮设计
-
-## 8.4）开跑前设计说明模板
-
-- 用途：
-  - 在真正开跑前，把本轮 research 的目的、依据、训练量、通过标准、失败标准写成固定口径；
-  - 避免又回到“先跑再解释”的混乱状态。
-- 当前 explorer-only challenger-first 推荐写法：
-  - 本轮目的：
-    - 只做 explorer，先做出 same-window / same-semantic 下有机会结构性打赢 incumbent 的 challenger
-  - 为什么现在跑：
-    - 近窗 formal 公平基线里 explorer 只有 `0.9933%`
-    - 最近 `exec_focus + hold_primary + v2` 已经 `6/6 hard prune`
-    - 当前 blocker 已收敛为 research 结构失配 + execution/fill/friction collapse
-  - 为什么不是继续原样跑：
-    - 原样跑只会继续把 holding 前置到真钱能力前面
-    - 最近失败批次已证明空 `selection_artifact_path`、低 fill、高 blocked 会系统性把 explorer 推进 hard prune
-  - 本轮固定结构：
-    - `trader = explorer`
-    - `selection_mode = reused_artifact`
-    - `objective_mode = formal_money_primary_v1`
-    - `secondary_acceptance_mode = formal_quality_guard_v2_wide_v1`
-    - `param_section = schedule_overrides_explorer_reconfirm_v1`
-  - 训练量：
-    - `stage1=200000`
-    - `stage2=80000`
-    - `eval_episodes=12`
-    - `n_trials=6`
-  - 通过标准：
-    1. 不再 `6/6 hard prune`
-    2. `profitability_after_fee >= 0`
-    3. `buy_fill_ratio_total_mean >= 0.45`
-    4. `rolling20 > 0.9933%`
-    5. 再判断是否值得进 confirm
-  - 失败标准：
-    1. 再次持续 fill / lot_blocked collapse
-    2. `after_fee` 继续整体为负
-    3. `rolling20` 仍回不到 incumbent 同窗以上
-    4. evidence 若继续指向错误方向，不机械扩 trial，直接重写下一轮设计
-
-## 8.5）当前 ready-to-send 决策卡（2026-06-23）
-
-- 当前主问题：
-  - 不是“4 个 trader 一起怎么追 `3.5%`”
-  - 而是“explorer 能不能先做出 same-window / same-semantic 下可晋级的 challenger”
-- 当前 formal 基线：
-  - `window_end = 2026-06-22`
-  - 当前公平 rolling20 窗口 = `2026-05-25 ~ 2026-06-22`
-  - explorer incumbent 同窗结果 = `0.9933%`
-- 当前 research 结论：
-  - 最近 `formal_money_primary_v1 + formal_quality_guard_v2_wide_v1` 的 explorer study 里，单点最高 `rolling20` 可到 `2.3682%`
-  - 但同一条样本仍是：
-    - `profitability_after_fee = -0.3283`
-    - `buy_fill_ratio_total_mean = 0.3308`
-  - 所以它不是可晋级 challenger，只能算“说明 rolling20 可能上探过，但真钱语义仍未成立”
-- 当前行动判断：
-  - research：可以开，但只建议按 explorer-only challenger-first 最小补证口径开
-  - confirm：暂不建议
-  - formal challenger：暂不建议
-- 当前最该先改什么：
-  - explorer research 的 objective + search structure
-- 为什么这比继续原样跑更重要：
-  - 最近 `exec_focus + hold_primary + v2` 已经 `6/6 hard prune`
-  - evidence 已明确指向 research 结构失配 + execution/fill/friction collapse
-- 当前推荐动作：
-  - 只做 explorer
-  - 用 reused artifact
-  - 用 `formal_money_primary_v1 + formal_quality_guard_v2_wide_v1`
-  - 优先恢复 `after_fee / fill / blocked / trade_win_rate`
-  - 不机械扩 trial
-
-## 8.6）可直接发送的开跑汇报词
-
-- 用途：
-  - 用户已同意进入第一轮最小补证 research 时，可直接复用这段汇报词，再执行 8.3 的 explorer-only 命令模板。
-- 推荐文案：
-
-```text
-结论小结（北京时间 YYYY-MM-DD HH:MM）
-
-- 本轮目的：
-  - 只做 explorer，先做出 same-window / same-semantic 下有机会结构性打赢 incumbent 的 challenger。
-- 为什么现在跑：
-  - 当前 formal 公平基线里，explorer 近窗同窗结果只有 0.9933%，是 4 个 trader 里最弱的。
-  - 最近 `exec_focus + hold_primary + v2` 已经让 explorer `6/6 hard prune`，继续原样跑大概率只会重复失败。
-  - 当前 blocker 已收敛为 research 结构失配 + execution/fill/friction collapse，不是 formal gate 本身。
-- 使用容器：
-  - `scheduler_iofast`
-- 训练量：
-  - `stage1=200000`
-  - `stage2=80000`
-  - `eval_episodes=12`
-  - `n_trials=6`
-- 本轮固定结构：
-  - `trader = explorer`
-  - `selection_mode = reused_artifact`
-  - `objective_mode = formal_money_primary_v1`
-  - `secondary_acceptance_mode = formal_quality_guard_v2_wide_v1`
-  - `param_section = schedule_overrides_explorer_reconfirm_v1`
-- 通过标准：
-  1. 不再 `6/6 hard prune`
-  2. `profitability_after_fee >= 0`
-  3. `buy_fill_ratio_total_mean >= 0.45`
-  4. `rolling20 > 0.9933%`
-  5. 再判断是否值得进 confirm
-- 失败标准：
-  1. 再次持续 fill / lot_blocked collapse
-  2. `after_fee` 继续整体为负
-  3. `rolling20` 仍回不到 incumbent 同窗以上
-  4. evidence 若继续指向错误方向，不机械扩 trial，直接重写下一轮设计
-```
-
-## 9）何时更新本文
+## 8）何时更新本文
 
 - 只在以下情况更新：
   - 新冠军正式晋级，且方法判断发生变化；
-  - 同窗公平基线改变了“当前主矛盾是谁”；
-  - 某类失败连续重复，已经形成稳定教训；
-  - 某个 search structure 连续多次有效，已可上升为方法规则。
+  - 某个 search structure 连续多次有效，已可上升为稳定经验；
+  - 某类失败连续重复，已经形成稳定反模式；
+  - 共享骨架或 trader 个性边界的判断真的变了。
 - 不要为了以下内容更新：
-  - 单次 trial 漂亮数值；
-  - 没改变方法判断的普通 batch 日志；
-  - 还没复现的直觉。
-- 每次更新至少写清：
-  - 日期；
-  - 适用范围（`shared / stable / trend / opportunistic / explorer / gate`）；
-  - 结论；
-  - 证据路径；
-  - 是 `formal` 还是 `research-only`。
+  - 普通 batch 日志；
+  - 单次漂亮 trial；
+  - 尚未复现的直觉；
+  - 当前窗口的临时操作安排。
 
-## 10）最近已沉淀的方法级笔记
+## 9）方法更新模板
 
-- `2026-06-23 | shared | formal`
-  - 结论：当前 same-window fair baseline 下，真正优先级是 `explorer-first`，不是 4 个 trader 平推重训。
-  - 证据：
-    - `runtime_data/production_aligned_replay_last__fair25d_roll20_formal_current_20260623c.json`
-    - `runtime_data/trading_plan_offline_eval_history/2026-06-22_c872741db37a_trading_plan_offline_eval.json`
-- `2026-06-23 | explorer | research-only`
-  - 结论：`exec_focus + hold_primary + v2` 组合在当前窗口会把 explorer 直接推入 execution / fill collapse，不能再当默认起手式。
-  - 证据：
-    - `runtime_data/experiments/optuna_batch/optuna_batch_rl2trader_phase1_execfocus_traderaware_20260623c_20260623_034200/summary.json`
-    - `runtime_data/experiments/optuna/optuna_explorer_rl2trader_phase1_execfocus_traderaware_20260623c_20260623_034204/summary.json`
-- `2026-06-23 | explorer | research-only`
-  - 结论：单点 `rolling20` 接近中期目标，不等于已经有 ready challenger；必须同时交代 `after_fee / fill / blocked / relative incumbent`。
-  - 证据：
-    - `runtime_data/experiments/optuna/optuna_explorer_explorer_moneyprimary_phase1_manual_20260621_1602_20260621_084118/summary.json`
-- `2026-06-19 | explorer | formal`
-  - 结论：explorer 强冠军不是靠“更长 holding”赢的，更像是靠 reused-artifact、较稳 execution、较高 fill 和较高 trade win rate 赢的。
-  - 证据：
-    - `runtime_data/training_runs/rl_explorer_20260619_094003_130/manifest.json`
+- 适用范围：
+  - `shared / stable / trend / opportunistic / explorer / gate`
+- 方法结论：
+  - 只写会改变下一轮设计或判断的稳定结论
+- 推荐动作：
+  - 下一轮应该继续什么 / 停止什么 / 优先验证什么
+- 证据入口：
+  - 只保留必要路径，供后续 AI 追溯
+- 证据级别：
+  - `formal` 或 `research-only`
+
+不要写成：
+
+- 某天某轮调试跑了什么
+- 哪条样本看起来漂亮
+- 一串阶段日志
+- 只在当次调试里有意义的背景说明

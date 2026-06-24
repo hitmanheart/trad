@@ -34,6 +34,7 @@ from tools.optuna_research_runtime_helpers import (
     install_abort_signal_handlers as _install_abort_signal_handlers,
     load_optuna_config as _load_optuna_config,
     load_trader_schedule_defaults as _load_trader_schedule_defaults,
+    materialize_candidate_order_selection_artifact as _materialize_candidate_order_selection_artifact,
     mark_latest_runtime_artifacts_aborted as _mark_latest_runtime_artifacts_aborted,
     mark_running_trials_pruned as _mark_running_trials_pruned,
     normalize_abort_reason as _normalize_abort_reason,
@@ -993,6 +994,11 @@ def _build_running_summary_payload(
     symbols: list[str],
     normalized_candidate_file: Path | None,
     normalized_selection_artifact_path: Path | None,
+    selection_artifact_from_candidate_order: str,
+    compare_baseline_run_id: str,
+    compare_baseline_manifest_path: str,
+    compare_baseline_as_of_date: str,
+    compare_baseline_source: str,
     experiment_root: Path,
     storage_path: Path,
     manifest_path: Path,
@@ -1046,6 +1052,11 @@ def _build_running_summary_payload(
             if normalized_selection_artifact_path is not None
             else ""
         ),
+        "selection_artifact_from_candidate_order": str(selection_artifact_from_candidate_order or ""),
+        "compare_baseline_run_id": str(compare_baseline_run_id or ""),
+        "compare_baseline_manifest_path": str(compare_baseline_manifest_path or ""),
+        "compare_baseline_as_of_date": str(compare_baseline_as_of_date or ""),
+        "compare_baseline_source": str(compare_baseline_source or ""),
         "completed_trial_count": int(len(completed_trials)),
         "failed_trial_count": int(len(failed_trials)),
         "pruned_trial_count": int(len(pruned_trials)),
@@ -1098,6 +1109,11 @@ def _build_manifest_payload_from_summary(
     curriculum_alignment: dict[str, Any],
     normalized_candidate_file: Path | None,
     normalized_selection_artifact_path: Path | None,
+    selection_artifact_from_candidate_order: str,
+    compare_baseline_run_id: str,
+    compare_baseline_manifest_path: str,
+    compare_baseline_as_of_date: str,
+    compare_baseline_source: str,
     storage_path: Path,
     summary_path: Path,
     trials_path: Path,
@@ -1129,6 +1145,11 @@ def _build_manifest_payload_from_summary(
             if normalized_selection_artifact_path is not None
             else ""
         ),
+        "selection_artifact_from_candidate_order": str(selection_artifact_from_candidate_order or ""),
+        "compare_baseline_run_id": str(compare_baseline_run_id or ""),
+        "compare_baseline_manifest_path": str(compare_baseline_manifest_path or ""),
+        "compare_baseline_as_of_date": str(compare_baseline_as_of_date or ""),
+        "compare_baseline_source": str(compare_baseline_source or ""),
         "best_trial": dict(summary.get("best_trial") or {}),
         "best_objective_trial": dict(summary.get("best_objective_trial") or {}),
         "best_trial_selection_reason": str(summary.get("best_trial_selection_reason") or ""),
@@ -1627,6 +1648,7 @@ def run_optuna_research_once(
     stage1_timesteps: int,
     stage2_timesteps: int,
     eval_episodes: int,
+    as_of_date: str,
     window_days: int,
     window_size: int,
     initial_balance: float,
@@ -1636,6 +1658,11 @@ def run_optuna_research_once(
     symbols: list[str],
     candidate_file: Path | None = None,
     selection_artifact_path: Path | None = None,
+    selection_artifact_from_candidate_order: str = "",
+    compare_baseline_run_id: str = "",
+    compare_baseline_manifest_path: str = "",
+    compare_baseline_as_of_date: str = "",
+    compare_baseline_source: str = "",
     objective_mode: str = _DEFAULT_OBJECTIVE_MODE,
     secondary_acceptance_mode: str = _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
     abort_reason: str = "",
@@ -1690,11 +1717,21 @@ def run_optuna_research_once(
     normalized_selection_artifact_path = (
         selection_artifact_path.resolve() if selection_artifact_path is not None else None
     )
+    normalized_selection_artifact_from_candidate_order = str(selection_artifact_from_candidate_order or "").strip()
+    normalized_compare_baseline_run_id = str(compare_baseline_run_id or "").strip()
+    normalized_compare_baseline_manifest_path = str(compare_baseline_manifest_path or "").strip()
+    normalized_compare_baseline_as_of_date = str(compare_baseline_as_of_date or "").strip()
+    normalized_compare_baseline_source = str(compare_baseline_source or "").strip()
+    normalized_as_of_date = str(as_of_date or "").strip()
     if normalized_candidate_file is not None and not normalized_candidate_file.exists():
         raise FileNotFoundError(f"candidate_file_not_found:{normalized_candidate_file.as_posix()}")
     if normalized_selection_artifact_path is not None and not normalized_selection_artifact_path.exists():
         raise FileNotFoundError(
             f"selection_artifact_path_not_found:{normalized_selection_artifact_path.as_posix()}"
+        )
+    if normalized_compare_baseline_manifest_path and not Path(normalized_compare_baseline_manifest_path).exists():
+        raise FileNotFoundError(
+            f"compare_baseline_manifest_path_not_found:{normalized_compare_baseline_manifest_path}"
         )
     schedule_defaults = _load_trader_schedule_defaults(
         training_schedule_path=_TRAINING_SCHEDULE_PATH,
@@ -1767,6 +1804,11 @@ def run_optuna_research_once(
             symbols=list(symbols),
             normalized_candidate_file=normalized_candidate_file,
             normalized_selection_artifact_path=normalized_selection_artifact_path,
+            selection_artifact_from_candidate_order=normalized_selection_artifact_from_candidate_order,
+            compare_baseline_run_id=normalized_compare_baseline_run_id,
+            compare_baseline_manifest_path=normalized_compare_baseline_manifest_path,
+            compare_baseline_as_of_date=normalized_compare_baseline_as_of_date,
+            compare_baseline_source=normalized_compare_baseline_source,
             experiment_root=experiment_root,
             storage_path=storage_path,
             manifest_path=manifest_path,
@@ -1797,6 +1839,11 @@ def run_optuna_research_once(
             curriculum_alignment=dict(curriculum_alignment),
             normalized_candidate_file=normalized_candidate_file,
             normalized_selection_artifact_path=normalized_selection_artifact_path,
+            selection_artifact_from_candidate_order=normalized_selection_artifact_from_candidate_order,
+            compare_baseline_run_id=normalized_compare_baseline_run_id,
+            compare_baseline_manifest_path=normalized_compare_baseline_manifest_path,
+            compare_baseline_as_of_date=normalized_compare_baseline_as_of_date,
+            compare_baseline_source=normalized_compare_baseline_source,
             storage_path=storage_path,
             summary_path=summary_path,
             trials_path=trials_path,
@@ -1822,15 +1869,24 @@ def run_optuna_research_once(
         trial_runtime_root = _build_trial_runtime_root(experiment_root, int(getattr(trial, "number", 0) or 0))
         trial_runtime_root.mkdir(parents=True, exist_ok=True)
 
+        candidate_source_path = ""
+        candidate_source_kind = ""
         if normalized_candidate_file is not None:
             copied_candidate_path = _copy_explicit_candidate_file(
                 candidate_file=normalized_candidate_file,
                 trial_runtime_root=trial_runtime_root,
             )
+            candidate_source_path = str(normalized_candidate_file.resolve().as_posix())
+            candidate_source_kind = "explicit"
         else:
-            copied_candidate_path = _copy_base_candidate_file(
+            (
+                copied_candidate_path,
+                candidate_source_path,
+                candidate_source_kind,
+            ) = _copy_base_candidate_file(
                 base_runtime_root=base_runtime_root,
                 trial_runtime_root=trial_runtime_root,
+                as_of_date=str(normalized_as_of_date),
             )
         seeded_registry_paths = _seed_trial_runtime_registry_files(
             base_runtime_root=base_runtime_root,
@@ -1842,6 +1898,20 @@ def run_optuna_research_once(
                 trader_type=trader_type,
                 symbols=symbols,
             )
+            candidate_source_path = str(Path(str(copied_candidate_path)).resolve().as_posix())
+            candidate_source_kind = "symbols_override"
+        effective_selection_artifact_path = normalized_selection_artifact_path
+        if (
+            effective_selection_artifact_path is None
+            and normalized_selection_artifact_from_candidate_order
+            and copied_candidate_path
+        ):
+            effective_selection_artifact_path = _materialize_candidate_order_selection_artifact(
+                candidate_file=Path(str(copied_candidate_path)),
+                trader_type=str(trader_type),
+                experiment_root=trial_runtime_root,
+                mode=str(normalized_selection_artifact_from_candidate_order),
+            ).resolve()
 
         meta = dict(schedule_defaults)
         meta.setdefault("schedule_source", "training_schedule.json")
@@ -1862,6 +1932,7 @@ def run_optuna_research_once(
                 "stage1_timesteps": int(stage1_timesteps),
                 "stage2_timesteps": int(stage2_timesteps),
                 "eval_episodes": int(eval_episodes),
+                "as_of_date": str(normalized_as_of_date),
                 "window_size": int(window_size),
                 "initial_balance": float(initial_balance),
                 "max_broad_symbols": int(max_broad_symbols),
@@ -1875,11 +1946,18 @@ def run_optuna_research_once(
                 "optuna_allowed_keys": list(param_specs.keys()),
                 "optuna_schedule_overrides_requested": dict(schedule_overrides),
                 "candidate_symbols_file_copied": str(copied_candidate_path or ""),
+                "candidate_symbols_file_source": str(candidate_source_path or ""),
+                "candidate_symbols_file_source_kind": str(candidate_source_kind or ""),
                 "selection_artifact_path": (
-                    str(normalized_selection_artifact_path.as_posix())
-                    if normalized_selection_artifact_path is not None
+                    str(effective_selection_artifact_path.as_posix())
+                    if effective_selection_artifact_path is not None
                     else ""
                 ),
+                "selection_artifact_from_candidate_order": str(normalized_selection_artifact_from_candidate_order),
+                "compare_baseline_run_id": str(normalized_compare_baseline_run_id),
+                "compare_baseline_manifest_path": str(normalized_compare_baseline_manifest_path),
+                "compare_baseline_as_of_date": str(normalized_compare_baseline_as_of_date),
+                "compare_baseline_source": str(normalized_compare_baseline_source),
                 "seeded_incumbent_registry_path": str(
                     seeded_registry_paths.get("trader_rl_incumbent_registry.json") or ""
                 ),
@@ -1894,6 +1972,7 @@ def run_optuna_research_once(
         result = run_scheduled_trader_rl_training_job(
             trader_type=str(trader_type),
             window_days=int(window_days),
+            as_of_date=(str(normalized_as_of_date) or None),
             trigger_source="optuna_research_runner",
             extra_metadata=meta,
         )
@@ -2033,6 +2112,11 @@ def run_optuna_research_once(
         symbols=list(symbols),
         normalized_candidate_file=normalized_candidate_file,
         normalized_selection_artifact_path=normalized_selection_artifact_path,
+        selection_artifact_from_candidate_order=normalized_selection_artifact_from_candidate_order,
+        compare_baseline_run_id=normalized_compare_baseline_run_id,
+        compare_baseline_manifest_path=normalized_compare_baseline_manifest_path,
+        compare_baseline_as_of_date=normalized_compare_baseline_as_of_date,
+        compare_baseline_source=normalized_compare_baseline_source,
         experiment_root=experiment_root,
         storage_path=storage_path,
         manifest_path=manifest_path,
@@ -2068,6 +2152,11 @@ def run_optuna_research_once(
         curriculum_alignment=dict(curriculum_alignment),
         normalized_candidate_file=normalized_candidate_file,
         normalized_selection_artifact_path=normalized_selection_artifact_path,
+        selection_artifact_from_candidate_order=normalized_selection_artifact_from_candidate_order,
+        compare_baseline_run_id=normalized_compare_baseline_run_id,
+        compare_baseline_manifest_path=normalized_compare_baseline_manifest_path,
+        compare_baseline_as_of_date=normalized_compare_baseline_as_of_date,
+        compare_baseline_source=normalized_compare_baseline_source,
         storage_path=storage_path,
         summary_path=summary_path,
         trials_path=trials_path,
@@ -2105,6 +2194,7 @@ def main() -> int:
     parser.add_argument("--stage1-timesteps", type=int, default=24, help="smoke/research 默认 stage1 步数")
     parser.add_argument("--stage2-timesteps", type=int, default=12, help="smoke/research 默认 stage2 步数")
     parser.add_argument("--eval-episodes", type=int, default=1, help="smoke/research 默认 eval episodes")
+    parser.add_argument("--as-of-date", default="", help="可选：显式训练窗口 as_of_date")
     parser.add_argument("--window-size", type=int, default=20, help="训练窗口 size")
     parser.add_argument("--initial-balance", type=float, default=10000.0, help="默认研究态初始资金")
     parser.add_argument("--max-broad-symbols", type=int, default=2, help="默认 research smoke 只跑极小 broad 池")
@@ -2142,6 +2232,15 @@ def main() -> int:
     parser.add_argument("--symbols", default="", help="可选逗号分隔 symbols；会写入隔离 candidate_symbols_by_trader.json")
     parser.add_argument("--candidate-file", default="", help="可选：显式指定 candidate_symbols_by_trader.json；用于复用 candidate_history / candidate_shadow 快照")
     parser.add_argument("--selection-artifact-path", default="", help="可选：显式指定 selection_symbols.json；用于复用完整 broad/holdout/fine 选择结果")
+    parser.add_argument(
+        "--selection-artifact-from-candidate-order",
+        default="",
+        help="可选：按 candidate 顺序自动物化 fixed selection artifact；当前支持 top24top48_holdout4_currentcg_v1",
+    )
+    parser.add_argument("--compare-baseline-run-id", default="", help="可选：显式 compare baseline run_id；用于 same-window incumbent 公平对照")
+    parser.add_argument("--compare-baseline-manifest-path", default="", help="可选：显式 compare baseline manifest 路径")
+    parser.add_argument("--compare-baseline-as-of-date", default="", help="可选：显式 compare baseline as_of_date")
+    parser.add_argument("--compare-baseline-source", default="", help="可选：显式 compare baseline source，例如 selection_reuse_control")
     parser.add_argument("--extra-metadata-json", default="", help="可选：额外 metadata JSON 文件，会 merge 到 trial metadata")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     args = parser.parse_args()
@@ -2160,6 +2259,7 @@ def main() -> int:
         stage1_timesteps=max(1, int(args.stage1_timesteps)),
         stage2_timesteps=max(1, int(args.stage2_timesteps)),
         eval_episodes=max(1, int(args.eval_episodes)),
+        as_of_date=str(args.as_of_date or "").strip(),
         window_days=max(1, int(args.window_days)),
         window_size=max(2, int(args.window_size)),
         initial_balance=float(args.initial_balance),
@@ -2173,6 +2273,11 @@ def main() -> int:
             if str(args.selection_artifact_path or "").strip()
             else None
         ),
+        selection_artifact_from_candidate_order=str(args.selection_artifact_from_candidate_order or "").strip(),
+        compare_baseline_run_id=str(args.compare_baseline_run_id or "").strip(),
+        compare_baseline_manifest_path=str(args.compare_baseline_manifest_path or "").strip(),
+        compare_baseline_as_of_date=str(args.compare_baseline_as_of_date or "").strip(),
+        compare_baseline_source=str(args.compare_baseline_source or "").strip(),
         objective_mode=str(args.objective_mode).strip() or _DEFAULT_OBJECTIVE_MODE,
         secondary_acceptance_mode=(
             str(args.secondary_acceptance_mode).strip() or _DEFAULT_SECONDARY_ACCEPTANCE_MODE

@@ -1417,6 +1417,8 @@ def _resolve_optimization_context(
     explicit_baseline_run_id = _safe_str(meta.get("compare_baseline_run_id"))
     explicit_baseline_artifact_id = _safe_str(meta.get("compare_baseline_artifact_id"))
     baseline_manifest_path = _safe_str(meta.get("compare_baseline_manifest_path"))
+    explicit_baseline_as_of_date = _safe_str(meta.get("compare_baseline_as_of_date"))
+    explicit_baseline_source = _safe_str(meta.get("compare_baseline_source"))
     selection_reuse_run_id = _safe_str(meta.get("selection_reuse_run_id"))
     selection_reuse_required = bool(meta.get("selection_reuse_required"))
     baseline_as_of_date = ""
@@ -1424,7 +1426,7 @@ def _resolve_optimization_context(
     baseline_run_id = explicit_baseline_run_id
     baseline_artifact_id = explicit_baseline_artifact_id
     if baseline_run_id or baseline_artifact_id:
-        baseline_source = "explicit_metadata"
+        baseline_source = explicit_baseline_source or "explicit_metadata"
         if (
             selection_reuse_required
             and selection_reuse_run_id
@@ -1434,8 +1436,10 @@ def _resolve_optimization_context(
             baseline_source = "selection_reuse_control"
         if not baseline_manifest_path and baseline_run_id:
             baseline_manifest_path = _resolve_training_run_manifest_path_from_run_id(baseline_run_id)
-        baseline_manifest = _read_json_dict(Path(baseline_manifest_path)) if baseline_manifest_path else None
-        baseline_as_of_date = _safe_str((baseline_manifest or {}).get("as_of_date"))
+        baseline_as_of_date = explicit_baseline_as_of_date
+        if not baseline_as_of_date:
+            baseline_manifest = _read_json_dict(Path(baseline_manifest_path)) if baseline_manifest_path else None
+            baseline_as_of_date = _safe_str((baseline_manifest or {}).get("as_of_date"))
     else:
         incumbent = dict(incumbent_candidate or {}) if isinstance(incumbent_candidate, dict) else {}
         baseline_artifact_id = _safe_str(incumbent.get("artifact_id"))

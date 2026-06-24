@@ -527,6 +527,7 @@ def _build_running_batch_payload(
     stage1_timesteps: int,
     stage2_timesteps: int,
     eval_episodes: int,
+    as_of_date: str,
     window_days: int,
     window_size: int,
     initial_balance: float,
@@ -537,7 +538,12 @@ def _build_running_batch_payload(
     candidate_file: str,
     candidate_file_by_trader: dict[str, str],
     selection_artifact_path: str,
+    selection_artifact_from_candidate_order: str,
     selection_artifact_path_by_trader: dict[str, str],
+    compare_baseline_run_id: str,
+    compare_baseline_manifest_path: str,
+    compare_baseline_as_of_date: str,
+    compare_baseline_source: str,
     write_last_pointer: bool,
     base_runtime_root: Path,
     data_root: Path,
@@ -592,6 +598,7 @@ def _build_running_batch_payload(
         "stage1_timesteps": int(stage1_timesteps),
         "stage2_timesteps": int(stage2_timesteps),
         "eval_episodes": int(eval_episodes),
+        "as_of_date": str(as_of_date or ""),
         "initial_balance": float(initial_balance),
         "max_broad_symbols": int(max_broad_symbols),
         "max_fine_symbols": int(max_fine_symbols),
@@ -600,7 +607,12 @@ def _build_running_batch_payload(
         "candidate_file": str(candidate_file or ""),
         "candidate_file_by_trader": dict(candidate_file_by_trader),
         "selection_artifact_path": str(selection_artifact_path or ""),
+        "selection_artifact_from_candidate_order": str(selection_artifact_from_candidate_order or ""),
         "selection_artifact_path_by_trader": dict(selection_artifact_path_by_trader),
+        "compare_baseline_run_id": str(compare_baseline_run_id or ""),
+        "compare_baseline_manifest_path": str(compare_baseline_manifest_path or ""),
+        "compare_baseline_as_of_date": str(compare_baseline_as_of_date or ""),
+        "compare_baseline_source": str(compare_baseline_source or ""),
         "write_last_pointer": bool(write_last_pointer),
         "base_runtime_root": _normalize_path(base_runtime_root),
         "data_root": _normalize_path(data_root),
@@ -659,6 +671,7 @@ def run_optuna_research_batch(
     stage1_timesteps: int,
     stage2_timesteps: int,
     eval_episodes: int,
+    as_of_date: str,
     window_days: int,
     window_size: int,
     initial_balance: float,
@@ -668,6 +681,11 @@ def run_optuna_research_batch(
     symbols: list[str],
     candidate_file: str = "",
     selection_artifact_path: str = "",
+    selection_artifact_from_candidate_order: str = "",
+    compare_baseline_run_id: str = "",
+    compare_baseline_manifest_path: str = "",
+    compare_baseline_as_of_date: str = "",
+    compare_baseline_source: str = "",
     objective_mode: str = _DEFAULT_OBJECTIVE_MODE,
     secondary_acceptance_mode: str = _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
     objective_mode_by_trader: dict[str, str] | None = None,
@@ -695,6 +713,12 @@ def run_optuna_research_batch(
         if str(trader) and str(path_text)
     }
     normalized_selection_artifact_path = str(selection_artifact_path or "").strip()
+    normalized_selection_artifact_from_candidate_order = str(selection_artifact_from_candidate_order or "").strip()
+    normalized_compare_baseline_run_id = str(compare_baseline_run_id or "").strip()
+    normalized_compare_baseline_manifest_path = str(compare_baseline_manifest_path or "").strip()
+    normalized_compare_baseline_as_of_date = str(compare_baseline_as_of_date or "").strip()
+    normalized_compare_baseline_source = str(compare_baseline_source or "").strip()
+    normalized_as_of_date = str(as_of_date or "").strip()
     normalized_selection_artifact_path_by_trader = {
         str(trader): str(path_text)
         for trader, path_text in dict(selection_artifact_path_by_trader or {}).items()
@@ -764,7 +788,12 @@ def run_optuna_research_batch(
             "candidate_file": str(normalized_candidate_file),
             "candidate_file_by_trader": dict(normalized_candidate_file_by_trader),
             "selection_artifact_path": str(normalized_selection_artifact_path),
+            "selection_artifact_from_candidate_order": str(normalized_selection_artifact_from_candidate_order),
             "selection_artifact_path_by_trader": dict(normalized_selection_artifact_path_by_trader),
+            "compare_baseline_run_id": str(normalized_compare_baseline_run_id),
+            "compare_baseline_manifest_path": str(normalized_compare_baseline_manifest_path),
+            "compare_baseline_as_of_date": str(normalized_compare_baseline_as_of_date),
+            "compare_baseline_source": str(normalized_compare_baseline_source),
             "objective_mode": str(objective_mode),
             "secondary_acceptance_mode": str(secondary_acceptance_mode),
             "objective_mode_by_trader": dict(effective_objective_mode_by_trader),
@@ -806,6 +835,7 @@ def run_optuna_research_batch(
         stage1_timesteps=int(stage1_timesteps),
         stage2_timesteps=int(stage2_timesteps),
         eval_episodes=int(eval_episodes),
+        as_of_date=str(normalized_as_of_date),
         window_days=int(window_days),
         window_size=int(window_size),
         initial_balance=float(initial_balance),
@@ -816,7 +846,12 @@ def run_optuna_research_batch(
         candidate_file=str(normalized_candidate_file),
         candidate_file_by_trader=dict(normalized_candidate_file_by_trader),
         selection_artifact_path=str(normalized_selection_artifact_path),
+        selection_artifact_from_candidate_order=str(normalized_selection_artifact_from_candidate_order),
         selection_artifact_path_by_trader=dict(normalized_selection_artifact_path_by_trader),
+        compare_baseline_run_id=str(normalized_compare_baseline_run_id),
+        compare_baseline_manifest_path=str(normalized_compare_baseline_manifest_path),
+        compare_baseline_as_of_date=str(normalized_compare_baseline_as_of_date),
+        compare_baseline_source=str(normalized_compare_baseline_source),
         write_last_pointer=bool(write_last_pointer),
         base_runtime_root=base_runtime_root,
         data_root=data_root,
@@ -860,11 +895,17 @@ def run_optuna_research_batch(
         "allowed_keys_by_trader": dict(trader_allowed_keys_by_trader),
         "window_days": int(window_days),
         "window_size": int(window_size),
+        "as_of_date": str(normalized_as_of_date),
         "curriculum_alignment": dict(running_summary.get("curriculum_alignment") or {}),
         "candidate_file": str(normalized_candidate_file),
         "candidate_file_by_trader": dict(normalized_candidate_file_by_trader),
         "selection_artifact_path": str(normalized_selection_artifact_path),
+        "selection_artifact_from_candidate_order": str(normalized_selection_artifact_from_candidate_order),
         "selection_artifact_path_by_trader": dict(normalized_selection_artifact_path_by_trader),
+        "compare_baseline_run_id": str(normalized_compare_baseline_run_id),
+        "compare_baseline_manifest_path": str(normalized_compare_baseline_manifest_path),
+        "compare_baseline_as_of_date": str(normalized_compare_baseline_as_of_date),
+        "compare_baseline_source": str(normalized_compare_baseline_source),
         "n_trials_requested": int(n_trials),
         "completed_trader_count": 0,
         "failed_trader_count": 0,
@@ -911,6 +952,8 @@ def run_optuna_research_batch(
         str(int(stage2_timesteps)),
         "--eval-episodes",
         str(int(eval_episodes)),
+        "--as-of-date",
+        str(normalized_as_of_date),
         "--window-size",
         str(int(window_size)),
         "--initial-balance",
@@ -925,6 +968,16 @@ def run_optuna_research_batch(
         str(normalized_candidate_file),
         "--selection-artifact-path",
         str(normalized_selection_artifact_path),
+        "--selection-artifact-from-candidate-order",
+        str(normalized_selection_artifact_from_candidate_order),
+        "--compare-baseline-run-id",
+        str(normalized_compare_baseline_run_id),
+        "--compare-baseline-manifest-path",
+        str(normalized_compare_baseline_manifest_path),
+        "--compare-baseline-as-of-date",
+        str(normalized_compare_baseline_as_of_date),
+        "--compare-baseline-source",
+        str(normalized_compare_baseline_source),
         "--schedule-mode",
         str(schedule_mode),
         "--objective-mode",
@@ -1137,7 +1190,12 @@ def run_optuna_research_batch(
         "candidate_file": str(normalized_candidate_file),
         "candidate_file_by_trader": dict(normalized_candidate_file_by_trader),
         "selection_artifact_path": str(normalized_selection_artifact_path),
+        "selection_artifact_from_candidate_order": str(normalized_selection_artifact_from_candidate_order),
         "selection_artifact_path_by_trader": dict(normalized_selection_artifact_path_by_trader),
+        "compare_baseline_run_id": str(normalized_compare_baseline_run_id),
+        "compare_baseline_manifest_path": str(normalized_compare_baseline_manifest_path),
+        "compare_baseline_as_of_date": str(normalized_compare_baseline_as_of_date),
+        "compare_baseline_source": str(normalized_compare_baseline_source),
         "write_last_pointer": bool(write_last_pointer),
         "base_runtime_root": _normalize_path(base_runtime_root),
         "data_root": _normalize_path(data_root),
@@ -1213,6 +1271,15 @@ def run_optuna_research_batch(
         "secondary_acceptance_mode_resolution": dict(secondary_acceptance_mode_resolution),
         "allowed_keys": list(allowed_keys),
         "n_trials_requested": int(n_trials),
+        "candidate_file": str(normalized_candidate_file),
+        "candidate_file_by_trader": dict(normalized_candidate_file_by_trader),
+        "selection_artifact_path": str(normalized_selection_artifact_path),
+        "selection_artifact_from_candidate_order": str(normalized_selection_artifact_from_candidate_order),
+        "selection_artifact_path_by_trader": dict(normalized_selection_artifact_path_by_trader),
+        "compare_baseline_run_id": str(normalized_compare_baseline_run_id),
+        "compare_baseline_manifest_path": str(normalized_compare_baseline_manifest_path),
+        "compare_baseline_as_of_date": str(normalized_compare_baseline_as_of_date),
+        "compare_baseline_source": str(normalized_compare_baseline_source),
         "completed_trader_count": int(len(completed_runs)),
         "failed_trader_count": int(len(failed_runs)),
         "challenger_allowed": bool(challenger_allowed),
@@ -1295,6 +1362,7 @@ def main() -> int:
         help="每个 child 的 fine 池上限；0 表示 formal 模式跟随 training_schedule.json，其他模式回落到 smoke 默认 2",
     )
     parser.add_argument("--seed", type=int, default=123, help="child study 基础 seed")
+    parser.add_argument("--as-of-date", default="", help="可选：显式训练窗口 as_of_date")
     parser.add_argument("--schedule-mode", default="smoke", help="默认 smoke")
     parser.add_argument(
         "--objective-mode",
@@ -1340,6 +1408,15 @@ def main() -> int:
     parser.add_argument("--candidate-file", default="", help="可选：所有 child 共用的 candidate_symbols_by_trader.json")
     parser.add_argument("--candidate-file-by-trader", default="", help="可选：stable:/abs/a.json,trend:/abs/b.json 形式；优先级高于 --candidate-file")
     parser.add_argument("--selection-artifact-path", default="", help="可选：所有 child 共用的 selection_symbols.json；用于复用完整 broad/holdout/fine 选择结果")
+    parser.add_argument(
+        "--selection-artifact-from-candidate-order",
+        default="",
+        help="可选：child 自动按 candidate 顺序物化 fixed selection artifact；当前支持 top24top48_holdout4_currentcg_v1",
+    )
+    parser.add_argument("--compare-baseline-run-id", default="", help="可选：所有 child 共用的 compare baseline run_id")
+    parser.add_argument("--compare-baseline-manifest-path", default="", help="可选：所有 child 共用的 compare baseline manifest 路径")
+    parser.add_argument("--compare-baseline-as-of-date", default="", help="可选：所有 child 共用的 compare baseline as_of_date")
+    parser.add_argument("--compare-baseline-source", default="", help="可选：所有 child 共用的 compare baseline source")
     parser.add_argument("--selection-artifact-path-by-trader", default="", help="可选：stable:/abs/a.json,trend:/abs/b.json 形式；优先级高于 --selection-artifact-path")
     parser.add_argument("--extra-metadata-json", default="", help="可选额外 metadata JSON，透传给 child runner")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
@@ -1359,6 +1436,7 @@ def main() -> int:
         stage1_timesteps=max(1, int(args.stage1_timesteps)),
         stage2_timesteps=max(1, int(args.stage2_timesteps)),
         eval_episodes=max(1, int(args.eval_episodes)),
+        as_of_date=str(args.as_of_date or "").strip(),
         window_days=max(1, int(args.window_days)),
         window_size=max(2, int(args.window_size)),
         initial_balance=float(args.initial_balance),
@@ -1368,6 +1446,11 @@ def main() -> int:
         symbols=[str(item).strip() for item in str(args.symbols or "").split(",") if str(item).strip()],
         candidate_file=str(args.candidate_file or "").strip(),
         selection_artifact_path=str(args.selection_artifact_path or "").strip(),
+        selection_artifact_from_candidate_order=str(args.selection_artifact_from_candidate_order or "").strip(),
+        compare_baseline_run_id=str(args.compare_baseline_run_id or "").strip(),
+        compare_baseline_manifest_path=str(args.compare_baseline_manifest_path or "").strip(),
+        compare_baseline_as_of_date=str(args.compare_baseline_as_of_date or "").strip(),
+        compare_baseline_source=str(args.compare_baseline_source or "").strip(),
         objective_mode=str(args.objective_mode).strip() or _DEFAULT_OBJECTIVE_MODE,
         secondary_acceptance_mode=str(args.secondary_acceptance_mode).strip() or _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
         objective_mode_by_trader=_normalize_text_by_trader(str(args.objective_mode_by_trader or "")),

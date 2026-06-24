@@ -182,6 +182,175 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     assert last_completed_payload["_pointer_target_id"] == persisted["batch_id"]
 
 
+def test_run_optuna_research_batch_forwards_selection_artifact_from_candidate_order(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    config_path = repo_root / "config" / "optuna_research_config.json"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    data_root.mkdir(parents=True, exist_ok=True)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("{}\n", encoding="utf-8")
+
+    def _fake_run_trader_batches(**kwargs):
+        base_command = list(kwargs["base_command"])
+        assert "--selection-artifact-from-candidate-order" in base_command
+        assert (
+            base_command[base_command.index("--selection-artifact-from-candidate-order") + 1]
+            == "top24top48_holdout4_currentcg_v1"
+        )
+        batch_dirs = list((runtime_root / "experiments" / "optuna_batch").glob("optuna_batch_*"))
+        assert len(batch_dirs) == 1
+        running_summary = json.loads((batch_dirs[0] / "summary.json").read_text(encoding="utf-8"))
+        running_manifest = json.loads((batch_dirs[0] / "manifest.json").read_text(encoding="utf-8"))
+        assert running_summary["selection_artifact_from_candidate_order"] == "top24top48_holdout4_currentcg_v1"
+        assert running_manifest["selection_artifact_from_candidate_order"] == "top24top48_holdout4_currentcg_v1"
+        return {
+            "effective_max_parallel_traders": 1,
+            "serial_fallback": False,
+            "wave_count": 1,
+            "waves": [{"wave_index": 1, "traders": ["explorer"], "returncodes": {"explorer": 0}}],
+            "wall_seconds": 1.0,
+            "clean_after": True,
+            "preflight_before": [],
+            "preflight_after": [],
+            "results_by_trader": {
+                "explorer": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="explorer", best_value=0.03, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 0.5,
+                }
+            },
+        }
+
+    monkeypatch.setattr(m, "run_trader_batches", _fake_run_trader_batches)
+
+    summary = m.run_optuna_research_batch(
+        config_path=config_path,
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_types=["explorer"],
+        max_parallel_traders=1,
+        section="ppo_train_config",
+        allowed_keys=["learning_rate"],
+        n_trials=1,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=80,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=24,
+        max_fine_symbols=48,
+        base_seed=123,
+        symbols=[],
+        selection_artifact_from_candidate_order="top24top48_holdout4_currentcg_v1",
+        study_tag="explorer_current_pool",
+    )
+
+    assert summary["status"] == "completed"
+    assert summary["completed_trader_count"] == 1
+    assert summary["selection_artifact_from_candidate_order"] == "top24top48_holdout4_currentcg_v1"
+    summary_path = Path(str((summary.get("artifacts") or {}).get("summary_path") or ""))
+    manifest_path = Path(str((summary.get("artifacts") or {}).get("manifest_path") or ""))
+    persisted_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    persisted_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert persisted_summary["selection_artifact_from_candidate_order"] == "top24top48_holdout4_currentcg_v1"
+    assert persisted_manifest["selection_artifact_from_candidate_order"] == "top24top48_holdout4_currentcg_v1"
+
+
+def test_run_optuna_research_batch_forwards_compare_baseline_metadata(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    config_path = repo_root / "config" / "optuna_research_config.json"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    baseline_manifest_path = repo_root / "baseline_manifest.json"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    data_root.mkdir(parents=True, exist_ok=True)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("{}\n", encoding="utf-8")
+    baseline_manifest_path.write_text("{\"run_id\":\"rl_explorer_baseline_manual\",\"as_of_date\":\"2026-06-22\"}\n", encoding="utf-8")
+
+    def _fake_run_trader_batches(**kwargs):
+        base_command = list(kwargs["base_command"])
+        assert base_command[base_command.index("--compare-baseline-run-id") + 1] == "rl_explorer_baseline_manual"
+        assert base_command[base_command.index("--compare-baseline-manifest-path") + 1] == str(baseline_manifest_path)
+        assert base_command[base_command.index("--compare-baseline-as-of-date") + 1] == "2026-06-22"
+        assert base_command[base_command.index("--compare-baseline-source") + 1] == "selection_reuse_control"
+        batch_dirs = list((runtime_root / "experiments" / "optuna_batch").glob("optuna_batch_*"))
+        assert len(batch_dirs) == 1
+        running_summary = json.loads((batch_dirs[0] / "summary.json").read_text(encoding="utf-8"))
+        running_manifest = json.loads((batch_dirs[0] / "manifest.json").read_text(encoding="utf-8"))
+        assert running_summary["compare_baseline_run_id"] == "rl_explorer_baseline_manual"
+        assert running_manifest["compare_baseline_source"] == "selection_reuse_control"
+        return {
+            "effective_max_parallel_traders": 1,
+            "serial_fallback": False,
+            "wave_count": 1,
+            "waves": [{"wave_index": 1, "traders": ["explorer"], "returncodes": {"explorer": 0}}],
+            "wall_seconds": 1.0,
+            "clean_after": True,
+            "preflight_before": [],
+            "preflight_after": [],
+            "results_by_trader": {
+                "explorer": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="explorer", best_value=0.03, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 0.5,
+                }
+            },
+        }
+
+    monkeypatch.setattr(m, "run_trader_batches", _fake_run_trader_batches)
+
+    summary = m.run_optuna_research_batch(
+        config_path=config_path,
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_types=["explorer"],
+        max_parallel_traders=1,
+        section="ppo_train_config",
+        allowed_keys=["learning_rate"],
+        n_trials=1,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=80,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=24,
+        max_fine_symbols=48,
+        base_seed=123,
+        symbols=[],
+        compare_baseline_run_id="rl_explorer_baseline_manual",
+        compare_baseline_manifest_path=str(baseline_manifest_path),
+        compare_baseline_as_of_date="2026-06-22",
+        compare_baseline_source="selection_reuse_control",
+        study_tag="explorer_compare_baseline",
+    )
+
+    assert summary["compare_baseline_run_id"] == "rl_explorer_baseline_manual"
+    assert summary["compare_baseline_manifest_path"] == str(baseline_manifest_path)
+    assert summary["compare_baseline_as_of_date"] == "2026-06-22"
+    assert summary["compare_baseline_source"] == "selection_reuse_control"
+    summary_path = Path(str((summary.get("artifacts") or {}).get("summary_path") or ""))
+    manifest_path = Path(str((summary.get("artifacts") or {}).get("manifest_path") or ""))
+    persisted_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    persisted_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert persisted_summary["compare_baseline_run_id"] == "rl_explorer_baseline_manual"
+    assert persisted_manifest["compare_baseline_source"] == "selection_reuse_control"
+
+
 def test_run_optuna_research_batch_formal_defaults_follow_schedule_and_persist_resolved_study_tag(
     tmp_path: Path, monkeypatch
 ) -> None:

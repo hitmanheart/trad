@@ -2435,10 +2435,13 @@ def run_scheduled_trader_rl_training_job(
     *,
     trader_type: str,
     window_days: int | None = None,
+    as_of_date: str | None = None,
     trigger_source: str | None = None,
     extra_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     meta = dict(extra_metadata or {})
+    if str(as_of_date or "").strip():
+        meta["as_of_date"] = str(as_of_date).strip()
     reward_candidate_pack_application = _metadata_apply_reward_candidate_pack_overrides(
         meta=meta,
         trader_type=trader_type,

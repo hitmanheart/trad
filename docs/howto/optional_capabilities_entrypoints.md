@@ -231,7 +231,7 @@
   - 若当前主目标已明确需要 trader 间 `objective / acceptance` 差异化，可继续沿用同一批量入口并额外显式传：
     - `--objective-mode-by-trader opportunistic:formal_money_primary_v1,explorer:formal_money_primary_v1`
     - `--secondary-acceptance-mode-by-trader opportunistic:formal_quality_guard_v2_wide_v1,explorer:formal_quality_guard_v2_wide_v1`
-  - 若当前主线已经明确切到 `explorer-first + challenger-first`，优先看 `docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`，并使用其中的 explorer-only `schedule_overrides_explorer_reconfirm_v1` 命令模板；不要再把 `explorer:formal_money_hold_primary_v1 + formal_quality_guard_v2` 当默认起手式。
+  - 若当前主线已经明确切到 `explorer-first + challenger-first`，优先看 `docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`，并按其中的 explorer-only 设计卡与 `schedule_overrides_explorer_reconfirm_v1` 方法约束来组织本轮研究；不要再把 `explorer:formal_money_hold_primary_v1 + formal_quality_guard_v2` 当默认起手式。
   - 若当前证据已经说明 `opportunistic / explorer` 先要围绕已验证成功带做窄搜索，可切到：`schedule_overrides_opportunistic_exec_focus_confirm_v1` / `schedule_overrides_explorer_reconfirm_v1`
   - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json"`
 - 当前 objective / 结果解释：

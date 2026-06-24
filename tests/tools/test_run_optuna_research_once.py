@@ -579,6 +579,260 @@ def test_run_optuna_research_once_passes_selection_artifact_path(tmp_path: Path,
     assert summary["selection_artifact_path"] == selection_artifact_path.resolve().as_posix()
 
 
+def test_run_optuna_research_once_passes_compare_baseline_metadata(tmp_path: Path, monkeypatch) -> None:
+    repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
+    baseline_manifest_path = repo_root / "baseline_manifest.json"
+
+    _write_json(
+        config_root / "optuna_research_config.json",
+        {
+            "hpo_settings": {"direction": "maximize"},
+            "param_space": {
+                "ppo_train_config": {
+                    "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-5},
+                }
+            },
+        },
+    )
+    _write_json(baseline_manifest_path, {"run_id": "rl_explorer_baseline_manual", "as_of_date": "2026-06-22"})
+
+    recorded_meta: list[dict[str, Any]] = []
+
+    def _fake_training_runner(
+        *,
+        trader_type: str,
+        window_days: int | None = None,
+        trigger_source: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del window_days, trigger_source
+        meta = dict(extra_metadata or {})
+        recorded_meta.append(dict(meta))
+        trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
+        run_id = f"rl_{trader_type}_compare_baseline"
+        return _write_training_run_artifacts(
+            trial_runtime_root,
+            run_id,
+            {
+                "run_id": run_id,
+                "metadata": {
+                    "algo_overrides_effective": dict(meta.get("algo_overrides") or {}),
+                    "training_mode": str(meta.get("schedule_mode") or ""),
+                    "compare_baseline_run_id": str(meta.get("compare_baseline_run_id") or ""),
+                    "compare_baseline_manifest_path": str(meta.get("compare_baseline_manifest_path") or ""),
+                    "compare_baseline_as_of_date": str(meta.get("compare_baseline_as_of_date") or ""),
+                    "compare_baseline_source": str(meta.get("compare_baseline_source") or ""),
+                },
+                "metrics": {
+                    "quality_gate": {"passed": True},
+                    "evidence_gate": {"passed": True},
+                    "compare": {
+                        "challenger_score": 1.0,
+                        "promotion_decision": {
+                            "challenger_compare_summary": {
+                                "rolling_20d_profitability_after_fee_p50": 0.05,
+                                "rolling_20d_profitability_after_fee_mean": 0.04,
+                                "trader_window_band_eval_summaries": {
+                                    "band_20d": {
+                                        "min_window_days": 18,
+                                        "max_window_days": 22,
+                                        "profitability_after_fee": 0.03,
+                                    }
+                                },
+                                "position_holding_days": {"p50": 20.0, "mean": 20.0},
+                                "profitability_mean": 0.02,
+                            }
+                        },
+                    },
+                },
+            },
+            eval_metrics={
+                "rolling_20d_profitability_after_fee": {
+                    "p50": 0.05,
+                    "mean": 0.04,
+                }
+            },
+        )
+
+    monkeypatch.setattr(m, "_load_optuna_module", lambda: _FakeOptunaModule())
+    monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
+
+    summary = m.run_optuna_research_once(
+        config_path=config_root / "optuna_research_config.json",
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_type="explorer",
+        section="ppo_train_config",
+        allowed_keys=["learning_rate"],
+        n_trials=1,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=80,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=24,
+        max_fine_symbols=48,
+        base_seed=123,
+        symbols=[],
+        compare_baseline_run_id="rl_explorer_baseline_manual",
+        compare_baseline_manifest_path=str(baseline_manifest_path),
+        compare_baseline_as_of_date="2026-06-22",
+        compare_baseline_source="selection_reuse_control",
+    )
+
+    assert summary["compare_baseline_run_id"] == "rl_explorer_baseline_manual"
+    assert summary["compare_baseline_manifest_path"] == str(baseline_manifest_path)
+    assert summary["compare_baseline_as_of_date"] == "2026-06-22"
+    assert summary["compare_baseline_source"] == "selection_reuse_control"
+    assert recorded_meta[0]["compare_baseline_run_id"] == "rl_explorer_baseline_manual"
+    assert recorded_meta[0]["compare_baseline_manifest_path"] == str(baseline_manifest_path)
+    assert recorded_meta[0]["compare_baseline_as_of_date"] == "2026-06-22"
+    assert recorded_meta[0]["compare_baseline_source"] == "selection_reuse_control"
+    summary_path = Path(str((summary.get("artifacts") or {}).get("summary_path") or ""))
+    manifest_path = Path(str((summary.get("artifacts") or {}).get("manifest_path") or ""))
+    persisted_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    persisted_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert persisted_summary["compare_baseline_run_id"] == "rl_explorer_baseline_manual"
+    assert persisted_manifest["compare_baseline_source"] == "selection_reuse_control"
+
+
+def test_run_optuna_research_once_materializes_selection_artifact_from_candidate_order(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
+    candidate_file = repo_root / "candidate_currentcg.json"
+
+    _write_json(
+        config_root / "optuna_research_config.json",
+        {
+            "hpo_settings": {"direction": "maximize"},
+            "param_space": {
+                "ppo_train_config": {
+                    "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-5},
+                }
+            },
+        },
+    )
+    _write_training_schedule_config(
+        config_root,
+        {"explorer": _formal_training_schedule_entry()},
+    )
+    symbols = [f"{idx:06d}.SZ" for idx in range(1, 51)]
+    _write_json(
+        candidate_file,
+        {"candidate_symbols_by_trader": {"explorer": list(symbols)}},
+    )
+
+    recorded_meta: list[dict[str, Any]] = []
+    artifact_payloads: list[dict[str, Any]] = []
+
+    def _fake_training_runner(
+        *,
+        trader_type: str,
+        window_days: int | None = None,
+        trigger_source: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del window_days, trigger_source
+        meta = dict(extra_metadata or {})
+        recorded_meta.append(dict(meta))
+        artifact_path = Path(str(meta.get("selection_artifact_path") or ""))
+        assert artifact_path.exists() is True
+        artifact_payloads.append(json.loads(artifact_path.read_text(encoding="utf-8")))
+        trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
+        run_id = f"rl_{trader_type}_candidate_order_artifact"
+        return _write_training_run_artifacts(
+            trial_runtime_root,
+            run_id,
+            {
+                "run_id": run_id,
+                "metadata": {
+                    "algo_overrides_effective": dict(meta.get("algo_overrides") or {}),
+                    "training_mode": str(meta.get("schedule_mode") or ""),
+                },
+                "metrics": {
+                    "quality_gate": {"passed": True},
+                    "evidence_gate": {"passed": True},
+                    "compare": {
+                        "challenger_score": 1.0,
+                        "promotion_decision": {
+                            "challenger_compare_summary": {
+                                "rolling_20d_profitability_after_fee_p50": 0.05,
+                                "rolling_20d_profitability_after_fee_mean": 0.04,
+                                "trader_window_band_eval_summaries": {
+                                    "band_20d": {
+                                        "min_window_days": 18,
+                                        "max_window_days": 22,
+                                        "profitability_after_fee": 0.03,
+                                    }
+                                },
+                                "position_holding_days": {"p50": 20.0, "mean": 20.0},
+                                "profitability_mean": 0.02,
+                            }
+                        },
+                    },
+                },
+            },
+            eval_metrics={
+                "rolling_20d_profitability_after_fee": {
+                    "p50": 0.05,
+                    "mean": 0.04,
+                }
+            },
+        )
+
+    monkeypatch.setattr(m, "_load_optuna_module", lambda: _FakeOptunaModule())
+    monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
+    monkeypatch.setattr(m, "_TRAINING_SCHEDULE_PATH", config_root / "training_schedule.json")
+
+    summary = m.run_optuna_research_once(
+        config_path=config_root / "optuna_research_config.json",
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_type="explorer",
+        section="ppo_train_config",
+        allowed_keys=["learning_rate"],
+        n_trials=1,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=80,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=24,
+        max_fine_symbols=48,
+        base_seed=123,
+        symbols=[],
+        candidate_file=candidate_file,
+        selection_artifact_from_candidate_order="top24top48_holdout4_currentcg_v1",
+    )
+
+    assert summary["status"] == "completed"
+    assert summary["selection_artifact_from_candidate_order"] == "top24top48_holdout4_currentcg_v1"
+    assert recorded_meta[0]["selection_artifact_from_candidate_order"] == "top24top48_holdout4_currentcg_v1"
+    artifact_path = Path(str(recorded_meta[0]["selection_artifact_path"]))
+    assert artifact_path.name == "explorer_selection_symbols.json"
+    assert "trial_runtime/trial_000/selection_artifacts" in artifact_path.as_posix()
+    payload = artifact_payloads[0]
+    assert payload["selection_mode"] == "fixed_from_candidate_order_currentcg_v1"
+    assert payload["source_candidate_count"] == 50
+    assert payload["broad_symbols"] == symbols[:24]
+    assert payload["broad_train_symbols"] == symbols[:20]
+    assert payload["holdout_symbols"] == symbols[20:24]
+    assert payload["fine_symbols"] == symbols[:48]
+    summary_path = Path(str((summary.get("artifacts") or {}).get("summary_path") or ""))
+    manifest_path = Path(str((summary.get("artifacts") or {}).get("manifest_path") or ""))
+    persisted_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    persisted_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert persisted_summary["selection_artifact_from_candidate_order"] == "top24top48_holdout4_currentcg_v1"
+    assert persisted_manifest["selection_artifact_from_candidate_order"] == "top24top48_holdout4_currentcg_v1"
+
+
 def test_run_optuna_research_once_supports_schedule_override_param_target(tmp_path: Path, monkeypatch) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 

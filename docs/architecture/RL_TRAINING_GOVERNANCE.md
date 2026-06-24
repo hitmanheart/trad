@@ -421,6 +421,15 @@
   - fairness confirm 负责“把 compare 公平性钉死”
   - formal challenger 负责“正式接班裁决”
   - 三层问题不得混成一层
+  - 历史冠军 run 自带的历史成绩，只能用于解释“它当时为何晋级”或“历史成功结构是什么”。
+  - 当前是否允许替换 incumbent，必须看当前近期同窗、同语义、正式 compare 口径下的公平结果；不得把历史冠军旧窗口成绩当永久基线。
+  - 当前公平 compare 的正式基线，默认优先读取当前 `window_end` 对应的 `promotion_evidence_last/history`、`trading_plan_offline_eval_last/history`，以及显式 `alignment_mode=formal-current` 的近期同窗 replay 结果；不得用旧 manifest 里的历史 compare 数值冒充当前基线。
+  - 同窗公平 compare 不是只看“都叫 recent”就算成立；至少要同时对齐 3 个时间语义：
+    - challenger 训练使用的 `as_of_date`
+    - challenger 候选池 / selection artifact 对应的 `as_of_date`
+    - compare baseline / fairness replay 对应的 `as_of_date` 与 `window_end`
+  - 上述 3 个时间语义若未显式对齐，只能按 `wide_search` 或 discovery 研究结论理解，不得表述成“已完成当前可替换性判断”。
+  - 当前公平 compare 产物必须能回答 3 个问题：比的是哪一天的 incumbent、用的是哪一天的候选池、对应的是哪一个 `window_start/window_end`；若答不清，默认按未完成公平确认处理。
 
 <a id="6-3-1-new-standard-precheck"></a>
 

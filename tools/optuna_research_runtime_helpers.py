@@ -110,14 +110,29 @@ def mark_latest_runtime_artifacts_aborted(
             write_json(latest_manifest, payload)
 
 
-def copy_base_candidate_file(*, base_runtime_root: Path, trial_runtime_root: Path) -> str | None:
-    source = base_runtime_root / "candidate_symbols_by_trader.json"
+def copy_base_candidate_file(
+    *,
+    base_runtime_root: Path,
+    trial_runtime_root: Path,
+    as_of_date: str | None = None,
+) -> tuple[str | None, str | None, str]:
+    normalized_as_of_date = str(as_of_date or "").strip()
+    source: Path | None = None
+    source_kind = ""
+    if normalized_as_of_date:
+        dated = base_runtime_root / "candidate_history" / f"{normalized_as_of_date}_candidate_symbols_by_trader.json"
+        if dated.exists():
+            source = dated
+            source_kind = "candidate_history"
+    if source is None:
+        source = base_runtime_root / "candidate_symbols_by_trader.json"
+        source_kind = "latest_fallback"
     if not source.exists():
-        return None
+        return None, None, ""
     dest = trial_runtime_root / "candidate_symbols_by_trader.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, dest)
-    return normalize_path(dest)
+    return normalize_path(dest), normalize_path(source), source_kind
 
 
 def copy_explicit_candidate_file(*, candidate_file: Path, trial_runtime_root: Path) -> str:
@@ -141,6 +156,54 @@ def write_candidate_symbols_file(
     }
     write_json(dest, payload)
     return normalize_path(dest)
+
+
+def materialize_candidate_order_selection_artifact(
+    *,
+    candidate_file: Path,
+    trader_type: str,
+    experiment_root: Path,
+    mode: str,
+) -> Path:
+    normalized_mode = str(mode or "").strip().lower()
+    if normalized_mode != "top24top48_holdout4_currentcg_v1":
+        raise ValueError(f"unsupported_selection_artifact_from_candidate_order:{mode}")
+    payload = read_json(candidate_file)
+    trader_map = (
+        payload.get("candidate_symbols_by_trader")
+        if isinstance(payload.get("candidate_symbols_by_trader"), dict)
+        else {}
+    )
+    symbols_raw = trader_map.get(str(trader_type))
+    if not isinstance(symbols_raw, list):
+        raise ValueError(f"candidate_symbols_missing_for_trader:{trader_type}")
+    symbols = [str(item).strip() for item in symbols_raw if str(item).strip()]
+    if len(symbols) < 24:
+        raise ValueError(f"candidate_symbols_insufficient_for_fixed_selection:{trader_type}:{len(symbols)}")
+    broad_symbols = list(symbols[:24])
+    broad_train_symbols = list(symbols[:20])
+    holdout_symbols = list(symbols[20:24])
+    fine_symbols = list(symbols[: min(len(symbols), 48)])
+    artifact_payload = {
+        "schema_version": 1,
+        "generated_at_utc": "",
+        "trader_type": str(trader_type),
+        "selection_mode": "fixed_from_candidate_order_currentcg_v1",
+        "source_candidate_file": normalize_path(candidate_file),
+        "source_candidate_count": int(len(symbols)),
+        "construction_rule": {
+            "broad_symbols": "candidate_order_top24",
+            "holdout_symbols": "broad_tail4",
+            "fine_symbols": "candidate_order_top48_or_all",
+        },
+        "broad_symbols": broad_symbols,
+        "broad_train_symbols": broad_train_symbols,
+        "holdout_symbols": holdout_symbols,
+        "fine_symbols": fine_symbols,
+    }
+    dest = experiment_root / "selection_artifacts" / f"{str(trader_type).strip().lower()}_selection_symbols.json"
+    write_json(dest, artifact_payload)
+    return dest
 
 
 def seed_trial_runtime_registry_files(*, base_runtime_root: Path, trial_runtime_root: Path) -> dict[str, str]:
