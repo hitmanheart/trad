@@ -73,7 +73,7 @@ class RLEnvironmentConfig:
     # 自定义参数
     custom_params: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """后初始化验证"""
         # 验证初始资金
         if self.initial_capital <= 0:
@@ -137,7 +137,7 @@ class RLModelConfig:
     device: str = "auto"
     seed: int | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """后初始化验证"""
         # 验证学习率
         if not 0 < self.learning_rate <= 1:
@@ -249,7 +249,7 @@ class EnhancedRLModelConfig:
     seed: int | None = None
     save_path: str = "./models"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """后初始化验证和配置处理"""
         # 基础参数验证
         if not 0 < self.learning_rate <= 1:
@@ -270,7 +270,7 @@ class EnhancedRLModelConfig:
         # 处理训练参数
         self._process_train_params()
 
-    def _process_policy_kwargs(self):
+    def _process_policy_kwargs(self) -> None:
         """处理111目录标准的policy_kwargs配置"""
         # 如果指定了自定义特征提取器
         if self.features_extractor_class:
@@ -282,7 +282,7 @@ class EnhancedRLModelConfig:
         if self.network_arch and "net_arch" not in self.policy_kwargs:
             self.policy_kwargs["net_arch"] = self.network_arch
 
-    def _process_network_arch(self):
+    def _process_network_arch(self) -> None:
         """处理网络架构配置，兼容111目录格式"""
         # 如果network_arch包含pi和vf键，转换为stable_baselines3格式
         if isinstance(self.network_arch, dict) and "pi" in self.network_arch:
@@ -294,7 +294,7 @@ class EnhancedRLModelConfig:
                 ),
             ]
 
-    def _process_train_params(self):
+    def _process_train_params(self) -> None:
         """处理训练参数，兼容111目录的train_params格式"""
         if self.train_params:
             # 从train_params中提取算法特定参数
@@ -410,7 +410,7 @@ class RLTrainingConfig:
     checkpoint_dir: str = "./checkpoints"
     tensorboard_log: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """后初始化验证"""
         # 验证训练步数
         if self.total_timesteps <= 0:

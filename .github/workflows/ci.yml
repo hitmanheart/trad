@@ -49,6 +49,10 @@ jobs:
         run: |
           docker compose exec -T app sh -lc "cd /app && mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py"
 
+      - name: Type check (mypy production true-strict island)
+        run: |
+          docker compose exec -T app sh -lc "cd /app && $(python tools/checks/quality_governance_gate.py --mypy-production-strict-command)"
+
       - name: Contract Tests
         run: |
           docker compose exec -T app sh -lc \

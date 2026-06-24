@@ -45,7 +45,7 @@ class IServiceFactory(Protocol[T]):
     定义服务工厂的基本契约，支持泛型类型安全。
     """
 
-    def create_service(self, service_type: str, **kwargs) -> T | None:
+    def create_service(self, service_type: str, **kwargs: object) -> T | None:
         """创建服务实例
 
         Args:
@@ -208,7 +208,7 @@ class IUnifiedServiceFactory(Protocol):
         service_name: str,
         service_config: dict[str, Any] | None = None,
         auto_register: bool = True,
-        **kwargs,
+        **kwargs: object,
     ) -> T:
         """创建服务实例
 
@@ -233,7 +233,7 @@ class IUnifiedServiceFactory(Protocol):
         service_class: type[T],
         service_name: str,
         service_config: dict[str, Any] | None = None,
-        **kwargs,
+        **kwargs: object,
     ) -> T:
         """获取服务实例（可能是单例）
 

@@ -25,7 +25,7 @@ class IDataManager(ABC):
         start_date: str | datetime,
         end_date: str | datetime,
         frequency: str = "daily",
-        **kwargs,
+        **kwargs: object,
     ) -> object | None:
         """获取股票数据
 
@@ -165,7 +165,7 @@ class IDataManager(ABC):
         start_date: str | datetime,
         end_date: str | datetime,
         frequency: str = "daily",
-        **kwargs,
+        **kwargs: object,
     ) -> object | None:
         """获取指数数据
 
@@ -186,7 +186,7 @@ class IDataManager(ABC):
         self,
         symbol: str,
         report_type: str = "annual",
-        **kwargs,
+        **kwargs: object,
     ) -> object | None:
         """获取财务数据
 
@@ -207,7 +207,7 @@ class IDataManager(ABC):
         start_date: str | datetime,
         end_date: str | datetime,
         frequency: str = "daily",
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, object]:
         """批量获取多只股票数据
 

@@ -34,7 +34,7 @@ class ComponentRegistration:
     def __init__(
         self,
         interface: type | str,
-        implementation: type | Callable | None = None,
+        implementation: type | Callable[..., object] | None = None,
         scope: LifecycleScope = LifecycleScope.TRANSIENT,
         name: str | None = None,
         instance: object = None,
@@ -128,7 +128,7 @@ class Container:
     def register(
         self,
         interface: type | str,
-        implementation: type | Callable | None = None,
+        implementation: type | Callable[..., object] | None = None,
         scope: LifecycleScope = LifecycleScope.TRANSIENT,
         name: str | None = None,
         instance: object = None,
@@ -262,7 +262,7 @@ class Container:
             # 检查单例
             if registration.scope == LifecycleScope.SINGLETON:
                 if key in self._singletons:
-                    return self._singletons[key]
+                    return cast(T, self._singletons[key])
 
             # 添加到解析栈
             self._resolution_stack.append(key)
@@ -537,7 +537,7 @@ class DependencyScope(IDependencyScope):
 
         # 检查作用域缓存
         if key in self._scoped_instances:
-            return self._scoped_instances[key]
+            return cast(T, self._scoped_instances[key])
 
         # 从容器解析
         instance = self._container.resolve(interface, name)

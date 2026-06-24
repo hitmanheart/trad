@@ -15,7 +15,7 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 
@@ -77,7 +77,7 @@ class EvaluationConfig:
     # 元数据
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """后处理验证"""
         if not self.strategy_config:
             self.strategy_config = {}
@@ -126,7 +126,7 @@ class EvaluationResult:
     metadata: dict[str, Any] = field(default_factory=dict)
     debug_info: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """后处理计算"""
         if not self.fitness_components:
             self.fitness_components = {}
@@ -219,13 +219,13 @@ class EvaluationResult:
         if not self.performance_metrics:
             return {}
         categorized = self.performance_metrics.to_categorized_dict(serialize_keys=False)
-        return categorized.get(metric_type, {})
+        return cast(dict[str, object], categorized.get(metric_type, {}))
 
     def get_metric_category_scores(self) -> dict[MetricType, float]:
         """获取各指标类型的聚合得分。"""
         if not self.performance_metrics:
             return {}
-        return self.performance_metrics.aggregate_by_metric_type()
+        return cast(dict[MetricType, float], self.performance_metrics.aggregate_by_metric_type())
 
     # 兼容别名：部分调用方使用 result.metrics 访问性能指标
     @property
@@ -248,7 +248,7 @@ class EvaluationRequest:
     market_data: pd.DataFrame | None = None
     population_phenotypes: list[dict[str, Any]] = field(default_factory=list)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not self.population_phenotypes:
             self.population_phenotypes = []
         if self.timestamp is None:
@@ -266,7 +266,7 @@ class EvaluationResponse:
     status: str = "completed"
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.timestamp is None:
             self.timestamp = datetime.utcnow()
         if not self.metadata:
@@ -309,7 +309,7 @@ class RLEvaluationConfig(EvaluationConfig):
     reward_threshold: float | None = None
     return_episode_rewards: bool = True
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         super().__post_init__()
         if self.n_eval_episodes <= 0:
             raise ValueError(f"评估轮数必须大于0，当前值: {self.n_eval_episodes}")
@@ -357,7 +357,7 @@ class EnhancedIndividualConfig:
     )
     hyperparams: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         valid_models = ["PPO", "A2C", "DQN", "TD3", "DDPG"]
         if self.model_type.upper() not in valid_models:
             raise ValueError(f"不支持的模型类型: {self.model_type}，支持的类型: {valid_models}")

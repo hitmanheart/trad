@@ -5,10 +5,10 @@
 本文件中的历史 `EvolutionMonitor` 命名仅表示兼容字段语义，不代表仍存在第二套正式实现。
 """
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum, EnumMeta, FlagBoundary
-from collections.abc import Iterable, Mapping
 from typing import Any, NoReturn, Protocol, overload
 
 import pandas as pd

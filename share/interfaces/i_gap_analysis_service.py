@@ -18,7 +18,7 @@ class IGapAnalysisService(ABC):
         data_type: str,
         start_date: datetime,
         end_date: datetime,
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, Any]:
         """分析数据缺口
 
@@ -79,7 +79,7 @@ class IGapAnalysisService(ABC):
         self,
         symbols: list[str],
         data_type: str,
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, Any]:
         """获取数据质量报告
 

@@ -310,7 +310,7 @@ class ValidationReport:
     # 兼容：部分实现显式传 quality_score（否则按 success_rate 推导）
     quality_score: float | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """初始化后处理"""
         if self.total_files > 0:
             self.success_rate = self.passed_files / self.total_files

@@ -33,7 +33,7 @@ class ComponentMetadata:
     tags: list[str] = field(default_factory=list)
     status: ComponentStatus = ComponentStatus.INACTIVE
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """验证元数据完整性"""
         if not self.name:
             raise ValueError("组件名称不能为空")
@@ -64,7 +64,7 @@ class RenderContext:
     theme: str = "default"
     locale: str = "zh_CN"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """验证上下文完整性"""
         if not self.page_name:
             raise ValueError("页面名称不能为空")

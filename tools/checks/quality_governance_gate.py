@@ -24,6 +24,77 @@ MYPY_STRICT_ISLAND_FILES = (
     "tools/checks/run_mutation_profile.py",
 )
 MYPY_STRICT_ISLAND_COMMAND = "mypy --strict " + " ".join(MYPY_STRICT_ISLAND_FILES)
+MYPY_PRODUCTION_TRUE_STRICT_FILES = (
+    "share/interfaces/i_indicator_calculator.py",
+    "share/interfaces/i_gap_analysis_service.py",
+    "share/interfaces/i_cache_manager.py",
+    "share/interfaces/i_config_manager.py",
+    "share/interfaces/i_data_integrity_service.py",
+    "share/interfaces/__init__.py",
+    "share/interfaces/i_audit_service.py",
+    "share/interfaces/i_catalog_service.py",
+    "share/interfaces/i_command_bus.py",
+    "share/interfaces/i_data_manager.py",
+    "share/interfaces/i_data_manager_factory.py",
+    "share/interfaces/i_market_data_provider.py",
+    "share/interfaces/i_market_env_judge.py",
+    "share/interfaces/i_model_artifact_store.py",
+    "share/interfaces/i_model_evaluator.py",
+    "share/interfaces/i_logger.py",
+    "share/interfaces/i_news_feature_provider.py",
+    "share/interfaces/i_service_factory.py",
+    "share/interfaces/i_service_locator.py",
+    "share/interfaces/i_ui_component.py",
+    "share/interfaces/i_unified_data_download_service.py",
+    "share/interfaces/i_unified_data_manager.py",
+    "share/interfaces/i_unified_data_validation_service.py",
+    "share/interfaces/i_validation_cache_manager.py",
+    "share/interfaces/i_validation_framework.py",
+    "zinfra/di/container.py",
+    "share/contracts/distribution_risk_contracts.py",
+    "share/contracts/evaluation_contracts.py",
+    "share/contracts/market_env_contracts.py",
+    "share/contracts/reward_function_contracts.py",
+    "share/contracts/rl_environment_contracts.py",
+    "share/contracts/stock_selection_quality_contracts.py",
+    "share/contracts/evolution_monitoring_contracts.py",
+    "share/contracts/unified_evaluator_schema.py",
+    "share/types/business_types.py",
+    "share/types/config_types.py",
+    "share/types/__init__.py",
+    "share/types/business/__init__.py",
+    "share/types/business/data_types.py",
+    "share/types/business/market_types.py",
+    "share/types/contracts/__init__.py",
+    "share/types/contracts/data_contracts.py",
+    "share/types/contracts/field_contracts.py",
+    "share/types/core/__init__.py",
+    "share/types/core/base_enums.py",
+    "share/types/core/base_fields.py",
+    "share/types/error_types.py",
+    "share/types/governance_types.py",
+    "share/types/market_environment_types.py",
+    "share/types/performance_types.py",
+    "share/types/system/__init__.py",
+    "share/types/system/monitoring_types.py",
+    "share/types/system/service_types.py",
+    "share/types/system_types.py",
+    "share/types/trading_types.py",
+    "share/types/training_types.py",
+    "share/types/ui_types.py",
+    "share/types/validation_types.py",
+    "zinfra/interfaces/__init__.py",
+    "zinfra/interfaces/data_catalog_service.py",
+    "zinfra/interfaces/i_data_download_service.py",
+    "zinfra/interfaces/i_data_integrity_service.py",
+    "zinfra/interfaces/i_data_manager.py",
+    "zinfra/interfaces/i_data_operation_service.py",
+)
+MYPY_PRODUCTION_TRUE_STRICT_COMMAND = (
+    "MYPYPATH=. mypy --config-file /dev/null --namespace-packages "
+    "--explicit-package-bases --strict "
+    + " ".join(MYPY_PRODUCTION_TRUE_STRICT_FILES)
+)
 MYPY_PRODUCTION_STRICT_ISLAND_MINIMUM = 66
 MYPY_PRODUCTION_PREFIXES = (
     "share.",
@@ -271,6 +342,11 @@ def _mypy_governance(repo_root: Path, ci_text: str) -> JsonObject:
         ci_mypy_command = MYPY_STRICT_ISLAND_COMMAND
     elif "mypy --strict ." in ci_text:
         ci_mypy_command = "mypy --strict ."
+    ci_production_true_strict_command = ""
+    if "--mypy-production-strict-command" in ci_text:
+        ci_production_true_strict_command = MYPY_PRODUCTION_TRUE_STRICT_COMMAND
+    elif MYPY_PRODUCTION_TRUE_STRICT_COMMAND in ci_text:
+        ci_production_true_strict_command = MYPY_PRODUCTION_TRUE_STRICT_COMMAND
     ci_semantics = "unknown"
     if MYPY_STRICT_ISLAND_COMMAND in ci_text:
         ci_semantics = "strict_island_gate"
@@ -289,6 +365,10 @@ def _mypy_governance(repo_root: Path, ci_text: str) -> JsonObject:
         "production_strict_island_minimum": MYPY_PRODUCTION_STRICT_ISLAND_MINIMUM,
         "production_strict_island_no_regression": len(production_strict_modules)
         >= MYPY_PRODUCTION_STRICT_ISLAND_MINIMUM,
+        "production_true_strict_count": len(MYPY_PRODUCTION_TRUE_STRICT_FILES),
+        "production_true_strict_files": list(MYPY_PRODUCTION_TRUE_STRICT_FILES),
+        "production_true_strict_command": MYPY_PRODUCTION_TRUE_STRICT_COMMAND,
+        "ci_production_true_strict_command": ci_production_true_strict_command,
         "ci_mypy_command": ci_mypy_command,
         "ci_semantics": ci_semantics,
         "strict_island_gate_files": list(MYPY_STRICT_ISLAND_FILES),
@@ -396,6 +476,13 @@ def _summary(report: JsonObject) -> JsonObject:
         "mypy_production_strict_no_regression": bool(
             mypy.get("production_strict_island_no_regression"),
         ),
+        "mypy_production_true_strict_count": _get_int(
+            mypy,
+            "production_true_strict_count",
+        ),
+        "mypy_production_true_strict_in_ci": bool(
+            mypy.get("ci_production_true_strict_command"),
+        ),
         "mypy_ci_semantics": _get_str(mypy, "ci_semantics"),
         "mutation_scope_mismatch": bool(mutation.get("scope_mismatch")),
         "mutation_profile_count": len(_get_list(mutation, "profiles")),
@@ -419,10 +506,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--summary-only", action="store_true")
     parser.add_argument("--profile-command", choices=[profile.name for profile in MUTATION_PROFILES])
     parser.add_argument("--mypy-strict-island-command", action="store_true")
+    parser.add_argument("--mypy-production-strict-command", action="store_true")
     args = parser.parse_args(argv)
 
     if args.mypy_strict_island_command:
         sys.stdout.write(MYPY_STRICT_ISLAND_COMMAND + "\n")
+        return 0
+
+    if args.mypy_production_strict_command:
+        sys.stdout.write(MYPY_PRODUCTION_TRUE_STRICT_COMMAND + "\n")
         return 0
 
     if args.profile_command:

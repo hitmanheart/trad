@@ -86,7 +86,7 @@ class IMarketEnvJudge(Protocol):
         self,
         training_data: pd.DataFrame,
         features: list[str] | None = None,
-        **kwargs,
+        **kwargs: object,
     ) -> bool:
         """训练市场环境分类模型
 

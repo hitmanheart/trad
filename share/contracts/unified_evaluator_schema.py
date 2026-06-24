@@ -366,7 +366,7 @@ class EvaluationResult:
     evaluation_timestamp: datetime.datetime | None = None
     evaluation_config: EvaluationConfig | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.evaluation_timestamp is None:
             self.evaluation_timestamp = datetime.datetime.now()
 

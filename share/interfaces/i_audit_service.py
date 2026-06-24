@@ -10,7 +10,7 @@ Date: 2025-01-25
 from abc import ABC, abstractmethod
 from enum import Enum
 
-from share.types import AuditLevel
+from share.types import AuditLevel as AuditLevel
 
 
 class AuditAction(Enum):

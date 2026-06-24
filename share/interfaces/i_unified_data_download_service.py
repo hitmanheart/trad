@@ -21,7 +21,7 @@ class IUnifiedDataDownloadService(ABC):
         symbols: list[str],
         start_date: datetime,
         end_date: datetime,
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, Any]:
         """统一数据下载接口
 
@@ -44,7 +44,7 @@ class IUnifiedDataDownloadService(ABC):
         symbols: list[str],
         start_date: datetime,
         end_date: datetime,
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, Any]:
         """同步数据下载接口
 

@@ -46,7 +46,7 @@ class IDataDownloadService(ABC):
         dry_run: bool = False,
         use_full_market: bool = True,
         trace_id: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, Any]:
         """触发统一数据下载"""
         """
@@ -69,7 +69,7 @@ class IDataDownloadService(ABC):
         symbols: list[str] | None = None,
         data_type: DataType | str = DataType.STOCK,
         use_full_market: bool = True,
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, Any]:
         """预演运行分析"""
         """

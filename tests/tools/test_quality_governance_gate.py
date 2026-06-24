@@ -49,6 +49,8 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
     assert mypy["production_strict_island_count"] >= 66
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
+    assert mypy["production_true_strict_count"] == 63
+    assert mypy["ci_production_true_strict_command"] == mypy["production_true_strict_command"]
     production_modules = mypy["production_strict_island_modules"]
     assert isinstance(production_modules, list)
     assert {
@@ -121,6 +123,8 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True
+    assert payload["mypy_production_true_strict_count"] == 63
+    assert payload["mypy_production_true_strict_in_ci"] is True
     assert payload["mutation_profile_count"] >= 4
     assert payload["logging_test_files"] > 0
     assert payload["logging_migration_candidates"] == 0
@@ -138,3 +142,27 @@ def test_quality_governance_cli_prints_mypy_strict_island_command(capsys) -> Non
 
     out = capsys.readouterr().out.strip()
     assert out == "mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py"
+
+
+def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) -> None:
+    assert gate.main(["--mypy-production-strict-command"]) == 0
+
+    out = capsys.readouterr().out.strip()
+    assert out.startswith(
+        "MYPYPATH=. mypy --config-file /dev/null --namespace-packages "
+        "--explicit-package-bases --strict ",
+    )
+    assert "share/interfaces/i_indicator_calculator.py" in out
+    assert "share/interfaces/__init__.py" in out
+    assert "share/interfaces/i_data_manager.py" in out
+    assert "share/interfaces/i_unified_data_validation_service.py" in out
+    assert "share/contracts/evaluation_contracts.py" in out
+    assert "share/contracts/rl_environment_contracts.py" in out
+    assert "share/contracts/reward_function_contracts.py" in out
+    assert "share/contracts/market_env_contracts.py" in out
+    assert "share/contracts/unified_evaluator_schema.py" in out
+    assert "share/types/ui_types.py" in out
+    assert "share/types/business/data_types.py" in out
+    assert "zinfra/interfaces/i_data_download_service.py" in out
+    assert "zinfra/di/container.py" in out
+    assert "share/contracts/evolution_monitoring_contracts.py" in out

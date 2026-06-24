@@ -8,10 +8,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
-from share.interfaces.i_validation_framework import (
-    ValidationLevel,
-    ValidationReport,
-)
+from share.types.business.data_types import ValidationLevel, ValidationReport
 from share.types.validation_types import ValidationResult
 
 
@@ -53,8 +50,8 @@ class ValidationContext:
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
         symbol: str | None = None,
         file_path: str | None = None,
-        **kwargs,
-    ):
+        **kwargs: object,
+    ) -> None:
         self.data_type = data_type
         self.validation_level = validation_level
         self.symbol = symbol
@@ -80,7 +77,7 @@ class IUnifiedDataValidationService(ABC):
         data: object,
         data_type: str,
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
-        **kwargs,
+        **kwargs: object,
     ) -> ValidationReport:
         """验证DataFrame数据
 
@@ -101,7 +98,7 @@ class IUnifiedDataValidationService(ABC):
         file_path: str | Path,
         data_type: str,
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
-        **kwargs,
+        **kwargs: object,
     ) -> ValidationReport:
         """验证单个文件
 
@@ -123,7 +120,7 @@ class IUnifiedDataValidationService(ABC):
         data_type: str,
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
         symbols: list[str] | None = None,
-        **kwargs,
+        **kwargs: object,
     ) -> ValidationReport:
         """验证目录下的所有文件
 

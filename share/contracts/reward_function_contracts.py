@@ -40,7 +40,7 @@ class RewardFunctionConfig:
     description: str | None = None
     weight: float = 1.0
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.parameters is None:
             self.parameters = {}
 
@@ -54,7 +54,7 @@ class RewardCalculationContext:
     historical_data: dict[str, Any] | None = None
     metadata: dict[str, Any] | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.historical_data is None:
             self.historical_data = {}
         if self.metadata is None:
@@ -73,7 +73,7 @@ class RewardResult:
     components: dict[str, float] | None = None  # 添加components字段用于详细分解
     metadata: dict[str, Any] | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.weighted_value is None:
             self.weighted_value = self.value * self.weight
         if self.components is None:

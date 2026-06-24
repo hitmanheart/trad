@@ -7,6 +7,15 @@ from enum import Enum
 from typing import Any
 
 
+def _summary_int(summary: dict[str, Any], key: str, default: int) -> int:
+    value = summary.get(key, default)
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    return default
+
+
 class IntegrityLevel(Enum):
     """数据完整性检查级别"""
 
@@ -71,12 +80,12 @@ class IntegrityReport:
     @property
     def total_files(self) -> int:
         """总文件数（兼容属性）"""
-        return self.summary.get("total_files", len(self.symbols))
+        return _summary_int(self.summary, "total_files", len(self.symbols))
 
     @property
     def invalid_files(self) -> int:
         """无效文件数（兼容属性）"""
-        return self.summary.get("invalid_files", 0)
+        return _summary_int(self.summary, "invalid_files", 0)
 
     @property
     def check_level(self) -> IntegrityLevel:

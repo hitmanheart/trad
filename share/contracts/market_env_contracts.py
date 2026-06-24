@@ -313,7 +313,7 @@ class IndexDataContract:
     amount: float | None = None  # 成交额
     pre_close: float | None = None  # 前收盘价
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """数据验证"""
         if self.close <= 0:
             raise ValueError("收盘价必须大于0")
@@ -341,7 +341,7 @@ class MacroDataContract:
     source: str | None = None  # 数据源
     frequency: str | None = None  # 频率: daily/weekly/monthly
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """数据验证"""
         if not self.indicator_name.strip():
             raise ValueError("指标名称不能为空")
@@ -369,7 +369,7 @@ class ThsSectorDailyContract:
     total_mv: float | None = None
     float_mv: float | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not str(self.ts_code or "").strip():
             raise ValueError("ts_code 不能为空")
         if not str(self.trade_date or "").strip():
@@ -389,7 +389,7 @@ class ThsSectorIndexContract:
     list_date: str | None = None
     type: str | None = None  # 板块类型（N/I/TH/BB 等）
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not str(self.ts_code or "").strip():
             raise ValueError("ts_code 不能为空")
         if not str(self.name or "").strip():
@@ -408,7 +408,7 @@ class ThsSectorMemberContract:
     in_date: str | None = None
     out_date: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not str(self.ts_code or "").strip():
             raise ValueError("ts_code 不能为空")
         if not str(self.con_code or "").strip():
@@ -426,7 +426,7 @@ class MarketEnvJudgeInputContract:
     macro_data: pd.DataFrame | None = None  # 宏观数据
     timestamp: datetime | None = None  # 时间戳
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """输入数据验证"""
         # 验证指数数据
         if self.index_data.empty:
@@ -464,7 +464,7 @@ class MarketEnvJudgeOutputContract:
     model_version: str | None = None  # 模型版本
     processing_time_ms: float | None = None  # 处理时间（毫秒）
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """输出数据验证"""
         if not (0 <= self.confidence <= 1):
             raise ValueError("置信度必须在[0, 1]范围内")
@@ -491,7 +491,7 @@ class TraderAdaptationContract:
     recommended_position_size: float  # 建议仓位 [0, 1]
     timestamp: datetime  # 时间戳
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """数据验证"""
         if not (0 <= self.adaptation_score <= 1):
             raise ValueError("适应性评分必须在[0, 1]范围内")
@@ -524,7 +524,7 @@ class SectorHeatContract:
     ma_long: float | None = None  # 长期均线
     name: str | None = None  # 板块名称（展示用）
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """数据验证"""
         if not str(self.ts_code or "").strip():
             raise ValueError("ts_code 不能为空")

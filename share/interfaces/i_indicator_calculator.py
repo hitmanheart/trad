@@ -37,7 +37,7 @@ class IIndicatorCalculator(ABC):
         self,
         data: pd.Series | np.ndarray | list[float],
         period: int,
-        **kwargs,
+        **kwargs: object,
     ) -> pd.Series | np.ndarray:
         """计算简单移动平均线 (SMA)
 
@@ -57,7 +57,7 @@ class IIndicatorCalculator(ABC):
         data: pd.Series | np.ndarray | list[float],
         period: int,
         alpha: float | None = None,
-        **kwargs,
+        **kwargs: object,
     ) -> pd.Series | np.ndarray:
         """计算指数移动平均线 (EMA)
 
@@ -77,7 +77,7 @@ class IIndicatorCalculator(ABC):
         self,
         data: pd.Series | np.ndarray | list[float],
         period: int = 14,
-        **kwargs,
+        **kwargs: object,
     ) -> pd.Series | np.ndarray:
         """计算相对强弱指标 (RSI)
 
@@ -98,7 +98,7 @@ class IIndicatorCalculator(ABC):
         fast_period: int = 12,
         slow_period: int = 26,
         signal_period: int = 9,
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, pd.Series | np.ndarray]:
         """计算MACD指标
 
@@ -120,7 +120,7 @@ class IIndicatorCalculator(ABC):
         data: pd.Series | np.ndarray | list[float],
         period: int = 20,
         std_dev: float = 2.0,
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, pd.Series | np.ndarray]:
         """计算布林带指标
 
@@ -142,7 +142,7 @@ class IIndicatorCalculator(ABC):
         low: pd.Series | np.ndarray | list[float],
         close: pd.Series | np.ndarray | list[float],
         period: int = 14,
-        **kwargs,
+        **kwargs: object,
     ) -> pd.Series | np.ndarray:
         """计算平均真实波幅 (ATR)
 
@@ -167,7 +167,7 @@ class IIndicatorCalculator(ABC):
         k_period: int = 9,
         d_period: int = 3,
         j_period: int = 3,
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, pd.Series | np.ndarray]:
         """计算KDJ指标
 
@@ -191,7 +191,7 @@ class IIndicatorCalculator(ABC):
         indicator_name: str,
         data: dict[str, Any],
         params: dict[str, Any],
-        **kwargs,
+        **kwargs: object,
     ) -> object:
         """计算自定义指标
 
@@ -212,7 +212,7 @@ class IIndicatorCalculator(ABC):
         indicators: list[str],
         data: dict[str, Any],
         params: dict[str, dict[str, Any]],
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, Any]:
         """批量计算指标
 
