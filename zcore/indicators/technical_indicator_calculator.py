@@ -48,7 +48,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         self._data_manager = data_manager
         self.cache_dir = cache_dir
         self.enable_cache = enable_cache
-        self.indicator_manager = IndicatorManager()
+        self.indicator_manager = IndicatorManager(auto_load=True)
 
         # 确保缓存目录存在
         if self.enable_cache:
@@ -92,11 +92,12 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             if missing_fields:
                 raise ValueError(f"数据缺少必要字段: {missing_fields}")
 
-            # 转换为IndicatorManager期望的格式
             params = config.get("params")
             if params is None:
                 params = config.get("parameters", {})
-            indicator_configs = [{"name": config["name"], "params": params}]
+            indicator_configs = self._normalize_indicator_configs(
+                {str(config["name"]): params if isinstance(params, dict) else {}},
+            )
 
             # 计算指标
             result_data = self.indicator_manager.calculate(data.copy(), indicator_configs)
@@ -205,19 +206,53 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             ValueError: 指标名称不存在或参数无效
 
         """
-        if indicator_name not in self.indicator_manager.indicators:
+        normalized_configs = self._normalize_indicator_configs({indicator_name: params})
+        if not any(
+            str(config.get("name", "")).lower() in self.indicator_manager.indicators
+            for config in normalized_configs
+        ):
             raise ValueError(f"未知的指标名称: {indicator_name}")
 
         try:
-            # 转换为IndicatorManager期望的格式
-            indicator_configs = [{"name": indicator_name, "params": params}]
-
             # 计算指标
-            result_data = self.indicator_manager.calculate(data.copy(), indicator_configs)
+            result_data = self.indicator_manager.calculate(data.copy(), normalized_configs)
             return result_data
 
         except TECHNICAL_INDICATOR_RECOVERABLE_EXCEPTIONS as e:
             raise ValueError(f"计算指标 {indicator_name} 时出错: {e!s}") from e
+
+    @staticmethod
+    def _normalize_indicator_configs(
+        indicators: dict[str, dict[str, object]],
+    ) -> list[dict[str, object]]:
+        """Normalize legacy indicator config aliases into IndicatorManager configs."""
+        normalized: list[dict[str, object]] = []
+        for raw_name, raw_params in indicators.items():
+            name = str(raw_name).lower()
+            params = dict(raw_params or {})
+            if name in {"ma", "sma"}:
+                periods = params.pop("periods", None)
+                period = params.pop("period", params.pop("window", None))
+                if periods is None:
+                    periods = [period if period is not None else 20]
+                elif not isinstance(periods, (list, tuple, set)):
+                    periods = [periods]
+                for item in periods:
+                    item_params = dict(params)
+                    item_params["period"] = int(item) if item else 20
+                    normalized.append({"name": "sma", "params": item_params})
+                continue
+            if name == "macd":
+                if "fast" in params:
+                    params["fast_period"] = params.pop("fast")
+                if "slow" in params:
+                    params["slow_period"] = params.pop("slow")
+                if "signal" in params:
+                    params["signal_period"] = params.pop("signal")
+            elif name in {"bollinger_bands", "bollinger"}:
+                name = "bb"
+            normalized.append({"name": name, "params": params})
+        return normalized
 
     def calculate_indicators(
         self,
@@ -239,9 +274,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         """
         try:
             # 转换为IndicatorManager期望的格式
-            indicator_configs = [
-                {"name": name, "params": params} for name, params in indicators.items()
-            ]
+            indicator_configs = self._normalize_indicator_configs(indicators)
 
             # 计算指标
             result_data = self.indicator_manager.calculate(data.copy(), indicator_configs)

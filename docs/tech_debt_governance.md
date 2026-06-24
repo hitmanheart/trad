@@ -21,6 +21,7 @@
 - Shim / legacy 治理：`docs/tech_debt/shim_governance.md`
 - zservices 职责收口：`docs/tech_debt/zservices_governance.md`
 - 工具脚本瘦身：`docs/tech_debt/tool_script_thinning.md`
+- DI 字符串 key 治理：本文件 `当前治理规则` 与 `当前状态摘要` 中的 DI 条目
 
 ## 当前治理规则
 
@@ -29,6 +30,7 @@
 - 清债优先级：删除无消费者迁移入口 > 收口 canonical 消费者 > 补防回流护栏 > 压缩文档入口。
 - 只读治理不得改 schema、正式调度入口、模型产物、latest/history/manifest、资金、订单、仓位、risk_hard_limits。
 - 技术债文档只记录当前有效结论和索引；历史过程、批次验证和长命令进入归档。
+- DI 字符串 key 允许作为历史兼容和跨层组合根别名存在，但不得继续无登记扩散；新增生产字符串 DI key 必须先说明消费者、替代类型 key、保留原因和迁移/删除条件，并同步测试 allowlist。
 
 ## 当前状态摘要
 
@@ -38,6 +40,22 @@
 - 当前保留兼容薄 shim：无。
 - 当前待迁移 implementation 类 legacy 文件：无本批新增。
 - 详细删除清单、消费者复核和回滚说明见完整归档的 `index shim 三分类验收快照`。
+
+### DI 字符串 key
+
+- 问题存在：`zinfra.di.Container` 同时支持类型 key 与字符串 key；字符串 key 无法做工厂返回类型校验，容易绕过类型契约。
+- 当前治理目标不是删除字符串 key，而是防止继续扩散，并把可低风险替换的调用逐步迁到 `share.interfaces` 等类型 key。
+- 当前允许保留的字符串 key 仅限已有兼容别名、跨层组合根适配、旧 UI/配置消费者和测试契约覆盖的历史入口；新增项必须进入测试 allowlist 并写明原因。
+- 低风险迁移顺序：先注册类型 key，再保留字符串 alias 指向类型 key，最后在消费者迁完且测试证明无依赖后再考虑删除 alias。
+- 2026-06-24 已迁移一处低风险消费者：`zinfra/persistence/data_integrity_service.py` 从字符串 `IGapAnalysisService` 解析改为 `share.interfaces.IGapAnalysisService` 类型 key；数据检查语义不变。
+- 2026-06-24 已将 UDM 技术指标三处消费改为优先解析 `share.interfaces.IIndicatorCalculator` 类型 key；`ServiceBootstrap.register_all_services` 同步补齐类型 key 注册调用，并由测试保护类型解析异常时仍保留原始数据可用性保护。
+- 2026-06-24 已退役一处低风险消费者：`UnifiedDataManagerTransformMixin.get_available_indicators()` 不再查询字符串 `technical_indicators_service`，类型 key 不可用或返回空列表时直接返回既有默认指标列表；该入口只返回能力名称，不参与行情指标计算。
+- 2026-06-24 实测发现并修复 `ServiceBootstrap` 路径的类型 key 解析问题：`IIndicatorCalculator` 工厂不再硬依赖历史字符串 `IDataManager` / `ICacheManager`，缺失可选依赖时仍返回基础指标计算器；完整依赖存在时仍可返回缓存包装实现。
+- 2026-06-24 已补组合根输出测试：`IIndicatorCalculator` 类型 key 在同一 DataFrame/configs 下必须生成稳定指标列；早期等价证据不代表指标新增能力充分，因为默认 `IndicatorManager(auto_load=False)` 下部分常用 configs 曾原样返回数据。
+- 2026-06-24 已修复类型指标路径的默认配置有效性：`TechnicalIndicatorCalculator` 显式加载内置指标，兼容 `ma.periods` 与 `macd fast/slow/signal` 旧配置；`IndicatorManager` 合并结果时只保留新增列，避免 RSI/MACD 等返回全量 DataFrame 时重复 OHLCV 列。
+- 2026-06-24 已退役第二处消费者：`UnifiedDataManagerIndicatorsMixin.add_technical_indicators()` 不再查询字符串 `technical_indicators_service`；类型 key 不可用时仍保留本地训练适配器和原始数据返回保护。
+- 2026-06-24 已退役第三处消费者：`UnifiedDataManagerConfigMixin._init_technical_indicators()` 不再查询字符串 `technical_indicators_service`；类型 key 不可用时仍使用 Dummy adapter 返回原始数据。
+- 2026-06-24 已删除 `technical_indicators_service` 组合根注册 alias；技术指标正式入口统一为 `share.interfaces.IIndicatorCalculator` 类型 key，仓库内不再保留该字符串 key 的生产注册或消费者。
 
 ### local import inventory
 

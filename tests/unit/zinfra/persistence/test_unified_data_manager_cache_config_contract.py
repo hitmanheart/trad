@@ -11,6 +11,7 @@ from unittest.mock import Mock
 
 import pandas as pd
 
+from share.interfaces import IIndicatorCalculator
 from zinfra.persistence.unified_data_manager_cache_mixin import UnifiedDataManagerCacheMixin
 from zinfra.persistence.unified_data_manager_config_mixin import UnifiedDataManagerConfigMixin
 
@@ -64,6 +65,34 @@ class _ConfigHarness(UnifiedDataManagerConfigMixin):
         self.logger = Mock()
 
 
+class _FakeIndicatorContainer:
+    """测试用最小 DI 容器。"""
+
+    def __init__(
+        self,
+        calculator: object | None = None,
+        *,
+        type_lookup_error: bool = False,
+    ) -> None:
+        self.calculator = calculator
+        self.type_lookup_error = type_lookup_error
+        self.lookups: list[object] = []
+
+    def try_resolve(self, key: object) -> object | None:
+        self.lookups.append(key)
+        if key is IIndicatorCalculator:
+            if self.type_lookup_error:
+                raise RuntimeError("type calculator factory failed")
+            return self.calculator
+        return None
+
+
+class _FakeIndicatorCalculator:
+    def calculate_indicators(self, data: pd.DataFrame, configs: object) -> pd.DataFrame:
+        _ = configs
+        return data.assign(type_key_indicator=True)
+
+
 def test_cache_config_methods_expose_object_contract() -> None:
     assert inspect.signature(UnifiedDataManagerCacheMixin._get_cache).return_annotation == object | None
     assert inspect.signature(UnifiedDataManagerCacheMixin._set_cache).parameters["data"].annotation is object
@@ -111,12 +140,62 @@ def test_config_mixin_returns_value_or_default_object() -> None:
     assert harness.get_config_value("missing", default) is default
 
 
-def test_config_mixin_technical_indicator_adapter_keeps_no_service_fallback() -> None:
+def test_config_mixin_technical_indicator_adapter_keeps_no_service_fallback(
+    monkeypatch,
+) -> None:
     harness = _ConfigHarness()
     data = pd.DataFrame({"close": [1.0, 2.0]})
+    container = _FakeIndicatorContainer()
+    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: container)
 
     adapter = harness.technical_indicators
 
     assert adapter.calculate_indicators(data, {"ma": {"periods": [2]}}) is data
     assert adapter.add_basic_indicators(data) is data
     assert adapter.calculate_batch_indicators() == {}
+    assert container.lookups == [IIndicatorCalculator]
+
+
+def test_config_mixin_technical_indicator_adapter_prefers_type_key(monkeypatch) -> None:
+    harness = _ConfigHarness()
+    data = pd.DataFrame({"close": [1.0, 2.0]})
+    container = _FakeIndicatorContainer(
+        calculator=_FakeIndicatorCalculator(),
+    )
+    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: container)
+
+    out = harness.technical_indicators.calculate_indicators(data, {"ma": {"periods": [2]}})
+
+    assert out["type_key_indicator"].tolist() == [True, True]
+    assert "legacy_string_indicator" not in out
+    assert container.lookups == [IIndicatorCalculator]
+
+
+def test_config_mixin_technical_indicator_adapter_returns_data_without_type_key(
+    monkeypatch,
+) -> None:
+    harness = _ConfigHarness()
+    data = pd.DataFrame({"close": [1.0, 2.0]})
+    container = _FakeIndicatorContainer()
+    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: container)
+
+    out = harness.technical_indicators.calculate_indicators(data, {"ma": {"periods": [2]}})
+
+    assert out is data
+    assert container.lookups == [IIndicatorCalculator]
+
+
+def test_config_mixin_technical_indicator_adapter_returns_data_after_type_error(
+    monkeypatch,
+) -> None:
+    harness = _ConfigHarness()
+    data = pd.DataFrame({"close": [1.0, 2.0]})
+    container = _FakeIndicatorContainer(
+        type_lookup_error=True,
+    )
+    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: container)
+
+    out = harness.technical_indicators.calculate_indicators(data, {"ma": {"periods": [2]}})
+
+    assert out is data
+    assert container.lookups == [IIndicatorCalculator]

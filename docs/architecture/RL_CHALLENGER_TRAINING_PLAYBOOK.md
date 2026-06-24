@@ -48,6 +48,9 @@
 - 规则 4：quality guard 的作用是保护真钱质量，不是提前否定整条研究链。
   - 默认优先 `formal_quality_guard_v2_wide_v1`。
 - 规则 5：出现系统性 execution / fill collapse 时，先改结构，不机械加预算。
+- 规则 5.1：训练量升级要排在“结构已成立”之后。
+  - 只有当 same-window / same-semantic / fixed-artifact 下，`after_fee` 已转正、`rolling20` 已转正、`fill` 未塌，但只是还没稳定打赢 incumbent 时，才优先考虑把研究量升级到更高 timesteps。
+  - 若当前仍表现为负 `after_fee`、负 `rolling20`、低 `fill`、高 `blocked`，第一决策应是改 `objective / reward / selection artifact / execution semantics`，不是先加 timesteps。
 - 规则 6：正式晋级继续看 relative incumbent 的结构性改进。
   - 若 challenger 在同窗、同语义下已结构性打赢 incumbent，不应被绝对收益阈值机械卡死。
 - 规则 7：同一个 `optimization_pack_id`，不等于同一套训练语义。
@@ -98,6 +101,8 @@
 - 当 4 个 trader 里只有 1 个 trader 明显偏弱时，优先策略通常是 weakest-trader-first。
   - 经验含义：研究资源应先打主矛盾，不要平均摊薄。
 - 能稳定产出强冠军的 trader，通常不是靠“更多随机搜索”赢出来的，而是靠“共享课程正确 + 个性参数贴合 trader 风格”。
+- 当近期弱 trader 的 research run 已经出现系统性负 `after_fee`、负 `rolling20`、低 `fill` 时，优先复盘失败结构，再决定是否值得追加百万步以上训练量。
+  - 经验含义：训练量是放大器，不是纠偏器；方向错了，先烧更多 budget 往往只会更稳定地失败。
 
 ### 5.2 stable / trend / opportunistic
 
@@ -142,6 +147,8 @@
 - 反模式 2.2：训练日、候选池日、compare 基线日混着用，但口头上仍说“同窗公平”。
   - 这会把结构进步、候选池变化和市场窗口变化混在一起，最后无法判断 challenger 到底是真的更强，还是只是换了比较口径。
 - 反模式 3：一轮失败后只会加 trial、加 timesteps、加预算，不先判断是不是结构失配。
+- 反模式 3.1：把“历史强冠军当时用了更大训练量”直接解释成“当前失败的首要原因就是训练量不够”。
+  - 历史强冠军可以提示预算上限，但不能替代当前窗口的结构诊断；只有先证明当前结构真钱语义成立，训练量升级才有业务意义。
 
 ### 6.2 explorer 反模式
 
@@ -176,6 +183,7 @@
 - 先继承 weakest-trader-first 的资源分配思路，再决定是否全员重训。
 - 先继承历史强冠军的成功结构，再决定要不要改研究方向。
 - 先继承 execution / fill / friction 的真钱约束，再谈 holding 风格修形。
+- 先判断当前 run 是“结构失配”还是“仅差训练量”，再决定是否上百万步预算。
 - 若要研究 current candidate pool，本轮起手优先使用自动物化 fixed artifact 的方式，不再依赖手工补 JSON。
 
 ## 8）何时更新本文

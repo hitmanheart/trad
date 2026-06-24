@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
+from share.interfaces import IIndicatorCalculator
 from zinfra.config.path_settings import resolve_data_dir
 
 # 全局实例变量（单例模式）
@@ -266,18 +267,23 @@ class UnifiedDataManagerIndicatorsMixin:
                 "macd": {"fast": 12, "slow": 26, "signal": 9},
             }
 
-            # 优先使用服务注册机制（如可用）
+            # 优先使用类型 key；指标服务不可用时保留本地适配器和原始数据保护。
             try:
                 from zinfra.di.bootstrap import get_container
 
                 container = get_container()
-                indicators_service = container.try_resolve("technical_indicators_service")
-                if indicators_service and hasattr(indicators_service, "get_technical_indicators"):
-                    return indicators_service.get_technical_indicators(data, configs)
             except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
-                pass
+                container = None
 
-            # 兜底：若 `technical_indicators_service` 未注册，则尝试使用容器内的 IIndicatorCalculator（若实现可用）。
+            if container is not None:
+                try:
+                    indicator_calculator = container.try_resolve(IIndicatorCalculator)
+                except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
+                    indicator_calculator = None
+                if indicator_calculator and hasattr(indicator_calculator, "calculate_indicators"):
+                    return indicator_calculator.calculate_indicators(data, configs)
+
+            # 兼容：若主 DI 未注册指标计算器，则尝试本地训练适配器（若实现可用）。
             # 说明：该路径不触达 zservices，不引入分层违规。
             try:
                 calculator = self._get_indicator_calculator()
@@ -288,7 +294,7 @@ class UnifiedDataManagerIndicatorsMixin:
 
             # 不再回退导入 zcore（zinfra -> zcore 分层违规）；由上层通过 container 注册提供实现。
             self.logger.warning(
-                "technical_indicators_service 未注册，返回原始数据",
+                "IIndicatorCalculator 未注册，返回原始数据",
             )
             return data
 

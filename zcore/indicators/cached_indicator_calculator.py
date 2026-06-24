@@ -404,7 +404,12 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         """
         result_data = data.copy()
 
-        for indicator_name, params in indicators.items():
+        normalized = self._base_calculator._normalize_indicator_configs(indicators)
+        for config in normalized:
+            indicator_name = str(config.get("name", ""))
+            params = config.get("params", {})
+            if not isinstance(params, dict):
+                params = {}
             try:
                 indicator_result = self.calculate_indicator(data, indicator_name, **params)
                 # 合并指标结果到主DataFrame

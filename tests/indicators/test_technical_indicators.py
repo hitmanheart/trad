@@ -337,6 +337,19 @@ class TestIndicatorManager:
 
         # Verify original data is preserved
         assert "close" in result.columns
+        assert not result.columns.duplicated().any()
+
+    def test_calculate_merges_only_new_columns(self, sample_data):
+        """Indicators returning full DataFrames must not duplicate original columns."""
+        manager = IndicatorManager(auto_load=True)
+
+        result = manager.calculate(
+            sample_data,
+            [{"name": "rsi", "params": {"period": 14}}],
+        )
+
+        assert "rsi_14" in result.columns
+        assert not result.columns.duplicated().any()
 
 
 class TestVolatilityIndicators:

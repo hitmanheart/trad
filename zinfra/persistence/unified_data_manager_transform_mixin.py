@@ -17,6 +17,8 @@ from typing import Any
 
 import pandas as pd
 
+from share.interfaces import IIndicatorCalculator
+
 # 移除对zcore的直接导入，改为延迟加载
 # from zcore.indicators.technical_indicators import get_technical_indicators
 # 移除对旧数据管理器的依赖
@@ -171,13 +173,25 @@ class UnifiedDataManagerTransformMixin:
             from zinfra.di.bootstrap import get_container
 
             container = get_container()
-            indicators_service = container.try_resolve("technical_indicators_service")
-            if indicators_service and hasattr(indicators_service, "get_available_indicators"):
-                return indicators_service.get_available_indicators()
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning("获取技术指标列表失败 %s", e)
+            container = None
 
-        # 如果技术指标服务不可用，返回默认指标列表
+        if container is not None:
+            try:
+                indicator_calculator = container.try_resolve(IIndicatorCalculator)
+            except (RuntimeError, TypeError, ValueError, AttributeError):
+                indicator_calculator = None
+            if indicator_calculator and hasattr(indicator_calculator, "get_available_indicators"):
+                available = indicator_calculator.get_available_indicators()
+                if available:
+                    return available
+            if indicator_calculator and hasattr(indicator_calculator, "get_supported_indicators"):
+                supported = indicator_calculator.get_supported_indicators()
+                if supported:
+                    return supported
+
+        # 如果类型指标服务不可用，返回默认指标列表。
         return ["sma", "ema", "rsi", "macd", "bollinger_bands"]
 
     def _preprocess_data(self, data: pd.DataFrame) -> pd.DataFrame:

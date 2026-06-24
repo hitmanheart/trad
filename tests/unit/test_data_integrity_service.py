@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
+from share.interfaces import IGapAnalysisService
 from zinfra.interfaces.i_data_integrity_service import (
     IntegrityLevel,
     IntegrityReport,
@@ -199,7 +200,7 @@ class TestDataIntegrityService(unittest.TestCase):
         """Test data validator service available"""
         mock_container = Mock()
         mock_service = Mock()
-        mock_container.resolve.return_value = mock_service
+        mock_container.try_resolve.return_value = mock_service
         mock_get_container.return_value = mock_container
 
         # Reset service state
@@ -208,13 +209,13 @@ class TestDataIntegrityService(unittest.TestCase):
         result = self.service._get_data_validator()
 
         self.assertEqual(result, mock_service)
-        mock_container.resolve.assert_called_once_with("IGapAnalysisService")
+        mock_container.try_resolve.assert_called_once_with(IGapAnalysisService)
 
     @patch("zinfra.di.get_container")
     def test_get_data_validator_service_not_available(self, mock_get_container):
         """Test data validator service not available"""
         mock_container = Mock()
-        mock_container.resolve.side_effect = LookupError("Service not found")
+        mock_container.try_resolve.return_value = None
         mock_get_container.return_value = mock_container
 
         # Reset service state

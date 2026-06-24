@@ -48,6 +48,7 @@ class IndicatorManager:
         df = data.copy()
         for name, indicator in self.indicators.items():
             try:
+                input_cols = set(df.columns)
                 indicator_instance = (
                     indicator if isinstance(indicator, BaseIndicator) else indicator()
                 )
@@ -56,7 +57,9 @@ class IndicatorManager:
                     df[name] = result
                     continue
                 if isinstance(result, pd.DataFrame):
-                    df = pd.concat([df, result], axis=1)
+                    for col in result.columns:
+                        if col not in input_cols and col not in df.columns:
+                            df[col] = result[col]
             except INDICATOR_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                 logger.warning("计算指标失败: %s: %s", name, e)
         return df
@@ -123,14 +126,20 @@ class IndicatorManager:
             indicator_entry = self.indicators.get(name.lower())
             if indicator_entry:
                 try:
+                    input_cols = set(df.columns)
                     indicator_instance: BaseIndicator
                     if isinstance(indicator_entry, BaseIndicator):
                         indicator_instance = indicator_entry
                     else:
                         indicator_instance = indicator_entry(**params)
                     indicator_data = indicator_instance.calculate(df)
-                    # The calculate method should return a DataFrame with new columns
-                    df = pd.concat([df, indicator_data], axis=1)
+                    if isinstance(indicator_data, pd.Series):
+                        df[name] = indicator_data
+                        continue
+                    if isinstance(indicator_data, pd.DataFrame):
+                        for col in indicator_data.columns:
+                            if col not in input_cols and col not in df.columns:
+                                df[col] = indicator_data[col]
                 except INDICATOR_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                     logger.warning("计算指标失败: %s: %s", name, e)
             else:

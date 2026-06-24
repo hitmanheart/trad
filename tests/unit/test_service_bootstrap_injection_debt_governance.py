@@ -6,7 +6,9 @@
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
-from share.interfaces import IMarketEnvJudge
+import pandas as pd
+
+from share.interfaces import IIndicatorCalculator, IMarketEnvJudge
 from zinfra.di.container import Container
 from zinfra.di.service_bootstrap import ServiceBootstrap
 
@@ -14,6 +16,18 @@ from zinfra.di.service_bootstrap import ServiceBootstrap
 class _FakeMarketEnvJudge:
     def judge_market_state(self, **_kwargs: Any) -> None:
         return None
+
+
+class _FakeCacheManager:
+    def __init__(self) -> None:
+        self.values: dict[str, object] = {}
+
+    def get(self, key: str) -> object | None:
+        return self.values.get(key)
+
+    def set(self, key: str, value: object, ttl: int | None = None) -> None:
+        _ = ttl
+        self.values[key] = value
 
 
 def test_market_env_placeholder_does_not_override_existing_real_registration() -> None:
@@ -28,7 +42,7 @@ def test_market_env_placeholder_does_not_override_existing_real_registration() -
 
 
 def test_register_all_services_invokes_market_env_composition_root() -> None:
-    """完整 ServiceBootstrap 路径也必须调用市场环境组合根，避免与 AppConfig 路径分裂。"""
+    """完整 ServiceBootstrap 路径必须调用类型 key 组合根，避免与 AppConfig 路径分裂。"""
     container = Mock()
     bootstrap = ServiceBootstrap(container)
 
@@ -45,13 +59,13 @@ def test_register_all_services_invokes_market_env_composition_root() -> None:
         patch.object(bootstrap, "_register_visualization_services"),
         patch.object(bootstrap, "_register_market_env_services"),
         patch("bootstrap_app_services.register_zservices_adapters") as register_adapters,
-        patch("bootstrap_app_services.register_technical_indicators") as register_indicators,
+        patch("bootstrap_app_services.register_indicator_calculator") as register_calculator,
         patch("bootstrap_app_services.register_market_env_judge") as register_market_env,
     ):
         bootstrap.register_all_services()
 
     register_adapters.assert_called_once_with(container)
-    register_indicators.assert_called_once_with(container)
+    register_calculator.assert_called_once_with(container, None)
     register_market_env.assert_called_once_with(container)
 
 
@@ -63,3 +77,84 @@ def test_business_services_no_longer_repeat_data_placeholder_registrations() -> 
     bootstrap._register_business_services()
 
     container.register.assert_not_called()
+
+
+def test_indicator_calculator_factory_resolves_without_optional_data_dependencies() -> None:
+    """指标计算器类型 key 不应因缺少历史字符串数据依赖而不可解析。"""
+    from bootstrap_app_services import register_indicator_calculator
+
+    container = Container()
+
+    register_indicator_calculator(container, {"cache_enabled": False})
+
+    calculator = container.resolve(IIndicatorCalculator)
+
+    assert calculator is not None
+    assert hasattr(calculator, "calculate_indicators")
+
+
+def test_cached_indicator_calculator_generates_columns_from_legacy_configs() -> None:
+    """缓存包装路径也必须识别 UDM 历史默认指标配置。"""
+    from bootstrap_app_services import register_indicator_calculator
+
+    container = Container()
+    container.register_instance("ICacheManager", _FakeCacheManager(), allow_override=True)
+    register_indicator_calculator(container, {"cache_enabled": True})
+    data = pd.DataFrame(
+        {
+            "open": [10.0, 10.5, 10.8, 11.0],
+            "high": [10.3, 10.8, 11.0, 11.3],
+            "low": [9.8, 10.2, 10.5, 10.7],
+            "close": [10.1, 10.6, 10.7, 11.2],
+            "volume": [1000, 1100, 1050, 1200],
+        },
+    )
+
+    out = container.resolve(IIndicatorCalculator).calculate_indicators(
+        data,
+        {"ma": {"periods": [3]}, "macd": {"fast": 3, "slow": 5, "signal": 2}},
+    )
+
+    for col in ("sma_3", "dif_3_5", "dea_3_5_2", "macd_3_5_2"):
+        assert col in out.columns
+    assert not out.columns.duplicated().any()
+
+
+def test_service_bootstrap_resolves_indicator_calculator_type_key() -> None:
+    """完整 ServiceBootstrap 路径必须能解析 IIndicatorCalculator 类型 key。"""
+    container = Container()
+
+    ServiceBootstrap(container).register_all_services()
+    calculator = container.resolve(IIndicatorCalculator)
+
+    assert calculator is not None
+    assert hasattr(calculator, "calculate_indicators")
+
+
+def test_indicator_calculator_no_longer_registers_legacy_string_service() -> None:
+    """技术指标组合根只注册类型 key，不再注册 technical_indicators_service。"""
+    from bootstrap_app_services import register_indicator_calculator
+
+    container = Container()
+    register_indicator_calculator(container, {"cache_enabled": False})
+    data = pd.DataFrame(
+        {
+            "open": [10.0, 10.5, 10.8, 11.0],
+            "high": [10.3, 10.8, 11.0, 11.3],
+            "low": [9.8, 10.2, 10.5, 10.7],
+            "close": [10.1, 10.6, 10.7, 11.2],
+            "volume": [1000, 1100, 1050, 1200],
+        },
+    )
+    configs = {
+        "ma": {"periods": [3]},
+        "rsi": {"period": 3},
+        "macd": {"fast": 3, "slow": 5, "signal": 2},
+    }
+
+    typed_out = container.resolve(IIndicatorCalculator).calculate_indicators(data, configs)
+
+    for col in ("sma_3", "rsi_3", "dif_3_5", "dea_3_5_2", "macd_3_5_2"):
+        assert col in typed_out.columns
+    assert not typed_out.columns.duplicated().any()
+    assert container.try_resolve("technical_indicators_service") is None

@@ -39,13 +39,13 @@ class ServiceBootstrap:
         # 跨层装配（组合根）：zinfra 不直接依赖 zservices/zcore
         try:
             from bootstrap_app_services import (
+                register_indicator_calculator,
                 register_market_env_judge,
-                register_technical_indicators,
                 register_zservices_adapters,
             )
 
             register_zservices_adapters(self.container)
-            register_technical_indicators(self.container)
+            register_indicator_calculator(self.container, None)
             register_market_env_judge(self.container)
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
             # 启动期保持兼容：跨层服务不可用时不在此处中断

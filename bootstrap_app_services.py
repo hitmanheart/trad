@@ -9,16 +9,6 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-RECOVERABLE_TECHNICAL_INDICATOR_EXCEPTIONS = (
-    RuntimeError,
-    OSError,
-    TypeError,
-    ValueError,
-    KeyError,
-    AttributeError,
-)
-
-
 def register_zoned_evolution_runner(container: object) -> None:
     """Register the zoned evolution runner into the zinfra DI container.
 
@@ -42,36 +32,6 @@ def register_zoned_evolution_runner(container: object) -> None:
         scope=LifecycleScope.SINGLETON,
         allow_override=True,
     )
-
-
-def register_technical_indicators(container: object) -> None:
-    """Register `technical_indicators_service` into the primary DI container (SSOT).
-
-    NOTE:
-    - 历史上该能力曾通过 share.di 提供（已退役并删除，禁止回流）。
-    - 这里使用轻量 adapter，把 zcore.indicators 的计算能力注册为可被 zinfra 解析的服务，
-      避免 zinfra -> zcore 的反向依赖。
-    """
-
-    from zcore.indicators import TechnicalIndicatorCalculator
-
-    class _TechnicalIndicatorsServiceAdapter:
-        def __init__(self) -> None:
-            self._calculator = TechnicalIndicatorCalculator()
-
-        def get_technical_indicators(self, data: Any, indicator_configs: Any) -> Any:  # noqa: ANN401
-            try:
-                return self._calculator.calculate_indicators(data, indicator_configs)
-            except RECOVERABLE_TECHNICAL_INDICATOR_EXCEPTIONS:
-                return data
-
-        def get_available_indicators(self) -> list[str]:
-            # Minimal, stable list used by fallback callers.
-            return ["sma", "ema", "rsi", "macd", "bollinger_bands"]
-
-    svc = _TechnicalIndicatorsServiceAdapter()
-    container.register_instance("technical_indicators_service", svc, allow_override=True)
-
 
 def register_market_env_judge(container: object) -> None:
     """Register MarketEnvJudge into the primary DI container (zinfra.di.container).
@@ -119,15 +79,21 @@ def register_indicator_calculator(container: object, config: dict[str, Any] | No
     cache_dir = str(indicator_config.get("cache_dir", "cache/indicators"))
 
     def _factory(c: object):
+        if hasattr(c, "try_resolve"):
+            data_manager = c.try_resolve("IDataManager")
+            cache_manager = c.try_resolve("ICacheManager")
+        else:
+            data_manager = None
+            cache_manager = None
         base_calc = TechnicalIndicatorCalculator(
-            data_manager=c.resolve("IDataManager"),
+            data_manager=data_manager,
             cache_dir=cache_dir,
             enable_cache=cache_enabled,
         )
-        if cache_enabled:
+        if cache_enabled and cache_manager is not None:
             return CachedIndicatorCalculator(
                 base_calc,
-                cache_manager=c.resolve("ICacheManager"),
+                cache_manager=cache_manager,
                 cache_ttl=cache_ttl,
                 enable_cache=cache_enabled,
             )
@@ -164,6 +130,5 @@ def register_all_cross_layer_services(container: object, *, indicator_config: di
 
     register_zservices_adapters(container)
     register_zoned_evolution_runner(container)
-    register_technical_indicators(container)
     register_market_env_judge(container)
     register_indicator_calculator(container, indicator_config)

@@ -2004,7 +2004,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - 仓库根部组合根模块：`bootstrap_app_services.py`
   - 允许做的事（必须保持薄）
     - 仅做"注册/装配/委托"：
-      - 向 `zinfra.di.container.Container` 注册当前正式主链仍需要的实现（例如 `market_env_judge`、`technical_indicators_service` 等）。
+      - 向 `zinfra.di.container.Container` 注册当前正式主链仍需要的实现（例如 `market_env_judge`、`share.interfaces.IIndicatorCalculator` 等）。
     - 允许 import `zservices` / `zcore` / `zinfra`，但只允许用于装配。
 - 禁止做的事（硬约束）
   - 禁止在组合根里新增业务规则/策略逻辑/静默吞错；

@@ -22,7 +22,8 @@
   - `strategies/ai_traders/unified_training_evaluator.py`：**统一评估路由器（Router）** + 少量历史兼容（legacy_ssot_adapter）
     - 重要说明（facts-only）：legacy_ssot_adapter 仅用于兼容旧调用 `evaluate(performance_dict, EvaluationConfig)`，
       只读取输入 dict 里的 `fitness/overall_fitness` 作为 overall_fitness；未提供则为 0.0（避免隐藏评分规则导致脑裂）
-  - `backtest/engine/backtest_engine.py` / `backtest/engine/real_daily_backtest.py`：真实回测执行口径（T+1 open）
+  - `backtest/engine/real_daily_backtest.py`：真实回测执行口径（T+1 open）
+  - `backtest/engine/backtest_engine.py`：历史 `BacktestEngine` 类名兼容门面，只允许薄委托 `RealDailyBacktestEngine`；不得在这里新增指标计算、数据读取、调度、评估口径或交易语义。
   - AutoGen 专用评估器链路：已退出当前正式入口；如历史文档仍提到 `zservices/autogen/evaluator.py`，应视为旧链留痕；当前正式边界以 `README.md + docs/architecture/PROJECT_CONTRACTS.md` 为准
   - `zcore/evaluation/ssot_evaluator.py`：因果/反馈分析（与"回测执行"不同职责；不要混用为 backtest）
 - 目标（Target）
@@ -34,6 +35,7 @@
 - 常见混淆（必须避免）
   - `share/contracts/unified_evaluator_schema.py::EvaluationConfig` **不是**对外业务契约（历史/示例 schema），不要在业务/证据模块中使用。
   - 业务/证据模块的唯一配置契约：`share/contracts/evaluation_contracts.py::EvaluationConfig`（含 commission/slippage/metadata 等，且与 UnifiedTrainingEvaluator 对齐）。
+  - `BacktestEngine` **不是**新的正式入口；它只是兼容旧类名的薄壳。正式调用方仍应面向 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)`，真实执行事实仍以 `RealDailyBacktestEngine` 为准。
 
 ## 0.3 常见误区（脑裂高发点）
 

@@ -19,6 +19,8 @@ from typing import Any, cast
 
 import pandas as pd
 
+from share.interfaces import IIndicatorCalculator
+
 # 全局实例变量（单例模式）
 
 class UnifiedDataManagerConfigMixin:
@@ -322,18 +324,27 @@ class UnifiedDataManagerConfigMixin:
         """延迟初始化技术指标管理器"""
         try:
             # 分层强约束：zinfra 禁止通过动态导入/字符串导入绕过 Import Linter。
-            # 指标能力应由上层通过主 DI 容器注册 `technical_indicators_service` 提供。
+            # 指标能力应由上层通过主 DI 容器注册 IIndicatorCalculator 提供。
+            indicator_calculator = None
             try:
                 from zinfra.di.bootstrap import get_container
 
                 container = get_container()
-                indicators_service = container.try_resolve("technical_indicators_service")
             except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
-                indicators_service = None
+                container = None
+
+            if container is not None:
+                try:
+                    indicator_calculator = container.try_resolve(IIndicatorCalculator)
+                except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+                    indicator_calculator = None
 
             class _TechnicalIndicatorsAdapter:
-                def __init__(self, service: object | None) -> None:
-                    self._service = service
+                def __init__(
+                    self,
+                    calculator: object | None,
+                ) -> None:
+                    self._calculator = calculator
 
                 def calculate_indicators(
                     self,
@@ -344,9 +355,9 @@ class UnifiedDataManagerConfigMixin:
                 ) -> pd.DataFrame:
                     _ = symbol
                     _ = use_cache
-                    if not self._service or not hasattr(self._service, "get_technical_indicators"):
-                        return data
-                    return self._service.get_technical_indicators(data, configs)
+                    if self._calculator and hasattr(self._calculator, "calculate_indicators"):
+                        return self._calculator.calculate_indicators(data, configs)
+                    return data
 
                 def add_basic_indicators(self, data: pd.DataFrame) -> pd.DataFrame:
                     default_configs = {
@@ -364,10 +375,12 @@ class UnifiedDataManagerConfigMixin:
                     result = self.calculate_indicators(data, configs)
                     return {"data": result}
 
-            if indicators_service is None:
-                self.logger.warning("technical_indicators_service 未注册，使用 DummyIndicators")
+            if indicator_calculator is None:
+                self.logger.warning("IIndicatorCalculator 未注册，使用 DummyIndicators")
 
-            self._technical_indicators = _TechnicalIndicatorsAdapter(indicators_service)
+            self._technical_indicators = _TechnicalIndicatorsAdapter(
+                indicator_calculator,
+            )
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning("技术指标初始化失败，使用 DummyIndicators: %s", e)
