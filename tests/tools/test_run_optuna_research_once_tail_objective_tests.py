@@ -47,10 +47,11 @@ def test_run_optuna_research_once_formal_quality_modes_keep_after_fee_as_diagnos
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -82,7 +83,6 @@ def test_run_optuna_research_once_formal_quality_modes_keep_after_fee_as_diagnos
                                 "release_gate_score_delta": -3.0 if trial_number == 0 else 12.0,
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": objective,
-                                    "rolling_20d_profitability_after_fee_mean": objective,
                                     "profitability_after_fee": after_fee,
                                     "risk_adjusted_return": 0.10,
                                     "trader_window_band_eval_summaries": {
@@ -133,7 +133,6 @@ def test_run_optuna_research_once_formal_quality_modes_keep_after_fee_as_diagnos
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": objective,
-                        "mean": objective,
                     },
                     "profitability_after_fee": after_fee,
                     "risk_adjusted_return_mean": 0.10,
@@ -173,6 +172,7 @@ def test_run_optuna_research_once_formal_quality_modes_keep_after_fee_as_diagnos
         symbols=[],
         objective_mode="formal_gate_margin_hold_quality_v3",
         secondary_acceptance_mode="formal_quality_guard_v2",
+        as_of_date="2026-06-22",
     )
 
     assert summary["completed_trial_count"] == 2
@@ -210,10 +210,11 @@ def test_run_optuna_research_once_formal_money_primary_prefers_less_negative_aft
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -245,7 +246,6 @@ def test_run_optuna_research_once_formal_money_primary_prefers_less_negative_aft
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": roll20,
-                                    "rolling_20d_profitability_after_fee_mean": roll20,
                                     "profitability_after_fee": after_fee,
                                     "recent_profitability_after_fee": recent_after_fee,
                                     "risk_adjusted_return_mean": rar,
@@ -297,7 +297,6 @@ def test_run_optuna_research_once_formal_money_primary_prefers_less_negative_aft
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": roll20,
-                        "mean": roll20,
                     },
                     "profitability_after_fee": after_fee,
                     "risk_adjusted_return_mean": rar,
@@ -337,6 +336,7 @@ def test_run_optuna_research_once_formal_money_primary_prefers_less_negative_aft
         symbols=[],
         objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="formal_quality_guard_v2",
+        as_of_date="2026-06-22",
     )
 
     assert summary["completed_trial_count"] == 2
@@ -368,10 +368,11 @@ def test_run_optuna_research_once_formal_money_hold_primary_penalizes_holding_mi
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -405,7 +406,6 @@ def test_run_optuna_research_once_formal_money_hold_primary_penalizes_holding_mi
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": roll20,
-                                    "rolling_20d_profitability_after_fee_mean": roll20,
                                     "profitability_after_fee": after_fee,
                                     "recent_profitability_after_fee": recent_after_fee,
                                     "risk_adjusted_return_mean": rar,
@@ -455,7 +455,7 @@ def test_run_optuna_research_once_formal_money_hold_primary_penalizes_holding_mi
             "history_path": history_path.as_posix(),
             "metrics": {
                 "eval": {
-                    "rolling_20d_profitability_after_fee": {"p50": roll20, "mean": roll20},
+                    "rolling_20d_profitability_after_fee": {"p50": roll20},
                     "profitability_after_fee": after_fee,
                     "risk_adjusted_return_mean": rar,
                     "buy_execution_diagnostics": {
@@ -494,6 +494,7 @@ def test_run_optuna_research_once_formal_money_hold_primary_penalizes_holding_mi
         symbols=[],
         objective_mode="formal_money_hold_primary_v1",
         secondary_acceptance_mode="formal_quality_guard_v2",
+        as_of_date="2026-06-22",
     )
 
     assert summary["completed_trial_count"] == 2
@@ -525,10 +526,11 @@ def test_run_optuna_research_once_formal_money_primary_uses_v2_after_fee_floor(
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -549,7 +551,6 @@ def test_run_optuna_research_once_formal_money_primary_uses_v2_after_fee_floor(
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": roll20,
-                                    "rolling_20d_profitability_after_fee_mean": roll20,
                                     "profitability_after_fee": after_fee,
                                     "recent_profitability_after_fee": 0.0,
                                     "risk_adjusted_return_mean": 0.5,
@@ -599,7 +600,7 @@ def test_run_optuna_research_once_formal_money_primary_uses_v2_after_fee_floor(
             "history_path": history_path.as_posix(),
             "metrics": {
                 "eval": {
-                    "rolling_20d_profitability_after_fee": {"p50": roll20, "mean": roll20},
+                    "rolling_20d_profitability_after_fee": {"p50": roll20},
                     "profitability_after_fee": after_fee,
                     "risk_adjusted_return_mean": 0.5,
                     "buy_execution_diagnostics": {
@@ -638,6 +639,7 @@ def test_run_optuna_research_once_formal_money_primary_uses_v2_after_fee_floor(
         symbols=[],
         objective_mode=objective_mode,
         secondary_acceptance_mode="formal_quality_guard_v2",
+        as_of_date="2026-06-22",
     )
 
     assert summary["completed_trial_count"] == 2
@@ -670,10 +672,11 @@ def test_run_optuna_research_once_compare_ready_precheck_prunes_not_ready_collap
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -721,7 +724,6 @@ def test_run_optuna_research_once_compare_ready_precheck_prunes_not_ready_collap
                                 "challenger_compare_summary": {
                                     "status": compare_status,
                                     "rolling_20d_profitability_after_fee_p50": objective,
-                                    "rolling_20d_profitability_after_fee_mean": objective,
                                     "profitability_after_fee": 0.0,
                                     "risk_adjusted_return": 0.05,
                                     "quality_gate_passed": compare_status == "ready",
@@ -774,7 +776,6 @@ def test_run_optuna_research_once_compare_ready_precheck_prunes_not_ready_collap
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": objective,
-                        "mean": objective,
                     },
                     "profitability_after_fee": 0.0,
                     "risk_adjusted_return_mean": 0.05,
@@ -824,6 +825,7 @@ def test_run_optuna_research_once_compare_ready_precheck_prunes_not_ready_collap
         symbols=[],
         objective_mode="formal_gate_margin_hold_quality_v3",
         secondary_acceptance_mode="formal_quality_guard_v2",
+        as_of_date="2026-06-22",
     )
 
     assert summary["completed_trial_count"] == 1
@@ -858,10 +860,11 @@ def test_run_optuna_research_once_formal_model_gate_margin_prefers_stronger_mode
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -895,7 +898,6 @@ def test_run_optuna_research_once_formal_model_gate_margin_prefers_stronger_mode
                                 "release_gate_score_delta": release_delta,
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": 0.02,
-                                    "rolling_20d_profitability_after_fee_mean": 0.02,
                                     "recent_profitability_after_fee": 0.015,
                                     "profitability_after_fee": -0.01,
                                     "risk_adjusted_return_mean": 0.8,
@@ -947,7 +949,6 @@ def test_run_optuna_research_once_formal_model_gate_margin_prefers_stronger_mode
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": 0.02,
-                        "mean": 0.02,
                     },
                     "profitability_after_fee": -0.01,
                     "risk_adjusted_return_mean": 0.8,
@@ -987,6 +988,7 @@ def test_run_optuna_research_once_formal_model_gate_margin_prefers_stronger_mode
         symbols=[],
         objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+        as_of_date="2026-06-22",
     )
 
     assert summary["best_objective_trial"]["trial_number"] == 0
@@ -1021,10 +1023,11 @@ def test_run_optuna_research_once_formal_money_primary_prunes_severe_after_fee_f
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -1054,7 +1057,6 @@ def test_run_optuna_research_once_formal_money_primary_prunes_severe_after_fee_f
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": roll20_p50,
-                                    "rolling_20d_profitability_after_fee_mean": roll20_p50 + 0.002,
                                     "recent_profitability_after_fee": recent_after_fee,
                                     "profitability_after_fee": root_after_fee,
                                     "risk_adjusted_return_mean": 0.8,
@@ -1090,7 +1092,6 @@ def test_run_optuna_research_once_formal_money_primary_prunes_severe_after_fee_f
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": roll20_p50,
-                        "mean": roll20_p50 + 0.002,
                     },
                     "profitability_after_fee": root_after_fee,
                     "recent_profitability_after_fee": recent_after_fee,
@@ -1131,6 +1132,7 @@ def test_run_optuna_research_once_formal_money_primary_prunes_severe_after_fee_f
         symbols=[],
         objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+        as_of_date="2026-06-22",
     )
 
     assert summary["completed_trial_count"] == 1
@@ -1165,10 +1167,11 @@ def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negativ
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -1198,7 +1201,6 @@ def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negativ
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": roll20_p50,
-                                    "rolling_20d_profitability_after_fee_mean": roll20_p50 + 0.002,
                                     "recent_profitability_after_fee": recent_after_fee,
                                     "profitability_after_fee": root_after_fee,
                                     "risk_adjusted_return_mean": 0.6,
@@ -1234,7 +1236,6 @@ def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negativ
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": roll20_p50,
-                        "mean": roll20_p50 + 0.002,
                     },
                     "profitability_after_fee": root_after_fee,
                     "recent_profitability_after_fee": recent_after_fee,
@@ -1275,6 +1276,7 @@ def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negativ
         symbols=[],
         objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+        as_of_date="2026-06-22",
     )
 
     assert summary["completed_trial_count"] == 1
@@ -1283,7 +1285,7 @@ def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negativ
     assert summary["trials"][0]["status"] == "pruned"
     assert summary["trials"][0]["prune_reason"] == "persistent_after_fee_roll20_fill_collapse_hard_pruned"
     assert summary["trials"][0]["hard_prune"]["observed"]["profitability_after_fee"] == pytest.approx(-0.12)
-    assert summary["trials"][0]["hard_prune"]["observed"]["rolling_20d_profitability_after_fee"] == pytest.approx(-0.048)
+    assert summary["trials"][0]["hard_prune"]["observed"]["rolling_20d_profitability_after_fee"] == pytest.approx(-0.05)
 
 
 def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_result_eval_is_incomplete(
@@ -1310,10 +1312,11 @@ def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_resu
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -1342,7 +1345,6 @@ def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_resu
                         "eval": {
                             "rolling_20d_profitability_after_fee": {
                                 "p50": roll20_p50,
-                                "mean": roll20_p50 + 0.002,
                             },
                             "profitability_after_fee_estimate": {
                                 "realistic_with_min_commission": root_after_fee
@@ -1360,7 +1362,6 @@ def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_resu
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": roll20_p50,
-                                    "rolling_20d_profitability_after_fee_mean": roll20_p50 + 0.002,
                                     "recent_profitability_after_fee": recent_after_fee,
                                     "profitability_after_fee": root_after_fee,
                                     "risk_adjusted_return": 0.6,
@@ -1396,7 +1397,6 @@ def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_resu
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": roll20_p50,
-                        "mean": roll20_p50 + 0.002,
                     },
                     "risk_adjusted_return_mean": 0.6,
                 }
@@ -1428,6 +1428,7 @@ def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_resu
         symbols=[],
         objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+        as_of_date="2026-06-22",
     )
 
     assert summary["completed_trial_count"] == 1

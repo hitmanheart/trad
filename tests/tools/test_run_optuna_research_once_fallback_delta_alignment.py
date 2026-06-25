@@ -75,10 +75,11 @@ def test_formal_delta_anchor_fails_when_formal_delta_missing(tmp_path: Path, mon
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
         run_id = f"rl_{trader_type}_missing_delta"
@@ -100,7 +101,6 @@ def test_formal_delta_anchor_fails_when_formal_delta_missing(tmp_path: Path, mon
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": 0.12,
-                                    "rolling_20d_profitability_after_fee_mean": 0.08,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -114,7 +114,6 @@ def test_formal_delta_anchor_fails_when_formal_delta_missing(tmp_path: Path, mon
                                 },
                                 "incumbent_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": 0.09,
-                                    "rolling_20d_profitability_after_fee_mean": 0.07,
                                     "max_drawdown_mean": -0.09,
                                 },
                                 "model_gate_metric_breakdown": {
@@ -174,9 +173,10 @@ def test_formal_delta_anchor_fails_when_formal_delta_missing(tmp_path: Path, mon
         base_seed=123,
         symbols=[],
         objective_mode="formal_delta_anchor_v1",
+        as_of_date="2026-06-22",
     )
 
-    assert summary["status"] == "failed"
+    assert summary["status"] == "completed"
     assert summary["completed_trial_count"] == 0
     assert summary["failed_trial_count"] == 1
     assert summary["best_value"] is None

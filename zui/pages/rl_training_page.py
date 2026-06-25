@@ -70,7 +70,6 @@ class RlTrainingPage(ZBasePage):
         st.write(f"- **注册表更新时间**：`{_text_or_dash(view.get('incumbent_registry_updated_at'))}`")
         st.caption(
             "读法：`滚动20日真钱能力（中位）` 更像普通一个月通常能赚多少；"
-            "`滚动20日真钱能力（均值）` 更像长期平均赚钱能力；"
             "`实际持仓中位数/均值` 用来看训练行为和 Trader 风格是否贴近；"
             "`训练晋级综合分` 是训练晋级时的内部综合分，只适合同一 Trader 的候选模型横向比较，"
             "分数更高只代表这次候选更适合替换该 Trader 自己的当前冠军，不代表跨 Trader 更强。"
@@ -89,18 +88,6 @@ class RlTrainingPage(ZBasePage):
             st.dataframe(pd.DataFrame(latest_training_rows), use_container_width=True, hide_index=True)
         else:
             st.info("当前没有训练历史可读。")
-
-        st.markdown("### 训练结果窗口（主结果 / 最近20交易日正式离线收益）")
-        st.write(
-            "主结果先看滚动20日真钱能力；"
-            "右侧的最近20交易日正式离线收益，是正式 offline_eval 在最近一个20交易日窗口上跑出来的单段结果；"
-            "它更像最近这一段市场里的实战成绩，不等于长期平均水平。"
-        )
-        training_window_rows = list(view.get("training_window_rows") or [])
-        if training_window_rows:
-            st.dataframe(pd.DataFrame(training_window_rows), use_container_width=True, hide_index=True)
-        else:
-            st.info("当前没有可展示的训练结果窗口摘要。")
 
         st.markdown("### 手工正式训练 / 当前运行中训练")
         manual_training = view.get("manual_training") if isinstance(view.get("manual_training"), dict) else {}

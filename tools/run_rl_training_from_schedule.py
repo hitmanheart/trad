@@ -534,6 +534,99 @@ def _build_compare_baseline_current_window_preflight(
     return None
 
 
+def _resolve_registry_compare_baseline_manifest_metadata_for_trader(
+    trader_type: str,
+) -> tuple[str, str, str]:
+    registry_path = Path("runtime_data/trader_rl_incumbent_registry.json")
+    if not registry_path.exists():
+        return "", "", ""
+    try:
+        registry = _read_json(registry_path)
+    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
+        return "", "", ""
+    incumbents = registry.get("incumbents") if isinstance(registry.get("incumbents"), dict) else {}
+    node = incumbents.get(str(trader_type)) if isinstance(incumbents.get(str(trader_type)), dict) else {}
+    manifest_path_text = str(node.get("manifest_path") or "").strip()
+    as_of_date = str(node.get("as_of_date") or "").strip()
+    run_id = ""
+    if manifest_path_text:
+        try:
+            run_id = Path(manifest_path_text).parent.name
+        except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
+            run_id = ""
+    if not manifest_path_text and run_id:
+        manifest_path_text = f"/app/runtime_data/training_runs/{run_id}/manifest.json"
+    return run_id, manifest_path_text, as_of_date
+
+
+def _build_registry_compare_baseline_window_advisory(
+    *,
+    compare_baseline_map: dict[str, str],
+    traders: list[str],
+    as_of_date: str,
+    diagnostic_only: bool,
+) -> dict[str, Any] | None:
+    if bool(diagnostic_only):
+        return None
+    current_as_of_date = str(as_of_date or "").strip()
+    if not current_as_of_date:
+        return None
+    stale_traders: list[dict[str, str]] = []
+    missing_identity: list[dict[str, str]] = []
+    for trader in list(traders or []):
+        trader_text = str(trader or "").strip()
+        if not trader_text or trader_text in (compare_baseline_map or {}):
+            continue
+        run_id, manifest_path, baseline_as_of_date = _resolve_registry_compare_baseline_manifest_metadata_for_trader(
+            trader_text
+        )
+        if not run_id and not manifest_path and not baseline_as_of_date:
+            continue
+        if not manifest_path or not baseline_as_of_date:
+            missing_identity.append(
+                {
+                    "trader_type": trader_text,
+                    "compare_baseline_run_id": str(run_id),
+                    "compare_baseline_manifest_path": str(manifest_path),
+                    "compare_baseline_as_of_date": str(baseline_as_of_date),
+                    "current_as_of_date": str(current_as_of_date),
+                }
+            )
+            continue
+        if str(baseline_as_of_date) == str(current_as_of_date):
+            continue
+        stale_traders.append(
+            {
+                "trader_type": trader_text,
+                "compare_baseline_run_id": str(run_id),
+                "compare_baseline_manifest_path": str(manifest_path),
+                "compare_baseline_as_of_date": str(baseline_as_of_date),
+                "current_as_of_date": str(current_as_of_date),
+            }
+        )
+    if missing_identity:
+        return {
+            "status": "warning",
+            "reason": "implicit_registry_compare_baseline_identity_missing",
+            "traders": missing_identity,
+            "summary_line": (
+                "当前未显式指定 compare baseline，部分 trader 将回退到 registry incumbent；"
+                "但该 baseline 缺少可读 manifest/as_of_date 身份，不能把训练侧 compare 读成当前 25d formal-current 公平结论。"
+            ),
+        }
+    if stale_traders:
+        return {
+            "status": "warning",
+            "reason": "implicit_registry_compare_baseline_as_of_date_mismatch",
+            "traders": stale_traders,
+            "summary_line": (
+                "当前未显式指定 compare baseline，部分 trader 将沿用旧 registry incumbent 作为训练侧对照；"
+                "其 as_of_date 与当前训练窗口不同日，只能当训练内诊断 baseline，不得读成当前 25d formal-current 公平基线。"
+            ),
+        }
+    return None
+
+
 from tools import rl_training_schedule_audit_helpers as _rl_training_schedule_audit_helpers
 
 _rl_training_schedule_audit_helpers.configure_main_module(sys.modules[__name__])
@@ -1114,6 +1207,12 @@ def _build_training_preflight_or_blocked(
             as_of_date=str(as_of_date),
             diagnostic_only=bool(schedule_meta.get("diagnostic_only")),
         )
+        registry_baseline_advisory = _build_registry_compare_baseline_window_advisory(
+            compare_baseline_map=compare_baseline_map,
+            traders=list(traders),
+            as_of_date=str(as_of_date),
+            diagnostic_only=bool(schedule_meta.get("diagnostic_only")),
+        )
         if isinstance(baseline_preflight_block, dict):
             return {
                 "facts_only": True,
@@ -1156,6 +1255,7 @@ def _build_training_preflight_or_blocked(
                     "source": "inner_child_run",
                     "summary_line": "inner-child smoke 跳过 market_env 日级事实前检，避免并行重复预热拖慢小烟雾预检。",
                 },
+                "compare_baseline_advisory": dict(registry_baseline_advisory or {}),
                 "plan_input_consistency": {
                     "facts_only": True,
                     "status": "skipped",
@@ -1245,6 +1345,7 @@ def _build_training_preflight_or_blocked(
             plan_input_consistency_preflight=plan_input_consistency_preflight,
             stock_selection_quality_quickcheck=stock_selection_quality_quickcheck,
             ohlcv_prewarm=ohlcv_prewarm,
+            compare_baseline_advisory=registry_baseline_advisory,
             sched_path=sched_path,
             traders=traders,
         )

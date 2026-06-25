@@ -34,9 +34,9 @@ from tools.optuna_research_runtime_helpers import (
     install_abort_signal_handlers as _install_abort_signal_handlers,
     load_optuna_config as _load_optuna_config,
     load_trader_schedule_defaults as _load_trader_schedule_defaults,
-    materialize_candidate_order_selection_artifact as _materialize_candidate_order_selection_artifact,
     mark_latest_runtime_artifacts_aborted as _mark_latest_runtime_artifacts_aborted,
     mark_running_trials_pruned as _mark_running_trials_pruned,
+    materialize_candidate_order_selection_artifact as _materialize_candidate_order_selection_artifact,
     normalize_abort_reason as _normalize_abort_reason,
     normalize_allowed_keys as _normalize_allowed_keys,
     normalize_path as _normalize_path,
@@ -79,6 +79,7 @@ _SCHEDULE_OVERRIDE_ALLOWED_KEYS = (
     "continue_stage1_scale",
     "continue_stage2_scale",
     "continue_lr_scale",
+    "buy_step_ratio",
     "max_position_size",
     "action_space_family",
     "seat_target_position_buckets",
@@ -198,24 +199,9 @@ def _resolve_rl_optuna_compare_summary(compare: dict[str, Any]) -> dict[str, Any
 
 
 def _resolve_rolling_20d_metric(summary: dict[str, Any], *, prefer_p50: bool) -> tuple[float | None, str]:
-    if prefer_p50:
-        p50 = summary.get("rolling_20d_profitability_after_fee_p50")
-        if isinstance(p50, (int, float)):
-            return float(p50), "rolling_20d_profitability_after_fee_p50"
-    rolling_payload = (
-        summary.get("rolling_20d_profitability_after_fee")
-        if isinstance(summary.get("rolling_20d_profitability_after_fee"), dict)
-        else {}
-    )
-    mean = rolling_payload.get("mean") if isinstance(rolling_payload, dict) else None
-    if not isinstance(mean, (int, float)):
-        mean = summary.get("rolling_20d_profitability_after_fee_mean")
-    if isinstance(mean, (int, float)):
-        return float(mean), "rolling_20d_profitability_after_fee_mean"
-    if not prefer_p50:
-        p50 = summary.get("rolling_20d_profitability_after_fee_p50")
-        if isinstance(p50, (int, float)):
-            return float(p50), "rolling_20d_profitability_after_fee_p50"
+    p50 = summary.get("rolling_20d_profitability_after_fee_p50")
+    if isinstance(p50, (int, float)):
+        return float(p50), "rolling_20d_profitability_after_fee_p50"
     return None, ""
 
 
@@ -513,10 +499,10 @@ def _resolve_formal_quality_metrics(
             if isinstance(eval_metrics.get("rolling_20d_profitability_after_fee"), dict)
             else {}
         )
-        mean = rolling_payload.get("mean") if isinstance(rolling_payload, dict) else None
-        if isinstance(mean, (int, float)):
-            rolling_20d = float(mean)
-            rolling_20d_source = "result.metrics.eval.rolling_20d_profitability_after_fee.mean"
+        p50 = rolling_payload.get("p50") if isinstance(rolling_payload, dict) else None
+        if isinstance(p50, (int, float)):
+            rolling_20d = float(p50)
+            rolling_20d_source = "result.metrics.eval.rolling_20d_profitability_after_fee.p50"
     profitability_after_fee = _safe_float_or_none(challenger_summary.get("profitability_after_fee"))
     profitability_after_fee_source = "challenger_compare_summary.profitability_after_fee"
     if profitability_after_fee is None:
@@ -1218,9 +1204,6 @@ def _extract_objective_snapshot(
     if normalized_mode == "formal_anchor_v1":
         objective_value = challenger_summary.get("rolling_20d_profitability_after_fee_p50")
         objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.rolling_20d_profitability_after_fee_p50"
-        if not isinstance(objective_value, (int, float)):
-            objective_value = challenger_summary.get("rolling_20d_profitability_after_fee_mean")
-            objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.rolling_20d_profitability_after_fee_mean"
         band_summaries = (
             challenger_summary.get("trader_window_band_eval_summaries")
             if isinstance(challenger_summary.get("trader_window_band_eval_summaries"), dict)
@@ -1244,8 +1227,8 @@ def _extract_objective_snapshot(
                 if isinstance(eval_metrics.get("rolling_20d_profitability_after_fee"), dict)
                 else {}
             )
-            objective_value = rolling_20d_payload.get("mean")
-            objective_source = "result.metrics.eval.rolling_20d_profitability_after_fee.mean"
+            objective_value = rolling_20d_payload.get("p50")
+            objective_source = "result.metrics.eval.rolling_20d_profitability_after_fee.p50"
     elif normalized_mode == "formal_delta_anchor_v1":
         model_gate_breakdown = (
             promotion_decision.get("model_gate_metric_breakdown")

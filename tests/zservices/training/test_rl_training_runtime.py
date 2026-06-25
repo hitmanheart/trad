@@ -20,7 +20,6 @@ from zservices.training.rl_training_runtime_promotion import (
     _evaluate_promotion_decision as _evaluate_promotion_decision_impl,
     _resolve_compare_profitability_metric,
     _resolve_gate_rolling_20d_profitability_after_fee,
-    _resolve_gate_rolling_20d_profitability_after_fee_mean,
     _resolve_recent_profitability_metric,
     _resolve_window_eval_summary,
 )
@@ -30,27 +29,17 @@ def _ensure_gate_rolling_20d(summary: dict[str, Any] | None) -> dict[str, Any]:
     out = dict(summary or {})
     rolling_p50 = out.get("rolling_20d_profitability_after_fee_p50")
     rolling_ready = isinstance(rolling_p50, (int, float))
-    rolling_mean_payload = (
-        out.get("rolling_20d_profitability_after_fee")
-        if isinstance(out.get("rolling_20d_profitability_after_fee"), dict)
-        else {}
-    )
-    rolling_mean = rolling_mean_payload.get("mean") if isinstance(rolling_mean_payload, dict) else None
     if not rolling_ready:
-        if isinstance(rolling_mean, (int, float)):
-            out["rolling_20d_profitability_after_fee_p50"] = float(rolling_mean)
-        else:
-            trader_windows = out.get("trader_window_eval_summaries")
-            window_20d = trader_windows.get("window_20d") if isinstance(trader_windows, dict) else {}
-            window_20d_profitability = (
-                window_20d.get("profitability_after_fee") if isinstance(window_20d, dict) else None
-            )
-            if not isinstance(window_20d_profitability, (int, float)):
-                window_20d_profitability = out.get("profitability_after_fee")
-            if isinstance(window_20d_profitability, (int, float)):
-                value = float(window_20d_profitability)
-                out["rolling_20d_profitability_after_fee_p50"] = value
-                out["rolling_20d_profitability_after_fee"] = {"mean": value}
+        trader_windows = out.get("trader_window_eval_summaries")
+        window_20d = trader_windows.get("window_20d") if isinstance(trader_windows, dict) else {}
+        window_20d_profitability = (
+            window_20d.get("profitability_after_fee") if isinstance(window_20d, dict) else None
+        )
+        if not isinstance(window_20d_profitability, (int, float)):
+            window_20d_profitability = out.get("profitability_after_fee")
+        if isinstance(window_20d_profitability, (int, float)):
+            value = float(window_20d_profitability)
+            out["rolling_20d_profitability_after_fee_p50"] = value
     trader_windows = out.get("trader_window_eval_summaries")
     if isinstance(trader_windows, dict) and not isinstance(out.get("trader_window_band_eval_summaries"), dict):
         band_summaries: dict[str, dict[str, Any]] = {}
@@ -612,7 +601,6 @@ def test_compute_compare_score_prefers_rolling_20d_profitability_after_fee_when_
             "profitability_mean": 0.2,
             "profitability_after_fee": 0.03,
             "rolling_20d_profitability_after_fee_p50": 0.07,
-            "rolling_20d_profitability_after_fee": {"mean": 0.08},
         },
         weights,
     )
@@ -631,15 +619,15 @@ def test_rl_promotion_profitability_metrics_do_not_degrade_to_profitability_mean
 
     compare_value, compare_source = _resolve_compare_profitability_metric(summary)
     recent_value, recent_source = _resolve_recent_profitability_metric(summary)
-    rolling_mean, rolling_mean_source = _resolve_gate_rolling_20d_profitability_after_fee_mean(summary)
+    rolling_value, rolling_source = _resolve_gate_rolling_20d_profitability_after_fee(summary)
     window_value, window_source, _payload = _resolve_window_eval_summary(summary, "window_20d")
 
     assert compare_value == 0.0
     assert compare_source == "profitability_after_fee_missing"
     assert recent_value == 0.0
     assert recent_source == "recent_profitability_after_fee_missing"
-    assert rolling_mean is None
-    assert rolling_mean_source == "rolling_20d_profitability_after_fee_mean_missing"
+    assert rolling_value == 0.30
+    assert rolling_source == "rolling_20d_profitability_after_fee_p50"
     assert window_value is None
     assert window_source == "window_20d_missing"
 
@@ -666,7 +654,6 @@ def test_evaluate_promotion_decision_records_profitability_metric_used() -> None
             "profitability_mean": 0.02,
             "profitability_after_fee": 0.18,
             "rolling_20d_profitability_after_fee_p50": 0.28,
-            "rolling_20d_profitability_after_fee": {"mean": 0.30},
             "risk_adjusted_return_mean": 1.05,
             "max_drawdown_mean": -0.08,
             "win_rate_mean": 0.60,
@@ -695,7 +682,6 @@ def test_evaluate_promotion_decision_records_profitability_metric_used() -> None
                 "profitability_mean": 0.09,
                 "profitability_after_fee": 0.01,
                 "rolling_20d_profitability_after_fee_p50": 0.01,
-                "rolling_20d_profitability_after_fee": {"mean": 0.01},
                 "risk_adjusted_return_mean": 0.72,
                 "max_drawdown_mean": -0.09,
                 "win_rate_mean": 0.55,

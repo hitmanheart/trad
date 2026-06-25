@@ -14,6 +14,7 @@ def test_training_activity_runtime_import_surface_stays_allowlisted() -> None:
     root = Path(__file__).resolve().parents[3]
     runtime_module = "zservices.training.training_activity_runtime"
     allowed_paths = {
+        Path("tools/diagnostics/check_rl_optuna_batch_readiness.py"),
         Path("tools/diagnostics/show_rl_optuna_batch_progress.py"),
         Path("tools/rl_manual_compat_runtime_helpers.py"),
         Path("tools/run_rl_manual_compat_training.py"),
@@ -196,3 +197,56 @@ def test_upsert_active_training_task_does_not_raise_when_runtime_state_write_is_
     )
 
     assert not Path("runtime_data/tmp/active_training_tasks.json").exists()
+
+
+def test_list_active_training_tasks_prunes_running_batch_when_child_manifest_completed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
+    run_dir = tmp_path / "runtime_data" / "training_runs" / "rl_explorer_demo"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.write_text(
+        '{"status":"completed","finished_at_utc":"2026-03-23T10:00:00Z"}\n',
+        encoding="utf-8",
+    )
+
+    batch_path = batch_dir / "batch_running_child_done.json"
+    batch_path.write_text(
+        (
+            '{'
+            '"status":"running",'
+            '"results_by_trader_type":{'
+            '"explorer":{'
+            '"status":"running",'
+            '"result":{"manifest_path":"'
+            + str(manifest_path.as_posix())
+            + '"}'
+            "}"
+            "}"
+            "}\n"
+        ),
+        encoding="utf-8",
+    )
+
+    upsert_active_training_task(
+        job_key="rl_formal_training",
+        task_id="batch_running_child_done",
+        payload={
+            "status": "running",
+            "targets": ["explorer"],
+            "started_at_utc": "2026-03-23T09:00:00Z",
+            "result_path": str(batch_path.as_posix()),
+        },
+    )
+
+    rows = list_active_training_tasks()
+
+    assert rows == []
+    path = Path("runtime_data/tmp/active_training_tasks.json")
+    assert path.exists()
+    assert '"tasks": {}' in path.read_text(encoding="utf-8")

@@ -67,7 +67,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--account-snapshot-root",
         default="",
-        help="可选：显式指定账户快照根（accounting 目录或其下 account_snapshot_history），研究扩窗时用于隔离账户输入",
+        help="可选：显式指定账户快照根；当 alignment-mode=formal-current 且 replay-mode=rebuild_all_with_current_incumbents 时必须显式传入",
     )
     parser.add_argument(
         "--generated-plan-root-base",

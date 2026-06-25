@@ -23,7 +23,7 @@
 - 当前口径：`mypy.ini` 仍保留全局 `ignore_errors=True`，CI 只验证已声明 strict island，不代表全仓已经 strict。
 - 当前 CI strict island：`mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py`。
 - 生产核心 no-regression：`quality_governance_gate` 会单独统计生产代码 strict island，当前最低线为 `66` 个生产模块，避免只用 tests/tools strict 数量冒充生产类型治理进展。
-- 生产核心 true-strict：CI 另跑 `python tools/checks/quality_governance_gate.py --mypy-production-strict-command` 生成的命令；该命令绕开全局 `ignore_errors=True`，当前覆盖 63 个已验证的生产接口/契约/类型边界。
+- 生产核心 true-strict：CI 另跑 `python tools/checks/quality_governance_gate.py --mypy-production-strict-command` 生成的命令；该命令绕开全局 `ignore_errors=True`，当前覆盖 89 个已验证的生产接口/契约/类型边界。
 - 推进方式：继续扩大 `ignore_errors=False` 的 strict island，优先选择 `tools/checks`、`tools/diagnostics`、`share/contracts`、`share/interfaces`、DI 类型边界、纯函数 helper；每批只把已验证通过的模块纳入 CI 或白名单。
 - 禁止事项：不得为了 mypy 通过而改业务语义、滥用 `Any`、新增无解释 ignore，或把全仓 strict 直接升级为当前硬门禁。
 

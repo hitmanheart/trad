@@ -103,6 +103,37 @@ def _read_result_runtime_status(path_s: str) -> dict[str, Any]:
     }
 
 
+def _read_training_run_runtime_status(path_s: str) -> dict[str, Any]:
+    payload = _read_json_dict(Path(str(path_s or "").strip()))
+    if not payload:
+        return {}
+    return {
+        "status": str(payload.get("status") or "").strip().lower(),
+        "finished_at_utc": str(payload.get("finished_at_utc") or "").strip(),
+    }
+
+
+def _read_batch_child_runtime_statuses(path_s: str) -> list[dict[str, Any]]:
+    payload = _read_json_dict(Path(str(path_s or "").strip()))
+    results_by_trader = (
+        payload.get("results_by_trader_type")
+        if isinstance(payload.get("results_by_trader_type"), dict)
+        else {}
+    )
+    out: list[dict[str, Any]] = []
+    for node in results_by_trader.values():
+        if not isinstance(node, dict):
+            continue
+        result = node.get("result") if isinstance(node.get("result"), dict) else {}
+        manifest_path = str(result.get("manifest_path") or "").strip()
+        if not manifest_path:
+            continue
+        runtime_status = _read_training_run_runtime_status(manifest_path)
+        if runtime_status:
+            out.append(runtime_status)
+    return out
+
+
 def _build_rl_trader_lock_paths(targets: list[str]) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
@@ -160,12 +191,20 @@ def prune_stale_active_training_tasks(
         result_status = _read_result_runtime_status(str(item.get("result_path") or ""))
         result_terminal = str(result_status.get("status") or "").strip().lower() in _RL_TERMINAL_STATUSES
         finished_at_utc = str(result_status.get("finished_at_utc") or "").strip()
+        child_statuses = _read_batch_child_runtime_statuses(str(item.get("result_path") or ""))
+        child_terminal = bool(child_statuses) and all(
+            str(node.get("status") or "").strip().lower() in _RL_TERMINAL_STATUSES
+            or str(node.get("finished_at_utc") or "").strip()
+            for node in child_statuses
+        )
         remove_reason = ""
 
         if task_status and task_status != "running":
             remove_reason = f"task_status_{task_status}"
         elif result_terminal or finished_at_utc:
             remove_reason = f"result_status_{str(result_status.get('status') or 'finished')}"
+        elif child_terminal:
+            remove_reason = "child_training_runs_terminal"
         elif job_key in _RL_BATCH_JOB_KEYS:
             targets = [str(x).strip() for x in (item.get("targets") or []) if str(x).strip()]
             started_at = _parse_utc_timestamp(item.get("started_at_utc")) or _parse_utc_timestamp(item.get("updated_at_utc"))

@@ -27,8 +27,8 @@ def main() -> None:
     parser.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
     parser.add_argument(
         "--account-snapshot-root",
-        default="runtime_data/accounting",
-        help="历史账户快照根目录；用于给 RL serving 注入研究口径账户上下文。",
+        default="",
+        help="历史账户快照根目录；留空时不再默认回落到 runtime_data/accounting。",
     )
     parser.add_argument("--start-date", default=None, help="YYYY-MM-DD (optional explicit start day)")
     parser.add_argument("--end-date", default=None, help="YYYY-MM-DD (default: latest day under plan_root)")

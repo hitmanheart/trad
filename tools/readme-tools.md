@@ -348,6 +348,7 @@
   - `tools/backfill_trader_plans.py`
     - 用途：用正式计划主链补齐缺失 trader plan 历史工件
     - 关键边界：只补缺口，不覆盖既有历史计划
+    - 账户上下文：需要时必须显式传 `--account-snapshot-root`，不再默认回落到 `runtime_data/accounting`
   - `tools/backfill_weekly_offline_eval_history.py`
   - `tools/replay_weekly_offline_eval_history.py`
   - `tools/replay_weekly_stock_selection_history.py`

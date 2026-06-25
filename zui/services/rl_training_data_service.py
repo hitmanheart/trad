@@ -10,11 +10,14 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from share.contracts.model_version_contracts import get_rl_observation_schema_lifecycle
 from zservices.training.training_activity_runtime import list_active_training_tasks
+
+_STALE_RUNNING_GRACE_SECONDS = 15 * 60
 
 
 def _read_json_dict(path: Path) -> dict[str, Any] | None:
@@ -91,6 +94,51 @@ def _path_exists(path: Path) -> bool:
         return path.exists()
     except OSError:
         return False
+
+
+def _parse_utc_timestamp(raw: object) -> datetime | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _path_age_seconds(path: Path) -> float | None:
+    try:
+        if not path.exists():
+            return None
+        modified_at = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+        return max((datetime.now(tz=timezone.utc) - modified_at).total_seconds(), 0.0)
+    except (OSError, ValueError):
+        return None
+
+
+def _derive_manual_training_status(
+    *,
+    latest_batch: dict[str, Any],
+    active_training_tasks: list[dict[str, Any]],
+    report_path: Path,
+) -> tuple[str, str]:
+    raw_status = str(latest_batch.get("status") or "missing").strip() or "missing"
+    if raw_status.lower() != "running":
+        return raw_status, ""
+    if any(isinstance(item, dict) for item in active_training_tasks):
+        return raw_status, ""
+    started_at = _parse_utc_timestamp(latest_batch.get("started_at_utc"))
+    if started_at is not None:
+        age_seconds = max((datetime.now(tz=timezone.utc) - started_at).total_seconds(), 0.0)
+        if age_seconds >= float(_STALE_RUNNING_GRACE_SECONDS):
+            return "stale_running_without_active_task", "running_batch_without_active_task"
+        return raw_status, ""
+    report_age_seconds = _path_age_seconds(report_path)
+    if report_age_seconds is None:
+        return "stale_running_without_active_task", "running_batch_without_report_age"
+    if report_age_seconds >= float(_STALE_RUNNING_GRACE_SECONDS):
+        return "stale_running_without_active_task", "running_batch_report_not_updated"
+    return raw_status, ""
 
 
 def _load_latest_trader_rl_training_entries(runtime_root: Path) -> dict[str, dict[str, Any]]:
@@ -205,7 +253,6 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
                     "观察版本": "-",
                     "收益均值": "-",
                     "滚动20日真钱能力（中位）": "-",
-                    "滚动20日真钱能力（均值）": "-",
                     "滚动20日样本数": "-",
                     "实际持仓中位数": "-",
                     "实际持仓均值": "-",
@@ -224,7 +271,6 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
                 "观察版本": str(signature.get("observation_schema_version") or "-"),
                 "收益均值": _format_pct(summary.get("profitability_mean")),
                 "滚动20日真钱能力（中位）": _format_pct(summary.get("rolling_20d_profitability_after_fee_p50")),
-                "滚动20日真钱能力（均值）": _format_pct(summary.get("rolling_20d_profitability_after_fee_mean")),
                 "滚动20日样本数": (
                     int((summary.get("rolling_20d_profitability_after_fee") or {}).get("sample_count") or 0)
                     if isinstance(summary.get("rolling_20d_profitability_after_fee"), dict)
@@ -265,7 +311,6 @@ def _build_latest_training_rows(entries: dict[str, dict[str, Any]]) -> list[dict
                 "观察版本": str(metadata.get("observation_schema_version") or "-"),
                 "生命周期": str(metadata.get("observation_schema_lifecycle") or "-"),
                 "滚动20日真钱能力（中位）": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_p50")),
-                "滚动20日真钱能力（均值）": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_mean")),
                 "实际持仓中位数": _format_days(
                     (compare_summary.get("position_holding_days") or {}).get("p50")
                     if isinstance(compare_summary.get("position_holding_days"), dict)
@@ -296,8 +341,6 @@ def _extract_compare_summary_from_training_entry(entry: dict[str, Any] | None) -
         )
         if "rolling_20d_profitability_after_fee" not in summary and isinstance(rolling, dict) and rolling:
             summary["rolling_20d_profitability_after_fee"] = dict(rolling)
-        if summary.get("rolling_20d_profitability_after_fee_mean") is None and isinstance(rolling.get("mean"), (int, float)):
-            summary["rolling_20d_profitability_after_fee_mean"] = float(rolling.get("mean"))
         if summary.get("rolling_20d_profitability_after_fee_p50") is None and isinstance(rolling.get("p50"), (int, float)):
             summary["rolling_20d_profitability_after_fee_p50"] = float(rolling.get("p50"))
         if not str(summary.get("rolling_20d_profitability_after_fee_source") or "").strip() and isinstance(rolling, dict):
@@ -324,7 +367,6 @@ def _extract_compare_summary_from_training_entry(entry: dict[str, Any] | None) -
         "recent_profitability_mean": None,
         "recent_profitability_after_fee": None,
         "rolling_20d_profitability_after_fee": dict(rolling) if isinstance(rolling, dict) else {},
-        "rolling_20d_profitability_after_fee_mean": rolling.get("mean") if isinstance(rolling.get("mean"), (int, float)) else None,
         "rolling_20d_profitability_after_fee_p50": rolling.get("p50") if isinstance(rolling.get("p50"), (int, float)) else None,
         "rolling_20d_profitability_after_fee_source": str(rolling.get("source") or "") if isinstance(rolling, dict) else "",
         "position_holding_days": dict(holding) if isinstance(holding, dict) else {},
@@ -334,76 +376,6 @@ def _extract_compare_summary_from_training_entry(entry: dict[str, Any] | None) -
         "approx_window_profitability_after_fee_20d_window_min_days": 18,
         "approx_window_profitability_after_fee_20d_window_max_days": 22,
     }
-
-
-def _extract_20d_training_result(results: dict[str, Any], trader_type: str) -> tuple[int | None, Any]:
-    key = f"{trader_type}__20"
-    node = results.get(key) if isinstance(results.get(key), dict) else None
-    if not isinstance(node, dict):
-        return None, None
-    candidate = node.get("candidate") if isinstance(node.get("candidate"), dict) else {}
-    metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
-    if bool(metrics.get("success")) and metrics.get("total_return") is not None:
-        return 20, metrics.get("total_return")
-    return 20, None
-
-
-def _build_training_window_rows(
-    entries: dict[str, dict[str, Any]],
-    offline_eval_payload: dict[str, Any] | None,
-) -> list[dict[str, Any]]:
-    results = (
-        offline_eval_payload.get("results")
-        if isinstance(offline_eval_payload, dict) and isinstance(offline_eval_payload.get("results"), dict)
-        else {}
-    )
-    rows: list[dict[str, Any]] = []
-    for trader_type in ("stable", "trend", "opportunistic", "explorer"):
-        entry = entries.get(trader_type) if isinstance(entries, dict) else None
-        metadata = entry.get("metadata") if isinstance(entry, dict) and isinstance(entry.get("metadata"), dict) else {}
-        compare_summary = _extract_compare_summary_from_training_entry(entry)
-        short_window_days, short_return = _extract_20d_training_result(results, trader_type)
-        has_training_entry = isinstance(entry, dict) and bool(entry)
-        has_long_result = compare_summary.get("profitability_mean") is not None or compare_summary.get("profitability_after_fee") is not None
-        has_recent_result = (
-            compare_summary.get("recent_profitability_mean") is not None
-            or compare_summary.get("recent_profitability_after_fee") is not None
-        )
-        has_20d_result = short_return is not None
-        if not has_training_entry:
-            data_status = "缺训练记录"
-        elif has_long_result or has_recent_result or has_20d_result:
-            data_status = "已评估"
-        else:
-            data_status = "训练有记录但窗口结果缺失"
-        rows.append(
-            {
-                "Trader": trader_type,
-                "数据状态": data_status,
-                "run_id": str((entry or {}).get("run_id") or "-"),
-                "观察版本": str(metadata.get("observation_schema_version") or "-"),
-                "滚动20日真钱能力（中位）": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_p50")),
-                "滚动20日真钱能力（均值）": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_mean")),
-                "滚动20日样本数": (
-                    int((compare_summary.get("rolling_20d_profitability_after_fee") or {}).get("sample_count") or 0)
-                    if isinstance(compare_summary.get("rolling_20d_profitability_after_fee"), dict)
-                    else "-"
-                ),
-                "实际持仓中位数": _format_days(
-                    (compare_summary.get("position_holding_days") or {}).get("p50")
-                    if isinstance(compare_summary.get("position_holding_days"), dict)
-                    else None
-                ),
-                "实际持仓均值": _format_days(
-                    (compare_summary.get("position_holding_days") or {}).get("mean")
-                    if isinstance(compare_summary.get("position_holding_days"), dict)
-                    else None
-                ),
-                "最近20交易日正式离线收益": _format_pct(short_return),
-                "离线评估窗口": int(short_window_days) if short_window_days is not None else "-",
-            }
-        )
-    return rows
 
 
 def _pick_offline_eval_item(results: dict[str, Any], trader_type: str) -> tuple[int | None, dict[str, Any] | None]:
@@ -623,9 +595,17 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         else {}
     )
     batch_report_path = runtime_root_path / "tmp" / "rl_training_batch_last.json"
+    effective_batch_report_path = Path(str(latest_batch.get("_report_path") or "")).resolve() if str(latest_batch.get("_report_path") or "").strip() else batch_report_path
+    manual_training_status, manual_training_status_reason = _derive_manual_training_status(
+        latest_batch=latest_batch,
+        active_training_tasks=[item for item in active_training_tasks if isinstance(item, dict)],
+        report_path=effective_batch_report_path if _path_exists(effective_batch_report_path) else batch_report_path,
+    )
 
     manual_training_summary = {
-        "status": str(latest_batch.get("status") or "missing"),
+        "status": manual_training_status,
+        "status_raw": str(latest_batch.get("status") or "missing"),
+        "status_reason": manual_training_status_reason,
         "report_path": str(latest_batch.get("_report_path") or "runtime_data/tmp/rl_training_batch_last.json"),
         "report_exists": bool(
             _path_exists(Path(str(latest_batch.get("_report_path") or "")))
@@ -653,7 +633,6 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         "incumbent_registry_updated_at": _normalize_iso_text((incumbent_registry or {}).get("updated_at_utc")),
         "incumbent_rows": _build_incumbent_rows(incumbent_registry),
         "latest_training_rows": _build_latest_training_rows(latest_training_entries),
-        "training_window_rows": _build_training_window_rows(latest_training_entries, offline_eval_payload),
         "active_training_rows": _build_active_training_rows([item for item in active_training_tasks if isinstance(item, dict)]),
         "manual_training": dict(manual_training_summary),
         "offline_eval_rows": _build_offline_eval_rows(offline_eval_payload),

@@ -105,6 +105,15 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
         return {}
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _dict_value_or_empty(mapping: dict[str, Any], key: str) -> dict[str, Any]:
+    value = mapping.get(key)
+    return dict(value) if isinstance(value, dict) else {}
+
+
 def _load_research_trading_policy_override(
     *,
     override_path: str | None,
@@ -307,6 +316,56 @@ def _inspect_plan_coverage(*, plan_root: Path, trading_days: list[str], trader_t
     }
 
 
+def _build_fairness_window_qualification(
+    *,
+    alignment_mode: str,
+    window_sampling: str,
+    horizons: list[int],
+    coverage_after: dict[str, Any],
+) -> dict[str, Any]:
+    expected_days = int(coverage_after.get("trading_days_expected") or 0)
+    complete_days = int(coverage_after.get("trading_days_complete_for_all_traders") or 0)
+    missing_days = int(coverage_after.get("missing_days_union_count") or 0)
+    required_for_replace = bool(
+        alignment_mode == "formal-current"
+        and window_sampling == "latest_only"
+        and horizons == [25]
+    )
+    full_coverage = bool(expected_days > 0 and complete_days == expected_days and missing_days == 0)
+    if not required_for_replace:
+        return {
+            "status": "not_applicable",
+            "can_be_used_for_replace_decision": False,
+            "required_for_replace_decision": False,
+            "reason": "not_current_fair25d_replace_compare",
+            "expected_trading_days": int(expected_days),
+            "complete_trading_days": int(complete_days),
+            "missing_days_union_count": int(missing_days),
+            "facts_only": True,
+        }
+    if full_coverage:
+        return {
+            "status": "ok",
+            "can_be_used_for_replace_decision": True,
+            "required_for_replace_decision": True,
+            "reason": "full_coverage_current_fair25d",
+            "expected_trading_days": int(expected_days),
+            "complete_trading_days": int(complete_days),
+            "missing_days_union_count": int(missing_days),
+            "facts_only": True,
+        }
+    return {
+        "status": "insufficient_coverage",
+        "can_be_used_for_replace_decision": False,
+        "required_for_replace_decision": True,
+        "reason": "current_fair25d_requires_full_coverage",
+        "expected_trading_days": int(expected_days),
+        "complete_trading_days": int(complete_days),
+        "missing_days_union_count": int(missing_days),
+        "facts_only": True,
+    }
+
+
 def _summarize_backfill_result(*, result: object, replay_mode: str, dry_run: bool) -> dict[str, Any]:
     if result is None:
         return {
@@ -377,14 +436,10 @@ def _refresh_derived_reports() -> dict[str, Any]:
 
 def _build_stock_selector_snapshot() -> dict[str, Any]:
     registry = get_stock_selector_config_registry(bootstrap=True)
-    current = registry.get_current("global") or {}
-    config = current.get("config") if isinstance(current.get("config"), dict) else {}
-    metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
-    model_paths = (
-        dict(config.get("lgbm_ranker_model_paths") or {})
-        if isinstance(config.get("lgbm_ranker_model_paths"), dict)
-        else {}
-    )
+    current = _dict_or_empty(registry.get_current("global"))
+    config = _dict_value_or_empty(current, "config")
+    metadata = _dict_value_or_empty(current, "metadata")
+    model_paths = _dict_value_or_empty(config, "lgbm_ranker_model_paths")
     existing_model_paths: dict[str, str] = {}
     missing_model_paths: dict[str, str] = {}
     for trader_type, raw_path in model_paths.items():
@@ -415,12 +470,12 @@ def _build_stock_selector_snapshot() -> dict[str, Any]:
 
 def _build_rl_incumbents_snapshot(*, trader_types: list[str]) -> dict[str, Any]:
     payload = _read_json_dict(RL_INCIDENCE_REGISTRY_PATH)
-    incumbents = payload.get("incumbents") if isinstance(payload.get("incumbents"), dict) else {}
+    incumbents = _dict_value_or_empty(payload, "incumbents")
     requested = [item for item in trader_types if str(item) != "default"]
     by_trader: dict[str, Any] = {}
     missing_traders: list[str] = []
     for trader_type in requested:
-        node = incumbents.get(str(trader_type)) if isinstance(incumbents.get(str(trader_type)), dict) else {}
+        node = _dict_value_or_empty(incumbents, str(trader_type))
         artifact_id = str(node.get("artifact_id") or "").strip()
         manifest_path_str = str(node.get("manifest_path") or "").strip()
         manifest_path = Path(manifest_path_str) if manifest_path_str else None
@@ -523,8 +578,8 @@ def _resolve_trader_rl_serving_registry_path(
 
 def _validate_current_incumbents(snapshot: dict[str, Any]) -> list[str]:
     issues: list[str] = []
-    stock_selector = snapshot.get("stock_selector") if isinstance(snapshot.get("stock_selector"), dict) else {}
-    rl_incumbents = snapshot.get("rl_incumbents") if isinstance(snapshot.get("rl_incumbents"), dict) else {}
+    stock_selector = _dict_value_or_empty(snapshot, "stock_selector")
+    rl_incumbents = _dict_value_or_empty(snapshot, "rl_incumbents")
     if str(stock_selector.get("status") or "") != "ok":
         if not stock_selector.get("model_paths"):
             issues.append("stock_selector_current_model_paths_missing")
@@ -571,8 +626,9 @@ def build_request_fingerprint(
     }
     incumbents_digest = None
     if isinstance(current_incumbents_snapshot, dict) and current_incumbents_snapshot:
-        selector = current_incumbents_snapshot.get("stock_selector") if isinstance(current_incumbents_snapshot.get("stock_selector"), dict) else {}
-        rl = current_incumbents_snapshot.get("rl_incumbents") if isinstance(current_incumbents_snapshot.get("rl_incumbents"), dict) else {}
+        selector = _dict_value_or_empty(current_incumbents_snapshot, "stock_selector")
+        rl = _dict_value_or_empty(current_incumbents_snapshot, "rl_incumbents")
+        rl_by_trader = _dict_value_or_empty(rl, "by_trader")
         incumbents_digest = {
             "selector": {
                 "version_id": str(selector.get("version_id") or ""),
@@ -580,10 +636,10 @@ def build_request_fingerprint(
             },
             "rl": {
                 trader_type: {
-                    "artifact_id": str((row or {}).get("artifact_id") or ""),
-                    "manifest_path": str((row or {}).get("manifest_path") or ""),
+                    "artifact_id": str(row.get("artifact_id") or ""),
+                    "manifest_path": str(row.get("manifest_path") or ""),
                 }
-                for trader_type, row in sorted((rl.get("by_trader") or {}).items())
+                for trader_type, row in sorted(rl_by_trader.items())
                 if isinstance(row, dict)
             },
         }
@@ -691,7 +747,7 @@ def build_historical_account_config_for_replay_day(
     account_config: dict[str, Any] = {
         "as_of_date": str(as_of_date),
         "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
-        "source": "ssot(runtime_data/accounting/account_snapshot_history)",
+        "source": f"ssot({snapshot_history_dir.as_posix()})",
         "positions_schema_version": "account_positions_v1",
         "total_value": float(_to_float(snapshot.get("current_portfolio_value"), 0.0)),
         "cash": float(_to_float(snapshot.get("cash"), 0.0)),
@@ -1195,7 +1251,20 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         _write_report_artifacts(report=out, request=request)
         return out
 
-    if replay_mode == "rebuild_all_with_current_incumbents":
+    if replay_mode == "rebuild_all_with_current_incumbents" and alignment_mode == "formal-current":
+        account_snapshot_root_raw = str(request.account_snapshot_root or "").strip()
+        if not account_snapshot_root_raw:
+            out["status"] = "error"
+            out["reason"] = "account_snapshot_root_required_for_rebuild_all_with_current_incumbents"
+            out["results"]["account_snapshot_root_guard"] = {
+                "status": "blocked",
+                "replay_mode": replay_mode,
+                "alignment_mode": alignment_mode,
+                "required_account_snapshot_root": "explicit_research_account_snapshot_root",
+                "facts_only": True,
+            }
+            _write_report_artifacts(report=out, request=request)
+            return out
         current_incumbents_snapshot = (
             dict(current_incumbents_snapshot_override)
             if isinstance(current_incumbents_snapshot_override, dict)
@@ -1361,6 +1430,12 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             trader_types=trader_types,
         )
         out["results"]["plan_coverage_after"] = coverage_after
+        out["results"]["fairness_window_qualification"] = _build_fairness_window_qualification(
+            alignment_mode=alignment_mode,
+            window_sampling=window_sampling,
+            horizons=horizons,
+            coverage_after=coverage_after,
+        )
 
         complete_days = [
             day_str

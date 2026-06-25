@@ -37,12 +37,23 @@ class _FundamentalAnalyzer(Protocol):
     pass
 
 
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, str | bytes | int | float):
+        return float(default)
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
 def _compute_equivalent_return_for_trading_days(
     *,
     total_return: object,
     full_window_trading_days: int,
     target_trading_days: int,
 ) -> float | None:
+    if not isinstance(total_return, str | bytes | int | float):
+        return None
     try:
         total = float(total_return)
         full_days = int(full_window_trading_days)
@@ -87,20 +98,21 @@ def _build_quality_gate_payload(
     min_profitability: float,
     min_win_rate: float,
 ) -> tuple[bool, list[str], dict[str, Any]]:
-    profitability_mean = float(eval_metrics.get("profitability_mean") or 0)
-    win_rate_mean = float(eval_metrics.get("win_rate_mean") or 0)
+    profitability_mean = _float_or_default(eval_metrics.get("profitability_mean"))
+    win_rate_mean = _float_or_default(eval_metrics.get("win_rate_mean"))
     quality_reasons: list[str] = []
     if profitability_mean < float(min_profitability):
         quality_reasons.append("profitability_below_min")
     if win_rate_mean < float(min_win_rate):
         quality_reasons.append("win_rate_below_min")
     quality_passed = profitability_mean >= float(min_profitability) and win_rate_mean >= float(min_win_rate)
-    positive_day_rate_mean = float(
-        eval_metrics.get("positive_day_rate_mean")
-        if eval_metrics.get("positive_day_rate_mean") is not None
+    positive_day_rate_raw = eval_metrics.get("positive_day_rate_mean")
+    positive_day_rate_mean = (
+        _float_or_default(positive_day_rate_raw)
+        if positive_day_rate_raw is not None
         else win_rate_mean
     )
-    trade_win_rate_mean = float(eval_metrics.get("trade_win_rate_mean") or 0.0)
+    trade_win_rate_mean = _float_or_default(eval_metrics.get("trade_win_rate_mean"))
     return quality_passed, quality_reasons, {
         "passed": bool(quality_passed),
         "reasons": list(quality_reasons),
@@ -236,11 +248,8 @@ def _build_post_eval_gate_and_compare_payloads(
             trader_window_band_eval_summaries[str(key)]["max_window_days"] = int(payload.get("max_window_days") or 0)
             trader_window_band_eval_summaries[str(key)]["member_window_days"] = list(payload.get("member_window_days") or [])
     challenger_compare_summary["trader_window_band_eval_summaries"] = dict(trader_window_band_eval_summaries)
-    band_20d_summary = (
-        trader_window_band_eval_summaries.get("band_20d")
-        if isinstance(trader_window_band_eval_summaries.get("band_20d"), dict)
-        else {}
-    )
+    raw_band_20d_summary = trader_window_band_eval_summaries.get("band_20d")
+    band_20d_summary = dict(raw_band_20d_summary) if isinstance(raw_band_20d_summary, dict) else {}
     approx_window_profitability_after_fee_20d, approx_window_profitability_after_fee_20d_source = (
         _resolve_band_profitability_proxy(
             band_20d_summary,
@@ -257,9 +266,10 @@ def _build_post_eval_gate_and_compare_payloads(
     challenger_compare_summary["approx_window_profitability_after_fee_20d_window_max_days"] = int(
         band_20d_summary.get("max_window_days") or 22
     )
+    raw_rolling_20d_payload = eval_metrics.get("rolling_20d_profitability_after_fee")
     rolling_20d_payload = (
-        eval_metrics.get("rolling_20d_profitability_after_fee")
-        if isinstance(eval_metrics.get("rolling_20d_profitability_after_fee"), dict)
+        dict(raw_rolling_20d_payload)
+        if isinstance(raw_rolling_20d_payload, dict)
         else {}
     )
     if not rolling_20d_payload:
@@ -269,14 +279,9 @@ def _build_post_eval_gate_and_compare_payloads(
                 metrics_list=[dict(item) for item in episode_metrics if isinstance(item, dict)]
             )
     challenger_compare_summary["rolling_20d_profitability_after_fee"] = dict(rolling_20d_payload or {})
-    if isinstance(rolling_20d_payload.get("mean"), (int, float)):
-        challenger_compare_summary["rolling_20d_profitability_after_fee_mean"] = float(
-            rolling_20d_payload.get("mean")
-        )
-    if isinstance(rolling_20d_payload.get("p50"), (int, float)):
-        challenger_compare_summary["rolling_20d_profitability_after_fee_p50"] = float(
-            rolling_20d_payload.get("p50")
-        )
+    rolling_20d_p50 = rolling_20d_payload.get("p50")
+    if isinstance(rolling_20d_p50, (int, float)):
+        challenger_compare_summary["rolling_20d_profitability_after_fee_p50"] = float(rolling_20d_p50)
     challenger_compare_summary["rolling_20d_profitability_after_fee_source"] = str(
         rolling_20d_payload.get("source") or ""
     )
@@ -694,10 +699,12 @@ def _build_reward_decomposition_report_payload(
 ) -> dict[str, Any]:
     ad0 = eval_metrics.get("action_diagnostics") if isinstance(eval_metrics, dict) else None
     ad0 = ad0 if isinstance(ad0, dict) else {}
-    ad0_state = ad0.get("diagnostics_state") if isinstance(ad0.get("diagnostics_state"), dict) else {}
+    raw_ad0_state = ad0.get("diagnostics_state")
+    ad0_state = dict(raw_ad0_state) if isinstance(raw_ad0_state, dict) else {}
     te0 = ad0.get("trade_execution") if isinstance(ad0, dict) else None
     te0 = te0 if isinstance(te0, dict) else {}
-    cost_diag0 = eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics.get("cost_diagnostics"), dict) else {}
+    raw_cost_diag0 = eval_metrics.get("cost_diagnostics")
+    cost_diag0 = dict(raw_cost_diag0) if isinstance(raw_cost_diag0, dict) else {}
     cost_diag_status = str(cost_diag0.get("status") or ("missing" if not cost_diag0 else "ready"))
     action_diag_status = str(ad0_state.get("status") or ad0.get("status") or ("missing" if not ad0 else "ready"))
     reward_report_notes: list[str] = []
@@ -705,10 +712,11 @@ def _build_reward_decomposition_report_payload(
         reward_report_notes.append(f"cost_diagnostics_status={cost_diag_status}")
     if action_diag_status not in {"ready", "not_applicable"}:
         reward_report_notes.append(f"action_diagnostics_status={action_diag_status}")
-    positive_day_rate_mean = float(
-        eval_metrics.get("positive_day_rate_mean")
-        if eval_metrics.get("positive_day_rate_mean") is not None
-        else (eval_metrics.get("win_rate_mean") or 0.0)
+    positive_day_rate_raw = eval_metrics.get("positive_day_rate_mean")
+    positive_day_rate_mean = (
+        _float_or_default(positive_day_rate_raw)
+        if positive_day_rate_raw is not None
+        else _float_or_default(eval_metrics.get("win_rate_mean"))
     )
     reward_mode_eff = str(reward_mode_effective)
     fee_reward_enabled = bool(reward_mode_uses_rate_only_fee_reward_fn(reward_mode_eff))
@@ -776,11 +784,16 @@ def _build_reward_knob_influence_audit_payload(
     reward_report0 = dict(reward_decomposition_report or {}) if isinstance(reward_decomposition_report, dict) else {}
     reward_params0 = dict(reward_params_effective or {}) if isinstance(reward_params_effective, dict) else {}
     algo_cfg0 = dict(algo_cfg_effective or {}) if isinstance(algo_cfg_effective, dict) else {}
-    cost_proxy0 = reward_report0.get("cost_proxy") if isinstance(reward_report0.get("cost_proxy"), dict) else {}
-    turnover_proxy0 = cost_proxy0.get("turnover_proxy") if isinstance(cost_proxy0.get("turnover_proxy"), dict) else {}
-    invalid_proxy0 = cost_proxy0.get("invalid_action") if isinstance(cost_proxy0.get("invalid_action"), dict) else {}
-    episode_metrics0 = eval_metrics.get("episode_metrics") if isinstance(eval_metrics.get("episode_metrics"), list) else []
-    risk_response0 = eval_metrics.get("risk_response_diagnostics") if isinstance(eval_metrics.get("risk_response_diagnostics"), dict) else {}
+    raw_cost_proxy0 = reward_report0.get("cost_proxy")
+    cost_proxy0 = dict(raw_cost_proxy0) if isinstance(raw_cost_proxy0, dict) else {}
+    raw_turnover_proxy0 = cost_proxy0.get("turnover_proxy")
+    turnover_proxy0 = dict(raw_turnover_proxy0) if isinstance(raw_turnover_proxy0, dict) else {}
+    raw_invalid_proxy0 = cost_proxy0.get("invalid_action")
+    invalid_proxy0 = dict(raw_invalid_proxy0) if isinstance(raw_invalid_proxy0, dict) else {}
+    raw_episode_metrics0 = eval_metrics.get("episode_metrics")
+    episode_metrics0 = list(raw_episode_metrics0) if isinstance(raw_episode_metrics0, list) else []
+    raw_risk_response0 = eval_metrics.get("risk_response_diagnostics")
+    risk_response0 = dict(raw_risk_response0) if isinstance(raw_risk_response0, dict) else {}
 
     def _episode_metric_mean(metric_key: str) -> float | None:
         vals: list[float] = []

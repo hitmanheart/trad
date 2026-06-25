@@ -36,10 +36,11 @@ def test_run_optuna_research_once_prefers_aligned_trial_when_secondary_acceptanc
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -64,7 +65,6 @@ def test_run_optuna_research_once_prefers_aligned_trial_when_secondary_acceptanc
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": objective,
-                                    "rolling_20d_profitability_after_fee_mean": objective - 0.01,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -96,7 +96,6 @@ def test_run_optuna_research_once_prefers_aligned_trial_when_secondary_acceptanc
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": objective,
-                        "mean": objective - 0.01,
                     }
                 }
             },
@@ -127,6 +126,7 @@ def test_run_optuna_research_once_prefers_aligned_trial_when_secondary_acceptanc
         symbols=[],
         objective_mode="formal_anchor_v1",
         secondary_acceptance_mode="holding_band_guard_v1",
+        as_of_date="2026-06-22",
     )
 
     assert summary["best_objective_trial"]["trial_number"] == 0
@@ -152,10 +152,11 @@ def test_run_optuna_research_once_formal_delta_anchor_prefers_positive_incumbent
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -180,7 +181,6 @@ def test_run_optuna_research_once_formal_delta_anchor_prefers_positive_incumbent
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": challenger_abs,
-                                    "rolling_20d_profitability_after_fee_mean": challenger_abs - 0.01,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -193,7 +193,6 @@ def test_run_optuna_research_once_formal_delta_anchor_prefers_positive_incumbent
                                 },
                                 "incumbent_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": 0.18,
-                                    "rolling_20d_profitability_after_fee_mean": 0.18,
                                 },
                                 "model_gate_score_delta": -1.0 if trial_number == 0 else 1.5,
                                 "model_gate_metric_breakdown": {
@@ -222,7 +221,6 @@ def test_run_optuna_research_once_formal_delta_anchor_prefers_positive_incumbent
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": challenger_abs,
-                        "mean": challenger_abs - 0.01,
                     }
                 }
             },
@@ -252,6 +250,7 @@ def test_run_optuna_research_once_formal_delta_anchor_prefers_positive_incumbent
         base_seed=123,
         symbols=[],
         objective_mode="formal_delta_anchor_v1",
+        as_of_date="2026-06-22",
     )
 
     assert summary["best_objective_trial"]["trial_number"] == 1
@@ -277,10 +276,11 @@ def test_run_optuna_research_once_prefers_drawdown_guard_passed_trial_when_enabl
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -306,7 +306,6 @@ def test_run_optuna_research_once_prefers_drawdown_guard_passed_trial_when_enabl
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": objective,
-                                    "rolling_20d_profitability_after_fee_mean": objective - 0.01,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -354,7 +353,6 @@ def test_run_optuna_research_once_prefers_drawdown_guard_passed_trial_when_enabl
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": objective,
-                        "mean": objective - 0.01,
                     }
                 }
             },
@@ -385,6 +383,7 @@ def test_run_optuna_research_once_prefers_drawdown_guard_passed_trial_when_enabl
         symbols=[],
         objective_mode="formal_anchor_v1",
         secondary_acceptance_mode="holding_drawdown_guard_v1",
+        as_of_date="2026-06-22",
     )
 
     assert summary["best_objective_trial"]["trial_number"] == 0
@@ -411,10 +410,11 @@ def test_run_optuna_research_once_prefers_secondary_proxy_trial_when_no_full_pas
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -439,7 +439,6 @@ def test_run_optuna_research_once_prefers_secondary_proxy_trial_when_no_full_pas
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": 0.18 if trial_number == 0 else 0.17,
-                                    "rolling_20d_profitability_after_fee_mean": 0.17 if trial_number == 0 else 0.16,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -453,7 +452,6 @@ def test_run_optuna_research_once_prefers_secondary_proxy_trial_when_no_full_pas
                                 },
                                 "incumbent_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": 0.19,
-                                    "rolling_20d_profitability_after_fee_mean": 0.18,
                                     "max_drawdown_mean": -0.09,
                                 },
                                 "model_gate_metric_breakdown": {
@@ -491,7 +489,6 @@ def test_run_optuna_research_once_prefers_secondary_proxy_trial_when_no_full_pas
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": 0.18 if trial_number == 0 else 0.17,
-                        "mean": 0.17 if trial_number == 0 else 0.16,
                     }
                 }
             },
@@ -522,6 +519,7 @@ def test_run_optuna_research_once_prefers_secondary_proxy_trial_when_no_full_pas
         symbols=[],
         objective_mode="formal_delta_anchor_v1",
         secondary_acceptance_mode="holding_drawdown_guard_v1",
+        as_of_date="2026-06-22",
     )
 
     assert summary["best_objective_trial"]["trial_number"] == 0
@@ -546,10 +544,11 @@ def test_run_optuna_research_once_secondary_proxy_penalizes_formal_quality_failu
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -577,7 +576,6 @@ def test_run_optuna_research_once_secondary_proxy_penalizes_formal_quality_failu
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": objective,
-                                    "rolling_20d_profitability_after_fee_mean": objective,
                                     "profitability_after_fee": after_fee,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
@@ -622,7 +620,6 @@ def test_run_optuna_research_once_secondary_proxy_penalizes_formal_quality_failu
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": objective,
-                        "mean": objective,
                     },
                     "buy_execution_diagnostics": {
                         "buy_request_count_mean": 100.0,
@@ -660,6 +657,7 @@ def test_run_optuna_research_once_secondary_proxy_penalizes_formal_quality_failu
         symbols=[],
         objective_mode="formal_anchor_v1",
         secondary_acceptance_mode="formal_quality_guard_v2",
+        as_of_date="2026-06-22",
     )
 
     assert summary["best_objective_trial"]["trial_number"] == 0

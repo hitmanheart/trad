@@ -10,7 +10,7 @@
 
 - Web `RL训练总览` 页只聚合已有 RL 正式事实，不新增第二套训练评估中心。
 - 固定读法：当前正式冠军 -> 最近训练 -> 正式赚钱证据 -> 分层辅助证据 -> RL 归因 -> 云端训练后复盘。
-- 训练结果窗口读法：主结果看 `滚动20日真钱能力（中位）/（均值）`，`最近20交易日正式离线收益` 用来看最近一个正式 `20` 交易日窗口里的单段表现；它更像"最近这一段打得怎么样"，不替代长期主评估结论。
+- 训练结果窗口读法：主结果只看 `滚动20日真钱能力（中位）`；若要判断当前模型是否值得替换正式冠军，必须继续去看近期连续交易日 `25d` 同窗的 `formal-current` 公平 compare，不再把 `最近20交易日正式离线收益` 当主读法。
 - 本页用于判断"最近 RL 是否更强、问题更像在哪层"，不负责触发训练、晋升冠军或重算赚钱指标。
 
 ## 0.1）与 `RL_MAINLINE_GUIDE.md` 的关系（当前必须记住）
@@ -163,9 +163,9 @@
     - 当前允许留痕：`promotion_decision.incumbent_profitability_metric_used`
   - 正式期望值
     - 优先应看到：`rolling_20d_profitability_after_fee_p50`
-    - 其次允许：`rolling_20d_profitability_after_fee.mean`
-    - 只有滚动 20d 指标缺失时，才允许回退：`profitability_after_fee`
-    - 再缺失时才允许回退：`profitability_mean`
+    - 若缺失，应直接视为缺证，不再回退 `rolling_20d_profitability_after_fee.mean`
+    - 也不再回退：`profitability_after_fee`
+    - 也不再回退：`profitability_mean`
   - 人话：正式主门和 compare 解释层都应先看"20 个交易日滚动后的费后收益"，避免被整窗总收益掩盖掉近期真实晋级质量。
 
 - 观察点 3：训练后复盘闭环

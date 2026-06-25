@@ -19,7 +19,7 @@
   - `max_drawdown / win_rate / RAR / turnover_cost` 也按 trader `primary window` 读取
   - `soft_tol + hard_cap + compensation` 回撤联动门
   - 旧 `120d recent market window` 已退役为历史口径，只允许按 `business_advisory` 只读提示理解，不再作为正式硬门
-  - 当前训练课程统一按 `window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`；`25d` 同窗公平确认单独属于 compare / formal reference
+  - 当前训练课程统一按 `window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`；`25d` 同窗公平确认单独属于 compare / formal reference，且默认取最近可获得的连续交易日 `25d` 窗口
   - 历史 `730d long horizon` 只允许按旧 run 的 manifest metadata 追溯理解，不得再当成当前训练课程 reference
   - 对历史 run 的只读重判统一走 `tools/replay_model_gate_v3.py`
 
@@ -106,6 +106,26 @@
 - challenger 研究 / 挑战阶段的方法入口：`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`。
 - 正式训练与验收入口：`tools/run_rl_training_from_schedule.py`、`tools/run_trader_plan_export_once.py`、`tools/run_weekend_offline_eval_once.py`。
 - 历史文档：`fix-rl-3.md / fix-rl-4.md` 只作历史背景，不再作为根目录活跃主线。
+
+## 6.1）恢复 `/goal` 的当前统一口径
+
+- 可以恢复 `/goal` 推进，但不应原样沿用旧提示词。
+- 当前恢复 `/goal` 时，至少要同步 6 条事实：
+  - 主研究目标先收口到“先做出同窗、同语义、相对 incumbent 结构性更优、可晋级的 challenger”，`3.5%` 仍保留为中期 research 目标，不再压过 challenger-first 主目标。
+  - 现任冠军与 challenger 的公平 compare，统一使用最近连续交易日 `25d`、`alignment_mode=formal-current`。
+  - 当前正式主收益门只认 `rolling_20d_profitability_after_fee_p50`。
+  - `rolling_20d_profitability_after_fee.mean` 已退役，不再作为主读法、常规读板或默认 compare 指标。
+  - `20d total_return` 已退出主读法，不再把 incumbent 历史 `20d` 结果当永久公平基线。
+  - `explorer` 是当前 4 个 trader 里的最弱项，恢复 `/goal` 时默认优先聚焦 `explorer challenger-first` 研究。
+- 当前 active run 若已处于 `stale_running_without_active_task` 或等价悬挂状态，只能作为中断事实，不得再当作有效进行中的 active evidence。
+- 恢复 `/goal` 时，若仍要开长跑，开跑前必须先说明：
+  - 本轮目的；
+  - 为什么现在跑；
+  - 训练量为何合适；
+  - 通过标准；
+  - 失败标准。
+- 人话：
+  - 现在可以继续 `/goal`，但要先把目标词从“直接冲 3.5%”改成“先做出能在当前同窗公平 compare 下打赢 incumbent 的 challenger，再看它能不能继续逼近 3.5%”。
 
 ## 7）停止条件
 - 若 README / PROJECT_CONTRACTS / howto / 归档文档都已指向本文档，则视为接班完成。

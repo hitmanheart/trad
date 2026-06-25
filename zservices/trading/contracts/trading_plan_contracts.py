@@ -16,6 +16,8 @@ from typing import Any
 
 def _try_parse_non_negative_float(value: object) -> tuple[float | None, bool]:
     """best-effort 解析非负数，失败时返回 (None, False)。"""
+    if not isinstance(value, str | bytes | int | float):
+        return None, False
     try:
         parsed = float(value)
     except (TypeError, ValueError):

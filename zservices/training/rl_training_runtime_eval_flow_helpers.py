@@ -121,9 +121,9 @@ def _build_formal_reference_eval_sidecar_contract(
     registry_override_path = sidecar_dir / "trader_rl_serving_registry_override.json"
     generated_plan_root_base = sidecar_dir / "generated_plans"
     # Research-side formal reference is now intentionally a single recent fair-confirm
-    # window, rather than a mixed multi-window bundle. Formal main gate still reads its
-    # own 20d anchor elsewhere; this sidecar only supplies research-only current-formal
-    # compare evidence.
+    # window built from the latest continuous trading-day span, rather than a mixed
+    # multi-window bundle. Formal main gate still reads its own anchor elsewhere; this
+    # sidecar only supplies research-only current-formal compare evidence.
     requested_horizons = [25]
     expected_traders = ["stable", "trend", "opportunistic", "explorer"]
 
@@ -179,6 +179,7 @@ def _build_formal_reference_eval_sidecar_contract(
         "replay_mode": "rebuild_all_with_current_incumbents",
         "window_sampling": "latest_only",
         "alignment_mode": "formal-current",
+        "fair_compare_window_policy": "latest_continuous_trading_days_25",
         "runtime_channel": str(runtime_channel),
         "generated_plan_root_base": str(generated_plan_root_base.as_posix()),
         "trader_rl_serving_registry_override_path": str(registry_override_path.as_posix()),
@@ -418,31 +419,28 @@ def _build_trader_window_band_eval_metrics(
         ("band_20d", "approx20d", (18, 19, 20, 21, 22)),
         ("band_60d", "approx60d", (55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65)),
     ):
-        member_payloads = [
-            trader_window_eval_metrics.get(f"window_{int(day)}d")
-            for day in member_days
-            if isinstance(trader_window_eval_metrics.get(f"window_{int(day)}d"), dict)
-        ]
-        member_metrics = [
-            dict(item.get("metrics") or {})
-            for item in member_payloads
-            if isinstance(item.get("metrics"), dict)
-        ]
-        member_summaries = [
-            _build_eval_summary_payload(
-                eval_metrics=dict(metrics),
-                window_days=int(payload.get("window_days") or 0),
-                label=str(payload.get("label") or ""),
+        member_summaries: list[dict[str, Any]] = []
+        for day in member_days:
+            payload = trader_window_eval_metrics.get(f"window_{int(day)}d")
+            if not isinstance(payload, dict):
+                continue
+            metrics = payload.get("metrics")
+            if not isinstance(metrics, dict):
+                continue
+            member_summaries.append(
+                _build_eval_summary_payload(
+                    eval_metrics=dict(metrics),
+                    window_days=int(payload.get("window_days") or 0),
+                    label=str(payload.get("label") or ""),
+                )
             )
-            for payload, metrics in zip(member_payloads, member_metrics, strict=False)
-        ]
         aggregated_metrics: dict[str, Any] = {"status": "ready", "errors": [], "notes": []}
         for metric_key in numeric_metric_keys:
-            values = [
-                float(summary.get(metric_key))
-                for summary in member_summaries
-                if isinstance(summary.get(metric_key), (int, float))
-            ]
+            values: list[float] = []
+            for summary in member_summaries:
+                raw_value = summary.get(metric_key)
+                if isinstance(raw_value, (int, float)):
+                    values.append(float(raw_value))
             if values:
                 aggregated_metrics[metric_key] = float(sum(values) / float(len(values)))
         profitability_sources = [
@@ -780,9 +778,10 @@ def run_post_training_eval_flow(
         compatibility_signature=dict(compatibility_signature),
     )
     challenger_compare_summary["formal_reference_eval"] = dict(formal_reference_eval_sidecar)
+    raw_evaluation_alignment_review = challenger_compare_summary.get("evaluation_alignment_review")
     evaluation_alignment_review = (
-        dict(challenger_compare_summary.get("evaluation_alignment_review"))
-        if isinstance(challenger_compare_summary.get("evaluation_alignment_review"), dict)
+        dict(raw_evaluation_alignment_review)
+        if isinstance(raw_evaluation_alignment_review, dict)
         else {}
     )
     evaluation_alignment_review["formal_reference_eval_status"] = str(

@@ -205,6 +205,9 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
     market_env = raw.get("market_env_daily_facts") if isinstance(raw.get("market_env_daily_facts"), dict) else {}
     targets = raw.get("market_env_cache_targets") if isinstance(raw.get("market_env_cache_targets"), dict) else {}
     ohlcv_prewarm = raw.get("ohlcv_prewarm") if isinstance(raw.get("ohlcv_prewarm"), dict) else {}
+    compare_baseline_advisory = (
+        raw.get("compare_baseline_advisory") if isinstance(raw.get("compare_baseline_advisory"), dict) else {}
+    )
     market_env_status = str(market_env.get("status") or "").strip()
     market_env_ready = bool(market_env.get("ready"))
     if "ready" not in market_env:
@@ -224,6 +227,10 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
         **_build_selector_quality_quickcheck_summary_fields(raw.get("stock_selection_quality_quickcheck")),
         **_build_ohlcv_prewarm_summary_fields(ohlcv_prewarm),
         **_build_curriculum_window_design_summary_fields(raw.get("curriculum_window_design")),
+        "compare_baseline_advisory_status": str(compare_baseline_advisory.get("status") or ""),
+        "compare_baseline_advisory_reason": str(compare_baseline_advisory.get("reason") or ""),
+        "compare_baseline_advisory_trader_count": int(len(compare_baseline_advisory.get("traders") or [])),
+        "compare_baseline_advisory_summary_line": str(compare_baseline_advisory.get("summary_line") or ""),
     }
 
 
@@ -236,6 +243,7 @@ def _build_training_preflight_bundle(
     plan_input_consistency_preflight: dict[str, Any],
     stock_selection_quality_quickcheck: dict[str, Any],
     ohlcv_prewarm: dict[str, Any],
+    compare_baseline_advisory: dict[str, Any] | None,
     sched_path: Path,
     traders: list[str],
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -247,6 +255,7 @@ def _build_training_preflight_bundle(
         "plan_input_consistency": dict(plan_input_consistency_preflight),
         "stock_selection_quality_quickcheck": dict(stock_selection_quality_quickcheck),
         "ohlcv_prewarm": dict(ohlcv_prewarm),
+        "compare_baseline_advisory": dict(compare_baseline_advisory or {}),
     }
     training_preflight: dict[str, Any] = {
         "facts_only": True,

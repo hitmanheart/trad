@@ -1434,7 +1434,7 @@
    - `60d` 继续保留为持续性参考，不再承担硬拦截职责
    - 正式主收益锚调整为：
      - `rolling_20d_profitability_after_fee_p50`
-     - `rolling_20d_profitability_after_fee.mean`
+     - `rolling_20d_profitability_after_fee.mean` 已退役；缺失 `p50` 时按缺证处理，不再 fallback
      - `eval_profitability_after_fee_20d_equivalent` 已退役；现行实现不再新写出，也不再参与正式门禁/摘要/UI 主链
    - 正式辅助窗口口径调整为“邻域聚合窗口（approx / band windows）”：
      - `band_5d = 4-6d`
@@ -1451,7 +1451,7 @@
    - `avg_monthly_return_20d` 这个名字已经退役，不再作为现行实现口径。
 7. 2026-05-30 收口补充
    - 正式 `model_gate` 已继续收口到“真钱能力优先”：
-     - `rolling_20d_profitability_after_fee_p50 / mean` 作为正式主收益门；
+   - `rolling_20d_profitability_after_fee_p50` 作为正式主收益门；
      - `5d / 10d / 20d / 60d` 邻域窗口只保留为 trader 风格辅助解释，不再承担赚钱硬门；
      - `stable` 的风格辅助口径同步改回更接近 `20d > 10d > 5d`，不再把 `5d` 当成正式主赚钱风格。
 

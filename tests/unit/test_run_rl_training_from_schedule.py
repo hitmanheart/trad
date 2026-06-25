@@ -729,6 +729,119 @@ def test_build_training_preflight_summary_includes_curriculum_window_design_fiel
     assert "stable" in out["curriculum_window_design_summary_line"]
 
 
+def test_build_training_preflight_summary_includes_compare_baseline_advisory_fields() -> None:
+    out = _build_training_preflight_summary(
+        {
+            "index_daily": {"status": "ready", "calendar_gap_days_vs_as_of_date": 0},
+            "market_env_cache_targets": {"index_symbols": ["000001.SH"], "lookback_days": 120},
+            "market_env_daily_facts": {"status": "ready", "ready": True, "effective_source": "cache"},
+            "compare_baseline_advisory": {
+                "status": "warning",
+                "reason": "implicit_registry_compare_baseline_as_of_date_mismatch",
+                "traders": [{"trader_type": "explorer"}],
+                "summary_line": "旧 registry baseline 只算训练内对照，不算当前公平基线",
+            },
+        }
+    )
+
+    assert out["compare_baseline_advisory_status"] == "warning"
+    assert out["compare_baseline_advisory_reason"] == "implicit_registry_compare_baseline_as_of_date_mismatch"
+    assert out["compare_baseline_advisory_trader_count"] == 1
+    assert "当前公平基线" in out["compare_baseline_advisory_summary_line"]
+
+
+def test_build_training_preflight_or_blocked_warns_when_registry_baseline_is_stale_but_implicit(
+    tmp_path, monkeypatch
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    registry_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-06-24T00:00:00Z",
+                "incumbents": {
+                    "explorer": {
+                        "artifact_id": "trader_rl_explorer_old",
+                        "trader_type": "explorer",
+                        "as_of_date": "2026-06-17",
+                        "manifest_path": "/app/runtime_data/training_runs/rl_explorer_old/manifest.json",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"status": "ready", "ready": True, "effective_source": "cache"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_ensure_latest_trading_plan_input_consistency",
+        lambda **kwargs: {
+            "status": "ready",
+            "latest_plan_window_end": "2026-06-22",
+            "stale_plan_inputs": False,
+            "stale_traders": [],
+            "refresh_status": "not_needed",
+            "blocked": False,
+            "summary_line": "",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_build_stock_selection_quality_quickcheck",
+        lambda trader_types: {
+            "status": "ready",
+            "recommended_action": "continue",
+            "stop_training_recommended": False,
+            "severe_traders": [],
+            "warning_traders": [],
+            "summary_line": "",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_prewarm_ohlcv_cache_for_batch",
+        lambda **kwargs: {
+            "status": "skipped",
+            "requested_symbols": 0,
+            "loaded_symbols": 0,
+            "missing_symbols": 0,
+            "wall_seconds": 0.0,
+            "per_trader": {},
+        },
+    )
+
+    training_preflight, blocked = mod._build_training_preflight_or_blocked(
+        args=_build_args(dry_run=False, mode="formal", inner_child_run=False, trader_types="explorer"),
+        sched={"explorer": {"window_days": 80, "recent_adaptation_window_days": 30, "current_market_window_days": 30}},
+        sched_path=Path("config/training_schedule.json"),
+        traders=["explorer"],
+        batch_id="batch_registry_advisory",
+        as_of_date="2026-06-22",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert blocked is None
+    advisory = dict(training_preflight.get("compare_baseline_advisory") or {})
+    assert advisory["status"] == "warning"
+    assert advisory["reason"] == "implicit_registry_compare_baseline_as_of_date_mismatch"
+    assert advisory["traders"][0]["compare_baseline_as_of_date"] == "2026-06-17"
+    assert "25d formal-current" in str(advisory["summary_line"])
+    summary = dict(training_preflight.get("summary") or {})
+    assert summary["compare_baseline_advisory_status"] == "warning"
+    assert summary["compare_baseline_advisory_trader_count"] == 1
+
+
 def test_build_curriculum_window_design_preflight_blocks_tiny_recent_window() -> None:
     out = _build_curriculum_window_design_preflight(
         sched={

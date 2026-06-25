@@ -121,50 +121,60 @@ def test_with_plan_input_seat_state_snapshot_does_not_fallback_to_ledger_when_te
     assert opportunistic_payload.get("candidate_pool") == {"symbols": ["000001.SZ"]}
 
 
-def test_with_plan_input_seat_state_snapshot_fails_fast_when_named_seat_missing_in_ledger() -> None:
-    with pytest.raises(RuntimeError, match="seat_ledger_named_seat_missing:stable"):
-        with_plan_input_seat_state_snapshot(
-            plan_inputs={"stable": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
-            as_of_date="2026-04-10",
-            trader_type="stable",
-            account_config={"seat_ledger": {"path": "runtime_data/accounting/seat_ledger_last.json"}},
-            diagnostics={
-                "team_seat_budget": {
-                    "budget_version": "team_seat_budget_v1",
-                    "seats": {
-                        "stable": {
-                            "status": "active",
-                            "max_new_risk_this_cycle": 0.0,
-                            "deployable_cash": 0.0,
-                            "deployable_cash_limit_value": 25000.0,
-                            "reserved_cash": 0.0,
-                            "constraints_applied": [],
-                            "performance_evidence": {"status": "ok"},
-                        }
-                    },
-                    "evidence_source_summary": {
-                        "seat_ledger": {"status": "ok"},
-                        "account_exposure": {"status": "ok"},
-                        "performance_evidence": {"status": "ok"},
-                        "risk_hard_limits": {"status": "ok"},
-                    },
-                },
-                "team_account_exposure": {
-                    "exposure_version": "team_account_exposure_v1",
-                    "artifacts": {"last_path": "runtime_data/accounting/team_account_exposure_last.json"},
-                },
-            },
-            load_json=lambda path: {
-                "schema_version": 1,
+def test_with_plan_input_seat_state_snapshot_uses_budget_limit_fallback_when_named_seat_missing_in_ledger() -> None:
+    out = with_plan_input_seat_state_snapshot(
+        plan_inputs={"stable": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
+        as_of_date="2026-04-10",
+        trader_type="stable",
+        account_config={"seat_ledger": {"path": "runtime_data/accounting/seat_ledger_last.json"}},
+        diagnostics={
+            "team_seat_budget": {
+                "budget_version": "team_seat_budget_v1",
                 "seats": {
-                    "legacy_unassigned": {
-                        "deployable_cash": 90000.0,
+                    "stable": {
+                        "status": "active",
+                        "max_new_risk_this_cycle": 0.0,
+                        "deployable_cash": 0.0,
+                        "deployable_cash_limit_value": 25000.0,
                         "reserved_cash": 0.0,
-                        "positions": {},
+                        "constraints_applied": [],
+                        "performance_evidence": {"status": "ok"},
                     }
                 },
+                "evidence_source_summary": {
+                    "seat_ledger": {"status": "ok"},
+                    "account_exposure": {"status": "ok"},
+                    "performance_evidence": {"status": "ok"},
+                    "risk_hard_limits": {"status": "ok"},
+                },
             },
-        )
+            "team_account_exposure": {
+                "exposure_version": "team_account_exposure_v1",
+                "artifacts": {"last_path": "runtime_data/accounting/team_account_exposure_last.json"},
+            },
+        },
+        load_json=lambda path: {
+            "schema_version": 1,
+            "seats": {
+                "legacy_unassigned": {
+                    "deployable_cash": 90000.0,
+                    "reserved_cash": 0.0,
+                    "positions": {},
+                }
+            },
+        },
+    )
+
+    default_payload = out.get("default") if isinstance(out.get("default"), dict) else {}
+    portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
+    snapshot = portfolio_context.get("seat_state_snapshot") if isinstance(portfolio_context.get("seat_state_snapshot"), dict) else {}
+    seats = snapshot.get("seats") if isinstance(snapshot.get("seats"), dict) else {}
+    stable = seats.get("stable") if isinstance(seats.get("stable"), dict) else {}
+    evidence = stable.get("evidence_source_summary") if isinstance(stable.get("evidence_source_summary"), dict) else {}
+
+    assert float(stable.get("deployable_cash") or 0.0) == 25000.0
+    assert evidence.get("deployable_cash_source") == "seat_ledger_named_seat_missing_budget_limit_fallback"
+    assert "seat_ledger_named_seat_missing_budget_limit_fallback" in list(stable.get("constraints_applied") or [])
 
 
 def test_with_plan_input_seat_state_snapshot_uses_budget_limit_value_when_named_ledger_exists() -> None:

@@ -746,7 +746,6 @@ def test_apply_training_release_gate_v2_drops_fixed_window_profitability_after_f
             "quality_gate_passed": True,
             "evidence_gate_passed": True,
             "rolling_20d_profitability_after_fee_p50": 0.10,
-            "rolling_20d_profitability_after_fee": {"mean": 0.11},
             "profitability_after_fee": 0.30,
             "recent_profitability_after_fee": 0.05,
             "max_drawdown_mean": -0.10,
@@ -774,7 +773,6 @@ def test_apply_training_release_gate_v2_drops_fixed_window_profitability_after_f
                 "quality_gate_passed": True,
                 "evidence_gate_passed": True,
                 "rolling_20d_profitability_after_fee_p50": 0.08,
-                "rolling_20d_profitability_after_fee": {"mean": 0.09},
                 "profitability_after_fee": 0.24,
                 "recent_profitability_after_fee": 0.03,
                 "max_drawdown_mean": -0.09,
@@ -815,7 +813,6 @@ def test_build_model_gate_metric_breakdown_v2_uses_rolling20_as_primary_profitab
         challenger_summary={
             "trader_type": "trend",
             "rolling_20d_profitability_after_fee_p50": 0.028,
-            "rolling_20d_profitability_after_fee": {"mean": 0.024},
             "profitability_after_fee": 0.45,
             "recent_profitability_after_fee": 0.10,
             "max_drawdown_mean": -0.12,
@@ -832,7 +829,6 @@ def test_build_model_gate_metric_breakdown_v2_uses_rolling20_as_primary_profitab
         incumbent_summary={
             "trader_type": "trend",
             "rolling_20d_profitability_after_fee_p50": 0.020,
-            "rolling_20d_profitability_after_fee": {"mean": 0.018},
             "profitability_after_fee": 0.40,
             "recent_profitability_after_fee": 0.09,
             "max_drawdown_mean": -0.12,
@@ -865,9 +861,11 @@ def test_build_model_gate_metric_breakdown_v2_uses_rolling20_as_primary_profitab
     assert float(secondary_score["max_score"] or 0.0) == pytest.approx(0.0)
     assert float(tertiary_score["max_score"] or 0.0) == pytest.approx(0.0)
     assert str(long_score.get("challenger_source") or "") == "rolling_20d_profitability_after_fee_p50"
-    assert str(recent_score.get("challenger_source") or "") == "rolling_20d_profitability_after_fee.mean"
+    assert str(recent_score.get("challenger_source") or "") == "recent_profitability_after_fee"
+    assert float(recent_score["max_score"] or 0.0) == pytest.approx(0.0)
     assert float(long_score["challenger_score"]) > float(long_score["incumbent_score"])
-    assert float(recent_score["challenger_score"]) > float(recent_score["incumbent_score"])
+    assert float(recent_score["challenger_score"]) == pytest.approx(0.0)
+    assert float(recent_score["incumbent_score"]) == pytest.approx(0.0)
     assert float(challenger_total) > float(incumbent_total)
 
 
@@ -1413,7 +1411,6 @@ def test_apply_training_release_gate_blocks_incumbent_without_weighted_window_su
             "evidence_gate_passed": True,
             "profitability_after_fee": 0.20,
             "rolling_20d_profitability_after_fee_p50": 0.16,
-            "rolling_20d_profitability_after_fee": {"mean": 0.15},
             "recent_profitability_after_fee": 0.05,
             "max_drawdown_mean": -0.10,
             "risk_adjusted_return_mean": 0.88,
@@ -1441,7 +1438,6 @@ def test_apply_training_release_gate_blocks_incumbent_without_weighted_window_su
                 "evidence_gate_passed": True,
                 "profitability_after_fee": 0.30,
                 "rolling_20d_profitability_after_fee_p50": 0.12,
-                "rolling_20d_profitability_after_fee": {"mean": 0.11},
                 "recent_profitability_after_fee": 0.04,
                 "max_drawdown_mean": -0.09,
                 "risk_adjusted_return_mean": 0.70,
@@ -1488,7 +1484,6 @@ def test_apply_training_release_gate_v2_treats_secondary_and_tertiary_windows_as
             "evidence_gate_passed": True,
             "profitability_after_fee": 0.58,
             "rolling_20d_profitability_after_fee_p50": 0.12,
-            "rolling_20d_profitability_after_fee": {"mean": 0.10},
             "recent_profitability_after_fee": 0.06,
             "max_drawdown_mean": -0.08,
             "risk_adjusted_return_mean": 1.12,
@@ -1514,7 +1509,6 @@ def test_apply_training_release_gate_v2_treats_secondary_and_tertiary_windows_as
                 "evidence_gate_passed": True,
                 "profitability_after_fee": 0.36,
                 "rolling_20d_profitability_after_fee_p50": 0.08,
-                "rolling_20d_profitability_after_fee": {"mean": 0.07},
                 "recent_profitability_after_fee": 0.03,
                 "max_drawdown_mean": -0.10,
                 "risk_adjusted_return_mean": 0.82,

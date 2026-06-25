@@ -232,6 +232,10 @@
     - `--objective-mode-by-trader opportunistic:formal_money_primary_v1,explorer:formal_money_primary_v1`
     - `--secondary-acceptance-mode-by-trader opportunistic:formal_quality_guard_v2_wide_v1,explorer:formal_quality_guard_v2_wide_v1`
   - 若当前主线已经明确切到 `explorer-first + challenger-first`，优先看 `docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`，并按其中的 explorer-only 设计卡与 `schedule_overrides_explorer_reconfirm_v1` 方法约束来组织本轮研究；不要再把 `explorer:formal_money_hold_primary_v1 + formal_quality_guard_v2` 当默认起手式。
+  - 若当前问题已经明确是“先做出同窗、同语义下可能打赢 incumbent 的 explorer challenger”，优先改用：
+    - `--param-section-by-trader explorer:schedule_overrides_explorer_challenger_first_v1`
+    - `--selection-artifact-from-candidate-order top24top48_holdout4_currentcg_v1`
+    - 人话：先固定成接近历史强 explorer 的 `24 / 48 / 4` 票池结构，再看当前窗口里能不能先打出 challenger。
   - 若当前证据已经说明 `opportunistic / explorer` 先要围绕已验证成功带做窄搜索，可切到：`schedule_overrides_opportunistic_exec_focus_confirm_v1` / `schedule_overrides_explorer_reconfirm_v1`
   - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json"`
 - 当前 objective / 结果解释：

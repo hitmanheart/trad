@@ -28,6 +28,8 @@ def test_run_production_aligned_replay_forwards_research_override_paths(monkeypa
             "research_demo",
             "--replay-mode",
             "rebuild_all_with_current_incumbents",
+            "--account-snapshot-root",
+            "runtime_data/research_accounts/demo/accounting",
             "--current-incumbents-snapshot-override-path",
             "runtime_data/tmp/pre_pollution_snapshot.json",
             "--trader-rl-serving-registry-override-path",
@@ -40,5 +42,32 @@ def test_run_production_aligned_replay_forwards_research_override_paths(monkeypa
     assert rc == 0
     assert captured["runtime_channel"] == "research_demo"
     assert captured["replay_mode"] == "rebuild_all_with_current_incumbents"
+    assert captured["account_snapshot_root"] == "runtime_data/research_accounts/demo/accounting"
     assert captured["current_incumbents_snapshot_override_path"] == "runtime_data/tmp/pre_pollution_snapshot.json"
     assert captured["trader_rl_serving_registry_override_path"] == "runtime_data/tmp/pre_pollution_registry.json"
+
+
+def test_run_production_aligned_replay_defaults_account_snapshot_root_to_empty(monkeypatch) -> None:
+    mod = importlib.import_module("tools.run_production_aligned_replay")
+    captured: dict[str, object] = {}
+
+    def _fake_generate(**kwargs):
+        captured.update(kwargs)
+        return {"status": "ok", "facts_only": True}
+
+    monkeypatch.setattr(mod, "generate_production_aligned_replay_report", _fake_generate)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_production_aligned_replay.py",
+            "--start-date",
+            "2026-01-05",
+            "--end-date",
+            "2026-01-06",
+        ],
+    )
+
+    rc = mod.main()
+
+    assert rc == 0
+    assert captured["account_snapshot_root"] == ""

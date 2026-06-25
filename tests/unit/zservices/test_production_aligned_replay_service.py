@@ -270,6 +270,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
         trader_types=["default", "stable"],
         replay_mode="rebuild_all_with_current_incumbents",
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=str(runtime_dir / "accounting"),
         generated_plan_root_base=str(generated_root),
         readonly_candidate_shadow_field="effective_scores_rank_based",
         write_reports=False,
@@ -376,6 +377,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_passes_re
         trader_types=["default", "stable"],
         replay_mode="rebuild_all_with_current_incumbents",
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=str(runtime_dir / "accounting"),
         generated_plan_root_base=str(generated_root),
         runtime_channel="research_idle_cash_compare",
         trading_policy_override_path=str(override_path),
@@ -500,7 +502,9 @@ def test_production_aligned_replay_rebuild_all_with_frozen_incumbent_overrides(
     assert report["status"] == "ok"
     assert report["results"]["current_incumbents_snapshot_override"]["status"] == "loaded"
     assert report["results"]["trader_rl_serving_registry_override"]["status"] == "loaded"
-    assert report["results"]["current_incumbents_snapshot"]["rl_incumbents"]["by_trader"]["stable"]["artifact_id"] == "stable_rl_demo"
+    assert report["results"]["current_incumbents_snapshot_override"]["path"].endswith(
+        "override/current_incumbents_snapshot.json"
+    )
     assert generate_calls
     cfg = generate_calls[0]["config"]
     assert cfg is not None
@@ -613,6 +617,7 @@ def test_production_aligned_replay_rebuild_all_freezes_arbitration_weight_smooth
         trader_types=["default", "stable"],
         replay_mode="rebuild_all_with_current_incumbents",
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=str(runtime_dir / "accounting"),
         generated_plan_root_base=str(generated_root),
         readonly_candidate_shadow_field="off",
         write_reports=False,
@@ -721,6 +726,7 @@ def test_production_aligned_replay_prepare_only_stops_after_plan_artifacts(
         trader_types=["default", "stable"],
         replay_mode="rebuild_all_with_current_incumbents",
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=str(runtime_dir / "accounting"),
         generated_plan_root_base=str(generated_root),
         prepare_only=True,
         write_reports=False,
@@ -741,17 +747,18 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_reuses_hi
     import zservices.trading.production_aligned_replay_service as svc
 
     runtime_dir = tmp_path / "runtime_data"
+    custom_account_root = tmp_path / "research_accounts" / "accounting"
     snapshot_root = tmp_path / "snapshots"
     generated_root = tmp_path / "generated"
     snapshot_root.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "accounting" / "account_snapshot_history").mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "accounting" / "seat_ledger_history").mkdir(parents=True, exist_ok=True)
+    (custom_account_root / "account_snapshot_history").mkdir(parents=True, exist_ok=True)
+    (custom_account_root / "seat_ledger_history").mkdir(parents=True, exist_ok=True)
 
     trading_days = ["2026-01-05"]
     for day in trading_days:
         (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
         (
-            runtime_dir / "accounting" / "account_snapshot_history" / f"{day}_account_snapshot.json"
+            custom_account_root / "account_snapshot_history" / f"{day}_account_snapshot.json"
         ).write_text(
             json.dumps(
                 {
@@ -770,7 +777,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_reuses_hi
             encoding="utf-8",
         )
         (
-            runtime_dir / "accounting" / "seat_ledger_history" / f"{day}_seat_ledger.json"
+            custom_account_root / "seat_ledger_history" / f"{day}_seat_ledger.json"
         ).write_text(
             json.dumps(
                 {
@@ -823,6 +830,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_reuses_hi
         trader_types=["default", "stable"],
         replay_mode="rebuild_all_with_current_incumbents",
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=str(custom_account_root),
         generated_plan_root_base=str(generated_root),
         write_reports=False,
         write_history=False,
@@ -834,10 +842,48 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_reuses_hi
     assert isinstance(account_config, dict)
     assert account_config["positions_schema_version"] == "account_positions_v1"
     assert float(account_config["available_cash"]) == 88000.0
+    assert "research_accounts/accounting/account_snapshot_history" in str(account_config.get("source") or "")
+    assert str(account_config.get("source") or "").startswith("ssot(")
     assert str((account_config.get("seat_ledger") or {}).get("path") or "").endswith(
-        "runtime_data/accounting/seat_ledger_history/2026-01-05_seat_ledger.json"
+        "research_accounts/accounting/seat_ledger_history/2026-01-05_seat_ledger.json"
     )
     assert report["results"]["backfill"]["days_with_missing_account_snapshot"] == 0
+
+
+def test_production_aligned_replay_rebuild_all_with_current_incumbents_requires_explicit_account_snapshot_root(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    snapshot_root = tmp_path / "snapshots"
+    generated_root = tmp_path / "generated"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    (snapshot_root / "2026-01-05_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-05",
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        alignment_mode="formal-current",
+        snapshot_root=str(snapshot_root),
+        generated_plan_root_base=str(generated_root),
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "account_snapshot_root_required_for_rebuild_all_with_current_incumbents"
+    guard = report["results"]["account_snapshot_root_guard"]
+    assert guard["status"] == "blocked"
+    assert guard["replay_mode"] == "rebuild_all_with_current_incumbents"
+    assert guard["required_account_snapshot_root"] == "explicit_research_account_snapshot_root"
 
 
 def test_production_aligned_replay_rebuild_all_treats_empty_account_snapshot_as_missing(
@@ -914,6 +960,92 @@ def test_production_aligned_replay_rebuild_all_treats_empty_account_snapshot_as_
     assert report["results"]["backfill"]["days_with_missing_account_snapshot"] == 1
 
 
+def test_production_aligned_replay_marks_incomplete_formal_current_fair25d_as_not_replaceable(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    snapshot_root = tmp_path / "snapshots"
+    generated_root = tmp_path / "generated"
+    runtime_dir = tmp_path / "runtime_data"
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_aligned_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    trading_days = ["2026-01-05", "2026-01-06", "2026-01-07"]
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    for day in trading_days:
+        (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+    write_valid_account_snapshots(runtime_dir, trading_days)
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=list(trading_days), error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(svc, "RUNTIME_DIR", runtime_dir)
+    monkeypatch.setattr(
+        svc,
+        "_build_current_incumbents_snapshot",
+        lambda trader_types: {
+            "stock_selector": {"status": "ok", "model_paths": {"stable": "ok"}},
+            "rl_incumbents": {"status": "ok", "by_trader": {}},
+        },
+    )
+    monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
+    monkeypatch.setattr(
+        svc,
+        "try_build_trading_plan_generation_config_from_ssot",
+        lambda: svc.TradingPlanGenerationConfig(),
+    )
+
+    eval_calls: list[dict[str, Any]] = []
+
+    def _fake_generate(**kwargs):
+        eval_calls.append(dict(kwargs))
+        return {"status": "ok", "summary": "demo", "artifacts": {"history": "runtime_data/demo.json"}}
+
+    monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", _fake_generate)
+
+    def _fake_generate_plan(**kwargs):
+        out_dir = Path(str(kwargs["output_dir"]))
+        if out_dir.name == "2026-01-05":
+            return
+        for trader_type in list(kwargs["trader_types"]):
+            write_plan_file(out_dir.parent, out_dir.name, str(trader_type))
+
+    monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate_plan)
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-07",
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        snapshot_root=str(snapshot_root),
+        account_snapshot_root=str(runtime_dir / "accounting"),
+        generated_plan_root_base=str(generated_root),
+        alignment_mode="formal-current",
+        horizons=[25],
+        window_sampling="latest_only",
+        write_reports=False,
+        write_last=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "ok"
+    qualification = report["results"]["fairness_window_qualification"]
+    assert qualification["status"] == "insufficient_coverage"
+    assert qualification["required_for_replace_decision"] is True
+    assert qualification["can_be_used_for_replace_decision"] is False
+    assert qualification["reason"] == "current_fair25d_requires_full_coverage"
+    assert qualification["expected_trading_days"] == 3
+    assert qualification["complete_trading_days"] == 2
+    assert len(eval_calls) == 1
+    assert eval_calls[0]["window_end"] == "2026-01-07"
+
+
 def test_production_aligned_replay_rebuild_all_records_error_samples(
     tmp_path: Path,
     monkeypatch,
@@ -969,6 +1101,7 @@ def test_production_aligned_replay_rebuild_all_records_error_samples(
         trader_types=["default", "stable"],
         replay_mode="rebuild_all_with_current_incumbents",
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=str(runtime_dir / "accounting"),
         generated_plan_root_base=str(generated_root),
         write_reports=False,
         write_history=False,

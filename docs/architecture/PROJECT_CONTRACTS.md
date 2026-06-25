@@ -2286,14 +2286,13 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - `V1` 当前正式口径：
             - 已按 `4 trader` 独立 `model_gate_profile` 做分层
           - `V2` 当前正式口径：
-            - `model_gate` 主收益门优先消费完整 eval 交易路径上的 `rolling_20d_profitability_after_fee_p50 / mean`
+            - `model_gate` 主收益门优先消费完整 eval 交易路径上的 `rolling_20d_profitability_after_fee_p50`
             - `5d / 10d / 20d / 60d` 只保留为 trader 风格辅助解释，不再承担赚钱硬门
             - 旧 `120d recent market window` 只允许按 `business_advisory` 历史提示理解，不再硬阻断 `current` 替换
-            - 当前统一训练课程改按 `window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`；正式读法统一按 `80+30` 两阶段训练主课程理解，`current_market_window_days=30` 只负责 current-eval/current-market 切片；`25d` 同窗公平确认继续只属于 compare / formal reference
+            - 当前统一训练课程改按 `window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`；正式读法统一按 `80+30` 两阶段训练主课程理解，`current_market_window_days=30` 只负责 current-eval/current-market 切片；`25d` 同窗公平确认继续只属于 compare / formal reference，且默认取最近可获得的连续交易日 `25d` 窗口
             - 历史 `730d long horizon` 只允许按旧 run manifest metadata 追溯理解，不再进入正式 `model_gate`，也不得再被表述成当前训练页主表或当前训练课程 reference
             - 但仍只允许使用现有稳定管线字段：
               - `rolling_20d_profitability_after_fee_p50`
-              - `rolling_20d_profitability_after_fee.mean`
               - 最大回撤
               - 胜率
               - 风险调整收益
@@ -2447,7 +2446,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - preflight 只允许修正同一个 `latest_window_end` 的正式 plan 输入，不得批量刷新历史窗口或写任何 latest/history/manifest 指针。
     - batch 结果保留旧 `result` 字段，同时允许补 `repeat_results / repeat_summary / rl_training_repeats / rl_training_repeat_summary`。
   - RL 晋级比较口径补充（自 `2026-04-12` 起）
-    - `compare_score_weights.profitability` 当前正式优先读 `rolling_20d_profitability_after_fee_p50`，其次 `rolling_20d_profitability_after_fee.mean`；缺失时应明确记为缺证，不得再回退 `profitability_after_fee` 或 `profitability_mean` 冒充当前市场收益锚；可新增 `profitability_metric_used`。
+    - `compare_score_weights.profitability` 当前正式只读 `rolling_20d_profitability_after_fee_p50`；缺失时应明确记为缺证，不得再回退 `rolling_20d_profitability_after_fee.mean`、`profitability_after_fee` 或 `profitability_mean` 冒充当前市场收益锚；可新增 `profitability_metric_used`。
     - 正式 `optimization_context` / manifest metadata 需同时记录 `compare_baseline_run_id` 与 `compare_baseline_as_of_date`；`registry_write_gate` 只允许“challenger 的 `as_of_date` 与 baseline summary 的 `as_of_date` 一致”的比较写入正式 `incumbent registry`，否则必须阻断并留痕 `compare_baseline_as_of_date_mismatch`。
     - 若 `optimization_context` / metadata 已显式提供 `compare_baseline_manifest_path`，则 compare incumbent 必须优先解析该 explicit baseline，不得静默回退成 registry current incumbent；但 warm-start / continue lineage 仍按 `incumbent_artifact_id_before_run` 记录真实父模型。人话：同一天公平对照时，“拿谁来比”和“从谁开始练”可以不是同一个对象，但 compare 那条线必须先尊重显式 baseline。
   - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）。

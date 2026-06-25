@@ -260,11 +260,6 @@ def _extract_compare_manifest_metrics(
         if isinstance(eval_metrics.get("profitability_after_fee_estimate"), dict)
         else {}
     )
-    rolling_payload = (
-        challenger_summary.get("rolling_20d_profitability_after_fee")
-        if isinstance(challenger_summary.get("rolling_20d_profitability_after_fee"), dict)
-        else {}
-    )
     return {
         path_key: _normalize_path(manifest_path),
         status_key: str(payload.get("status") or ""),
@@ -277,11 +272,6 @@ def _extract_compare_manifest_metrics(
         f"{metric_prefix}profitability_after_fee_root": profitability_after_fee_estimate.get("realistic_with_min_commission"),
         f"{metric_prefix}recent_profitability_after_fee": challenger_summary.get("recent_profitability_after_fee"),
         f"{metric_prefix}rolling_20d_profitability_after_fee_p50": challenger_summary.get("rolling_20d_profitability_after_fee_p50"),
-        f"{metric_prefix}rolling_20d_profitability_after_fee_mean": (
-            rolling_payload.get("mean")
-            if isinstance(rolling_payload, dict)
-            else challenger_summary.get("rolling_20d_profitability_after_fee_mean")
-        ),
         f"{metric_prefix}rolling_20d_profitability_after_fee_source": challenger_summary.get("rolling_20d_profitability_after_fee_source"),
         f"{metric_prefix}challenger_profitability_metric_used": promotion.get("challenger_profitability_metric_used"),
         f"{metric_prefix}quality_gate_passed": challenger_summary.get("quality_gate_passed"),
@@ -656,9 +646,6 @@ def build_rl_optuna_batch_progress(
             "best_completed_rolling_20d_profitability_after_fee_p50": item.get(
                 "best_completed_rolling_20d_profitability_after_fee_p50"
             ),
-            "best_completed_rolling_20d_profitability_after_fee_mean": item.get(
-                "best_completed_rolling_20d_profitability_after_fee_mean"
-            ),
             "best_completed_challenger_profitability_metric_used": item.get(
                 "best_completed_challenger_profitability_metric_used"
             ),
@@ -785,8 +772,7 @@ def _print_human_summary(payload: dict[str, Any]) -> None:
             f"eta_sec={item.get('eta_sec')}, "
             f"root_after_fee={item.get('profitability_after_fee_root')}, "
             f"recent_after_fee={item.get('recent_profitability_after_fee')}, "
-            f"roll20_p50={item.get('rolling_20d_profitability_after_fee_p50')}, "
-            f"roll20_mean={item.get('rolling_20d_profitability_after_fee_mean')}"
+            f"roll20_p50={item.get('rolling_20d_profitability_after_fee_p50')}"
         )
 
 

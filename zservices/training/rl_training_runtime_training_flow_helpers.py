@@ -26,7 +26,11 @@ from zservices.training.rl_training_runtime_progress import (
 )
 
 
-def _resolve_risk_params_override(trader_type: str) -> dict[str, Any]:
+def _resolve_risk_params_override(
+    trader_type: str,
+    *,
+    meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     risk_params_override: dict[str, Any] = {"buy_step_ratio": 0.15}
     if str(trader_type) == "stable":
         risk_params_override["buy_step_ratio"] = 0.10
@@ -36,6 +40,10 @@ def _resolve_risk_params_override(trader_type: str) -> dict[str, Any]:
         risk_params_override["buy_step_ratio"] = 0.15
     elif str(trader_type) == "explorer":
         risk_params_override["buy_step_ratio"] = 0.18
+    override_meta = dict(meta or {})
+    buy_step_ratio_override = override_meta.get("buy_step_ratio")
+    if isinstance(buy_step_ratio_override, (int, float)):
+        risk_params_override["buy_step_ratio"] = float(buy_step_ratio_override)
     return risk_params_override
 
 
@@ -107,7 +115,7 @@ def run_training_flow(
     stage2_steps: int,
     copy_policy_state_fn: Any,
 ) -> dict[str, Any]:
-    risk_params_override = _resolve_risk_params_override(tt)
+    risk_params_override = _resolve_risk_params_override(tt, meta=meta)
     training_env_common_kwargs = build_training_env_common_kwargs_fn(
         env_family=str(env_family),
         seat_symbol_count=int(seat_symbol_count),

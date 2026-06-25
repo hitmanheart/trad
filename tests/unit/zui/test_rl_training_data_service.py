@@ -36,7 +36,6 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
     assert stable["观察版本"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert stable["收益均值"] == "3.10%"
     assert stable["滚动20日真钱能力（中位）"] == "-"
-    assert stable["滚动20日真钱能力（均值）"] == "-"
     assert stable["最大回撤均值"] == "-8.20%"
     assert stable["训练晋级综合分（仅同trader横向比较）"] == "0.1234"
     assert trend["状态"] == "缺失"
@@ -141,7 +140,7 @@ def test_build_rl_training_workspace_view_model_reads_training_post_eval(tmp_pat
     ]
 
 
-def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp_path: Path, monkeypatch) -> None:
+def test_build_rl_training_workspace_view_model_exposes_latest_training_rows(tmp_path: Path, monkeypatch) -> None:
     runtime_root = tmp_path / "runtime_data"
     runtime_root.mkdir(parents=True, exist_ok=True)
     write_json_test_file(
@@ -166,7 +165,6 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
                                 "profitability_mean": 0.45,
                                 "profitability_after_fee": 0.24,
                                 "rolling_20d_profitability_after_fee_p50": 0.014,
-                                "rolling_20d_profitability_after_fee_mean": 0.022,
                                 "rolling_20d_profitability_after_fee": {"sample_count": 7},
                                 "position_holding_days": {"p50": 6.0, "mean": 7.5},
                             }
@@ -175,37 +173,14 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
                 }
             ],
     )
-    write_json_test_file(
-        runtime_root / "trading_plan_offline_eval_last.json",
-            {
-                "results": {
-                    "stable__20": {
-                        "candidate": {
-                            "metrics": {
-                                "success": True,
-                                "total_return": 0.03,
-                            }
-                        }
-                    }
-                }
-            },
-    )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("zui.services.rl_training_data_service.list_active_training_tasks", lambda: [])
 
     view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
 
-    row = next(item for item in view["training_window_rows"] if item["Trader"] == "stable")
     latest_row = next(item for item in view["latest_training_rows"] if item["Trader"] == "stable")
     assert latest_row["滚动20日真钱能力（中位）"] == "1.40%"
-    assert latest_row["滚动20日真钱能力（均值）"] == "2.20%"
-    assert row["滚动20日真钱能力（中位）"] == "1.40%"
-    assert row["滚动20日真钱能力（均值）"] == "2.20%"
-    assert row["最近20交易日正式离线收益"] == "3.00%"
-    assert row["离线评估窗口"] == 20
-    assert "近似20日窗口收益" not in row
-    assert "近似窗口范围" not in row
-    assert "近似窗口说明" not in row
+    assert "training_window_rows" not in view
 
 
 def test_build_rl_training_workspace_view_model_exposes_manual_training_alias(tmp_path: Path, monkeypatch) -> None:
@@ -235,6 +210,37 @@ def test_build_rl_training_workspace_view_model_exposes_manual_training_alias(tm
     assert view["manual_training"]["status"] == "success"
     assert str(view["manual_training"]["report_path"]).endswith("runtime_data/tmp/rl_training_batch_last.json")
     assert "high_budget" not in view
+
+
+def test_build_rl_training_workspace_view_model_marks_stale_running_batch_without_active_task(
+    tmp_path: Path, monkeypatch
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    write_json_test_file(
+        runtime_root / "trader_rl_incumbent_registry.json",
+        {"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}},
+    )
+    write_json_test_file(runtime_root / "training_history.json", [])
+    (runtime_root / "tmp").mkdir(parents=True, exist_ok=True)
+    batch_path = runtime_root / "tmp" / "rl_training_batch_last.json"
+    write_json_test_file(
+        batch_path,
+        {
+            "status": "running",
+            "started_at_utc": "2026-05-27T10:00:00Z",
+            "_report_path": "runtime_data/tmp/rl_training_batch_last.json",
+            "results_by_trader_type": {},
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("zui.services.rl_training_data_service.list_active_training_tasks", lambda: [])
+
+    view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
+
+    assert view["manual_training"]["status"] == "stale_running_without_active_task"
+    assert view["manual_training"]["status_raw"] == "running"
+    assert view["manual_training"]["status_reason"] == "running_batch_without_active_task"
 
 
 def test_build_rl_training_workspace_view_model_prefers_formal_mainline_batch_over_evidence_latest(

@@ -39,6 +39,10 @@
   - 当前 challenger 是否更强，默认必须回到当前近期同窗、同语义、正式 fairness compare 口径重新判断。
   - 若数值来自 training manifest 内部的 `compare_baseline_source=explicit_metadata`、`compare` 摘要或类似训练侧对照卡，只能当训练侧诊断摘要，不能直接当当前 formal-current 公平基线。
   - 当前是否可替换 incumbent，默认优先读取当前 `production_aligned_replay -> trading_plan_offline_eval_history` 同窗结果；训练期自带 compare 只负责帮助解释“这轮训练相对基线为什么失败/成功”。
+  - 若当前问题是“现任 incumbent 自己在最近连续交易日 `25d`、`formal-current` 下表现如何”，默认优先读成对的 current-incumbent fairness baseline：
+    - replay 路径形态：`runtime_data/production_aligned_replay_history__research_current_incumbents_fair25d_<window_end>/...json`
+    - offline-eval 路径形态：`runtime_data/trading_plan_offline_eval_history/<window_end>_*_trading_plan_offline_eval.json`
+    - 两者必须由同一个 `plan_root` 对上；只看到单边文件时，不得口头称为“current-incumbent 25d 公平基线已完整可读”。
   - 开跑前最小核对项只有 3 个：
     - 训练 `as_of_date` 是否已固定
     - 候选池 / selection artifact `as_of_date` 是否与训练日一致
@@ -135,7 +139,13 @@
   - execution friction 更低
   - after-fee 与 rolling20 更容易转正
 - 经验含义：
-  - explorer 的进步通常先来自 execution / fill 友好的研究结构，而不是先来自 holding 修形。
+- explorer 的进步通常先来自 execution / fill 友好的研究结构，而不是先来自 holding 修形。
+- 当前若要做 explorer challenger-first 研究，默认优先从以下最小组合起手：
+  - `param_section=schedule_overrides_explorer_challenger_first_v1`
+  - `objective_mode=formal_money_primary_v1`
+  - `secondary_acceptance_mode=formal_quality_guard_v2_wide_v1`
+  - `selection_artifact_from_candidate_order=top24top48_holdout4_currentcg_v1`
+  - 人话：先把票池固定成接近历史强冠军的 `24 / 48 / 4` 结构，再在这个稳定语义里判断当前窗口有没有 challenger，而不是继续在 sampled 票池里混着看。
 
 ## 5）稳定反模式
 
@@ -150,6 +160,8 @@
   - 这会把结构进步、候选池变化和市场窗口变化混在一起，最后无法判断 challenger 到底是真的更强，还是只是换了比较口径。
 - 反模式 2.3：把 training manifest 里的 compare 摘要，和 formal-current replay / offline eval 的公平基线混成同一个数。
   - 这样会把“训练侧诊断摘要”误读成“当前可替换判断基线”，直接导致后续目标阈值、confirm 结论和晋级判断一起跑偏。
+- 反模式 2.4：把 current-incumbent 的 `20d` 公平基线，和 challenger 的 `25d formal-current` 窗口总收益直接并排判胜负。
+  - 这样会把不同窗口、不同语义的数混成一个结论；最常见后果是误把“research-only 25d 总收益诊断”说成“已经在正式主门下打赢 incumbent”。
 - 反模式 3：一轮失败后只会加 trial、加 timesteps、加预算，不先判断是不是结构失配。
 - 反模式 3.1：把“历史强冠军当时用了更大训练量”直接解释成“当前失败的首要原因就是训练量不够”。
   - 历史强冠军可以提示预算上限，但不能替代当前窗口的结构诊断；只有先证明当前结构真钱语义成立，训练量升级才有业务意义。

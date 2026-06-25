@@ -79,8 +79,8 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     recorded_schedule_sources: list[str] = []
     recorded_observation_schemas: list[str] = []
 
-    def _fake_training_runner(*, trader_type: str, window_days: int | None = None, trigger_source: str | None = None, extra_metadata: dict[str, Any] | None = None) -> dict[str, Any]:
-        del window_days, trigger_source
+    def _fake_training_runner(*, trader_type: str, window_days: int | None = None, as_of_date: str | None = None, trigger_source: str | None = None, extra_metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         recorded_metadata.append(dict(meta))
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -111,7 +111,6 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": rolling_20d_p50,
-                                    "rolling_20d_profitability_after_fee_mean": rolling_20d_p50 - 0.01,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -143,7 +142,6 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": rolling_20d_p50,
-                        "mean": rolling_20d_p50 - 0.01,
                     }
                 }
             },
@@ -177,6 +175,7 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
         secondary_acceptance_mode="holding_band_guard_v1",
         study_tag="rl_band",
         extra_metadata={"enable_sector_features": False, "enable_cyq_features": False},
+        as_of_date="2026-06-22",
     )
 
     recorded_meta = recorded_metadata[0]
@@ -262,10 +261,11 @@ def test_run_optuna_research_once_writes_running_summary_during_active_study(tmp
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -291,7 +291,6 @@ def test_run_optuna_research_once_writes_running_summary_during_active_study(tmp
                         "promotion_decision": {
                             "challenger_compare_summary": {
                                 "rolling_20d_profitability_after_fee_p50": 0.05 + 0.01 * trial_number,
-                                "rolling_20d_profitability_after_fee_mean": 0.04 + 0.01 * trial_number,
                                 "trader_window_band_eval_summaries": {
                                     "band_20d": {
                                         "min_window_days": 18,
@@ -309,7 +308,6 @@ def test_run_optuna_research_once_writes_running_summary_during_active_study(tmp
             eval_metrics={
                 "rolling_20d_profitability_after_fee": {
                     "p50": 0.05 + 0.01 * trial_number,
-                    "mean": 0.04 + 0.01 * trial_number,
                 }
             },
         )
@@ -340,6 +338,7 @@ def test_run_optuna_research_once_writes_running_summary_during_active_study(tmp
         symbols=[],
         objective_mode="formal_anchor_v1",
         secondary_acceptance_mode="holding_band_guard_v1",
+        as_of_date="2026-06-22",
     )
 
     assert summary["completed_trial_count"] == 2
@@ -389,10 +388,11 @@ def test_run_optuna_research_once_prefers_explicit_candidate_file(tmp_path: Path
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
         copied_payload = json.loads((trial_runtime_root / "candidate_symbols_by_trader.json").read_text(encoding="utf-8"))
@@ -415,7 +415,6 @@ def test_run_optuna_research_once_prefers_explicit_candidate_file(tmp_path: Path
                         "promotion_decision": {
                             "challenger_compare_summary": {
                                 "rolling_20d_profitability_after_fee_p50": 0.05,
-                                "rolling_20d_profitability_after_fee_mean": 0.04,
                                 "trader_window_band_eval_summaries": {
                                     "band_20d": {
                                         "min_window_days": 18,
@@ -433,7 +432,6 @@ def test_run_optuna_research_once_prefers_explicit_candidate_file(tmp_path: Path
             eval_metrics={
                 "rolling_20d_profitability_after_fee": {
                     "p50": 0.05,
-                    "mean": 0.04,
                 }
             },
         )
@@ -463,6 +461,7 @@ def test_run_optuna_research_once_prefers_explicit_candidate_file(tmp_path: Path
         base_seed=123,
         symbols=[],
         candidate_file=candidate_file,
+        as_of_date="2026-06-22",
     )
 
     assert copied_symbols == [["SHADOW.SZ"]]
@@ -501,10 +500,11 @@ def test_run_optuna_research_once_passes_selection_artifact_path(tmp_path: Path,
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         recorded_selection_artifact_paths.append(str(meta.get("selection_artifact_path") or ""))
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -526,7 +526,6 @@ def test_run_optuna_research_once_passes_selection_artifact_path(tmp_path: Path,
                         "promotion_decision": {
                             "challenger_compare_summary": {
                                 "rolling_20d_profitability_after_fee_p50": 0.05,
-                                "rolling_20d_profitability_after_fee_mean": 0.04,
                                 "trader_window_band_eval_summaries": {
                                     "band_20d": {
                                         "min_window_days": 18,
@@ -544,7 +543,6 @@ def test_run_optuna_research_once_passes_selection_artifact_path(tmp_path: Path,
             eval_metrics={
                 "rolling_20d_profitability_after_fee": {
                     "p50": 0.05,
-                    "mean": 0.04,
                 }
             },
         )
@@ -573,6 +571,7 @@ def test_run_optuna_research_once_passes_selection_artifact_path(tmp_path: Path,
         base_seed=123,
         symbols=[],
         selection_artifact_path=selection_artifact_path,
+        as_of_date="2026-06-22",
     )
 
     assert recorded_selection_artifact_paths == [selection_artifact_path.resolve().as_posix()]
@@ -602,10 +601,11 @@ def test_run_optuna_research_once_passes_compare_baseline_metadata(tmp_path: Pat
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         recorded_meta.append(dict(meta))
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -631,7 +631,6 @@ def test_run_optuna_research_once_passes_compare_baseline_metadata(tmp_path: Pat
                         "promotion_decision": {
                             "challenger_compare_summary": {
                                 "rolling_20d_profitability_after_fee_p50": 0.05,
-                                "rolling_20d_profitability_after_fee_mean": 0.04,
                                 "trader_window_band_eval_summaries": {
                                     "band_20d": {
                                         "min_window_days": 18,
@@ -649,7 +648,6 @@ def test_run_optuna_research_once_passes_compare_baseline_metadata(tmp_path: Pat
             eval_metrics={
                 "rolling_20d_profitability_after_fee": {
                     "p50": 0.05,
-                    "mean": 0.04,
                 }
             },
         )
@@ -677,6 +675,7 @@ def test_run_optuna_research_once_passes_compare_baseline_metadata(tmp_path: Pat
         max_fine_symbols=48,
         base_seed=123,
         symbols=[],
+        as_of_date="2026-06-22",
         compare_baseline_run_id="rl_explorer_baseline_manual",
         compare_baseline_manifest_path=str(baseline_manifest_path),
         compare_baseline_as_of_date="2026-06-22",
@@ -733,10 +732,11 @@ def test_run_optuna_research_once_materializes_selection_artifact_from_candidate
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del window_days, trigger_source
+        del window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         recorded_meta.append(dict(meta))
         artifact_path = Path(str(meta.get("selection_artifact_path") or ""))
@@ -761,7 +761,6 @@ def test_run_optuna_research_once_materializes_selection_artifact_from_candidate
                         "promotion_decision": {
                             "challenger_compare_summary": {
                                 "rolling_20d_profitability_after_fee_p50": 0.05,
-                                "rolling_20d_profitability_after_fee_mean": 0.04,
                                 "trader_window_band_eval_summaries": {
                                     "band_20d": {
                                         "min_window_days": 18,
@@ -779,7 +778,6 @@ def test_run_optuna_research_once_materializes_selection_artifact_from_candidate
             eval_metrics={
                 "rolling_20d_profitability_after_fee": {
                     "p50": 0.05,
-                    "mean": 0.04,
                 }
             },
         )
@@ -810,6 +808,7 @@ def test_run_optuna_research_once_materializes_selection_artifact_from_candidate
         symbols=[],
         candidate_file=candidate_file,
         selection_artifact_from_candidate_order="top24top48_holdout4_currentcg_v1",
+        as_of_date="2026-06-22",
     )
 
     assert summary["status"] == "completed"
@@ -856,8 +855,8 @@ def test_run_optuna_research_once_supports_schedule_override_param_target(tmp_pa
 
     recorded_meta: list[dict[str, Any]] = []
 
-    def _fake_training_runner(*, trader_type: str, window_days: int | None = None, trigger_source: str | None = None, extra_metadata: dict[str, Any] | None = None) -> dict[str, Any]:
-        del trader_type, window_days, trigger_source
+    def _fake_training_runner(*, trader_type: str, window_days: int | None = None, as_of_date: str | None = None, trigger_source: str | None = None, extra_metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+        del trader_type, window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         recorded_meta.append(dict(meta))
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -884,7 +883,6 @@ def test_run_optuna_research_once_supports_schedule_override_param_target(tmp_pa
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": 0.08,
-                                    "rolling_20d_profitability_after_fee_mean": 0.07,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -915,7 +913,6 @@ def test_run_optuna_research_once_supports_schedule_override_param_target(tmp_pa
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": 0.08,
-                        "mean": 0.07,
                     }
                 }
             },
@@ -946,6 +943,7 @@ def test_run_optuna_research_once_supports_schedule_override_param_target(tmp_pa
         base_seed=123,
         symbols=[],
         objective_mode="formal_anchor_v1",
+        as_of_date="2026-06-22",
     )
 
     assert summary["param_target"] == "schedule_overrides"
@@ -1007,10 +1005,11 @@ def test_run_optuna_research_once_supports_action_space_and_bucket_schedule_over
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del trader_type, window_days, trigger_source
+        del trader_type, window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         captured_meta.update(meta)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -1036,7 +1035,6 @@ def test_run_optuna_research_once_supports_action_space_and_bucket_schedule_over
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": 0.08,
-                                    "rolling_20d_profitability_after_fee_mean": 0.07,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -1067,7 +1065,6 @@ def test_run_optuna_research_once_supports_action_space_and_bucket_schedule_over
                 "eval": {
                     "rolling_20d_profitability_after_fee": {
                         "p50": 0.08,
-                        "mean": 0.07,
                     }
                 }
             },
@@ -1098,6 +1095,7 @@ def test_run_optuna_research_once_supports_action_space_and_bucket_schedule_over
         base_seed=123,
         symbols=[],
         objective_mode="formal_anchor_v1",
+        as_of_date="2026-06-22",
     )
 
     assert summary["param_target"] == "schedule_overrides"
@@ -1120,8 +1118,8 @@ def test_run_optuna_research_once_creates_storage_parent_before_create_study(
         param_space=_ppo_train_param_space(),
     )
 
-    def _fake_training_runner(*, trader_type: str, window_days: int | None = None, trigger_source: str | None = None, extra_metadata: dict[str, Any] | None = None) -> dict[str, Any]:
-        del trader_type, window_days, trigger_source
+    def _fake_training_runner(*, trader_type: str, window_days: int | None = None, as_of_date: str | None = None, trigger_source: str | None = None, extra_metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+        del trader_type, window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
         run_dir = trial_runtime_root / "training_runs" / "rl_demo"
@@ -1143,7 +1141,6 @@ def test_run_optuna_research_once_creates_storage_parent_before_create_study(
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": 0.11,
-                                    "rolling_20d_profitability_after_fee_mean": 0.10,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -1198,6 +1195,7 @@ def test_run_optuna_research_once_creates_storage_parent_before_create_study(
         symbols=["000001.SZ", "000002.SZ"],
         objective_mode="formal_anchor_v1",
         extra_metadata=None,
+        as_of_date="2026-06-22",
     )
 
     assert summary["status"] == "completed"
@@ -1233,10 +1231,11 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
         *,
         trader_type: str,
         window_days: int | None = None,
+        as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        del trader_type, window_days, trigger_source
+        del trader_type, window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         captured_meta.update(meta)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -1258,7 +1257,6 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
                             "promotion_decision": {
                                 "challenger_compare_summary": {
                                     "rolling_20d_profitability_after_fee_p50": 0.11,
-                                    "rolling_20d_profitability_after_fee_mean": 0.10,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -1317,6 +1315,7 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
             "action_space_family": "bucketed_target_position",
             "observation_schema_version": "research_override_obs",
         },
+        as_of_date="2026-06-22",
     )
 
     assert summary["status"] == "completed"
@@ -1405,8 +1404,8 @@ def test_run_optuna_research_once_skip_last_pointer_does_not_overwrite_global_la
         ),
     )
 
-    def _fake_training_runner(*, trader_type: str, window_days: int | None = None, trigger_source: str | None = None, extra_metadata: dict[str, Any] | None = None) -> dict[str, Any]:
-        del trader_type, window_days, trigger_source
+    def _fake_training_runner(*, trader_type: str, window_days: int | None = None, as_of_date: str | None = None, trigger_source: str | None = None, extra_metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+        del trader_type, window_days, as_of_date, trigger_source
         meta = dict(extra_metadata or {})
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
         run_dir = trial_runtime_root / "training_runs" / "rl_skip_last"
@@ -1466,6 +1465,7 @@ def test_run_optuna_research_once_skip_last_pointer_does_not_overwrite_global_la
         symbols=[],
         study_tag="isolated_only",
         write_last_pointer=False,
+        as_of_date="2026-06-22",
     )
 
     assert summary["write_last_pointer"] is False
@@ -1575,8 +1575,83 @@ def test_repo_default_hpo_config_keeps_active_and_supported_optuna_surface() -> 
     assert isinstance(section_targets, dict)
     assert section_targets
     assert all(value == "schedule_overrides" for value in section_targets.values())
+    assert section_targets.get("schedule_overrides_explorer_challenger_first_v1") == "schedule_overrides"
     for section_name in section_targets:
         assert section_name in payload["param_space"]
+    assert payload["param_space"]["schedule_overrides_explorer_challenger_first_v1"] == {
+        "turnover_penalty_coef": {
+            "type": "categorical",
+            "values": [0.00018],
+        },
+        "invalid_action_penalty": {
+            "type": "categorical",
+            "values": [0.001],
+        },
+        "preferred_holding_count_min": {
+            "type": "int",
+            "low": 6,
+            "high": 6,
+            "step": 1,
+        },
+        "preferred_holding_count_max": {
+            "type": "int",
+            "low": 7,
+            "high": 7,
+            "step": 1,
+        },
+        "holding_count_penalty_coef": {
+            "type": "categorical",
+            "values": [0.006],
+        },
+        "risk_pressure_reward_scale": {
+            "type": "categorical",
+            "values": [0.0],
+        },
+        "fine_selection_priority_mode": {
+            "type": "categorical",
+            "values": ["candidate_order_prefix_then_seeded_backfill"],
+        },
+        "fine_selection_priority_ratio": {
+            "type": "categorical",
+            "values": [0.3],
+        },
+        "fine_selection_min_ordered_count": {
+            "type": "categorical",
+            "values": [48],
+        },
+        "fine_selection_backfill_shuffle": {
+            "type": "categorical",
+            "values": [True],
+        },
+        "continue_stage1_scale": {
+            "type": "categorical",
+            "values": [0.55],
+        },
+        "continue_stage2_scale": {
+            "type": "categorical",
+            "values": [1.1],
+        },
+        "continue_lr_scale": {
+            "type": "categorical",
+            "values": [0.2],
+        },
+        "buy_step_ratio": {
+            "type": "categorical",
+            "values": [0.18, 0.22, 0.26, 0.3],
+        },
+        "action_space_family": {
+            "type": "categorical",
+            "values": ["continuous_target_position"],
+        },
+        "seat_target_position_buckets": {
+            "type": "categorical",
+            "values": [
+                "[0.0, 0.2, 0.4, 0.7, 1.0]",
+                "[0.0, 0.25, 0.5, 0.75, 1.0]",
+                "[0.0, 0.15, 0.35, 0.6, 1.0]",
+            ],
+        },
+    }
     specs = m._resolve_param_specs(
         payload,
         section="ppo_train_config",
@@ -1620,3 +1695,16 @@ def test_repo_default_hpo_config_keeps_active_and_supported_optuna_surface() -> 
         param_target="schedule_overrides",
     )
     assert sorted(schedule_specs.keys()) == sorted(schedule_keys)
+
+
+def test_resolve_risk_params_override_allows_research_buy_step_ratio_override() -> None:
+    from zservices.training.rl_training_runtime_training_flow_helpers import _resolve_risk_params_override
+
+    default_explorer = _resolve_risk_params_override("explorer")
+    overridden_explorer = _resolve_risk_params_override(
+        "explorer",
+        meta={"buy_step_ratio": 0.12},
+    )
+
+    assert default_explorer["buy_step_ratio"] == 0.18
+    assert overridden_explorer["buy_step_ratio"] == 0.12

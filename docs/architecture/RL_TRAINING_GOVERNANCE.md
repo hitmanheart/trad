@@ -229,10 +229,10 @@
 
 | trader | 风格定义 | reward / 训练主目标 | `model_gate` 当前主口径 | `business_advisory` 重点 |
 |---|---|---|---|---|
-| `stable` | 稳健质量持有腿 | 利润保留、少乱动、票质变坏时更及时去风险 | 正式主收益门已切到 `rolling_20d p50 / mean`；`20d > 10d > 5d` 只保留为风格辅助解释 | 当前市场阶段是否对稳健腿逆风、执行摩擦是否放大 |
-| `trend` | 趋势延续腿 | 真趋势拿住、假突破少追、趋势失效时更快去风险 | 正式主收益门已切到 `rolling_20d p50 / mean`；`5d / 10d / 20d` 只保留为风格辅助解释 | 当前市场是否弱趋势/高反转噪音、模型是否易被近期阶段误伤 |
-| `opportunistic` | 受控进攻型机会腿 | 少而精、真续航才放行、冲高回吐别硬扛 | 正式主收益门已切到 `rolling_20d p50 / mean`；`10d / 5d / 20d` 只保留为风格辅助解释 | 当前是否缺少高赔率机会、执行摩擦是否显著打折前排机会 |
-| `explorer` | 结构修复确认腿 | 等修复确认、修复成立后给时间、修复失败尽快放弃 | 正式主收益门已切到 `rolling_20d p50 / mean`；`20d / 10d / 60d` 只保留为风格辅助解释 | 当前市场是否普遍不给修复腿时间、执行摩擦是否打折修复后节奏 |
+| `stable` | 稳健质量持有腿 | 利润保留、少乱动、票质变坏时更及时去风险 | 正式主收益门只认 `rolling_20d p50`；`mean` 已退役，`20d > 10d > 5d` 只保留为风格辅助解释 | 当前市场阶段是否对稳健腿逆风、执行摩擦是否放大 |
+| `trend` | 趋势延续腿 | 真趋势拿住、假突破少追、趋势失效时更快去风险 | 正式主收益门只认 `rolling_20d p50`；`mean` 已退役，`5d / 10d / 20d` 只保留为风格辅助解释 | 当前市场是否弱趋势/高反转噪音、模型是否易被近期阶段误伤 |
+| `opportunistic` | 受控进攻型机会腿 | 少而精、真续航才放行、冲高回吐别硬扛 | 正式主收益门只认 `rolling_20d p50`；`mean` 已退役，`10d / 5d / 20d` 只保留为风格辅助解释 | 当前是否缺少高赔率机会、执行摩擦是否显著打折前排机会 |
+| `explorer` | 结构修复确认腿 | 等修复确认、修复成立后给时间、修复失败尽快放弃 | 正式主收益门只认 `rolling_20d p50`；`mean` 已退役，`20d / 10d / 60d` 只保留为风格辅助解释 | 当前市场是否普遍不给修复腿时间、执行摩擦是否打折修复后节奏 |
 
 补充一条自 `2026-05-26` 起固定的统一设计口径：
 
@@ -255,7 +255,7 @@
 当前统一纪律：
 
 - 自 `2026-05-25` 起，正式 `model_gate` 默认口径切到 `rl_model_gate_v2`：
-  - 主门优先消费完整 eval 交易路径上的 `rolling_20d_profitability_after_fee_p50 / mean`
+  - 主门优先消费完整 eval 交易路径上的 `rolling_20d_profitability_after_fee_p50`
   - 若 `rolling_20d_profitability_after_fee`、`profitability_after_fee` 或窗口级 `profitability_after_fee` 缺失，必须按缺证据处理；禁止退读 `profitability_mean` 或输出 `*_degraded_read` 作为正式晋级比较指标。人话：没有扣费后真实收益证据，就不能用弱收益口径把候选抬上去。
   - 自 `2026-06-20` 起，formal training-side acceptance 额外加一条最小 hard floor：
     - 若 `profitability_after_fee < 0`
@@ -266,7 +266,7 @@
   - 旧 `120d recent market window` 只保留在 `business_advisory`
   - 当前统一训练课程按 `window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
   - 当前正式读法应统一理解为：`80+30` 两阶段训练主课程；`current_market_window_days=30` 只负责训练内 current-eval/current-market 切片，不单独算第三段训练
-  - `25d` 同窗公平确认继续只属于 compare / formal reference，不得混写成训练课程窗
+  - `25d` 同窗公平确认继续只属于 compare / formal reference，不得混写成训练课程窗；默认取最近可获得的连续交易日 `25d` 窗口
   - 历史 `730d long horizon` 只保留为旧 run manifest metadata 追溯字段，不再参与正式 `model_gate` 计分或硬阻断，也不再作为当前训练页主表字段
   - 自 `2026-05-26` 起，`V3-card-1` 已进入该默认主门实现：
     - `primary / secondary / tertiary` 窗口收益改读独立 `window_score_ranges`
@@ -424,6 +424,12 @@
   - 历史冠军 run 自带的历史成绩，只能用于解释“它当时为何晋级”或“历史成功结构是什么”。
   - 当前是否允许替换 incumbent，必须看当前近期同窗、同语义、正式 compare 口径下的公平结果；不得把历史冠军旧窗口成绩当永久基线。
   - 当前公平 compare 的正式基线，默认优先读取当前 `window_end` 对应的 `promotion_evidence_last/history`、`trading_plan_offline_eval_last/history`，以及显式 `alignment_mode=formal-current` 的近期同窗 replay 结果；不得用旧 manifest 里的历史 compare 数值冒充当前基线。
+  - 若当前要回答“现任 incumbent 在最近连续交易日 `25d`、`formal-current` 同窗下到底多强”，默认优先读取成对出现的 current-incumbent fairness 产物：
+    - replay：`runtime_data/production_aligned_replay_history__research_current_incumbents_fair25d_<window_end>/...json`
+    - offline eval：`runtime_data/trading_plan_offline_eval_history/<window_end>_*_trading_plan_offline_eval.json`
+    - 两者必须能通过同一个 `plan_root` 对上，且 `alignment_mode=formal-current`、`horizons=[25]` 明确可读；若只有其中之一，或 `plan_root` 对不上，只能按补证未完成处理。
+    - 若该次 `formal-current + latest_only + horizons=[25]` compare 的 `plan_coverage_ratio` 不是 `1.0`，只能读成 research / fairness 诊断结果，不能用于“当前是否可替换 incumbent”的正式公平结论。
+  - 上述 current-incumbent `25d` fairness baseline 只用于当前公平 compare，不得包装成正式 adopt、正式晋级已通过，或未来永久基线。
   - 同窗公平 compare 不是只看“都叫 recent”就算成立；至少要同时对齐 3 个时间语义：
     - challenger 训练使用的 `as_of_date`
     - challenger 候选池 / selection artifact 对应的 `as_of_date`

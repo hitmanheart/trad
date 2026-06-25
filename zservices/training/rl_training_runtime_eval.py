@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import numpy as np
 
@@ -23,6 +23,24 @@ from share.contracts.cost_assumptions_contract import (
     estimate_a_share_trade_fee_rate_only,
     estimate_a_share_trade_fee_reward,
 )
+
+
+def _float_or_none(value: object) -> float | None:
+    if not isinstance(value, str | bytes | int | float):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    if not isinstance(value, str | bytes | int):
+        return int(default)
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 class _SupportsCalculateFee(Protocol):
@@ -121,24 +139,19 @@ def _build_rolling_20d_profitability_after_fee_payload(
                     gross = (1.0 + end_v) / max(1e-12, (1.0 + start_v))
                     net_returns.append(float(gross - 1.0))
                 continue
-        payload = (
-            m.get("profitability_after_fee_estimate")
-            if isinstance(m.get("profitability_after_fee_estimate"), dict)
-            else {}
-        )
+        raw_payload = m.get("profitability_after_fee_estimate")
+        payload = dict(raw_payload) if isinstance(raw_payload, dict) else {}
         value = payload.get("realistic_with_min_commission") if isinstance(payload, dict) else None
-        try:
-            value0 = float(value)
-        except (TypeError, ValueError, OverflowError):
+        estimate_value = _float_or_none(value)
+        if estimate_value is None:
             continue
-        if value0 <= -1.0:
+        if estimate_value <= -1.0:
             continue
-        net_returns.append(value0)
+        net_returns.append(estimate_value)
     if not net_returns:
         return {
             "window_days": 20,
             "sample_count": 0,
-            "mean": None,
             "p25": None,
             "p50": None,
             "p75": None,
@@ -149,7 +162,6 @@ def _build_rolling_20d_profitability_after_fee_payload(
     return {
         "window_days": 20,
         "sample_count": int(values.size),
-        "mean": float(np.mean(values)),
         "p25": float(np.quantile(values, 0.25)),
         "p50": float(np.quantile(values, 0.50)),
         "p75": float(np.quantile(values, 0.75)),
@@ -170,9 +182,8 @@ def _build_position_holding_days_payload(
             "position_holding_days_mean",
         ):
             raw = m.get(key)
-            try:
-                value = float(raw)
-            except (TypeError, ValueError, OverflowError):
+            value = _float_or_none(raw)
+            if value is None:
                 continue
             if value >= 0.0:
                 values.append(value)
@@ -285,13 +296,14 @@ def _build_eval_fee_diagnostics_context(
     fee_model_with_min = None
     order_cls = None
     trade_cls = None
-    dt_module = None
+    dt_module: _DatetimeModule | None = None
     try:
-        import datetime as dt_module
+        import datetime as imported_dt_module
 
         from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingTrade
         from zcore.execution.realistic_fee_model import RealisticFeeModel
 
+        dt_module = cast(_DatetimeModule, imported_dt_module)
         fee_model_rate_only = RealisticFeeModel(
             config={
                 "commission": float(fee_diag["assumptions"]["commission"]),
@@ -890,13 +902,13 @@ def _build_eval_symbol_maps(
         else (
             dict(broad_train_map_effective)
             if isinstance(broad_train_map_effective, dict) and broad_train_map_effective
-            else dict(fine_map_effective)
+            else (dict(fine_map_effective) if isinstance(fine_map_effective, dict) else {})
         )
     )
     recent_eval_symbol_map = (
         dict(holdout_map_effective)
         if isinstance(holdout_map_effective, dict) and holdout_map_effective
-        else dict(fine_map_effective)
+        else (dict(fine_map_effective) if isinstance(fine_map_effective, dict) else {})
     )
     return long_eval_symbol_map, recent_eval_symbol_map
 
@@ -911,9 +923,10 @@ def _build_eval_summary_payload(
     profitability_after_fee = metrics.get("profitability_after_fee")
     profitability_after_fee_source = str(metrics.get("profitability_after_fee_source") or "")
     if not isinstance(profitability_after_fee, (int, float)):
+        raw_profitability_after_fee_estimate = metrics.get("profitability_after_fee_estimate")
         profitability_after_fee_estimate = (
-            metrics.get("profitability_after_fee_estimate")
-            if isinstance(metrics.get("profitability_after_fee_estimate"), dict)
+            dict(raw_profitability_after_fee_estimate)
+            if isinstance(raw_profitability_after_fee_estimate, dict)
             else {}
         )
         profitability_after_fee_est = (
@@ -928,10 +941,12 @@ def _build_eval_summary_payload(
             )
     turnover_cost_ratio = metrics.get("turnover_cost_ratio")
     if not isinstance(turnover_cost_ratio, (int, float)):
-        cost_diagnostics = metrics.get("cost_diagnostics") if isinstance(metrics.get("cost_diagnostics"), dict) else {}
+        raw_cost_diagnostics = metrics.get("cost_diagnostics")
+        cost_diagnostics = dict(raw_cost_diagnostics) if isinstance(raw_cost_diagnostics, dict) else {}
+        raw_estimated_fees_ratio = cost_diagnostics.get("estimated_fees_ratio_of_notional")
         estimated_fees_ratio = (
-            cost_diagnostics.get("estimated_fees_ratio_of_notional")
-            if isinstance(cost_diagnostics.get("estimated_fees_ratio_of_notional"), dict)
+            dict(raw_estimated_fees_ratio)
+            if isinstance(raw_estimated_fees_ratio, dict)
             else {}
         )
         turnover_cost_ratio_est = (
@@ -1065,9 +1080,12 @@ def _build_eval_risk_response_diagnostics(metrics_list: list[dict[str, Any]]) ->
         avg_ratio_weighted_sum = 0.0
         avg_ratio_weighted_count = 0
         for m in metrics_list:
-            payload = m.get("risk_response_summary") if isinstance(m.get("risk_response_summary"), dict) else {}
-            nodes = payload.get("by_signal") if isinstance(payload.get("by_signal"), dict) else {}
-            row = nodes.get(signal) if isinstance(nodes.get(signal), dict) else {}
+            raw_payload = m.get("risk_response_summary")
+            payload = dict(raw_payload) if isinstance(raw_payload, dict) else {}
+            raw_nodes = payload.get("by_signal")
+            nodes = dict(raw_nodes) if isinstance(raw_nodes, dict) else {}
+            raw_row = nodes.get(signal)
+            row = dict(raw_row) if isinstance(raw_row, dict) else {}
             if not row:
                 continue
             seen = int(row.get("seen_count") or 0)
@@ -1532,8 +1550,59 @@ def _build_eval_action_diagnostics_from_rate_summary(
     action_rate_summary: dict[str, Any],
     **kwargs: object,
 ) -> dict[str, Any]:
+    raw_seat_target_position_buckets = kwargs["seat_target_position_buckets"]
+    seat_target_position_buckets = (
+        list(raw_seat_target_position_buckets)
+        if isinstance(raw_seat_target_position_buckets, list)
+        else []
+    )
+    raw_bucket_action_state = kwargs["bucket_action_state"]
+    bucket_action_state = dict(raw_bucket_action_state) if isinstance(raw_bucket_action_state, dict) else {}
+    raw_continuous_action_state = kwargs["continuous_action_state"]
+    continuous_action_state = (
+        dict(raw_continuous_action_state)
+        if isinstance(raw_continuous_action_state, dict)
+        else {}
+    )
+    raw_action_counts = kwargs["action_counts"]
+    action_counts = dict(raw_action_counts) if isinstance(raw_action_counts, dict) else {}
+    raw_trade_diag = kwargs["trade_diag"]
+    trade_diag = dict(raw_trade_diag) if isinstance(raw_trade_diag, dict) else {}
+    raw_symbols_touched = kwargs["symbols_touched"]
+    symbols_touched = set(raw_symbols_touched) if isinstance(raw_symbols_touched, set) else set()
+    raw_symbols_traded = kwargs["symbols_traded"]
+    symbols_traded = set(raw_symbols_traded) if isinstance(raw_symbols_traded, set) else set()
+    raw_build_action_space_identity_fn = kwargs["build_action_space_identity_fn"]
+    build_action_space_identity_fn: Callable[..., dict[str, Any]] = (
+        cast(Callable[..., dict[str, Any]], raw_build_action_space_identity_fn)
+        if callable(raw_build_action_space_identity_fn)
+        else (lambda **_: {})
+    )
+    raw_diagnostic_exceptions = kwargs["diagnostic_exceptions"]
+    diagnostic_exceptions: tuple[type[BaseException], ...] = (
+        raw_diagnostic_exceptions
+        if isinstance(raw_diagnostic_exceptions, tuple)
+        and all(isinstance(item, type) and issubclass(item, BaseException) for item in raw_diagnostic_exceptions)
+        else (Exception,)
+    )
     return _build_eval_action_diagnostics_from_state(
-        **kwargs,
+        env_family=str(kwargs["env_family"]),
+        action_space_family=str(kwargs["action_space_family"]),
+        seat_env_family_id=str(kwargs["seat_env_family_id"]),
+        bucket_action_space_family_id=str(kwargs["bucket_action_space_family_id"]),
+        continuous_action_space_family_id=str(kwargs["continuous_action_space_family_id"]),
+        seat_target_position_buckets=seat_target_position_buckets,
+        bucket_action_state=bucket_action_state,
+        continuous_action_state=continuous_action_state,
+        action_counts=action_counts,
+        trade_diag=trade_diag,
+        symbols_touched=symbols_touched,
+        symbols_traded=symbols_traded,
+        episodes_with_executed_trade=_int_or_default(kwargs["episodes_with_executed_trade"]),
+        episodes_with_non_hold=_int_or_default(kwargs["episodes_with_non_hold"]),
+        eval_episodes=_int_or_default(kwargs["eval_episodes"]),
+        build_action_space_identity_fn=build_action_space_identity_fn,
+        diagnostic_exceptions=diagnostic_exceptions,
         total_steps=int(action_rate_summary["total_steps"]),
         hold_rate=float(action_rate_summary["hold_rate"]),
         buy_rate=float(action_rate_summary["buy_rate"]),
@@ -1607,7 +1676,8 @@ def _safe_apply_eval_fee_impact_diagnostics(
         )
     except diagnostic_exceptions as exc:
         out_fee_diag = dict(fee_diag)
-        errors = out_fee_diag.get("errors") if isinstance(out_fee_diag.get("errors"), list) else []
+        raw_errors = out_fee_diag.get("errors")
+        errors = list(raw_errors) if isinstance(raw_errors, list) else []
         errors.append(str(exc))
         out_fee_diag["errors"] = errors
         if str(out_fee_diag.get("status") or "") == "ready":
