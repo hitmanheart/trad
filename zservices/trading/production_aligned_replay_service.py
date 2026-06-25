@@ -692,7 +692,9 @@ def _to_float(value: object, default: float = 0.0) -> float:
     try:
         if value is None or value == "":
             return float(default)
-        return float(value)
+        if isinstance(value, (str, int, float)):
+            return float(value)
+        return float(default)
     except (TypeError, ValueError):
         return float(default)
 
@@ -700,7 +702,7 @@ def _to_float(value: object, default: float = 0.0) -> float:
 def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     cash = float(_to_float(snapshot.get("cash"), 0.0))
     total_value = float(_to_float(snapshot.get("current_portfolio_value"), 0.0))
-    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    positions = _dict_value_or_empty(snapshot, "positions")
     has_position = False
     for row in positions.values():
         if isinstance(row, dict):
@@ -730,7 +732,7 @@ def build_historical_account_config_for_replay_day(
     if not _snapshot_has_effective_account_context(snapshot):
         return None
 
-    positions_raw = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    positions_raw = _dict_value_or_empty(snapshot, "positions")
     positions: dict[str, Any] = {}
     for symbol, row in positions_raw.items():
         symbol_text = str(symbol or "").strip()
@@ -1366,6 +1368,8 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             backfill_result = backfill_missing_trader_plans(
                 plan_root=str(effective_plan_root).replace("\\", "/"),
                 snapshot_root=str(snapshot_root).replace("\\", "/"),
+                account_snapshot_root=None,
+                start_date=None,
                 end_date=str(request.end_date),
                 horizon_trading_days=int(len(trading_days)),
                 trader_types=list(trader_types),
@@ -1647,8 +1651,141 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             pass
 
 
+def _kwargs_str(kwargs: dict[str, object], key: str, default: str = "") -> str:
+    return str(kwargs.get(key) or default)
+
+
+def _kwargs_optional_str(kwargs: dict[str, object], key: str) -> str | None:
+    value = kwargs.get(key)
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _kwargs_bool(kwargs: dict[str, object], key: str, default: bool) -> bool:
+    return bool(kwargs.get(key, default))
+
+
+def _kwargs_int(kwargs: dict[str, object], key: str, default: int) -> int:
+    value = kwargs.get(key)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            return int(value)
+        except ValueError:
+            return int(default)
+    return int(default)
+
+
+def _kwargs_str_list(kwargs: dict[str, object], key: str) -> list[str] | None:
+    value = kwargs.get(key)
+    if not isinstance(value, list):
+        return None
+    return [str(item) for item in value]
+
+
+def _kwargs_int_list(kwargs: dict[str, object], key: str) -> list[int] | None:
+    value = kwargs.get(key)
+    if not isinstance(value, list):
+        return None
+    out: list[int] = []
+    for item in value:
+        if isinstance(item, int):
+            out.append(item)
+        elif isinstance(item, str) and item.strip():
+            try:
+                out.append(int(item))
+            except ValueError:
+                continue
+    return out
+
+
+def _kwargs_optional_dict(kwargs: dict[str, object], key: str) -> dict[str, Any] | None:
+    value = kwargs.get(key)
+    return dict(value) if isinstance(value, dict) else None
+
+
 def generate_production_aligned_replay_report(**kwargs: object) -> dict[str, Any]:
-    return run_production_aligned_replay(ProductionAlignedReplayRequest(**kwargs))
+    allowed_keys = {
+        "start_date",
+        "end_date",
+        "trader_types",
+        "horizons",
+        "replay_mode",
+        "window_sampling",
+        "plan_root",
+        "snapshot_root",
+        "generated_plan_root_base",
+        "account_snapshot_root",
+        "write_reports",
+        "write_last",
+        "write_history",
+        "cleanup_history",
+        "retention_days",
+        "refresh_derived",
+        "dry_run",
+        "prepare_only",
+        "use_resume",
+        "request_source",
+        "runtime_channel",
+        "alignment_mode",
+        "readonly_candidate_shadow_field",
+        "research_experiment_flags",
+        "trading_policy_override_path",
+        "current_incumbents_snapshot_override_path",
+        "trader_rl_serving_registry_override_path",
+        "trace_id",
+        "parent_trace_id",
+    }
+    unexpected_keys = sorted(set(kwargs) - allowed_keys)
+    if unexpected_keys:
+        raise TypeError(f"unexpected replay request argument: {unexpected_keys[0]}")
+    if "start_date" not in kwargs or "end_date" not in kwargs:
+        raise TypeError("start_date and end_date are required")
+    request = ProductionAlignedReplayRequest(
+        start_date=_kwargs_str(kwargs, "start_date"),
+        end_date=_kwargs_str(kwargs, "end_date"),
+        trader_types=_kwargs_str_list(kwargs, "trader_types"),
+        horizons=_kwargs_int_list(kwargs, "horizons"),
+        replay_mode=_kwargs_str(kwargs, "replay_mode", "historical_artifacts_only"),
+        window_sampling=_kwargs_str(kwargs, "window_sampling", "latest_only"),
+        plan_root=_kwargs_str(kwargs, "plan_root", "reports/trader_plans"),
+        snapshot_root=_kwargs_str(kwargs, "snapshot_root", "runtime_data/stock_selection_history"),
+        generated_plan_root_base=_kwargs_str(
+            kwargs,
+            "generated_plan_root_base",
+            str(GENERATED_PLAN_ROOT).replace("\\", "/"),
+        ),
+        account_snapshot_root=_kwargs_optional_str(kwargs, "account_snapshot_root"),
+        write_reports=_kwargs_bool(kwargs, "write_reports", True),
+        write_last=_kwargs_bool(kwargs, "write_last", False),
+        write_history=_kwargs_bool(kwargs, "write_history", True),
+        cleanup_history=_kwargs_bool(kwargs, "cleanup_history", False),
+        retention_days=_kwargs_int(kwargs, "retention_days", 365),
+        refresh_derived=_kwargs_bool(kwargs, "refresh_derived", False),
+        dry_run=_kwargs_bool(kwargs, "dry_run", False),
+        prepare_only=_kwargs_bool(kwargs, "prepare_only", False),
+        use_resume=_kwargs_bool(kwargs, "use_resume", True),
+        request_source=_kwargs_str(kwargs, "request_source", "cli"),
+        runtime_channel=_kwargs_str(kwargs, "runtime_channel", DEFAULT_RUNTIME_CHANNEL),
+        alignment_mode=_kwargs_str(kwargs, "alignment_mode", "historical-baseline"),
+        readonly_candidate_shadow_field=_kwargs_str(kwargs, "readonly_candidate_shadow_field", "off"),
+        research_experiment_flags=_kwargs_optional_dict(kwargs, "research_experiment_flags"),
+        trading_policy_override_path=_kwargs_optional_str(kwargs, "trading_policy_override_path"),
+        current_incumbents_snapshot_override_path=_kwargs_optional_str(
+            kwargs,
+            "current_incumbents_snapshot_override_path",
+        ),
+        trader_rl_serving_registry_override_path=_kwargs_optional_str(
+            kwargs,
+            "trader_rl_serving_registry_override_path",
+        ),
+        trace_id=_kwargs_str(kwargs, "trace_id"),
+        parent_trace_id=_kwargs_str(kwargs, "parent_trace_id"),
+    )
+    return run_production_aligned_replay(request)
 
 
 __all__ = [

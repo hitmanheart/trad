@@ -19,6 +19,8 @@ def _safe_float(value: object) -> float | None:
     try:
         if value in {None, ""}:
             return None
+        if not isinstance(value, (str, int, float)):
+            return None
         out = float(value)
     except (TypeError, ValueError):
         return None

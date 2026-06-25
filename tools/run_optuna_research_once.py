@@ -89,6 +89,10 @@ _INERT_SCHEDULE_OVERRIDE_KEYS_WHEN_CONTINUE_DISABLED = (
     "continue_stage2_scale",
     "continue_lr_scale",
 )
+_INERT_SCHEDULE_OVERRIDE_KEYS_WHEN_FIXED_CONTINUOUS_ACTION_SPACE = (
+    "buy_step_ratio",
+    "seat_target_position_buckets",
+)
 _SECONDARY_HOLDING_GAP_PENALTY_PER_DAY = 0.001
 _SECONDARY_DRAWDOWN_FAILED_PENALTY = 0.05
 _SECONDARY_DRAWDOWN_MISSING_PENALTY = 0.10
@@ -174,6 +178,40 @@ class _OptunaTrialLike(Protocol):
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _resolve_fixed_schedule_action_space_family(
+    *,
+    param_specs: dict[str, dict[str, Any]],
+    schedule_defaults: dict[str, Any],
+) -> str:
+    spec = param_specs.get("action_space_family")
+    if isinstance(spec, dict):
+        if str(spec.get("type") or "").strip().lower() != "categorical":
+            return ""
+        values = spec.get("values")
+        if not isinstance(values, list):
+            return ""
+        normalized_values = [str(item or "").strip().lower() for item in values if str(item or "").strip()]
+        if len(normalized_values) == 1:
+            return str(normalized_values[0])
+        return ""
+    return str(schedule_defaults.get("action_space_family") or "").strip().lower()
+
+
+def _resolve_inert_schedule_override_keys(
+    *,
+    param_specs: dict[str, dict[str, Any]],
+    schedule_defaults: dict[str, Any],
+) -> set[str]:
+    inert_keys = set(_INERT_SCHEDULE_OVERRIDE_KEYS_WHEN_CONTINUE_DISABLED)
+    action_space_family = _resolve_fixed_schedule_action_space_family(
+        param_specs=param_specs,
+        schedule_defaults=schedule_defaults,
+    )
+    if action_space_family == "continuous_target_position":
+        inert_keys.update(_INERT_SCHEDULE_OVERRIDE_KEYS_WHEN_FIXED_CONTINUOUS_ACTION_SPACE)
+    return inert_keys
 
 
 def _load_optuna_module() -> ModuleType:
@@ -450,7 +488,16 @@ def _resolve_holding_alignment_penalty(holding_alignment: dict[str, Any]) -> tup
 
 def _extract_schedule_overrides_effective(meta: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    for key in _SCHEDULE_OVERRIDE_ALLOWED_KEYS:
+    allowed_keys_raw = meta.get("optuna_allowed_keys")
+    if isinstance(allowed_keys_raw, list) and allowed_keys_raw:
+        effective_keys = [
+            str(key)
+            for key in allowed_keys_raw
+            if str(key) in _SCHEDULE_OVERRIDE_ALLOWED_KEYS
+        ]
+    else:
+        effective_keys = list(_SCHEDULE_OVERRIDE_ALLOWED_KEYS)
+    for key in effective_keys:
         value = meta.get(key)
         if value is None:
             continue
@@ -1677,17 +1724,6 @@ def run_optuna_research_once(
         param_target_schedule_overrides=_PARAM_TARGET_SCHEDULE_OVERRIDES,
         schedule_override_allowed_keys=_SCHEDULE_OVERRIDE_ALLOWED_KEYS,
     )
-    if param_target == _PARAM_TARGET_SCHEDULE_OVERRIDES:
-        # This research runner always forces scratch-only training by setting
-        # disable_incumbent_continue=True in per-trial metadata below, so the
-        # continue_* knobs do not change runtime behavior here.
-        inert_keys = set(_INERT_SCHEDULE_OVERRIDE_KEYS_WHEN_CONTINUE_DISABLED)
-        allowed_keys = [key for key in allowed_keys if str(key) not in inert_keys]
-        param_specs = {
-            str(key): value
-            for key, value in param_specs.items()
-            if str(key) not in inert_keys
-        }
     direction = str((config_payload.get("hpo_settings") or {}).get("direction") or "maximize").strip().lower()
     if direction not in {"maximize", "minimize"}:
         raise ValueError(f"unsupported_direction:{direction}")
@@ -1720,6 +1756,23 @@ def run_optuna_research_once(
         training_schedule_path=_TRAINING_SCHEDULE_PATH,
         trader_type=str(trader_type),
     )
+    if param_target == _PARAM_TARGET_SCHEDULE_OVERRIDES:
+        # This research runner always forces scratch-only training by setting
+        # disable_incumbent_continue=True in per-trial metadata below, so the
+        # continue_* knobs do not change runtime behavior here. Also, when the
+        # action space is fixed to continuous_target_position, buy_step_ratio
+        # and seat_target_position_buckets are metadata only and should not be
+        # treated as search axes.
+        inert_keys = _resolve_inert_schedule_override_keys(
+            param_specs=param_specs,
+            schedule_defaults=schedule_defaults,
+        )
+        allowed_keys = [key for key in allowed_keys if str(key) not in inert_keys]
+        param_specs = {
+            str(key): value
+            for key, value in param_specs.items()
+            if str(key) not in inert_keys
+        }
     curriculum_alignment = _build_curriculum_alignment(
         trader_type=str(trader_type),
         schedule_defaults=dict(schedule_defaults),

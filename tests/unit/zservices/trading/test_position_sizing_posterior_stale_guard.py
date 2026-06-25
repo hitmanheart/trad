@@ -9,8 +9,15 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+
+def _recent_window_days(count: int) -> list[str]:
+    end = datetime.now(tz=timezone.utc).date() - timedelta(days=7)
+    start = end - timedelta(days=max(0, int(count) - 1))
+    return [(start + timedelta(days=idx)).isoformat() for idx in range(int(count))]
 
 
 class _Cfg:
@@ -415,8 +422,9 @@ def test_position_sizing_posterior_adds_readonly_trader_regime_and_rebalance_evi
             encoding="utf-8",
         )
 
-    _write_window("2026-04-01", 0.04)
-    _write_window("2026-04-02", 0.03)
+    recent_days = _recent_window_days(2)
+    _write_window(recent_days[0], 0.04)
+    _write_window(recent_days[1], 0.03)
 
     out = generate_position_sizing_posterior_report(
         inputs=PositionSizingPosteriorInputs(
@@ -477,7 +485,8 @@ def test_position_sizing_posterior_ignores_research_replay_for_governed_samples(
             },
         }
 
-    for day, edge in [("2026-04-01", 0.04), ("2026-04-02", 0.03)]:
+    recent_days = _recent_window_days(2)
+    for day, edge in zip(recent_days, [0.04, 0.03], strict=True):
         (hist / f"{day}_official_trading_plan_offline_eval.json").write_text(
             json.dumps(_payload(day, edge, "reports/trader_plans", 1), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
@@ -546,10 +555,13 @@ def test_position_sizing_posterior_merges_formal_like_samples_by_result_key_with
             "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
         }
 
-    for day, stable_edge, default_edge in [
-        ("2026-04-01", 0.03, -0.01),
-        ("2026-04-02", 0.04, -0.02),
-    ]:
+    recent_days = _recent_window_days(2)
+    for day, stable_edge, default_edge in zip(
+        recent_days,
+        [0.03, 0.04],
+        [-0.01, -0.02],
+        strict=True,
+    ):
         stable_payload = {
             "generated_at": f"{day}T01:00:00+00:00",
             "window_end": day,
@@ -625,15 +637,16 @@ def test_position_sizing_posterior_prefers_valid_result_over_newer_empty_result(
             "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
         }
 
+    recent_day = _recent_window_days(1)[0]
     thick = {
-        "generated_at": "2026-04-01T01:00:00+00:00",
-        "window_end": "2026-04-01",
+        "generated_at": f"{recent_day}T01:00:00+00:00",
+        "window_end": recent_day,
         "inputs": {"evidence_mode": "replay_weekly", "plan_root": "reports/trader_plans"},
         "results": {"stable__20": _entry("stable", 20, 0.03)},
     }
     thin = {
-        "generated_at": "2026-04-01T02:00:00+00:00",
-        "window_end": "2026-04-01",
+        "generated_at": f"{recent_day}T02:00:00+00:00",
+        "window_end": recent_day,
         "inputs": {"evidence_mode": "replay_weekly", "plan_root": "reports/trader_plans"},
         "results": {
             "stable__20": {
@@ -644,11 +657,11 @@ def test_position_sizing_posterior_prefers_valid_result_over_newer_empty_result(
             }
         },
     }
-    (hist / "2026-04-01_thick_trading_plan_offline_eval.json").write_text(
+    (hist / f"{recent_day}_thick_trading_plan_offline_eval.json").write_text(
         json.dumps(thick, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    (hist / "2026-04-01_thin_later_trading_plan_offline_eval.json").write_text(
+    (hist / f"{recent_day}_thin_later_trading_plan_offline_eval.json").write_text(
         json.dumps(thin, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
@@ -692,7 +705,7 @@ def test_position_sizing_posterior_ready_when_any_mature_horizon_ready(
             "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
         }
 
-    for day in ["2026-04-01", "2026-04-02"]:
+    for day in _recent_window_days(2):
         payload = {
             "generated_at": f"{day}T01:00:00+00:00",
             "window_end": day,

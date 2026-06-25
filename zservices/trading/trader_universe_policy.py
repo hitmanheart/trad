@@ -29,6 +29,8 @@ def _safe_float(value: object) -> float | None:
     try:
         if value is None:
             return None
+        if not isinstance(value, (str, int, float)):
+            return None
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return None
@@ -303,11 +305,10 @@ def rank_universe_for_trader(
     # - 约定：min_avg_amount_60d 是“元”；min_avg_amount_60d_wan 是“万元”。
     # - 若两者同时存在，以 min_avg_amount_60d 为准（更低层/更明确）。
     if cfg.get("min_avg_amount_60d") is None and cfg.get("min_avg_amount_60d_wan") is not None:
-        try:
+        min_avg_amount_wan = _safe_float(cfg.get("min_avg_amount_60d_wan"))
+        if min_avg_amount_wan is not None:
             cfg = dict(cfg)
-            cfg["min_avg_amount_60d"] = float(cfg.get("min_avg_amount_60d_wan")) * 10_000.0
-        except (TypeError, ValueError, OverflowError):
-            pass
+            cfg["min_avg_amount_60d"] = min_avg_amount_wan * 10_000.0
 
     # 默认权重（保持与旧实现的行为一致/接近；允许通过 config 覆盖）
     weights: dict[str, float] = {
@@ -374,11 +375,11 @@ def rank_universe_for_trader(
         if col not in filtered.columns:
             degrade_reasons.append(f"threshold_missing_column:{col}")
             continue
-        series = pd.to_numeric(filtered[col], errors="coerce")
+        threshold_series = pd.to_numeric(filtered[col], errors="coerce")
         if op == ">=":
-            filtered = filtered[series >= val]
+            filtered = filtered[threshold_series >= val]
         else:
-            filtered = filtered[series <= val]
+            filtered = filtered[threshold_series <= val]
 
     if filtered.empty and thresholds:
         # 阈值把所有股票都过滤掉时，不返回空结果，回退到未过滤版本（避免“看起来正确但什么都没有”的误导）
