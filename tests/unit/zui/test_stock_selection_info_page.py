@@ -8,12 +8,24 @@
 
 from __future__ import annotations
 
+import ast
 from contextlib import nullcontext
 from pathlib import Path
 
 import zui.pages.stock_selection_info_page as page
 import zui.pages.structure_intent_display as structure_display
 from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
+
+
+def test_stock_selection_info_page_does_not_import_system_overview_private_loaders() -> None:
+    tree = ast.parse(Path("zui/pages/stock_selection_info_page.py").read_text(encoding="utf-8"))
+    imported_modules = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module is not None
+    }
+
+    assert "zui.pages.system_overview_page" not in imported_modules
 
 
 class _FakeStreamlit:

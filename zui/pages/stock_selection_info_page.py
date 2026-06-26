@@ -18,13 +18,13 @@ import streamlit as st
 from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
 from share.utils.structure_intent_runtime_resolver import load_structure_intent_live_latest
 from zui.base import ZBasePage
-from zui.pages.structure_intent_display import render_structure_intent_summary
-from zui.pages.system_overview_page import (
-    _load_latest_stock_selection_snapshot,
-    _load_stock_selector_registry,
-    _resolve_effective_stock_selector_config,
-    _try_read_json_dict,
+from zui.pages.stock_selection_info_loaders import (
+    load_latest_stock_selection_snapshot as _load_latest_stock_selection_snapshot,
+    load_stock_selector_registry as _load_stock_selector_registry,
+    resolve_effective_stock_selector_config as _resolve_effective_stock_selector_config,
+    try_read_json_dict as _try_read_json_dict,
 )
+from zui.pages.structure_intent_display import render_structure_intent_summary
 
 
 def _safe_metric_text(value: object, *, default: str = "N/A") -> str:

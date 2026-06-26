@@ -4,10 +4,12 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from zapi.endpoints import evolution
+from zinfra.di.bootstrap import get_container
 from zinfra.logging.log_config import configure_logging, get_logger
 
 configure_logging()
 logger = get_logger(__name__)
+evolution.register_evolution_api_dependencies(get_container())
 
 app = FastAPI(
     title="Trading System API",

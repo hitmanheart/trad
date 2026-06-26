@@ -3,17 +3,41 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
 from zapi.endpoints import evolution
 from zapi.main import app
+from zinfra.di.bootstrap import reset_container
+from zinfra.di.container import Container
 
 
-def _reset_db_singleton() -> None:
-    """测试隔离：确保每个用例使用新的（可被 patch 的）DB 适配器实例。"""
-    evolution._DB_ADAPTER_SINGLETON = None  # type: ignore[attr-defined]
+def test_mongo_persistence_adapter_does_not_expose_local_singleton() -> None:
+    tree = ast.parse(Path("zapi/adapters/mongo_persistence.py").read_text(encoding="utf-8"))
+    function_names = {
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assigned_names = {
+        target.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+    assert "get_db_adapter" not in function_names
+    assert "_db_adapter_instance" not in assigned_names
+
+
+def _reset_and_register_evolution_api_dependencies() -> None:
+    """测试隔离：重置 DI 后恢复 evolution API 依赖注册。"""
+    reset_container()
+    evolution.register_evolution_api_dependencies(Container.get_instance())
 
 
 class TestAPIEndpoints:
@@ -23,7 +47,7 @@ class TestAPIEndpoints:
         """Set up test environment."""
         self.client = TestClient(app)
         self.mock_db = Mock()
-        _reset_db_singleton()
+        _reset_and_register_evolution_api_dependencies()
 
     @patch("zapi.endpoints.evolution.get_db_adapter")
     def test_get_all_runs_success(self, mock_get_db: Mock) -> None:
@@ -124,17 +148,22 @@ class TestAPIEndpoints:
         assert response.status_code == 200
         assert response.json() == {"message": "Welcome to the Trading System API"}
 
-    @patch("zapi.endpoints.evolution.get_db_adapter")
-    def test_db_adapter_singleton(self, mock_get_db: Mock) -> None:
-        """Test database adapter singleton pattern."""
-        # Multiple calls should return the same instance
+    def test_db_adapter_singleton(self) -> None:
+        """Test endpoint dependency resolves a stable adapter instance via DI."""
         from zapi.endpoints.evolution import get_db_adapter
+
+        expected = Mock()
+        Container.get_instance().register_instance(
+            evolution.EVOLUTION_DB_ADAPTER_DI_KEY,
+            expected,
+            allow_override=True,
+        )
 
         adapter1 = get_db_adapter()
         adapter2 = get_db_adapter()
 
-        # Verify singleton behavior (via mock call count verification)
-        assert adapter1 is adapter2
+        assert adapter1 is expected
+        assert adapter2 is expected
 
 
 class TestAPIErrorHandling:
@@ -143,7 +172,7 @@ class TestAPIErrorHandling:
     def setup_method(self) -> None:
         """Set up test environment."""
         self.client = TestClient(app, raise_server_exceptions=False)
-        _reset_db_singleton()
+        _reset_and_register_evolution_api_dependencies()
 
     @patch("zapi.endpoints.evolution.get_db_adapter")
     def test_database_connection_error(self, mock_get_db: Mock) -> None:
@@ -172,7 +201,7 @@ class TestAPIIntegration:
     def setup_method(self) -> None:
         """Set up test environment."""
         self.client = TestClient(app)
-        _reset_db_singleton()
+        _reset_and_register_evolution_api_dependencies()
 
     def test_api_documentation_available(self) -> None:
         """Test API documentation availability."""

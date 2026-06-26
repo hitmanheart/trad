@@ -6,6 +6,9 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
+from zinfra.di.bootstrap import reset_container
+from zinfra.di.container import Container
+
 
 class TestEndpoints:
     """API端点测试类"""
@@ -175,23 +178,23 @@ class TestEndpoints:
         assert response.json()["message"] == "Evolution API is running"
 
     def test_db_adapter_singleton(self):
-        """测试数据库适配器单例模式"""
-        # 多次调用应该返回同一个实例
+        """测试数据库适配器通过 DI 保持单例解析"""
+        from zapi.endpoints import evolution
         from zapi.endpoints.evolution import get_db_adapter
 
-        with patch("zapi.endpoints.evolution.EvolutionDatabaseAdapter") as mock_adapter_class:
-            mock_instance = Mock()
-            mock_adapter_class.return_value = mock_instance
+        reset_container()
+        mock_instance = Mock()
+        Container.get_instance().register_instance(
+            evolution.EVOLUTION_DB_ADAPTER_DI_KEY,
+            mock_instance,
+            allow_override=True,
+        )
 
-            # 第一次调用
-            adapter1 = get_db_adapter()
-            # 第二次调用
-            adapter2 = get_db_adapter()
+        adapter1 = get_db_adapter()
+        adapter2 = get_db_adapter()
 
-            # 应该是同一个实例
-            assert adapter1 is adapter2
-            # 构造函数只应该被调用一次
-            assert mock_adapter_class.call_count == 1
+        assert adapter1 is mock_instance
+        assert adapter2 is mock_instance
 
     def test_database_connection_error(self):
         """测试数据库连接错误处理"""

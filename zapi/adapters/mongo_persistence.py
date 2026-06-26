@@ -19,7 +19,6 @@ RECOVERABLE_PERSISTENCE_EXCEPTIONS = (
 )
 
 
-
 class MongoPersistenceAdapter:
     """扩展MongoDB持久化适配器,提供API数据格式转换"""
 
@@ -114,27 +113,5 @@ class MongoPersistenceAdapter:
             pass
 
 
-# 全局单例实例
-_db_adapter_instance = None
-
-
-def get_db_adapter() -> MongoPersistenceAdapter:
-    """获取数据库适配器实例(单例模式)
-
-    Returns:
-        MongoPersistenceAdapter: MongoDB持久化适配器实例
-
-    """
-    global _db_adapter_instance
-    if _db_adapter_instance is None:
-        mongo_uri = resolve_mongo_uri(default=DEFAULT_MONGO_URI)
-        _db_adapter_instance = MongoPersistenceAdapter(
-            connection_string=mongo_uri,
-            database_name="evolution_data",
-            collection_name="runs",
-        )
-    return _db_adapter_instance
-
-
 # 导出主要类和函数
-__all__ = ["MongoPersistenceAdapter", "get_db_adapter"]
+__all__ = ["MongoPersistenceAdapter"]

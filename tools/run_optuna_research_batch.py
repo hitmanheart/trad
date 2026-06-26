@@ -450,6 +450,8 @@ def _extract_trader_run(
         "best_params": dict(child_summary.get("best_params") or {}),
         "best_algo_overrides": dict(child_summary.get("best_algo_overrides") or {}),
         "best_schedule_overrides": dict(child_summary.get("best_schedule_overrides") or {}),
+        "selection_artifact_path": str(child_summary.get("selection_artifact_path") or ""),
+        "selection_artifact_from_candidate_order": str(child_summary.get("selection_artifact_from_candidate_order") or ""),
         "objective_mode": str(child_summary.get("objective_mode") or ""),
         "secondary_acceptance_mode": str(child_summary.get("secondary_acceptance_mode") or ""),
         "quality_gate_passed": best_trial.get("quality_gate_passed"),
@@ -527,7 +529,7 @@ def _build_running_batch_payload(
     stage1_timesteps: int,
     stage2_timesteps: int,
     eval_episodes: int,
-    as_of_date: str,
+    as_of_date: str = "",
     window_days: int,
     window_size: int,
     initial_balance: float,
@@ -671,7 +673,7 @@ def run_optuna_research_batch(
     stage1_timesteps: int,
     stage2_timesteps: int,
     eval_episodes: int,
-    as_of_date: str,
+    as_of_date: str = "",
     window_days: int,
     window_size: int,
     initial_balance: float,
@@ -1118,6 +1120,12 @@ def run_optuna_research_batch(
         for item in trader_runs
         if str(item.get("trader_type") or "")
     }
+    resolved_selection_artifact_path_by_trader = dict(normalized_selection_artifact_path_by_trader)
+    for item in completed_runs:
+        trader_key = str(item.get("trader_type") or "").strip()
+        selection_artifact_path_text = str(item.get("selection_artifact_path") or "").strip()
+        if trader_key and selection_artifact_path_text:
+            resolved_selection_artifact_path_by_trader[trader_key] = selection_artifact_path_text
     curriculum_alignment = _build_batch_curriculum_alignment_by_trader(
         trader_types=list(normalized_traders),
         window_days=int(window_days),
@@ -1191,7 +1199,7 @@ def run_optuna_research_batch(
         "candidate_file_by_trader": dict(normalized_candidate_file_by_trader),
         "selection_artifact_path": str(normalized_selection_artifact_path),
         "selection_artifact_from_candidate_order": str(normalized_selection_artifact_from_candidate_order),
-        "selection_artifact_path_by_trader": dict(normalized_selection_artifact_path_by_trader),
+        "selection_artifact_path_by_trader": dict(resolved_selection_artifact_path_by_trader),
         "compare_baseline_run_id": str(normalized_compare_baseline_run_id),
         "compare_baseline_manifest_path": str(normalized_compare_baseline_manifest_path),
         "compare_baseline_as_of_date": str(normalized_compare_baseline_as_of_date),
@@ -1275,7 +1283,7 @@ def run_optuna_research_batch(
         "candidate_file_by_trader": dict(normalized_candidate_file_by_trader),
         "selection_artifact_path": str(normalized_selection_artifact_path),
         "selection_artifact_from_candidate_order": str(normalized_selection_artifact_from_candidate_order),
-        "selection_artifact_path_by_trader": dict(normalized_selection_artifact_path_by_trader),
+        "selection_artifact_path_by_trader": dict(resolved_selection_artifact_path_by_trader),
         "compare_baseline_run_id": str(normalized_compare_baseline_run_id),
         "compare_baseline_manifest_path": str(normalized_compare_baseline_manifest_path),
         "compare_baseline_as_of_date": str(normalized_compare_baseline_as_of_date),

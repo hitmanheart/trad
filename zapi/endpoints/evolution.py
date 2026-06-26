@@ -1,21 +1,22 @@
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException
 from pymongo.errors import PyMongoError
 
 from zapi.adapters.mongo_persistence import MongoPersistenceAdapter as _MongoPersistenceAdapter
 from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
+from zinfra.di.bootstrap import get_container
+from zinfra.di.container import Container, DependencyResolutionError, LifecycleScope
 
 router = APIRouter(prefix="/api/v1", tags=["evolution"])
+EVOLUTION_DB_ADAPTER_DI_KEY = "zapi_evolution_db_adapter"
 
 
 class EvolutionDatabaseAdapter(_MongoPersistenceAdapter):
     """Compatibility alias for legacy tests and patch points."""
 
-
-_DB_ADAPTER_SINGLETON: EvolutionDatabaseAdapter | None = None
 
 RECOVERABLE_DB_INIT_EXCEPTIONS = (
     PyMongoError,
@@ -26,19 +27,30 @@ RECOVERABLE_DB_INIT_EXCEPTIONS = (
 )
 
 
-def _create_db_adapter() -> EvolutionDatabaseAdapter:
-    """内部工厂，便于单元测试 patch。"""
+def create_db_adapter() -> EvolutionDatabaseAdapter:
+    """创建 evolution API DB adapter，供 zapi 组合根注册到 DI。"""
     return EvolutionDatabaseAdapter()
 
 
-def get_db_adapter() -> EvolutionDatabaseAdapter:
-    """获取 DB 适配器（本地单例）。"""
-    global _DB_ADAPTER_SINGLETON
+def register_evolution_api_dependencies(container: Container) -> None:
+    """Register evolution API dependencies in the project DI container."""
+    container.register(
+        EVOLUTION_DB_ADAPTER_DI_KEY,
+        create_db_adapter,
+        scope=LifecycleScope.SINGLETON,
+        allow_override=True,
+    )
 
+
+def get_db_adapter() -> EvolutionDatabaseAdapter:
+    """获取 DB 适配器；必须来自项目 DI 容器，不允许 endpoint 本地单例回退。"""
     try:
-        if _DB_ADAPTER_SINGLETON is None:
-            _DB_ADAPTER_SINGLETON = _create_db_adapter()
-        return _DB_ADAPTER_SINGLETON
+        return cast(EvolutionDatabaseAdapter, get_container().resolve(EVOLUTION_DB_ADAPTER_DI_KEY))
+    except DependencyResolutionError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Evolution DB adapter is not registered in DI: {EVOLUTION_DB_ADAPTER_DI_KEY}",
+        ) from exc
     except RECOVERABLE_DB_INIT_EXCEPTIONS as exc:  # pragma: no cover - 保护性转换为 HTTP 异常
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 

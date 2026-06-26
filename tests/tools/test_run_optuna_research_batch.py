@@ -12,7 +12,14 @@ from pathlib import Path
 from tools import run_optuna_research_batch as m
 
 
-def _child_summary(*, trader: str, best_value: float, aligned: bool, quality_gate_passed: bool = True) -> dict:
+def _child_summary(
+    *,
+    trader: str,
+    best_value: float,
+    aligned: bool,
+    quality_gate_passed: bool = True,
+    selection_artifact_path: str = "",
+) -> dict:
     holding_status = "aligned" if aligned else "shorter_than_style_band"
     return {
         "status": "completed",
@@ -24,6 +31,7 @@ def _child_summary(*, trader: str, best_value: float, aligned: bool, quality_gat
         "completed_trial_count": 2,
         "failed_trial_count": 0,
         "best_trial_selection_reason": "secondary_acceptance_preferred" if aligned else "objective_only_no_secondary_acceptance_pass",
+        "selection_artifact_path": selection_artifact_path,
         "artifacts": {
             "summary_path": f"runtime_data/experiments/optuna/optuna_{trader}_demo/summary.json",
             "manifest_path": f"runtime_data/experiments/optuna/optuna_{trader}_demo/manifest.json",
@@ -987,19 +995,43 @@ def test_run_optuna_research_batch_supports_selection_artifact_overrides(tmp_pat
             "results_by_trader": {
                 "stable": {
                     "returncode": 0,
-                    "stdout": json.dumps(_child_summary(trader="stable", best_value=0.11, aligned=True), ensure_ascii=False),
+                    "stdout": json.dumps(
+                        _child_summary(
+                            trader="stable",
+                            best_value=0.11,
+                            aligned=True,
+                            selection_artifact_path=stable_selection,
+                        ),
+                        ensure_ascii=False,
+                    ),
                     "stderr": "",
                     "wall_seconds": 2.0,
                 },
                 "trend": {
                     "returncode": 0,
-                    "stdout": json.dumps(_child_summary(trader="trend", best_value=0.07, aligned=False), ensure_ascii=False),
+                    "stdout": json.dumps(
+                        _child_summary(
+                            trader="trend",
+                            best_value=0.07,
+                            aligned=False,
+                            selection_artifact_path=trend_selection,
+                        ),
+                        ensure_ascii=False,
+                    ),
                     "stderr": "",
                     "wall_seconds": 2.1,
                 },
                 "explorer": {
                     "returncode": 0,
-                    "stdout": json.dumps(_child_summary(trader="explorer", best_value=0.09, aligned=True), ensure_ascii=False),
+                    "stdout": json.dumps(
+                        _child_summary(
+                            trader="explorer",
+                            best_value=0.09,
+                            aligned=True,
+                            selection_artifact_path=global_selection,
+                        ),
+                        ensure_ascii=False,
+                    ),
                     "stderr": "",
                     "wall_seconds": 2.4,
                 },
@@ -1040,6 +1072,7 @@ def test_run_optuna_research_batch_supports_selection_artifact_overrides(tmp_pat
     assert summary["selection_artifact_path_by_trader"] == {
         "stable": stable_selection,
         "trend": trend_selection,
+        "explorer": global_selection,
     }
 
 
