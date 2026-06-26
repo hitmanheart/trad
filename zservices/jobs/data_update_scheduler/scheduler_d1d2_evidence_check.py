@@ -8,9 +8,9 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Protocol
 
+from zinfra.logging import get_logger
 from zservices.preflight.d1d2_evidence_chain_service import (
     OUT_LAST,
     generate_d1d2_evidence_chain_report,
@@ -19,7 +19,7 @@ from zservices.preflight.d1d2_evidence_chain_service import (
 
 from .state_store import DataUpdateTask
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 D1D2_EVIDENCE_CHECK_EXCEPTIONS = (
     ImportError,

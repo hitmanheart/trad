@@ -8,16 +8,16 @@
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from config.path_manager import get_path_manager
+from zinfra.logging import get_logger
 
 from ..state_store import DataUpdateTask
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 LGBM_WEEKLY_ASSET_INDEX_RECONCILE_EXCEPTIONS = (
     ImportError,

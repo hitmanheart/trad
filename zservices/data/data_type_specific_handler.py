@@ -15,7 +15,7 @@ Includes enhanced gap analysis related data structures:
 - EnhancedGapInfo: Enhanced gap information data structure
 """
 
-import logging
+from zinfra.logging import get_logger
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
@@ -174,7 +174,7 @@ class BaseDataTypeHandler(ABC):
     def __init__(self, config: DataTypeConfig):
         """Initialize handler"""
         self.config = config
-        self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
+        self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
 
     @abstractmethod
     def validate_data_specific(self, data: dict[str, Any], symbol: str) -> list[str]:

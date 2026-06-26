@@ -3,7 +3,7 @@
 添加实时进度跟踪能力.
 """
 
-import logging
+from zinfra.logging import get_logger
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable
@@ -87,7 +87,7 @@ class ProgressTracker:
         # 元数据
         self.metadata: dict[str, Any] = {}
 
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
 
     def update_progress(
         self,
@@ -202,7 +202,7 @@ class ProgressTrackingExtension:
     """
 
     def __init__(self):
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
         self._trackers: dict[str, ProgressTracker] = {}
 
     def track_progress(

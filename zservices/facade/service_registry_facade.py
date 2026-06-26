@@ -8,11 +8,11 @@ SSOT: zinfra.di.container.Container（主 DI）。
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime
 from typing import Any
 
 from zinfra.di.container import Container
+from zinfra.logging import get_logger
 from zservices.interfaces.i_unified_service_registry import (
     ServiceLifecycleState,
     ServiceMetadata,
@@ -21,7 +21,7 @@ from zservices.interfaces.i_unified_service_registry import (
 )
 from zservices.services.unified_service_registry import UnifiedServiceRegistry
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _REGISTRY_KEY_PREFIX = "zservices.services.unified_service_registry:"
 

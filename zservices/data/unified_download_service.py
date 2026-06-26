@@ -3,7 +3,7 @@
 组合 Core + Extensions,提供灵活的功能组合.
 """
 
-import logging
+from zinfra.logging import get_logger
 from typing import Any
 
 from share.types import DataType
@@ -64,7 +64,7 @@ class UnifiedDataDownloadService:
             enable_progress_tracking: 启用进度跟踪扩展
             breakpoint_backend: 断点续传后端 ("file" | "mongodb")
         """
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
 
         # 1. 初始化核心 (始终启用)
         self.core = UnifiedDataDownloadCore(config_manager)

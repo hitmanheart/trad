@@ -4,7 +4,6 @@
 遵循适配器模式，提供统一的市场数据获取服务。
 """
 
-import logging
 from datetime import datetime
 from typing import Any
 
@@ -17,6 +16,7 @@ from share.interfaces import (
     MarketDataResponse,
     MarketType,
 )
+from zinfra.logging import get_logger
 from zinfra.persistence.market_data_provider import MarketDataProvider
 
 
@@ -34,7 +34,7 @@ class MarketDataProviderImpl(IMarketDataProvider):
             market_data_provider: 市场数据提供者实例，None时自动创建
         """
         self._market_data_provider = market_data_provider or MarketDataProvider()
-        self.logger = logging.getLogger(self.__class__.__name__)
+        self.logger = get_logger(self.__class__.__name__)
         self.logger.info("MarketDataProviderImpl初始化完成")
 
     def get_data(self, request: MarketDataRequest) -> MarketDataResponse:

@@ -7,7 +7,6 @@
 - 页面状态管理
 """
 
-import logging
 from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any, NoReturn
@@ -15,6 +14,7 @@ from typing import Any, NoReturn
 import streamlit as st
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+from zinfra.logging import get_logger
 from zui.utils.ui_style import apply_global_ui_style
 
 try:
@@ -61,7 +61,7 @@ class BasePage(UnifiedBaseManager, ABC):
             self.refresh_manager = self.web_performance_manager.get_refresh_manager()
         except (RuntimeError, AttributeError) as e:
             # 如果web_performance_manager未初始化，使用None（页面可选使用）
-            logging.getLogger(__name__).warning(
+            get_logger(__name__).warning(
                 "Web性能管理器初始化失败，将不使用刷新管理: %s",
                 e,
             )

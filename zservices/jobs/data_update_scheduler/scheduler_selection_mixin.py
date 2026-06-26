@@ -5,12 +5,13 @@
 """
 
 
+from zinfra.logging import get_logger
+
 """数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。"""
 
 
 import datetime
 import json
-import logging
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,7 +31,7 @@ from .defaults import (
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SIGNAL_GENERATION_AS_OF_DATE_RESOLUTION_EXCEPTIONS = (
     ImportError,

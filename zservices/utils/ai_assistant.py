@@ -1,7 +1,8 @@
 import json
-import logging
 import time
 from typing import Any
+
+from zinfra.logging import get_logger
 
 try:
     import openai
@@ -16,7 +17,7 @@ except ImportError:
 from config.config_utils import load_config
 from zinfra.config.secret_provider import get_secret_provider
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class GPTAssistant:

@@ -5,8 +5,8 @@
 设计文档: docs/METADATA_DESIGN.md
 """
 
+from zinfra.logging import get_logger
 import json
-import logging
 import os
 from datetime import datetime
 from typing import Any
@@ -15,7 +15,7 @@ from typing import Dict, List, Optional
 
 from share.types.business.data_types import DataType
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class MetadataManager:

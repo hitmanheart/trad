@@ -5,6 +5,7 @@
 """
 
 from __future__ import annotations
+from zinfra.logging import get_logger
 
 # 为保持迁移最小风险，这里复用与原文件一致的导入集合（后续可再收敛）。
 import logging
@@ -42,7 +43,7 @@ from zservices.data.gap_analysis.defaults import (
     _clone_default_gate_thresholds,
 )
 from zservices.data.gap_analysis.types import GateDecision, GapAnalysisResult, GapInfo
-_module_logger = logging.getLogger(__name__)
+_module_logger = get_logger(__name__)
 
 
 class GapAnalysisDetectionMixin:

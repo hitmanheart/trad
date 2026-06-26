@@ -5,7 +5,7 @@
 设计文档: docs/GAP_DETECTION_DESIGN.md
 """
 
-import logging
+from zinfra.logging import get_logger
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
@@ -14,7 +14,7 @@ from typing import List, Optional
 from share.types.business.data_types import DataType
 from zservices.data.core.metadata_manager import MetadataManager
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 # ========== 数据结构定义 ==========

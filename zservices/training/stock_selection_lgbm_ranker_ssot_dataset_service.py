@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import math
 import time
 from collections import deque
@@ -49,10 +48,11 @@ from share.validation import (
     get_pandera_readonly_alerts_path,
     validate_feature_matrix_contract,
 )
+from zinfra.logging import get_logger
 from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot
 from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers as _scan_helpers
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _bind_service_export(function: FunctionType) -> FunctionType:

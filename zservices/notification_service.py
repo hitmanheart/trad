@@ -5,9 +5,10 @@
 - 支持多种通知渠道（日志、邮件、钉钉、微信等）
 """
 
-import logging
 
-logger = logging.getLogger(__name__)
+from zinfra.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class NotificationService:

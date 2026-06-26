@@ -6,11 +6,11 @@
 
 from __future__ import annotations
 
-import logging
+from zinfra.logging import get_logger
 
 from ..state_store import DataUpdateTask
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
     ImportError,

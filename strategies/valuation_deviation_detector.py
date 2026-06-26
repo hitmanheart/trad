@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
-from zinfra.logging.log_config import get_logger
+from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
 READONLY_VALUATION_DEVIATION_EXCEPTIONS = (

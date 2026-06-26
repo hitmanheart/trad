@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 import statistics
 import sys
 import uuid
@@ -27,11 +26,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zinfra.logging import get_logger
+
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "trading_policy_tuning_batch_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "trading_policy_tuning_batch_history"
 OUT_ONE_DIR = RUNTIME_DIR / "trading_policy_tuning_one_history"
-LOGGER = logging.getLogger(__name__)
+LOGGER = get_logger(__name__)
 
 
 def _utc_now_iso() -> str:

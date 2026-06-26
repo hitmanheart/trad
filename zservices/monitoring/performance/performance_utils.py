@@ -7,7 +7,6 @@
 - 回测结果分析
 """
 
-import logging
 from typing import Any, cast
 
 import matplotlib.dates as mdates
@@ -15,7 +14,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-logger = logging.getLogger(__name__)
+from zinfra.logging import get_logger
+
+logger = get_logger(__name__)
 
 # 设置中文字体
 plt.rcParams["font.sans-serif"] = ["SimHei", "Arial Unicode MS", "DejaVu Sans"]

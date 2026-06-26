@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 import threading
 import time
@@ -21,6 +20,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from zinfra.logging import get_logger
 
 from .event_queue import EventQueue
 from .event_types import EventType
@@ -35,7 +36,7 @@ QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 @dataclass

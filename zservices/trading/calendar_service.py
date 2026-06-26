@@ -6,7 +6,6 @@
 这是从333项目借鉴但完全适配当前项目的独立实现。
 """
 
-import logging
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -14,8 +13,9 @@ from pathlib import Path
 import pandas as pd
 
 from zinfra.config.secret_provider import get_secret_provider
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class CalendarSource(Enum):

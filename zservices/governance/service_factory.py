@@ -11,13 +11,13 @@
 5. 配置统一分发
 """
 
-import logging
 from datetime import datetime
 from threading import Lock
 from typing import Any, Protocol, TypedDict, TypeVar
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.base.audit import audit_logger, generate_trace_id
+from zinfra.logging import get_logger
 from zservices.governance.adapters.data_operation_service_adapter import DataOperationServiceAdapter
 from zservices.governance.adapters.data_orchestrator_adapter import DataOrchestratorAdapter
 from zservices.governance.adapters.unified_data_downloader_adapter import (
@@ -57,7 +57,7 @@ class ServiceRegistry:
         self._services: dict[str, ServiceGovernanceBase] = {}
         self._service_configs: dict[str, dict[str, Any]] = {}
         self._lock = Lock()
-        self.logger = logging.getLogger("ServiceRegistry")
+        self.logger = get_logger("ServiceRegistry")
 
     def register_service(
         self,
@@ -203,7 +203,7 @@ class ServiceGovernanceFactory:
     def __init__(self, config_manager: _ConfigManagerLike | None = None) -> None:
         self.config_manager = config_manager or unified_config_manager
         self.registry = ServiceRegistry()
-        self.logger = logging.getLogger("ServiceGovernanceFactory")
+        self.logger = get_logger("ServiceGovernanceFactory")
         self._factory_trace_id = generate_trace_id()
 
         # 审计工厂初始化

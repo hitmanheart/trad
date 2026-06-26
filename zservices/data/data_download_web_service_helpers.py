@@ -8,10 +8,10 @@
 """
 
 from __future__ import annotations
+from zinfra.logging import get_logger
 
 import calendar as _calendar
 import csv
-import logging
 import re
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +20,7 @@ from typing import Any, Callable
 from config.data_download_config import INDEX_MINUTE_30M_SYMBOLS, STORAGE_MODE_CONFIG
 from share.types import DataType
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def load_base_stock_pool_symbols() -> list[str]:

@@ -15,13 +15,11 @@
 # 正式 market_env 日级事实缓存说明（供 RL 训练优先复用，避免每次逐日重算）：
 # - 最新指针：`runtime_data/market_env_daily_facts_last.json`
 # - 数据目录：`runtime_data/market_env_daily_facts/`
-
 from __future__ import annotations
 
 import hashlib
 import itertools
 import json
-import logging
 import os
 import time
 from dataclasses import asdict, dataclass
@@ -40,6 +38,7 @@ from share.contracts.model_version_contracts import (
 from share.types.market_environment_types import MarketEnvironment
 from zcore.market_env.feature_engineering import FeatureConfig, MarketFeatureEngineer
 from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig
+from zinfra.logging import get_logger
 from zservices.market_env.daily_facts_runtime import (
     _sanitize_index_daily_ohlcv_frame,
     write_market_env_daily_facts_artifacts,
@@ -53,7 +52,7 @@ from zservices.market_env.model_feature_contract import (
 )
 from zservices.market_env.model_management import ModelRegistry, ModelVersion
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _RECOVERABLE_TORCH_SEED_EXCEPTIONS = (
     ImportError,

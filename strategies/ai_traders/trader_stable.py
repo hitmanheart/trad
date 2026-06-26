@@ -1,4 +1,3 @@
-import logging
 from typing import Any
 
 import pandas as pd
@@ -23,8 +22,9 @@ from strategies.ai_traders.trader_stable_observation import (
     build_trading_env_observation_contract as build_trading_env_observation_contract,
 )
 from strategies.risk.risk_manager import RiskManager
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 _STABLE_CLOSE_CAST_EXCEPTIONS = (TypeError, ValueError, KeyError)
 
 

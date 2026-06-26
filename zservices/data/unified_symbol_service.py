@@ -3,6 +3,7 @@
 UnifiedSymbolService - 统一股票符号获取服务
 基于统一的Symbol格式的标准化接口，封装StockPoolManager和UniverseResolver提供一个统一的符号获取入口
 """
+from zinfra.logging import get_logger
 import os
 import re
 from typing import Any
@@ -18,7 +19,6 @@ from share.contracts.symbol_service_contracts import (
 from trad_data.stock_pool_factory import StockPoolManagerFactory
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 

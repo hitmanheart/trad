@@ -9,7 +9,6 @@ Provides centralized management for background services including:
 - Service dependency management
 """
 
-import logging
 import threading
 import time
 from collections.abc import Callable
@@ -21,6 +20,7 @@ from typing import Any, Optional
 # 向后兼容导入
 from share.types import ServiceLifecycleState
 from share.types.config_types import RestartPolicy
+from zinfra.logging import get_logger
 
 
 # 配置读取口径（Phase 2 收口）：
@@ -42,7 +42,7 @@ def get_config() -> dict[str, Any]:
     return {}
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,

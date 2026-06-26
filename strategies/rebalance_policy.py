@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from zinfra.base.audit import audit_logger
-from zinfra.logging.log_config import get_logger
+from zinfra.logging import get_logger
 
 # 全局日志
 logger = get_logger(__name__)

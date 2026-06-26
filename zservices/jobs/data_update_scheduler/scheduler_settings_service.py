@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import json
-import logging
 from pathlib import Path
 from typing import Any
 
 from config.path_manager import get_path_manager
+from zinfra.logging import get_logger
 
 """Scheduler settings service for DataUpdateScheduler.
 
@@ -20,7 +20,7 @@ from config.path_manager import get_path_manager
 - 调度器在执行定时任务时应通过 `is_daily_scheduler_enabled()` 判断是否真正创建任务。
 """
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # 当前文件位于 zservices/jobs/data_update_scheduler/ 下，向上三级为项目根目录
 PROJECT_ROOT = Path(__file__).resolve().parents[3]

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 import time
 from collections.abc import Callable
@@ -23,8 +22,9 @@ import pandas as pd
 
 from config.path_manager import get_path_manager
 from share.utils.runtime_parse_utils import read_json_dict, safe_int, safe_str
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _RL_TRAINING_PREPARED_CACHE_MAX_SIZE_MB = {
     "ohlcv_parsed": 256,

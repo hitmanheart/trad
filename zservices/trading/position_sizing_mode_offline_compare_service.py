@@ -32,6 +32,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zinfra.logging import get_logger
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
@@ -50,7 +51,7 @@ OUT_BATCH_HIST_DIR = RUNTIME_DIR / "position_sizing_mode_offline_compare_batch_h
 OFF_EVAL_CACHE_ROOT_ENV = "POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT"
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "position_sizing_mode_offline_compare_off_eval_cache"
 VERBOSE_IO_LOGS_ENV = "POSITION_SIZING_MODE_COMPARE_VERBOSE_IO_LOGS"
-LOGGER = logging.getLogger(__name__)
+LOGGER = get_logger(__name__)
 
 
 def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
@@ -69,7 +70,7 @@ def quiet_noisy_compare_loggers() -> None:
     """Reduce high-volume I/O debug logs during long offline compare runs."""
     if str(os.getenv(VERBOSE_IO_LOGS_ENV, "") or "").strip().lower() in {"1", "true", "yes", "on"}:
         return
-    logging.getLogger("trad_data.sources.local.local_loader").setLevel(logging.WARNING)
+    get_logger("trad_data.sources.local.local_loader").setLevel(logging.WARNING)
 
 
 def _off_eval_cache_dir() -> Path:

@@ -17,7 +17,7 @@ from share.utils.daily_basic_fundamental_service import (
     LocalDailyBasicFundamentalService,
 )
 from zcore.indicators.technical_indicator_calculator import TechnicalIndicatorCalculator
-from zinfra.logging.log_config import get_logger
+from zinfra.logging import get_logger
 
 # 审计追踪
 try:

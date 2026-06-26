@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 
 from zapi.endpoints import evolution
 from zinfra.di.bootstrap import get_container
-from zinfra.logging.log_config import configure_logging, get_logger
+from zinfra.logging import configure_logging, get_logger
 
 configure_logging()
 logger = get_logger(__name__)

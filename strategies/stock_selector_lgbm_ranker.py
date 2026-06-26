@@ -18,94 +18,8 @@ import numpy as np
 import pandas as pd
 
 from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
-from share.contracts.sector_moneyflow_feature_contracts import (
-    SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
-    SECTOR_WEAK_MONEYFLOW_LEGACY_FEATURE_NAMES,
-)
-
-_V3_MARKER_FEATURES = {
-    "pe_ttm",
-    "pb",
-    "ps_ttm",
-    "dv_ttm",
-    "turnover_rate_f",
-    "total_mv_log",
-    "circ_mv_log",
-    "industry_code",
-    "sector_pct_change",
-    "sector_turnover_rate",
-    "sector_count",
-    "margin_balance_ratio",
-    "margin_buy_chg_5d",
-}
-_V4_MARKER_FEATURES = {
-    "roe",
-    "gross_margin",
-    "debt_to_assets",
-    "ocf_to_or",
-    "current_ratio",
-}
-_V5_MARKER_FEATURES = {
-    "ma_spread_5_20",
-    "ma_spread_20_60",
-    "trend_persistence_10d",
-    "pullback_from_20d_high",
-    "upside_capture_5d",
-    "downside_capture_5d",
-    "mfe_5d",
-    "mae_5d",
-    "profit_loss_asymmetry_5d",
-    "industry_net_amount",
-    "concept_net_amount",
-    "sector_heat_level_code",
-    "sector_heat_strength",
-    "sector_heat_persistence",
-    "sector_breadth_ratio",
-    "sector_concentration_hhi",
-    *SECTOR_WEAK_MONEYFLOW_LEGACY_FEATURE_NAMES,
-    "market_env_prob_high_volatility",
-    "market_env_prob_low_volatility",
-    "market_env_prob_trend_up",
-    "market_env_prob_trend_down",
-    "market_env_prob_neutral",
-    "market_env_probability_top2_margin",
-    "amplitude_mean_20d",
-    "gap_up_freq_20d",
-    "limit_up_like_freq_60d",
-    "long_upper_shadow_freq_20d",
-    "long_lower_shadow_freq_20d",
-    "turnover_spike_freq_20d",
-    "return_skew_20d",
-    "crash_tail_ratio_20d",
-}
-_V6_MARKER_FEATURES = {
-    *SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
-}
-_V7_MARKER_FEATURES = {
-    "sector_heat_resonance_score",
-}
-_V9_STRUCTURE_MARKER_FEATURES = {
-    "structure_pullback_quality",
-    "structure_distribution_risk_score",
-}
-_V10_MARKET_HEAT_MARKER_FEATURES = {
-    "relative_strength_20d",
-    "volume_ratio_10d",
-}
-_V11_1_ENERGY_MARKER_FEATURES = {
-    "amount_ratio_10v10",
-    "volume_ratio_10v10",
-    "energy_confirm_uptrend",
-    "energy_stall_risk",
-    "quiet_pullback_quality",
-}
-
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_feature_builders import (
-    STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-    STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
-    STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
-    STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
     build_stock_selection_features_v2,
     build_stock_selection_features_v3,
     build_stock_selection_features_v4,
@@ -117,6 +31,18 @@ from share.utils.stock_selection_feature_builders import (
     build_stock_selection_features_v11_1_energy_profile_trader_specific,
 )
 from share.utils.stock_selection_supervised_features import parse_date_ymd
+from strategies.stock_selector_lgbm_feature_sets import (
+    LGBM_RANKER_BUILDER_V3,
+    LGBM_RANKER_BUILDER_V4,
+    LGBM_RANKER_BUILDER_V5,
+    LGBM_RANKER_BUILDER_V6,
+    LGBM_RANKER_BUILDER_V7,
+    LGBM_RANKER_BUILDER_V9_STRUCTURE,
+    LGBM_RANKER_BUILDER_V10_1_MARKET_HEAT_STRUCTURE,
+    LGBM_RANKER_BUILDER_V11_1_ENERGY,
+    get_lgbm_ranker_serving_feature_set_spec,
+    resolve_feature_set_version_from_payload as _resolve_feature_set_version_from_payload,
+)
 
 DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT = 0.10
 MAX_STYLE_FIT_FORMAL_BLEND_WEIGHT = 0.25
@@ -427,51 +353,6 @@ def _predict_current_supervised_style_fit_from_ohlcv(
         return None
 
 
-def _resolve_feature_set_version_from_payload(payload: dict[str, Any]) -> tuple[str | None, str]:
-    explicit = str(payload.get("feature_set_version") or "").strip()
-    if explicit:
-        if explicit in {
-            "stock_selection_features_v2",
-            "stock_selection_features_v3",
-            "stock_selection_features_v4",
-            "stock_selection_features_v5",
-            "stock_selection_features_v6_sector_top3",
-            "stock_selection_features_v7_sector_resonance_candidate",
-            "stock_selection_features_v9_structure_intent_candidate",
-            STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-            STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
-            STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
-            STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
-        }:
-            return explicit, "payload_explicit"
-        return None, f"unsupported_feature_set_version:{explicit}"
-
-    cols = {
-        str(col).strip()
-        for col in list(payload.get("feature_cols") or [])
-        if isinstance(col, str) and str(col).strip()
-    }
-    if not cols:
-        return None, "missing_feature_set_version_and_feature_cols"
-    if cols & _V7_MARKER_FEATURES:
-        return "stock_selection_features_v7_sector_resonance_candidate", "inferred_from_v7_marker_cols"
-    if cols & _V11_1_ENERGY_MARKER_FEATURES:
-        return STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC, "inferred_from_v11_1_marker_cols"
-    if cols & _V9_STRUCTURE_MARKER_FEATURES and cols & _V10_MARKET_HEAT_MARKER_FEATURES:
-        return STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT, "inferred_from_v11_marker_cols"
-    if cols & _V9_STRUCTURE_MARKER_FEATURES:
-        return "stock_selection_features_v9_structure_intent_candidate", "inferred_from_v9_marker_cols"
-    if cols & _V6_MARKER_FEATURES:
-        return "stock_selection_features_v6_sector_top3", "inferred_from_v6_marker_cols"
-    if cols & _V5_MARKER_FEATURES:
-        return "stock_selection_features_v5", "inferred_from_v5_marker_cols"
-    if cols & _V4_MARKER_FEATURES:
-        return "stock_selection_features_v4", "inferred_from_v4_marker_cols"
-    if cols & _V3_MARKER_FEATURES:
-        return "stock_selection_features_v3", "inferred_from_v3_marker_cols"
-    return None, "missing_feature_set_version_no_unique_marker_cols"
-
-
 def _nanmean_or_nan(values: list[float]) -> float:
     finite = [float(v) for v in values if np.isfinite(v)]
     if not finite:
@@ -629,6 +510,10 @@ def score_candidates_with_lgbm_ranker(
         return [], {"status": "error", "reason": "invalid_as_of_date", **diag}
     if feature_set_version is None:
         return [], {"status": "error", "reason": str(feature_set_version_source), **diag}
+    feature_set_spec = get_lgbm_ranker_serving_feature_set_spec(feature_set_version)
+    if feature_set_spec is None:
+        return [], {"status": "error", "reason": f"unsupported_feature_set_version:{feature_set_version}", **diag}
+    builder_family = str(feature_set_spec.builder_family)
 
     model = payload["model"]
     feature_cols: list[str] = list(payload["feature_cols"])
@@ -647,49 +532,10 @@ def score_candidates_with_lgbm_ranker(
     sector_feature_adapter = _get_sector_feature_adapter()
     sector_provider = None
     sector_diag = {"sector_count_nonzero": 0, "sector_pct_nonnull": 0, "sector_turnover_nonnull": 0}
-    uses_v6_base_sources = feature_set_version in {
-        "stock_selection_features_v3",
-        "stock_selection_features_v4",
-        "stock_selection_features_v5",
-        "stock_selection_features_v6_sector_top3",
-        "stock_selection_features_v7_sector_resonance_candidate",
-        "stock_selection_features_v9_structure_intent_candidate",
-        STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-        STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
-        STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
-        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
-    }
-    uses_sector_summary = feature_set_version in {
-        "stock_selection_features_v5",
-        "stock_selection_features_v6_sector_top3",
-        "stock_selection_features_v7_sector_resonance_candidate",
-        "stock_selection_features_v9_structure_intent_candidate",
-        STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-        STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
-        STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
-        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
-    }
-    uses_fina_pit = feature_set_version in {
-        "stock_selection_features_v4",
-        "stock_selection_features_v5",
-        "stock_selection_features_v6_sector_top3",
-        "stock_selection_features_v7_sector_resonance_candidate",
-        "stock_selection_features_v9_structure_intent_candidate",
-        STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-        STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
-        STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
-        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
-    }
-    uses_market_env_and_behavior = feature_set_version in {
-        "stock_selection_features_v5",
-        "stock_selection_features_v6_sector_top3",
-        "stock_selection_features_v7_sector_resonance_candidate",
-        "stock_selection_features_v9_structure_intent_candidate",
-        STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-        STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
-        STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
-        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
-    }
+    uses_v6_base_sources = bool(feature_set_spec.uses_v6_base_sources)
+    uses_sector_summary = bool(feature_set_spec.uses_sector_summary)
+    uses_fina_pit = bool(feature_set_spec.uses_fina_pit)
+    uses_market_env_and_behavior = bool(feature_set_spec.uses_market_env_and_behavior)
     if uses_v6_base_sources:
         try:
             sector_provider = sector_feature_adapter.create_provider()
@@ -871,12 +717,10 @@ def score_candidates_with_lgbm_ranker(
         if raw is None or getattr(raw, "empty", True):
             drop_reasons["missing_data"] = drop_reasons.get("missing_data", 0) + 1
             continue
-        if feature_set_version in {
-            "stock_selection_features_v9_structure_intent_candidate",
-            STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-            STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
-            STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
-            STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+        if builder_family in {
+            LGBM_RANKER_BUILDER_V9_STRUCTURE,
+            LGBM_RANKER_BUILDER_V10_1_MARKET_HEAT_STRUCTURE,
+            LGBM_RANKER_BUILDER_V11_1_ENERGY,
         }:
             fr = fund_map.get(str(sym))
             ind_str = normalize_industry_name(industry_map.get(str(sym)))
@@ -940,16 +784,13 @@ def score_candidates_with_lgbm_ranker(
                 "market_env_row": market_env_row,
                 "stock_behavior_row": stock_behavior_row,
             }
-            if feature_set_version in {
-                STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-                STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
-            }:
+            if builder_family == LGBM_RANKER_BUILDER_V10_1_MARKET_HEAT_STRUCTURE:
                 feats = build_stock_selection_features_v10_1_market_heat_plus_structure_candidate(**common_kwargs)
-            elif feature_set_version == STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC:
+            elif builder_family == LGBM_RANKER_BUILDER_V11_1_ENERGY:
                 feats = build_stock_selection_features_v11_1_energy_profile_trader_specific(**common_kwargs)
             else:
                 feats = build_stock_selection_features_v9_structure_intent_candidate(**common_kwargs)
-        elif feature_set_version == "stock_selection_features_v7_sector_resonance_candidate":
+        elif builder_family == LGBM_RANKER_BUILDER_V7:
             fr = fund_map.get(str(sym))
             ind_str = normalize_industry_name(industry_map.get(str(sym)))
             ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
@@ -1015,7 +856,7 @@ def score_candidates_with_lgbm_ranker(
                 market_env_row=market_env_row,
                 stock_behavior_row=stock_behavior_row,
             )
-        elif feature_set_version == "stock_selection_features_v6_sector_top3":
+        elif builder_family == LGBM_RANKER_BUILDER_V6:
             fr = fund_map.get(str(sym))
             ind_str = normalize_industry_name(industry_map.get(str(sym)))
             ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
@@ -1077,7 +918,7 @@ def score_candidates_with_lgbm_ranker(
                 market_env_row=market_env_row,
                 stock_behavior_row=stock_behavior_row,
             )
-        elif feature_set_version == "stock_selection_features_v5":
+        elif builder_family == LGBM_RANKER_BUILDER_V5:
             fr = fund_map.get(str(sym))
             ind_str = normalize_industry_name(industry_map.get(str(sym)))
             ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
@@ -1140,7 +981,7 @@ def score_candidates_with_lgbm_ranker(
                 market_env_row=market_env_row,
                 stock_behavior_row=stock_behavior_row,
             )
-        elif feature_set_version == "stock_selection_features_v4":
+        elif builder_family == LGBM_RANKER_BUILDER_V4:
             fr = fund_map.get(str(sym))
             ind_str = normalize_industry_name(industry_map.get(str(sym)))
             ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
@@ -1181,7 +1022,7 @@ def score_candidates_with_lgbm_ranker(
                 sector_turnover_rate=(sf.sector_turnover_rate if sf is not None else None),
                 sector_count=(sf.sector_count if sf is not None else None),
             )
-        elif feature_set_version == "stock_selection_features_v3":
+        elif builder_family == LGBM_RANKER_BUILDER_V3:
             fr = fund_map.get(str(sym))
             ind_str = normalize_industry_name(industry_map.get(str(sym)))
             ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None

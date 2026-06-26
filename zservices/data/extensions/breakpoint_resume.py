@@ -3,8 +3,8 @@
 添加断点续传能力,支持多种存储后端.
 """
 
+from zinfra.logging import get_logger
 import json
-import logging
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -83,7 +83,7 @@ class FileCheckpointStorage(CheckpointStorage):
     """
 
     def __init__(self, checkpoint_dir: str = ".checkpoints"):
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
         self.checkpoint_dir = Path(checkpoint_dir)
         self.checkpoint_dir.mkdir(exist_ok=True)
 
@@ -159,7 +159,7 @@ class MongoCheckpointStorage(CheckpointStorage):
     """
 
     def __init__(self, collection_name: str = "download_checkpoints"):
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
         self.collection_name = collection_name
         self._collection = None
 
@@ -280,7 +280,7 @@ class BreakpointResumeExtension:
         Args:
             backend: 持久化后端 ("file" | "mongodb")
         """
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
         self.backend = backend
 
         # 初始化存储

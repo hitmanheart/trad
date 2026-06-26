@@ -15,6 +15,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from zinfra.base.unified_base_manager import UnifiedManager
+from zinfra.logging import get_logger
 
 if TYPE_CHECKING:
     from zinfra.base.unified_base_manager import ConfigManagerProtocol
@@ -31,7 +32,7 @@ class VisualizationManager(UnifiedManager):
     """
 
     # 兼容测试/patch：提供类级 _logger 供 patch.object 使用
-    _logger = logging.getLogger("visualization_manager")
+    _logger = get_logger("visualization_manager")
 
     def __init__(
         self,
@@ -142,7 +143,7 @@ class VisualizationManager(UnifiedManager):
                     return self._merge_config_with_default(loaded)
         except (RuntimeError, TypeError, AttributeError) as e:
             # 禁止静默降级：记录可定位日志，但不阻断构造（测试/收集期需要）。
-            logging.getLogger("visualization_manager").warning(
+            get_logger("visualization_manager").warning(
                 "从 config_manager 加载 visualization_manager 配置失败，回退默认配置",
                 extra={"error": str(e)},
             )

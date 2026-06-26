@@ -9,12 +9,12 @@
 from __future__ import annotations
 
 import json
-import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from time import sleep
 from typing import Any
 
+from zinfra.logging import get_logger
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zinfra.utils.process_lock import try_acquire_process_lock
 
@@ -28,7 +28,7 @@ _RL_BATCH_JOB_KEYS = {
 }
 _RL_TERMINAL_STATUSES = {"finished", "failed", "blocked", "success", "completed"}
 _STALE_RUNNING_GRACE_SECONDS = 15 * 60
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 def _utc_now_iso() -> str:

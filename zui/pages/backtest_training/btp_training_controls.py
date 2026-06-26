@@ -2,6 +2,8 @@
 from collections.abc import Callable
 from typing import Any
 
+from zinfra.logging import get_logger
+
 """Training Controls Component
 
 Handles training control panel UI including data selection,
@@ -12,7 +14,7 @@ import logging
 
 import streamlit as st
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class TrainingControlsRenderer:

@@ -3,12 +3,13 @@
 显示今日是否已完成数据下载任务
 """
 
-import logging
 from datetime import datetime
 
 import streamlit as st
 
-_module_logger = logging.getLogger(__name__)
+from zinfra.logging import get_logger
+
+_module_logger = get_logger(__name__)
 
 
 def _get_today_download_status() -> dict:

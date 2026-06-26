@@ -6,12 +6,13 @@ UniverseResolver - 统一全市场标的解析服务
 借鉴333项目的设计思想，但使用当前项目的依赖和架构。
 """
 
-import logging
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from zinfra.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class AssetType(Enum):

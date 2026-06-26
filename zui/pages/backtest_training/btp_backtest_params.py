@@ -11,7 +11,9 @@ from typing import Any, TypedDict
 import pandas as pd
 import streamlit as st
 
-logger = logging.getLogger(__name__)
+from zinfra.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class _BacktestButtonConfig(TypedDict):

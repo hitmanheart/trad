@@ -4,7 +4,6 @@
 主要职责：DataUpdateScheduler 的拆分实现（从 scheduler.py 超大文件拆分，保持语义不变）。
 补充说明：数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。
 """
-import logging
 import threading
 import uuid
 from collections.abc import Callable
@@ -18,6 +17,7 @@ from apscheduler.schedulers.base import SchedulerAlreadyRunningError
 from apscheduler.triggers.cron import CronTrigger
 
 from share.tasks.task_scheduler import BaseTaskScheduler
+from zinfra.logging import get_logger
 from zservices.governance.service_orchestrator import ServiceOrchestrator
 from zservices.trading.trading_plan_generation_shared import (
     formal_team_plan_file_candidates,
@@ -34,7 +34,7 @@ from .scheduler_workflow_factory import SchedulerWorkflowFactory
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _FORMAL_TRADER_TYPES = ["stable", "trend", "opportunistic", "explorer"]
 _STARTUP_PLAN_GAP_SCAN_TRADING_DAYS = 5

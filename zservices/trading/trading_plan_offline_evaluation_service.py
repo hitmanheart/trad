@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -20,6 +19,7 @@ import pandas as pd
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
+from zinfra.logging import get_logger
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trade_gate_offline_compare_service import (
     ReplaySignalsStrategy,
@@ -44,7 +44,7 @@ _REPORT_GENERATOR_REEXPORTS = (
     compute_basic_metrics,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"

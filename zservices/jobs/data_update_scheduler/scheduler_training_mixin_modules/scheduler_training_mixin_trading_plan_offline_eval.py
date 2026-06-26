@@ -8,13 +8,14 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any
+
+from zinfra.logging import get_logger
 
 from ..state_store import DataUpdateTask
 from ..task_defs import DataUpdateTaskType, TaskPriority
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 BEST_EFFORT_EVIDENCE_EXCEPTIONS = (
     ImportError,

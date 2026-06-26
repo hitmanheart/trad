@@ -21,7 +21,6 @@ MarketEnvJudge 准确性监控器
 - 自动化运维（自动回滚、告警、报告）
 """
 
-import logging
 import threading
 import time
 from collections import defaultdict, deque
@@ -34,6 +33,7 @@ import numpy as np
 
 from share.contracts.market_env_contracts import MarketEnvJudgeOutputContract
 from share.types.market_environment_types import MarketEnvironment, TrendDirection, VolatilityState
+from zinfra.logging import get_logger
 from zinfra.web_performance.contracts.i_performance_monitor import (
     AlertLevel,
     IPerformanceMonitor,
@@ -41,7 +41,7 @@ from zinfra.web_performance.contracts.i_performance_monitor import (
 )
 from zservices.market_env.model_management import ModelRegistry
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class AccuracyMetricType(Enum):

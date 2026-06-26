@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import logging
 import time
 from collections.abc import Mapping
 from datetime import datetime
@@ -29,8 +28,9 @@ from share.types.market_environment_types import (
     UnifiedMarketFeatures,
     VolatilityState,
 )
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 _RECOVERABLE_MARKET_ENV_DISPLAY_EXCEPTIONS = (
     AttributeError,
     ImportError,

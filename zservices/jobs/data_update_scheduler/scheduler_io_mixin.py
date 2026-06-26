@@ -5,16 +5,17 @@
 """
 
 
+from zinfra.logging import get_logger
+
 """数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。"""
 
 
 import datetime
 import json
-import logging
 import math
 from pathlib import Path
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SCHEDULER_JSON_SAFE_ENUM_EXCEPTIONS = (
     AttributeError,

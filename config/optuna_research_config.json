@@ -36,6 +36,27 @@
         "schedule_overrides_trend_hold_exec_prefix_narrow_nt54_v1": "schedule_overrides",
         "schedule_overrides_opportunistic_hold_exec_prefix_mid_stable_nt54_v1": "schedule_overrides"
     },
+    "section_seed_trials": {
+        "schedule_overrides_explorer_challenger_first_v1": [
+            {
+                "turnover_penalty_coef": 0.00018,
+                "invalid_action_penalty": 0.001,
+                "preferred_holding_count_min": 6,
+                "preferred_holding_count_max": 7,
+                "holding_count_penalty_coef": 0.006,
+                "risk_pressure_reward_scale": 0.0,
+                "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
+                "fine_selection_priority_ratio": 0.3,
+                "fine_selection_min_ordered_count": 48,
+                "fine_selection_backfill_shuffle": true,
+                "continue_stage1_scale": 0.55,
+                "continue_stage2_scale": 1.1,
+                "continue_lr_scale": 0.2,
+                "action_space_family": "continuous_target_position",
+                "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0]
+            }
+        ]
+    },
     "param_space": {
         "ppo_train_config": {
             "batch_size": {
@@ -1209,27 +1230,27 @@
         "schedule_overrides_explorer_challenger_first_v1": {
             "turnover_penalty_coef": {
                 "type": "categorical",
-                "values": [0.00018]
+                "values": [0.00018, 0.00035]
             },
             "invalid_action_penalty": {
                 "type": "categorical",
-                "values": [0.001]
+                "values": [0.001, 0.002]
             },
             "preferred_holding_count_min": {
                 "type": "int",
-                "low": 6,
+                "low": 5,
                 "high": 6,
                 "step": 1
             },
             "preferred_holding_count_max": {
                 "type": "int",
-                "low": 7,
+                "low": 6,
                 "high": 7,
                 "step": 1
             },
             "holding_count_penalty_coef": {
                 "type": "categorical",
-                "values": [0.006]
+                "values": [0.006, 0.008]
             },
             "risk_pressure_reward_scale": {
                 "type": "categorical",
@@ -1241,11 +1262,11 @@
             },
             "fine_selection_priority_ratio": {
                 "type": "categorical",
-                "values": [0.3]
+                "values": [0.25, 0.3, 0.35]
             },
             "fine_selection_min_ordered_count": {
                 "type": "categorical",
-                "values": [48]
+                "values": [48, 64]
             },
             "fine_selection_backfill_shuffle": {
                 "type": "categorical",
@@ -1253,15 +1274,15 @@
             },
             "continue_stage1_scale": {
                 "type": "categorical",
-                "values": [0.55]
+                "values": [0.5, 0.55, 0.6]
             },
             "continue_stage2_scale": {
                 "type": "categorical",
-                "values": [1.1]
+                "values": [1.0, 1.1]
             },
             "continue_lr_scale": {
                 "type": "categorical",
-                "values": [0.2]
+                "values": [0.2, 0.26]
             },
             "buy_step_ratio": {
                 "type": "categorical",

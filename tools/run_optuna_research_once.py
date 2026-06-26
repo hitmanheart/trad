@@ -236,6 +236,38 @@ def _resolve_rl_optuna_compare_summary(compare: dict[str, Any]) -> dict[str, Any
     return dict(legacy_summary)
 
 
+def _resolve_section_seed_trials(
+    *,
+    config_payload: dict[str, Any],
+    section: str,
+    param_specs: dict[str, dict[str, Any]],
+    param_target: str,
+) -> list[dict[str, Any]]:
+    seed_trials_payload = (
+        config_payload.get("section_seed_trials")
+        if isinstance(config_payload.get("section_seed_trials"), dict)
+        else {}
+    )
+    raw_trials = seed_trials_payload.get(section)
+    if not raw_trials:
+        return []
+    if not isinstance(raw_trials, list):
+        raise ValueError(f"invalid_section_seed_trials:{section}")
+    allowed_keys = set(param_specs.keys())
+    out: list[dict[str, Any]] = []
+    for idx, raw_item in enumerate(raw_trials):
+        if not isinstance(raw_item, dict):
+            raise ValueError(f"invalid_section_seed_trial_item:{section}:{idx}")
+        unknown_keys = sorted(set(raw_item.keys()) - allowed_keys)
+        if unknown_keys:
+            raise ValueError(f"unknown_section_seed_trial_keys:{section}:{idx}:{','.join(unknown_keys)}")
+        normalized_item = {str(key): raw_item[key] for key in raw_item.keys()}
+        if param_target == _PARAM_TARGET_SCHEDULE_OVERRIDES:
+            normalized_item = _normalize_schedule_override_sampled_params(normalized_item)
+        out.append(normalized_item)
+    return out
+
+
 def _resolve_rolling_20d_metric(summary: dict[str, Any], *, prefer_p50: bool) -> tuple[float | None, str]:
     p50 = summary.get("rolling_20d_profitability_after_fee_p50")
     if isinstance(p50, (int, float)):
@@ -1027,6 +1059,7 @@ def _build_running_summary_payload(
     secondary_acceptance_mode: str,
     normalized_study_tag: str,
     write_last_pointer: bool,
+    section_seed_trials: list[dict[str, Any]],
     n_trials: int,
     timeout_sec: int | None,
     schedule_mode: str,
@@ -1081,6 +1114,7 @@ def _build_running_summary_payload(
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
         "study_tag": str(normalized_study_tag),
         "write_last_pointer": bool(write_last_pointer),
+        "section_seed_trials": list(section_seed_trials),
         "n_trials_requested": int(n_trials),
         "timeout_sec": int(timeout_sec) if timeout_sec is not None else None,
         "schedule_mode": str(schedule_mode),
@@ -1183,6 +1217,7 @@ def _build_manifest_payload_from_summary(
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
         "study_tag": str(normalized_study_tag),
         "write_last_pointer": bool(write_last_pointer),
+        "section_seed_trials": list(summary.get("section_seed_trials") or []),
         "window_days": int(window_days),
         "window_size": int(window_size),
         "curriculum_alignment": dict(curriculum_alignment),
@@ -1744,6 +1779,12 @@ def run_optuna_research_once(
         param_target_schedule_overrides=_PARAM_TARGET_SCHEDULE_OVERRIDES,
         schedule_override_allowed_keys=_SCHEDULE_OVERRIDE_ALLOWED_KEYS,
     )
+    section_seed_trials = _resolve_section_seed_trials(
+        config_payload=config_payload,
+        section=section,
+        param_specs=param_specs,
+        param_target=param_target,
+    )
     direction = str((config_payload.get("hpo_settings") or {}).get("direction") or "maximize").strip().lower()
     if direction not in {"maximize", "minimize"}:
         raise ValueError(f"unsupported_direction:{direction}")
@@ -1831,6 +1872,10 @@ def run_optuna_research_once(
         storage=storage_uri,
         load_if_exists=False,
     )
+    enqueue_trial = getattr(study, "enqueue_trial", None)
+    if callable(enqueue_trial):
+        for seed_params in section_seed_trials:
+            enqueue_trial(dict(seed_params))
 
     trial_records: list[dict[str, Any]] = []
 
@@ -1846,6 +1891,7 @@ def run_optuna_research_once(
             secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
             normalized_study_tag=str(normalized_study_tag),
             write_last_pointer=bool(write_last_pointer),
+            section_seed_trials=list(section_seed_trials),
             n_trials=int(n_trials),
             timeout_sec=timeout_sec,
             schedule_mode=str(schedule_mode),
@@ -2154,6 +2200,7 @@ def run_optuna_research_once(
         secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
         normalized_study_tag=str(normalized_study_tag),
         write_last_pointer=bool(write_last_pointer),
+        section_seed_trials=list(section_seed_trials),
         n_trials=int(n_trials),
         timeout_sec=timeout_sec,
         schedule_mode=str(schedule_mode),

@@ -9,18 +9,18 @@ from __future__ import annotations
 
 import datetime
 import json
-import logging
 from pathlib import Path
 from threading import Lock
 from typing import Any, Protocol
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from share.types import TaskStatus
+from zinfra.logging import get_logger
 
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SCHEDULER_WORKFLOW_DATE_PARSE_EXCEPTIONS = (TypeError, ValueError)
 SCHEDULER_TRAINING_SCHEDULE_EXCEPTIONS = (

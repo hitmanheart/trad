@@ -4,11 +4,12 @@
 使用Streamlit的session_state缓存页面实例，避免重复初始化。
 """
 
-import logging
 
 import streamlit as st
 
-logger = logging.getLogger(__name__)
+from zinfra.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 def render_data_management() -> None:

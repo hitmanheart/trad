@@ -21,7 +21,6 @@ import argparse
 import bisect
 import hashlib
 import json
-import logging
 import os
 import statistics
 import sys
@@ -30,6 +29,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zinfra.logging import get_logger
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
@@ -49,7 +49,7 @@ CALIB_ASOF_CACHE_DIR = RUNTIME_DIR / "score_return_calibration_asof_cache"
 OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 OFF_EVAL_CACHE_ROOT_ENV = "EXIT_POLICY_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT"
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "exit_policy_offline_compare_off_eval_cache"
-LOGGER = logging.getLogger(__name__)
+LOGGER = get_logger(__name__)
 
 
 def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:

@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from config.config_validator import ConfigValidator
-from zinfra.logging.log_config import get_logger
+from zinfra.logging import get_logger
 
 
 class BacktestConfigLoader:

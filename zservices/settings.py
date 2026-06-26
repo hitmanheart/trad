@@ -1,5 +1,7 @@
 from typing import Any
 
+from zinfra.logging import get_logger
+
 try:
     # 优先使用 Pydantic v1 API, 便于兼容与稳定
     from pydantic import BaseModel, Field, ValidationError
@@ -10,7 +12,6 @@ except ImportError as e:
     ) from e
 
 from config.unified_config_v2 import config_manager as unified_config_manager
-from zinfra.logging.log_config import get_logger
 
 
 class UnifiedSettings(BaseModel):

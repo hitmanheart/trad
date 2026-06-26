@@ -1,8 +1,8 @@
+from zinfra.logging import get_logger
 # 重新创建整个文件内容以确保编码正确
-import logging
 from datetime import datetime
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 class CalendarServiceUnavailableError(Exception):
     """Exception raised when calendar service is unavailable."""

@@ -11,7 +11,7 @@
 - 性能决策（缓存）增强数据状态检查、Dry-run 模式
 """
 
-import logging
+from zinfra.logging import get_logger
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -48,7 +48,7 @@ from zinfra.config.mongo_settings import (
     mongo_uri_from_env,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 from zservices.data.data_operation_service_orchestration_mixin import DataOperationServiceOrchestrationMixin
 
 

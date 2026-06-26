@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -23,6 +22,7 @@ from share.validation import (
     get_pandera_readonly_alerts_path,
     validate_dataframe_contract,
 )
+from zinfra.logging import get_logger
 
 SCHEMA_VERSION = "stock_selection_quality_weekly_rollup_v1"
 WINDOW_WEEKS = (4, 12, 24)
@@ -33,7 +33,7 @@ LANE_LABELS = {
 }
 _PANDERA_WARNING_ONLY = "warning-only"
 _PANDERA_FAIL_FAST = "fail-fast"
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _utc_now_iso() -> str:

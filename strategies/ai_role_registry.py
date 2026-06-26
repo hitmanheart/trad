@@ -12,7 +12,9 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from zinfra.logging import get_logger
+
+logger = get_logger(__name__)
 AI_ROLE_REGISTRY_EXCEPTIONS = (
     RuntimeError,
     TypeError,

@@ -5,7 +5,7 @@
 基于现有服务实现，不重复造轮子
 """
 
-import logging
+from zinfra.logging import get_logger
 import os
 import math
 import json
@@ -41,7 +41,7 @@ from zservices.governance.alerting.alert_ssot import write_alert_fact
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.unified_data_status_service import UnifiedDataStatusService
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _FALLBACK_COUNTERS: dict[str, int] = {}
 DOWNLOAD_STATUS_REPORT_EXCEPTIONS = (

@@ -9,20 +9,20 @@
 - 保持核心类结构和模块化架构
 """
 
-import logging
 from collections.abc import Callable
 from typing import Any
 
 import streamlit as st
 
 import zui.base.base_page as _base_page
+from zinfra.logging import get_logger
 from zui.base import BasePage
 from zui.mixins import DownloadMixin
 from zui.pages.data_management_page_modules.download_business_logic import (
     get_stock_symbols_for_download,
 )
 
-_module_logger = logging.getLogger(__name__)
+_module_logger = get_logger(__name__)
 DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS = (
     ImportError,
     Exception,
@@ -371,7 +371,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
             _loading_placeholder.empty()
 
-            logging.getLogger(__name__).error("渲染数据管理页面失败: %s", e, exc_info=True)
+            get_logger(__name__).error("渲染数据管理页面失败: %s", e, exc_info=True)
             st.error(f"页面渲染失败：{e!s}")
 
 

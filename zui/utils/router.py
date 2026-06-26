@@ -2,11 +2,12 @@
 提供页面路由功能，用于在不同页面之间导航
 """
 
-import logging
 
 import streamlit as st
 
-logger = logging.getLogger(__name__)
+from zinfra.logging import get_logger
+
+logger = get_logger(__name__)
 
 ROUTER_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,

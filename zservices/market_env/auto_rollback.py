@@ -23,7 +23,6 @@ Design principles:
 - Support manual intervention and override
 """
 
-import logging
 import threading
 import time
 from collections.abc import Callable
@@ -34,6 +33,7 @@ from enum import Enum
 from types import TracebackType
 from typing import Any
 
+from zinfra.logging import get_logger
 from zinfra.web_performance.contracts.i_performance_monitor import IPerformanceMonitor
 from zservices.market_env.accuracy_monitor import MarketEnvAccuracyMonitor
 from zservices.market_env.model_management import ModelRegistry
@@ -43,7 +43,7 @@ from zservices.market_env.rollback_manager import (
     RollbackStrategy,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 _RECOVERABLE_AUTO_ROLLBACK_READONLY_EXCEPTIONS = (
     AttributeError,
     KeyError,

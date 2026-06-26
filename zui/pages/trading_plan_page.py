@@ -20,7 +20,6 @@ import hashlib
 import hmac
 import importlib.util
 import json
-import logging
 import os
 import uuid
 from datetime import date, datetime, timedelta
@@ -32,6 +31,7 @@ import pandas as pd
 import streamlit as st
 
 from share.types import TradingActionType
+from zinfra.logging import get_logger
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_FINAL_PLAN_FILE,
     describe_workflow_plan_file,
@@ -39,7 +39,7 @@ from zservices.trading.trading_plan_generation_shared import (
 )
 from zui.base import ZBasePage
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _EXPECTED_TRADER_TYPES: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
 _RESET_CONFIRM_TEXT = "确认重置"

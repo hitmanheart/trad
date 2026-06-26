@@ -21,7 +21,6 @@ Notes:
 from __future__ import annotations
 
 import json
-import logging
 import os
 import subprocess
 import time
@@ -33,6 +32,8 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+
+from zinfra.logging import get_logger
 
 RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS = (
     ImportError,
@@ -354,7 +355,7 @@ from zservices.training.serving_model_snapshots import (
     sync_rl_serving_model_snapshots_for_trader,  # noqa: F401 - indirectly passed via runtime_context
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _write_rl_training_prepared_cache_pickle(

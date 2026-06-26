@@ -3,10 +3,11 @@
 符合fix-2.md第二阶段：逻辑统一 - 统一下载入口 逻辑需求
 """
 
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from zinfra.logging import get_logger
 
 # 导入服务模块
 _unified_status_query_service: "UnifiedStatusQueryService | None"
@@ -85,7 +86,7 @@ class DownloadMixin:
     def __init__(self) -> None:
         """初始化下载混入"""
         # BasePage defines a read-only `logger` property; avoid clobbering it.
-        self._download_logger = logging.getLogger(__name__)
+        self._download_logger = get_logger(__name__)
 
     def _validate_download_adapter(self) -> DownloadValidationResult:
         """检查data_adapter是否已初始化且可用

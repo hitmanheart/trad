@@ -6,7 +6,6 @@
 
 import hashlib
 import json
-import logging
 import os
 import shutil
 from dataclasses import asdict, dataclass, field
@@ -18,8 +17,9 @@ import numpy as np
 import pandas as pd
 
 from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS = (
     AttributeError,
     json.JSONDecodeError,

@@ -1,3 +1,5 @@
+from zinfra.logging import get_logger
+
 # 文件路径：zui/pages/data_management_page_modules/news_tab_renderer.py
 # 文件名：news_tab_renderer.py
 # 主要功能：数据管理页的新闻/政策 Tab（只读；不生成演示/模拟/硬编码业务数据）
@@ -10,11 +12,10 @@
 - 后续若接入真实 downloader，可在此处打开按钮与进度展示。
 """
 
-import logging
 
 import streamlit as st
 
-_module_logger = logging.getLogger(__name__)
+_module_logger = get_logger(__name__)
 
 
 def render_news_tab(page_instance: object) -> None:

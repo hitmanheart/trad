@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from share.validation import append_pandera_readonly_alert, validate_dataframe_contract
+from zinfra.logging import get_logger
 from zservices.market_env.model_feature_contract import MARKET_ENV_ACTIVE_FEATURE_PROFILE, get_market_env_model_feature_names
 
 MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION = "market_env_daily_facts_v2"
@@ -38,7 +38,7 @@ MARKET_ENV_DAILY_FACTS_PROVENANCE_COLUMNS = (
     "market_env_probability_distribution_json",
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _MarketEnvDailyFactsServiceProtocol(Protocol):

@@ -2,10 +2,10 @@
 实现ICatalogService接口，内部委托给zinfra.persistence.CatalogService。
 遵循适配器模式，提供统一的目录管理服务。"""
 
-import logging
 from pathlib import Path
 
 from share.interfaces import CatalogEntry, CatalogSnapshot, ICatalogService
+from zinfra.logging import get_logger
 
 
 class CatalogServiceImpl(ICatalogService):
@@ -29,7 +29,7 @@ class CatalogServiceImpl(ICatalogService):
                 catalog_service = None
 
         self._catalog_service = catalog_service
-        self.logger = logging.getLogger(self.__class__.__name__)
+        self.logger = get_logger(self.__class__.__name__)
         self.logger.info("CatalogServiceImpl初始化完成")
 
     def create_snapshot(self, data_dir: Path, include_metadata: bool = True) -> CatalogSnapshot:

@@ -16,7 +16,6 @@ CN Header:
 from __future__ import annotations
 
 import json
-import logging
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -28,9 +27,10 @@ import pandas as pd
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
+from zinfra.logging import get_logger
 from zservices.trading.calendar_service import get_calendar_service
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 RECOVERABLE_TRADE_GATE_COMPARE_EXCEPTIONS = (
     RuntimeError,

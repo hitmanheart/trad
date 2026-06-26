@@ -12,7 +12,6 @@
 6. 服务状态同步
 """
 
-import logging
 from collections import defaultdict, deque
 from datetime import datetime
 from threading import Event, Lock, Thread
@@ -20,6 +19,7 @@ from typing import Any, TypeAlias
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.base.audit import audit_logger, generate_trace_id
+from zinfra.logging import get_logger
 from zservices.governance.health_monitor import HealthMonitorConfig, ServiceHealthMonitor
 from zservices.governance.interfaces import IServiceOrchestrator, ServiceState as IServiceState
 from zservices.governance.service_base import ServiceHealthStatus
@@ -70,7 +70,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
         self.service_factory = service_factory
         self.config = config or OrchestrationConfig()
         self.config_manager = config_manager or unified_config_manager
-        self.logger = logging.getLogger("ServiceOrchestrator")
+        self.logger = get_logger("ServiceOrchestrator")
 
         # 编排状态
         self._running = False

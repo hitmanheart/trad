@@ -6,7 +6,7 @@
 3. 性能优化: 实现缓存以提高查询效率
 4. 向后兼容: 与现有架构保持兼容"""
 
-import logging
+from zinfra.logging import get_logger
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import Enum
@@ -124,7 +124,7 @@ class GapAnalysisResult:
 
 
 # 获取logger实例
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class UnifiedDataStatusService:
@@ -198,7 +198,7 @@ class UnifiedDataStatusService:
         return converted_gaps
 
     def __init__(self, gap_analysis_service=None):
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
         # 使用传入的GapAnalysisService或获取单例实例
         self.gap_analysis_service = gap_analysis_service or get_gap_analysis_service()
         # Read-side SSOT: unified metadata only（B2：不再支持 legacy 扫描器）。

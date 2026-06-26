@@ -7,7 +7,6 @@
   其 API 与接口层存在漂移；本实现负责在边界处做薄适配与格式转换（不发明新业务规则）。
 """
 
-import logging
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +23,7 @@ from zinfra.interfaces.i_data_integrity_service import (
     IntegrityLevel as ZInfraIntegrityLevel,
     IntegrityReport as ZInfraIntegrityReport,
 )
+from zinfra.logging import get_logger
 from zinfra.persistence.data_integrity_service import DataIntegrityService
 
 
@@ -39,7 +39,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             integrity_service: 数据完整性服务实例，None时自动创建
         """
         self._integrity_service = integrity_service or DataIntegrityService()
-        self.logger = logging.getLogger(self.__class__.__name__)
+        self.logger = get_logger(self.__class__.__name__)
         self._reports: dict[str, IntegrityReport] = {}
         self._rules: dict[str, dict[str, Any]] = {}
         self.logger.info("DataIntegrityServiceImpl初始化完成")

@@ -13,13 +13,13 @@
 -
 """
 
-import logging
 import time
 from datetime import datetime, timedelta
 from typing import Any
 
 import pandas as pd
 
+from zinfra.logging import get_logger
 from zservices.services.i_stock_basic_info_service import (
     CacheMetrics,
     CacheStrategy,
@@ -27,7 +27,7 @@ from zservices.services.i_stock_basic_info_service import (
     StockBasicInfo,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class DataLoader:

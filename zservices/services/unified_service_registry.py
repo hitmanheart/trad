@@ -14,13 +14,13 @@ Author: AI Assistant
 Date: 2024-12-19
 """
 
-import logging
 import threading
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
 from zinfra.exceptions import ServiceRegistrationError
+from zinfra.logging import get_logger
 
 from ..interfaces.i_unified_service_registry import (
     IUnifiedServiceRegistry,
@@ -29,7 +29,7 @@ from ..interfaces.i_unified_service_registry import (
     ServiceType,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):

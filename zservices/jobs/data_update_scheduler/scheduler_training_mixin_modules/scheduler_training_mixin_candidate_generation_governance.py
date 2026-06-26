@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
+
+from zinfra.logging import get_logger
 
 from ..state_store import DataUpdateTask
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 CANDIDATE_GENERATION_GOVERNANCE_SNAPSHOT_EXCEPTIONS = (
     OSError,

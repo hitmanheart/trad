@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,8 +21,9 @@ import pandas as pd
 
 from config.path_manager import get_path_manager
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _SECTOR_FEATURE_PROVIDER_CACHE_SCHEMA_VERSION = 1
 SECTOR_FEATURE_PROVIDER_CACHE_ROOT_ENV = "SECTOR_FEATURE_PROVIDER_CACHE_ROOT"

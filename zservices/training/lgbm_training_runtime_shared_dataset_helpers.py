@@ -9,7 +9,6 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
-import logging
 import math
 import os
 import pickle
@@ -28,8 +27,9 @@ from share.utils.stock_selection_supervised_features import (
     is_multi_horizon_ranker_label_family,
     neutralize_labels_by_industry,
 )
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _PAIRED_CONTROL_BASELINE_ROLE = "baseline_shared"
 _PAIRED_CONTROL_ALL_TRADERS_DELTA_ROLES = {

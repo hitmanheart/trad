@@ -2,12 +2,13 @@
 提供统一的数据下载接口，支持多种数据源的下载和处理。
 """
 
-import logging
 from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from zinfra.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class DataSource(ABC):

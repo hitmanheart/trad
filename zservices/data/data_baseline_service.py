@@ -13,9 +13,9 @@
 - 可扩展的数据类型支持
 - 高性能的批量计算
 """
+from zinfra.logging import get_logger
 import hashlib
 import json
-import logging
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from enum import Enum
@@ -31,7 +31,7 @@ from trad_data.loader.data_loader import DataLoader
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.audit import audit_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 class StockStatus(Enum):
     """股票状态枚举"""
@@ -127,7 +127,7 @@ class DataBaselineService:
         stock_pool_manager: StockPoolManager | None = None,
         data_loader: DataLoader | None = None,
     ):
-        self.logger = logging.getLogger(self.__class__.__name__)
+        self.logger = get_logger(self.__class__.__name__)
         self.stock_pool_manager = stock_pool_manager or StockPoolManager("data_baseline_stock_pool")
         self.data_loader = data_loader or DataLoader(manager_name="data_baseline_data_loader")
         # 设置数据加载器到股票池管理器

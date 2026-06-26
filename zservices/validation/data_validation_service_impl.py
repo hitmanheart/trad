@@ -3,7 +3,6 @@
 实现IDataValidationService接口并包装统一验证服务以提供标准化的验证接口
 """
 
-import logging
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +13,7 @@ from share.interfaces.i_unified_data_validation_service import ValidationRule
 from share.interfaces.i_validation_framework import ValidationReport
 from share.types import DataType
 from share.types.validation_types import ValidationResult
+from zinfra.logging import get_logger
 from zservices.interfaces.i_data_orchestrator import IDataValidationService
 from zservices.validation.validation_service_factory import validation_service_factory
 
@@ -26,7 +26,7 @@ class DataValidationServiceImpl(IDataValidationService):
         Args:
             unified_service: 统一验证服务实例,如果为None则使用默认服务
         """
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
         self._unified_service = (
             unified_service or validation_service_factory.create_default_service()
         )

@@ -1,4 +1,3 @@
-import logging
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -12,10 +11,11 @@ from share.contracts.fund_behavior_analysis_contract import (
     FundBehaviorAnalysisOutput,
     validate_output,
 )
+from zinfra.logging import get_logger
 from zinfra.persistence.unified_data_manager import get_unified_data_manager
 
 # 配置日志
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS = (
     RuntimeError,
     TypeError,

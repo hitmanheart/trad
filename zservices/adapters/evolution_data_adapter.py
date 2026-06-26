@@ -6,7 +6,6 @@ This module provides an adapter for evolution data operations, including
 performance data retrieval, fitness trend analysis, and data refresh management.
 """
 
-import logging
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
@@ -19,6 +18,7 @@ from share.contracts.evolution_monitoring_contracts import (
     EvolutionTribeKPI,
 )
 from share.types.business_types import TraderType
+from zinfra.logging import get_logger
 from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
 from zinfra.web_performance.smart_refresh_engine import get_unified_refresh_manager
 
@@ -76,7 +76,7 @@ class EvolutionDataAdapter:
         self._cache_ttl = timedelta(seconds=cache_ttl_seconds)
         self._cache: dict[str, Any] = {}
         self._cache_timestamps: dict[str, datetime] = {}
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
 
     def get_generation_records(
         self,

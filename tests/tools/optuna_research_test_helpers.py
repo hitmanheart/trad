@@ -12,10 +12,13 @@ from typing import Any
 
 
 class _FakeTrial:
-    def __init__(self, number: int) -> None:
+    def __init__(self, number: int, fixed_params: dict[str, Any] | None = None) -> None:
         self.number = int(number)
+        self.fixed_params = dict(fixed_params or {})
 
     def suggest_int(self, name: str, low: int, high: int, step: int = 1) -> int:
+        if name in self.fixed_params:
+            return int(self.fixed_params[name])
         return int(low if self.number == 0 else min(high, low + step))
 
     def suggest_float(
@@ -28,6 +31,8 @@ class _FakeTrial:
         log: bool = False,
     ) -> float:
         del log
+        if name in self.fixed_params:
+            return float(self.fixed_params[name])
         if self.number == 0:
             return float(low)
         if step is not None:
@@ -35,6 +40,8 @@ class _FakeTrial:
         return float(high)
 
     def suggest_categorical(self, name: str, values: list[Any]) -> Any:
+        if name in self.fixed_params:
+            return self.fixed_params[name]
         return values[min(self.number, len(values) - 1)]
 
 
@@ -45,11 +52,16 @@ class _FakeTrialPruned(Exception):
 class _FakeStudy:
     def __init__(self) -> None:
         self.trials: list[dict[str, Any]] = []
+        self.enqueued_trials: list[dict[str, Any]] = []
+
+    def enqueue_trial(self, params: dict[str, Any]) -> None:
+        self.enqueued_trials.append(dict(params))
 
     def optimize(self, objective, n_trials: int, timeout: int | None = None) -> None:
         del timeout
         for idx in range(int(n_trials)):
-            trial = _FakeTrial(idx)
+            fixed_params = self.enqueued_trials[idx] if idx < len(self.enqueued_trials) else None
+            trial = _FakeTrial(idx, fixed_params=fixed_params)
             try:
                 value = float(objective(trial))
             except _FakeTrialPruned:

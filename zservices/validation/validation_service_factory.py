@@ -3,11 +3,11 @@
 提供验证服务实例的创建和配置功能，支持基于配置的动态规则注入，确保验证服务的一致性和可扩展性
 """
 
-import logging
 from importlib import import_module
 from typing import Any
 
 from share.interfaces import IUnifiedDataValidationService
+from zinfra.logging import get_logger
 from zservices.validation.validation_service import UnifiedDataValidationService
 
 # 规则类导入（按需导入避免循环依赖）
@@ -58,7 +58,7 @@ class ValidationServiceFactory:
     """
 
     def __init__(self) -> None:
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
         self.optional_rule_classes_missing: dict[str, list[str]] = {}
         self._load_rule_classes()
 

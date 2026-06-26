@@ -1,6 +1,5 @@
 # File: zservices/governance/alerting/alert_ssot.py
 # Purpose: Unified alert SSOT writer/reader helpers (facts-only).
-
 from __future__ import annotations
 
 import hashlib

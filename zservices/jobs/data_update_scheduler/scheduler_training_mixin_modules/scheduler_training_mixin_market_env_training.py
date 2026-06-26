@@ -10,13 +10,14 @@
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime
 from typing import Any
 
+from zinfra.logging import get_logger
+
 from ..state_store import DataUpdateTask
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 MARKET_ENV_DAILY_FACTS_REFRESH_EXCEPTIONS = (
     ImportError,

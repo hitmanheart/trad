@@ -6,12 +6,13 @@
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING
+
+from zinfra.logging import get_logger
 
 from ..state_store import DataUpdateTask
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 if TYPE_CHECKING:
     pass

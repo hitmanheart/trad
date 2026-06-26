@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime
 from typing import Protocol, cast
 
@@ -24,10 +23,11 @@ from share.contracts.evaluation_contracts import (
 )
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
 from share.interfaces import IModelEvaluator
+from zinfra.logging import get_logger
 
 from .evaluators import evaluate_rl_enhanced, evaluate_supervised_enhanced
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS = (
     RuntimeError,
     TypeError,
@@ -92,7 +92,7 @@ class UnifiedTrainingEvaluator:
     ) -> None:
         self.config = dict(config) if isinstance(config, dict) else {}
         self.reward_config = dict(reward_config) if isinstance(reward_config, dict) else {}
-        self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
+        self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
         self.evaluation_cache: JsonDict = {}
 
         if reward_config:

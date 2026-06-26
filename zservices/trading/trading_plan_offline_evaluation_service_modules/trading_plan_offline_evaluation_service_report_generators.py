@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import logging
 import uuid
 from datetime import date, timedelta
 from pathlib import Path
@@ -22,6 +21,7 @@ from share.validation import (
     get_pandera_readonly_alerts_path,
     validate_dataframe_contract,
 )
+from zinfra.logging import get_logger
 
 # NOTE: 禁止在 internal module 顶层使用 from canonical import name（会导致静态绑定与 monkeypatch drift）。
 
@@ -39,7 +39,7 @@ OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS = (
 )
 _PANDERA_WARNING_ONLY = "warning-only"
 _PANDERA_FAIL_FAST = "fail-fast"
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _svc_helper(name: str) -> object:

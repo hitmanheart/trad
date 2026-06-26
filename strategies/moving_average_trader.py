@@ -4,14 +4,14 @@
 基于简单移动平均线交叉的交易策略实现
 """
 
-import logging
 from typing import Any
 
 import pandas as pd
 
 from strategies.base_trader import BaseTrader
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 _MOVING_AVERAGE_DECISION_EXCEPTIONS = (
     AttributeError,
     TypeError,

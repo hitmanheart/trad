@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 
 from zcore.utils import get_git_commit_hash
-from zinfra.logging.log_config import get_logger
+from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
 EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS = (

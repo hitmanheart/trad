@@ -6,7 +6,6 @@
 注意：HealthCheckStrategy 和 RecoveryAction 已迁移到 share.types.performance_types
 """
 
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -16,6 +15,7 @@ from typing import Any, TypedDict
 from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types.performance_types import HealthCheckStrategy, RecoveryAction
 from zinfra.base.audit import AuditAction, AuditLevel, audit_logger, generate_trace_id
+from zinfra.logging import get_logger
 from zservices.governance.service_base import ServiceHealthStatus
 
 # 健康监控属于 zservices 治理域，依赖同域的 ServiceGovernanceFactory 实现。
@@ -99,7 +99,7 @@ class ServiceHealthMonitor:
         self.service_factory = service_factory
         self.config = config or HealthMonitorConfig()
         self.config_manager = config_manager or unified_config_manager
-        self.logger = logging.getLogger("ServiceHealthMonitor")
+        self.logger = get_logger("ServiceHealthMonitor")
 
         # 监控状态
         self._running = False

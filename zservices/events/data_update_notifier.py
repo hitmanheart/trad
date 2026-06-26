@@ -2,9 +2,9 @@
 用于发布数据更新事件的组件.
 """
 
-import logging
 from typing import Any
 
+from zinfra.logging import get_logger
 from zservices.events.event_publisher import EventPublisher
 from zservices.events.event_types import EventType
 
@@ -21,7 +21,7 @@ class DataUpdateNotifier:
         """
         self._publisher = EventPublisher()
         self._source = source
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
 
     def notify_data_updated(
         self,

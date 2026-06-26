@@ -11,7 +11,6 @@
 5. 性能监控和链路追踪
 """
 
-import logging
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -24,6 +23,7 @@ from config.unified_config_v2 import config_manager as unified_config_manager
 # 从统一类型包导入枚举
 from share.types import ServiceHealthStatus
 from zinfra.base.audit import AuditLevel, audit_logger, generate_trace_id
+from zinfra.logging import get_logger
 
 SERVICE_LIFECYCLE_EXCEPTIONS = (
     RuntimeError,
@@ -65,7 +65,7 @@ class ServiceGovernanceBase(ABC):
         """
         self.service_name = service_name
         self.config_manager = config_manager or unified_config_manager
-        self.logger = logging.getLogger(f"{service_name}")
+        self.logger = get_logger(f"{service_name}")
         self._health_status = ServiceHealthStatus.UNKNOWN
         self._last_health_check = None
         self._service_start_time = datetime.now()

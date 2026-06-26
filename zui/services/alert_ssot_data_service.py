@@ -1,6 +1,5 @@
 # File: zui/services/alert_ssot_data_service.py
 # Purpose: Read unified alert SSOT for Web/UI (facts-only).
-
 from __future__ import annotations
 
 import json

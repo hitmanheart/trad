@@ -3,8 +3,8 @@
 添加异步下载能力.
 """
 
+from zinfra.logging import get_logger
 import asyncio
-import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -60,7 +60,7 @@ class AsyncDownloadExtension:
         Args:
             core_downloader: 核心下载器实例 (UnifiedDataDownloadCore)
         """
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
         self.core_downloader = core_downloader
 
     def set_core_downloader(self, core_downloader):

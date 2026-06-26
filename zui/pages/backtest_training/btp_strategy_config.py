@@ -2,6 +2,8 @@
 # mypy: ignore-errors
 from collections.abc import Callable
 
+from zinfra.logging import get_logger
+
 """Strategy Configuration Component
 
 提供策略配置界面，包括策略类型选择、基础参数和高级参数设置。
@@ -12,7 +14,7 @@ from typing import Any
 
 import streamlit as st
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class StrategyConfigRenderer:

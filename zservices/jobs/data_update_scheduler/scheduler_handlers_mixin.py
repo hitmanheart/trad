@@ -3,7 +3,6 @@
 文件名：scheduler_handlers_mixin.py
 主要职责：DataUpdateScheduler 的拆分实现（从 scheduler.py 超大文件拆分，保持语义不变）。
 """
-import logging
 import os
 import threading
 from datetime import datetime, time as dt_time, timedelta, timezone
@@ -12,10 +11,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from share.tasks.task_scheduler import TaskContext
+from zinfra.logging import get_logger
 
 from .state_store import DataUpdateTask
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SCHEDULER_TRAD_DATA_ASSET_INDEX_REFRESH_EXCEPTIONS = (
     ImportError,

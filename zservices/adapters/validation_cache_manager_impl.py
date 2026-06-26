@@ -4,7 +4,6 @@
 遵循适配器模式，提供统一的验证缓存管理服务。
 """
 
-import logging
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -15,6 +14,7 @@ from share.interfaces import (
     ValidationCacheStats,
     ValidationStatus,
 )
+from zinfra.logging import get_logger
 
 
 class _ValidationCacheBackend(Protocol):
@@ -60,7 +60,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
                 validation_cache_manager = None
 
         self._validation_cache_manager = validation_cache_manager
-        self.logger = logging.getLogger(self.__class__.__name__)
+        self.logger = get_logger(self.__class__.__name__)
         self.logger.info("ValidationCacheManagerImpl初始化完成")
 
     def cache_validation_result(

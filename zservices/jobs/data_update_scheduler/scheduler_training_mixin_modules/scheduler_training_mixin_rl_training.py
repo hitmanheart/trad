@@ -7,15 +7,16 @@
 from __future__ import annotations
 
 import json
-import logging
 import subprocess
 from datetime import date
 from pathlib import Path
 from typing import Any
 
+from zinfra.logging import get_logger
+
 from ..state_store import DataUpdateTask
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _PERIODIC_SCRATCH_CHALLENGER_LANE = "periodic_scratch_challenger"
 _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_CADENCE_WEEKS = 6

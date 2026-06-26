@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import logging
-
 from share.tasks.task_scheduler import BaseTaskScheduler
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 

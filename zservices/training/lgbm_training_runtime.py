@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import math
 import pickle
 import time
@@ -73,6 +72,7 @@ from share.utils.stock_selection_supervised_features import (
     get_default_lgbm_ranker_label_spec,
     requires_experimental_multi_horizon_label_gate,
 )
+from zinfra.logging import get_logger
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 from zservices.training.lgbm_training_runtime_output_helpers import (
     finalize_ssot_ranker_training_outputs,
@@ -87,7 +87,7 @@ from zservices.training.lgbm_training_runtime_shared_dataset_helpers import (
     _validate_shared_dataset_stats_integrity,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 _SHARED_DATASET_GLOBAL_CACHE_DIRNAME = _shared_dataset_helpers._SHARED_DATASET_GLOBAL_CACHE_DIRNAME
 _recover_paired_control_shared_dataset_cache_capacity = (
     _shared_dataset_helpers._recover_paired_control_shared_dataset_cache_capacity

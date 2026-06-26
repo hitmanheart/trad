@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import pickle
 from datetime import datetime
 from pathlib import Path
@@ -467,6 +468,48 @@ def test_lgbm_ranker_infers_v5_from_unique_marker_cols_when_version_missing(tmp_
     assert diag.get("feature_set_lifecycle") == "history_only"
     assert diag.get("feature_set_history_only") is True
     assert len(scored) == 1
+
+
+def test_lgbm_ranker_feature_set_registry_versions_have_lifecycle() -> None:
+    from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
+    from strategies.stock_selector_lgbm_feature_sets import (
+        SUPPORTED_LGBM_RANKER_SERVING_FEATURE_SET_VERSIONS,
+        get_lgbm_ranker_marker_feature_sets,
+        get_lgbm_ranker_serving_feature_set_spec,
+    )
+
+    marker_sets = get_lgbm_ranker_marker_feature_sets()
+    assert marker_sets
+    assert all(marker_sets.values())
+
+    versions = set(SUPPORTED_LGBM_RANKER_SERVING_FEATURE_SET_VERSIONS) | set(marker_sets)
+    unknown_versions = [
+        version
+        for version in sorted(versions)
+        if get_stock_selection_feature_set_lifecycle(version).get("lifecycle") == "unknown"
+    ]
+    assert unknown_versions == []
+    assert {
+        version
+        for version in SUPPORTED_LGBM_RANKER_SERVING_FEATURE_SET_VERSIONS
+        if get_lgbm_ranker_serving_feature_set_spec(version) is None
+    } == set()
+
+
+def test_lgbm_ranker_scoring_module_does_not_define_marker_feature_sets() -> None:
+    from strategies import stock_selector_lgbm_ranker as ranker
+
+    marker_names = [name for name in vars(ranker) if name.endswith("MARKER_FEATURES")]
+    assert marker_names == []
+
+
+def test_lgbm_ranker_scoring_module_uses_feature_set_spec_for_dispatch() -> None:
+    from strategies import stock_selector_lgbm_ranker as ranker
+
+    source = inspect.getsource(ranker)
+    assert "feature_set_version in {" not in source
+    assert "elif feature_set_version ==" not in source
+    assert "get_lgbm_ranker_serving_feature_set_spec" in source
 
 
 def test_lgbm_ranker_accepts_v11_structure_stable_heat_serving(tmp_path, monkeypatch) -> None:

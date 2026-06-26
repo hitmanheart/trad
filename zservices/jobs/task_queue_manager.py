@@ -3,7 +3,6 @@
 提供简单的任务持久化和查询功能，供Web界面和定时任务使用。
 """
 
-import logging
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote_plus
@@ -16,8 +15,9 @@ from zinfra.config.mongo_settings import (
     mongo_db_name_from_env,
     mongo_uri_from_env,
 )
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _build_mongo_uri_from_config(mongodb_config: dict[str, Any]) -> tuple[str | None, str | None]:

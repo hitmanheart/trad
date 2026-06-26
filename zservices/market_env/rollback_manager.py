@@ -12,7 +12,6 @@
 
 import hashlib
 import json
-import logging
 import shutil
 import tempfile
 import threading
@@ -23,7 +22,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from zinfra.logging import get_logger
+
+logger = get_logger(__name__)
 _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS = (
     AttributeError,
     OSError,

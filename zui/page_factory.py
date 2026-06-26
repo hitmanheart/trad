@@ -1,7 +1,6 @@
 """Page Factory Module - Unified Management of All Pages"""
 
 import importlib
-import logging
 import traceback
 from collections.abc import Callable
 from typing import Any
@@ -10,9 +9,10 @@ import streamlit as st
 
 from share.contracts.ui_components import ExtendedPageFactory, RenderContext, SubPageComponent
 from zinfra.base.factory_base import SingletonFactory
+from zinfra.logging import get_logger
 from zinfra.utils.error_handler import error_handler
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 PAGE_FACTORY_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,

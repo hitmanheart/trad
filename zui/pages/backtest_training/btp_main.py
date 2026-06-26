@@ -4,18 +4,18 @@ Main integration page that uses extracted components with btp_ prefix.
 This is the new entry point replacing the monolithic 3099-line file.
 """
 
-import logging
 
 import streamlit as st
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+from zinfra.logging import get_logger
 from zui.pages.backtest_training.btp_backtest_params import BacktestParamsRenderer
 from zui.pages.backtest_training.btp_metrics_calculator import MetricsCalculator
 from zui.pages.backtest_training.btp_strategy_config import StrategyConfigRenderer
 from zui.pages.backtest_training.btp_training_controls import TrainingControlsRenderer
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class BacktestTrainingPage(UnifiedBaseManager):

@@ -6,16 +6,17 @@
 
 from __future__ import annotations
 
-import logging
 import math
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
+from zinfra.logging import get_logger
+
 if TYPE_CHECKING:
     from strategies.stock_selector import StockSelector
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 LANE_SELECTOR_CONFIG_PARSE_EXCEPTIONS = (
     TypeError,
     ValueError,

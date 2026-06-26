@@ -3,7 +3,7 @@
 添加任务生命周期管理能力.
 """
 
-import logging
+from zinfra.logging import get_logger
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -37,7 +37,7 @@ class TaskManagementExtension:
     """
 
     def __init__(self):
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
         self._tasks: dict[str, TaskInfo] = {}  # 内存存储 (简化版)
 
     def create_task(

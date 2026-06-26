@@ -6,7 +6,7 @@ from typing import Any
 
 from config.unified_config_v2 import get_risk_management_config
 from share.exceptions import StrategyError as RiskException
-from zinfra.logging.log_config import get_audit_logger, get_logger
+from zinfra.logging import get_audit_logger, get_logger
 
 _RECOVERABLE_RISK_INPUT_EXCEPTIONS = (
     AttributeError,

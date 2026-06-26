@@ -11,7 +11,7 @@ import pandas as pd
 # 导入UnifiedTrainingEvaluator
 from share.interfaces import IMarketEnvJudge
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
-from zinfra.logging.log_config import get_logger
+from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
 MARKET_PROBABILITY_NORMALIZATION_EXCEPTIONS = (

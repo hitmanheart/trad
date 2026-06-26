@@ -4,9 +4,9 @@
 主要职责：GapAnalysisService 的最小审计日志器（供测试/运行时注入）。
 """
 
-import logging
 
-_module_logger = logging.getLogger(__name__)
+from zinfra.logging import get_logger
+_module_logger = get_logger(__name__)
 
 
 class _AuditLogger:

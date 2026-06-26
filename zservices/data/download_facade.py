@@ -3,7 +3,7 @@
 为用户提供最简单的接口,隐藏复杂性,向后兼容现有代码.
 """
 
-import logging
+from zinfra.logging import get_logger
 from typing import Any
 
 from share.types import DataType
@@ -51,7 +51,7 @@ class DataDownloadFacade:
             enable_breakpoint_resume: 启用断点续传 (默认False)
             enable_async: 启用异步下载 (默认False)
         """
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
 
         # 使用默认配置初始化服务
         self.service = UnifiedDataDownloadService(

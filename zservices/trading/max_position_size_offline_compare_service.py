@@ -33,6 +33,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zinfra.logging import get_logger
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
@@ -49,8 +50,8 @@ OUT_BATCH_HIST_DIR = RUNTIME_DIR / "max_position_size_offline_compare_batch_hist
 OFF_EVAL_CACHE_ROOT_ENV = "MAX_POSITION_SIZE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT"
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "max_position_size_offline_compare_off_eval_cache"
 
-logging.getLogger("trad_data.sources.local.local_loader").setLevel(logging.WARNING)
-LOGGER = logging.getLogger(__name__)
+get_logger("trad_data.sources.local.local_loader").setLevel(logging.WARNING)
+LOGGER = get_logger(__name__)
 
 
 def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:

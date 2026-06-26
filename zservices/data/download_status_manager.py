@@ -4,8 +4,8 @@
 管理数据下载任务的状态记录和查询
 """
 
+from zinfra.logging import get_logger
 import json
-import logging
 import sqlite3
 from datetime import datetime, timedelta
 from enum import Enum
@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 from share.types import DataType
 from config.path_manager import PathManager
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class UpdateStatus(Enum):

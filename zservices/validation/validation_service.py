@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 # 文件: zservices/validation/validation_service.py
 # 功能: 统一数据验证服务实现(迁移期服务, 支持 Pandera 与已注册规则的显式执行)
-
 from __future__ import annotations
 
-import logging
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -23,6 +21,7 @@ from share.interfaces.i_validation_framework import (
 from share.types import ValidationSeverity
 from share.types.validation_types import ValidationResult
 from share.validation import validate_dataframe_contract
+from zinfra.logging import get_logger
 
 
 class UnifiedDataValidationService(IUnifiedDataValidationService):
@@ -37,7 +36,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
     """
 
     def __init__(self) -> None:
-        self._logger = logging.getLogger(__name__)
+        self._logger = get_logger(__name__)
         self._default_level = ValidationLevel.NORMAL
         self._rules: dict[str, list[tuple[int, ValidationRule]]] = defaultdict(list)
 

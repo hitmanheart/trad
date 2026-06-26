@@ -7,7 +7,6 @@
 """
 
 import json
-import logging
 from abc import ABC, abstractmethod
 from enum import Enum, auto
 
@@ -18,8 +17,9 @@ from zinfra.exceptions import (
     TraderInitializationError,
     TraderStatusError,
 )
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 _BASE_TRADER_INIT_EXCEPTIONS = (
     AttributeError,
     TypeError,
@@ -76,7 +76,7 @@ class BaseTrader(ABC):
             self.name: str = self.config.get("name", self.__class__.__name__)
             self.version: str = self.config.get("version", "1.0.0")
             self.parameters: dict[str, object] = self.config.get("parameters", {})
-            self.logger = logging.getLogger(self.name)
+            self.logger = get_logger(self.name)
 
             self.status: TraderStatus = TraderStatus.CREATED
             self.risk_manager: object | None = None  # 待具体实现

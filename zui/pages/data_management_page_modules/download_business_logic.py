@@ -4,18 +4,19 @@
 采用纯函数设计，无类定义。
 """
 
-import logging
 import traceback
 from datetime import datetime, timedelta
 
 import streamlit as st
+
+from zinfra.logging import get_logger
 
 try:
     from trad_data.stock_pool_factory import StockPoolManagerFactory
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
     StockPoolManagerFactory = None  # type: ignore[assignment]
 
-_module_logger = logging.getLogger(__name__)
+_module_logger = get_logger(__name__)
 DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS = (
     ImportError,
     RuntimeError,

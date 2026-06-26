@@ -1353,6 +1353,189 @@ def test_run_optuna_research_once_creates_storage_parent_before_create_study(
     assert summary["status"] == "completed"
 
 
+def test_run_optuna_research_once_enqueues_section_seed_trials_before_sampling(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
+
+    _write_optuna_research_config(
+        config_root,
+        param_space={
+            "schedule_overrides_explorer_challenger_first_v1": {
+                "turnover_penalty_coef": {"type": "categorical", "values": [0.00018, 0.00035]},
+                "invalid_action_penalty": {"type": "categorical", "values": [0.001, 0.002]},
+                "preferred_holding_count_min": {"type": "int", "low": 5, "high": 6, "step": 1},
+                "preferred_holding_count_max": {"type": "int", "low": 6, "high": 7, "step": 1},
+                "holding_count_penalty_coef": {"type": "categorical", "values": [0.006, 0.008]},
+                "risk_pressure_reward_scale": {"type": "categorical", "values": [0.0]},
+                "fine_selection_priority_mode": {
+                    "type": "categorical",
+                    "values": ["candidate_order_prefix_then_seeded_backfill"],
+                },
+                "fine_selection_priority_ratio": {"type": "categorical", "values": [0.25, 0.3, 0.35]},
+                "fine_selection_min_ordered_count": {"type": "categorical", "values": [48, 64]},
+                "fine_selection_backfill_shuffle": {"type": "categorical", "values": [True]},
+                "continue_stage1_scale": {"type": "categorical", "values": [0.5, 0.55, 0.6]},
+                "continue_stage2_scale": {"type": "categorical", "values": [1.0, 1.1]},
+                "continue_lr_scale": {"type": "categorical", "values": [0.2, 0.26]},
+                "action_space_family": {"type": "categorical", "values": ["continuous_target_position"]},
+                "seat_target_position_buckets": {
+                    "type": "categorical",
+                    "values": ["[0.0, 0.2, 0.4, 0.7, 1.0]", "[0.0, 0.25, 0.5, 0.75, 1.0]"],
+                },
+            }
+        },
+        section_targets={"schedule_overrides_explorer_challenger_first_v1": "schedule_overrides"},
+        hpo_settings={"direction": "maximize"},
+    )
+    payload = json.loads((config_root / "optuna_research_config.json").read_text(encoding="utf-8"))
+    payload["section_seed_trials"] = {
+        "schedule_overrides_explorer_challenger_first_v1": [
+            {
+                "turnover_penalty_coef": 0.00018,
+                "invalid_action_penalty": 0.001,
+                "preferred_holding_count_min": 6,
+                "preferred_holding_count_max": 7,
+                "holding_count_penalty_coef": 0.006,
+                "risk_pressure_reward_scale": 0.0,
+                "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
+                "fine_selection_priority_ratio": 0.3,
+                "fine_selection_min_ordered_count": 48,
+                "fine_selection_backfill_shuffle": True,
+                "continue_stage1_scale": 0.55,
+                "continue_stage2_scale": 1.1,
+                "continue_lr_scale": 0.2,
+                "action_space_family": "continuous_target_position",
+                "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0],
+            }
+        ]
+    }
+    _write_json(config_root / "optuna_research_config.json", payload)
+    _write_training_schedule_config(
+        config_root,
+        {
+            "explorer": _formal_training_schedule_entry(),
+        },
+    )
+
+    captured_schedule_overrides: list[dict[str, Any]] = []
+
+    def _fake_training_runner(
+        *,
+        trader_type: str,
+        window_days: int | None = None,
+        as_of_date: str | None = None,
+        trigger_source: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del trader_type, window_days, as_of_date, trigger_source
+        meta = dict(extra_metadata or {})
+        captured_schedule_overrides.append(dict(meta.get("optuna_schedule_overrides_requested") or {}))
+        trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
+        run_dir = trial_runtime_root / "training_runs" / f"rl_seed_{len(captured_schedule_overrides)}"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = run_dir / "manifest.json"
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "run_id": run_dir.name,
+                    "metadata": {
+                        "training_mode": str(meta.get("schedule_mode") or ""),
+                        "schedule_overrides_effective": dict(meta.get("optuna_schedule_overrides_requested") or {}),
+                    },
+                    "metrics": {
+                        "quality_gate": {"passed": True},
+                        "evidence_gate": {"passed": True},
+                        "compare": {
+                            "promotion_decision": {
+                                "challenger_compare_summary": {
+                                    "rolling_20d_profitability_after_fee_p50": 0.11,
+                                    "trader_window_band_eval_summaries": {
+                                        "band_20d": {
+                                            "min_window_days": 18,
+                                            "max_window_days": 22,
+                                            "profitability_after_fee": 0.09,
+                                        }
+                                    },
+                                    "position_holding_days": {"p50": 20.0, "mean": 20.0},
+                                }
+                            }
+                        },
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        history_path = run_dir / "history.json"
+        history_path.write_text("[]\n", encoding="utf-8")
+        return {
+            "success": True,
+            "run_id": run_dir.name,
+            "manifest_path": manifest_path.as_posix(),
+            "history_path": history_path.as_posix(),
+            "metrics": {"eval": {"profitability_mean": 0.1}},
+        }
+
+    monkeypatch.setattr(m, "_load_optuna_module", lambda: _FakeOptunaModule())
+    monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
+    monkeypatch.setattr(m, "_TRAINING_SCHEDULE_PATH", config_root / "training_schedule.json")
+
+    summary = m.run_optuna_research_once(
+        config_path=config_root / "optuna_research_config.json",
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_type="explorer",
+        section="schedule_overrides_explorer_challenger_first_v1",
+        allowed_keys=[
+            "turnover_penalty_coef",
+            "invalid_action_penalty",
+            "preferred_holding_count_min",
+            "preferred_holding_count_max",
+            "holding_count_penalty_coef",
+            "risk_pressure_reward_scale",
+            "fine_selection_priority_mode",
+            "fine_selection_priority_ratio",
+            "fine_selection_min_ordered_count",
+            "fine_selection_backfill_shuffle",
+            "continue_stage1_scale",
+            "continue_stage2_scale",
+            "continue_lr_scale",
+            "action_space_family",
+            "seat_target_position_buckets",
+        ],
+        n_trials=2,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=80,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        objective_mode="formal_anchor_v1",
+        as_of_date="2026-06-22",
+    )
+
+    assert summary["status"] == "completed"
+    assert len(summary["section_seed_trials"]) == 1
+    assert float(captured_schedule_overrides[0]["turnover_penalty_coef"]) == 0.00018
+    assert float(captured_schedule_overrides[0]["invalid_action_penalty"]) == 0.001
+    assert int(captured_schedule_overrides[0]["preferred_holding_count_min"]) == 6
+    assert int(captured_schedule_overrides[0]["preferred_holding_count_max"]) == 7
+    assert float(captured_schedule_overrides[0]["fine_selection_priority_ratio"]) == 0.3
+    assert int(captured_schedule_overrides[0]["fine_selection_min_ordered_count"]) == 48
+    assert "seat_target_position_buckets" not in captured_schedule_overrides[0]
+    assert captured_schedule_overrides[1] != captured_schedule_overrides[0]
+
+
 def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_defaults(
     tmp_path: Path,
     monkeypatch,
@@ -1730,30 +1913,51 @@ def test_repo_default_hpo_config_keeps_active_and_supported_optuna_surface() -> 
     assert section_targets.get("schedule_overrides_explorer_challenger_first_v1") == "schedule_overrides"
     for section_name in section_targets:
         assert section_name in payload["param_space"]
+    section_seed_trials = payload.get("section_seed_trials")
+    assert isinstance(section_seed_trials, dict)
+    assert section_seed_trials.get("schedule_overrides_explorer_challenger_first_v1") == [
+        {
+            "turnover_penalty_coef": 0.00018,
+            "invalid_action_penalty": 0.001,
+            "preferred_holding_count_min": 6,
+            "preferred_holding_count_max": 7,
+            "holding_count_penalty_coef": 0.006,
+            "risk_pressure_reward_scale": 0.0,
+            "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
+            "fine_selection_priority_ratio": 0.3,
+            "fine_selection_min_ordered_count": 48,
+            "fine_selection_backfill_shuffle": True,
+            "continue_stage1_scale": 0.55,
+            "continue_stage2_scale": 1.1,
+            "continue_lr_scale": 0.2,
+            "action_space_family": "continuous_target_position",
+            "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0],
+        }
+    ]
     assert payload["param_space"]["schedule_overrides_explorer_challenger_first_v1"] == {
         "turnover_penalty_coef": {
             "type": "categorical",
-            "values": [0.00018],
+            "values": [0.00018, 0.00035],
         },
         "invalid_action_penalty": {
             "type": "categorical",
-            "values": [0.001],
+            "values": [0.001, 0.002],
         },
         "preferred_holding_count_min": {
             "type": "int",
-            "low": 6,
+            "low": 5,
             "high": 6,
             "step": 1,
         },
         "preferred_holding_count_max": {
             "type": "int",
-            "low": 7,
+            "low": 6,
             "high": 7,
             "step": 1,
         },
         "holding_count_penalty_coef": {
             "type": "categorical",
-            "values": [0.006],
+            "values": [0.006, 0.008],
         },
         "risk_pressure_reward_scale": {
             "type": "categorical",
@@ -1765,11 +1969,11 @@ def test_repo_default_hpo_config_keeps_active_and_supported_optuna_surface() -> 
         },
         "fine_selection_priority_ratio": {
             "type": "categorical",
-            "values": [0.3],
+            "values": [0.25, 0.3, 0.35],
         },
         "fine_selection_min_ordered_count": {
             "type": "categorical",
-            "values": [48],
+            "values": [48, 64],
         },
         "fine_selection_backfill_shuffle": {
             "type": "categorical",
@@ -1777,15 +1981,15 @@ def test_repo_default_hpo_config_keeps_active_and_supported_optuna_surface() -> 
         },
         "continue_stage1_scale": {
             "type": "categorical",
-            "values": [0.55],
+            "values": [0.5, 0.55, 0.6],
         },
         "continue_stage2_scale": {
             "type": "categorical",
-            "values": [1.1],
+            "values": [1.0, 1.1],
         },
         "continue_lr_scale": {
             "type": "categorical",
-            "values": [0.2],
+            "values": [0.2, 0.26],
         },
         "buy_step_ratio": {
             "type": "categorical",
@@ -1804,6 +2008,13 @@ def test_repo_default_hpo_config_keeps_active_and_supported_optuna_surface() -> 
             ],
         },
     }
+    challenger_first = payload["param_space"]["schedule_overrides_explorer_challenger_first_v1"]
+    assert len(challenger_first["turnover_penalty_coef"]["values"]) > 1
+    assert len(challenger_first["invalid_action_penalty"]["values"]) > 1
+    assert challenger_first["preferred_holding_count_min"]["low"] < challenger_first["preferred_holding_count_min"]["high"]
+    assert challenger_first["preferred_holding_count_max"]["low"] < challenger_first["preferred_holding_count_max"]["high"]
+    assert len(challenger_first["fine_selection_priority_ratio"]["values"]) > 1
+    assert len(challenger_first["fine_selection_min_ordered_count"]["values"]) > 1
     specs = m._resolve_param_specs(
         payload,
         section="ppo_train_config",

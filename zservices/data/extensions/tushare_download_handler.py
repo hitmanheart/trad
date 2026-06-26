@@ -5,7 +5,7 @@
 设计文档: docs/IMPLEMENTATION_ROADMAP.md
 """
 
-import logging
+from zinfra.logging import get_logger
 import threading
 import time
 
@@ -15,7 +15,7 @@ from share.types.business.data_types import DataType
 from trad_data.sources.tushare.tushare_config import TushareConfig, resolve_tushare_token
 from trad_data.sources.tushare.tushare_loader import TushareLoader
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _API_RATE_LIMITS_PER_MINUTE: dict[str, int] = {
     "cyq_perf": 390,

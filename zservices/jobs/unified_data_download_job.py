@@ -5,14 +5,14 @@
 这个模块只是对已有功能的简单包装，让定时任务和手工按钮使用同一套代码。
 """
 
-import logging
 from datetime import datetime
 from typing import Any
 
 from share.types import AuditLevel
 from zinfra.base.audit import AuditAction, audit_logger, generate_trace_id
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 RECOVERABLE_JOB_EXCEPTIONS = (
     RuntimeError,

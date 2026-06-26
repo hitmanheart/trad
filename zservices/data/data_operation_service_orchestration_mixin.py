@@ -10,6 +10,7 @@
 """
 
 from __future__ import annotations
+from zinfra.logging import get_logger
 
 import logging
 from datetime import datetime, timedelta
@@ -58,7 +59,7 @@ from zinfra.config.mongo_settings import (
     mongo_uri_from_env,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _append_metadata_unavailable_recommendation(

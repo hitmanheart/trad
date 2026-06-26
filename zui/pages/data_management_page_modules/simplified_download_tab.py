@@ -10,13 +10,13 @@
 """
 
 import json
-import logging
 import time
 from pathlib import Path
 from typing import Any
 
 import streamlit as st
 
+from zinfra.logging import get_logger
 from zservices.data.data_download_web_service import DataDownloadWebService, get_web_service
 
 try:
@@ -34,7 +34,7 @@ except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
     MONTHLY_UPDATE_DATA_TYPES = None  # type: ignore[assignment]
     QUARTERLY_UPDATE_DATA_TYPES = None  # type: ignore[assignment]
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 _INITIAL_DOWNLOAD_PENDING_KEY = "initial_download_submit_pending"
 _INITIAL_DOWNLOAD_DISABLE_UNTIL_KEY = "initial_download_disable_until_ts"
 _INITIAL_DOWNLOAD_SUBMIT_LOCK_SECONDS = 30.0

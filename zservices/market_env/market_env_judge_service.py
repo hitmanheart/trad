@@ -3,7 +3,6 @@
 市场环境判断服务 - ZServices。整合特征工程和ML模型能力，提供统一的市场环境判断服务
 """
 
-import logging
 import pickle
 from dataclasses import dataclass
 from datetime import datetime
@@ -34,6 +33,7 @@ from zcore.market_env.feature_engineering import (
     UnifiedMarketFeatureEngineer,
 )
 from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig
+from zinfra.logging import get_logger
 from zservices.market_env.market_env_judge_service_heavy_mixin import MarketEnvJudgeServiceHeavyMixin
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
@@ -41,7 +41,7 @@ from zservices.market_env.model_feature_contract import (
     infer_market_env_feature_profile,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 _RECOVERABLE_DISPLAY_ONLY_EXCEPTIONS = (
     AttributeError,
     ImportError,
