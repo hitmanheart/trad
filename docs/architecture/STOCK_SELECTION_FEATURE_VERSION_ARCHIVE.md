@@ -19,8 +19,9 @@
 
 - 当前正式实现入口：`share/utils/stock_selection_feature_builders.py`
 - 历史 + 候选实现入口：`share/utils/stock_selection_feature_builders_archive.py`
-- 当前正式版本：`stock_selection_features_v11_structure_stable_heat`
-- 历史兼容版本：`stock_selection_features_v2`、`v3`、`v4`、`v5`、`v6`
+- 当前正式版本：`stock_selection_features_v11_1_energy_profile_trader_specific`
+- 当前评分 serving 支持版本：仅 `stock_selection_features_v11_1_energy_profile_trader_specific`
+- 历史兼容版本：`stock_selection_features_v2`、`v3`、`v4`、`v5`、`v6`、`v11`
 - 当前候选版本：
   - `stock_selection_features_v7_sector_resonance_candidate`
   - `stock_selection_features_v8_large_order_flow_candidate`
@@ -28,23 +29,29 @@
   - `stock_selection_features_v10_1_market_heat_plus_structure_candidate`
   - `stock_selection_features_v10_2a_market_heat_candidate`
   - `stock_selection_features_v10_2b_structure_candidate`
+  - `stock_selection_features_v11_1_energy_profile_candidate`
+- serving 退役边界：
+  - `strategies/stock_selector_lgbm_ranker.py` 不再为上述历史/候选版本提供当前评分兼容分支；
+  - 显式传入已退役版本会返回 `archived_feature_set_version:<version>`；
+  - 训练、research-only paired-control、历史报告解释和归档 builder 不等于当前 serving 支持。
 
 ## 3）版本总表
 
 | 版本 | 状态 | 关键差异 | 当前实现位置 | 是否建议继续保留运行实现 |
 | --- | --- | --- | --- | --- |
-| `stock_selection_features_v2` | `history_only` | 基础 OHLCV 排序特征 | `stock_selection_feature_builders_archive.py` | 暂时保留 |
-| `stock_selection_features_v3` | `history_only` | 在 v2 基础上增加基本面、行业、融资融券 | `stock_selection_feature_builders_archive.py` | 暂时保留 |
-| `stock_selection_features_v4` | `history_only` | 在 v3 基础上增加财务 PIT | `stock_selection_feature_builders_archive.py` | 暂时保留 |
-| `stock_selection_features_v5` | `history_only` | 在 v4 基础上增加市场环境、股性、旧弱板块资金流字段 | `stock_selection_feature_builders_archive.py` | 需要保留 |
-| `stock_selection_features_v6_sector_top3` | `history_only` | 在 v5 基础上移除旧弱板块资金流字段，收口到 Top3 板块资金流正式主干 | `stock_selection_feature_builders.py` | 必须保留，作为 v11 历史底座 |
-| `stock_selection_features_v7_sector_resonance_candidate` | `candidate` | 在 v6 基础上增加 S2 板块共振候选字段 | `stock_selection_feature_builders_archive.py` | 需要保留 |
-| `stock_selection_features_v8_large_order_flow_candidate` | `candidate` | 在 v6 基础上增加 S4 大单资金流候选字段 | `stock_selection_feature_builders_archive.py` | 需要保留 |
-| `stock_selection_features_v9_structure_intent_candidate` | `candidate` | 在 v6 基础上增加结构意图候选字段 | `stock_selection_feature_builders.py` | 需要保留 |
-| `stock_selection_features_v10_1_market_heat_plus_structure_candidate` | `candidate` | 在 v6 基础上增加强弱/量能与结构质量候选字段 | `stock_selection_feature_builders.py` | 需要保留 |
-| `stock_selection_features_v10_2a_market_heat_candidate` | `candidate` | 单独验证 `relative_strength_20d / volume_ratio_10d` | `stock_selection_lgbm_ranker_ssot_dataset_service.py` | 需要保留 |
-| `stock_selection_features_v10_2b_structure_candidate` | `candidate` | 单独验证 `structure_pullback_quality / structure_distribution_risk_score` | `stock_selection_lgbm_ranker_ssot_dataset_service.py` | 需要保留 |
-| `stock_selection_features_v11_structure_stable_heat` | `formal` | 四个 trader 共享结构质量字段，stable 额外启用强弱/量能个性字段 | `stock_selection_feature_builders.py` + `lgbm_training_runtime.py` scope 投影 | 必须保留 |
+| `stock_selection_features_v2` | `history_only` | 基础 OHLCV 排序特征 | archive / 历史解释 | 已从当前 serving 退役 |
+| `stock_selection_features_v3` | `history_only` | 在 v2 基础上增加基本面、行业、融资融券 | archive / 历史解释 | 已从当前 serving 退役 |
+| `stock_selection_features_v4` | `history_only` | 在 v3 基础上增加财务 PIT | archive / 历史解释 | 已从当前 serving 退役 |
+| `stock_selection_features_v5` | `history_only` | 在 v4 基础上增加市场环境、股性、旧弱板块资金流字段 | archive / 历史解释 | 已从当前 serving 退役 |
+| `stock_selection_features_v6_sector_top3` | `history_only` | 在 v5 基础上移除旧弱板块资金流字段，收口到 Top3 板块资金流正式主干 | 训练/历史解释 | 已从当前 serving 退役 |
+| `stock_selection_features_v7_sector_resonance_candidate` | `candidate` | 在 v6 基础上增加 S2 板块共振候选字段 | research / paired-control | 已从当前 serving 退役 |
+| `stock_selection_features_v8_large_order_flow_candidate` | `candidate` | 在 v6 基础上增加 S4 大单资金流候选字段 | research / paired-control | 从未接入当前 serving |
+| `stock_selection_features_v9_structure_intent_candidate` | `candidate` | 在 v6 基础上增加结构意图候选字段 | research / paired-control | 已从当前 serving 退役 |
+| `stock_selection_features_v10_1_market_heat_plus_structure_candidate` | `candidate` | 在 v6 基础上增加强弱/量能与结构质量候选字段 | research / paired-control | 已从当前 serving 退役 |
+| `stock_selection_features_v10_2a_market_heat_candidate` | `candidate` | 单独验证 `relative_strength_20d / volume_ratio_10d` | research / paired-control | 从未接入当前 serving |
+| `stock_selection_features_v10_2b_structure_candidate` | `candidate` | 单独验证 `structure_pullback_quality / structure_distribution_risk_score` | research / paired-control | 已从当前 serving 退役 |
+| `stock_selection_features_v11_structure_stable_heat` | `history_only` | 四个 trader 共享结构质量字段，stable 额外启用强弱/量能个性字段 | history / replay | 已从当前 serving 退役 |
+| `stock_selection_features_v11_1_energy_profile_trader_specific` | `formal` | stable 保留 v11 边界并排除 energy profile，trend/opportunistic/explorer 启用 5 个 energy profile 字段 | `stock_selection_feature_builders.py` + serving registry | 当前唯一 serving 版本 |
 
 ## 4）各版本保留理由
 
@@ -71,10 +78,11 @@
 ### 4.3 `v6`
 
 - 当前定位：
-  - 当前正式特征版本。
-- 为什么单独放在正式实现文件：
-  - 它是今天训练、推理、排障时最常看的版本；
-  - 不应继续和历史/候选逻辑混在一个主文件里。
+  - 历史正式版本，不再属于当前评分 serving 支持版本。
+- 为什么仍能在训练/研究代码中看到：
+  - 它是 v7-v11 系列演进底座；
+  - 可用于历史解释、paired-control 对照和训练侧归档测试；
+  - 不得恢复为当前 `strategies/stock_selector_lgbm_ranker.py` serving 分支。
 
 ### 4.4 `v7/v8`
 
@@ -90,6 +98,7 @@
   - `strategies/stock_selector_lgbm_ranker.py`
   - `zservices/training/lgbm_training_runtime.py`
   - `share/contracts/stock_selection_feature_supply_registry.py`
+  - 注意：当前评分 serving 只接受 `stock_selection_features_v11_1_energy_profile_trader_specific`。
 - 候选/研究消费者：
   - `tools/stock_selector_quality_repair_presets.py`
   - paired-control / quality repair 相关工具与测试
@@ -108,9 +117,9 @@
 ## 7）后续治理建议
 
 - 推荐方案（最省心）
-  - 先保持现在结构：
-    - 正式 `v6` 在正式主文件；
-    - `v2-v5 + v7/v8` 在 archive 文件；
-    - 全量版本信息在本文。
+  - 当前保持现在结构：
+    - 当前评分 serving 只保留 v11.1；
+    - 历史/候选版本留在训练、research-only、archive 和历史解释链路；
+    - 不再把历史/候选 builder 分支恢复到 `stock_selector_lgbm_ranker.py`。
 - 备选方案（更强但更复杂）
   - 后续单独评估 `v2-v4` 是否可以从`保留运行实现`降级为`只保留文档和固定测试样本`。

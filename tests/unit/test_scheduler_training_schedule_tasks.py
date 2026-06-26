@@ -146,6 +146,80 @@ def test_create_training_schedule_tasks_supports_as_of_and_base_metadata(tmp_pat
     assert meta["training_chain_source"] == "weekly_env_training_workflow"
 
 
+def test_create_training_schedule_tasks_respects_weekly_day_of_week(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("config").mkdir(parents=True, exist_ok=True)
+    Path("config/training_schedule.json").write_text(
+        json.dumps(
+            {
+                "stable": {
+                    "enabled": True,
+                    "frequency": "weekly",
+                    "day_of_week": "SUN",
+                    "window_days": 730,
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    scheduler = _Scheduler()
+    created = scheduler._create_training_schedule_tasks(as_of_date="2026-03-23")
+
+    assert created == 0
+    assert scheduler.created == []
+
+
+def test_create_training_schedule_tasks_carries_training_parameters_to_metadata(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("config").mkdir(parents=True, exist_ok=True)
+    Path("config/training_schedule.json").write_text(
+        json.dumps(
+            {
+                "stable": {
+                    "enabled": True,
+                    "frequency": "daily",
+                    "day_of_week": "SUN",
+                    "window_days": 730,
+                    "formal_repeat_runs": 2,
+                    "smoke_repeat_runs": 1,
+                    "repeat_seed_stride": 3,
+                    "algo_overrides": {"ent_coef": 0.0035},
+                    "reward_shaping_config": {
+                        "enabled": True,
+                        "false_breakout_penalty": {"penalty": 0.01},
+                    },
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    scheduler = _Scheduler()
+    created = scheduler._create_training_schedule_tasks(as_of_date="2026-03-23")
+
+    assert created == 1
+    meta = scheduler.created[0]["metadata"]
+    assert isinstance(meta, dict)
+    assert meta["window_days"] == 730
+    assert meta["formal_repeat_runs"] == 2
+    assert meta["smoke_repeat_runs"] == 1
+    assert meta["repeat_seed_stride"] == 3
+    assert meta["algo_overrides"] == {"ent_coef": 0.0035}
+    assert meta["reward_shaping_config"] == {
+        "enabled": True,
+        "false_breakout_penalty": {"penalty": 0.01},
+    }
+    assert "frequency" not in meta
+    assert "day_of_week" not in meta
+
+
 def test_create_training_schedule_tasks_skips_retired_moe_selector(tmp_path, monkeypatch) -> None:
     assert not hasattr(DataUpdateTaskType, "MOE_TRAINING")
     assert not hasattr(DataUpdateTaskType, "MOE_CANARY_GOVERNANCE")

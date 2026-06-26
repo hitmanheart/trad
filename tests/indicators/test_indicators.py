@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 from indicators import DataPreprocessing, FeatureEngineering, RiskMetrics, TechnicalIndicators
+from indicators.training_utils_adapter import TechnicalIndicators as TrainingUtilsTechnicalIndicators
 
 
 def test_technical_indicators() -> None:
@@ -30,6 +31,20 @@ def test_technical_indicators() -> None:
     assert len(upper) == len(prices)
     assert len(middle) == len(prices)
     assert len(lower) == len(prices)
+
+
+def test_training_utils_rsi_zero_denominator_windows_are_finite() -> None:
+    """Test exported training RSI uses the same safe zero-denominator semantics."""
+    up = TrainingUtilsTechnicalIndicators.calculate_rsi(pd.Series([1, 2, 3, 4, 5]), window=3)
+    down = TrainingUtilsTechnicalIndicators.calculate_rsi(pd.Series([5, 4, 3, 2, 1]), window=3)
+    flat = TrainingUtilsTechnicalIndicators.calculate_rsi(pd.Series([5, 5, 5, 5, 5]), window=3)
+
+    assert up.iloc[-1] == 100.0
+    assert down.iloc[-1] == 0.0
+    assert flat.iloc[-1] == 50.0
+    assert np.isfinite(up.dropna()).all()
+    assert np.isfinite(down.dropna()).all()
+    assert np.isfinite(flat.dropna()).all()
 
 
 def test_feature_engineering() -> None:
@@ -76,6 +91,23 @@ def test_risk_metrics() -> None:
     assert "max_drawdown" in max_dd_result
     assert "drawdown_duration" in max_dd_result
     assert "recovery_time" in max_dd_result
+
+
+def test_risk_metrics_constant_series_are_finite() -> None:
+    """Test zero-volatility ratios settle to neutral finite values."""
+    returns = pd.Series([0.01, 0.01, 0.01, 0.01])
+    benchmark = pd.Series([0.0, 0.0, 0.0, 0.0])
+
+    assert RiskMetrics.calculate_sharpe_ratio(returns) == 0.0
+    assert RiskMetrics.calculate_sortino_ratio(returns) == 0.0
+
+    rolling_sharpe = RiskMetrics.calculate_rolling_sharpe_ratio(returns, window=2)
+    information_ratio = RiskMetrics.calculate_information_ratio(returns, benchmark, window=2)
+
+    assert np.isfinite(rolling_sharpe).all()
+    assert np.isfinite(information_ratio).all()
+    assert (rolling_sharpe == 0.0).all()
+    assert (information_ratio == 0.0).all()
 
 
 if __name__ == "__main__":

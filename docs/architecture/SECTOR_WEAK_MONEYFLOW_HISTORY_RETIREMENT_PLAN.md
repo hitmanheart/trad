@@ -29,7 +29,7 @@
   - `concept_moneyflow_strength`
 
 - **当前正式替代口径**
-  - `LGBM` 正式：`stock_selection_features_v6_sector_top3`
+  - `LGBM` 正式：`stock_selection_features_v11_1_energy_profile_trader_specific`
   - `RL` 正式：`d1_observation_v10_3_raw_env_sector_facts`
   - 正式替代 Top3：
     - `industry_flow_balance_ratio`
@@ -213,7 +213,7 @@
 
 - **推荐方案（当前最省心）**
   - 保持：
-    - 正式主链继续只认 `v6 / v9`
+    - LGBM 当前评分 serving 只认 `stock_selection_features_v11_1_energy_profile_trader_specific`，RL 正式 observation 继续按版本总表
     - 历史兼容继续保留
   - 同时逐步把旧兼容路径统一标记成 `history_only`
 

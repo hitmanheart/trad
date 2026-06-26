@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 
 from .base import BaseIndicator
@@ -39,8 +40,11 @@ class RSI(BaseIndicator):
         avg_gain = gain.ewm(com=self.period - 1, min_periods=self.period).mean()
         avg_loss = loss.ewm(com=self.period - 1, min_periods=self.period).mean()
 
-        rs = avg_gain / avg_loss
+        rs = avg_gain / avg_loss.replace(0, np.nan)
         rsi = 100 - (100 / (1 + rs))
+        rsi = rsi.mask((avg_loss == 0) & (avg_gain > 0), 100)
+        rsi = rsi.mask((avg_loss > 0) & (avg_gain == 0), 0)
+        rsi = rsi.mask((avg_loss == 0) & (avg_gain == 0), 50)
 
         data[f"rsi_{self.period}"] = rsi
         return data

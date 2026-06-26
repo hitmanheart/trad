@@ -38,7 +38,8 @@ class KDJ(BaseIndicator):
         # Calculate RSV (Raw Stochastic Value)
         low_n = data["low"].rolling(window=self.n, min_periods=1).min()
         high_n = data["high"].rolling(window=self.n, min_periods=1).max()
-        rsv = (data["close"] - low_n) / (high_n - low_n) * 100
+        denom = high_n - low_n
+        rsv = (data["close"] - low_n) / denom.where(denom != 0, other=pd.NA) * 100
         rsv = rsv.fillna(0)
 
         # Calculate K, D, J
@@ -46,8 +47,7 @@ class KDJ(BaseIndicator):
         d = k.ewm(com=self.m2 - 1, adjust=False).mean()
         j = 3 * k - 2 * d
 
-        result_df = pd.DataFrame(
-            {f"KDJ_K_{self.n}_{self.m1}": k, f"KDJ_D_{self.n}_{self.m2}": d, f"KDJ_J_{self.n}": j},
-        )
-
-        return result_df
+        data[f"KDJ_K_{self.n}_{self.m1}"] = k
+        data[f"KDJ_D_{self.n}_{self.m2}"] = d
+        data[f"KDJ_J_{self.n}"] = j
+        return data

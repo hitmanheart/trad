@@ -215,8 +215,8 @@
   - `tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
     - 用途：LGBM 正式训练入口
     - 推荐容器：`scheduler`
-    - 当前正式版本：`feature_set_version=stock_selection_features_v6_sector_top3`
-    - 人话：现在正式 LGBM 主链默认已经是 `v6_sector_top3`，旧 `v5` 只保留给历史模型解释/兼容，不再是正式默认训练特征。
+    - 当前正式版本：`feature_set_version=stock_selection_features_v11_1_energy_profile_trader_specific`
+    - 人话：现在正式 LGBM 主链默认已经是 `v11.1`；`v6` 及更早版本只保留给训练研究、历史解释和兼容测试，不再是当前评分 serving 特征。
     - 当前新增：
       - 支持 `--exclude-feature-groups/--exclude-features`，用于弱组 one-out / shrink 对照；默认不传时，仍是正式主链完整特征集。
       - 支持 `--new-feature-coverage-gate-mode`：
@@ -456,7 +456,7 @@
   - 对"旧 4 个退役/弱字段"和"2 类新候选资金字段（行业/概念共 4 列 concrete 字段）"做统一研究；
   - 用 `ICIR` 同口径指标做第一层筛选，尽量少把垃圾字段送进更慢、更贵的正式回测/RL 对照。
 - **当前正式主链口径**：
-  - `LGBM` 当前正式特征版本：`stock_selection_features_v6_sector_top3`
+  - `LGBM` 当前正式特征版本：`stock_selection_features_v11_1_energy_profile_trader_specific`
   - `RL` 当前正式 observation 版本：见 `docs/architecture/MODEL_VERSION_REGISTRY.md`
   - 旧 4 个字段 `industry_net_amount_rate / concept_net_amount_rate / industry_moneyflow_strength / concept_moneyflow_strength` 已退出正式主链，只保留在历史兼容/研究对照层。
 - **推荐命令**：

@@ -29,8 +29,9 @@ class ROC(BaseIndicator):
         if "close" not in data.columns:
             raise ValueError("Data must contain 'close' column.")
 
+        previous_close = data["close"].shift(self.period)
         data["roc"] = (
-            (data["close"] - data["close"].shift(self.period)) / data["close"].shift(self.period)
+            (data["close"] - previous_close) / previous_close.where(previous_close != 0, other=pd.NA)
         ) * 100
 
         return data

@@ -29,6 +29,29 @@ def test_risk_manager_hard_limits_fail_fast_when_missing_required_inputs() -> No
     assert thresholds["max_consecutive_losses"] == 3
 
 
+def test_risk_manager_hard_limits_fail_fast_when_portfolio_values_are_nonfinite() -> None:
+    rm = RiskManager(
+        config={
+            "max_peak_drawdown": 0.1,
+            "max_daily_drawdown": 0.05,
+            "max_daily_loss": 0.05,
+            "max_position_size": 0.3,
+            "max_consecutive_losses": 3,
+        }
+    )
+    out = rm.get_hard_risk_limits(
+        {
+            "peak_portfolio_value": float("inf"),
+            "current_portfolio_value": 100.0,
+            "day_start_portfolio_value": 100.0,
+        }
+    )
+
+    assert out.get("status") == "no_data"
+    assert "missing:peak_portfolio_value" in list(out.get("reasons") or [])
+    assert float(out.get("effective_position_limit") or 0.0) == 0.0
+
+
 def test_risk_manager_hard_limits_error_keeps_thresholds(monkeypatch) -> None:
     rm = RiskManager(
         config={

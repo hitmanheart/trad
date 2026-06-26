@@ -9,6 +9,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from zservices.training.rl_training_runtime import _ALGO_OVERRIDE_ALLOWED_KEYS, _select_algo
+from zservices.training.rl_training_runtime_data import _build_curriculum_window_plan
+from zservices.training.rl_training_runtime_metadata import _resolve_fine_selection_policy
+from zservices.training.rl_training_runtime_promotion import _resolve_compare_config
+from zservices.training.rl_training_runtime_reward_shaping_helpers import build_reward_candidate_shaping
+from zservices.training.rl_training_runtime_schedule import build_training_repeat_plan
+
 
 def test_regular_schedule_does_not_carry_shadow_reset_switches() -> None:
     schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
@@ -81,6 +88,79 @@ def test_regular_schedule_uses_approved_reward_candidate_packs_for_all_four_trad
         assert str(node.get("optimization_pack_id") or "") == pack_id
 
 
+def test_regular_schedule_reward_reversal_penalty_keys_are_consumed_by_helper() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    supported_reversal_keys = {"false_repair_penalty", "false_breakout_penalty"}
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+        reward_cfg = node.get("reward_shaping_config")
+        assert isinstance(reward_cfg, dict)
+        present = supported_reversal_keys.intersection(reward_cfg)
+        assert len(present) == 1, f"{trader} must configure exactly one supported reversal penalty key"
+
+    explorer_cfg = schedule["explorer"]["reward_shaping_config"]
+
+    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float:
+        del symbol, current_step
+        return 12.0 if horizon_days in {5, 10, 20} else 10.0
+
+    out = build_reward_candidate_shaping(
+        reward_shaping_config=explorer_cfg,
+        current_step=1,
+        symbol_views=[
+            {
+                "symbol": "000001.SZ",
+                "shares": 100.0,
+                "current_price": 10.0,
+                "pnl_ratio": 0.10,
+                "take_profit_progress_ratio": 0.0,
+            }
+        ],
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+
+    components = dict(out.get("components") or {})
+    assert float(components.get("false_reversal_penalty") or 0.0) > 0.0
+
+
+def test_regular_schedule_algo_overrides_are_supported_by_formal_runtime() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    supported_algo_override_keys = set(_ALGO_OVERRIDE_ALLOWED_KEYS)
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+        algo_overrides = node.get("algo_overrides")
+        if algo_overrides is None:
+            continue
+        assert isinstance(algo_overrides, dict)
+        unknown_keys = sorted(set(str(k) for k in algo_overrides) - supported_algo_override_keys)
+        assert unknown_keys == [], f"{trader} algo_overrides has unsupported keys: {unknown_keys}"
+
+
+def test_regular_schedule_algo_overrides_are_effective_in_formal_runtime() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+        algo_overrides = node.get("algo_overrides")
+        if algo_overrides is None:
+            continue
+        assert isinstance(algo_overrides, dict)
+
+        meta = {"algo_overrides": dict(algo_overrides)}
+        _algo_cls, _algo_cfg = _select_algo(trader, meta=meta)
+        contract = meta.get("algo_override_contract")
+        assert isinstance(contract, dict)
+        assert contract.get("rejected_overrides") == {}, f"{trader} algo_overrides rejected by runtime"
+        effective = meta.get("algo_overrides_effective")
+        assert isinstance(effective, dict)
+        assert set(effective) == set(algo_overrides), f"{trader} algo_overrides were not fully effective"
+
+
 def test_regular_schedule_lets_trend_and_explorer_ent_coef_come_from_pack_only() -> None:
     schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
 
@@ -124,3 +204,95 @@ def test_regular_schedule_uses_approved_weekly_training_budget_and_eval_episodes
         assert int(node.get("stage1_timesteps") or 0) == 400000
         assert int(node.get("stage2_timesteps") or 0) == 160000
         assert int(node.get("eval_episodes") or 0) == 25
+
+
+def test_regular_schedule_repeat_runs_are_consumed_by_repeat_plan() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+
+        smoke_plan = build_training_repeat_plan(
+            trader_type=trader,
+            mode="smoke",
+            base_seed=100,
+            metadata=node,
+            repeat_group_id=f"contract:{trader}:smoke",
+        )
+        formal_plan = build_training_repeat_plan(
+            trader_type=trader,
+            mode="formal",
+            base_seed=100,
+            metadata=node,
+            repeat_group_id=f"contract:{trader}:formal",
+        )
+
+        assert len(smoke_plan) == int(node.get("smoke_repeat_runs") or 0)
+        assert len(formal_plan) == int(node.get("formal_repeat_runs") or 0)
+        assert int(formal_plan[1].get("seed") or 0) - int(formal_plan[0].get("seed") or 0) == int(
+            node.get("repeat_seed_stride") or 0
+        )
+
+
+def test_regular_schedule_fine_selection_fields_are_consumed_by_policy_helper() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+        max_fine = int(node.get("max_fine_symbols") or 0)
+
+        policy = _resolve_fine_selection_policy(
+            trader_type=trader,
+            meta=node,
+            max_loaded=max_fine,
+        )
+
+        assert str(policy.get("mode") or "") == str(node.get("fine_selection_priority_mode") or "")
+        assert float(policy.get("priority_ratio") or 0.0) == float(node.get("fine_selection_priority_ratio") or 0.0)
+        assert int(policy.get("min_ordered_count") or 0) == int(node.get("fine_selection_min_ordered_count") or 0)
+        assert bool(policy.get("backfill_shuffle")) is bool(node.get("fine_selection_backfill_shuffle"))
+        assert bool(policy.get("preserve_candidate_order")) is True
+        assert int(policy.get("ordered_prefix_target") or 0) >= int(node.get("fine_selection_min_ordered_count") or 0)
+
+
+def test_regular_schedule_compare_thresholds_are_consumed_by_promotion_config() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+
+        compare_cfg = _resolve_compare_config(node)
+
+        assert float(compare_cfg.get("min_improvement_threshold") or 0.0) == float(
+            node.get("min_improvement_threshold") or 0.0
+        )
+        assert float(compare_cfg.get("max_drawdown_degrade_tolerance") or 0.0) == float(
+            node.get("max_drawdown_degrade_tolerance") or 0.0
+        )
+        assert float(compare_cfg.get("turnover_cost_degrade_tolerance") or 0.0) == float(
+            node.get("turnover_cost_degrade_tolerance") or 0.0
+        )
+        assert dict(compare_cfg.get("weights") or {}) == dict(node.get("compare_score_weights") or {})
+
+
+def test_regular_schedule_curriculum_windows_are_consumed_by_window_plan() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+
+        plan = _build_curriculum_window_plan(
+            meta=node,
+            window_days=int(node.get("window_days") or 0),
+            min_rows_required=int(node.get("min_rows_required") or 0),
+        )
+
+        assert int(plan.get("long_cycle_window_days") or 0) == int(node.get("window_days") or 0)
+        assert int(plan.get("recent_adaptation_window_days") or 0) == int(
+            node.get("recent_adaptation_window_days") or 0
+        )
+        assert int(plan.get("current_market_window_days") or 0) == int(node.get("current_market_window_days") or 0)

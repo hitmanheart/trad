@@ -1,5 +1,6 @@
 # 风险管理模块
 import json
+import math
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -786,7 +787,7 @@ class RiskManager:
     def _to_float_or_none(self, value: Any) -> float | None:
         try:
             v = float(value)  # type: ignore[arg-type]
-            return v if v > 0.0 else None
+            return v if math.isfinite(v) and v > 0.0 else None
         except (TypeError, ValueError, OverflowError):
             return None
 
@@ -908,7 +909,11 @@ class RiskManager:
         :return: 调整后的仓位字典 {asset_id: adjusted_position}
         """
         normalized_positions = self._normalize_target_positions(target_positions)
-        if available_cash <= 0:
+        try:
+            safe_available_cash = float(available_cash)
+        except (TypeError, ValueError, OverflowError):
+            safe_available_cash = 0.0
+        if not math.isfinite(safe_available_cash) or safe_available_cash <= 0:
             self.logger.warning("可用现金不足，无法调整仓位")
             return dict.fromkeys(normalized_positions, 0.0)
 
@@ -928,7 +933,7 @@ class RiskManager:
                 adjusted_position = self._calculate_adjusted_position(
                     asset_id,
                     target_position,
-                    available_cash,
+                    safe_available_cash,
                     total_target_position,
                 )
                 adjusted_positions[asset_id] = adjusted_position
@@ -936,7 +941,7 @@ class RiskManager:
             self.logger.error("现金约束仓位调整失败，回退为原目标仓位: %s", exc)
             return normalized_positions
 
-        self.logger.info("已根据可用现金 %s 调整仓位", available_cash)
+        self.logger.info("已根据可用现金 %s 调整仓位", safe_available_cash)
         return adjusted_positions
 
     def _normalize_target_positions(self, target_positions: dict[str, float] | Any) -> dict[str, float]:
@@ -946,7 +951,8 @@ class RiskManager:
 
         for asset_id, target_position in target_positions.items():
             try:
-                normalized_positions[str(asset_id)] = float(target_position)
+                safe_position = float(target_position)
+                normalized_positions[str(asset_id)] = safe_position if math.isfinite(safe_position) else 0.0
             except (TypeError, ValueError, OverflowError):
                 normalized_positions[str(asset_id)] = 0.0
         return normalized_positions
@@ -963,10 +969,14 @@ class RiskManager:
                 value = float(asset_data.get("value", 0.0) or 0.0)
             except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(f"asset_value 非法: {asset_id}") from exc
+            if not math.isfinite(value):
+                raise ValueError(f"asset_value 非法: {asset_id}")
             try:
                 volatility = float(asset_data.get("volatility", 0.1) or 0.1)
             except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(f"asset_volatility 非法: {asset_id}") from exc
+            if not math.isfinite(volatility):
+                raise ValueError(f"asset_volatility 非法: {asset_id}")
             normalized_assets.append(
                 {
                     "asset_id": str(asset_id),
@@ -984,8 +994,23 @@ class RiskManager:
         total_target_position: float,
     ) -> float:
         """计算单个资产的调整后仓位"""
+        try:
+            safe_target_position = float(target_position)
+            safe_available_cash = float(available_cash)
+            safe_total_target_position = float(total_target_position)
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
+        if (
+            not math.isfinite(safe_target_position)
+            or not math.isfinite(safe_available_cash)
+            or not math.isfinite(safe_total_target_position)
+            or safe_available_cash <= 0.0
+            or safe_total_target_position <= 0.0
+        ):
+            return 0.0
+
         # 计算按比例调整后的仓位
-        adjusted_position = target_position * (available_cash / total_target_position)
+        adjusted_position = safe_target_position * (safe_available_cash / safe_total_target_position)
 
         # 应用风险限制检查
         is_valid, _ = self.validate_position_size(asset_id, abs(adjusted_position))
@@ -1003,13 +1028,18 @@ class RiskManager:
 
     def _get_max_position_size_for_asset(self, asset_id: str) -> float:
         """获取单个资产的最大允许仓位大小"""
-        max_position_size = self.config.get("max_position_size", 0.2)
+        try:
+            max_position_size = float(self.config.get("max_position_size", 0.2))
+        except (TypeError, ValueError, OverflowError):
+            max_position_size = 0.2
         if asset_id in self.asset_specific_risk:
-            max_position_size = self.asset_specific_risk[asset_id].get(
-                "max_position_size",
-                max_position_size,
-            )
-        return max_position_size
+            asset_risk = self.asset_specific_risk[asset_id]
+            if isinstance(asset_risk, dict):
+                try:
+                    max_position_size = float(asset_risk.get("max_position_size", max_position_size))
+                except (TypeError, ValueError, OverflowError):
+                    pass
+        return max(0.0, max_position_size)
 
     def assess_institutional_flow_risk(
         self,

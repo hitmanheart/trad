@@ -12,8 +12,10 @@ import pytest
 from indicators.base import BaseIndicator
 from indicators.bb import BB
 from indicators.cci import CCI
+from indicators.kdj import KDJ
 from indicators.macd import MACD
 from indicators.manager import IndicatorManager
+from indicators.roc import ROC
 from indicators.rsi import RSI
 from indicators.sma import SMA
 from indicators.volatility import calculate_atr, calculate_bollinger_bands
@@ -22,21 +24,24 @@ from indicators.volatility import calculate_atr, calculate_bollinger_bands
 class TestBaseIndicator:
     """Test base indicator abstract class"""
 
-    def test_base_indicator_initialization(self):
-        """Test base indicator initialization"""
+    def test_base_indicator_initialization_rejects_unknown_kwargs(self):
+        """Test base indicator rejects unknown parameters."""
 
         # Create concrete implementation
         class TestIndicator(BaseIndicator):
             def calculate(self, data: pd.DataFrame) -> pd.DataFrame:
                 return data
 
-        # Test parameter passing
-        indicator = TestIndicator(period=20, multiplier=2.0)
+        indicator = TestIndicator()
 
-        assert hasattr(indicator, "period")
-        assert hasattr(indicator, "multiplier")
-        assert indicator.period == 20
-        assert indicator.multiplier == 2.0
+        assert isinstance(indicator, TestIndicator)
+        with pytest.raises(TypeError, match="peroid"):
+            TestIndicator(peroid=20)
+
+    def test_indicator_constructor_rejects_misspelled_kwargs(self):
+        """Test concrete indicators fail fast on misspelled parameters."""
+        with pytest.raises(TypeError, match="peroid"):
+            RSI(peroid=14)
 
     def test_base_indicator_abstract_method(self):
         """Test abstract method must be implemented"""
@@ -151,6 +156,22 @@ class TestRSI:
         final_rsi = result["rsi_14"].iloc[-1]
         assert final_rsi < 20  # Strong downtrend should have low RSI
 
+    def test_rsi_zero_loss_and_flat_windows_are_finite(self):
+        """Test RSI zero-denominator windows do not leak inf or ambiguous NaN."""
+        rsi = RSI(period=3)
+
+        up_result = rsi.calculate(pd.DataFrame({"close": [1, 2, 3, 4, 5]}))
+        assert up_result["rsi_3"].iloc[-1] == 100
+        assert np.isfinite(up_result["rsi_3"].dropna()).all()
+
+        down_result = rsi.calculate(pd.DataFrame({"close": [5, 4, 3, 2, 1]}))
+        assert down_result["rsi_3"].iloc[-1] == 0
+        assert np.isfinite(down_result["rsi_3"].dropna()).all()
+
+        flat_result = rsi.calculate(pd.DataFrame({"close": [5, 5, 5, 5, 5]}))
+        assert flat_result["rsi_3"].iloc[-1] == 50
+        assert np.isfinite(flat_result["rsi_3"].dropna()).all()
+
     def test_rsi_different_periods(self):
         """Test RSI with different periods"""
         data = pd.DataFrame({"close": np.random.randn(50).cumsum() + 100})
@@ -166,6 +187,41 @@ class TestRSI:
             rsi_values = result[column_name].dropna()
             assert (rsi_values >= 0).all()
             assert (rsi_values <= 100).all()
+
+
+class TestKDJ:
+    """Test KDJ indicator"""
+
+    def test_kdj_flat_range_is_finite_and_returns_full_dataframe(self):
+        """Test KDJ handles high==low and appends columns to original data."""
+        data = pd.DataFrame(
+            {
+                "high": [10, 10, 10, 10],
+                "low": [10, 10, 10, 10],
+                "close": [10, 10, 10, 10],
+            },
+        )
+
+        result = KDJ(n=3, m1=3, m2=3).calculate(data)
+
+        expected_cols = {"high", "low", "close", "KDJ_K_3_3", "KDJ_D_3_3", "KDJ_J_3"}
+        assert expected_cols.issubset(result.columns)
+        assert result is data
+        assert np.isfinite(result[["KDJ_K_3_3", "KDJ_D_3_3", "KDJ_J_3"]].to_numpy()).all()
+        assert (result[["KDJ_K_3_3", "KDJ_D_3_3", "KDJ_J_3"]] == 0).all().all()
+
+
+class TestROC:
+    """Test ROC indicator"""
+
+    def test_roc_zero_previous_close_does_not_emit_inf(self):
+        """Test ROC handles zero previous close without leaking inf."""
+        data = pd.DataFrame({"close": [0.0, 10.0, 12.0, 0.0, 15.0]})
+
+        result = ROC(period=1).calculate(data)
+
+        assert "roc" in result.columns
+        assert np.isfinite(result["roc"].dropna()).all()
 
 
 class TestMACD:

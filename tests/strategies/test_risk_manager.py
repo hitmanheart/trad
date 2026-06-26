@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from share.exceptions import StrategyError as RiskException
@@ -96,6 +98,63 @@ def test_size_positions_zero_cash_returns_zeroed_normalized_positions() -> None:
     assert out == {"000001.SZ": 0.0, "bad": 0.0}
 
 
+def test_size_positions_invalid_cash_returns_zeroed_normalized_positions() -> None:
+    rm = RiskManager(config={"max_position_size": 0.2})
+
+    out = rm.size_positions({"000001.SZ": "0.1", "bad": object()}, available_cash="bad")  # type: ignore[arg-type]
+
+    assert out == {"000001.SZ": 0.0, "bad": 0.0}
+
+
+def test_size_positions_nonfinite_target_is_normalized_to_zero() -> None:
+    rm = RiskManager(config={"max_position_size": 0.2})
+
+    out = rm.size_positions({"000001.SZ": math.nan, "600000.SH": 0.2}, available_cash=1.0)
+
+    assert out["000001.SZ"] == 0.0
+    assert out["600000.SH"] == 0.2
+
+
+def test_calculate_adjusted_position_zero_total_returns_zero() -> None:
+    rm = RiskManager(config={"max_position_size": 0.2})
+
+    out = rm._calculate_adjusted_position(
+        asset_id="000001.SZ",
+        target_position=0.5,
+        available_cash=1.0,
+        total_target_position=0.0,
+    )
+
+    assert out == 0.0
+
+
+def test_calculate_adjusted_position_preserves_short_direction_when_capped() -> None:
+    rm = RiskManager(config={"max_position_size": 0.2})
+
+    out = rm._calculate_adjusted_position(
+        asset_id="000001.SZ",
+        target_position=-0.5,
+        available_cash=1.0,
+        total_target_position=1.0,
+    )
+
+    assert out == -0.2
+
+
+def test_get_max_position_size_for_asset_ignores_invalid_asset_specific_limit() -> None:
+    rm = RiskManager(config={"max_position_size": 0.2})
+    rm.asset_specific_risk["000001.SZ"] = {"max_position_size": "bad"}
+
+    assert rm._get_max_position_size_for_asset("000001.SZ") == 0.2
+
+
+def test_get_max_position_size_for_asset_clamps_negative_limit_to_zero() -> None:
+    rm = RiskManager(config={"max_position_size": 0.2})
+    rm.asset_specific_risk["000001.SZ"] = {"max_position_size": -0.1}
+
+    assert rm._get_max_position_size_for_asset("000001.SZ") == 0.0
+
+
 def test_update_portfolio_risk_score_rejects_invalid_asset_payload() -> None:
     rm = RiskManager(config={"portfolio_risk_limit": 0.15})
 
@@ -115,6 +174,16 @@ def test_check_portfolio_risk_limits_fail_closed_on_invalid_asset_payload() -> N
     assert out["is_compliant"] is False
     assert out["details"]["error"] == "invalid_portfolio_input"
     assert "asset_data 非法" in str(out["details"]["error_message"])
+
+
+def test_check_portfolio_risk_limits_fail_closed_on_nonfinite_asset_value() -> None:
+    rm = RiskManager(config={"portfolio_risk_limit": 0.15, "max_position_size": 0.2})
+
+    out = rm._check_portfolio_risk_limits({"000001.SZ": {"value": math.inf, "volatility": 0.2}})
+
+    assert out["is_compliant"] is False
+    assert out["details"]["error"] == "invalid_portfolio_input"
+    assert "asset_value 非法" in str(out["details"]["error_message"])
 
 
 def test_check_risk_limits_fail_closed_on_invalid_position_input() -> None:

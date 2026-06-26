@@ -6,10 +6,11 @@ import pandas as pd
 class BaseIndicator(ABC):
     """所有技术指标的抽象基类。"""
 
-    def __init__(self, **kwargs):
-        """存储指标参数。"""
-        for key, value in kwargs.items():
-            setattr(self, key, value)
+    def __init__(self, **kwargs: object) -> None:
+        """Reject unknown indicator parameters left by subclasses."""
+        if kwargs:
+            unknown = ", ".join(sorted(str(key) for key in kwargs))
+            raise TypeError(f"Unknown indicator parameter(s): {unknown}")
 
     @abstractmethod
     def calculate(self, data: pd.DataFrame) -> pd.DataFrame:

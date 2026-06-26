@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from strategies.stock_selector import create_stock_selector
 
@@ -67,7 +68,7 @@ def test_lgbm_ranker_path_scores_and_orders_symbols(tmp_path, monkeypatch) -> No
             "return_20d",
             "return_5d",
         ],
-        "feature_set_version": "stock_selection_features_v2",
+        "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
         "trained_at": datetime.now().isoformat(),
         "label_version": "label_v2_open_open_h5",
         "style_fit_formal_blend_weight": 0.0,
@@ -178,7 +179,7 @@ def test_lgbm_ranker_v3_loads_ssot_snapshots_best_effort(tmp_path, monkeypatch) 
             "industry_code",
             "margin_balance_ratio",
         ],
-        "feature_set_version": "stock_selection_features_v3",
+        "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
         "industry_code_map": {"银行": 0},
         "trained_at": datetime.now().isoformat(),
         "label_version": "label_v2_open_open_h5",
@@ -296,7 +297,7 @@ def test_lgbm_ranker_v3_train_predict_smoke(tmp_path, monkeypatch) -> None:
     payload = {
         "model": model,
         "feature_cols": feature_cols,
-        "feature_set_version": "stock_selection_features_v3",
+        "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
         "industry_code_map": {"银行": 0},
         "label_version": "label_v2_open_open_h5",
         "style_fit_formal_blend_weight": 0.0,
@@ -408,7 +409,7 @@ def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch
         ],
         "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
         "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
-        "feature_set_version": "stock_selection_features_v5",
+        "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
         "industry_code_map": {"银行": 0},
         "label_version": "label_v2_open_open_h5",
         "style_fit_formal_blend_weight": 0.0,
@@ -427,7 +428,7 @@ def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch
     assert diag.get("top_candidate_diagnostics")
 
 
-def test_lgbm_ranker_infers_v5_from_unique_marker_cols_when_version_missing(tmp_path, monkeypatch) -> None:
+def test_lgbm_ranker_no_longer_infers_archived_marker_cols_when_version_missing(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 
     as_of = "2026-01-26"
@@ -462,12 +463,65 @@ def test_lgbm_ranker_infers_v5_from_unique_marker_cols_when_version_missing(tmp_
         trader_type="stable",
     )
 
-    assert diag.get("status") == "success"
-    assert diag.get("feature_set_version") == "stock_selection_features_v5"
-    assert diag.get("feature_set_version_source") == "inferred_from_v5_marker_cols"
-    assert diag.get("feature_set_lifecycle") == "history_only"
-    assert diag.get("feature_set_history_only") is True
-    assert len(scored) == 1
+    assert scored == []
+    assert diag.get("status") == "error"
+    assert diag.get("reason") == "missing_feature_set_version_no_unique_marker_cols"
+
+
+@pytest.mark.parametrize(
+    "feature_set_version",
+    [
+        "stock_selection_features_v2",
+        "stock_selection_features_v3",
+        "stock_selection_features_v5",
+        "stock_selection_features_v6_sector_top3",
+        "stock_selection_features_v7_sector_resonance_candidate",
+        "stock_selection_features_v9_structure_intent_candidate",
+        "stock_selection_features_v10_1_market_heat_plus_structure_candidate",
+        "stock_selection_features_v10_2b_structure_candidate",
+        "stock_selection_features_v11_structure_stable_heat",
+    ],
+)
+def test_lgbm_ranker_rejects_archived_serving_feature_sets(
+    tmp_path,
+    monkeypatch,
+    feature_set_version: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+    dm = _StubDataManager(
+        {
+            "AAA": pd.DataFrame(
+                {
+                    "open": 10.0 + np.linspace(0, 1, len(dates)),
+                    "high": 11.0 + np.linspace(0, 1, len(dates)),
+                    "low": 9.0 + np.linspace(0, 1, len(dates)),
+                    "close": 10.0 + np.linspace(0, 1, len(dates)),
+                    "volume": np.full(len(dates), 1000.0),
+                },
+                index=dates,
+            )
+        }
+    )
+
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    scored, diag = score_candidates_with_lgbm_ranker(
+        data_manager=dm,
+        candidates=["AAA"],
+        as_of_date="2026-01-26",
+        payload={
+            "model": _DummyRanker(),
+            "feature_cols": ["avg_amount_60d", "return_20d"],
+            "feature_set_version": feature_set_version,
+            "label_version": "label_v2_open_open_h5",
+            "style_fit_formal_blend_weight": 0.0,
+        },
+        trader_type="stable",
+    )
+    assert scored == []
+    assert diag.get("status") == "error"
+    assert diag.get("reason") == f"archived_feature_set_version:{feature_set_version}"
 
 
 def test_lgbm_ranker_feature_set_registry_versions_have_lifecycle() -> None:
@@ -548,7 +602,7 @@ def test_lgbm_ranker_accepts_v11_structure_stable_heat_serving(tmp_path, monkeyp
                 "structure_pullback_quality",
                 "structure_distribution_risk_score",
             ],
-            "feature_set_version": "stock_selection_features_v11_structure_stable_heat",
+            "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
             "label_version": "label_v7_industry_neutral_quality_guard_v2_h12",
             "style_fit_formal_blend_weight": 0.0,
         },
@@ -556,8 +610,8 @@ def test_lgbm_ranker_accepts_v11_structure_stable_heat_serving(tmp_path, monkeyp
     )
 
     assert diag.get("status") == "success"
-    assert diag.get("feature_set_version") == "stock_selection_features_v11_structure_stable_heat"
-    assert diag.get("feature_set_lifecycle") == "history_only"
+    assert diag.get("feature_set_version") == "stock_selection_features_v11_1_energy_profile_trader_specific"
+    assert diag.get("feature_set_lifecycle") == "formal"
     assert len(scored) == 1
 
 
@@ -746,7 +800,7 @@ def test_lgbm_ranker_blends_supervised_style_fit_into_formal_score(tmp_path, mon
         payload={
             "model": _FixedScoreRanker([1.0, 0.76, 0.75]),
             "feature_cols": ["avg_amount_60d", "avg_volume_60d", "volatility_20d", "return_20d", "return_5d"],
-            "feature_set_version": "stock_selection_features_v2",
+            "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
             "label_version": "label_v2_open_open_h5",
             "style_fit_formal_blend_weight": 0.25,
         },
@@ -798,7 +852,7 @@ def test_lgbm_ranker_fails_fast_when_formal_style_fit_model_missing(tmp_path, mo
         payload={
             "model": _FixedScoreRanker([1.0, 0.76, 0.75]),
             "feature_cols": ["avg_amount_60d", "avg_volume_60d", "volatility_20d", "return_20d", "return_5d"],
-            "feature_set_version": "stock_selection_features_v2",
+            "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
             "label_version": "label_v2_open_open_h5",
             "style_fit_formal_blend_weight": 0.25,
         },

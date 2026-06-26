@@ -122,6 +122,16 @@ logger = logging.getLogger(__name__)
 _UNSUPPORTED_ROLLING_FUNCTIONS: Counter[str] = Counter()
 
 
+def _finite_series(series: pd.Series, *, default: float = 0.0) -> pd.Series:
+    return series.replace([np.inf, -np.inf], np.nan).fillna(default)
+
+
+def _finite_float(value: float, *, default: float = 0.0) -> float:
+    if not np.isfinite(value):
+        return default
+    return float(value)
+
+
 def _runtime_dir_best_effort() -> Path | None:
     try:
         from config.path_manager import get_path_manager
@@ -160,9 +170,12 @@ class TechnicalIndicators:
         loss = (-delta.where(delta < 0, 0.0)).fillna(0.0)
         avg_gain = gain.rolling(window=window, min_periods=window).mean()
         avg_loss = loss.rolling(window=window, min_periods=window).mean()
-        rs = avg_gain / (avg_loss + 1e-12)
+        rs = avg_gain / avg_loss.replace(0, np.nan)
         rsi = 100.0 - (100.0 / (1.0 + rs))
-        return rsi
+        rsi = rsi.mask((avg_loss == 0) & (avg_gain > 0), 100.0)
+        rsi = rsi.mask((avg_loss > 0) & (avg_gain == 0), 0.0)
+        rsi = rsi.mask((avg_loss == 0) & (avg_gain == 0), 50.0)
+        return _finite_series(rsi, default=np.nan)
 
     @staticmethod
     def calculate_macd(
@@ -772,9 +785,10 @@ class RiskMetrics:
         """计算夏普比率"""
         try:
             excess_returns = returns - risk_free_rate
-            if excess_returns.std() == 0:
+            std = float(excess_returns.std())
+            if np.isclose(std, 0.0):
                 return 0.0
-            return excess_returns.mean() / excess_returns.std()
+            return _finite_float(float(excess_returns.mean()) / std)
         except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error("计算夏普比率失败: %s", e)
             return 0.0
@@ -786,10 +800,11 @@ class RiskMetrics:
             excess_returns = returns - risk_free_rate
             downside_returns = excess_returns[excess_returns < 0]
 
-            if len(downside_returns) == 0 or downside_returns.std() == 0:
+            downside_std = float(downside_returns.std())
+            if len(downside_returns) == 0 or np.isclose(downside_std, 0.0):
                 return 0.0
 
-            return excess_returns.mean() / downside_returns.std()
+            return _finite_float(float(excess_returns.mean()) / downside_std)
         except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error("计算索提诺比率失败: %s", e)
             return 0.0
@@ -885,8 +900,8 @@ class RiskMetrics:
             excess = returns - risk_free_rate
             mean = excess.rolling(window=window, min_periods=1).mean()
             std = excess.rolling(window=window, min_periods=1).std(ddof=0)
-            sharpe = mean / (std + 1e-12)
-            return sharpe.fillna(0.0)
+            sharpe = mean / std.where(~np.isclose(std, 0.0), other=np.nan)
+            return _finite_series(sharpe)
         except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error("计算滚动夏普比率失败: %s", e)
             return pd.Series(dtype=float, index=returns.index)
@@ -915,8 +930,8 @@ class RiskMetrics:
             active = aligned[0] - aligned[1]
             mean = active.rolling(window=window, min_periods=1).mean()
             std = active.rolling(window=window, min_periods=1).std(ddof=0)
-            ir = mean / (std + 1e-12)
-            return ir.reindex(returns.index).fillna(0.0)
+            ir = mean / std.where(~np.isclose(std, 0.0), other=np.nan)
+            return _finite_series(ir.reindex(returns.index))
         except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error("计算信息比率失败: %s", e)
             return pd.Series(dtype=float, index=returns.index)

@@ -20,25 +20,10 @@ import pandas as pd
 from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_feature_builders import (
-    build_stock_selection_features_v2,
-    build_stock_selection_features_v3,
-    build_stock_selection_features_v4,
-    build_stock_selection_features_v5,
-    build_stock_selection_features_v6,
-    build_stock_selection_features_v7_sector_resonance_candidate,
-    build_stock_selection_features_v9_structure_intent_candidate,
-    build_stock_selection_features_v10_1_market_heat_plus_structure_candidate,
     build_stock_selection_features_v11_1_energy_profile_trader_specific,
 )
 from share.utils.stock_selection_supervised_features import parse_date_ymd
 from strategies.stock_selector_lgbm_feature_sets import (
-    LGBM_RANKER_BUILDER_V3,
-    LGBM_RANKER_BUILDER_V4,
-    LGBM_RANKER_BUILDER_V5,
-    LGBM_RANKER_BUILDER_V6,
-    LGBM_RANKER_BUILDER_V7,
-    LGBM_RANKER_BUILDER_V9_STRUCTURE,
-    LGBM_RANKER_BUILDER_V10_1_MARKET_HEAT_STRUCTURE,
     LGBM_RANKER_BUILDER_V11_1_ENERGY,
     get_lgbm_ranker_serving_feature_set_spec,
     resolve_feature_set_version_from_payload as _resolve_feature_set_version_from_payload,
@@ -514,6 +499,8 @@ def score_candidates_with_lgbm_ranker(
     if feature_set_spec is None:
         return [], {"status": "error", "reason": f"unsupported_feature_set_version:{feature_set_version}", **diag}
     builder_family = str(feature_set_spec.builder_family)
+    if builder_family != LGBM_RANKER_BUILDER_V11_1_ENERGY:
+        return [], {"status": "error", "reason": f"unsupported_feature_set_builder:{builder_family}", **diag}
 
     model = payload["model"]
     feature_cols: list[str] = list(payload["feature_cols"])
@@ -717,354 +704,68 @@ def score_candidates_with_lgbm_ranker(
         if raw is None or getattr(raw, "empty", True):
             drop_reasons["missing_data"] = drop_reasons.get("missing_data", 0) + 1
             continue
-        if builder_family in {
-            LGBM_RANKER_BUILDER_V9_STRUCTURE,
-            LGBM_RANKER_BUILDER_V10_1_MARKET_HEAT_STRUCTURE,
-            LGBM_RANKER_BUILDER_V11_1_ENERGY,
-        }:
-            fr = fund_map.get(str(sym))
-            ind_str = normalize_industry_name(industry_map.get(str(sym)))
-            ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
-            mr = margin_today.get(str(sym)) or {}
-            mb_hist: list[float] = []
-            for ymd in sorted(margin_buy_by_day.keys()):
-                mb_hist.append(float(margin_buy_by_day.get(str(ymd), {}).get(str(sym), float("nan"))))
+        fr = fund_map.get(str(sym))
+        ind_str = normalize_industry_name(industry_map.get(str(sym)))
+        ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
+        mr = margin_today.get(str(sym)) or {}
+        mb_hist: list[float] = []
+        for ymd in sorted(margin_buy_by_day.keys()):
+            mb_hist.append(float(margin_buy_by_day.get(str(ymd), {}).get(str(sym), float("nan"))))
 
-            sf = None
-            if sector_provider is not None:
-                try:
-                    sf = sector_feature_adapter.get_stock_sector_features(
-                        provider=sector_provider,
-                        symbol=str(sym),
-                        as_of_date=as_of_date,
-                    )
-                except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
-                    sf = None
-            if sf is not None:
-                if int(sf.sector_count) > 0:
-                    sector_diag["sector_count_nonzero"] += 1
-                if sf.sector_pct_change is not None:
-                    sector_diag["sector_pct_nonnull"] += 1
-                if sf.sector_turnover_rate is not None:
-                    sector_diag["sector_turnover_nonnull"] += 1
-            stock_behavior_row = {}
-            if stock_behavior_provider is not None:
-                try:
-                    stock_behavior_row = stock_behavior_adapter.get_stock_behavior_row(
-                        provider=stock_behavior_provider,
-                        symbol=str(sym),
-                        as_of_date=as_of_date,
-                    )
-                except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS:
-                    stock_behavior_row = {}
-            structure_intent_row = _structure_row_for_symbol(str(sym), raw)
-            common_kwargs = {
-                "ohlcv_df": raw,
-                "as_of_date": as_of_date,
-                "fundamental_row": fr,
-                "industry_code": ind_code,
-                "margin_balance": float(mr.get("margin_balance")) if mr else None,
-                "circ_mv": float((fr or {}).get("circ_mv")) if fr else None,
-                "margin_buy_hist": mb_hist if mb_hist else None,
-                "fina_indicator_row": fina_pit_map.get(str(sym)),
-                "sector_pct_change": sf.sector_pct_change if sf is not None else None,
-                "sector_turnover_rate": sf.sector_turnover_rate if sf is not None else None,
-                "sector_count": sf.sector_count if sf is not None else None,
-                "industry_net_amount": sf.industry_net_amount if sf is not None else None,
-                "industry_flow_balance_ratio": sf.industry_flow_balance_ratio if sf is not None else None,
-                "industry_net_amount_per_company": sf.industry_net_amount_per_company if sf is not None else None,
-                "concept_net_amount": sf.concept_net_amount if sf is not None else None,
-                "concept_flow_balance_ratio": sf.concept_flow_balance_ratio if sf is not None else None,
-                "sector_heat_level_code": sector_summary_row.get("sector_heat_level_code"),
-                "sector_heat_strength": sector_summary_row.get("sector_heat_strength"),
-                "sector_heat_persistence": sector_summary_row.get("sector_heat_persistence"),
-                "sector_breadth_ratio": sector_summary_row.get("sector_breadth_ratio"),
-                "sector_concentration_hhi": sector_summary_row.get("sector_concentration_hhi"),
-                "structure_intent_row": structure_intent_row,
-                "market_env_row": market_env_row,
-                "stock_behavior_row": stock_behavior_row,
-            }
-            if builder_family == LGBM_RANKER_BUILDER_V10_1_MARKET_HEAT_STRUCTURE:
-                feats = build_stock_selection_features_v10_1_market_heat_plus_structure_candidate(**common_kwargs)
-            elif builder_family == LGBM_RANKER_BUILDER_V11_1_ENERGY:
-                feats = build_stock_selection_features_v11_1_energy_profile_trader_specific(**common_kwargs)
-            else:
-                feats = build_stock_selection_features_v9_structure_intent_candidate(**common_kwargs)
-        elif builder_family == LGBM_RANKER_BUILDER_V7:
-            fr = fund_map.get(str(sym))
-            ind_str = normalize_industry_name(industry_map.get(str(sym)))
-            ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
-            mr = margin_today.get(str(sym)) or {}
-            mb_hist: list[float] = []
-            for ymd in sorted(margin_buy_by_day.keys()):
-                mb_hist.append(float(margin_buy_by_day.get(str(ymd), {}).get(str(sym), float("nan"))))
-            sf = None
-            if sector_provider is not None:
-                try:
-                    sf = sector_feature_adapter.get_stock_sector_features(
-                        provider=sector_provider,
-                        symbol=str(sym),
-                        as_of_date=as_of_date,
-                    )
-                except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
-                    sf = None
-            stock_behavior_row = {}
-            if stock_behavior_provider is not None:
-                try:
-                    stock_behavior_row = stock_behavior_adapter.get_stock_behavior_row(
-                        provider=stock_behavior_provider,
-                        symbol=str(sym),
-                        as_of_date=as_of_date,
-                    )
-                except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS:
-                    stock_behavior_row = {}
-            sector_row = {
-                "sector_pct_change": sf.sector_pct_change if sf is not None else None,
-                "sector_turnover_rate": sf.sector_turnover_rate if sf is not None else None,
-                "sector_count": sf.sector_count if sf is not None else None,
-                "industry_net_amount": sf.industry_net_amount if sf is not None else None,
-                "industry_flow_balance_ratio": sf.industry_flow_balance_ratio if sf is not None else None,
-                "industry_net_amount_per_company": sf.industry_net_amount_per_company if sf is not None else None,
-                "concept_net_amount": sf.concept_net_amount if sf is not None else None,
-                "concept_flow_balance_ratio": sf.concept_flow_balance_ratio if sf is not None else None,
-            }
-            if isinstance(sector_summary_row, dict):
-                sector_row.update(sector_summary_row)
-            feats = build_stock_selection_features_v7_sector_resonance_candidate(
-                ohlcv_df=raw,
-                as_of_date=as_of_date,
-                fundamental_row=fr,
-                industry_code=ind_code,
-                margin_balance=float(mr.get("margin_balance")) if mr else None,
-                circ_mv=float((fr or {}).get("circ_mv")) if fr else None,
-                margin_buy_hist=mb_hist if mb_hist else None,
-                sector_code=None,
-                sector_pct_change=sector_row.get("sector_pct_change"),
-                sector_turnover_rate=sector_row.get("sector_turnover_rate"),
-                sector_count=sector_row.get("sector_count"),
-                fina_indicator_row=fina_pit_map.get(str(sym)),
-                industry_net_amount=sector_row.get("industry_net_amount"),
-                industry_flow_balance_ratio=sector_row.get("industry_flow_balance_ratio"),
-                industry_net_amount_per_company=sector_row.get("industry_net_amount_per_company"),
-                concept_net_amount=sector_row.get("concept_net_amount"),
-                concept_flow_balance_ratio=sector_row.get("concept_flow_balance_ratio"),
-                sector_heat_strength=sector_row.get("sector_heat_strength"),
-                sector_heat_persistence=sector_row.get("sector_heat_persistence"),
-                sector_breadth_ratio=sector_row.get("sector_breadth_ratio"),
-                sector_concentration_hhi=sector_row.get("sector_concentration_hhi"),
-                sector_resonance_row=sector_row,
-                market_env_row=market_env_row,
-                stock_behavior_row=stock_behavior_row,
-            )
-        elif builder_family == LGBM_RANKER_BUILDER_V6:
-            fr = fund_map.get(str(sym))
-            ind_str = normalize_industry_name(industry_map.get(str(sym)))
-            ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
-            mr = margin_today.get(str(sym)) or {}
-            mb_hist: list[float] = []
-            for ymd in sorted(margin_buy_by_day.keys()):
-                mb_hist.append(float(margin_buy_by_day.get(str(ymd), {}).get(str(sym), float("nan"))))
-
-            sf = None
-            if sector_provider is not None:
-                try:
-                    sf = sector_feature_adapter.get_stock_sector_features(
-                        provider=sector_provider,
-                        symbol=str(sym),
-                        as_of_date=as_of_date,
-                    )
-                except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
-                    sf = None
-            if sf is not None:
-                if int(sf.sector_count) > 0:
-                    sector_diag["sector_count_nonzero"] += 1
-                if sf.sector_pct_change is not None:
-                    sector_diag["sector_pct_nonnull"] += 1
-                if sf.sector_turnover_rate is not None:
-                    sector_diag["sector_turnover_nonnull"] += 1
-            stock_behavior_row = {}
-            if stock_behavior_provider is not None:
-                try:
-                    stock_behavior_row = stock_behavior_adapter.get_stock_behavior_row(
-                        provider=stock_behavior_provider,
-                        symbol=str(sym),
-                        as_of_date=as_of_date,
-                    )
-                except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS:
-                    stock_behavior_row = {}
-
-            feats = build_stock_selection_features_v6(
-                ohlcv_df=raw,
-                as_of_date=as_of_date,
-                fundamental_row=fr,
-                industry_code=ind_code,
-                margin_balance=float(mr.get("margin_balance")) if mr else None,
-                circ_mv=float((fr or {}).get("circ_mv")) if fr else None,
-                margin_buy_hist=mb_hist if mb_hist else None,
-                fina_indicator_row=fina_pit_map.get(str(sym)),
-                sector_pct_change=(sf.sector_pct_change if sf is not None else None),
-                sector_turnover_rate=(sf.sector_turnover_rate if sf is not None else None),
-                sector_count=(sf.sector_count if sf is not None else None),
-                industry_net_amount=(sf.industry_net_amount if sf is not None else None),
-                industry_flow_balance_ratio=(sf.industry_flow_balance_ratio if sf is not None else None),
-                industry_net_amount_per_company=(sf.industry_net_amount_per_company if sf is not None else None),
-                concept_net_amount=(sf.concept_net_amount if sf is not None else None),
-                concept_flow_balance_ratio=(sf.concept_flow_balance_ratio if sf is not None else None),
-                sector_heat_level_code=sector_summary_row.get("sector_heat_level_code"),
-                sector_heat_strength=sector_summary_row.get("sector_heat_strength"),
-                sector_heat_persistence=sector_summary_row.get("sector_heat_persistence"),
-                sector_breadth_ratio=sector_summary_row.get("sector_breadth_ratio"),
-                sector_concentration_hhi=sector_summary_row.get("sector_concentration_hhi"),
-                market_env_row=market_env_row,
-                stock_behavior_row=stock_behavior_row,
-            )
-        elif builder_family == LGBM_RANKER_BUILDER_V5:
-            fr = fund_map.get(str(sym))
-            ind_str = normalize_industry_name(industry_map.get(str(sym)))
-            ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
-            mr = margin_today.get(str(sym)) or {}
-            mb_hist: list[float] = []
-            for ymd in sorted(margin_buy_by_day.keys()):
-                mb_hist.append(float(margin_buy_by_day.get(str(ymd), {}).get(str(sym), float("nan"))))
-
-            sf = None
-            if sector_provider is not None:
-                try:
-                    sf = sector_feature_adapter.get_stock_sector_features(
-                        provider=sector_provider,
-                        symbol=str(sym),
-                        as_of_date=as_of_date,
-                    )
-                except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
-                    sf = None
-            if sf is not None:
-                if int(sf.sector_count) > 0:
-                    sector_diag["sector_count_nonzero"] += 1
-                if sf.sector_pct_change is not None:
-                    sector_diag["sector_pct_nonnull"] += 1
-                if sf.sector_turnover_rate is not None:
-                    sector_diag["sector_turnover_nonnull"] += 1
-            stock_behavior_row = {}
-            if stock_behavior_provider is not None:
-                try:
-                    stock_behavior_row = stock_behavior_adapter.get_stock_behavior_row(
-                        provider=stock_behavior_provider,
-                        symbol=str(sym),
-                        as_of_date=as_of_date,
-                    )
-                except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS:
-                    stock_behavior_row = {}
-
-            feats = build_stock_selection_features_v5(
-                ohlcv_df=raw,
-                as_of_date=as_of_date,
-                fundamental_row=fr,
-                industry_code=ind_code,
-                margin_balance=float(mr.get("margin_balance")) if mr else None,
-                circ_mv=float((fr or {}).get("circ_mv")) if fr else None,
-                margin_buy_hist=mb_hist if mb_hist else None,
-                fina_indicator_row=fina_pit_map.get(str(sym)),
-                sector_pct_change=(sf.sector_pct_change if sf is not None else None),
-                sector_turnover_rate=(sf.sector_turnover_rate if sf is not None else None),
-                sector_count=(sf.sector_count if sf is not None else None),
-                industry_net_amount=(sf.industry_net_amount if sf is not None else None),
-                industry_net_amount_rate=(sf.industry_net_amount_rate if sf is not None else None),
-                concept_net_amount=(sf.concept_net_amount if sf is not None else None),
-                concept_net_amount_rate=(sf.concept_net_amount_rate if sf is not None else None),
-                sector_heat_level_code=sector_summary_row.get("sector_heat_level_code"),
-                sector_heat_strength=sector_summary_row.get("sector_heat_strength"),
-                sector_heat_persistence=sector_summary_row.get("sector_heat_persistence"),
-                sector_breadth_ratio=sector_summary_row.get("sector_breadth_ratio"),
-                sector_concentration_hhi=sector_summary_row.get("sector_concentration_hhi"),
-                industry_moneyflow_strength=sector_summary_row.get("industry_moneyflow_strength"),
-                concept_moneyflow_strength=sector_summary_row.get("concept_moneyflow_strength"),
-                market_env_row=market_env_row,
-                stock_behavior_row=stock_behavior_row,
-            )
-        elif builder_family == LGBM_RANKER_BUILDER_V4:
-            fr = fund_map.get(str(sym))
-            ind_str = normalize_industry_name(industry_map.get(str(sym)))
-            ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
-            mr = margin_today.get(str(sym)) or {}
-
-            mb_hist: list[float] = []
-            for ymd in sorted(margin_buy_by_day.keys()):
-                mb_hist.append(float(margin_buy_by_day.get(str(ymd), {}).get(str(sym), float("nan"))))
-
-            sf = None
-            if sector_provider is not None:
-                try:
-                    sf = sector_feature_adapter.get_stock_sector_features(
-                        provider=sector_provider,
-                        symbol=str(sym),
-                        as_of_date=as_of_date,
-                    )
-                except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
-                    sf = None
-            if sf is not None:
-                if int(sf.sector_count) > 0:
-                    sector_diag["sector_count_nonzero"] += 1
-                if sf.sector_pct_change is not None:
-                    sector_diag["sector_pct_nonnull"] += 1
-                if sf.sector_turnover_rate is not None:
-                    sector_diag["sector_turnover_nonnull"] += 1
-
-            feats = build_stock_selection_features_v4(
-                ohlcv_df=raw,
-                as_of_date=as_of_date,
-                fundamental_row=fr,
-                industry_code=ind_code,
-                margin_balance=float(mr.get("margin_balance")) if mr else None,
-                circ_mv=float((fr or {}).get("circ_mv")) if fr else None,
-                margin_buy_hist=mb_hist if mb_hist else None,
-                fina_indicator_row=fina_pit_map.get(str(sym)),
-                sector_pct_change=(sf.sector_pct_change if sf is not None else None),
-                sector_turnover_rate=(sf.sector_turnover_rate if sf is not None else None),
-                sector_count=(sf.sector_count if sf is not None else None),
-            )
-        elif builder_family == LGBM_RANKER_BUILDER_V3:
-            fr = fund_map.get(str(sym))
-            ind_str = normalize_industry_name(industry_map.get(str(sym)))
-            ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
-            mr = margin_today.get(str(sym)) or {}
-
-            # Build margin_buy_hist aligned by SSOT trading days (best-effort; missing => NaN).
-            mb_hist: list[float] = []
-            for ymd in sorted(margin_buy_by_day.keys()):
-                mb_hist.append(float(margin_buy_by_day.get(str(ymd), {}).get(str(sym), float("nan"))))
-
-            sf = None
-            if sector_provider is not None:
-                try:
-                    sf = sector_feature_adapter.get_stock_sector_features(
-                        provider=sector_provider,
-                        symbol=str(sym),
-                        as_of_date=as_of_date,
-                    )
-                except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
-                    sf = None
-            if sf is not None:
-                if int(sf.sector_count) > 0:
-                    sector_diag["sector_count_nonzero"] += 1
-                if sf.sector_pct_change is not None:
-                    sector_diag["sector_pct_nonnull"] += 1
-                if sf.sector_turnover_rate is not None:
-                    sector_diag["sector_turnover_nonnull"] += 1
-
-            feats = build_stock_selection_features_v3(
-                ohlcv_df=raw,
-                as_of_date=as_of_date,
-                fundamental_row=fr,
-                industry_code=ind_code,
-                margin_balance=float(mr.get("margin_balance")) if mr else None,
-                circ_mv=float((fr or {}).get("circ_mv")) if fr else None,
-                margin_buy_hist=mb_hist if mb_hist else None,
-                sector_pct_change=(sf.sector_pct_change if sf is not None else None),
-                sector_turnover_rate=(sf.sector_turnover_rate if sf is not None else None),
-                sector_count=(sf.sector_count if sf is not None else None),
-            )
-        else:
-            feats = build_stock_selection_features_v2(ohlcv_df=raw, as_of_date=as_of_date)
+        sf = None
+        if sector_provider is not None:
+            try:
+                sf = sector_feature_adapter.get_stock_sector_features(
+                    provider=sector_provider,
+                    symbol=str(sym),
+                    as_of_date=as_of_date,
+                )
+            except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
+                sf = None
+        if sf is not None:
+            if int(sf.sector_count) > 0:
+                sector_diag["sector_count_nonzero"] += 1
+            if sf.sector_pct_change is not None:
+                sector_diag["sector_pct_nonnull"] += 1
+            if sf.sector_turnover_rate is not None:
+                sector_diag["sector_turnover_nonnull"] += 1
+        stock_behavior_row = {}
+        if stock_behavior_provider is not None:
+            try:
+                stock_behavior_row = stock_behavior_adapter.get_stock_behavior_row(
+                    provider=stock_behavior_provider,
+                    symbol=str(sym),
+                    as_of_date=as_of_date,
+                )
+            except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS:
+                stock_behavior_row = {}
+        structure_intent_row = _structure_row_for_symbol(str(sym), raw)
+        feats = build_stock_selection_features_v11_1_energy_profile_trader_specific(
+            ohlcv_df=raw,
+            as_of_date=as_of_date,
+            fundamental_row=fr,
+            industry_code=ind_code,
+            margin_balance=float(mr.get("margin_balance")) if mr else None,
+            circ_mv=float((fr or {}).get("circ_mv")) if fr else None,
+            margin_buy_hist=mb_hist if mb_hist else None,
+            fina_indicator_row=fina_pit_map.get(str(sym)),
+            sector_pct_change=sf.sector_pct_change if sf is not None else None,
+            sector_turnover_rate=sf.sector_turnover_rate if sf is not None else None,
+            sector_count=sf.sector_count if sf is not None else None,
+            industry_net_amount=sf.industry_net_amount if sf is not None else None,
+            industry_flow_balance_ratio=sf.industry_flow_balance_ratio if sf is not None else None,
+            industry_net_amount_per_company=sf.industry_net_amount_per_company if sf is not None else None,
+            concept_net_amount=sf.concept_net_amount if sf is not None else None,
+            concept_flow_balance_ratio=sf.concept_flow_balance_ratio if sf is not None else None,
+            sector_heat_level_code=sector_summary_row.get("sector_heat_level_code"),
+            sector_heat_strength=sector_summary_row.get("sector_heat_strength"),
+            sector_heat_persistence=sector_summary_row.get("sector_heat_persistence"),
+            sector_breadth_ratio=sector_summary_row.get("sector_breadth_ratio"),
+            sector_concentration_hhi=sector_summary_row.get("sector_concentration_hhi"),
+            structure_intent_row=structure_intent_row,
+            market_env_row=market_env_row,
+            stock_behavior_row=stock_behavior_row,
+        )
         if feats is None:
             drop_reasons["missing_features"] = drop_reasons.get("missing_features", 0) + 1
             continue
