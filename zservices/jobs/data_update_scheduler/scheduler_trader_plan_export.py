@@ -241,6 +241,59 @@ def _resolve_prefer_governed_output(metadata: dict[str, Any]) -> bool:
     return False if raw is None else bool(raw)
 
 
+def _resolve_accounting_health_gate_enabled(metadata: dict[str, Any]) -> bool:
+    raw = metadata.get("accounting_health_gate_enabled")
+    return True if raw is None else bool(raw)
+
+
+def _summarize_accounting_health_report(report: dict[str, Any], *, as_of_date: str) -> dict[str, Any]:
+    summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
+    paths = report.get("paths") if isinstance(report.get("paths"), dict) else {}
+    return {
+        "enabled": True,
+        "status": str(report.get("status") or "fail"),
+        "as_of_date": str(as_of_date),
+        "snapshot_as_of_date": str(summary.get("as_of_date") or ""),
+        "failures": [str(item) for item in (report.get("failures") or [])],
+        "warnings": [str(item) for item in (report.get("warnings") or [])],
+        "cash": summary.get("cash"),
+        "current_portfolio_value": summary.get("current_portfolio_value"),
+        "derived_holding_value": summary.get("derived_holding_value"),
+        "priced_holding_value": summary.get("priced_holding_value"),
+        "duplicate_official_physical_fill_count": summary.get("duplicate_official_physical_fill_count"),
+        "seat_ledger_formal_missing_count": summary.get("seat_ledger_formal_missing_count"),
+        "account_snapshot_has_seat_cash_by_id": summary.get("account_snapshot_has_seat_cash_by_id"),
+        "snapshot_path": paths.get("snapshot"),
+        "seat_ledger_path": paths.get("seat_ledger"),
+    }
+
+
+def _run_accounting_health_gate(*, as_of_date: str) -> dict[str, Any]:
+    from tools.checks.accounting_health_check import build_accounting_health_report
+
+    report = build_accounting_health_report(Path("."))
+    if not isinstance(report, dict):
+        raise RuntimeError("accounting_health_gate_failed: report_invalid")
+
+    gate_summary = _summarize_accounting_health_report(report, as_of_date=str(as_of_date))
+    failures = [str(item) for item in gate_summary.get("failures") or []]
+    snapshot_as_of_date = str(gate_summary.get("snapshot_as_of_date") or "")
+    if snapshot_as_of_date and snapshot_as_of_date != str(as_of_date):
+        failures.append(
+            "account_snapshot_as_of_date_mismatch:"
+            f"snapshot={snapshot_as_of_date},plan={as_of_date}"
+        )
+    if str(report.get("status") or "").lower() != "ok" or failures:
+        gate_summary["status"] = "fail"
+        gate_summary["failures"] = failures
+        raise RuntimeError(
+            "accounting_health_gate_failed: "
+            f"as_of_date={as_of_date} failures={failures}"
+        )
+    gate_summary["status"] = "ok"
+    return gate_summary
+
+
 def _resolve_distribution_t_track_adjustment_enabled(metadata: dict[str, Any]) -> bool:
     raw = metadata.get("distribution_t_track_adjustment_enabled")
     return False if raw is None else bool(raw)
@@ -1642,6 +1695,27 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
                 "formal_account_snapshot unavailable (check runtime_data/accounting/account_snapshot_last.json; "
                 "paper_trading_last is reset-seed/monitoring-only)"
             )
+
+        if _resolve_accounting_health_gate_enabled(task.metadata):
+            try:
+                task.metadata["accounting_health_gate"] = _run_accounting_health_gate(
+                    as_of_date=str(as_of_date),
+                )
+            except TRADER_PLAN_EXPORT_TASK_EXCEPTIONS as exc:
+                if "accounting_health_gate" not in task.metadata:
+                    task.metadata["accounting_health_gate"] = {
+                        "enabled": True,
+                        "status": "fail",
+                        "as_of_date": str(as_of_date),
+                        "error": str(exc),
+                    }
+                raise
+        else:
+            task.metadata["accounting_health_gate"] = {
+                "enabled": False,
+                "status": "skipped_by_task_metadata",
+                "as_of_date": str(as_of_date),
+            }
 
         plan_files = _collect_plan_files(
             plan_dir=plan_dir,

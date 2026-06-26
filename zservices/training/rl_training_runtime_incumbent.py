@@ -12,6 +12,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
+from zservices.training.rl_training_runtime_eval import (
+    _normalize_rolling_20d_profitability_after_fee_summary,
+)
+
 
 class _ReadJsonDictFn(Protocol):
     def __call__(self, path: str | Path) -> dict[str, Any] | None: ...
@@ -472,6 +476,10 @@ def _hydrate_incumbent_candidate(
     )
     if merged_summary:
         merged_summary = _backfill_window_profitability_fields_from_manifest(merged_summary, manifest=manifest)
+        eval_metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
+        if isinstance(eval_metrics.get("eval"), dict):
+            merged_summary = _merge_missing_summary_fields(merged_summary, dict(eval_metrics.get("eval") or {}))
+        merged_summary = _normalize_rolling_20d_profitability_after_fee_summary(summary=merged_summary)
         out["summary"] = dict(merged_summary)
     if not str(out.get("trader_type") or "").strip():
         trader_type = str(manifest.get("trader_type") or "").strip()

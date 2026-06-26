@@ -22,6 +22,7 @@ from typing import Any
 import pandas as pd
 
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
+from strategies.ai_traders.trader_runtime_contracts import TraderSignalPayload
 
 logger = logging.getLogger(__name__)
 TRADER_EXPLORER_NUMERIC_EXCEPTIONS = (
@@ -106,7 +107,7 @@ class ExplorerTrader(TraderRuntimeBase):
         # 导致 explorer 永远退化为 b1_scores fallback。
         self.buy_threshold = _safe_float(self.COMPAT_BUY_THRESHOLD, 0.03)
 
-    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
+    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> TraderSignalPayload:
         """生成单标的确定性兼容决策。
 
         说明：

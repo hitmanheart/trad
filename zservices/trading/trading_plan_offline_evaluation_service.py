@@ -90,6 +90,87 @@ def _extract_engine_facts(v: object) -> dict[str, Any]:
     return ef if isinstance(ef, dict) else {}
 
 
+def _build_rolling_20d_profitability_from_daily_returns(
+    *,
+    daily_returns: object,
+    rolling_window_days: int = 20,
+) -> dict[str, Any]:
+    """Build facts-only rolling 20d profitability payload from offline-eval daily returns.
+
+    Notes:
+    - Input is expected to be the existing offline-eval `candidate.raw.daily_returns` style list.
+    - This helper is diagnostics-only and must not change promotion / policy behavior by itself.
+    """
+    try:
+        window_days = max(1, int(rolling_window_days))
+    except (TypeError, ValueError, OverflowError):
+        window_days = 20
+
+    if not isinstance(daily_returns, list):
+        return {
+            "window_days": int(window_days),
+            "sample_count": 0,
+            "p25": None,
+            "p50": None,
+            "p75": None,
+            "source": "offline_eval.candidate.raw.daily_returns",
+            "status": "missing",
+        }
+
+    path_vals: list[float] = [1.0]
+    current_nav = 1.0
+    valid_daily_count = 0
+    for raw in daily_returns:
+        try:
+            daily_ret = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if daily_ret <= -1.0:
+            continue
+        current_nav *= 1.0 + daily_ret
+        path_vals.append(float(current_nav))
+        valid_daily_count += 1
+
+    if valid_daily_count < window_days:
+        return {
+            "window_days": int(window_days),
+            "sample_count": 0,
+            "p25": None,
+            "p50": None,
+            "p75": None,
+            "source": "offline_eval.candidate.raw.daily_returns",
+            "status": "missing",
+        }
+
+    rolling_returns: list[float] = []
+    for idx in range(window_days, len(path_vals)):
+        start_v = float(path_vals[idx - window_days])
+        end_v = float(path_vals[idx])
+        rolling_returns.append(float((end_v / max(1e-12, start_v)) - 1.0))
+
+    if not rolling_returns:
+        return {
+            "window_days": int(window_days),
+            "sample_count": 0,
+            "p25": None,
+            "p50": None,
+            "p75": None,
+            "source": "offline_eval.candidate.raw.daily_returns",
+            "status": "missing",
+        }
+
+    arr = pd.Series(rolling_returns, dtype="float64")
+    return {
+        "window_days": int(window_days),
+        "sample_count": int(arr.size),
+        "p25": float(arr.quantile(0.25)),
+        "p50": float(arr.quantile(0.50)),
+        "p75": float(arr.quantile(0.75)),
+        "source": "offline_eval.candidate.raw.daily_returns",
+        "status": "ready",
+    }
+
+
 def _try_parse_iso_date(value: object) -> date | None:
     try:
         return date.fromisoformat(str(value))
@@ -1741,6 +1822,7 @@ def _build_paper_fill_source_context(
     plan_root: Path | str,
     trader_type: str,
     window_end: str | None = None,
+    allow_account_ledger_write: bool = False,
 ) -> dict[str, Any]:
     trader = str(trader_type or "").strip().lower() or "default"
     normalized_plan_root = _normalize_identity_path(plan_root)
@@ -1763,7 +1845,7 @@ def _build_paper_fill_source_context(
         "trader_type": trader,
         "window_end": str(window_end or ""),
         "official_plan_root": official_plan_root,
-        "allow_account_ledger_write": bool(is_official_default),
+        "allow_account_ledger_write": bool(is_official_default and allow_account_ledger_write),
     }
     if not is_official_default:
         if trader != "default":
@@ -1772,6 +1854,8 @@ def _build_paper_fill_source_context(
             out["block_reason"] = "non_official_plan_root_evidence_only"
         else:
             out["block_reason"] = "paper_fill_ingest_blocked"
+    elif not allow_account_ledger_write:
+        out["block_reason"] = "account_ledger_write_not_explicitly_allowed"
     return out
 
 
@@ -1794,8 +1878,10 @@ def _append_paper_trade_fills_to_account_ledger(
 
     ledger = AccountLedger(paths=ledger_paths)
     try:
-        existing_ids = {str(ev.get("event_id") or "") for ev in ledger.load_events() if isinstance(ev, dict)}
+        existing_events = [ev for ev in ledger.load_events() if isinstance(ev, dict)]
+        existing_ids = {str(ev.get("event_id") or "") for ev in existing_events}
     except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
+        existing_events = []
         existing_ids = set()
 
     epoch_id = str((epoch or {}).get("epoch_id") or "legacy")
@@ -1805,10 +1891,63 @@ def _append_paper_trade_fills_to_account_ledger(
         [normalized_source_scope, normalized_source_plan_root, str(trader_type or ""), "legacy"]
     )
     normalized_source_trace_id = str(source_trace_id or "").strip()
+    seat_cash_guard_enabled = False
+    seat_cash_by_id: dict[str, float] = {}
+    seat_cash_blocked_count = 0
+    seat_cash_blocked_preview: list[dict[str, Any]] = []
+    if normalized_source_scope == "official_team_plan":
+        try:
+            from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
+
+            initial_capital = float((epoch or {}).get("initial_capital") or 0.0)
+            seeded_cash, _seed_evidence = _build_reset_formal_seat_cash_seed(total_value=float(initial_capital))
+            if seeded_cash:
+                seat_cash_by_id = {str(seat_id): float(value) for seat_id, value in seeded_cash.items()}
+                seat_cash_guard_enabled = True
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
+            seat_cash_by_id = {}
+            seat_cash_guard_enabled = False
     appended = 0
     skipped_existing = 0
     invalid_rows = 0
     seen_occurrence: dict[str, int] = {}
+    existing_official_physical_signatures: set[str] = set()
+    for ev in existing_events:
+        payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+        if str(payload.get("source_scope") or "") != "official_team_plan":
+            continue
+        existing_official_physical_signatures.add(
+            "|".join(
+                [
+                    str(payload.get("source_scope") or ""),
+                    str(payload.get("source_epoch_id") or ""),
+                    str(ev.get("event_time") or ""),
+                    str(payload.get("symbol") or ""),
+                    str(payload.get("side") or ""),
+                    f"{float(payload.get('quantity') or 0.0):.8f}",
+                    f"{float(payload.get('price') or 0.0):.8f}",
+                    str(payload.get("owner_trader") or ""),
+                    str(payload.get("seat_id") or ""),
+                ]
+            )
+        )
+        if seat_cash_guard_enabled:
+            side = str(payload.get("side") or "").strip().lower()
+            seat_id = str(payload.get("seat_id") or payload.get("owner_trader") or "").strip()
+            try:
+                quantity = float(payload.get("quantity") or 0.0)
+                price = float(payload.get("price") or 0.0)
+                fees_total = float(payload.get("fees_total") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if not seat_id or side not in {"buy", "sell"} or quantity <= 0.0 or price <= 0.0:
+                continue
+            gross = float(quantity) * float(price)
+            current_cash = float(seat_cash_by_id.get(seat_id, 0.0))
+            if side == "buy":
+                seat_cash_by_id[seat_id] = float(current_cash - gross - fees_total)
+            else:
+                seat_cash_by_id[seat_id] = float(current_cash + gross - fees_total)
 
     for row in trade_history or []:
         if not isinstance(row, dict):
@@ -1833,6 +1972,25 @@ def _append_paper_trade_fills_to_account_ledger(
         seat_id = str((owner_meta or {}).get("seat_id") or owner_trader or "legacy_unassigned")
         policy_scope = str((owner_meta or {}).get("policy_scope") or "seat").strip() or "seat"
         override_reason = str((owner_meta or {}).get("override_reason") or "").strip()
+        official_physical_signature = "|".join(
+            [
+                normalized_source_scope,
+                epoch_id,
+                str(event_time),
+                str(symbol),
+                str(side),
+                f"{float(quantity):.8f}",
+                f"{float(price):.8f}",
+                str(owner_trader),
+                str(seat_id),
+            ]
+        )
+        if (
+            normalized_source_scope == "official_team_plan"
+            and official_physical_signature in existing_official_physical_signatures
+        ):
+            skipped_existing += 1
+            continue
 
         signature = "|".join([
             normalized_source_scope,
@@ -1856,6 +2014,28 @@ def _append_paper_trade_fills_to_account_ledger(
         fees_total = row.get("fees")
         if fees_total is None:
             fees_total = row.get("fee")
+        try:
+            fees_total_float = float(fees_total or 0.0)
+        except (TypeError, ValueError):
+            fees_total_float = 0.0
+        if seat_cash_guard_enabled:
+            current_cash = float(seat_cash_by_id.get(seat_id, 0.0))
+            required_cash = float(quantity) * float(price) + float(fees_total_float)
+            if side == "buy" and current_cash + 1e-6 < required_cash:
+                seat_cash_blocked_count += 1
+                if len(seat_cash_blocked_preview) < 10:
+                    seat_cash_blocked_preview.append(
+                        {
+                            "symbol": symbol,
+                            "side": side,
+                            "seat_id": seat_id,
+                            "owner_trader": owner_trader,
+                            "required_cash": float(required_cash),
+                            "seat_cash_before": float(current_cash),
+                            "event_time": event_time,
+                        }
+                    )
+                continue
         payload: dict[str, Any] = {
             "symbol": symbol,
             "side": side,
@@ -1871,10 +2051,7 @@ def _append_paper_trade_fills_to_account_ledger(
             "source_plan_root": normalized_source_plan_root,
             "source_plan_identity": normalized_source_plan_identity,
         }
-        try:
-            payload["fees_total"] = float(fees_total or 0.0)
-        except (TypeError, ValueError):
-            payload["fees_total"] = 0.0
+        payload["fees_total"] = float(fees_total_float)
         if override_reason:
             payload["override_reason"] = override_reason
         if normalized_source_trace_id:
@@ -1889,9 +2066,18 @@ def _append_paper_trade_fills_to_account_ledger(
             }
         )
         existing_ids.add(event_id)
+        if normalized_source_scope == "official_team_plan":
+            existing_official_physical_signatures.add(official_physical_signature)
+        if seat_cash_guard_enabled:
+            gross = float(quantity) * float(price)
+            current_cash = float(seat_cash_by_id.get(seat_id, 0.0))
+            if side == "buy":
+                seat_cash_by_id[seat_id] = float(current_cash - gross - float(fees_total_float))
+            else:
+                seat_cash_by_id[seat_id] = float(current_cash + gross - float(fees_total_float))
         appended += 1
 
-    return {
+    out = {
         "status": "ok",
         "epoch_id": epoch_id,
         "trader_type": str(trader_type),
@@ -1902,6 +2088,14 @@ def _append_paper_trade_fills_to_account_ledger(
         "invalid_rows": int(invalid_rows),
         "facts_only": True,
     }
+    if normalized_source_scope == "official_team_plan":
+        out["seat_cash_guard"] = {
+            "enabled": bool(seat_cash_guard_enabled),
+            "policy": "formal_named_seat_no_implicit_overdraft_v1",
+            "blocked_count": int(seat_cash_blocked_count),
+            "blocked_preview": list(seat_cash_blocked_preview),
+        }
+    return out
 
 
 def _dedup_keep_order(items: Iterable[str]) -> list[str]:
@@ -2321,6 +2515,7 @@ def generate_paper_trading_last_report(
     available_plan_days: list[str] | None = None,
     lightweight: bool = False,
     write: bool = True,
+    allow_account_ledger_write: bool = False,
 ) -> dict[str, Any]:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
     from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_report_generators import (
@@ -2340,6 +2535,7 @@ def generate_paper_trading_last_report(
         available_plan_days=available_plan_days,
         lightweight=lightweight,
         write=write,
+        allow_account_ledger_write=allow_account_ledger_write,
     )
 
 

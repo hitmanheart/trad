@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+
 LEGACY_UNASSIGNED_SEAT = "legacy_unassigned"
 
 
@@ -173,6 +175,11 @@ class SeatLedgerService:
                 seat_row["deployable_cash"] = float(_to_float(seat_row.get("cash")) - _to_float(seat_row.get("reserved_cash")))
             if _to_float(seat_row.get("deployable_cash")) < 0.0:
                 seat_row["deployable_cash"] = 0.0
+
+        for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+            seat_id_s = str(seat_id or "").strip()
+            if seat_id_s:
+                self._ensure_seat(seats, seat_id=seat_id_s)
 
         ledger = {
             "schema_version": 1,

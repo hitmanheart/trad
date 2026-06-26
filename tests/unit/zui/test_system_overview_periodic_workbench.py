@@ -3,6 +3,17 @@ from pathlib import Path
 
 import zui.pages.system_overview_page as page
 from tests.fixtures.common import JsonFileWriter
+from zui.pages.system_overview_page_sections import (
+    render_background_service_status_section,
+    render_cognitive_review_summary_section,
+    render_evidence_progress_and_governance_section,
+    render_governance_scan_cards_section,
+    render_paper_trading_summary_section,
+    render_promotion_and_paper_auto_section,
+    render_promotion_evidence_summary_section,
+    render_trade_gate_offline_compare_section,
+    render_trading_plan_offline_eval_section,
+)
 
 
 def test_system_overview_redis_readout_cache_import_stays_top_level() -> None:
@@ -77,11 +88,599 @@ class _DummyStreamlit:
     def dataframe(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
         return None
 
+    def divider(self) -> None:
+        return None
+
     def metric(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
         return None
 
     def columns(self, count: int):  # noqa: ANN201
         return [_DummyBlock() for _ in range(count)]
+
+
+class _RecordingStreamlit(_DummyStreamlit):
+    def __init__(self) -> None:
+        self.captions: list[str] = []
+        self.errors: list[str] = []
+        self.info_messages: list[str] = []
+        self.metrics: list[tuple[str, str]] = []
+        self.codes: list[str] = []
+        self.json_values: list[object] = []
+        self.session_state: dict[str, object] = {}
+        self.subheaders: list[str] = []
+        self.tables: list[object] = []
+        self.warnings: list[str] = []
+        self.writes: list[str] = []
+
+    def button(self, *args, **kwargs) -> bool:  # noqa: ANN002, ANN003
+        return False
+
+    def info(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        self.info_messages.append(str(args[0]) if args else "")
+
+    def subheader(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        self.subheaders.append(str(args[0]) if args else "")
+
+    def caption(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        self.captions.append(str(args[0]) if args else "")
+
+    def code(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        self.codes.append(str(args[0]) if args else "")
+
+    def metric(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        label = str(args[0]) if args else ""
+        value = str(args[1]) if len(args) > 1 else ""
+        self.metrics.append((label, value))
+
+    def write(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        self.writes.append(str(args[0]) if args else "")
+
+    def warning(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        self.warnings.append(str(args[0]) if args else "")
+
+    def error(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        self.errors.append(str(args[0]) if args else "")
+
+    def expander(self, *args, **kwargs):  # noqa: ANN002, ANN003, ANN201
+        return _DummyBlock()
+
+    def json(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        self.json_values.append(args[0] if args else None)
+
+    def table(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        self.tables.append(args[0] if args else None)
+
+    def rerun(self) -> None:
+        return None
+
+
+def test_trading_plan_offline_eval_section_empty_report_shows_empty_state() -> None:
+    fake_st = _RecordingStreamlit()
+    called = False
+
+    def _extract(_payload):  # noqa: ANN001, ANN202
+        nonlocal called
+        called = True
+        return None
+
+    render_trading_plan_offline_eval_section(
+        st=fake_st,
+        tp_eval={},
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+        extract_team_seat_readout_from_offline_eval=_extract,
+    )
+
+    assert "📈 交易计划离线评估摘要（只读事实）" in fake_st.subheaders
+    assert fake_st.info_messages == ["暂无离线评估报告：runtime_data/trading_plan_offline_eval_last.json"]
+    assert called is False
+
+
+def test_cognitive_review_summary_section_empty_report_shows_empty_state() -> None:
+    fake_st = _RecordingStreamlit()
+    called = False
+
+    def _build_display(_cognitive):  # noqa: ANN001, ANN202
+        nonlocal called
+        called = True
+        return {}
+
+    render_cognitive_review_summary_section(
+        st=fake_st,
+        review_memory=None,
+        strategy_quality=None,
+        rl_attribution=None,
+        cognitive={},
+        build_cognitive_readout_display_blocks=_build_display,
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+    )
+
+    assert "🧠 经验与复盘摘要（只读事实）" in fake_st.subheaders
+    assert fake_st.info_messages[-1] == (
+        "暂无长期记忆/质量摘要：runtime_data/review/review_memory_last.json / "
+        "strategy_quality_last.json / runtime_data/rl_attribution_last.json"
+    )
+    assert called is False
+
+
+def test_cognitive_review_summary_section_renders_metrics_and_display_blocks() -> None:
+    fake_st = _RecordingStreamlit()
+    seen_cognitive: dict[str, object] = {}
+    cognitive = {
+        "warning_count": 2,
+        "case_count": 5,
+        "primary_focus_code": "trade_gate_blocked",
+        "rl_attribution_status": "ok",
+    }
+
+    def _build_display(payload):  # noqa: ANN001, ANN202
+        seen_cognitive.update(payload)
+        return {
+            "lane_priority_line": "- 经验优先级：正式真实(real)",
+            "source_caption": "来源：rl=`runtime_data/rl_attribution_last.json`",
+        }
+
+    render_cognitive_review_summary_section(
+        st=fake_st,
+        review_memory={"summary": {}},
+        strategy_quality=None,
+        rl_attribution=None,
+        cognitive=cognitive,
+        build_cognitive_readout_display_blocks=_build_display,
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+    )
+
+    assert seen_cognitive == cognitive
+    assert ("活跃经验提醒", "2") in fake_st.metrics
+    assert ("案卷样本数", "5") in fake_st.metrics
+    assert "- 经验优先级：正式真实(real)" in fake_st.writes
+    assert "来源：rl=`runtime_data/rl_attribution_last.json`" in fake_st.captions
+
+
+def test_promotion_and_paper_auto_section_empty_promotion_keeps_paper_status() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_promotion_and_paper_auto_section(
+        st=fake_st,
+        promotion_evidence={},
+        paper_auto_evolution={"status": "ok"},
+        paper_risk_promotion={"status": "missing"},
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: {"ok": "正常", "missing": "暂缺"}.get(str(value), str(value or "-")),
+    )
+
+    assert "🧩 晋升证据 / Paper 自动演进（只读事实）" in fake_st.subheaders
+    assert fake_st.info_messages == ["暂无晋升证据：runtime_data/promotion_evidence_last.json"]
+    assert ("Paper自动进化状态", "正常") in fake_st.metrics
+    assert ("Paper风险晋级状态", "暂缺") in fake_st.metrics
+
+
+def test_promotion_and_paper_auto_section_surfaces_blockers_and_risk_limit() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_promotion_and_paper_auto_section(
+        st=fake_st,
+        promotion_evidence={
+            "recommendation": {
+                "decision": "hold",
+                "status": "blocked",
+                "blockers": ["cash_guard", "drawdown_guard"],
+                "reason": "等待更多证据",
+            }
+        },
+        paper_auto_evolution={"status": "ok"},
+        paper_risk_promotion={"status": "ok", "decision": {"effective_max_position_size": 0.08}},
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+    )
+
+    assert ("晋升建议(主线)", "hold") in fake_st.metrics
+    assert ("晋升状态", "blocked") in fake_st.metrics
+    assert fake_st.errors == ["存在阻塞项（建议先排查，再谈晋升/自动化）： cash_guard、drawdown_guard"]
+    assert "原因: 等待更多证据" in fake_st.writes
+    assert "最大仓位上限（max_position_size）： 0.08" in fake_st.writes
+
+
+def test_paper_trading_summary_section_empty_report_shows_empty_state() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_paper_trading_summary_section(
+        st=fake_st,
+        paper_last={},
+        try_read_json_dict=lambda _path: {},
+    )
+
+    assert "🧾 PaperTrading 虚拟组合摘要（只读事实）" in fake_st.subheaders
+    assert fake_st.info_messages == ["暂无 paper_trading 报告：runtime_data/paper_trading_last.json（由调度器监控产物生成）"]
+
+
+def test_paper_trading_summary_section_surfaces_execution_diagnostics_and_audit() -> None:
+    fake_st = _RecordingStreamlit()
+    seen_paths: list[str] = []
+
+    def _read_json(path):  # noqa: ANN001, ANN202
+        seen_paths.append(str(path).replace("\\", "/"))
+        return {
+            "counts": {
+                "days_scanned": 3,
+                "days_policy_embedded_success": 1,
+                "days_policy_derived": 1,
+                "days_policy_unavailable": 1,
+            },
+            "policy_unavailable_days_sample": ["2026-06-24"],
+        }
+
+    render_paper_trading_summary_section(
+        st=fake_st,
+        paper_last={
+            "status": "partial",
+            "universe_dropped_count": 2,
+            "generated_at": "2026-06-25T16:00:00Z",
+            "window_start": "2026-06-01",
+            "window_end": "2026-06-25",
+            "result": {
+                "metrics_basic": {"total_return": 0.03, "max_drawdown": -0.02},
+                "metrics_periodic": {
+                    "weekly": {"latest_period_return": 0.01, "wow_return_delta": 0.02},
+                    "monthly": {"latest_period_return": 0.03, "mom_return_delta": 0.01, "yoy_return_delta": 0.05},
+                },
+                "execution_diagnostics": {
+                    "cash_utilization": {"avg_cash_ratio": 0.2, "avg_invested_ratio": 0.35},
+                    "signals_window": {"avg_sum_target_position": 0.7},
+                    "orders": {"rejected": 2},
+                    "portfolio_days": 10,
+                    "hints": ["现金利用率偏低"],
+                    "plan_coverage": {
+                        "plan_days_present": 2,
+                        "plan_days_expected": 10,
+                        "plan_coverage_ratio": 0.2,
+                        "missing_days_sample": ["2026-06-20"],
+                    },
+                    "plan_context_last_day": {
+                        "market_env": {"environment": "trend_down"},
+                        "trading_policy": {
+                            "target_cash_ratio": 0.4,
+                            "market_regime_position": {"bucket_4_state": "risk_off"},
+                        },
+                    },
+                },
+            },
+        },
+        try_read_json_dict=_read_json,
+    )
+
+    assert ("总收益(total_return)", "0.03") in fake_st.metrics
+    assert ("订单拒绝数", "2") in fake_st.metrics
+    assert any("PaperTrading 状态=partial" in item for item in fake_st.warnings)
+    assert any("计划-执行偏差偏大" in item for item in fake_st.warnings)
+    assert any("计划覆盖偏低" in item for item in fake_st.warnings)
+    assert any("TradingPolicy 覆盖" in item for item in fake_st.captions)
+    assert any("target_cash_ratio=40%" in item for item in fake_st.captions)
+    assert "- 现金利用率偏低" in fake_st.info_messages[-1]
+    assert seen_paths == ["runtime_data/audits/trading_plan_exposure_audit_last.json"]
+
+
+def test_trade_gate_offline_compare_section_empty_report_shows_empty_state() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_trade_gate_offline_compare_section(
+        st=fake_st,
+        trade_gate_compare={},
+        source_path_text="runtime_data/trade_gate_offline_compare_last.json",
+        acked=False,
+        item_id="trade_gate_offline_compare:last",
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+    )
+
+    assert "🚦 TradeGate 离线对照摘要（只读事实）" in fake_st.subheaders
+    assert fake_st.info_messages == ["暂无离线对照报告：runtime_data/trade_gate_offline_compare_last.json"]
+
+
+def test_trade_gate_offline_compare_section_renders_ack_and_recommendation() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_trade_gate_offline_compare_section(
+        st=fake_st,
+        trade_gate_compare={
+            "review_status": "pending",
+            "generated_at": "2026-06-25T16:00:00Z",
+            "window_start": "2026-06-01",
+            "window_end": "2026-06-25",
+            "evaluation_window": {
+                "start_date": "2026-06-02",
+                "end_date": "2026-06-24",
+                "meta": {"adjusted": True},
+            },
+            "recommendation": {
+                "status": "hold",
+                "recommended_candidate": "candidate_a",
+                "recommended_action": "wait",
+            },
+            "summary": "样本不足，继续观察。",
+        },
+        source_path_text="runtime_data/trade_gate_offline_compare_last.json",
+        acked=True,
+        item_id="trade_gate_offline_compare:demo",
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+    )
+
+    assert ("对照状态", "pending") in fake_st.metrics
+    assert ("评估窗口", "2026-06-02 -> 2026-06-24（已自动校正）") in fake_st.metrics
+    assert "已读确认：`是`；记录ID：`trade_gate_offline_compare:demo`" in fake_st.captions
+    assert "建议状态：`hold`；候选对象：`candidate_a`；建议动作：`wait`" in fake_st.writes
+    assert "摘要：样本不足，继续观察。" in fake_st.writes
+    assert "来源文件(SSOT): `runtime_data/trade_gate_offline_compare_last.json`" in fake_st.captions
+
+
+def test_promotion_evidence_summary_section_empty_report_shows_empty_state() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_promotion_evidence_summary_section(
+        st=fake_st,
+        promotion_evidence={},
+        source_path_text="runtime_data/promotion_evidence_last.json",
+        acked=False,
+        item_id="promotion_evidence:last",
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+        humanize_rejection_reason_category=lambda value: value,
+        describe_execution_sanity_scope_caption=lambda: "执行口径说明",
+    )
+
+    assert "🧾 晋升/切换证据摘要（只读事实）" in fake_st.subheaders
+    assert fake_st.info_messages == ["暂无晋升证据：runtime_data/promotion_evidence_last.json"]
+
+
+def test_promotion_evidence_summary_section_renders_gate_execution_and_ack() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_promotion_evidence_summary_section(
+        st=fake_st,
+        promotion_evidence={
+            "recommendation": {"decision": "hold", "status": "warn"},
+            "summary": {"avg_gov_minus_cand_ret": 0.02, "traders_with_governed": 3},
+            "inputs": {
+                "profitability_gate": {"min_weeks": 4, "horizons": [20, 60], "epsilon_ret": 0.0},
+                "trader_evidence_complete": False,
+                "trader_evidence_missing_traders": ["explorer"],
+            },
+            "profitability_gate": {
+                "status": "insufficient_data",
+                "reason": "missing_required_weeks",
+                "inputs": {"history_reports_total": 2, "history_reports_unique_window_ends": 2},
+            },
+            "execution_sanity": {
+                "status": "warn",
+                "summary": {
+                    "orders_rejected": 1,
+                    "cash_constrained_partial_fill": 2,
+                    "top_rejection_reason_categories": [{"key": "cash"}],
+                },
+            },
+        },
+        source_path_text="runtime_data/promotion_evidence_last.json",
+        acked=True,
+        item_id="promotion_evidence:demo",
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+        humanize_rejection_reason_category=lambda value: {"cash": "资金不足/现金受限"}.get(value, value),
+        describe_execution_sanity_scope_caption=lambda: "执行口径说明",
+    )
+
+    assert ("建议结论", "hold") in fake_st.metrics
+    assert ("建议状态", "warn") in fake_st.metrics
+    assert ("平均收益差（governed-candidate）", "0.02") in fake_st.metrics
+    assert "已读确认：`是`；记录ID：`promotion_evidence:demo`" in fake_st.captions
+    assert any("赚钱门槛(profitability_gate，只读阈值快照)" in item for item in fake_st.captions)
+    assert any("状态=insufficient_data" in item for item in fake_st.captions)
+    assert any("Trader 证据（只读完整性）" in item for item in fake_st.captions)
+    assert any("主要拒单原因=资金不足/现金受限" in item for item in fake_st.captions)
+    assert "执行口径说明" in fake_st.captions
+    assert "来源文件(SSOT): `runtime_data/promotion_evidence_last.json`" in fake_st.captions
+
+
+def test_evidence_progress_and_governance_section_empty_reports_show_empty_states() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_evidence_progress_and_governance_section(
+        st=fake_st,
+        local_data_coverage={},
+        local_data_coverage_path_text="runtime_data/local_data_coverage_last.json",
+        weekly_evidence_progress={},
+        weekly_evidence_progress_path_text="runtime_data/weekly_evidence_progress_last.json",
+        weekly_governance_review={},
+        weekly_governance_review_path_text="runtime_data/weekly_governance_review_last.json",
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+        format_metric_float=lambda value: str(value or "-"),
+    )
+
+    assert "🧪 本地数据覆盖率预检摘要（只读事实）" in fake_st.subheaders
+    assert "📅 周度证据积累进度（只读事实）" in fake_st.subheaders
+    assert "🗓️ 周评审一键治理产物（只读事实）" in fake_st.subheaders
+    assert fake_st.info_messages == [
+        "暂无覆盖率预检：runtime_data/local_data_coverage_last.json",
+        "暂无周度证据进度：runtime_data/weekly_evidence_progress_last.json",
+        "暂无周评审治理回执：runtime_data/weekly_governance_review_last.json",
+    ]
+
+
+def test_evidence_progress_and_governance_section_renders_key_facts() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_evidence_progress_and_governance_section(
+        st=fake_st,
+        local_data_coverage={"stock_daily": {"ok": True, "stats": {"checked": 10, "ok": 9, "missing_files": 1}}},
+        local_data_coverage_path_text="runtime_data/local_data_coverage_last.json",
+        weekly_evidence_progress={
+            "summary": {
+                "unique_window_ends": 3,
+                "weeks_remaining": 1,
+                "latest_window_end": "2026-06-25",
+                "oldest_window_end": "2026-06-01",
+            },
+            "inputs": {"min_weeks_target": 4},
+        },
+        weekly_evidence_progress_path_text="runtime_data/weekly_evidence_progress_last.json",
+        weekly_governance_review={
+            "status": "ok",
+            "window_end": "2026-06-25",
+            "generated_at": "2026-06-26T00:00:00Z",
+            "results": {
+                "market_breadth_crosscheck": {
+                    "crosscheck_signal": "aligned",
+                    "breadth": 0.61,
+                    "index_direction": "up",
+                    "sector_direction": "flat",
+                    "stock_direction": "up",
+                    "risk_note": "广度改善",
+                    "source_trade_date": "2026-06-25",
+                    "no_behavior_change": True,
+                },
+                "stable_env_shadow_summary": {
+                    "stable_env_shadow_hint": "watch",
+                    "sector_resonance": {"sector_heat_resonance_score": 0.7},
+                    "no_behavior_change": True,
+                    "as_of_date": "2026-06-25",
+                },
+            },
+            "artifacts": {"market_env_policy": "runtime_data/demo.json"},
+        },
+        weekly_governance_review_path_text="runtime_data/weekly_governance_review_last.json",
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+        format_metric_float=lambda value: f"{float(value):.2f}",
+    )
+
+    assert ("是否通过", "是") in fake_st.metrics
+    assert ("缺失文件数", "1") in fake_st.metrics
+    assert ("去重窗口终点数", "3") in fake_st.metrics
+    assert ("距目标剩余周数", "1") in fake_st.metrics
+    assert ("回执状态", "ok") in fake_st.metrics
+    assert ("个股上涨占比", "0.61") in fake_st.metrics
+    assert ("S3环境影子", "watch") in fake_st.metrics
+    assert any("市场广度提醒：广度改善" in item for item in fake_st.captions)
+    assert fake_st.codes and "market_env_policy" in fake_st.codes[0]
+
+
+def test_governance_scan_cards_section_empty_reports_show_empty_states() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_governance_scan_cards_section(
+        st=fake_st,
+        invisible_mainline_scan={},
+        invisible_mainline_scan_path_text="runtime_data/invisible_mainline_scan_last.json",
+        import_surface_audit={},
+        import_surface_audit_path_text="runtime_data/import_surface_audit_last.json",
+        status_text=lambda value: str(value or "-"),
+    )
+
+    assert "🕵️ 隐形主线扫描摘要（只读事实）" in fake_st.subheaders
+    assert "🧹 Import surface / scripts 依赖审计（只读事实）" in fake_st.subheaders
+    assert fake_st.info_messages == [
+        "暂无隐形主线扫描：runtime_data/invisible_mainline_scan_last.json",
+        "暂无审计报告：runtime_data/import_surface_audit_last.json",
+    ]
+
+
+def test_governance_scan_cards_section_renders_scan_and_audit_metrics() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_governance_scan_cards_section(
+        st=fake_st,
+        invisible_mainline_scan={
+            "status": "ok",
+            "summary": {"suspicious_findings": 1, "total_findings": 4},
+        },
+        invisible_mainline_scan_path_text="runtime_data/invisible_mainline_scan_last.json",
+        import_surface_audit={
+            "status": "warn",
+            "summary": {"scripts_import_findings": 2, "shim_import_findings": 3},
+        },
+        import_surface_audit_path_text="runtime_data/import_surface_audit_last.json",
+        status_text=lambda value: str(value or "-"),
+    )
+
+    assert ("扫描状态", "ok") in fake_st.metrics
+    assert ("可疑发现数", "1") in fake_st.metrics
+    assert ("发现总数", "4") in fake_st.metrics
+    assert ("状态", "warn") in fake_st.metrics
+    assert ("脚本导入依赖数", "2") in fake_st.metrics
+    assert ("shim 导入依赖数", "3") in fake_st.metrics
+    assert "来源文件(SSOT): `runtime_data/invisible_mainline_scan_last.json`" in fake_st.captions
+    assert "来源文件(SSOT): `runtime_data/import_surface_audit_last.json`" in fake_st.captions
+
+
+def test_background_service_status_section_renders_errors_and_module_states() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_background_service_status_section(
+        st=fake_st,
+        services=[
+            {"service_id": "svc_ok", "display_name": "OK", "status": "running", "auto_start": True},
+            {"service_id": "svc_bad", "display_name": "BAD", "status": "error", "error_message": "boom"},
+        ],
+        service_states={"svc_ok": "running", "svc_bad": "error"},
+        all_status={"orchestrator_running": True, "service_states": {"svc_ok": "running", "svc_bad": "error"}},
+        humanize_service_dataframe=page._humanize_service_dataframe,
+        service_state_to_cn=lambda state: {"running": "运行中", "error": "错误"}.get(state, state),
+        service_overview_column_labels={"service_id": "服务编号", "status": "运行状态"},
+    )
+
+    assert "🔧 后台服务汇总" in fake_st.subheaders
+    assert "📋 模块详细状态" in fake_st.subheaders
+    assert fake_st.writes[0] == "运行中：1｜已停止：0｜异常：1｜总数：2"
+    assert fake_st.errors == ["检测到后台服务异常（请优先处理下面这些）："]
+    assert fake_st.tables
+    assert any("编排器内存在未运行服务：1/2" in item for item in fake_st.warnings)
+    assert "未运行服务（预览）：svc_bad" in fake_st.writes
+
+
+def test_background_service_status_section_shows_raw_orchestration_when_no_service_states() -> None:
+    fake_st = _RecordingStreamlit()
+    raw_status = {"orchestrator_running": True}
+
+    render_background_service_status_section(
+        st=fake_st,
+        services=[],
+        service_states={},
+        all_status=raw_status,
+        humanize_service_dataframe=page._humanize_service_dataframe,
+        service_state_to_cn=lambda state: state,
+        service_overview_column_labels={},
+    )
+
+    assert "暂无后台服务状态（可能尚未读取到正式 background_services 配置，或服务管理器不可用）。" in fake_st.info_messages
+    assert any("ServiceOrchestrator 编排状态已接入" in item for item in fake_st.info_messages)
+    assert fake_st.json_values == [raw_status]
+
+
+def test_trading_plan_offline_eval_section_uses_injected_team_readout_extractor() -> None:
+    fake_st = _RecordingStreamlit()
+    payload = {
+        "generated_at": "2026-06-25T16:00:00Z",
+        "window_end": "2026-06-25",
+        "results": {},
+    }
+    seen_payload: dict[str, object] = {}
+
+    def _extract(tp_eval):  # noqa: ANN001, ANN202
+        seen_payload.update(tp_eval)
+        return None
+
+    render_trading_plan_offline_eval_section(
+        st=fake_st,
+        tp_eval=payload,
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+        extract_team_seat_readout_from_offline_eval=_extract,
+    )
+
+    assert seen_payload == payload
 
 
 def test_load_latest_rl_high_budget_training_report_prefers_non_dry_run(tmp_path, monkeypatch) -> None:

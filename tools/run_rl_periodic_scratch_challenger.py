@@ -355,17 +355,61 @@ def _build_compare_baseline_completion_payload(
 def _build_explicit_compare_baseline_forbidden_payload(
     *,
     raw_mapping: str,
+    traders: list[str],
+    compare_baseline_manifest_path_by_trader: dict[str, str],
 ) -> dict[str, Any] | None:
     text = str(raw_mapping or "").strip()
     if not text:
+        return None
+    disallowed: list[dict[str, str]] = []
+    for trader in traders:
+        manifest_path = str(compare_baseline_manifest_path_by_trader.get(str(trader)) or "").strip()
+        if not manifest_path:
+            disallowed.append(
+                {
+                    "trader_type": str(trader),
+                    "compare_baseline_manifest_path": "",
+                    "reason": "missing_manifest_path",
+                }
+            )
+            continue
+        normalized_path = manifest_path[len("/app/") :] if manifest_path.startswith("/app/") else manifest_path
+        resolved = Path(normalized_path)
+        if not resolved.is_absolute():
+            resolved = Path.cwd() / resolved
+        if not resolved.exists():
+            disallowed.append(
+                {
+                    "trader_type": str(trader),
+                    "compare_baseline_manifest_path": manifest_path,
+                    "reason": "missing_manifest",
+                }
+            )
+            continue
+        manifest = _read_json(resolved)
+        metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+        request_purpose = str(metadata.get("request_purpose") or "").strip().lower()
+        if request_purpose.endswith("_same_day_current_formal_baseline_evidence"):
+            continue
+        disallowed.append(
+            {
+                "trader_type": str(trader),
+                "compare_baseline_manifest_path": manifest_path,
+                "reason": "not_same_day_current_formal_baseline_evidence",
+                "request_purpose": str(metadata.get("request_purpose") or ""),
+            }
+        )
+    if not disallowed:
         return None
     return {
         "status": "blocked",
         "reason": "explicit_compare_baseline_forbidden_for_periodic_scratch_challenger",
         "explicit_compare_baseline_run_id_by_trader": text,
+        "disallowed": disallowed,
         "note": (
-            "periodic scratch challenger 只允许挑战当前 registry incumbent；"
-            "same-day fair confirm / evidence baseline 不得通过这条正式 challenger 入口进入。"
+            "periodic scratch challenger 默认只允许挑战当前 registry incumbent；"
+            "只有已完成、且 manifest 明确标记为 same-day current-formal baseline evidence 的显式 baseline，"
+            "才允许作为 formal challenger 的受控同日对照。"
         ),
     }
 
@@ -582,13 +626,6 @@ def main() -> int:
         compare_baseline_source_by_trader,
     ) = _resolve_compare_baseline_by_trader(traders=traders)
     explicit_baseline_raw = str(args.compare_baseline_run_id_by_trader or "").strip()
-    explicit_baseline_forbidden = _build_explicit_compare_baseline_forbidden_payload(
-        raw_mapping=explicit_baseline_raw,
-    )
-    if isinstance(explicit_baseline_forbidden, dict):
-        _write_json(report_path, explicit_baseline_forbidden)
-        print(json.dumps(explicit_baseline_forbidden, ensure_ascii=False, indent=2))
-        return 2
     if explicit_baseline_raw:
         (
             compare_baseline_run_id_by_trader,
@@ -600,6 +637,15 @@ def main() -> int:
             raw_mapping=explicit_baseline_raw,
             traders=traders,
         )
+        explicit_baseline_forbidden = _build_explicit_compare_baseline_forbidden_payload(
+            raw_mapping=explicit_baseline_raw,
+            traders=traders,
+            compare_baseline_manifest_path_by_trader=compare_baseline_manifest_path_by_trader,
+        )
+        if isinstance(explicit_baseline_forbidden, dict):
+            _write_json(report_path, explicit_baseline_forbidden)
+            print(json.dumps(explicit_baseline_forbidden, ensure_ascii=False, indent=2))
+            return 2
     compare_baseline_mismatch = _build_compare_baseline_mismatch_payload(
         as_of_date=str(effective_as_of_date),
         traders=traders,

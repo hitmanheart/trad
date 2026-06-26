@@ -135,9 +135,14 @@ def build_plan_input_seat_state_snapshot(
             approved_buying_power = 0.0
         reserved_cash = _num(ledger_row.get("reserved_cash"), _num(budget_row.get("reserved_cash"), 0.0))
         if ledger_row:
+            cash = _num(ledger_row.get("cash"), budget_deployable_cash)
             deployable_cash = _num(ledger_row.get("deployable_cash"), budget_deployable_cash)
             deployable_cash_source = "seat_ledger.deployable_cash"
         else:
+            cash = _num(
+                budget_row.get("cash"),
+                _num(budget_row.get("deployable_cash"), approved_buying_power),
+            )
             deployable_cash = _num(
                 budget_row.get("deployable_cash_limit_value"),
                 _num(budget_row.get("deployable_cash"), approved_buying_power),
@@ -159,6 +164,7 @@ def build_plan_input_seat_state_snapshot(
             "owner_trader": str(owner_trader or seat_id),
             "status": str(budget_row.get("status") or "missing"),
             "assigned_signal_count": int(budget_row.get("owned_signal_count") or 0),
+            "cash": float(cash),
             "deployable_cash": float(deployable_cash),
             "reserved_cash": float(reserved_cash),
             "committed_capital": float(committed_capital),

@@ -12,6 +12,7 @@
         "schedule_overrides_opportunistic_exec_focus_v1": "schedule_overrides",
         "schedule_overrides_explorer_exec_focus_v1": "schedule_overrides",
         "schedule_overrides_explorer_exec_focus_v2": "schedule_overrides",
+        "schedule_overrides_explorer_legacybridge_v1": "schedule_overrides",
         "schedule_overrides_stable_hold_exec_focus_v1": "schedule_overrides",
         "schedule_overrides_trend_hold_exec_focus_v1": "schedule_overrides",
         "schedule_overrides_opportunistic_hold_exec_focus_v1": "schedule_overrides",
@@ -574,6 +575,64 @@
             "fine_selection_backfill_shuffle": {
                 "type": "categorical",
                 "values": [true]
+            }
+        },
+        "schedule_overrides_explorer_legacybridge_v1": {
+            "turnover_penalty_coef": {
+                "type": "categorical",
+                "values": [0.00018]
+            },
+            "invalid_action_penalty": {
+                "type": "categorical",
+                "values": [0.0005, 0.001]
+            },
+            "preferred_holding_count_min": {
+                "type": "int",
+                "low": 3,
+                "high": 4,
+                "step": 1
+            },
+            "preferred_holding_count_max": {
+                "type": "int",
+                "low": 5,
+                "high": 6,
+                "step": 1
+            },
+            "holding_count_penalty_coef": {
+                "type": "categorical",
+                "values": [0.006, 0.008]
+            },
+            "risk_pressure_reward_scale": {
+                "type": "categorical",
+                "values": [0.0, 0.1]
+            },
+            "fine_selection_priority_mode": {
+                "type": "categorical",
+                "values": ["candidate_order_prefix_then_seeded_backfill"]
+            },
+            "fine_selection_priority_ratio": {
+                "type": "categorical",
+                "values": [0.3, 0.35, 0.45]
+            },
+            "fine_selection_min_ordered_count": {
+                "type": "categorical",
+                "values": [48, 64, 80]
+            },
+            "fine_selection_backfill_shuffle": {
+                "type": "categorical",
+                "values": [true]
+            },
+            "continue_stage1_scale": {
+                "type": "categorical",
+                "values": [0.55]
+            },
+            "continue_stage2_scale": {
+                "type": "categorical",
+                "values": [1.1, 1.25]
+            },
+            "continue_lr_scale": {
+                "type": "categorical",
+                "values": [0.2, 0.25]
             }
         },
         "schedule_overrides_stable_hold_exec_focus_v1": {

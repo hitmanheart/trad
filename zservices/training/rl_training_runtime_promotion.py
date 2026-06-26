@@ -12,6 +12,10 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, cast
 
+from zservices.training.rl_training_runtime_eval import (
+    _normalize_rolling_20d_profitability_after_fee_summary,
+)
+
 _PERIODIC_SCRATCH_CHALLENGER_LANE = "periodic_scratch_challenger"
 _UNIFIED_CHAMPION_REPLACE_GATE_VERSION = "unified_champion_replace_gate_v1"
 _UNIFIED_CHAMPION_REPLACE_GATE_VERSION_STABLE = "unified_champion_replace_gate_v1_stable"
@@ -910,7 +914,7 @@ def _build_band_summary_from_raw_windows(summary: object, *, window_key: str) ->
 
 
 def _resolve_gate_rolling_20d_profitability_after_fee(summary: object) -> tuple[float | None, str]:
-    summary = _as_dict(summary)
+    summary = _normalize_rolling_20d_profitability_after_fee_summary(summary=_as_dict(summary))
     rolling_p50 = summary.get("rolling_20d_profitability_after_fee_p50")
     if isinstance(rolling_p50, (int, float)):
         return float(rolling_p50), "rolling_20d_profitability_after_fee_p50"

@@ -8,8 +8,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from zservices.trading.trading_plan_generation_service import (
     with_plan_input_seat_state_snapshot,
 )

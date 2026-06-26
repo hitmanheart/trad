@@ -1815,6 +1815,8 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - Phase A 席位账本（facts-only，席位制旁路 SSOT）：`runtime_data/accounting/seat_ledger_last.json`（+ history）
     - 最小结构：`seats.{seat_id}.cash / reserved_cash / deployable_cash / positions` 与 `symbol_ownership.{symbol}.{seat_id}`
     - 兼容期口径：总账户 `account_config.positions` 仍保留；seat ledger 先作为责任归属与 T+1 可卖数量的旁路事实输入
+    - 正式 named seats 稳定性：即使某个正式 Trader 当日无现金、无持仓，`seat_ledger_last.json` 也必须保留 `stable/trend/opportunistic/explorer` 的零值 seat 行；禁止让计划层因缺席位行而 fallback 猜预算或中断正式计划导出。
+    - paper trading replay 默认只读：`generate_paper_trading_last_report` 只允许产出 `runtime_data/paper_trading_last.json` 监控报告；不得默认把回放成交写入 `runtime_data/accounting/account_events.jsonl`。只有显式传入 `allow_account_ledger_write=true` 的受控入口才允许回写账户账本，避免计划补跑/晚间巡检把模拟成交误写成正式持仓事实。
   - Phase B v1 总账户聚合暴露快照（facts-only，强约束）：`runtime_data/team_account_exposure_last.json`（+ history）
     - 最小结构：`exposure_version / inputs / same_symbol / industry_exposure / theme_exposure / summary`
     - 目标：先把"同票/行业/主题是否拥挤"变成可回放事实，再供团队席位预算器解释为什么限仓/冻结
@@ -2286,7 +2288,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - `V1` 当前正式口径：
             - 已按 `4 trader` 独立 `model_gate_profile` 做分层
           - `V2` 当前正式口径：
-            - `model_gate` 主收益门优先消费完整 eval 交易路径上的 `rolling_20d_profitability_after_fee_p50`
+            - `model_gate` 主收益门优先消费 `rolling_20d_profitability_after_fee_p50`，且研究链与正式链统一按最近连续交易日 `40d` 内滚动 `20d` 费后收益分布的 `p50` 计算
             - `5d / 10d / 20d / 60d` 只保留为 trader 风格辅助解释，不再承担赚钱硬门
             - 旧 `120d recent market window` 只允许按 `business_advisory` 历史提示理解，不再硬阻断 `current` 替换
             - 当前统一训练课程改按 `window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`；正式读法统一按 `80+30` 两阶段训练主课程理解，`current_market_window_days=30` 只负责 current-eval/current-market 切片；`25d` 同窗公平确认继续只属于 compare / formal reference，且默认取最近可获得的连续交易日 `25d` 窗口

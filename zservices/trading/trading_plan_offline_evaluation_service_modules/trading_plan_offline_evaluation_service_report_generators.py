@@ -213,6 +213,7 @@ def generate_paper_trading_last_report(
     available_plan_days: list[str] | None = None,
     lightweight: bool = False,
     write: bool = True,
+    allow_account_ledger_write: bool = False,
 ) -> dict[str, Any]:
     """Generate paper_trading replay artifacts from trading plans (monitoring-only).
 
@@ -936,6 +937,7 @@ def generate_paper_trading_last_report(
         plan_root=plan_root_path,
         trader_type=str(trader_type),
         window_end=str(window_end2),
+        allow_account_ledger_write=bool(allow_account_ledger_write),
     )
     out.setdefault("accounting", {})
     if isinstance(out.get("accounting"), dict):
@@ -1466,6 +1468,17 @@ def generate_trading_plan_offline_evaluation_report(
                         ),
                     )
                     ef = _svc_helper("_extract_engine_facts")(res)
+                    rolling_20d_payload = _svc_helper(
+                        "_build_rolling_20d_profitability_from_daily_returns"
+                    )(
+                        daily_returns=ef.get("daily_returns"),
+                        rolling_window_days=20,
+                    )
+                    rolling_20d_p50 = (
+                        rolling_20d_payload.get("p50")
+                        if isinstance(rolling_20d_payload, dict)
+                        else None
+                    )
                     return {
                         "raw": {
                             "start_date": getattr(res, "start_date", "") or ef.get("start_date") or str(window_start_local),
@@ -1478,12 +1491,28 @@ def generate_trading_plan_offline_evaluation_report(
                             signals_by_date=sbd,
                             window_end=window_end_local,
                         ),
+                        "rolling_20d_profitability_after_fee": rolling_20d_payload,
+                        "rolling_20d_profitability_after_fee_p50": (
+                            float(rolling_20d_p50)
+                            if isinstance(rolling_20d_p50, (int, float))
+                            else None
+                        ),
                     }
                 except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover
                     return {
                         "raw": {},
                         "metrics": {"success": False, "reason": str(exc)},
                         "execution_diagnostics": {"success": False, "reason": str(exc), "facts_only": True},
+                        "rolling_20d_profitability_after_fee": {
+                            "window_days": 20,
+                            "sample_count": 0,
+                            "p25": None,
+                            "p50": None,
+                            "p75": None,
+                            "source": "offline_eval.candidate.raw.daily_returns",
+                            "status": "missing",
+                        },
+                        "rolling_20d_profitability_after_fee_p50": None,
                     }
 
             per["baselines"]["cash"] = _run_safe("CashBaseline", cash_by_date)

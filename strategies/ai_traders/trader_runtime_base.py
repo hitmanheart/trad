@@ -10,6 +10,7 @@ from typing import Any
 
 import pandas as pd
 
+from .trader_runtime_contracts import TraderLearningFieldsPayload, TraderRuntimeStatusPayload, TraderSignalPayload
 from .trader_runtime_support import (
     apply_buy_side_seat_state,
     attach_named_seat_state_features,
@@ -120,10 +121,10 @@ class TraderRuntimeBase:
         seat_state = extract_named_seat_state(portfolio_context, self._runtime_seat_id())
         return dict(seat_state) if isinstance(seat_state, dict) and seat_state else {}
 
-    def _apply_buy_side_signal(self, signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
+    def _apply_buy_side_signal(self, signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None) -> TraderSignalPayload:
         return apply_buy_side_seat_state(signal, portfolio_context=portfolio_context, seat_id=self._runtime_seat_id())
 
-    def _attach_seat_state_features(self, signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
+    def _attach_seat_state_features(self, signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None) -> TraderSignalPayload:
         return attach_named_seat_state_features(signal, portfolio_context=portfolio_context, seat_id=self._runtime_seat_id())
 
     def _current_position_ratio(
@@ -430,7 +431,7 @@ class TraderRuntimeBase:
         reasoning: str,
         reasoning_snapshot: dict[str, Any] | None = None,
         extra_fields: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> TraderSignalPayload:
         return self._build_held_signal(
             action="sell",
             position=position,
@@ -455,7 +456,7 @@ class TraderRuntimeBase:
         reasoning: str,
         reasoning_snapshot: dict[str, Any] | None = None,
         extra_fields: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> TraderSignalPayload:
         return self._build_held_signal(
             action="sell",
             position=0.0,
@@ -481,7 +482,7 @@ class TraderRuntimeBase:
         reasoning: str,
         reasoning_snapshot: dict[str, Any] | None = None,
         extra_fields: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> TraderSignalPayload:
         return self._build_held_signal(
             action="hold",
             position=0.0,
@@ -507,7 +508,7 @@ class TraderRuntimeBase:
         reasoning: str,
         reasoning_snapshot: dict[str, Any] | None = None,
         extra_fields: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> TraderSignalPayload:
         return self._build_held_signal(
             action="buy",
             position=position,
@@ -532,7 +533,7 @@ class TraderRuntimeBase:
         ohlcv: pd.DataFrame,
         prediction: dict[str, Any] | None = None,
         portfolio_context: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> TraderLearningFieldsPayload:
         _ = prediction
         candidate = self._resolve_learning_fields_candidate()
         return build_learning_fields_output(
@@ -555,7 +556,7 @@ class TraderRuntimeBase:
         except _LEGACY_RULE_COMPATIBILITY_COUNT_EXCEPTIONS:
             return 0
 
-    def get_status(self) -> dict[str, Any]:
+    def get_status(self) -> TraderRuntimeStatusPayload:
         legacy_rule_compatibility_count = int(self._legacy_rule_compatibility_count())
         extras = {
             "trader_type": str(self._runtime_trader_type()),

@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from zservices.training.rl_training_runtime import (
+from zservices.training.rl_training_runtime_data import (
+    _RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT,
     _build_ohlcv_parsed_cache_path,
     _load_ohlcv_df,
     _load_ohlcv_df_via_session_cache,
@@ -134,7 +135,7 @@ def test_load_ohlcv_df_reuses_parsed_cache_without_rereading_csv(
         ],
     )
     monkeypatch.setattr(
-        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_dir",
+        "zservices.training.rl_training_runtime_data._get_rl_training_prepared_cache_dir",
         _cache_dir_factory(tmp_path),
     )
 
@@ -169,7 +170,7 @@ def test_load_ohlcv_df_invalidates_parsed_cache_when_source_changes(
     sym = "000004.SZ"
     source = tmp_path / f"{sym}_stock_daily.csv"
     monkeypatch.setattr(
-        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_dir",
+        "zservices.training.rl_training_runtime_data._get_rl_training_prepared_cache_dir",
         _cache_dir_factory(tmp_path),
     )
 
@@ -216,7 +217,7 @@ def test_load_ohlcv_df_reuses_window_cache_without_rebuilding_slice(
     sym = "000005.SZ"
     source = tmp_path / f"{sym}_stock_daily.csv"
     monkeypatch.setattr(
-        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_dir",
+        "zservices.training.rl_training_runtime_data._get_rl_training_prepared_cache_dir",
         _cache_dir_factory(tmp_path),
     )
     _write_csv(
@@ -241,7 +242,7 @@ def test_load_ohlcv_df_reuses_window_cache_without_rebuilding_slice(
         raise AssertionError("expected ohlcv window cache hit")
 
     monkeypatch.setattr(
-        "zservices.training.rl_training_runtime._load_or_parse_symbol_daily_df",
+        "zservices.training.rl_training_runtime_data._load_or_parse_symbol_daily_df",
         _boom,
     )
     df2 = _load_ohlcv_df(
@@ -261,7 +262,7 @@ def test_load_ohlcv_df_window_cache_respects_window_params(
 ) -> None:
     sym = "000006.SZ"
     monkeypatch.setattr(
-        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_dir",
+        "zservices.training.rl_training_runtime_data._get_rl_training_prepared_cache_dir",
         _cache_dir_factory(tmp_path),
     )
     _write_csv(
@@ -296,11 +297,11 @@ def test_prune_rl_training_prepared_cache_dir_removes_oldest_files_when_oversize
     monkeypatch,
 ) -> None:
     monkeypatch.setattr(
-        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_dir",
+        "zservices.training.rl_training_runtime_data._get_rl_training_prepared_cache_dir",
         _cache_dir_factory(tmp_path),
     )
     monkeypatch.setattr(
-        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_max_size_mb",
+        "zservices.training.rl_training_runtime_data._get_rl_training_prepared_cache_max_size_mb",
         lambda kind: 1,
     )
 
@@ -327,14 +328,15 @@ def test_load_ohlcv_df_write_path_prunes_old_parsed_cache_and_keeps_new_cache(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
+    _RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT.clear()
     sym = "000007.SZ"
     source = tmp_path / f"{sym}_stock_daily.csv"
     monkeypatch.setattr(
-        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_dir",
+        "zservices.training.rl_training_runtime_data._get_rl_training_prepared_cache_dir",
         _cache_dir_factory(tmp_path),
     )
     monkeypatch.setattr(
-        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_max_size_mb",
+        "zservices.training.rl_training_runtime_data._get_rl_training_prepared_cache_max_size_mb",
         lambda kind: 1,
     )
 
@@ -385,7 +387,7 @@ def test_load_ohlcv_df_via_session_cache_reuses_loaded_window_without_rereading(
         ],
     )
     monkeypatch.setattr(
-        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_dir",
+        "zservices.training.rl_training_runtime_data._get_rl_training_prepared_cache_dir",
         _cache_dir_factory(tmp_path),
     )
     session_cache = {}
@@ -404,7 +406,7 @@ def test_load_ohlcv_df_via_session_cache_reuses_loaded_window_without_rereading(
         raise AssertionError("expected session ohlcv cache hit")
 
     monkeypatch.setattr(
-        "zservices.training.rl_training_runtime._load_ohlcv_df",
+        "zservices.training.rl_training_runtime_data._load_ohlcv_df",
         _boom,
     )
     df2 = _load_ohlcv_df_via_session_cache(

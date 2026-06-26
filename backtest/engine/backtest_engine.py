@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
+from backtest.engine.real_daily_backtest import BacktestResultPayload, RealDailyBacktestEngine
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
 
 
@@ -29,7 +29,7 @@ class BacktestEngine:
         *,
         strategy_instance: Any | None = None,
         market_data: Any | None = None,
-    ) -> dict[str, Any]:
+    ) -> BacktestResultPayload:
         cfg = (
             request_or_config.config
             if isinstance(request_or_config, EvaluationRequest)

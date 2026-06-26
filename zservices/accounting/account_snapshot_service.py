@@ -283,6 +283,7 @@ def _build_seat_holdings_from_events(
     *,
     events: list[dict[str, Any]],
     as_of_date: date,
+    reset_day: date | None = None,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
     seat_lots_by_symbol: dict[str, dict[str, list[dict[str, Any]]]] = {}
     missing_fees_event_ids: list[str] = []
@@ -293,6 +294,8 @@ def _build_seat_holdings_from_events(
             dt = datetime.fromisoformat(str(ev.get("event_time")).replace("Z", "+00:00"))
         except ValueError as exc:
             raise ValueError("invalid_event_time") from exc
+        if reset_day is not None and dt.date() < reset_day:
+            continue
         if dt.date() > as_of_date:
             continue
         if str(ev.get("type") or "") != "fill":
@@ -326,6 +329,24 @@ def _build_seat_holdings_from_events(
                 quantity=float(qty),
             )
     return _build_seat_holdings_from_lots(lots_by_symbol=seat_lots_by_symbol, as_of_date=as_of_date), list(missing_fees_event_ids)
+
+
+def _apply_fill_to_seat_cash(
+    seat_cash_by_id: dict[str, float],
+    *,
+    owner_trader: str,
+    side: str,
+    quantity: float,
+    price: float,
+    fees_total: float,
+) -> None:
+    seat_id = str(owner_trader or LEGACY_UNASSIGNED_SEAT)
+    current = float(seat_cash_by_id.get(seat_id, 0.0))
+    gross = float(quantity) * float(price)
+    if str(side).lower() == "buy":
+        seat_cash_by_id[seat_id] = float(current - gross - float(fees_total))
+    elif str(side).lower() == "sell":
+        seat_cash_by_id[seat_id] = float(current + gross - float(fees_total))
 
 
 def _try_parse_date(s: str) -> date | None:
@@ -367,6 +388,28 @@ class AccountSnapshotService:
             return None
         reset_day = _try_parse_date(reset_at[:10])
         return reset_day
+
+    def _resolve_epoch_seed_for_events(self, *, as_of_day: date) -> tuple[float, date | None, dict[str, Any]]:
+        raw = _load_account_epoch(self.paths.base_dir)
+        if not isinstance(raw, dict):
+            return 0.0, None, {}
+        reset_at = str(raw.get("reset_at") or "").strip()
+        reset_day = _try_parse_date(reset_at[:10]) if reset_at else None
+        if reset_day is None or as_of_day < reset_day:
+            return 0.0, reset_day, {}
+        initial_capital = _to_float(raw.get("initial_capital"), 0.0)
+        if initial_capital <= 0.0:
+            return 0.0, reset_day, {}
+        return (
+            float(initial_capital),
+            reset_day,
+            {
+                "source": "ssot(runtime_data/accounting/account_epoch.json)",
+                "epoch_id": str(raw.get("epoch_id") or ""),
+                "reset_at": reset_day.isoformat(),
+                "initial_capital": float(initial_capital),
+            },
+        )
 
     def _extract_formal_seat_cash_seed_from_ledger(
         self,
@@ -891,7 +934,11 @@ class AccountSnapshotService:
             out["reasons"].append(f"import_error:{exc}")
             return out
 
-        pt = PaperTradingPortfolio(initial_capital=0.0)
+        initial_capital, reset_day, epoch_seed_evidence = self._resolve_epoch_seed_for_events(as_of_day=d)
+        pt = PaperTradingPortfolio(initial_capital=float(initial_capital))
+        seat_cash_by_id, seat_seed_evidence = _build_reset_formal_seat_cash_seed(
+            total_value=float(initial_capital)
+        )
         missing_fees: list[str] = []
         processed_event_count = 0
 
@@ -902,6 +949,8 @@ class AccountSnapshotService:
                 out["status"] = "error"
                 out["reasons"].append("invalid_event_time")
                 return out
+            if reset_day is not None and dt.date() < reset_day:
+                continue
             if dt.date() > d:
                 continue
 
@@ -924,6 +973,17 @@ class AccountSnapshotService:
                     missing_fees.append(str(ev.get("event_id") or ""))
                     continue
                 fee_v = float(fees or 0.0)
+                owner_trader, _seat_id = _resolve_fill_seat_fields(
+                    payload if isinstance(payload, dict) else {}
+                )
+                _apply_fill_to_seat_cash(
+                    seat_cash_by_id,
+                    owner_trader=str(owner_trader),
+                    side=str(side),
+                    quantity=float(qty),
+                    price=float(px),
+                    fees_total=float(fee_v),
+                )
 
                 order = PaperTradingOrder(
                     asset_id=sym,
@@ -973,6 +1033,7 @@ class AccountSnapshotService:
         seat_holdings_by_symbol, _ = _build_seat_holdings_from_events(
             events=events,
             as_of_date=d,
+            reset_day=reset_day,
         )
         for sym, seat_rows in seat_holdings_by_symbol.items():
             row = positions.setdefault(str(sym), {"shares": 0.0, "cost_price": 0.0})
@@ -1023,6 +1084,20 @@ class AccountSnapshotService:
             out["intraday_peak_portfolio_value"] = float(intraday_peak)
             out["evidence"]["prices_used"] = {}
             out["evidence"]["holding_symbols"] = []
+            if epoch_seed_evidence:
+                out["evidence"]["account_epoch_initial_capital_seed"] = dict(epoch_seed_evidence)
+            if seat_cash_by_id:
+                out["seat_cash_by_id"] = dict(seat_cash_by_id)
+                out["seat_deployable_cash_by_id"] = {
+                    str(seat_id): float(max(0.0, cash_v))
+                    for seat_id, cash_v in seat_cash_by_id.items()
+                    if str(seat_id) != LEGACY_UNASSIGNED_SEAT
+                }
+                out["evidence"]["formal_seat_cash_from_events"] = {
+                    "source": "ssot(runtime_data/accounting/account_events.jsonl)",
+                    "mode": "event_ledger_named_seat_cash_v1",
+                    "seed": dict(seat_seed_evidence),
+                }
             return out
 
         # Price snapshot for valuation (local SSOT only).
@@ -1123,6 +1198,20 @@ class AccountSnapshotService:
         out["intraday_peak_portfolio_value"] = float(intraday_peak)
         out["evidence"]["prices_used"] = dict(prices)
         out["evidence"]["holding_symbols"] = list(holding_symbols)
+        if epoch_seed_evidence:
+            out["evidence"]["account_epoch_initial_capital_seed"] = dict(epoch_seed_evidence)
+        if seat_cash_by_id:
+            out["seat_cash_by_id"] = dict(seat_cash_by_id)
+            out["seat_deployable_cash_by_id"] = {
+                str(seat_id): float(max(0.0, cash_v))
+                for seat_id, cash_v in seat_cash_by_id.items()
+                if str(seat_id) != LEGACY_UNASSIGNED_SEAT
+            }
+            out["evidence"]["formal_seat_cash_from_events"] = {
+                "source": "ssot(runtime_data/accounting/account_events.jsonl)",
+                "mode": "event_ledger_named_seat_cash_v1",
+                "seed": dict(seat_seed_evidence),
+            }
         return out
 
 

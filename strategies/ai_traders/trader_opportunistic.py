@@ -13,6 +13,7 @@ from typing import Any
 import pandas as pd
 
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
+from strategies.ai_traders.trader_runtime_contracts import TraderSignalPayload
 
 logger = logging.getLogger(__name__)
 _OPPORTUNISTIC_POSITION_SIZE_EXCEPTIONS = (TypeError, ValueError)
@@ -121,7 +122,7 @@ class OpportunisticTrader(TraderRuntimeBase):
 
     # Production-facing signals (used by trading_plan_generation_service).
     # Keep it deterministic and long-only.
-    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
+    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> TraderSignalPayload:
         portfolio_context = kwargs.get("portfolio_context") if isinstance(kwargs.get("portfolio_context"), dict) else {}
         a_raw = self._infer_signal_direction(ohlcv)
         try:

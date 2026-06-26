@@ -51,6 +51,10 @@
 - 规则 3：research objective 默认先贴真钱 after-fee 语义。
   - 默认优先 `formal_money_primary_v1`。
   - `formal_money_hold_primary_v1` 只在真钱可行性已经成立后，再用于 holding 风格专项优化。
+- 规则 3.1：research 与 formal 共用同一条主收益门口径。
+  - 主门统一读 `rolling_20d_profitability_after_fee_p50`。
+  - 该值统一解释为：最近连续交易日 `40d` 内，滚动计算 `20d` 费后收益分布的 `p50`。
+  - `25d total_return` 只负责当前 incumbent 替换前的同窗公平 compare，不替代这条主门。
 - 规则 4：quality guard 的作用是保护真钱质量，不是提前否定整条研究链。
   - 默认优先 `formal_quality_guard_v2_wide_v1`。
 - 规则 5：出现系统性 execution / fill collapse 时，先改结构，不机械加预算。
@@ -140,6 +144,12 @@
   - after-fee 与 rolling20 更容易转正
 - 经验含义：
 - explorer 的进步通常先来自 execution / fill 友好的研究结构，而不是先来自 holding 修形。
+- 在 `currentcg + reused_artifact` 语义下，若把 explorer 的
+  - `fine_selection_priority_ratio` 推到 `0.45+`
+  - `fine_selection_min_ordered_count` 推到 `80+`
+  - 并叠加更激进的 `seeded_shuffle_scan` / 非零 `risk_pressure_reward_scale`
+  当前窗口里更容易出现 `fill` 继续塌、`blocked` 继续高、`rolling20` 转负的 collapse。
+  - 方法含义：这类激进 execution-focus 带在 explorer 上不应默认继续加 trial / 加 timesteps；下一轮应先回到更接近旧强冠军与已验证正收益候选的温和带（约 `priority_ratio=0.3~0.35`、`min_ordered_count=48~64`）重新确认 execution 质量。
 - 当前若要做 explorer challenger-first 研究，默认优先从以下最小组合起手：
   - `param_section=schedule_overrides_explorer_challenger_first_v1`
   - `objective_mode=formal_money_primary_v1`

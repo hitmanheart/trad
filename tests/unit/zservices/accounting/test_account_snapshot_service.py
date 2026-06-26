@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.accounting.account_snapshot_service import (
     AccountSnapshotPaths,
@@ -83,6 +84,12 @@ def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: py
     assert snap_last["positions"]["AAA"]["shares"] == 100.0
     assert float(snap_last["current_portfolio_value"]) > 0.0
     assert float(snap_last["intraday_peak_portfolio_value"]) >= float(snap_last["current_portfolio_value"])
+    seat_ledger_last = json.loads((base_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
+    seats = seat_ledger_last["seats"]
+    for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+        assert trader_type in seats
+        assert seats[trader_type]["positions"] == {}
+    assert seats["legacy_unassigned"]["positions"]["AAA"]["shares_total"] == 100.0
 
 
 def test_missing_fees_is_fail_fast_no_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,6 +167,8 @@ def test_intraday_peak_is_monotonic_and_day_start_is_stable(tmp_path: Path, monk
                 "quantity": 100.0,
                 "price": 10.0,
                 "fees_total": 0.12,
+                "owner_trader": "stable",
+                "seat_id": "stable",
             },
         }
     )
@@ -300,6 +309,99 @@ def test_snapshot_skips_generation_before_account_epoch_reset(tmp_path: Path) ->
     assert snap_last["status"] == "no_data"
     assert "skip_pre_reset_snapshot_generation" in (snap_last.get("reasons") or [])
     assert snap_last["evidence"]["account_epoch_reset_at"] == "2025-01-10"
+
+
+def test_event_ledger_snapshot_starts_from_account_epoch_initial_capital(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_dir = tmp_path / "accounting"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    (base_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": "trading_reset_demo",
+                "reset_at": "2025-01-01",
+                "initial_capital": 200000.0,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
+    snapshot_paths = AccountSnapshotPaths(base_dir=base_dir)
+    ledger.append_event(
+        {
+            "event_id": "old_fill_before_reset",
+            "event_time": "2024-12-31T10:00:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "OLD",
+                "side": "buy",
+                "quantity": 100.0,
+                "price": 10.0,
+                "fees_total": 0.12,
+            },
+        }
+    )
+    ledger.append_event(
+        {
+            "event_id": "buy_after_reset",
+            "event_time": "2025-01-02T10:00:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "AAA",
+                "side": "buy",
+                "quantity": 100.0,
+                "price": 10.0,
+                "fees_total": 0.12,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+            },
+        }
+    )
+
+    class _DummyDM:
+        def get_stock_data(
+            self,
+            symbol: str,
+            start_date: str,
+            end_date: str,
+            with_indicators: bool = False,
+        ) -> pd.DataFrame:
+            _ = (symbol, start_date, end_date, with_indicators)
+            return pd.DataFrame({"close": pd.Series([12.0], dtype="float64")})
+
+    import zinfra.persistence.unified_data_manager as udm
+
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+
+    svc = AccountSnapshotService(
+        ledger=ledger,
+        snapshot_paths=snapshot_paths,
+        timezone="Asia/Shanghai",
+    )
+    account_config = svc.try_build_account_config(as_of_date="2025-01-03")
+
+    assert isinstance(account_config, dict)
+    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
+    assert snap_last["status"] == "ok"
+    assert snap_last["positions"]["AAA"]["shares"] == 100.0
+    assert "OLD" not in snap_last["positions"]
+    assert float(snap_last["cash"]) == pytest.approx(198999.88)
+    assert float(snap_last["current_portfolio_value"]) == pytest.approx(200199.88)
+    seed = snap_last["evidence"]["account_epoch_initial_capital_seed"]
+    assert seed["initial_capital"] == 200000.0
+    assert seed["reset_at"] == "2025-01-01"
+    assert snap_last["seat_cash_by_id"]["stable"] == pytest.approx(43999.88)
+    assert snap_last["seat_cash_by_id"]["explorer"] == pytest.approx(45000.0)
+    assert snap_last["seat_deployable_cash_by_id"]["stable"] == pytest.approx(43999.88)
+    seat_ledger = json.loads((base_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
+    assert seat_ledger["seats"]["stable"]["cash"] == pytest.approx(43999.88)
+    assert seat_ledger["seats"]["explorer"]["cash"] == pytest.approx(45000.0)
+    assert seat_ledger["seats"]["legacy_unassigned"]["cash"] == pytest.approx(20000.0)
 
 
 def test_build_account_config_from_manual_ledger_preserves_fill_owner_seat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

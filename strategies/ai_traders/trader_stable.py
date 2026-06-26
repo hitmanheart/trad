@@ -4,6 +4,7 @@ from typing import Any
 import pandas as pd
 
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
+from strategies.ai_traders.trader_runtime_contracts import TraderSignalPayload
 from strategies.ai_traders.trader_stable_observation import (
     D1_CYQ_FEATURE_NAMES as D1_CYQ_FEATURE_NAMES,
     D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES as D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES,
@@ -55,7 +56,7 @@ class StableTrader(TraderRuntimeBase):
         self.logger = logger
         self.risk_manager = RiskManager()
 
-    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
+    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> TraderSignalPayload:
         """生成交易信号（兼容壳：纯本地 OHLCV、确定性、A股 long-only）。
 
         说明：

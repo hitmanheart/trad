@@ -24,6 +24,9 @@ from share.contracts.cost_assumptions_contract import (
     estimate_a_share_trade_fee_reward,
 )
 
+_ROLLING_20D_WINDOW_TRADING_DAYS = 20
+_ROLLING_20D_RECENT_HORIZON_TRADING_DAYS = 40
+
 
 def _float_or_none(value: object) -> float | None:
     if not isinstance(value, str | bytes | int | float):
@@ -118,7 +121,13 @@ def _quantile_eval_metric(metrics_list: list[dict[str, Any]], key: str, q: float
 def _build_rolling_20d_profitability_after_fee_payload(
     *,
     metrics_list: list[dict[str, Any]],
+    recent_horizon_window_days: int = _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS,
 ) -> dict[str, Any]:
+    rolling_window_days = _ROLLING_20D_WINDOW_TRADING_DAYS
+    recent_horizon_window_days = max(
+        int(rolling_window_days),
+        int(recent_horizon_window_days or _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS),
+    )
     net_returns: list[float] = []
     for m in metrics_list:
         daily_path = m.get("daily_profitability_after_fee_path")
@@ -132,10 +141,12 @@ def _build_rolling_20d_profitability_after_fee_payload(
                 if value0 <= -1.0:
                     continue
                 path_vals.append(value0)
-            if len(path_vals) >= 20:
-                for idx in range(19, len(path_vals)):
+            if len(path_vals) >= rolling_window_days:
+                if len(path_vals) > recent_horizon_window_days:
+                    path_vals = path_vals[-recent_horizon_window_days:]
+                for idx in range(rolling_window_days - 1, len(path_vals)):
                     end_v = float(path_vals[idx])
-                    start_v = float(path_vals[idx - 19])
+                    start_v = float(path_vals[idx - (rolling_window_days - 1)])
                     gross = (1.0 + end_v) / max(1e-12, (1.0 + start_v))
                     net_returns.append(float(gross - 1.0))
                 continue
@@ -150,7 +161,8 @@ def _build_rolling_20d_profitability_after_fee_payload(
         net_returns.append(estimate_value)
     if not net_returns:
         return {
-            "window_days": 20,
+            "window_days": int(rolling_window_days),
+            "recent_horizon_window_days": int(recent_horizon_window_days),
             "sample_count": 0,
             "p25": None,
             "p50": None,
@@ -160,7 +172,8 @@ def _build_rolling_20d_profitability_after_fee_payload(
         }
     values = np.asarray(net_returns, dtype=float)
     return {
-        "window_days": 20,
+        "window_days": int(rolling_window_days),
+        "recent_horizon_window_days": int(recent_horizon_window_days),
         "sample_count": int(values.size),
         "p25": float(np.quantile(values, 0.25)),
         "p50": float(np.quantile(values, 0.50)),
@@ -168,6 +181,43 @@ def _build_rolling_20d_profitability_after_fee_payload(
         "source": "episode_metrics.daily_profitability_after_fee_path",
         "status": "ready",
     }
+
+
+def _normalize_rolling_20d_profitability_after_fee_summary(
+    *,
+    summary: dict[str, Any],
+    recent_horizon_window_days: int = _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS,
+) -> dict[str, Any]:
+    out = dict(summary or {})
+    rolling_20d_payload = (
+        dict(out.get("rolling_20d_profitability_after_fee"))
+        if isinstance(out.get("rolling_20d_profitability_after_fee"), dict)
+        else {}
+    )
+    target_recent_horizon_window_days = max(
+        int(_ROLLING_20D_WINDOW_TRADING_DAYS),
+        int(recent_horizon_window_days or _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS),
+    )
+    needs_refresh = not rolling_20d_payload or int(
+        rolling_20d_payload.get("recent_horizon_window_days") or 0
+    ) != target_recent_horizon_window_days
+    if needs_refresh:
+        episode_metrics = out.get("episode_metrics")
+        if isinstance(episode_metrics, list):
+            rebuilt_payload = _build_rolling_20d_profitability_after_fee_payload(
+                metrics_list=[dict(item) for item in episode_metrics if isinstance(item, dict)],
+                recent_horizon_window_days=target_recent_horizon_window_days,
+            )
+            rolling_20d_payload = dict(rebuilt_payload or {})
+    if rolling_20d_payload:
+        out["rolling_20d_profitability_after_fee"] = dict(rolling_20d_payload)
+        rolling_20d_p50 = rolling_20d_payload.get("p50")
+        if isinstance(rolling_20d_p50, (int, float)):
+            out["rolling_20d_profitability_after_fee_p50"] = float(rolling_20d_p50)
+        out["rolling_20d_profitability_after_fee_source"] = str(
+            rolling_20d_payload.get("source") or ""
+        )
+    return out
 
 
 def _build_position_holding_days_payload(

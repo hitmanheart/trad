@@ -7,6 +7,7 @@ from typing import Any
 import pandas as pd
 
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
+from strategies.ai_traders.trader_runtime_contracts import TraderSignalPayload
 
 logger = logging.getLogger(__name__)
 _TREND_GENERATE_SIGNAL_EXCEPTIONS = (
@@ -83,7 +84,7 @@ class TrendTrader(TraderRuntimeBase):
 
         logger.info("趋势交易者策略初始化完成，趋势窗口: %s天", self.trend_window)
 
-    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
+    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> TraderSignalPayload:
         """生成交易信号（兼容壳）
 
         Args:

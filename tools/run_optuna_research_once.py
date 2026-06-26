@@ -536,10 +536,13 @@ def _resolve_formal_quality_metrics(
     challenger_summary: dict[str, Any],
     eval_metrics: dict[str, Any],
 ) -> dict[str, Any]:
+    # RL research and formal promotion now share one main profitability read:
+    # recent 40 trading days -> rolling 20d after-fee distribution -> p50.
     rolling_20d, rolling_20d_source = _resolve_rolling_20d_metric(
         dict(challenger_summary or {}),
         prefer_p50=False,
     )
+    rolling_20d_recent_horizon_window_days = None
     if rolling_20d is None:
         rolling_payload = (
             eval_metrics.get("rolling_20d_profitability_after_fee")
@@ -547,6 +550,11 @@ def _resolve_formal_quality_metrics(
             else {}
         )
         p50 = rolling_payload.get("p50") if isinstance(rolling_payload, dict) else None
+        recent_horizon_window_days = (
+            rolling_payload.get("recent_horizon_window_days") if isinstance(rolling_payload, dict) else None
+        )
+        if isinstance(recent_horizon_window_days, (int, float)):
+            rolling_20d_recent_horizon_window_days = int(recent_horizon_window_days)
         if isinstance(p50, (int, float)):
             rolling_20d = float(p50)
             rolling_20d_source = "result.metrics.eval.rolling_20d_profitability_after_fee.p50"
@@ -586,6 +594,12 @@ def _resolve_formal_quality_metrics(
     return {
         "rolling_20d_profitability_after_fee": rolling_20d,
         "rolling_20d_source": str(rolling_20d_source or ""),
+        "rolling_20d_metric_semantics": "recent_40d_rolling_20d_after_fee_p50",
+        "rolling_20d_recent_horizon_window_days": (
+            int(rolling_20d_recent_horizon_window_days)
+            if isinstance(rolling_20d_recent_horizon_window_days, int)
+            else None
+        ),
         "profitability_after_fee": profitability_after_fee,
         "profitability_after_fee_source": str(profitability_after_fee_source or ""),
         "risk_adjusted_return": risk_adjusted_return,
@@ -1362,6 +1376,12 @@ def _extract_objective_snapshot(
             "recent_profitability_after_fee": recent_profitability_after_fee,
             "recent_component": float(recent_component),
             "rolling_20d_profitability_after_fee": rolling_20d_profitability_after_fee,
+            "rolling_20d_metric_semantics": str(
+                quality_metrics.get("rolling_20d_metric_semantics") or "recent_40d_rolling_20d_after_fee_p50"
+            ),
+            "rolling_20d_recent_horizon_window_days": quality_metrics.get(
+                "rolling_20d_recent_horizon_window_days"
+            ),
             "roll20_component": float(roll20_component),
             "risk_adjusted_return": risk_adjusted_return,
             "rar_component": float(rar_component),

@@ -255,7 +255,7 @@
 当前统一纪律：
 
 - 自 `2026-05-25` 起，正式 `model_gate` 默认口径切到 `rl_model_gate_v2`：
-  - 主门优先消费完整 eval 交易路径上的 `rolling_20d_profitability_after_fee_p50`
+  - 主门优先消费 `rolling_20d_profitability_after_fee_p50`，且研究链与正式链统一按最近连续交易日 `40d` 内滚动 `20d` 费后收益分布的 `p50` 计算
   - 若 `rolling_20d_profitability_after_fee`、`profitability_after_fee` 或窗口级 `profitability_after_fee` 缺失，必须按缺证据处理；禁止退读 `profitability_mean` 或输出 `*_degraded_read` 作为正式晋级比较指标。人话：没有扣费后真实收益证据，就不能用弱收益口径把候选抬上去。
   - 自 `2026-06-20` 起，formal training-side acceptance 额外加一条最小 hard floor：
     - 若 `profitability_after_fee < 0`
@@ -411,7 +411,13 @@
     - 允许进入统一 `model_gate / registry_write_gate`
   - 当前入口边界：
     - `periodic_scratch_challenger` 只允许挑战当前 registry incumbent
-    - same-day fair confirm / evidence baseline 不得通过 `--compare-baseline-run-id-by-trader` 从这条入口进入
+    - same-day fair confirm / evidence baseline 默认不得通过 `--compare-baseline-run-id-by-trader` 从这条入口进入
+    - 当前唯一受控例外：
+      - 若显式 baseline run 已完成；
+      - 且 manifest 明确标记 `request_purpose=*_same_day_current_formal_baseline_evidence`；
+      - 且其 `as_of_date` 与本轮 formal challenger 同日；
+      - 则允许把该 run 作为当前 formal challenger 的显式 same-day baseline。
+    - 人话：formal challenger 仍然默认只挑战 current registry incumbent；只有当 same-day evidence run 已先把“同日公平对照身份证”补齐，才允许拿这份补证结果进入正式 challenger，而不是让 evidence 和 challenger 两条链互相卡死。
   - 当前默认训练量：
     - 继续用接近正式预算：`1000000 + 400000`
     - repeat 沿 base schedule；若正式配方要求 repeat，不得为省时直接砍掉 confirm 证据

@@ -16,8 +16,10 @@ from typing import Any, Protocol
 import numpy as np
 
 from zservices.training.rl_training_runtime_eval import (
+    _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS,
     _build_position_holding_days_payload,
     _build_rolling_20d_profitability_after_fee_payload,
+    _normalize_rolling_20d_profitability_after_fee_summary,
 )
 
 
@@ -206,7 +208,7 @@ def _build_post_eval_gate_and_compare_payloads(
         evidence_gate=dict(evidence_gate),
     )
     challenger_compare_summary["recent_horizon_window_days"] = int(
-        (curriculum_plan or {}).get("current_market_window_days") or 0
+        _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS
     )
     challenger_compare_summary["recent_profitability_mean"] = recent_compare_summary.get("profitability_mean")
     challenger_compare_summary["recent_profitability_after_fee"] = recent_compare_summary.get("profitability_after_fee")
@@ -284,6 +286,9 @@ def _build_post_eval_gate_and_compare_payloads(
         challenger_compare_summary["rolling_20d_profitability_after_fee_p50"] = float(rolling_20d_p50)
     challenger_compare_summary["rolling_20d_profitability_after_fee_source"] = str(
         rolling_20d_payload.get("source") or ""
+    )
+    challenger_compare_summary = _normalize_rolling_20d_profitability_after_fee_summary(
+        summary=challenger_compare_summary
     )
     position_holding_days_payload = (
         eval_metrics.get("position_holding_days")

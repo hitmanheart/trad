@@ -13,7 +13,10 @@ from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PAT
 from tests.fixtures.common import write_json_test_file
 from zservices.preflight.structure_intent_phase1a_probe_service import OUT_MANIFEST_LAST
 from zui.page_factory import PageFactory
-from zui.pages.profit_path_diagnostics_page import _SOURCE_LABELS as PROFIT_PATH_SOURCE_LABELS
+from zui.pages.profit_path_diagnostics_page import (
+    _SEAT_ROWS_COLUMN_LABELS,
+    _SOURCE_LABELS as PROFIT_PATH_SOURCE_LABELS,
+)
 
 
 def test_get_tools_readme_snapshot_reads_registered_markdown(tmp_path, monkeypatch) -> None:
@@ -54,6 +57,12 @@ def test_get_tools_readme_snapshot_hides_raw_formal_compare_from_ui(tmp_path, mo
     assert "run_light_formal_vs_raw_compare_standard.py" not in out["content"]
     assert "RAW 主脑 vs light formal" not in out["content"]
     assert "run_rl_training_from_schedule.py" in out["content"]
+
+
+def test_profit_path_seat_rows_column_labels_are_unique() -> None:
+    labels = list(_SEAT_ROWS_COLUMN_LABELS.values())
+
+    assert len(labels) == len(set(labels))
 
 
 def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monkeypatch) -> None:

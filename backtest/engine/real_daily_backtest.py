@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, cast
 
 import pandas as pd
 
@@ -61,6 +61,92 @@ class BacktestRunPolicy:
     valuation_time: time = time(15, 0)
 
 
+class MarketBarSnapshot(TypedDict):
+    open: float
+    high: float
+    low: float
+    close: float
+    last_price: float
+
+
+class PortfolioSnapshot(TypedDict):
+    cash: float
+    total_value: float
+    positions: dict[str, float]
+    cost_price_by_symbol: dict[str, float]
+
+
+class BacktestConfigSnapshot(TypedDict, total=False):
+    commission: float
+    slippage: float
+    signal_converter: dict[str, object]
+    policy: dict[str, object]
+
+
+class BacktestPortfolioHistoryRow(TypedDict):
+    date: str
+    timestamp: str
+    portfolio_value: float
+    cash: float
+    positions: dict[str, float]
+
+
+class BacktestCashEventRow(TypedDict, total=False):
+    date: str
+    type: str
+    amount: float
+    event_id: object
+
+
+class BacktestCashEventInput(TypedDict, total=False):
+    type: str
+    amount: float
+    event_id: object
+
+
+class BacktestInitialAccountSnapshot(TypedDict, total=False):
+    as_of_date: object
+    cash: object
+    current_portfolio_value: object
+    positions: dict[str, object]
+
+
+class BacktestVenueConfig(TypedDict):
+    initial_capital: float
+    fee: dict[str, object]
+    slippage: dict[str, object]
+
+
+class BacktestPositionLotInput(TypedDict):
+    quantity: float
+    cost_price: float
+    purchase_date: date
+
+
+BacktestTradeHistoryRow = dict[str, object]
+BacktestOrderHistoryRow = dict[str, object]
+
+
+class BacktestResultPayload(TypedDict, total=False):
+    engine: str
+    record_type: str
+    is_stub: bool
+    config_snapshot: BacktestConfigSnapshot
+    symbol: str
+    universe: list[str]
+    start_date: str
+    end_date: str
+    initial_capital: float
+    daily_returns: list[float]
+    portfolio_history: list[BacktestPortfolioHistoryRow]
+    trade_history: list[BacktestTradeHistoryRow]
+    order_history: list[BacktestOrderHistoryRow]
+    cash_events_applied: list[BacktestCashEventRow]
+    risk_free_rate: float
+    strategy_name: str
+    engine_facts: dict[str, object]
+
+
 class RealDailyBacktestEngine:
     """Daily OHLCV backtest engine with T+1 Open execution."""
 
@@ -82,7 +168,7 @@ class RealDailyBacktestEngine:
         *,
         strategy_instance: Any | None = None,
         market_data: pd.DataFrame | dict[str, pd.DataFrame] | None = None,
-    ) -> dict[str, Any]:
+    ) -> BacktestResultPayload:
         if isinstance(request_or_config, EvaluationRequest):
             config = request_or_config.config
             strategy_instance = strategy_instance or request_or_config.strategy_instance
@@ -169,7 +255,7 @@ class RealDailyBacktestEngine:
         # Contract:
         # - config.evaluator_specific_config.cash_events_by_date:
         #     {YYYY-MM-DD: [{type: deposit|withdraw, amount: float, event_id?: str}, ...]}
-        cash_events_by_date: dict[str, list[dict[str, Any]]] = {}
+        cash_events_by_date: dict[str, list[BacktestCashEventInput]] = {}
         try:
             raw = esc.get("cash_events_by_date") if isinstance(esc, dict) else None
             if isinstance(raw, dict):
@@ -177,20 +263,20 @@ class RealDailyBacktestEngine:
                     if not isinstance(k, str) or not k:
                         continue
                     if isinstance(v, list):
-                        rows: list[dict[str, Any]] = []
+                        rows: list[BacktestCashEventInput] = []
                         for it in v:
                             if isinstance(it, dict):
-                                rows.append(dict(it))
+                                rows.append(cast(BacktestCashEventInput, dict(it)))
                         if rows:
                             cash_events_by_date[k] = rows
         except (TypeError, ValueError, AttributeError):
             cash_events_by_date = {}
 
-        initial_account_snapshot: dict[str, Any] | None = None
+        initial_account_snapshot: BacktestInitialAccountSnapshot | None = None
         try:
             raw_snapshot = esc.get("initial_account_snapshot") if isinstance(esc, dict) else None
             if isinstance(raw_snapshot, dict):
-                initial_account_snapshot = dict(raw_snapshot)
+                initial_account_snapshot = cast(BacktestInitialAccountSnapshot, dict(raw_snapshot))
         except (TypeError, ValueError, AttributeError):
             initial_account_snapshot = None
 
@@ -320,10 +406,10 @@ class RealDailyBacktestEngine:
                 snapshot=initial_account_snapshot,
             )
 
-        portfolio_history: list[dict[str, Any]] = []
-        trade_history: list[dict[str, Any]] = []
-        order_history: list[dict[str, Any]] = []
-        cash_events_applied: list[dict[str, Any]] = []
+        portfolio_history: list[BacktestPortfolioHistoryRow] = []
+        trade_history: list[BacktestTradeHistoryRow] = []
+        order_history: list[BacktestOrderHistoryRow] = []
+        cash_events_applied: list[BacktestCashEventRow] = []
         seen_order_ids: set[str] = set()
         daily_returns: list[float] = []
 
@@ -408,7 +494,7 @@ class RealDailyBacktestEngine:
                             seen_order_ids.add(str(oid))
                             od = o.to_dict()
                             od.setdefault("engine_trading_date", dt.date().isoformat())
-                            order_history.append(od)
+                            order_history.append(cast(BacktestOrderHistoryRow, od))
                 except REAL_DAILY_BACKTEST_FACTS_ONLY_EXCEPTIONS:
                     # facts-only best effort: do not affect trading semantics
                     pass
@@ -420,7 +506,7 @@ class RealDailyBacktestEngine:
                     td = t.to_dict()
                     td.setdefault("timestamp", td.get("execution_time"))
                     td.setdefault("action", str(getattr(t.order, "side", "") or ""))
-                    trade_history.append(td)
+                    trade_history.append(cast(BacktestTradeHistoryRow, td))
 
             # --- 2) End-of-day valuation at close ---
             close_prices = {sym: float(data_by_symbol[sym].loc[dt]["close"]) for sym in universe}
@@ -471,14 +557,14 @@ class RealDailyBacktestEngine:
             except REAL_DAILY_BACKTEST_FACTS_ONLY_EXCEPTIONS:
                 cost_price_by_symbol = {}
 
-            portfolio_snapshot: dict[str, Any] = {
+            portfolio_snapshot: PortfolioSnapshot = {
                 "cash": float(venue.portfolio.get_cash()),
                 "total_value": float(value_dt),
                 "positions": {sym: float(venue.portfolio.get_total_position(sym)) for sym in universe},
                 "cost_price_by_symbol": dict(cost_price_by_symbol),
             }
 
-            snapshot = {
+            snapshot: dict[str, MarketBarSnapshot] = {
                 sym: {
                     "open": float(data_by_symbol[sym].loc[dt]["open"]),
                     "high": float(data_by_symbol[sym].loc[dt]["high"]),
@@ -689,9 +775,9 @@ class RealDailyBacktestEngine:
         symbol: str,
         strategy_instance: Any | None,
         as_of: pd.Timestamp,
-        market_data: pd.DataFrame,
-        market_snapshot: dict[str, dict[str, Any]],
-        portfolio_snapshot: dict[str, Any] | None = None,
+        market_data: pd.DataFrame | dict[str, pd.DataFrame],
+        market_snapshot: dict[str, MarketBarSnapshot],
+        portfolio_snapshot: PortfolioSnapshot | None = None,
     ) -> dict[str, float]:
         if strategy_instance is None:
             target = float((config.strategy_config or {}).get("target_position", 1.0) or 1.0)
@@ -786,7 +872,7 @@ class RealDailyBacktestEngine:
 
     # --- Execution helpers ---
 
-    def _build_venue_config(self, config: EvaluationConfig) -> dict[str, Any]:
+    def _build_venue_config(self, config: EvaluationConfig) -> BacktestVenueConfig:
         commission = float(getattr(config, "commission", 0.0) or 0.0)
         slippage = float(getattr(config, "slippage", 0.0) or 0.0)
         return {
@@ -799,7 +885,7 @@ class RealDailyBacktestEngine:
         self,
         *,
         venue: PaperTradingVenue,
-        snapshot: dict[str, Any],
+        snapshot: BacktestInitialAccountSnapshot,
     ) -> None:
         cash = self._safe_float(snapshot.get("cash"))
         total_value = self._safe_float(snapshot.get("current_portfolio_value"))
@@ -850,11 +936,11 @@ class RealDailyBacktestEngine:
         *,
         row: Any,
         as_of_date: date,
-    ) -> list[dict[str, Any]]:
+    ) -> list[BacktestPositionLotInput]:
         if not isinstance(row, dict):
             return []
         seat_holdings = row.get("seat_holdings") if isinstance(row.get("seat_holdings"), list) else []
-        out: list[dict[str, Any]] = []
+        out: list[BacktestPositionLotInput] = []
         for holding in seat_holdings:
             if not isinstance(holding, dict):
                 continue

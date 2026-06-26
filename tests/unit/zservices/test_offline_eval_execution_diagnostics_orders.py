@@ -187,3 +187,59 @@ def test_append_paper_trade_fills_to_account_ledger_separates_source_identities(
     assert official["appended"] == 1
     assert replay["appended"] == 1
     assert len(events) == 2
+
+
+def test_append_official_team_plan_fills_dedupes_same_physical_fill_across_windows(tmp_path: Path) -> None:
+    base_dir = tmp_path / "runtime_data" / "accounting"
+    ledger_paths = AccountLedgerPaths(base_dir=base_dir)
+    trade_history = [
+        {
+            "asset_id": "000001.SZ",
+            "executed_quantity": 100.0,
+            "executed_price": 10.0,
+            "execution_time": "2026-01-02T09:30:00",
+            "fees": 0.12,
+            "action": "buy",
+        }
+    ]
+    owner_snapshots_by_date = {
+        "2026-01-02": {
+            "000001.SZ": {
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "policy_scope": "seat",
+            }
+        }
+    }
+
+    first = _append_paper_trade_fills_to_account_ledger(
+        trade_history=trade_history,
+        owner_snapshots_by_date=owner_snapshots_by_date,
+        trader_type="default",
+        epoch={"epoch_id": "epoch_a"},
+        ledger_paths=ledger_paths,
+        source_scope="official_team_plan",
+        source_plan_root="/app/reports/trader_plans",
+        source_plan_identity="official_team_plan|/app/reports/trader_plans|default|2026-01-02",
+    )
+    second = _append_paper_trade_fills_to_account_ledger(
+        trade_history=trade_history,
+        owner_snapshots_by_date=owner_snapshots_by_date,
+        trader_type="default",
+        epoch={"epoch_id": "epoch_a"},
+        ledger_paths=ledger_paths,
+        source_scope="official_team_plan",
+        source_plan_root="/app/reports/trader_plans",
+        source_plan_identity="official_team_plan|/app/reports/trader_plans|default|2026-01-03",
+    )
+
+    ledger = AccountLedger(paths=ledger_paths)
+    events = ledger.load_events()
+
+    assert first["appended"] == 1
+    assert second["appended"] == 0
+    assert second["skipped_existing"] == 1
+    assert len(events) == 1
+    payload = events[0]["payload"]
+    assert payload["source_scope"] == "official_team_plan"
+    assert payload["source_plan_identity"].endswith("|default|2026-01-02")

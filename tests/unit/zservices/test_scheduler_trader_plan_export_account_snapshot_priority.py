@@ -76,6 +76,10 @@ def test_execute_trader_plan_export_prefers_existing_account_snapshot_before_pap
         "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._refresh_held_action_formal_candidate_evidence_after_plan_export",
         lambda *args, **kwargs: None,
     )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._run_accounting_health_gate",
+        lambda **kwargs: {"enabled": True, "status": "ok", "as_of_date": kwargs.get("as_of_date")},
+    )
 
     captured: dict[str, Any] = {}
 
@@ -197,3 +201,61 @@ def test_execute_trader_plan_export_fails_closed_when_formal_account_snapshot_mi
 
     assert ok is False
     assert "account_config_missing" in str(task.error_message or "")
+
+
+def test_execute_trader_plan_export_fails_closed_when_accounting_health_gate_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    monkeypatch.setattr(
+        "zservices.preflight.local_data_coverage_service.ensure_local_stock_daily_covers_trading_day_window",
+        lambda **kwargs: {"status": "ok", "excluded_symbols": []},
+    )
+    monkeypatch.setattr(
+        "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
+        lambda self, *, as_of_date: {
+            "as_of_date": as_of_date,
+            "source": "ssot(runtime_data/accounting)",
+            "total_value": 200000.0,
+            "cash": 200000.0,
+            "available_cash": 200000.0,
+            "positions": {},
+        },
+    )
+
+    def _failed_gate(**kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError(
+            "accounting_health_gate_failed: "
+            f"as_of_date={kwargs.get('as_of_date')} failures=['account_snapshot_seat_cash_by_id_missing']"
+        )
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._run_accounting_health_gate",
+        _failed_gate,
+    )
+
+    def _unexpected_collect_plan_files(**kwargs: Any) -> list[str]:
+        raise AssertionError("should_not_generate_plan_when_accounting_health_gate_fails")
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._collect_plan_files",
+        _unexpected_collect_plan_files,
+    )
+
+    task = DataUpdateTask(
+        task_id="plan_accounting_health_gate_failed",
+        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        metadata={
+            "as_of_date": "2026-06-19",
+            "plan_output_root": "reports/trader_plans",
+            "stock_selection_snapshot_paths": {},
+        },
+    )
+
+    ok = execute_trader_plan_export(_Scheduler(), task, "trace-accounting-health-gate")
+
+    assert ok is False
+    assert "accounting_health_gate_failed" in str(task.error_message or "")
+    assert task.metadata["accounting_health_gate"]["status"] == "fail"

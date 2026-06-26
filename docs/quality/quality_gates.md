@@ -24,6 +24,7 @@
 - 当前 CI strict island：`mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py`。
 - 生产核心 no-regression：`quality_governance_gate` 会单独统计生产代码 strict island，当前最低线为 `66` 个生产模块，避免只用 tests/tools strict 数量冒充生产类型治理进展。
 - 生产核心 true-strict：CI 另跑 `python tools/checks/quality_governance_gate.py --mypy-production-strict-command` 生成的命令；该命令绕开全局 `ignore_errors=True`，当前覆盖 97 个已验证的生产接口/契约/类型边界。
+- 正式账户健康检查：`python tools/checks/accounting_health_check.py --json` 只读检查 `account_epoch` 初始资金、`account_events` 正式物理成交去重、`account_snapshot_last` 的现金/总资产/持仓市值自洽，以及 `seat_ledger_last` 是否保留正式 4 个 named seats。
 - 推进方式：继续扩大 `ignore_errors=False` 的 strict island，优先选择 `tools/checks`、`tools/diagnostics`、`share/contracts`、`share/interfaces`、DI 类型边界、纯函数 helper；每批只把已验证通过的模块纳入 CI 或白名单。
 - 禁止事项：不得为了 mypy 通过而改业务语义、滥用 `Any`、新增无解释 ignore，或把全仓 strict 直接升级为当前硬门禁。
 

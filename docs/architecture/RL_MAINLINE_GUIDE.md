@@ -113,7 +113,7 @@
 - 当前恢复 `/goal` 时，至少要同步 6 条事实：
   - 主研究目标先收口到“先做出同窗、同语义、相对 incumbent 结构性更优、可晋级的 challenger”，`3.5%` 仍保留为中期 research 目标，不再压过 challenger-first 主目标。
   - 现任冠军与 challenger 的公平 compare，统一使用最近连续交易日 `25d`、`alignment_mode=formal-current`。
-  - 当前正式主收益门只认 `rolling_20d_profitability_after_fee_p50`。
+  - 当前正式主收益门只认 `rolling_20d_profitability_after_fee_p50`，且研究链与正式链统一按最近连续交易日 `40d` 内滚动 `20d` 费后收益分布的 `p50` 计算。
   - `rolling_20d_profitability_after_fee.mean` 已退役，不再作为主读法、常规读板或默认 compare 指标。
   - `20d total_return` 已退出主读法，不再把 incumbent 历史 `20d` 结果当永久公平基线。
   - `explorer` 是当前 4 个 trader 里的最弱项，恢复 `/goal` 时默认优先聚焦 `explorer challenger-first` 研究。

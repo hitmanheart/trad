@@ -329,6 +329,52 @@ def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch) -
     assert float(remaining.get("stable") or 0.0) >= 0.0
 
 
+def test_order_builder_sell_proceeds_first_cover_negative_seat_cash(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(
+        m,
+        "try_get_last_close_price",
+        lambda data_manager, symbol, as_of_date: 10.0,
+    )
+
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+    )
+    orders, diag = m.build_executable_orders_from_signals(
+        as_of_date="2026-01-08",
+        cfg=cfg,
+        portfolio={"cash": 10000.0, "total_value": 60000.0},
+        shares_by_symbol={"000001.SZ": 1000.0},
+        signals={
+            "000001.SZ": {"target_position": 0.0, "owner_trader": "stable", "seat_id": "stable"},
+            "000002.SZ": {"target_position": 0.5, "owner_trader": "stable", "seat_id": "stable"},
+        },
+        seat_state_snapshot={
+            "seats": {
+                "stable": {
+                    "owner_trader": "stable",
+                    "status": "active",
+                    "cash": -15000.0,
+                    "approved_buying_power": 0.0,
+                    "deployable_cash": 0.0,
+                    "reserved_cash": 0.0,
+                }
+            }
+        },
+        enable_rebalance=False,
+    )
+
+    actions = [str(row.get("action") or "") for row in orders]
+    assert "sell" in actions
+    assert "buy" not in actions
+    guard = diag.get("seat_budget_guard") if isinstance(diag.get("seat_budget_guard"), dict) else {}
+    offsets = guard.get("negative_cash_offset_by_seat") if isinstance(guard.get("negative_cash_offset_by_seat"), dict) else {}
+    assert float(offsets.get("stable") or 0.0) > 0.0
+
+
 def test_order_builder_does_not_auto_sell_unmentioned_holdings(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 

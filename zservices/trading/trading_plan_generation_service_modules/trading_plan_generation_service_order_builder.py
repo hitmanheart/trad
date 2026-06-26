@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypedDict, cast
 
 _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS = (
     AttributeError,
@@ -19,6 +19,102 @@ _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+
+
+class SeatBudgetDiagnosticsRow(TypedDict, total=False):
+    owner_trader: str | None
+    status: str
+    initial_budget: float
+    source: str
+    approved_buying_power: float | None
+    cash: float | None
+    negative_cash_offset: float
+    deployable_cash: float | None
+    reserved_cash: float | None
+    constraints_applied: list[object]
+
+
+class SeatBudgetStateDiagnostics(TypedDict, total=False):
+    enabled: bool
+    seats: dict[str, SeatBudgetDiagnosticsRow]
+    facts_only: bool
+    constraint_role: str
+    consumer: str
+    boundary_read: str
+    reason: str
+    remaining_by_seat: dict[str, float]
+    negative_cash_offset_by_seat: dict[str, float]
+
+
+class RiskTradePermissions(TypedDict):
+    allow_new_buy: bool
+    allow_reduce_sell: bool
+    allow_hold: bool
+    permission_mode: str
+
+
+class ExecutableOrdersSummary(TypedDict, total=False):
+    status: str
+    reason_code: str
+    reason: str
+    order_count: int
+    missing_price_count: int
+    cash_before: float | None
+    cash_after: float | None
+    decision_value: float | None
+    buy_order_count: int
+    sell_order_count: int
+    buy_value_total: float
+    sell_value_total: float
+    transaction_cost_estimate_total: float
+    buy_value_ratio_of_decision_value: float | None
+    gross_turnover_ratio_of_decision_value: float | None
+    facts_only: bool
+
+
+class ExecutableOrderRow(TypedDict, total=False):
+    symbol: str
+    action: str
+    action_type: str
+    quantity: int
+    price: float | None
+    value: float
+    lot_size: int
+    transaction_cost_estimate: float
+    source: str
+    owner_trader: str
+    seat_id: str
+    policy_scope: str
+    override_reason: str
+    h3_formal_apply_contract: dict[str, object]
+    h3_formal_apply_contract_status: str
+    h3_formal_apply_contract_mode: str
+    h3_formal_apply_contract_owner: str
+    h3_held_main_decision: dict[str, object]
+    h3_held_main_decision_owner: str
+    h3_held_main_decision_mode: str
+
+
+class ExecutableOrdersDiagnostics(TypedDict, total=False):
+    status: str
+    reason: str
+    lot_size: int
+    signal_count: int
+    order_count: int
+    data_manager: dict[str, object]
+    missing_price_count: int
+    missing_price_preview: list[str]
+    risk_trade_permissions: RiskTradePermissions
+    seat_budget_guard: SeatBudgetStateDiagnostics
+    summary: ExecutableOrdersSummary
+    cash_before: float | None
+    cash_after: float | None
+    decision_value: float
+    buy_order_count: int
+    sell_order_count: int
+    buy_value_total: float
+    sell_value_total: float
+    transaction_cost_estimate_total: float
 
 
 def _safe_float(value: object) -> float | None:
@@ -32,13 +128,14 @@ def _safe_float(value: object) -> float | None:
 
 def _build_seat_budget_state(
     seat_state_snapshot: dict[str, Any] | None,
-) -> tuple[dict[str, float], dict[str, str], dict[str, str], dict[str, Any]]:
+) -> tuple[dict[str, float], dict[str, float], dict[str, str], dict[str, str], dict[str, SeatBudgetDiagnosticsRow]]:
     snapshot = seat_state_snapshot if isinstance(seat_state_snapshot, dict) else {}
     raw_seats = snapshot.get("seats") if isinstance(snapshot.get("seats"), dict) else {}
     budgets: dict[str, float] = {}
+    negative_offsets: dict[str, float] = {}
     sources: dict[str, str] = {}
     owner_alias: dict[str, str] = {}
-    diag: dict[str, Any] = {}
+    diag: dict[str, SeatBudgetDiagnosticsRow] = {}
 
     for seat_id_raw, row_raw in raw_seats.items():
         seat_id = str(seat_id_raw or "").strip()
@@ -50,6 +147,7 @@ def _build_seat_budget_state(
         approved = _safe_float(row.get("approved_buying_power"))
         deployable = _safe_float(row.get("deployable_cash"))
         reserved = _safe_float(row.get("reserved_cash"))
+        cash = _safe_float(row.get("cash"))
 
         if owner_trader:
             owner_alias[owner_trader] = seat_id
@@ -73,6 +171,7 @@ def _build_seat_budget_state(
                 source = "deployable_cash"
 
         budgets[seat_id] = float(max(0.0, budget))
+        negative_offsets[seat_id] = float(max(0.0, -(cash or 0.0)))
         sources[seat_id] = str(source)
         diag[seat_id] = {
             "owner_trader": owner_trader or None,
@@ -80,12 +179,14 @@ def _build_seat_budget_state(
             "initial_budget": float(max(0.0, budget)),
             "source": str(source),
             "approved_buying_power": approved,
+            "cash": cash,
+            "negative_cash_offset": float(max(0.0, -(cash or 0.0))),
             "deployable_cash": deployable,
             "reserved_cash": reserved,
             "constraints_applied": list(row.get("constraints_applied") or []),
         }
 
-    return budgets, sources, owner_alias, diag
+    return budgets, negative_offsets, sources, owner_alias, diag
 
 
 def _resolve_signal_seat_id(
@@ -106,7 +207,7 @@ def _resolve_signal_seat_id(
     return None
 
 
-def _extract_risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> dict[str, Any]:
+def _extract_risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> RiskTradePermissions:
     if not isinstance(risk_hard_limits, dict) or not risk_hard_limits:
         return {
             "allow_new_buy": True,
@@ -146,7 +247,7 @@ def _extract_risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> 
     }
 
 
-def _build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
+def _build_executable_orders_summary(diag: dict[str, Any]) -> ExecutableOrdersSummary:
     """Build a stable, facts-only summary for executable order conversion diagnostics.
 
     This is intended for UI display and quick debugging. It MUST NOT affect behavior.
@@ -238,7 +339,7 @@ def _build_executable_orders_from_signals(
     seat_state_snapshot: dict[str, Any] | None = None,
     risk_hard_limits: dict[str, Any] | None = None,
     enable_rebalance: bool = False,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+) -> tuple[list[ExecutableOrderRow], ExecutableOrdersDiagnostics]:
     """Build executable A-share orders (100-share lots) from replayable signals.
 
     Contract:
@@ -271,7 +372,7 @@ def _build_executable_orders_from_signals(
     }
     if not signals:
         diag["reason"] = "no_signals"
-        return [], diag
+        return [], cast(ExecutableOrdersDiagnostics, diag)
 
     try:
         from datetime import date as _date, datetime as _dt, timedelta as _timedelta
@@ -281,7 +382,7 @@ def _build_executable_orders_from_signals(
         from zinfra.persistence.structures import Signal
     except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS as exc:
         diag["reason"] = f"import_error: {exc}"
-        return [], diag
+        return [], cast(ExecutableOrdersDiagnostics, diag)
 
     try:
         dm = get_unified_data_manager()
@@ -292,7 +393,7 @@ def _build_executable_orders_from_signals(
     diag["data_manager"] = {"reason": dm_reason}
     if dm is None:
         diag["reason"] = "data_manager_missing"
-        return [], diag
+        return [], cast(ExecutableOrdersDiagnostics, diag)
 
     # Build latest market snapshot for symbols we may trade (signals + current holdings).
     syms: list[str] = dedup_keep_order(
@@ -607,7 +708,7 @@ def _build_executable_orders_from_signals(
 
     if not sig_objs:
         diag["reason"] = "no_valid_signals"
-        return [], diag
+        return [], cast(ExecutableOrdersDiagnostics, diag)
 
     converter = SignalConverter(min_trade_value=200.0)
 
@@ -667,7 +768,7 @@ def _build_executable_orders_from_signals(
         from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingTrade
     except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS as exc:
         diag["reason"] = f"import_error: {exc}"
-        return [], diag
+        return [], cast(ExecutableOrdersDiagnostics, diag)
 
     # Facts-only: order sizing should be cash-feasible under the configured cost model.
     # SignalConverter uses a 1% cash buffer for buys; here we additionally ensure that
@@ -687,9 +788,13 @@ def _build_executable_orders_from_signals(
     diag.setdefault("seat_budget_buy_qty_adjusted_count", 0)
     diag.setdefault("seat_budget_buy_qty_blocked_count", 0)
     diag.setdefault("seat_budget_buy_qty_adjusted_preview", [])
-    seat_budget_remaining, seat_budget_sources, seat_owner_alias, seat_budget_diag = _build_seat_budget_state(
-        seat_state_snapshot
-    )
+    (
+        seat_budget_remaining,
+        seat_negative_cash_offset,
+        seat_budget_sources,
+        seat_owner_alias,
+        seat_budget_diag,
+    ) = _build_seat_budget_state(seat_state_snapshot)
     if seat_budget_diag:
         diag["seat_budget_guard"] = {
             "enabled": True,
@@ -852,10 +957,21 @@ def _build_executable_orders_from_signals(
             )
             pt.update_on_fill(trade)
             if signal_seat_id and signal_seat_id in seat_budget_remaining:
-                net_cash_flow = float(value) + float(fee) if side_s == "buy" else -float(value) + float(fee)
-                seat_budget_remaining[signal_seat_id] = float(
-                    max(0.0, float(seat_budget_remaining.get(signal_seat_id) or 0.0) - net_cash_flow)
-                )
+                if side_s == "buy":
+                    net_cash_flow = float(value) + float(fee)
+                    seat_budget_remaining[signal_seat_id] = float(
+                        max(0.0, float(seat_budget_remaining.get(signal_seat_id) or 0.0) - net_cash_flow)
+                    )
+                else:
+                    sell_proceeds = float(max(0.0, float(value) - float(fee)))
+                    offset_before = float(seat_negative_cash_offset.get(signal_seat_id) or 0.0)
+                    offset_after = float(max(0.0, offset_before - sell_proceeds))
+                    seat_negative_cash_offset[signal_seat_id] = offset_after
+                    released_budget = float(max(0.0, sell_proceeds - offset_before))
+                    if released_budget > 0.0:
+                        seat_budget_remaining[signal_seat_id] = float(
+                            max(0.0, float(seat_budget_remaining.get(signal_seat_id) or 0.0) + released_budget)
+                        )
         except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
             continue
 
@@ -863,8 +979,7 @@ def _build_executable_orders_from_signals(
         diag["cash_after"] = float(getattr(pt, "get_cash", lambda: 0.0)())
     except (AttributeError, TypeError, ValueError, OverflowError):
         diag["cash_after"] = None
-
-    orders: list[dict[str, Any]] = []
+    orders: list[ExecutableOrderRow] = []
     for r in reqs:
         try:
             sym = str(getattr(r, "asset_id", "") or "")
@@ -897,7 +1012,7 @@ def _build_executable_orders_from_signals(
                 if isinstance(signal_meta.get("h3_held_main_decision"), dict)
                 else {}
             )
-            order_row = {
+            order_row: dict[str, object] = {
                 "symbol": sym,
                 "action": action,
                 "action_type": action,
@@ -935,7 +1050,7 @@ def _build_executable_orders_from_signals(
                 order_row["h3_held_main_decision_mode"] = str(
                     h3_held_main_decision.get("mode") or ""
                 )
-            orders.append(order_row)
+            orders.append(cast(ExecutableOrderRow, order_row))
         except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
             continue
 
@@ -963,6 +1078,9 @@ def _build_executable_orders_from_signals(
         diag["seat_budget_guard"]["remaining_by_seat"] = {
             str(seat_id): float(remaining) for seat_id, remaining in seat_budget_remaining.items()
         }
+        diag["seat_budget_guard"]["negative_cash_offset_by_seat"] = {
+            str(seat_id): float(offset) for seat_id, offset in seat_negative_cash_offset.items()
+        }
 
     diag["status"] = "success"
     diag["order_count"] = int(len(orders))
@@ -971,4 +1089,4 @@ def _build_executable_orders_from_signals(
         diag["summary"] = build_executable_orders_summary(diag)
     except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
         pass
-    return orders, diag
+    return orders, cast(ExecutableOrdersDiagnostics, diag)

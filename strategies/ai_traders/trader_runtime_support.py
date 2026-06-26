@@ -8,9 +8,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
+
+from .trader_runtime_contracts import (
+    TraderLearningFieldsPayload,
+    TraderRuntimeStatusPayload,
+    TraderSignalPayload,
+    TraderTechnicalFeatureSnapshot,
+)
 
 LEARNING_FIELDS_SHADOW_FILENAME = "learning_fields_shadow.json"
 
@@ -138,24 +145,24 @@ def compute_named_seat_current_position_ratio(*, current_symbol_position: dict[s
     return float(min(1.0, max(0.0, current_market_value / total_seat_capital)))
 
 
-def attach_named_seat_state_features(signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None, seat_id: str) -> dict[str, Any]:
+def attach_named_seat_state_features(signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None, seat_id: str) -> TraderSignalPayload:
     out = dict(signal or {}) if isinstance(signal, dict) else {}
     if not out:
-        return signal if isinstance(signal, dict) else {}
+        return cast(TraderSignalPayload, signal if isinstance(signal, dict) else {})
     features = extract_named_seat_feature_snapshot(portfolio_context, seat_id)
     if features:
         out["seat_state_features"] = dict(features)
-    return out
+    return cast(TraderSignalPayload, out)
 
 
-def apply_buy_side_seat_state(signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None, seat_id: str) -> dict[str, Any]:
+def apply_buy_side_seat_state(signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None, seat_id: str) -> TraderSignalPayload:
     seat_state = extract_named_seat_state(portfolio_context, seat_id)
     if not isinstance(signal, dict) or not isinstance(seat_state, dict) or not seat_state:
-        return signal
+        return cast(TraderSignalPayload, signal)
 
     action = str(signal.get("action") or "hold").lower()
     if action != "buy":
-        return signal
+        return cast(TraderSignalPayload, signal)
 
     status = str(seat_state.get("status") or "").strip().lower()
     constraints = [str(x) for x in (seat_state.get("constraints_applied") or []) if str(x)]
@@ -191,7 +198,7 @@ def apply_buy_side_seat_state(signal: dict[str, Any], *, portfolio_context: dict
         out["approved_buying_power"] = float(approved_buying_power)
         out["sellable_symbol_count"] = int(sellable_symbol_count)
         out["locked_symbol_count"] = int(locked_symbol_count)
-        return out
+        return cast(TraderSignalPayload, out)
 
     current_symbol_position = out.get("current_symbol_position") if isinstance(out.get("current_symbol_position"), dict) else {}
     current_position_ratio = 0.0
@@ -225,7 +232,7 @@ def apply_buy_side_seat_state(signal: dict[str, Any], *, portfolio_context: dict
         out["approved_buying_power"] = float(approved_buying_power)
         out["sellable_symbol_count"] = int(sellable_symbol_count)
         out["locked_symbol_count"] = int(locked_symbol_count)
-        return out
+        return cast(TraderSignalPayload, out)
 
     base_confidence = float(max(0.0, min(1.0, _seat_safe_float(out.get("confidence"), 0.0))))
     confidence_scale = 1.0 if status == "active" else float(0.65 + 0.35 * buy_power_ratio)
@@ -246,7 +253,7 @@ def apply_buy_side_seat_state(signal: dict[str, Any], *, portfolio_context: dict
     out["sellable_symbol_count"] = int(sellable_symbol_count)
     out["locked_symbol_count"] = int(locked_symbol_count)
     out.pop("last_price", None)
-    return out
+    return cast(TraderSignalPayload, out)
 
 
 def _safe_last_scalar(series: pd.Series | None, default: float = 0.0) -> float:
@@ -275,7 +282,7 @@ def build_technical_feature_snapshot(
     *,
     portfolio_context: dict[str, Any] | None = None,
     trader_id: str | None = None,
-) -> dict[str, Any]:
+) -> TraderTechnicalFeatureSnapshot:
     _ = trader_id
     payload = ohlcv if isinstance(ohlcv, pd.DataFrame) else None
     if payload is None or payload.empty or "close" not in payload.columns:
@@ -320,7 +327,7 @@ def build_technical_feature_snapshot(
     last_volume_ma5 = _safe_last_scalar(volume_ma5)
     last_volume_ma10 = _safe_last_scalar(volume_ma10)
 
-    out = {
+    out: dict[str, Any] = {
         "feature_version": "technical_feature_snapshot_v1",
         "bar_count": int(len(df)),
         "close": float(last_close),
@@ -353,6 +360,8 @@ def build_technical_feature_snapshot(
             out["sector_count"] = int(_seat_safe_float(last_row.get("sector_count"), 0.0))
         if "industry_net_amount" in df.columns:
             out["industry_net_amount"] = float(_seat_safe_float(last_row.get("industry_net_amount"), 0.0))
+        if "industry_net_amount_rate" in df.columns:
+            out["industry_net_amount_rate"] = float(_seat_safe_float(last_row.get("industry_net_amount_rate"), 0.0))
         if "industry_flow_balance_ratio" in df.columns:
             out["industry_flow_balance_ratio"] = float(
                 _seat_safe_float(last_row.get("industry_flow_balance_ratio"), 0.0)
@@ -363,6 +372,8 @@ def build_technical_feature_snapshot(
             )
         if "concept_net_amount" in df.columns:
             out["concept_net_amount"] = float(_seat_safe_float(last_row.get("concept_net_amount"), 0.0))
+        if "concept_net_amount_rate" in df.columns:
+            out["concept_net_amount_rate"] = float(_seat_safe_float(last_row.get("concept_net_amount_rate"), 0.0))
         if "concept_flow_balance_ratio" in df.columns:
             out["concept_flow_balance_ratio"] = float(
                 _seat_safe_float(last_row.get("concept_flow_balance_ratio"), 0.0)
@@ -397,7 +408,7 @@ def build_technical_feature_snapshot(
         out["market_env_confidence"] = float(_seat_safe_float(market_env_snapshot.get("confidence"), 0.0))
         out["market_trend_strength"] = float(_seat_safe_float(market_env_snapshot.get("trend_strength"), 0.0))
 
-    return out
+    return cast(TraderTechnicalFeatureSnapshot, out)
 
 
 def try_load_json_dict(path: Path) -> dict[str, Any] | None:
@@ -514,7 +525,7 @@ def build_learning_fields_output(
     ohlcv: pd.DataFrame,
     portfolio_context: dict[str, Any] | None = None,
     candidate: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+) -> TraderLearningFieldsPayload:
     out: dict[str, Any] = {}
     tech_snapshot = build_technical_feature_snapshot(ohlcv, portfolio_context=portfolio_context, trader_id=trader_type)
     if tech_snapshot:
@@ -522,23 +533,23 @@ def build_learning_fields_output(
 
     symbol = extract_symbol_from_ohlcv(ohlcv)
     if not symbol:
-        return out
+        return cast(TraderLearningFieldsPayload, out)
     if not isinstance(candidate, dict) or not candidate:
-        return out
+        return cast(TraderLearningFieldsPayload, out)
 
     artifact_path = Path(str(candidate.get("artifact_path") or ""))
     artifact = try_load_json_dict(artifact_path)
     if not isinstance(artifact, dict):
-        return out
+        return cast(TraderLearningFieldsPayload, out)
     if str(artifact.get("mode") or "") != "shadow":
-        return out
+        return cast(TraderLearningFieldsPayload, out)
     if str(artifact.get("trader_type") or "").strip().lower() not in {"", str(trader_type or "").strip().lower()}:
-        return out
+        return cast(TraderLearningFieldsPayload, out)
 
     by_symbol = artifact.get("symbols") if isinstance(artifact.get("symbols"), dict) else {}
     row = by_symbol.get(str(symbol)) if isinstance(by_symbol, dict) else None
     if not isinstance(row, dict):
-        return out
+        return cast(TraderLearningFieldsPayload, out)
 
     try:
         intended = row.get("local_intended_target_position_before_position_sizing")
@@ -559,7 +570,7 @@ def build_learning_fields_output(
         out["training_run_id"] = run_id
     if manifest_path:
         out["training_manifest_path"] = manifest_path
-    return out
+    return cast(TraderLearningFieldsPayload, out)
 
 
 def build_runtime_status_summary(
@@ -572,7 +583,7 @@ def build_runtime_status_summary(
     is_trained: bool | None = None,
     enable_fundamental: bool | None = None,
     extras: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+) -> TraderRuntimeStatusPayload:
     out: dict[str, Any] = {
         "strategy_name": str(strategy_name or ""),
         "training_entry_boundary": str(training_entry_boundary or ""),
@@ -588,4 +599,4 @@ def build_runtime_status_summary(
         out["enable_fundamental"] = bool(enable_fundamental)
     if isinstance(extras, dict):
         out.update(extras)
-    return out
+    return cast(TraderRuntimeStatusPayload, out)

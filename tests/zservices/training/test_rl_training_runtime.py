@@ -14,6 +14,7 @@ from zservices.training.rl_training_runtime import (
 )
 from zservices.training.rl_training_runtime_metadata import _apply_completed_manifest_metadata
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
+from zservices.training.rl_training_runtime_incumbent import _hydrate_incumbent_candidate
 from zservices.training.rl_training_runtime_promotion import (
     _apply_training_model_gate as _apply_training_model_gate_impl,
     _build_model_gate_metric_breakdown as _build_model_gate_metric_breakdown_impl,
@@ -22,6 +23,10 @@ from zservices.training.rl_training_runtime_promotion import (
     _resolve_gate_rolling_20d_profitability_after_fee,
     _resolve_recent_profitability_metric,
     _resolve_window_eval_summary,
+)
+from zservices.training.rl_training_runtime_eval import (
+    _build_rolling_20d_profitability_after_fee_payload,
+    _normalize_rolling_20d_profitability_after_fee_summary,
 )
 
 
@@ -811,6 +816,96 @@ def test_resolve_gate_rolling_20d_profitability_after_fee_ignores_legacy_eq20() 
     assert source == "rolling_20d_profitability_after_fee_missing"
 
 
+def test_build_rolling_20d_profitability_after_fee_payload_uses_recent_40d_horizon() -> None:
+    daily_path = [0.0] * 20 + [0.01] * 20 + [0.02] * 20
+    payload = _build_rolling_20d_profitability_after_fee_payload(
+        metrics_list=[{"daily_profitability_after_fee_path": daily_path}]
+    )
+
+    assert payload["window_days"] == 20
+    assert payload["recent_horizon_window_days"] == 40
+    assert payload["sample_count"] == 21
+    assert payload["p50"] == pytest.approx(0.00990099009900991)
+    assert payload["p75"] == pytest.approx(0.00990099009900991)
+
+
+def test_normalize_rolling_20d_profitability_after_fee_summary_recomputes_legacy_long_horizon_payload() -> None:
+    legacy_summary = {
+        "rolling_20d_profitability_after_fee": {
+            "window_days": 20,
+            "sample_count": 41,
+            "p50": 0.0,
+            "source": "episode_metrics.daily_profitability_after_fee_path",
+            "status": "ready",
+        },
+        "rolling_20d_profitability_after_fee_p50": 0.0,
+        "episode_metrics": [
+            {
+                "daily_profitability_after_fee_path": [0.0] * 20 + [0.01] * 20 + [0.02] * 20,
+            }
+        ],
+    }
+
+    normalized = _normalize_rolling_20d_profitability_after_fee_summary(summary=legacy_summary)
+
+    payload = normalized["rolling_20d_profitability_after_fee"]
+    assert payload["recent_horizon_window_days"] == 40
+    assert payload["sample_count"] == 21
+    assert normalized["rolling_20d_profitability_after_fee_p50"] == pytest.approx(0.00990099009900991)
+    assert normalized["rolling_20d_profitability_after_fee_source"] == "episode_metrics.daily_profitability_after_fee_path"
+
+
+def test_hydrate_incumbent_candidate_recomputes_recent_40d_p50_from_eval_metrics() -> None:
+    manifest = {
+        "metrics": {
+            "compare": {
+                "challenger_summary": {
+                    "rolling_20d_profitability_after_fee": {
+                        "window_days": 20,
+                        "sample_count": 41,
+                        "p50": 0.0,
+                        "source": "episode_metrics.daily_profitability_after_fee_path",
+                        "status": "ready",
+                    },
+                    "rolling_20d_profitability_after_fee_p50": 0.0,
+                }
+            },
+            "eval": {
+                "episode_metrics": [
+                    {
+                        "daily_profitability_after_fee_path": [0.0] * 20 + [0.01] * 20 + [0.02] * 20,
+                    }
+                ]
+            },
+        }
+    }
+
+    hydrated = _hydrate_incumbent_candidate(
+        {
+            "artifact_id": "rl_explorer_legacy",
+            "manifest_path": "ignored.json",
+            "summary": {
+                "rolling_20d_profitability_after_fee": {
+                    "window_days": 20,
+                    "sample_count": 41,
+                    "p50": 0.0,
+                    "source": "episode_metrics.daily_profitability_after_fee_path",
+                    "status": "ready",
+                },
+                "rolling_20d_profitability_after_fee_p50": 0.0,
+            },
+        },
+        read_json_dict_fn=lambda _path: manifest,
+        diagnostic_exceptions=(),
+    )
+
+    assert hydrated is not None
+    payload = hydrated["summary"]["rolling_20d_profitability_after_fee"]
+    assert payload["recent_horizon_window_days"] == 40
+    assert payload["sample_count"] == 21
+    assert hydrated["summary"]["rolling_20d_profitability_after_fee_p50"] == pytest.approx(0.00990099009900991)
+
+
 def test_build_post_eval_gate_and_compare_payloads_includes_recent_horizon_fields() -> None:
     (
         quality_passed,
@@ -945,7 +1040,7 @@ def test_build_post_eval_gate_and_compare_payloads_includes_recent_horizon_field
     assert challenger_compare_summary["trader_window_band_eval_summaries"] == {}
     assert "avg_monthly_return_20d" not in challenger_compare_summary
     assert "long_horizon_window_days" not in challenger_compare_summary
-    assert challenger_compare_summary["recent_horizon_window_days"] == 120
+    assert challenger_compare_summary["recent_horizon_window_days"] == 40
     assert challenger_compare_summary["recent_compare_status"] == "ready"
     trader_window_summaries = challenger_compare_summary["trader_window_eval_summaries"]
     assert trader_window_summaries["window_10d"]["window_days"] == 10

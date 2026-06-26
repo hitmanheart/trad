@@ -35,6 +35,7 @@ from strategies.ai_traders.expert_contracts import (
     PerformanceFeedback,
     create_expert_prediction,
 )
+from strategies.ai_traders.trader_runtime_contracts import TraderRuntimeStatusPayload
 from strategies.ai_traders.trader_runtime_support import (
     build_runtime_status_summary,
 )
@@ -714,7 +715,7 @@ class BaseEnvTrader(IExpertModel):
             logger.error("交易器 %s 模型删除失败: %s", self.trader_id, e)
             return False
 
-    def get_status(self) -> dict[str, Any]:
+    def get_status(self) -> TraderRuntimeStatusPayload:
         """获取统一状态摘要。
 
         说明：
