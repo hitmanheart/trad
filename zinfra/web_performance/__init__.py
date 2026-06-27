@@ -23,20 +23,13 @@ __all__ = [
 ]
 
 
-class _PerformanceManagerHolder:
-    manager: WebPerformanceManager | None = None
-
-
-_PERFORMANCE_MANAGER_HOLDER = _PerformanceManagerHolder()
-
-
 def get_web_performance_manager() -> WebPerformanceManager:
     """Return a singleton of WebPerformanceManager (lazy import)."""
-    if _PERFORMANCE_MANAGER_HOLDER.manager is None:
-        from .core_engine.web_performance_manager import WebPerformanceManager
+    from .core_engine.web_performance_manager import (
+        get_web_performance_manager as _get_web_performance_manager,
+    )
 
-        _PERFORMANCE_MANAGER_HOLDER.manager = WebPerformanceManager()
-    return _PERFORMANCE_MANAGER_HOLDER.manager
+    return _get_web_performance_manager()
 
 
 def get_unified_refresh_manager(config: dict[str, object] | None = None) -> UnifiedRefreshManager:

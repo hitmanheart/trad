@@ -48,9 +48,6 @@ if not any(os.getenv(name) for name in ("TRAD_DATA_DIR", "TEST_DATA_DIR", "DATA_
 # ruff: noqa: E402
 
 from tests.fixtures.coverage_cleanup import cleanup_invalid_coverage_fragments
-from tests.test_container_manager import ContainerContext, create_isolated_container
-from tests.test_data_generator import BusinessDataGenerator, TestDataFactory
-from tests.test_state_manager import TestContext, get_test_state_manager
 from zinfra.config.mongo_settings import resolve_mongo_db_name, resolve_mongo_uri
 from zinfra.config.redis_settings import resolve_redis_db, resolve_redis_host, resolve_redis_port
 
@@ -169,7 +166,7 @@ def event_loop() -> Iterator[asyncio.AbstractEventLoop]:
 
 
 @pytest.fixture(scope="function", autouse=True)
-def isolated_test_environment(request: pytest.FixtureRequest) -> Iterator[TestContext]:
+def isolated_test_environment(request: pytest.FixtureRequest) -> Iterator[object]:
     """Automatic isolated test environment fixture
 
     Provide completely isolated environment for each test function:
@@ -177,6 +174,8 @@ def isolated_test_environment(request: pytest.FixtureRequest) -> Iterator[TestCo
     - Clear all caches
     - Ensure state isolation between tests
     """
+    from tests.test_state_manager import get_test_state_manager
+
     test_name = request.node.name
     state_manager = get_test_state_manager()
 
@@ -185,7 +184,7 @@ def isolated_test_environment(request: pytest.FixtureRequest) -> Iterator[TestCo
 
 
 @pytest.fixture(scope="function")
-def clean_database(request: pytest.FixtureRequest) -> Iterator[ContainerContext]:
+def clean_database(request: pytest.FixtureRequest) -> Iterator[object]:
     """Clean database fixture
 
     Provide independent database container for tests that need database:
@@ -193,6 +192,8 @@ def clean_database(request: pytest.FixtureRequest) -> Iterator[ContainerContext]
     - Complete isolation between tests
     - Automatic resource cleanup
     """
+    from tests.test_container_manager import create_isolated_container
+
     test_name = request.node.name
 
     with create_isolated_container(test_name) as context:
@@ -205,6 +206,8 @@ def reset_singletons() -> Iterator[None]:
 
     Explicitly reset all singleton instances, for tests that need specific singleton states
     """
+    from tests.test_state_manager import get_test_state_manager
+
     state_manager = get_test_state_manager()
 
     # Reset before test
@@ -256,12 +259,16 @@ def test_config() -> dict[str, object]:
 @pytest.fixture
 def business_data_generator() -> object:
     """Business data generator fixture"""
+    from tests.test_data_generator import BusinessDataGenerator
+
     return BusinessDataGenerator(seed=42)
 
 
 @pytest.fixture
 def complete_workflow_data() -> dict[str, object]:
     """Complete workflow test data"""
+    from tests.test_data_generator import TestDataFactory
+
     if hasattr(TestDataFactory, "create_complete_workflow_data"):
         return TestDataFactory.create_complete_workflow_data()
     return {
@@ -276,6 +283,8 @@ def complete_workflow_data() -> dict[str, object]:
 @pytest.fixture
 def performance_test_data() -> dict[str, object]:
     """Performance test data"""
+    from tests.test_data_generator import TestDataFactory
+
     if hasattr(TestDataFactory, "create_performance_test_data"):
         return TestDataFactory.create_performance_test_data("medium")
     return {

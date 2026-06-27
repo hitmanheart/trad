@@ -78,6 +78,7 @@
     - 统一人话口径：
       - `pytest -q` = 正式默认验收（保留默认 coverage / branch 统计）
       - `pytest -q -o addopts='' <tests>` = 小批量快速验证（关闭默认 coverage 总账，只适合局部改动）
+      - `python tools/checks/run_test_profile.py <smoke|unit-core|unit-fast|service-heavy|full-collect|all-no-cov>` = 分层快速反馈入口；默认关闭 coverage，不能冒充正式全量质量门禁
   - `market12 / market4_probe` 决策结论、当前 LGBM 阶段收口与相关历史追溯，统一看上面的"归档追溯入口"；这里仅保留当前正式口径与版本纪律
   - 当前交易能力增强与 RL 职责收口入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
   - RL 职责迁移状态核对表（重要，避免把只读诊断误当正式能力）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
@@ -384,6 +385,7 @@
   - `trad_data/loader/data_loader.py`（生产仍在用）
 ## 5) 质量闸门（容器内执行）
 - 正式默认验收：Docker/app 内 `pytest -q`，保留 `pytest.ini` 的 timeout / coverage / branch 统计；小改动可先跑目标 ruff、目标 pytest 子集与 diff-check，但不能把子集冒充全量质量闸门。
+- 分层快速反馈：Docker/app 内 `python tools/checks/run_test_profile.py --list` 查看可用 profile；`smoke / unit-core / unit-fast / service-heavy / full-collect / all-no-cov` 默认关闭 coverage，只用于提速定位和日常反馈，正式结论仍以 `pytest -q` 或明确的目标测试组合为准。
 - 代码卫生：语法、ruff、changed-files hygiene、mypy 迁移期口径和 coverage/shadow 细则以 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 为准；README 不再重复维护长命令。
 - mypy 当前仍是迁移期门禁：根目录 `mypy.ini` 仍设置 `ignore_errors = True` 并临时禁用部分错误码，CI 只验证已声明 strict island，不能视为全仓 strict 类型质量证明。
 - 周末证据链快速自检是 facts-only，用于验证 `offline_eval -> promotion_evidence -> paper lane` 建议链路；具体入口看 `tools/readme-tools.md`。

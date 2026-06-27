@@ -747,15 +747,14 @@ class PerformanceAnalyzer:
             del self._analysis_cache[key]
 
 
-class _PerformanceAnalyzerHolder:
-    analyzer: PerformanceAnalyzer | None = None
-
-
-_PERFORMANCE_ANALYZER_HOLDER = _PerformanceAnalyzerHolder()
+_PERFORMANCE_ANALYZER_KEY = "zinfra.web_performance.PerformanceAnalyzer"
 
 
 def get_performance_analyzer() -> PerformanceAnalyzer:
     """获取性能分析器的单例实例"""
-    if _PERFORMANCE_ANALYZER_HOLDER.analyzer is None:
-        _PERFORMANCE_ANALYZER_HOLDER.analyzer = PerformanceAnalyzer()
-    return _PERFORMANCE_ANALYZER_HOLDER.analyzer
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
+
+    return get_or_register_singleton(
+        _PERFORMANCE_ANALYZER_KEY,
+        PerformanceAnalyzer,
+    )

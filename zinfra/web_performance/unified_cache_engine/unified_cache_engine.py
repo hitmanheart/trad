@@ -689,30 +689,28 @@ class UnifiedCacheEngine:
             return list(self._cache_configs.values())
 
 
-class _UnifiedCacheEngineHolder:
-    engine: UnifiedCacheEngine | None = None
-
-
-_UNIFIED_CACHE_ENGINE_HOLDER = _UnifiedCacheEngineHolder()
-_unified_cache_engine_lock = threading.RLock()
+_UNIFIED_CACHE_ENGINE_KEY = "zinfra.web_performance.UnifiedCacheEngine"
 
 
 def get_unified_cache_engine() -> UnifiedCacheEngine:
     """获取统一缓存引擎的全局实例"""
-    if _UNIFIED_CACHE_ENGINE_HOLDER.engine is None:
-        with _unified_cache_engine_lock:
-            if _UNIFIED_CACHE_ENGINE_HOLDER.engine is None:
-                _UNIFIED_CACHE_ENGINE_HOLDER.engine = UnifiedCacheEngine()
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
 
-    return _UNIFIED_CACHE_ENGINE_HOLDER.engine
+    return get_or_register_singleton(
+        _UNIFIED_CACHE_ENGINE_KEY,
+        UnifiedCacheEngine,
+    )
 
 
 def reset_unified_cache_engine() -> None:
     """重置统一缓存引擎实例（主要用于测试）"""
-    with _unified_cache_engine_lock:
-        if _UNIFIED_CACHE_ENGINE_HOLDER.engine is not None:
-            _UNIFIED_CACHE_ENGINE_HOLDER.engine.clear()
-        _UNIFIED_CACHE_ENGINE_HOLDER.engine = None
+    from zinfra.web_performance.di_singletons import reset_singleton
+
+    reset_singleton(
+        _UNIFIED_CACHE_ENGINE_KEY,
+        UnifiedCacheEngine,
+        cleanup=lambda engine: engine.clear(),
+    )
 
 
 class PersistentCacheBackendImpl(PersistentCacheBackend):

@@ -482,19 +482,11 @@ class CacheMonitor:
         return "\n".join(lines)
 
 
-class _CacheMonitorHolder:
-    monitor: CacheMonitor | None = None
-
-
-_CACHE_MONITOR_HOLDER = _CacheMonitorHolder()
-_monitor_lock = threading.Lock()
+_CACHE_MONITOR_KEY = "zinfra.web_performance.CacheMonitor"
 
 
 def get_cache_monitor() -> CacheMonitor:
     """获取全局缓存监控器实例（单例模式）"""
-    if _CACHE_MONITOR_HOLDER.monitor is None:
-        with _monitor_lock:
-            if _CACHE_MONITOR_HOLDER.monitor is None:
-                _CACHE_MONITOR_HOLDER.monitor = CacheMonitor()
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
 
-    return _CACHE_MONITOR_HOLDER.monitor
+    return get_or_register_singleton(_CACHE_MONITOR_KEY, CacheMonitor)

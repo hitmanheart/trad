@@ -724,15 +724,14 @@ class OptimizationScheduler:
             self._task_queue.clear()
 
 
-class _OptimizationSchedulerHolder:
-    scheduler: OptimizationScheduler | None = None
-
-
-_OPTIMIZATION_SCHEDULER_HOLDER = _OptimizationSchedulerHolder()
+_OPTIMIZATION_SCHEDULER_KEY = "zinfra.web_performance.OptimizationScheduler"
 
 
 def get_optimization_scheduler() -> OptimizationScheduler:
     """获取优化调度器的单例实例"""
-    if _OPTIMIZATION_SCHEDULER_HOLDER.scheduler is None:
-        _OPTIMIZATION_SCHEDULER_HOLDER.scheduler = OptimizationScheduler()
-    return _OPTIMIZATION_SCHEDULER_HOLDER.scheduler
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
+
+    return get_or_register_singleton(
+        _OPTIMIZATION_SCHEDULER_KEY,
+        OptimizationScheduler,
+    )

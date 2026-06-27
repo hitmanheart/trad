@@ -198,7 +198,12 @@ def test_add_console_handler_logs_failure(
     caplog.set_level(logging.ERROR)
     cfg = log_config.LogConfig()
     monkeypatch.setattr(cfg, "ensure_configured", lambda level=None: True)
-    monkeypatch.setattr(logging, "StreamHandler", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("console boom")))
+    broken_logger = logging.getLogger("demo.logger")
+    monkeypatch.setattr(
+        broken_logger,
+        "addHandler",
+        lambda handler: (_ for _ in ()).throw(OSError("console boom")),
+    )
 
     ok = cfg.add_console_handler("demo.logger")
 

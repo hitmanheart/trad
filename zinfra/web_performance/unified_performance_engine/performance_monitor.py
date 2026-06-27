@@ -639,19 +639,14 @@ class PerformanceMonitor:
                 self.config.alert_thresholds[metric_name] = threshold
 
 
-class _PerformanceMonitorHolder:
-    monitor: PerformanceMonitor | None = None
-
-
-_PERFORMANCE_MONITOR_HOLDER = _PerformanceMonitorHolder()
-_monitor_lock = threading.Lock()
+_PERFORMANCE_MONITOR_KEY = "zinfra.web_performance.PerformanceMonitor"
 
 
 def get_performance_monitor(config: MonitoringConfig | None = None) -> PerformanceMonitor:
     """获取性能监控器单例实例"""
-    if _PERFORMANCE_MONITOR_HOLDER.monitor is None:
-        with _monitor_lock:
-            if _PERFORMANCE_MONITOR_HOLDER.monitor is None:
-                _PERFORMANCE_MONITOR_HOLDER.monitor = PerformanceMonitor(config)
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
 
-    return _PERFORMANCE_MONITOR_HOLDER.monitor
+    return get_or_register_singleton(
+        _PERFORMANCE_MONITOR_KEY,
+        lambda: PerformanceMonitor(config),
+    )

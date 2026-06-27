@@ -631,19 +631,14 @@ class ConfigurationManager:
         # 这里可以添加自定义验证器
 
 
-class _ConfigurationManagerHolder:
-    manager: ConfigurationManager | None = None
-
-
-_CONFIGURATION_MANAGER_HOLDER = _ConfigurationManagerHolder()
-_config_lock = threading.Lock()
+_CONFIGURATION_MANAGER_KEY = "zinfra.web_performance.ConfigurationManager"
 
 
 def get_configuration_manager(config_path: str | None = None) -> ConfigurationManager:
     """获取配置管理器单例实例"""
-    if _CONFIGURATION_MANAGER_HOLDER.manager is None:
-        with _config_lock:
-            if _CONFIGURATION_MANAGER_HOLDER.manager is None:
-                _CONFIGURATION_MANAGER_HOLDER.manager = ConfigurationManager(config_path)
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
 
-    return _CONFIGURATION_MANAGER_HOLDER.manager
+    return get_or_register_singleton(
+        _CONFIGURATION_MANAGER_KEY,
+        lambda: ConfigurationManager(config_path),
+    )

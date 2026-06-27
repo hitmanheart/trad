@@ -675,29 +675,27 @@ class WebPerformanceManager(IWebPerformanceManager):
             self.logger.error("关闭性能管理器失败: %s", e)
 
 
-class _WebPerformanceManagerHolder:
-    manager: WebPerformanceManager | None = None
-
-
-_WEB_PERFORMANCE_MANAGER_HOLDER = _WebPerformanceManagerHolder()
-_manager_lock = threading.Lock()
+_WEB_PERFORMANCE_MANAGER_KEY = "zinfra.web_performance.WebPerformanceManager"
 
 
 def get_web_performance_manager(
     config: WebPerformanceConfig | None = None,
 ) -> WebPerformanceManager:
     """获取全局Web性能管理器实例"""
-    with _manager_lock:
-        if _WEB_PERFORMANCE_MANAGER_HOLDER.manager is None:
-            _WEB_PERFORMANCE_MANAGER_HOLDER.manager = WebPerformanceManager(config)
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
 
-        return _WEB_PERFORMANCE_MANAGER_HOLDER.manager
+    return get_or_register_singleton(
+        _WEB_PERFORMANCE_MANAGER_KEY,
+        lambda: WebPerformanceManager(config),
+    )
 
 
 def reset_web_performance_manager() -> None:
     """重置全局性能管理器（主要用于测试）"""
-    with _manager_lock:
-        if _WEB_PERFORMANCE_MANAGER_HOLDER.manager:
-            _WEB_PERFORMANCE_MANAGER_HOLDER.manager.shutdown()
+    from zinfra.web_performance.di_singletons import reset_singleton
 
-        _WEB_PERFORMANCE_MANAGER_HOLDER.manager = None
+    reset_singleton(
+        _WEB_PERFORMANCE_MANAGER_KEY,
+        lambda: WebPerformanceManager(),
+        cleanup=lambda manager: manager.shutdown(),
+    )

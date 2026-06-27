@@ -620,15 +620,14 @@ class OptimizationStrategyManager:
         self._init_default_strategies()
 
 
-class _OptimizationStrategyManagerHolder:
-    manager: OptimizationStrategyManager | None = None
-
-
-_OPTIMIZATION_STRATEGY_MANAGER_HOLDER = _OptimizationStrategyManagerHolder()
+_OPTIMIZATION_STRATEGY_MANAGER_KEY = "zinfra.web_performance.OptimizationStrategyManager"
 
 
 def get_optimization_strategy_manager() -> OptimizationStrategyManager:
     """获取优化策略管理器的单例实例"""
-    if _OPTIMIZATION_STRATEGY_MANAGER_HOLDER.manager is None:
-        _OPTIMIZATION_STRATEGY_MANAGER_HOLDER.manager = OptimizationStrategyManager()
-    return _OPTIMIZATION_STRATEGY_MANAGER_HOLDER.manager
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
+
+    return get_or_register_singleton(
+        _OPTIMIZATION_STRATEGY_MANAGER_KEY,
+        OptimizationStrategyManager,
+    )

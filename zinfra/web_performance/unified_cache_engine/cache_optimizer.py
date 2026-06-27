@@ -490,19 +490,14 @@ class CacheOptimizer:
         return suggestions
 
 
-class _CacheOptimizerHolder:
-    optimizer: CacheOptimizer | None = None
-
-
-_CACHE_OPTIMIZER_HOLDER = _CacheOptimizerHolder()
-_optimizer_lock = threading.Lock()
+_CACHE_OPTIMIZER_KEY = "zinfra.web_performance.CacheOptimizer"
 
 
 def get_cache_optimizer(monitor: CacheMonitor | None = None) -> CacheOptimizer:
     """获取全局缓存优化器实例（单例模式）"""
-    if _CACHE_OPTIMIZER_HOLDER.optimizer is None:
-        with _optimizer_lock:
-            if _CACHE_OPTIMIZER_HOLDER.optimizer is None:
-                _CACHE_OPTIMIZER_HOLDER.optimizer = CacheOptimizer(monitor)
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
 
-    return _CACHE_OPTIMIZER_HOLDER.optimizer
+    return get_or_register_singleton(
+        _CACHE_OPTIMIZER_KEY,
+        lambda: CacheOptimizer(monitor),
+    )

@@ -757,19 +757,14 @@ class UnifiedPerformanceEngine:
         return recommendations
 
 
-class _UnifiedPerformanceEngineHolder:
-    engine: UnifiedPerformanceEngine | None = None
-
-
-_UNIFIED_PERFORMANCE_ENGINE_HOLDER = _UnifiedPerformanceEngineHolder()
-_engine_lock = threading.Lock()
+_UNIFIED_PERFORMANCE_ENGINE_KEY = "zinfra.web_performance.UnifiedPerformanceEngine"
 
 
 def get_unified_performance_engine(config_path: str | None = None) -> UnifiedPerformanceEngine:
     """获取统一性能管理引擎单例实例"""
-    if _UNIFIED_PERFORMANCE_ENGINE_HOLDER.engine is None:
-        with _engine_lock:
-            if _UNIFIED_PERFORMANCE_ENGINE_HOLDER.engine is None:
-                _UNIFIED_PERFORMANCE_ENGINE_HOLDER.engine = UnifiedPerformanceEngine(config_path)
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
 
-    return _UNIFIED_PERFORMANCE_ENGINE_HOLDER.engine
+    return get_or_register_singleton(
+        _UNIFIED_PERFORMANCE_ENGINE_KEY,
+        lambda: UnifiedPerformanceEngine(config_path),
+    )

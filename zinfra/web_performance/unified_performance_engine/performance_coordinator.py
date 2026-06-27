@@ -473,19 +473,14 @@ class PerformanceCoordinator:
         return False
 
 
-class _PerformanceCoordinatorHolder:
-    coordinator: PerformanceCoordinator | None = None
-
-
-_PERFORMANCE_COORDINATOR_HOLDER = _PerformanceCoordinatorHolder()
-_coordinator_lock = threading.Lock()
+_PERFORMANCE_COORDINATOR_KEY = "zinfra.web_performance.PerformanceCoordinator"
 
 
 def get_performance_coordinator(config: dict[str, Any] | None = None) -> PerformanceCoordinator:
     """获取性能协调器单例实例"""
-    if _PERFORMANCE_COORDINATOR_HOLDER.coordinator is None:
-        with _coordinator_lock:
-            if _PERFORMANCE_COORDINATOR_HOLDER.coordinator is None:
-                _PERFORMANCE_COORDINATOR_HOLDER.coordinator = PerformanceCoordinator(config)
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
 
-    return _PERFORMANCE_COORDINATOR_HOLDER.coordinator
+    return get_or_register_singleton(
+        _PERFORMANCE_COORDINATOR_KEY,
+        lambda: PerformanceCoordinator(config),
+    )

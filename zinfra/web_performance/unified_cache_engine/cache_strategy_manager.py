@@ -417,20 +417,15 @@ class CacheStrategyManager:
         self.logger.info("创建了 %s 个默认缓存配置", len(default_configs))
 
 
-class _CacheStrategyManagerHolder:
-    manager: CacheStrategyManager | None = None
-
-
-_CACHE_STRATEGY_MANAGER_HOLDER = _CacheStrategyManagerHolder()
-_manager_lock = threading.Lock()
+_CACHE_STRATEGY_MANAGER_KEY = "zinfra.web_performance.CacheStrategyManager"
 
 
 def get_cache_strategy_manager() -> CacheStrategyManager:
     """获取全局缓存策略管理器实例（单例模式）"""
-    if _CACHE_STRATEGY_MANAGER_HOLDER.manager is None:
-        with _manager_lock:
-            if _CACHE_STRATEGY_MANAGER_HOLDER.manager is None:
-                _CACHE_STRATEGY_MANAGER_HOLDER.manager = CacheStrategyManager()
-                _CACHE_STRATEGY_MANAGER_HOLDER.manager.create_default_configs()
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
 
-    return _CACHE_STRATEGY_MANAGER_HOLDER.manager
+    return get_or_register_singleton(
+        _CACHE_STRATEGY_MANAGER_KEY,
+        CacheStrategyManager,
+        initializer=lambda manager: manager.create_default_configs(),
+    )

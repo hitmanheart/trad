@@ -34,7 +34,7 @@
 from .cache_monitor import CacheMonitor
 from .cache_optimizer import CacheOptimizer
 from .cache_strategy_manager import CacheStrategyManager
-from .unified_cache_engine import UnifiedCacheEngine
+from .unified_cache_engine import UnifiedCacheEngine, get_unified_cache_engine
 
 __all__ = [
     "CacheMonitor",
@@ -43,16 +43,3 @@ __all__ = [
     "UnifiedCacheEngine",
     "get_unified_cache_engine",
 ]
-
-class _UnifiedCacheEngineHolder:
-    engine: UnifiedCacheEngine | None = None
-
-
-_UNIFIED_CACHE_ENGINE_HOLDER = _UnifiedCacheEngineHolder()
-
-
-def get_unified_cache_engine() -> UnifiedCacheEngine:
-    """获取统一缓存引擎实例（单例模式）"""
-    if _UNIFIED_CACHE_ENGINE_HOLDER.engine is None:
-        _UNIFIED_CACHE_ENGINE_HOLDER.engine = UnifiedCacheEngine()
-    return _UNIFIED_CACHE_ENGINE_HOLDER.engine

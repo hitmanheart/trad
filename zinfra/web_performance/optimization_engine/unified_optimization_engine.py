@@ -964,15 +964,14 @@ class UnifiedOptimizationEngine(IOptimizer):
         self._config["auto_optimization"] = enable
 
 
-class _UnifiedOptimizationEngineHolder:
-    engine: UnifiedOptimizationEngine | None = None
-
-
-_UNIFIED_OPTIMIZATION_ENGINE_HOLDER = _UnifiedOptimizationEngineHolder()
+_UNIFIED_OPTIMIZATION_ENGINE_KEY = "zinfra.web_performance.UnifiedOptimizationEngine"
 
 
 def get_unified_optimization_engine() -> UnifiedOptimizationEngine:
     """获取统一优化引擎的单例实例"""
-    if _UNIFIED_OPTIMIZATION_ENGINE_HOLDER.engine is None:
-        _UNIFIED_OPTIMIZATION_ENGINE_HOLDER.engine = UnifiedOptimizationEngine()
-    return _UNIFIED_OPTIMIZATION_ENGINE_HOLDER.engine
+    from zinfra.web_performance.di_singletons import get_or_register_singleton
+
+    return get_or_register_singleton(
+        _UNIFIED_OPTIMIZATION_ENGINE_KEY,
+        UnifiedOptimizationEngine,
+    )

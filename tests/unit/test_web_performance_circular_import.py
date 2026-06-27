@@ -89,3 +89,23 @@ def test_unified_cache_engine_keeps_object_value_contract() -> None:
     assert backend.set("payload", payload) is True
     assert backend.get("payload") == payload
     assert backend.get("missing") is None
+
+
+def test_web_performance_package_getters_share_module_singletons() -> None:
+    package = importlib.import_module("zinfra.web_performance")
+    manager_module = importlib.import_module(
+        "zinfra.web_performance.core_engine.web_performance_manager"
+    )
+    cache_module = importlib.import_module(
+        "zinfra.web_performance.unified_cache_engine.unified_cache_engine"
+    )
+    cache_package = importlib.import_module("zinfra.web_performance.unified_cache_engine")
+
+    manager_module.reset_web_performance_manager()
+    cache_module.reset_unified_cache_engine()
+    try:
+        assert package.get_web_performance_manager() is manager_module.get_web_performance_manager()
+        assert cache_package.get_unified_cache_engine() is cache_module.get_unified_cache_engine()
+    finally:
+        manager_module.reset_web_performance_manager()
+        cache_module.reset_unified_cache_engine()

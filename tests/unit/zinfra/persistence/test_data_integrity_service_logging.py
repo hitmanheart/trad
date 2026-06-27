@@ -29,7 +29,7 @@ def test_data_integrity_service_logs_gap_analysis_unavailable(
     caplog.set_level(logging.WARNING)
     service = DataIntegrityService(config_manager=Mock())
     container = Mock()
-    container.resolve.side_effect = LookupError("service not found")
+    container.try_resolve.side_effect = LookupError("service not found")
     monkeypatch.setattr("zinfra.di.get_container", lambda: container)
 
     out = service._get_data_validator()
