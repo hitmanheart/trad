@@ -67,7 +67,8 @@ class _OptionalFundamentalAnalyzerResolver(Protocol):
     def __call__(
         self,
         *,
-        enabled_requested: bool,
+        enable_requested: bool,
+        fundamental_analyzer: object | None = None,
         fundamental_config: dict[str, Any] | None,
     ) -> tuple[bool, object | None, str | None, str]: ...
 
@@ -85,7 +86,13 @@ class _SafeFloatFn(Protocol):
 
 
 class _NormalizePreferredHoldingCountBandFn(Protocol):
-    def __call__(self, *, seat_symbol_count: int, raw_band: object) -> tuple[int, int]: ...
+    def __call__(
+        self,
+        *,
+        seat_symbol_count: int,
+        preferred_min: object,
+        preferred_max: object,
+    ) -> tuple[int | None, int | None]: ...
 
 
 class _RewardModeUsesRateOnlyFeeRewardFn(Protocol):
@@ -97,8 +104,8 @@ class _SectorFeatureProvider(Protocol):
         self,
         *,
         stock_df: pd.DataFrame,
-        symbol: str,
-        as_of_yyyymmdd: str,
+        con_code: str,
+        member_date: str,
     ) -> pd.DataFrame: ...
 
 
@@ -539,12 +546,28 @@ def _build_training_budget_effective_metadata(
 
 
 def _clamp_unit_float(value: object, default: float = 0.0) -> float:
-    return float(max(0.0, min(1.0, float(safe_float(value, default)))))
+    parsed = safe_float(value, default)
+    if parsed is None:
+        parsed = float(default)
+    return float(max(0.0, min(1.0, float(parsed))))
+
+
+def _safe_float_with_default(value: object, default: float) -> float:
+    parsed = safe_float(value, default)
+    if parsed is None:
+        return float(default)
+    return float(parsed)
 
 
 def _safe_int(value: object, default: int) -> int:
     try:
-        return int(value)
+        if isinstance(value, int):
+            return int(value)
+        if isinstance(value, float):
+            return int(value)
+        if isinstance(value, str):
+            return int(value.strip())
+        return int(default)
     except (TypeError, ValueError, OverflowError):
         return int(default)
 
@@ -974,7 +997,7 @@ def _resolve_trader_rl_training_basic_params(
         "window_size": int(window_size),
         "min_rows_required": _safe_int(meta.get("min_rows_required"), max(int(window_size) + 2, 30)),
         "eval_episodes": _safe_int(meta.get("eval_episodes"), 15),
-        "initial_balance": float(safe_float(meta.get("initial_balance"), 100000.0)),
+        "initial_balance": _safe_float_with_default(meta.get("initial_balance"), 100000.0),
         "device": str(meta.get("device") or "cpu"),
     }
 
@@ -1297,7 +1320,8 @@ def _resolve_fine_selection_policy(
     if raw_mode not in allowed_modes:
         raw_mode = "candidate_order_prefix_then_seeded_backfill"
     ratio_default = _default_fine_selection_priority_ratio(trader_type)
-    ratio = float(meta.get("fine_selection_priority_ratio") if meta.get("fine_selection_priority_ratio") is not None else ratio_default)
+    raw_ratio = meta.get("fine_selection_priority_ratio")
+    ratio = _safe_float_with_default(raw_ratio, ratio_default) if raw_ratio is not None else float(ratio_default)
     ratio = min(1.0, max(0.0, float(ratio)))
     min_count_default = _default_fine_selection_min_ordered_count(trader_type, max_loaded=int(max_loaded))
     min_ordered_count = max(0, _safe_int(meta.get("fine_selection_min_ordered_count"), int(min_count_default)))
@@ -1578,15 +1602,13 @@ def _apply_completed_manifest_metadata(
     manifest_metadata["production_reference_engine_family"] = str(
         challenger_compare_summary.get("production_reference_engine_family") or ""
     )
-    manifest_metadata["formal_reference_eval"] = dict(
-        challenger_compare_summary.get("formal_reference_eval")
-        if isinstance(challenger_compare_summary.get("formal_reference_eval"), dict)
-        else {}
+    raw_formal_reference_eval = challenger_compare_summary.get("formal_reference_eval")
+    manifest_metadata["formal_reference_eval"] = (
+        dict(raw_formal_reference_eval) if isinstance(raw_formal_reference_eval, dict) else {}
     )
-    manifest_metadata["evaluation_alignment_review"] = dict(
-        challenger_compare_summary.get("evaluation_alignment_review")
-        if isinstance(challenger_compare_summary.get("evaluation_alignment_review"), dict)
-        else {}
+    raw_evaluation_alignment_review = challenger_compare_summary.get("evaluation_alignment_review")
+    manifest_metadata["evaluation_alignment_review"] = (
+        dict(raw_evaluation_alignment_review) if isinstance(raw_evaluation_alignment_review, dict) else {}
     )
     manifest_metadata["promotion_decision"] = dict(promotion_decision)
     manifest_metadata["bootstrap_incumbent_decision"] = dict(bootstrap_incumbent_decision)
@@ -1599,15 +1621,11 @@ def _apply_completed_manifest_metadata(
     runtime_metadata["production_reference_engine_family"] = str(
         challenger_compare_summary.get("production_reference_engine_family") or ""
     )
-    runtime_metadata["formal_reference_eval"] = dict(
-        challenger_compare_summary.get("formal_reference_eval")
-        if isinstance(challenger_compare_summary.get("formal_reference_eval"), dict)
-        else {}
+    runtime_metadata["formal_reference_eval"] = (
+        dict(raw_formal_reference_eval) if isinstance(raw_formal_reference_eval, dict) else {}
     )
-    runtime_metadata["evaluation_alignment_review"] = dict(
-        challenger_compare_summary.get("evaluation_alignment_review")
-        if isinstance(challenger_compare_summary.get("evaluation_alignment_review"), dict)
-        else {}
+    runtime_metadata["evaluation_alignment_review"] = (
+        dict(raw_evaluation_alignment_review) if isinstance(raw_evaluation_alignment_review, dict) else {}
     )
     runtime_metadata["promotion_decision"] = dict(promotion_decision)
     runtime_metadata["bootstrap_incumbent_decision"] = dict(bootstrap_incumbent_decision)
@@ -1772,6 +1790,8 @@ def _build_artifact_save_metadata_payload(
     warm_start: dict[str, Any],
     disable_incumbent_resolution: bool,
 ) -> dict[str, Any]:
+    raw_formal_reference_eval = challenger_compare_summary.get("formal_reference_eval")
+    raw_evaluation_alignment_review = challenger_compare_summary.get("evaluation_alignment_review")
     payload = {
         "trainer": str(trainer),
         "trader_type": str(trader_type),
@@ -1809,14 +1829,12 @@ def _build_artifact_save_metadata_payload(
         "production_reference_engine_family": str(
             challenger_compare_summary.get("production_reference_engine_family") or ""
         ),
-        "formal_reference_eval": dict(
-            challenger_compare_summary.get("formal_reference_eval")
-            if isinstance(challenger_compare_summary.get("formal_reference_eval"), dict)
-            else {}
+        "formal_reference_eval": (
+            dict(raw_formal_reference_eval) if isinstance(raw_formal_reference_eval, dict) else {}
         ),
-        "evaluation_alignment_review": dict(
-            challenger_compare_summary.get("evaluation_alignment_review")
-            if isinstance(challenger_compare_summary.get("evaluation_alignment_review"), dict)
+        "evaluation_alignment_review": (
+            dict(raw_evaluation_alignment_review)
+            if isinstance(raw_evaluation_alignment_review, dict)
             else {}
         ),
         "compare_score_formula": dict(compare_score_formula),

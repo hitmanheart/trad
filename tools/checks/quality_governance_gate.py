@@ -122,6 +122,9 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "zservices/training/rl_training_runtime_eval.py",
     "zservices/training/rl_training_runtime_eval_diagnostics.py",
     "zservices/training/rl_training_runtime_eval_flow_helpers.py",
+    "zservices/training/rl_training_runtime_helpers.py",
+    "zservices/training/rl_training_runtime_metadata.py",
+    "zservices/training/rl_training_runtime_reward_shaping_helpers.py",
 )
 MYPY_PRODUCTION_TRUE_STRICT_COMMAND = (
     "MYPYPATH=. mypy --config-file /dev/null --namespace-packages "

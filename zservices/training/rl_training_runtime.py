@@ -106,6 +106,7 @@ from zservices.training.rl_training_runtime_env import (
     _build_training_env_common_kwargs as _env_build_training_env_common_kwargs,
     _build_training_env_factory_config as _env_build_training_env_factory_config,
     _build_training_env_kwargs as _env_build_training_env_kwargs,
+    _normalize_action_ids,
     _normalize_predicted_action_id,
     _normalize_predicted_action_id_for_slot,
     _normalize_predicted_target_position_ratio_for_slot,

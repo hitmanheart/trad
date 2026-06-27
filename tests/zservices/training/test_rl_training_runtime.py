@@ -28,6 +28,13 @@ from zservices.training.rl_training_runtime_eval import (
     _build_rolling_20d_profitability_after_fee_payload,
     _normalize_rolling_20d_profitability_after_fee_summary,
 )
+from zservices.training.rl_training_runtime_env import _normalize_action_ids as _env_normalize_action_ids
+
+
+def test_rl_training_runtime_exports_normalize_action_ids_for_eval_runtime_context() -> None:
+    import zservices.training.rl_training_runtime as runtime_mod
+
+    assert runtime_mod._normalize_action_ids is _env_normalize_action_ids
 
 
 def _ensure_gate_rolling_20d(summary: dict[str, Any] | None) -> dict[str, Any]:

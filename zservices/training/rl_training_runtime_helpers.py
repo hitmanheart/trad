@@ -99,11 +99,17 @@ def _resolve_optional_fundamental_analyzer(
 
 
 def _safe_int(v: Any, default: int) -> int:
-    return int(safe_int(v, default))
+    parsed = safe_int(v, default)
+    if parsed is None:
+        return int(default)
+    return int(parsed)
 
 
 def _safe_float(v: Any, default: float) -> float:
-    return float(safe_float(v, default))
+    parsed = safe_float(v, default)
+    if parsed is None:
+        return float(default)
+    return float(parsed)
 
 
 def _clamp_unit_float(value: Any, default: float = 0.0) -> float:

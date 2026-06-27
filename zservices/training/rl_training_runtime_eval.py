@@ -189,10 +189,9 @@ def _normalize_rolling_20d_profitability_after_fee_summary(
     recent_horizon_window_days: int = _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS,
 ) -> dict[str, Any]:
     out = dict(summary or {})
+    raw_rolling_20d_payload = out.get("rolling_20d_profitability_after_fee")
     rolling_20d_payload = (
-        dict(out.get("rolling_20d_profitability_after_fee"))
-        if isinstance(out.get("rolling_20d_profitability_after_fee"), dict)
-        else {}
+        dict(raw_rolling_20d_payload) if isinstance(raw_rolling_20d_payload, dict) else {}
     )
     target_recent_horizon_window_days = max(
         int(_ROLLING_20D_WINDOW_TRADING_DAYS),
