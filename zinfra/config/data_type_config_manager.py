@@ -284,8 +284,11 @@ class DataTypeConfigManager:
             return False
 
 
-# 全局数据类型配置管理器实例
-_default_data_type_config_manager: DataTypeConfigManager | None = None
+class _DataTypeConfigManagerHolder:
+    manager: DataTypeConfigManager | None = None
+
+
+_DATA_TYPE_CONFIG_MANAGER_HOLDER = _DataTypeConfigManagerHolder()
 
 
 def get_data_type_config_manager() -> DataTypeConfigManager:
@@ -294,10 +297,9 @@ def get_data_type_config_manager() -> DataTypeConfigManager:
     Returns:
         数据类型配置管理器实例
     """
-    global _default_data_type_config_manager
-    if _default_data_type_config_manager is None:
-        _default_data_type_config_manager = DataTypeConfigManager()
-    return _default_data_type_config_manager
+    if _DATA_TYPE_CONFIG_MANAGER_HOLDER.manager is None:
+        _DATA_TYPE_CONFIG_MANAGER_HOLDER.manager = DataTypeConfigManager()
+    return _DATA_TYPE_CONFIG_MANAGER_HOLDER.manager
 
 
 def get_catalog_string(data_type: DataType) -> str | None:

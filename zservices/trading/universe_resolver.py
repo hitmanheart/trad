@@ -254,13 +254,15 @@ class UniverseResolver:
             self.stock_pool_manager = None
 
 
-# 全局单例实例
-_universe_resolver_instance: UniverseResolver | None = None
+class _UniverseResolverHolder:
+    resolver: UniverseResolver | None = None
+
+
+_UNIVERSE_RESOLVER_HOLDER = _UniverseResolverHolder()
 
 
 def get_universe_resolver(config_manager: object | None = None) -> UniverseResolver:
     """获取Universe Resolver单例"""
-    global _universe_resolver_instance
-    if _universe_resolver_instance is None:
-        _universe_resolver_instance = UniverseResolver(config_manager)
-    return _universe_resolver_instance
+    if _UNIVERSE_RESOLVER_HOLDER.resolver is None:
+        _UNIVERSE_RESOLVER_HOLDER.resolver = UniverseResolver(config_manager)
+    return _UNIVERSE_RESOLVER_HOLDER.resolver

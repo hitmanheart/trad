@@ -620,13 +620,15 @@ class OptimizationStrategyManager:
         self._init_default_strategies()
 
 
-# 全局实例
-_optimization_strategy_manager = None
+class _OptimizationStrategyManagerHolder:
+    manager: OptimizationStrategyManager | None = None
+
+
+_OPTIMIZATION_STRATEGY_MANAGER_HOLDER = _OptimizationStrategyManagerHolder()
 
 
 def get_optimization_strategy_manager() -> OptimizationStrategyManager:
     """获取优化策略管理器的单例实例"""
-    global _optimization_strategy_manager
-    if _optimization_strategy_manager is None:
-        _optimization_strategy_manager = OptimizationStrategyManager()
-    return _optimization_strategy_manager
+    if _OPTIMIZATION_STRATEGY_MANAGER_HOLDER.manager is None:
+        _OPTIMIZATION_STRATEGY_MANAGER_HOLDER.manager = OptimizationStrategyManager()
+    return _OPTIMIZATION_STRATEGY_MANAGER_HOLDER.manager

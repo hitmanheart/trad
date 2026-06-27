@@ -393,6 +393,73 @@ def _predict_supervised_style_fit_score(
     }
 
 
+def load_current_supervised_style_fit_shadow_models(
+    *,
+    input_root: Path,
+    registry_meta: dict[str, Any],
+) -> dict[str, Any]:
+    return _load_supervised_shadow_models(input_root=input_root, registry_meta=dict(registry_meta or {}))
+
+
+def predict_supervised_style_fit_score(
+    *,
+    shadow_models: dict[str, Any],
+    trader_type: str,
+    symbol: str,
+    as_of_date: str,
+) -> dict[str, Any] | None:
+    return _predict_supervised_style_fit_score(
+        shadow_models=shadow_models,
+        trader_type=str(trader_type),
+        symbol=str(symbol),
+        as_of_date=str(as_of_date),
+    )
+
+
+def predict_supervised_style_fit_score_from_ohlcv(
+    *,
+    shadow_models: dict[str, Any],
+    trader_type: str,
+    symbol: str,
+    as_of_date: str,
+    ohlcv_df: pd.DataFrame,
+) -> dict[str, Any] | None:
+    model_payload = dict((shadow_models.get("models") or {}).get(str(trader_type).strip().lower()) or {})
+    pipeline = model_payload.get("pipeline")
+    feature_cols = [str(col) for col in list(model_payload.get("feature_cols") or []) if str(col)]
+    if pipeline is None or not feature_cols:
+        return None
+    features = _build_style_fit_feature_row(ohlcv_df=ohlcv_df, as_of_date=str(as_of_date))
+    if not isinstance(features, dict):
+        return None
+    values: list[float] = []
+    for col in feature_cols:
+        try:
+            values.append(float(features.get(col)))
+        except (TypeError, ValueError, OverflowError):
+            values.append(float("nan"))
+    try:
+        raw_score = float(pipeline.predict(np.asarray([values], dtype=float))[0])
+    except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
+        return None
+    score_payload = _normalise_supervised_prediction_with_calibration(
+        raw_score,
+        score_calibration=dict(model_payload.get("score_calibration") or {}),
+    )
+    if not isinstance(score_payload, dict):
+        return None
+    return {
+        "score": float(score_payload.get("score")),
+        "raw_score": float(raw_score),
+        "raw_percentile": score_payload.get("raw_percentile"),
+        "score_calibration_mode": str(score_payload.get("calibration_mode") or ""),
+        "score_source": "supervised_shadow_model",
+        "model_path": str(model_payload.get("model_path") or ""),
+        "label_version": str(model_payload.get("label_version") or ""),
+        "symbol": str(symbol),
+    }
+
+
 def build_style_fit_shadow_refresh_summary(raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return {
@@ -795,4 +862,7 @@ __all__ = [
     "OUT_LAST_RELATIVE_PATH",
     "build_style_fit_shadow_refresh_summary",
     "generate_style_fit_shadow_report",
+    "load_current_supervised_style_fit_shadow_models",
+    "predict_supervised_style_fit_score",
+    "predict_supervised_style_fit_score_from_ohlcv",
 ]

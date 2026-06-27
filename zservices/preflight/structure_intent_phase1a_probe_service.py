@@ -575,6 +575,18 @@ def _score_symbol(features: SymbolDayFeatures) -> dict[str, Any]:
     }
 
 
+def build_structure_intent_row_from_ohlcv(
+    *,
+    ohlcv_df: pd.DataFrame,
+    as_of_date: str,
+) -> dict[str, Any]:
+    features = _build_features_for_symbol(ohlcv_df, trade_date=str(as_of_date))
+    if features is None:
+        return {}
+    scored = _score_symbol(features)
+    return dict(scored) if isinstance(scored, dict) else {}
+
+
 def _extract_snapshot_symbols(snapshot: dict[str, Any]) -> dict[str, Any]:
     by_trader = snapshot.get("stock_selection_by_trader")
     by_trader = by_trader if isinstance(by_trader, dict) else {}
@@ -1583,5 +1595,6 @@ __all__ = [
     "OUT_MANIFEST_LAST",
     "SCHEMA_VERSION",
     "build_structure_intent_refresh_summary",
+    "build_structure_intent_row_from_ohlcv",
     "generate_structure_intent_phase1a_probe_report",
 ]

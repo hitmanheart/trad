@@ -8,6 +8,7 @@ dependencies explicit and stable.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
 from share.types import DataType
@@ -60,12 +61,7 @@ class AIRoleManager:
         }
 
 
-_role_manager_instance: AIRoleManager | None = None
-
-
+@cache
 def get_ai_role_manager() -> AIRoleManager:
     """Get global AI role manager instance (for integration/tests)."""
-    global _role_manager_instance
-    if _role_manager_instance is None:
-        _role_manager_instance = AIRoleManager()
-    return _role_manager_instance
+    return AIRoleManager()

@@ -4,6 +4,7 @@
 """
 
 from datetime import datetime
+from functools import cache
 from typing import Any
 from urllib.parse import quote_plus
 
@@ -324,19 +325,11 @@ class TaskQueueManager:
         self.client.close()
 
 
-# 单例模式
-_task_queue_manager = None
-
-
+@cache
 def get_task_queue_manager() -> TaskQueueManager:
     """获取任务队列管理器单例
 
     Returns:
         TaskQueueManager实例
     """
-    global _task_queue_manager
-
-    if _task_queue_manager is None:
-        _task_queue_manager = TaskQueueManager()
-
-    return _task_queue_manager
+    return TaskQueueManager()

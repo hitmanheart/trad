@@ -651,17 +651,18 @@ class DataBaselineService:
         self.clear_baseline_caches()
         self.logger.info("数据基准服务缓存已清空")
 
-# 全局服务实例
-_data_baseline_service: DataBaselineService | None = None
+class _DataBaselineServiceHolder:
+    service: DataBaselineService | None = None
+
+
+_DATA_BASELINE_SERVICE_HOLDER = _DataBaselineServiceHolder()
 
 def get_data_baseline_service() -> DataBaselineService:
     """获取数据基准服务实例(单例模式)"""
-    global _data_baseline_service
-    if _data_baseline_service is None:
-        _data_baseline_service = DataBaselineService()
-    return _data_baseline_service
+    if _DATA_BASELINE_SERVICE_HOLDER.service is None:
+        _DATA_BASELINE_SERVICE_HOLDER.service = DataBaselineService()
+    return _DATA_BASELINE_SERVICE_HOLDER.service
 
 def set_data_baseline_service(service: DataBaselineService):
     """设置数据基准服务实例(用于测试)"""
-    global _data_baseline_service
-    _data_baseline_service = service
+    _DATA_BASELINE_SERVICE_HOLDER.service = service

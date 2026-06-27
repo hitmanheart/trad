@@ -8,6 +8,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
+from functools import cache
 from pathlib import Path
 
 import pandas as pd
@@ -266,13 +267,7 @@ class TradingCalendarService:
             self._tushare_pro = None
 
 
-# 全局单例实例
-_calendar_service_instance: TradingCalendarService | None = None
-
-
+@cache
 def get_calendar_service() -> TradingCalendarService:
     """获取交易日历服务单例"""
-    global _calendar_service_instance
-    if _calendar_service_instance is None:
-        _calendar_service_instance = TradingCalendarService()
-    return _calendar_service_instance
+    return TradingCalendarService()

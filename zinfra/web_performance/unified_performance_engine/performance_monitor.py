@@ -639,18 +639,19 @@ class PerformanceMonitor:
                 self.config.alert_thresholds[metric_name] = threshold
 
 
-# 全局单例
-_performance_monitor: PerformanceMonitor | None = None
+class _PerformanceMonitorHolder:
+    monitor: PerformanceMonitor | None = None
+
+
+_PERFORMANCE_MONITOR_HOLDER = _PerformanceMonitorHolder()
 _monitor_lock = threading.Lock()
 
 
 def get_performance_monitor(config: MonitoringConfig | None = None) -> PerformanceMonitor:
     """获取性能监控器单例实例"""
-    global _performance_monitor
-
-    if _performance_monitor is None:
+    if _PERFORMANCE_MONITOR_HOLDER.monitor is None:
         with _monitor_lock:
-            if _performance_monitor is None:
-                _performance_monitor = PerformanceMonitor(config)
+            if _PERFORMANCE_MONITOR_HOLDER.monitor is None:
+                _PERFORMANCE_MONITOR_HOLDER.monitor = PerformanceMonitor(config)
 
-    return _performance_monitor
+    return _PERFORMANCE_MONITOR_HOLDER.monitor

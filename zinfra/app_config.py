@@ -312,8 +312,11 @@ class AppConfig:
         logger.debug("应用程序配置重置完成")
 
 
-# 全局应用配置实例
-_app_config: AppConfig | None = None
+class _AppConfigHolder:
+    app_config: AppConfig | None = None
+
+
+_APP_CONFIG_HOLDER = _AppConfigHolder()
 
 
 def get_app_config() -> AppConfig:
@@ -322,10 +325,9 @@ def get_app_config() -> AppConfig:
     Returns:
         AppConfig: 全局应用配置实例
     """
-    global _app_config
-    if _app_config is None:
-        _app_config = AppConfig()
-    return _app_config
+    if _APP_CONFIG_HOLDER.app_config is None:
+        _APP_CONFIG_HOLDER.app_config = AppConfig()
+    return _APP_CONFIG_HOLDER.app_config
 
 
 def initialize_app(config: dict | None = None) -> AppConfig:
@@ -357,10 +359,9 @@ def reset_app() -> None:
 
     清除全局应用配置实例，主要用于测试场景。
     """
-    global _app_config
-    if _app_config:
-        _app_config.reset()
-    _app_config = None
+    if _APP_CONFIG_HOLDER.app_config:
+        _APP_CONFIG_HOLDER.app_config.reset()
+    _APP_CONFIG_HOLDER.app_config = None
     logger.info("全局应用配置已重置")
 
 
@@ -369,7 +370,6 @@ def _reset_app_config_only() -> None:
 
     用于特定的测试场景，需要保持容器状态但重置配置。
     """
-    global _app_config
-    if _app_config:
-        _app_config._initialized = False  # noqa: SLF001
+    if _APP_CONFIG_HOLDER.app_config:
+        _APP_CONFIG_HOLDER.app_config._initialized = False  # noqa: SLF001
     logger.debug("应用配置实例已重置（保持容器状态）")

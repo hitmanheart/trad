@@ -494,8 +494,11 @@ class ExceptionHandler:
 ErrorHandler = ExceptionHandler
 
 
-# 全局异常处理器实例
-_default_handler: ExceptionHandler | None = None
+class _DefaultHandlerHolder:
+    handler: ExceptionHandler | None = None
+
+
+_DEFAULT_HANDLER_HOLDER = _DefaultHandlerHolder()
 
 
 def get_default_handler() -> ExceptionHandler:
@@ -504,12 +507,10 @@ def get_default_handler() -> ExceptionHandler:
     Returns:
         ExceptionHandler: 异常处理器实例
     """
-    global _default_handler
+    if _DEFAULT_HANDLER_HOLDER.handler is None:
+        _DEFAULT_HANDLER_HOLDER.handler = ExceptionHandler()
 
-    if _default_handler is None:
-        _default_handler = ExceptionHandler()
-
-    return _default_handler
+    return _DEFAULT_HANDLER_HOLDER.handler
 
 
 def set_default_handler(handler: ExceptionHandler) -> None:
@@ -518,8 +519,7 @@ def set_default_handler(handler: ExceptionHandler) -> None:
     Args:
         handler: 异常处理器实例
     """
-    global _default_handler
-    _default_handler = handler
+    _DEFAULT_HANDLER_HOLDER.handler = handler
 
 
 def handle_exception(exception: Exception, context: dict[str, Any] | None = None) -> dict[str, Any]:

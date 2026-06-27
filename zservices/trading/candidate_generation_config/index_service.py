@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
 DEFAULT_CANDIDATE_GENERATION_VERSION_ID = "cg_fix_fengge1_v1"
@@ -65,18 +66,16 @@ class CandidateGenerationConfigRegistry:
         return challenger if isinstance(challenger, dict) else None
 
 
-_REGISTRY: CandidateGenerationConfigRegistry | None = None
+@cache
+def _get_default_candidate_generation_config_registry() -> CandidateGenerationConfigRegistry:
+    return CandidateGenerationConfigRegistry()
 
 
-def get_candidate_generation_config_registry(
-    *, bootstrap: bool = False
-) -> CandidateGenerationConfigRegistry:
-    global _REGISTRY
-    if _REGISTRY is None:
-        _REGISTRY = CandidateGenerationConfigRegistry()
+def get_candidate_generation_config_registry(*, bootstrap: bool = False) -> CandidateGenerationConfigRegistry:
+    registry = _get_default_candidate_generation_config_registry()
     if bootstrap:
-        _REGISTRY.ensure_bootstrap_defaults(env_tag="global")
-    return _REGISTRY
+        registry.ensure_bootstrap_defaults(env_tag="global")
+    return registry
 
 
 def load_effective_candidate_generation_config(

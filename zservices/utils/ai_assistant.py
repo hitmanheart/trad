@@ -1,5 +1,6 @@
 import json
 import time
+from functools import cache
 from typing import Any
 
 from zinfra.logging import get_logger
@@ -272,13 +273,7 @@ class GPTAssistant:
             return None
 
 
-# Singleton instance
-_gpt_assistant = None
-
-
+@cache
 def get_gpt_assistant() -> GPTAssistant:
     """获取GPT助手实例"""
-    global _gpt_assistant
-    if _gpt_assistant is None:
-        _gpt_assistant = GPTAssistant()
-    return _gpt_assistant
+    return GPTAssistant()

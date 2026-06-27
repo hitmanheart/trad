@@ -1,0 +1,134 @@
+"""
+文件路径：zservices/trading/lgbm_ranker_runtime_adapters.py
+文件名：lgbm_ranker_runtime_adapters.py
+文件职责：为正式 LGBMRanker 选股运行时提供 zservices/zinfra 事实服务适配器，并通过上层注入给 strategies。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+from zservices.market_env.daily_facts_runtime import load_active_market_env_daily_fact
+from zservices.preflight.structure_intent_phase1a_probe_service import (
+    build_structure_intent_row_from_ohlcv,
+)
+from zservices.preflight.style_fit_shadow_report_service import (
+    load_current_supervised_style_fit_shadow_models,
+    predict_supervised_style_fit_score,
+    predict_supervised_style_fit_score_from_ohlcv,
+)
+from zservices.providers.stock_behavior_provider import StockBehaviorProvider
+from zservices.sector.sector_feature_provider import SectorFeatureProvider
+from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+
+class ZServicesStyleFitShadowAdapter:
+    def load_current(self, *, runtime_dir: Path | None = None) -> dict[str, Any]:
+        input_root = Path(runtime_dir or "runtime_data")
+        registry = StockSelectorConfigRegistry(base_dir=str(input_root))
+        registry.ensure_bootstrap_defaults(env_tag="global")
+        current = registry.get_current("global") or {}
+        metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+        return load_current_supervised_style_fit_shadow_models(input_root=input_root, registry_meta=dict(metadata))
+
+    def predict(
+        self,
+        *,
+        shadow_models: dict[str, Any],
+        trader_type: str,
+        symbol: str,
+        as_of_date: str,
+    ) -> dict[str, Any] | None:
+        return predict_supervised_style_fit_score(
+            shadow_models=shadow_models,
+            trader_type=trader_type,
+            symbol=symbol,
+            as_of_date=as_of_date,
+        )
+
+    def predict_from_ohlcv(
+        self,
+        *,
+        shadow_models: dict[str, Any],
+        trader_type: str,
+        symbol: str,
+        as_of_date: str,
+        ohlcv_df: pd.DataFrame,
+    ) -> dict[str, Any] | None:
+        return predict_supervised_style_fit_score_from_ohlcv(
+            shadow_models=shadow_models,
+            trader_type=trader_type,
+            symbol=symbol,
+            as_of_date=as_of_date,
+            ohlcv_df=ohlcv_df,
+        )
+
+
+class ZServicesSectorFeatureAdapter:
+    def create_provider(self) -> object | None:
+        return SectorFeatureProvider(get_local_unified_data_manager())
+
+    def warmup_day(self, *, provider: object, as_of_date: str) -> None:
+        provider.warmup_day(as_of_date)
+
+    def build_summary_row(self, *, provider: object, as_of_yyyymmdd: str) -> dict[str, Any]:
+        summary = provider.build_global_sector_summary_feature_frame(
+            start_date=as_of_yyyymmdd,
+            end_date=as_of_yyyymmdd,
+            member_date=as_of_yyyymmdd,
+        )
+        if isinstance(summary, pd.DataFrame) and not summary.empty:
+            return summary.tail(1).iloc[0].to_dict()
+        return {}
+
+    def get_stock_sector_features(self, *, provider: object, symbol: str, as_of_date: str) -> object | None:
+        return provider.get_stock_sector_features(con_code=str(symbol), trade_date=as_of_date)
+
+
+class ZServicesMarketEnvDailyFactsAdapter:
+    def load_active(
+        self,
+        *,
+        as_of_date: str,
+        index_symbol: str,
+        lookback_days: int,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        return load_active_market_env_daily_fact(
+            as_of_date=str(as_of_date),
+            index_symbol=str(index_symbol),
+            lookback_days=int(lookback_days),
+        )
+
+
+class ZServicesStockBehaviorAdapter:
+    def create_provider(self) -> object | None:
+        return StockBehaviorProvider()
+
+    def get_stock_behavior_row(self, *, provider: object, symbol: str, as_of_date: str) -> dict[str, Any]:
+        features = provider.get_stock_behavior_features(
+            symbol=str(symbol),
+            trade_date=as_of_date,
+        )
+        return dict(features.__dict__)
+
+
+class ZServicesStructureIntentAdapter:
+    def build_row_from_ohlcv(self, *, ohlcv_df: pd.DataFrame, as_of_date: str) -> dict[str, Any]:
+        return build_structure_intent_row_from_ohlcv(ohlcv_df=ohlcv_df, as_of_date=as_of_date)
+
+
+class ZServicesLGBMRankerRuntimeAdapters:
+    def __init__(self) -> None:
+        self.style_fit_shadow = ZServicesStyleFitShadowAdapter()
+        self.sector_feature = ZServicesSectorFeatureAdapter()
+        self.market_env_daily_facts = ZServicesMarketEnvDailyFactsAdapter()
+        self.stock_behavior = ZServicesStockBehaviorAdapter()
+        self.structure_intent = ZServicesStructureIntentAdapter()
+
+
+def create_zservices_lgbm_ranker_runtime_adapters() -> ZServicesLGBMRankerRuntimeAdapters:
+    return ZServicesLGBMRankerRuntimeAdapters()

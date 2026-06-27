@@ -13,6 +13,7 @@ import json
 import os
 import pickle
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -864,16 +865,16 @@ class StockSelectorConfigRegistry:
         )
 
 
-_REGISTRY: StockSelectorConfigRegistry | None = None
+@cache
+def _get_default_stock_selector_config_registry() -> StockSelectorConfigRegistry:
+    return StockSelectorConfigRegistry()
 
 
 def get_stock_selector_config_registry(*, bootstrap: bool = False) -> StockSelectorConfigRegistry:
-    global _REGISTRY
-    if _REGISTRY is None:
-        _REGISTRY = StockSelectorConfigRegistry()
+    registry = _get_default_stock_selector_config_registry()
     if bootstrap:
-        _REGISTRY.ensure_bootstrap_defaults(env_tag="global")
-    return _REGISTRY
+        registry.ensure_bootstrap_defaults(env_tag="global")
+    return registry
 
 
 def load_effective_stock_selector_config(

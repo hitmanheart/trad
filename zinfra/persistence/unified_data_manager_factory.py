@@ -209,8 +209,11 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
         return list(cls._managers.keys())
 
 
-# 全局工厂实例管理
-_factory_instance = None
+class _UnifiedDataManagerFactoryHolder:
+    factory: UnifiedDataManagerFactory | None = None
+
+
+_UNIFIED_DATA_MANAGER_FACTORY_HOLDER = _UnifiedDataManagerFactoryHolder()
 _factory_lock = RLock()
 
 
@@ -219,17 +222,15 @@ def get_unified_data_manager_factory() -> IDataManagerFactory:
     Returns:
         IDataManagerFactory实例
     """
-    global _factory_instance
-    if _factory_instance is None:
+    if _UNIFIED_DATA_MANAGER_FACTORY_HOLDER.factory is None:
         with _factory_lock:
-            if _factory_instance is None:
-                _factory_instance = UnifiedDataManagerFactory()
-    return _factory_instance
+            if _UNIFIED_DATA_MANAGER_FACTORY_HOLDER.factory is None:
+                _UNIFIED_DATA_MANAGER_FACTORY_HOLDER.factory = UnifiedDataManagerFactory()
+    return _UNIFIED_DATA_MANAGER_FACTORY_HOLDER.factory
 
 def reset_unified_data_manager_factory() -> None:
     """重置全局工厂实例（主要用于测试）"""
-    global _factory_instance
     with _factory_lock:
-        if _factory_instance:
-            _factory_instance.clear_instances()
-        _factory_instance = None
+        if _UNIFIED_DATA_MANAGER_FACTORY_HOLDER.factory:
+            _UNIFIED_DATA_MANAGER_FACTORY_HOLDER.factory.clear_instances()
+        _UNIFIED_DATA_MANAGER_FACTORY_HOLDER.factory = None

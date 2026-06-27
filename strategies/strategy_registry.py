@@ -16,6 +16,7 @@ import os
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from functools import cache
 from typing import Any
 
 from share.types.business_types import StrategyStatus, StrategyType
@@ -197,16 +198,10 @@ class StrategyRegistry:
         return self.register_strategy(metadata)
 
 
-# 全局注册表实例
-_registry_instance: StrategyRegistry | None = None
-
-
+@cache
 def get_registry() -> StrategyRegistry:
     """获取全局策略注册表实例"""
-    global _registry_instance
-    if _registry_instance is None:
-        _registry_instance = StrategyRegistry()
-    return _registry_instance
+    return StrategyRegistry()
 
 
 # 便捷API函数

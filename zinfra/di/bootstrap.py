@@ -7,9 +7,13 @@ import logging
 
 from zinfra.di.container import Container, LifecycleScope
 
-# 全局缓存，用于确保服务只初始化一次
-_container_cache: dict[str, Container] = {}
-_global_container: Container | None = None
+
+class _ContainerBootstrapState:
+    cache: dict[str, Container] = {}
+    global_container: Container | None = None
+
+
+_CONTAINER_BOOTSTRAP_STATE = _ContainerBootstrapState()
 
 
 def bootstrap_container() -> Container:
@@ -19,12 +23,10 @@ def bootstrap_container() -> Container:
         Container: 已初始化的容器实例
 
     """
-    global _global_container
+    if _CONTAINER_BOOTSTRAP_STATE.global_container is None:
+        _CONTAINER_BOOTSTRAP_STATE.global_container = Container.get_instance()
 
-    if _global_container is None:
-        _global_container = Container.get_instance()
-
-    return _global_container
+    return _CONTAINER_BOOTSTRAP_STATE.global_container
 
 
 def get_container() -> Container:
@@ -34,23 +36,19 @@ def get_container() -> Container:
         Container: 容器实例
 
     """
-    global _global_container
+    if _CONTAINER_BOOTSTRAP_STATE.global_container is None:
+        _CONTAINER_BOOTSTRAP_STATE.global_container = bootstrap_container()
 
-    if _global_container is None:
-        _global_container = bootstrap_container()
-
-    return _global_container
+    return _CONTAINER_BOOTSTRAP_STATE.global_container
 
 
 def reset_container() -> None:
     """重置容器"""
-    global _global_container, _container_cache
+    if _CONTAINER_BOOTSTRAP_STATE.global_container is not None:
+        _CONTAINER_BOOTSTRAP_STATE.global_container.clear_instance()
+        _CONTAINER_BOOTSTRAP_STATE.global_container = None
 
-    if _global_container is not None:
-        _global_container.clear_instance()
-        _global_container = None
-
-    _container_cache.clear()
+    _CONTAINER_BOOTSTRAP_STATE.cache.clear()
 
 
 def register_data_catalog_services() -> None:
@@ -67,9 +65,9 @@ def initialize_services() -> Container:
     logger = logging.getLogger(__name__)
 
     # 检查是否已初始化
-    if "initialized" in _container_cache:
+    if "initialized" in _CONTAINER_BOOTSTRAP_STATE.cache:
         logger.info("容器已初始化，跳过初始化")
-        return _container_cache["initialized"]
+        return _CONTAINER_BOOTSTRAP_STATE.cache["initialized"]
 
     logger.info("开始注册服务容器")
 
@@ -86,7 +84,7 @@ def initialize_services() -> Container:
         logger.info("服务容器注册完成")
 
         # 返回已初始化的容器
-        _container_cache["initialized"] = container
+        _CONTAINER_BOOTSTRAP_STATE.cache["initialized"] = container
         return container
 
     except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:

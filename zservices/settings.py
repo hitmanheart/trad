@@ -40,8 +40,14 @@ class UnifiedSettings(BaseModel):
         return self.dict()
 
 
-_settings: UnifiedSettings | None = None
 _logger = get_logger(__name__)
+
+
+class _SettingsHolder:
+    settings: UnifiedSettings | None = None
+
+
+_SETTINGS_HOLDER = _SettingsHolder()
 
 
 def _load_settings() -> UnifiedSettings:
@@ -89,20 +95,18 @@ def _load_settings() -> UnifiedSettings:
 
 def _reload_settings() -> None:
     """重新从 ConfigManager 加载设置（不改变 ConfigManager 的 SSOT 角色）"""
-    global _settings
     _logger.info("正在重新加载配置...")
-    _settings = _load_settings()
+    _SETTINGS_HOLDER.settings = _load_settings()
     _logger.info("配置重新加载完成.")
 
 
 def get_settings() -> UnifiedSettings:
     """获取全局统一配置对象（懒加载单例）"""
-    global _settings
-    if _settings is None:
+    if _SETTINGS_HOLDER.settings is None:
         _logger.info("首次加载配置...")
-        _settings = _load_settings()
+        _SETTINGS_HOLDER.settings = _load_settings()
         _logger.info("配置加载完成.")
-    return _settings
+    return _SETTINGS_HOLDER.settings
 
 
 # 模块导入即准备好一个可用实例, 便于 from zservices.settings import settings

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """趋势交易者策略模块"""
 
+import logging
 from typing import Any
 
 import pandas as pd
 
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
 from strategies.ai_traders.trader_runtime_contracts import TraderSignalPayload
-from zinfra.logging import get_logger
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 _TREND_GENERATE_SIGNAL_EXCEPTIONS = (
     AttributeError,
     TypeError,

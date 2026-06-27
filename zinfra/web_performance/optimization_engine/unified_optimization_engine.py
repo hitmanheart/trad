@@ -964,13 +964,15 @@ class UnifiedOptimizationEngine(IOptimizer):
         self._config["auto_optimization"] = enable
 
 
-# 全局实例
-_unified_optimization_engine = None
+class _UnifiedOptimizationEngineHolder:
+    engine: UnifiedOptimizationEngine | None = None
+
+
+_UNIFIED_OPTIMIZATION_ENGINE_HOLDER = _UnifiedOptimizationEngineHolder()
 
 
 def get_unified_optimization_engine() -> UnifiedOptimizationEngine:
     """获取统一优化引擎的单例实例"""
-    global _unified_optimization_engine
-    if _unified_optimization_engine is None:
-        _unified_optimization_engine = UnifiedOptimizationEngine()
-    return _unified_optimization_engine
+    if _UNIFIED_OPTIMIZATION_ENGINE_HOLDER.engine is None:
+        _UNIFIED_OPTIMIZATION_ENGINE_HOLDER.engine = UnifiedOptimizationEngine()
+    return _UNIFIED_OPTIMIZATION_ENGINE_HOLDER.engine

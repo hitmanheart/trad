@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 RETIRED_STOCK_SELECTOR_MOE_PATHS = {
@@ -50,3 +51,39 @@ def test_production_code_prefers_stock_selector_canonical_import() -> None:
             ):
                 offenders.append(relpath)
     assert offenders == []
+
+
+def _collect_dynamic_layer_imports() -> set[tuple[str, str]]:
+    repo_root = Path(__file__).resolve().parents[3]
+    found: set[tuple[str, str]] = set()
+    for path in sorted((repo_root / "strategies").rglob("*.py")):
+        src = path.read_text(encoding="utf-8", errors="ignore")
+        if "import_module" not in src:
+            continue
+        tree = ast.parse(src, filename=str(path))
+        relpath = path.relative_to(repo_root).as_posix()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            is_import_module = (
+                isinstance(func, ast.Attribute)
+                and func.attr == "import_module"
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "importlib"
+            ) or (isinstance(func, ast.Name) and func.id == "import_module")
+            if not is_import_module or not node.args:
+                continue
+            first_arg = node.args[0]
+            if not isinstance(first_arg, ast.Constant) or not isinstance(first_arg.value, str):
+                continue
+            module = first_arg.value
+            if module.startswith(("zservices.", "zinfra.")):
+                found.add((relpath, module))
+    return found
+
+
+def test_strategies_dynamic_zservices_zinfra_imports_stay_explicitly_allowlisted() -> None:
+    found = _collect_dynamic_layer_imports()
+
+    assert found == set()

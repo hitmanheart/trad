@@ -1,9 +1,8 @@
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
 import pandas as pd
-
-from zinfra.logging import get_logger
 
 _OPTIONAL_SB3_IMPORT_EXCEPTIONS = (ImportError, ModuleNotFoundError)
 _PREDICT_FALLBACK_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
@@ -41,7 +40,7 @@ from strategies.ai_traders.trader_runtime_support import (
     build_runtime_status_summary,
 )
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 FORMAL_RL_TRAINING_ENTRYPOINT = "zservices/training/rl_training_runtime.py"
 LEGACY_TRAINING_BOUNDARY = "legacy_compatibility_only"

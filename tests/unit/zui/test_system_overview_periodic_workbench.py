@@ -1029,7 +1029,7 @@ def test_build_periodic_non_training_workbench_rows_uses_history_facts() -> None
             "weekly_sector_snapshot_update": "20 3 * * sun",
             "candidate_generation_governance": "0 6 * * sat",
             "trading_plan_offline_eval": "10 4 * * sun",
-            "trade_gate_offline_compare": "30 4 * * sat",
+            "trade_gate_offline_compare": "30 4 1 * *",
             "weekly_governance_review": "40 5 * * sun",
         },
         history_entries=[
@@ -1292,7 +1292,7 @@ def test_build_periodic_non_training_workbench_rows_surfaces_candidate_governanc
     rows = page._build_periodic_non_training_workbench_rows(
         schedule={
             "candidate_generation_governance": "0 6 * * sat",
-            "trade_gate_offline_compare": "30 4 * * sat",
+            "trade_gate_offline_compare": "30 4 1 * *",
         },
         history_entries=[
             {

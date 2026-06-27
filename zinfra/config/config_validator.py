@@ -178,8 +178,11 @@ def create_config_validator() -> ConfigValidator:
     return ConfigValidator()
 
 
-# 全局配置验证器实例
-_global_config_validator: ConfigValidator | None = None
+class _GlobalConfigValidatorHolder:
+    validator: ConfigValidator | None = None
+
+
+_GLOBAL_CONFIG_VALIDATOR_HOLDER = _GlobalConfigValidatorHolder()
 
 
 def get_global_config_validator() -> ConfigValidator:
@@ -188,10 +191,9 @@ def get_global_config_validator() -> ConfigValidator:
     Returns:
         ConfigValidator: 全局配置验证器实例
     """
-    global _global_config_validator
-    if _global_config_validator is None:
-        _global_config_validator = ConfigValidator()
-    return _global_config_validator
+    if _GLOBAL_CONFIG_VALIDATOR_HOLDER.validator is None:
+        _GLOBAL_CONFIG_VALIDATOR_HOLDER.validator = ConfigValidator()
+    return _GLOBAL_CONFIG_VALIDATOR_HOLDER.validator
 
 
 def set_global_config_validator(validator: ConfigValidator) -> None:
@@ -200,14 +202,12 @@ def set_global_config_validator(validator: ConfigValidator) -> None:
     Args:
         validator: 配置验证器实例
     """
-    global _global_config_validator
-    _global_config_validator = validator
+    _GLOBAL_CONFIG_VALIDATOR_HOLDER.validator = validator
 
 
 def reset_global_config_validator() -> None:
     """重置全局配置验证器"""
-    global _global_config_validator
-    _global_config_validator = None
+    _GLOBAL_CONFIG_VALIDATOR_HOLDER.validator = None
 
 
 def _collect_basic_structure_errors(config: object) -> list[str]:

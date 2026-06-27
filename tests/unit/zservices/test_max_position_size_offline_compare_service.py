@@ -538,7 +538,7 @@ def test_plan_generation_reuses_risk_manager_for_hard_limits(monkeypatch) -> Non
         def get_hard_risk_limits(self, market_data):  # noqa: ANN001
             return {"status": "ok", "seen_value": market_data.get("current_portfolio_value")}
 
-    monkeypatch.setattr(mod, "_RISK_MANAGER_SHARED_INSTANCE", None)
+    mod._get_shared_risk_manager.cache_clear()  # noqa: SLF001
     monkeypatch.setattr("strategies.risk.risk_manager.RiskManager", _FakeRiskManager)
     account_config = {
         "risk_inputs": {

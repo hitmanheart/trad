@@ -689,31 +689,30 @@ class UnifiedCacheEngine:
             return list(self._cache_configs.values())
 
 
-# 全局实例获取函数
-_unified_cache_engine_instance = None
+class _UnifiedCacheEngineHolder:
+    engine: UnifiedCacheEngine | None = None
+
+
+_UNIFIED_CACHE_ENGINE_HOLDER = _UnifiedCacheEngineHolder()
 _unified_cache_engine_lock = threading.RLock()
 
 
 def get_unified_cache_engine() -> UnifiedCacheEngine:
     """获取统一缓存引擎的全局实例"""
-    global _unified_cache_engine_instance
-
-    if _unified_cache_engine_instance is None:
+    if _UNIFIED_CACHE_ENGINE_HOLDER.engine is None:
         with _unified_cache_engine_lock:
-            if _unified_cache_engine_instance is None:
-                _unified_cache_engine_instance = UnifiedCacheEngine()
+            if _UNIFIED_CACHE_ENGINE_HOLDER.engine is None:
+                _UNIFIED_CACHE_ENGINE_HOLDER.engine = UnifiedCacheEngine()
 
-    return _unified_cache_engine_instance
+    return _UNIFIED_CACHE_ENGINE_HOLDER.engine
 
 
 def reset_unified_cache_engine() -> None:
     """重置统一缓存引擎实例（主要用于测试）"""
-    global _unified_cache_engine_instance
-
     with _unified_cache_engine_lock:
-        if _unified_cache_engine_instance is not None:
-            _unified_cache_engine_instance.clear()
-        _unified_cache_engine_instance = None
+        if _UNIFIED_CACHE_ENGINE_HOLDER.engine is not None:
+            _UNIFIED_CACHE_ENGINE_HOLDER.engine.clear()
+        _UNIFIED_CACHE_ENGINE_HOLDER.engine = None
 
 
 class PersistentCacheBackendImpl(PersistentCacheBackend):

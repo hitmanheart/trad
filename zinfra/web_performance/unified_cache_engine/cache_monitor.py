@@ -482,18 +482,19 @@ class CacheMonitor:
         return "\n".join(lines)
 
 
-# 全局缓存监控器实例
-_cache_monitor = None
+class _CacheMonitorHolder:
+    monitor: CacheMonitor | None = None
+
+
+_CACHE_MONITOR_HOLDER = _CacheMonitorHolder()
 _monitor_lock = threading.Lock()
 
 
 def get_cache_monitor() -> CacheMonitor:
     """获取全局缓存监控器实例（单例模式）"""
-    global _cache_monitor
-
-    if _cache_monitor is None:
+    if _CACHE_MONITOR_HOLDER.monitor is None:
         with _monitor_lock:
-            if _cache_monitor is None:
-                _cache_monitor = CacheMonitor()
+            if _CACHE_MONITOR_HOLDER.monitor is None:
+                _CACHE_MONITOR_HOLDER.monitor = CacheMonitor()
 
-    return _cache_monitor
+    return _CACHE_MONITOR_HOLDER.monitor

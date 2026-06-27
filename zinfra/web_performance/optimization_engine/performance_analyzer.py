@@ -747,13 +747,15 @@ class PerformanceAnalyzer:
             del self._analysis_cache[key]
 
 
-# 全局实例
-_performance_analyzer = None
+class _PerformanceAnalyzerHolder:
+    analyzer: PerformanceAnalyzer | None = None
+
+
+_PERFORMANCE_ANALYZER_HOLDER = _PerformanceAnalyzerHolder()
 
 
 def get_performance_analyzer() -> PerformanceAnalyzer:
     """获取性能分析器的单例实例"""
-    global _performance_analyzer
-    if _performance_analyzer is None:
-        _performance_analyzer = PerformanceAnalyzer()
-    return _performance_analyzer
+    if _PERFORMANCE_ANALYZER_HOLDER.analyzer is None:
+        _PERFORMANCE_ANALYZER_HOLDER.analyzer = PerformanceAnalyzer()
+    return _PERFORMANCE_ANALYZER_HOLDER.analyzer

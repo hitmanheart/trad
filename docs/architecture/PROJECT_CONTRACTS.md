@@ -536,7 +536,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - 若 `running` 下载任务快照已超过 `task_timeout` 仍无完成/失败收口，冲突判断不得再把它当作"仍在执行"的正式活任务，避免后续补缺 request 被历史残留任务长期挡住。
   - 运维/CLI 补跑触发（UI 不提供按钮，强约束）
     - `trading_plan_offline_eval`：创建 `DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL`（facts-only，对照/评估证据；默认由 scheduler 周末 cron 生成）
-    - `trade_gate_offline_compare`：创建 `DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE`（facts-only，对照/评估证据；默认由 scheduler 周末 cron 生成）
+    - `trade_gate_offline_compare`：创建 `DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE`（facts-only，对照/评估证据；默认由 scheduler 月度 cron 生成）
     - `team_gate_long_window_compare`：创建 `DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE`（sandbox-only，长窗研究/决策证据；正式 request 统一由 `scheduler` / `DataUpdateScheduler` 消费；长跑/长测/重 I/O 推荐走 `scheduler_iofast` 执行环境；仅 CLI/运维补跑，不进 UI）
     - `trading_plan_offline_eval` 前置补链（2026-04-07 起，强约束）
       - scheduler 允许在真正生成 `runtime_data/trading_plan_offline_eval_last.json` 之前，自动补齐最近窗口内缺失的 `reports/trader_plans/{day}/trading_plan_{default|stable|trend|opportunistic|explorer}.json`

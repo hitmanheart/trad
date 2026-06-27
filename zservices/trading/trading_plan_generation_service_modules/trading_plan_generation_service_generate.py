@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
+from functools import cache
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -72,7 +73,6 @@ _HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST = (
 )
 _PROMOTION_EVIDENCE_LAST = Path("runtime_data") / "promotion_evidence_last.json"
 _HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "held_add"}
-_RISK_MANAGER_SHARED_INSTANCE: object | None = None
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -255,14 +255,11 @@ def _apply_reentry_governance_to_risk_hard_limits(
     return out
 
 
+@cache
 def _get_shared_risk_manager() -> object:
-    global _RISK_MANAGER_SHARED_INSTANCE
-    if _RISK_MANAGER_SHARED_INSTANCE is not None:
-        return _RISK_MANAGER_SHARED_INSTANCE
     from strategies.risk.risk_manager import RiskManager
 
-    _RISK_MANAGER_SHARED_INSTANCE = RiskManager()
-    return _RISK_MANAGER_SHARED_INSTANCE
+    return RiskManager()
 
 
 def _resolve_base_risk_hard_limits(

@@ -238,8 +238,11 @@ class AppConfigManager:
         return self._loaded
 
 
-# 全局配置管理器实例
-_global_config_manager: AppConfigManager | None = None
+class _GlobalConfigManagerHolder:
+    manager: AppConfigManager | None = None
+
+
+_GLOBAL_CONFIG_MANAGER_HOLDER = _GlobalConfigManagerHolder()
 
 
 def get_global_config_manager() -> AppConfigManager:
@@ -248,10 +251,9 @@ def get_global_config_manager() -> AppConfigManager:
     Returns:
         AppConfigManager: 全局配置管理器实例
     """
-    global _global_config_manager
-    if _global_config_manager is None:
-        _global_config_manager = AppConfigManager()
-    return _global_config_manager
+    if _GLOBAL_CONFIG_MANAGER_HOLDER.manager is None:
+        _GLOBAL_CONFIG_MANAGER_HOLDER.manager = AppConfigManager()
+    return _GLOBAL_CONFIG_MANAGER_HOLDER.manager
 
 
 def set_global_config_manager(manager: AppConfigManager) -> None:
@@ -260,8 +262,7 @@ def set_global_config_manager(manager: AppConfigManager) -> None:
     Args:
         manager: 配置管理器实例
     """
-    global _global_config_manager
-    _global_config_manager = manager
+    _GLOBAL_CONFIG_MANAGER_HOLDER.manager = manager
 
 
 def get_config(key: str, default: object = None) -> object:

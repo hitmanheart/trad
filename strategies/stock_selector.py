@@ -117,6 +117,7 @@ class StockSelector:
         *,
         data_manager: Any | None = None,
         market_judge: IMarketEnvJudge | None = None,
+        lgbm_ranker_runtime_adapters: Any | None = None,
     ):
         """初始化股票选择器
 
@@ -154,6 +155,7 @@ class StockSelector:
             except SELECTOR_MARKET_JUDGE_RESOLVE_EXCEPTIONS:
                 self.market_judge = None
         self.data_manager = data_manager
+        self.lgbm_ranker_runtime_adapters = lgbm_ranker_runtime_adapters
         self._as_of_date: str | None = None
         self._lgbm_ranker_model_cache: dict[str, dict[str, Any] | None] = {}
         self._last_selection_payload: dict[str, Any] | None = None
@@ -753,6 +755,7 @@ class StockSelector:
                 as_of_date=str(self._as_of_date),
                 payload=payload,
                 trader_type=str(trader_type),
+                runtime_adapters=self.lgbm_ranker_runtime_adapters,
             )
         except SELECTOR_LGBM_SCORING_EXCEPTIONS as exc:
             logger.info("LGBMRanker 评分失败: %s [trace_id=%s]", exc, trace_id)
@@ -1062,6 +1065,12 @@ def create_stock_selector(
     *,
     data_manager: Any | None = None,
     market_judge: IMarketEnvJudge | None = None,
+    lgbm_ranker_runtime_adapters: Any | None = None,
 ) -> StockSelector:
     """创建股票选择器实例的工厂函数"""
-    return StockSelector(config, data_manager=data_manager, market_judge=market_judge)
+    return StockSelector(
+        config,
+        data_manager=data_manager,
+        market_judge=market_judge,
+        lgbm_ranker_runtime_adapters=lgbm_ranker_runtime_adapters,
+    )

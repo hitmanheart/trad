@@ -335,7 +335,7 @@
     - 页面/人工读板口径补充：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_default.json` 只回答“当前正式计划文件是否存在”；`data_cache/data_update_history/*trader_plan_export*.json` 只回答“当日日工作流/补跑任务是否成功”。两者必须分开读；若出现“正式计划文件已存在，但当日日工作流主任务失败”，页面必须明确标成“后补恢复”或“任务失败待核对”，不得直接当成“今日正式计划缺失”。
   - 周末证据链（scheduled-only；未运行时可能不存在）：
     - 离线评估（sun 04:10）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
-    - TradeGate 对照（sat 04:30）：`runtime_data/trade_gate_offline_compare_last.json`（+ history）
+    - TradeGate 对照（每月 1 日 04:30）：`runtime_data/trade_gate_offline_compare_last.json`（+ history）
     - 晋升证据（通常由离线评估链路派生）：`runtime_data/promotion_evidence_last.json`（+ history）
     - 周评审一键治理产物（sun 05:40）：`runtime_data/weekly_governance_review_last.json`（+ history）
   - paper lane（paper-only；写入前必须人工 ack；可能不存在）：

@@ -7,6 +7,7 @@
 import logging
 from datetime import datetime, time
 from enum import Enum
+from functools import cache
 from typing import Any
 
 import pandas as pd
@@ -689,10 +690,7 @@ class UnifiedMapper:
         return []
 
 
-# 创建全局实例
-_unified_mapper_instance = None
-
-
+@cache
 def get_unified_mapper() -> UnifiedMapper:
     """获取统一映射管理器的全局实例
 
@@ -700,15 +698,9 @@ def get_unified_mapper() -> UnifiedMapper:
         UnifiedMapper实例
 
     """
-    global _unified_mapper_instance
-
-    if _unified_mapper_instance is None:
-        _unified_mapper_instance = UnifiedMapper()
-
-    return _unified_mapper_instance
+    return UnifiedMapper()
 
 
 def reset_unified_mapper() -> None:
     """重置统一映射管理器的全局实例"""
-    global _unified_mapper_instance
-    _unified_mapper_instance = None
+    get_unified_mapper.cache_clear()

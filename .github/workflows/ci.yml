@@ -36,8 +36,10 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: 1
 
-      - name: Smart syntax check (optimized)
-        run: docker compose exec -T app sh -lc "python tools/checks/smart_syntax_check.py --fast"
+      - name: Entrypoint syntax check (no pyc artifacts)
+        run: |
+          docker compose exec -T app sh -lc \
+            "python tools/checks/no_pyc_syntax_gate.py app.py web_ui.py bootstrap_app_services.py zapi/main.py"
 
       - name: Lint (ruff) - Full Syntax Check
         run: |

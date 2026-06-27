@@ -3,11 +3,10 @@
 """
 
 import datetime
+import logging
 
 import numpy as np
 import pandas as pd
-
-from zinfra.logging import get_logger
 
 # 条件导入
 try:
@@ -31,7 +30,7 @@ from share.contracts.evaluation_contracts import (
 )
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 RL_ENHANCED_ENV_CHECK_EXCEPTIONS = (TypeError, ValueError, AttributeError)
 RL_ENHANCED_EVALUATION_EXCEPTIONS = (

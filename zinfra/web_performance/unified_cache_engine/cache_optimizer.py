@@ -490,18 +490,19 @@ class CacheOptimizer:
         return suggestions
 
 
-# 全局缓存优化器实例
-_cache_optimizer = None
+class _CacheOptimizerHolder:
+    optimizer: CacheOptimizer | None = None
+
+
+_CACHE_OPTIMIZER_HOLDER = _CacheOptimizerHolder()
 _optimizer_lock = threading.Lock()
 
 
 def get_cache_optimizer(monitor: CacheMonitor | None = None) -> CacheOptimizer:
     """获取全局缓存优化器实例（单例模式）"""
-    global _cache_optimizer
-
-    if _cache_optimizer is None:
+    if _CACHE_OPTIMIZER_HOLDER.optimizer is None:
         with _optimizer_lock:
-            if _cache_optimizer is None:
-                _cache_optimizer = CacheOptimizer(monitor)
+            if _CACHE_OPTIMIZER_HOLDER.optimizer is None:
+                _CACHE_OPTIMIZER_HOLDER.optimizer = CacheOptimizer(monitor)
 
-    return _cache_optimizer
+    return _CACHE_OPTIMIZER_HOLDER.optimizer

@@ -3,9 +3,38 @@ from __future__ import annotations
 import pandas as pd
 
 from zservices.trading.stock_selection_service import (
+    build_stock_selection_request,
     coerce_market_snapshot_df,
     filter_universe_tradable_as_of_snapshot,
+    run_stock_selection,
 )
+
+
+class _DummySelector:
+    def __init__(self, *, lgbm_ranker_runtime_adapters: object | None = None) -> None:
+        self.lgbm_ranker_runtime_adapters = lgbm_ranker_runtime_adapters
+        self.stock_pool: list[str] = []
+        self.as_of_date = ""
+        self.selection_history: list[dict[str, object]] = []
+
+    def set_stock_pool(self, stock_pool: list[str]) -> None:
+        self.stock_pool = list(stock_pool)
+
+    def set_as_of_date(self, as_of_date: str) -> None:
+        self.as_of_date = str(as_of_date)
+
+    def select_stocks(self, market_data: pd.DataFrame, trader_type: str = "stable") -> list[str]:
+        self.selection_history.append(
+            {
+                "selections": list(self.stock_pool[:1]),
+                "scores": [0.7] if self.stock_pool else [],
+                "diagnostics": {"trader_type": str(trader_type)},
+            }
+        )
+        return list(self.stock_pool[:1])
+
+    def get_last_selection_payload(self) -> dict[str, object] | None:
+        return self.selection_history[-1] if self.selection_history else None
 
 
 def test_filter_universe_tradable_as_of_snapshot_excludes_missing_and_non_tradable() -> None:
@@ -31,6 +60,63 @@ def test_filter_universe_tradable_as_of_snapshot_excludes_missing_and_non_tradab
     assert int(by_reason.get("missing_bar_as_of") or 0) == 1
     assert int(by_reason.get("non_positive_volume") or 0) == 1
     assert int(by_reason.get("non_positive_price") or 0) == 1
+
+
+def test_run_stock_selection_installs_lgbm_ranker_runtime_adapters(monkeypatch) -> None:
+    from zservices.trading import lgbm_ranker_runtime_adapters
+
+    installed = object()
+    monkeypatch.setattr(
+        lgbm_ranker_runtime_adapters,
+        "create_zservices_lgbm_ranker_runtime_adapters",
+        lambda: installed,
+    )
+    selector = _DummySelector()
+    req = build_stock_selection_request(
+        trader_type="stable",
+        as_of_date="2026-01-26",
+        universe=["AAA"],
+    )
+
+    result = run_stock_selection(
+        selector,
+        req,
+        pd.DataFrame([{"symbol": "AAA", "volume": 100.0, "close": 10.0}]).set_index("symbol"),
+    )
+
+    assert selector.lgbm_ranker_runtime_adapters is installed
+    assert selector.as_of_date == "2026-01-26"
+    assert result.selected_symbols == ["AAA"]
+    assert result.scores == [0.7]
+
+
+def test_run_stock_selection_keeps_existing_lgbm_ranker_runtime_adapters(monkeypatch) -> None:
+    from zservices.trading import lgbm_ranker_runtime_adapters
+
+    existing = object()
+
+    def _unexpected_factory() -> object:
+        raise AssertionError("adapter factory should not be called when selector already has adapters")
+
+    monkeypatch.setattr(
+        lgbm_ranker_runtime_adapters,
+        "create_zservices_lgbm_ranker_runtime_adapters",
+        _unexpected_factory,
+    )
+    selector = _DummySelector(lgbm_ranker_runtime_adapters=existing)
+    req = build_stock_selection_request(
+        trader_type="stable",
+        as_of_date="2026-01-26",
+        universe=["AAA"],
+    )
+
+    run_stock_selection(
+        selector,
+        req,
+        pd.DataFrame([{"symbol": "AAA", "volume": 100.0, "close": 10.0}]).set_index("symbol"),
+    )
+
+    assert selector.lgbm_ranker_runtime_adapters is existing
 
 
 def test_filter_universe_tradable_as_of_snapshot_excludes_limit_up_for_buy() -> None:

@@ -44,13 +44,15 @@ __all__ = [
     "get_unified_cache_engine",
 ]
 
-# 全局统一缓存引擎实例
-_unified_cache_engine = None
+class _UnifiedCacheEngineHolder:
+    engine: UnifiedCacheEngine | None = None
+
+
+_UNIFIED_CACHE_ENGINE_HOLDER = _UnifiedCacheEngineHolder()
 
 
 def get_unified_cache_engine() -> UnifiedCacheEngine:
     """获取统一缓存引擎实例（单例模式）"""
-    global _unified_cache_engine
-    if _unified_cache_engine is None:
-        _unified_cache_engine = UnifiedCacheEngine()
-    return _unified_cache_engine
+    if _UNIFIED_CACHE_ENGINE_HOLDER.engine is None:
+        _UNIFIED_CACHE_ENGINE_HOLDER.engine = UnifiedCacheEngine()
+    return _UNIFIED_CACHE_ENGINE_HOLDER.engine

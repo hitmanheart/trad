@@ -20,6 +20,7 @@ from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from enum import Enum
+from functools import cache
 from typing import Any
 
 from share.types import DataType
@@ -834,12 +835,7 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
         )
         return report
 
-# Global instance
-_data_type_specific_handler = None
-
+@cache
 def get_data_type_specific_handler() -> DataTypeSpecificHandler:
     """Get data type specific handler"""
-    global _data_type_specific_handler
-    if _data_type_specific_handler is None:
-        _data_type_specific_handler = DataTypeSpecificHandler()
-    return _data_type_specific_handler
+    return DataTypeSpecificHandler()

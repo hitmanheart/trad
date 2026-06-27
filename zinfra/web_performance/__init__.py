@@ -23,18 +23,20 @@ __all__ = [
 ]
 
 
-# Global performance manager instance (lazy initialized)
-_performance_manager: WebPerformanceManager | None = None
+class _PerformanceManagerHolder:
+    manager: WebPerformanceManager | None = None
+
+
+_PERFORMANCE_MANAGER_HOLDER = _PerformanceManagerHolder()
 
 
 def get_web_performance_manager() -> WebPerformanceManager:
     """Return a singleton of WebPerformanceManager (lazy import)."""
-    global _performance_manager
-    if _performance_manager is None:
+    if _PERFORMANCE_MANAGER_HOLDER.manager is None:
         from .core_engine.web_performance_manager import WebPerformanceManager
 
-        _performance_manager = WebPerformanceManager()
-    return _performance_manager
+        _PERFORMANCE_MANAGER_HOLDER.manager = WebPerformanceManager()
+    return _PERFORMANCE_MANAGER_HOLDER.manager
 
 
 def get_unified_refresh_manager(config: dict[str, object] | None = None) -> UnifiedRefreshManager:

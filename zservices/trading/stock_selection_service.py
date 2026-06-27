@@ -58,6 +58,16 @@ def run_stock_selection(
         except RECOVERABLE_STOCK_SELECTION_EXCEPTIONS:
             pass
 
+    if getattr(selector, "lgbm_ranker_runtime_adapters", None) is None:
+        try:
+            from zservices.trading.lgbm_ranker_runtime_adapters import (
+                create_zservices_lgbm_ranker_runtime_adapters,
+            )
+
+            selector.lgbm_ranker_runtime_adapters = create_zservices_lgbm_ranker_runtime_adapters()
+        except RECOVERABLE_STOCK_SELECTION_EXCEPTIONS:
+            pass
+
     market_snapshot = coerce_market_snapshot_df(market_data)
 
     selected_symbols: list[str] = []

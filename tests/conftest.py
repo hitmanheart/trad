@@ -8,15 +8,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import re
-import sqlite3
 import sys
 import warnings
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from unittest.mock import Mock
 from urllib.parse import urlparse
 
 import pytest
@@ -25,142 +22,12 @@ from _pytest.warning_types import PytestReturnNotNoneWarning, PytestUnknownMarkW
 # Set project root path
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
-_PYTEST_COVERAGE_FRAGMENT_KEEP = 80
-
 # Ensure coverage output dir exists when coverage is enabled.
 # Note: coverage data/xml paths are configured under reports/coverage (see .coveragerc / CI).
 try:
     (PROJECT_ROOT / "reports" / "coverage").mkdir(parents=True, exist_ok=True)
 except OSError:
     pass
-
-
-def _is_valid_coverage_sqlite(path: Path, *, require_schema: bool) -> bool:
-    try:
-        with sqlite3.connect(path) as conn:
-            if require_schema:
-                row = conn.execute("SELECT version FROM coverage_schema LIMIT 1").fetchone()
-                if row is None:
-                    return False
-                required_tables = {"coverage_schema", "file", "tracer"}
-            else:
-                required_tables = {"coverage_schema", "file", "tracer"}
-
-            rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-            present_tables = {str(name) for (name,) in rows}
-            return required_tables.issubset(present_tables)
-    except (OSError, sqlite3.Error):
-        return False
-
-
-def _quarantine_invalid_main_coverage_file(coverage_dir: Path) -> str | None:
-    main_file = coverage_dir / ".coverage"
-    if not main_file.exists() or not main_file.is_file():
-        return None
-    if _is_valid_coverage_sqlite(main_file, require_schema=True):
-        return None
-    stamp = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
-    quarantined = coverage_dir / f".coverage.corrupt.{stamp}"
-    try:
-        if quarantined.exists():
-            quarantined.unlink(missing_ok=True)
-        main_file.replace(quarantined)
-        return str(quarantined)
-    except OSError:
-        try:
-            main_file.unlink(missing_ok=True)
-        except OSError:
-            return None
-        return "deleted_invalid_main_coverage"
-
-
-def _extract_coverage_fragment_pid(path: Path) -> int | None:
-    match = re.search(r"\.pid(\d+)\.", path.name)
-    if match is None:
-        return None
-    try:
-        return int(match.group(1))
-    except ValueError:
-        return None
-
-
-def _is_process_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-
-
-def _should_preserve_live_coverage_fragment(path: Path) -> bool:
-    """避免并发 pytest 互删仍在写入中的 coverage 分片。
-
-    触发场景：
-    - `coverage parallel=true` 后，每个 pytest 进程会创建 `.coverage.<host>.pid<id>.*`
-    - 另一条并发 pytest 在启动 cleanup 时，可能看到对方分片“尚未完成 sqlite 初始化”
-    - 若此时直接按“非法 sqlite”删除，会把仍在运行中的那条测试写坏
-    """
-    pid = _extract_coverage_fragment_pid(path)
-    return pid is not None and _is_process_alive(pid)
-
-
-def _cleanup_invalid_coverage_fragments() -> None:
-    """清理损坏的 coverage 总账/临时分片，避免 pytest-cov 被坏 sqlite 卡死。
-
-    处理范围：
-    - 主文件 `reports/coverage/.coverage`
-      - 若不是有效 coverage sqlite，总账改名隔离为 `.coverage.corrupt.<timestamp>`
-    - 分片 `reports/coverage/.coverage.*`
-      - 0 字节或非法 sqlite 直接删除
-    """
-    coverage_dir = PROJECT_ROOT / "reports" / "coverage"
-    _quarantine_invalid_main_coverage_file(coverage_dir)
-    for path in coverage_dir.glob(".coverage.*"):
-        try:
-            if not path.is_file():
-                continue
-            if path.name.startswith(".coverage.corrupt."):
-                continue
-            if _should_preserve_live_coverage_fragment(path):
-                continue
-            if path.stat().st_size == 0:
-                path.unlink(missing_ok=True)
-                continue
-            if not _is_valid_coverage_sqlite(path, require_schema=False):
-                path.unlink(missing_ok=True)
-        except OSError:
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-    _prune_old_pytest_coverage_fragments(coverage_dir, keep=_PYTEST_COVERAGE_FRAGMENT_KEEP)
-
-
-def _prune_old_pytest_coverage_fragments(coverage_dir: Path, *, keep: int = _PYTEST_COVERAGE_FRAGMENT_KEEP) -> None:
-    """限制本地并发 pytest 自动分流 coverage 文件数量。"""
-    if keep <= 0:
-        return
-    candidates: list[Path] = []
-    for path in coverage_dir.glob(".coverage.pytest.*"):
-        try:
-            if not path.is_file() or _should_preserve_live_coverage_fragment(path):
-                continue
-            candidates.append(path)
-        except OSError:
-            continue
-    candidates.sort(key=lambda item: item.stat().st_mtime if item.exists() else 0.0, reverse=True)
-    for path in candidates[keep:]:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 # Default test data root (disposable, non-SSOT).
 #
@@ -179,67 +46,15 @@ if not any(os.getenv(name) for name in ("TRAD_DATA_DIR", "TEST_DATA_DIR", "DATA_
 
 # Import test managers - need to import after path setup
 # ruff: noqa: E402
-from typing import TYPE_CHECKING
 
-from tests.test_container_manager import ContainerContext, get_test_container_manager
+from tests.fixtures.coverage_cleanup import cleanup_invalid_coverage_fragments
+from tests.test_container_manager import ContainerContext, create_isolated_container
+from tests.test_data_generator import BusinessDataGenerator, TestDataFactory
 from tests.test_state_manager import TestContext, get_test_state_manager
 from zinfra.config.mongo_settings import resolve_mongo_db_name, resolve_mongo_uri
 from zinfra.config.redis_settings import resolve_redis_db, resolve_redis_host, resolve_redis_port
 
 pytest_plugins = ("tests.fixtures.common",)
-
-if TYPE_CHECKING:
-    pass
-
-BusinessDataGenerator: Any
-TestDataFactory: Any
-
-try:
-    from .test_data_generator import (
-        BusinessDataGenerator as _BusinessDataGenerator,
-        TestDataFactory as _TestDataFactory,
-    )
-
-    BusinessDataGenerator = _BusinessDataGenerator
-    TestDataFactory = _TestDataFactory
-except ImportError:
-    # If module doesn't exist, create fallback implementations
-    class _FallbackBusinessDataGenerator:
-        def __init__(self, seed: int | None = None):
-            self.seed = seed
-
-        def generate_sample_data(self):
-            return {"mock": "data"}
-
-    class _FallbackTestDataFactory:
-        @staticmethod
-        def create_test_data():
-            return {"mock": "test_data"}
-
-    BusinessDataGenerator = _FallbackBusinessDataGenerator
-    TestDataFactory = _FallbackTestDataFactory
-
-
-# Import project modules (optional, tests should not hard-fail on missing modules)
-MetadataManager: Any
-ErrorStatusHandler: Any
-DataTypeSpecificHandler: Any
-
-try:
-    from zservices.data.core.metadata_manager import MetadataManager as _MetadataManager
-    from zservices.data.data_type_specific_handler import (
-        DataTypeSpecificHandler as _DataTypeSpecificHandler,
-    )
-    from zservices.data.error_status_handler import ErrorStatusHandler as _ErrorStatusHandler
-
-    MetadataManager = _MetadataManager
-    ErrorStatusHandler = _ErrorStatusHandler
-    DataTypeSpecificHandler = _DataTypeSpecificHandler
-except ImportError as e:
-    logging.warning("Could not import project modules for tests: %s", e)
-    MetadataManager = Mock()
-    ErrorStatusHandler = Mock()
-    DataTypeSpecificHandler = Mock()
 
 # Configure logging
 logging.basicConfig(
@@ -294,7 +109,7 @@ TEST_CONFIG = {
 
 def pytest_configure(config: pytest.Config) -> None:
     """Register markers并统一告警过滤（测试层降噪，不影响生产逻辑）"""
-    _cleanup_invalid_coverage_fragments()
+    cleanup_invalid_coverage_fragments(PROJECT_ROOT)
 
     for marker in (
         "unit: marks tests as unit tests",
@@ -379,15 +194,9 @@ def clean_database(request: pytest.FixtureRequest) -> Iterator[ContainerContext]
     - Automatic resource cleanup
     """
     test_name = request.node.name
-    container_manager = get_test_container_manager()
 
-    # Use getattr to avoid type checking issues
-    if hasattr(container_manager, "create_isolated_container"):
-        with container_manager.create_isolated_container(test_name) as context:
-            yield context
-    else:
-        # Fallback for compatibility
-        yield ContainerContext(test_name, Mock(), Mock(), "test_db")
+    with create_isolated_container(test_name) as context:
+        yield context
 
 
 @pytest.fixture(scope="function")
@@ -423,24 +232,12 @@ def isolated_app_config(
     reset_singletons: None,
 ) -> Iterator[object]:
     """Isolated application configuration fixture"""
-    try:
-        from zinfra.app_config import AppConfig
+    from zinfra.app_config import AppConfig
 
-        # Create independent configuration instance
-        app_config = AppConfig()
-        # Use getattr to avoid type checking issues
-        if hasattr(app_config, "initialize"):
-            app_config.initialize(mock_config)
+    app_config = AppConfig()
+    app_config.initialize(mock_config)
 
-        yield app_config
-
-    except ImportError:
-        # If module doesn't exist, provide Mock implementation
-        mock_app_config = Mock()
-        mock_app_config.is_initialized.return_value = True
-        mock_app_config.get_container.return_value = Mock()
-
-        yield mock_app_config
+    yield app_config
 
 
 # ==================== Compatibility maintained original fixtures ====================
@@ -459,66 +256,34 @@ def test_config() -> dict[str, object]:
 @pytest.fixture
 def business_data_generator() -> object:
     """Business data generator fixture"""
-    if BusinessDataGenerator:
-        return BusinessDataGenerator(seed=42)
-    else:
-        # Fallback for mock implementation
-        return Mock()
+    return BusinessDataGenerator(seed=42)
 
 
 @pytest.fixture
 def complete_workflow_data() -> dict[str, object]:
     """Complete workflow test data"""
-    # Use getattr to avoid type checking issues
-    if TestDataFactory and hasattr(TestDataFactory, "create_complete_workflow_data"):
+    if hasattr(TestDataFactory, "create_complete_workflow_data"):
         return TestDataFactory.create_complete_workflow_data()
-    else:
-        # Fallback for mock implementation
-        return {
-            "market_data": {},
-            "signals": [],
-            "positions": [],
-            "config": {},
-            "error_scenarios": [],
-        }
+    return {
+        "market_data": {},
+        "signals": [],
+        "positions": [],
+        "config": {},
+        "error_scenarios": [],
+    }
 
 
 @pytest.fixture
 def performance_test_data() -> dict[str, object]:
     """Performance test data"""
-    # Use getattr to avoid type checking issues
-    if TestDataFactory and hasattr(TestDataFactory, "create_performance_test_data"):
+    if hasattr(TestDataFactory, "create_performance_test_data"):
         return TestDataFactory.create_performance_test_data("medium")
-    else:
-        # Fallback for mock implementation
-        return {
-            "symbols": [],
-            "market_data_count": 0,
-            "signals_count": 0,
-            "estimated_memory_mb": 0,
-        }
-
-
-# Test utility functions
-def create_mock_service(service_class: object, **kwargs: object) -> Mock:
-    """Create Mock service"""
-    mock_service = Mock(spec=service_class)
-    for key, value in kwargs.items():
-        setattr(mock_service, key, value)
-    return mock_service
-
-
-def assert_called_with_timeout(mock_obj: Mock, timeout: float = 1.0) -> None:
-    """Wait for mock object to be called, with timeout"""
-    import time
-
-    start_time = time.time()
-    while time.time() - start_time < timeout:
-        if mock_obj.called:
-            assert True  # Call successful
-            return
-        time.sleep(0.01)
-    raise AssertionError(f"Mock object was not called within {timeout} seconds")
+    return {
+        "symbols": [],
+        "market_data_count": 0,
+        "signals_count": 0,
+        "estimated_memory_mb": 0,
+    }
 
 
 def create_test_context(test_name: str, **kwargs) -> dict[str, Any]:

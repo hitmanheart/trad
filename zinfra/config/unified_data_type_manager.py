@@ -24,42 +24,43 @@ from typing import Any
 # 向后兼容导入
 from share.types import DataFormat
 
-# 延迟导入重度依赖
-_DataType = None
-_audit_logger = None
-_generate_trace_id = None
-_get_logger = None
+
+class _LazyDependencyHolder:
+    DataType: object | None = None
+    audit_logger: object | None = None
+    generate_trace_id: object | None = None
+    get_logger: object | None = None
+
+
+_LAZY_DEPENDENCY_HOLDER = _LazyDependencyHolder()
 
 
 def _get_data_type():
     """延迟导入DataType"""
-    global _DataType
-    if _DataType is None:
+    if _LAZY_DEPENDENCY_HOLDER.DataType is None:
         from share.types import DataType
 
-        _DataType = DataType
-    return _DataType
+        _LAZY_DEPENDENCY_HOLDER.DataType = DataType
+    return _LAZY_DEPENDENCY_HOLDER.DataType
 
 
 def _get_audit_logger():
     """延迟导入audit_logger"""
-    global _audit_logger, _generate_trace_id
-    if _audit_logger is None:
+    if _LAZY_DEPENDENCY_HOLDER.audit_logger is None:
         from zinfra.base.audit import audit_logger, generate_trace_id
 
-        _audit_logger = audit_logger
-        _generate_trace_id = generate_trace_id
-    return _audit_logger, _generate_trace_id
+        _LAZY_DEPENDENCY_HOLDER.audit_logger = audit_logger
+        _LAZY_DEPENDENCY_HOLDER.generate_trace_id = generate_trace_id
+    return _LAZY_DEPENDENCY_HOLDER.audit_logger, _LAZY_DEPENDENCY_HOLDER.generate_trace_id
 
 
 def _get_logger_func():
     """延迟导入get_logger"""
-    global _get_logger
-    if _get_logger is None:
+    if _LAZY_DEPENDENCY_HOLDER.get_logger is None:
         from zinfra.logging.log_config import get_logger
 
-        _get_logger = get_logger
-    return _get_logger
+        _LAZY_DEPENDENCY_HOLDER.get_logger = get_logger
+    return _LAZY_DEPENDENCY_HOLDER.get_logger
 
 
 # ============================================================================
@@ -936,19 +937,21 @@ class UnifiedDataTypeManager:
 # 全局实例
 # ============================================================================
 
-# 懒加载全局实例
-_unified_data_type_manager: UnifiedDataTypeManager | None = None
+class _UnifiedDataTypeManagerHolder:
+    manager: UnifiedDataTypeManager | None = None
+
+
+_UNIFIED_DATA_TYPE_MANAGER_HOLDER = _UnifiedDataTypeManagerHolder()
 _manager_lock = threading.Lock()
 
 
 def get_unified_data_type_manager() -> UnifiedDataTypeManager:
     """获取统一数据类型管理器实例（懒加载）"""
-    global _unified_data_type_manager
-    if _unified_data_type_manager is None:
+    if _UNIFIED_DATA_TYPE_MANAGER_HOLDER.manager is None:
         with _manager_lock:
-            if _unified_data_type_manager is None:
-                _unified_data_type_manager = UnifiedDataTypeManager()
-    return _unified_data_type_manager
+            if _UNIFIED_DATA_TYPE_MANAGER_HOLDER.manager is None:
+                _UNIFIED_DATA_TYPE_MANAGER_HOLDER.manager = UnifiedDataTypeManager()
+    return _UNIFIED_DATA_TYPE_MANAGER_HOLDER.manager
 
 
 # 保持向后兼容性 - 使用属性访问实现真正的懒加载

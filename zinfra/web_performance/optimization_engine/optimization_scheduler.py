@@ -724,13 +724,15 @@ class OptimizationScheduler:
             self._task_queue.clear()
 
 
-# 全局实例
-_optimization_scheduler = None
+class _OptimizationSchedulerHolder:
+    scheduler: OptimizationScheduler | None = None
+
+
+_OPTIMIZATION_SCHEDULER_HOLDER = _OptimizationSchedulerHolder()
 
 
 def get_optimization_scheduler() -> OptimizationScheduler:
     """获取优化调度器的单例实例"""
-    global _optimization_scheduler
-    if _optimization_scheduler is None:
-        _optimization_scheduler = OptimizationScheduler()
-    return _optimization_scheduler
+    if _OPTIMIZATION_SCHEDULER_HOLDER.scheduler is None:
+        _OPTIMIZATION_SCHEDULER_HOLDER.scheduler = OptimizationScheduler()
+    return _OPTIMIZATION_SCHEDULER_HOLDER.scheduler

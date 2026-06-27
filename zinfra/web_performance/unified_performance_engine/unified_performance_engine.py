@@ -757,18 +757,19 @@ class UnifiedPerformanceEngine:
         return recommendations
 
 
-# 全局单例
-_unified_performance_engine: UnifiedPerformanceEngine | None = None
+class _UnifiedPerformanceEngineHolder:
+    engine: UnifiedPerformanceEngine | None = None
+
+
+_UNIFIED_PERFORMANCE_ENGINE_HOLDER = _UnifiedPerformanceEngineHolder()
 _engine_lock = threading.Lock()
 
 
 def get_unified_performance_engine(config_path: str | None = None) -> UnifiedPerformanceEngine:
     """获取统一性能管理引擎单例实例"""
-    global _unified_performance_engine
-
-    if _unified_performance_engine is None:
+    if _UNIFIED_PERFORMANCE_ENGINE_HOLDER.engine is None:
         with _engine_lock:
-            if _unified_performance_engine is None:
-                _unified_performance_engine = UnifiedPerformanceEngine(config_path)
+            if _UNIFIED_PERFORMANCE_ENGINE_HOLDER.engine is None:
+                _UNIFIED_PERFORMANCE_ENGINE_HOLDER.engine = UnifiedPerformanceEngine(config_path)
 
-    return _unified_performance_engine
+    return _UNIFIED_PERFORMANCE_ENGINE_HOLDER.engine

@@ -6,6 +6,8 @@
 """
 
 
+from functools import cache
+
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -168,23 +170,16 @@ class NotificationService:
         logger.info("通知历史已清空")
 
 
-# 全局实例（单例模式）
-_notification_service_instance = None
-
-
+@cache
 def get_notification_service() -> NotificationService:
     """获取全局NotificationService实例
 
     Returns:
         NotificationService实例
     """
-    global _notification_service_instance
-    if _notification_service_instance is None:
-        _notification_service_instance = NotificationService()
-    return _notification_service_instance
+    return NotificationService()
 
 
 def reset_notification_service() -> None:
     """重置全局实例（测试用）"""
-    global _notification_service_instance
-    _notification_service_instance = None
+    get_notification_service.cache_clear()

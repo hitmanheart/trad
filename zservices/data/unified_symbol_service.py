@@ -6,6 +6,7 @@ UnifiedSymbolService - 统一股票符号获取服务
 from zinfra.logging import get_logger
 import os
 import re
+from functools import cache
 from typing import Any
 
 from zservices.trading.universe_resolver import UniverseResolver
@@ -361,19 +362,13 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         return [s for s in symbols if not self._is_st_stock(s, stock_pool)]
 
 
-# ===== 全局单例和工厂函数 =====
-
-_unified_symbol_service_instance: UnifiedSymbolService | None = None
-
-
+@cache
 def get_unified_symbol_service() -> UnifiedSymbolService:
     """获取UnifiedSymbolService单例实例
 
     Returns:
         UnifiedSymbolService实例
     """
-    global _unified_symbol_service_instance
-    if _unified_symbol_service_instance is None:
-        _unified_symbol_service_instance = UnifiedSymbolService(name="unified_symbol_service")
-        _unified_symbol_service_instance.initialize()
-    return _unified_symbol_service_instance
+    service = UnifiedSymbolService(name="unified_symbol_service")
+    service.initialize()
+    return service

@@ -8,11 +8,10 @@
 
 from __future__ import annotations
 
-import importlib
 import pickle
 from datetime import timedelta
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
@@ -129,19 +128,9 @@ class _StockDataManagerProtocol(Protocol):
     def get_stock_data(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame: ...
 
 
-class _ZServicesStyleFitShadowAdapter:
+class _StyleFitShadowAdapterProtocol(Protocol):
     def load_current(self, *, runtime_dir: Path | None = None) -> dict[str, Any]:
-        service_module = importlib.import_module("zservices.preflight.style_fit_shadow_report_service")
-        registry_module = importlib.import_module("zservices.trading.stock_selector_config_registry")
-        load_supervised_shadow_models = service_module._load_supervised_shadow_models
-        registry_cls = registry_module.StockSelectorConfigRegistry
-
-        input_root = Path(runtime_dir or "runtime_data")
-        registry = registry_cls(base_dir=str(input_root))
-        registry.ensure_bootstrap_defaults(env_tag="global")
-        current = registry.get_current("global") or {}
-        metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
-        return load_supervised_shadow_models(input_root=input_root, registry_meta=dict(metadata))
+        ...
 
     def predict(
         self,
@@ -151,14 +140,7 @@ class _ZServicesStyleFitShadowAdapter:
         symbol: str,
         as_of_date: str,
     ) -> dict[str, Any] | None:
-        service_module = importlib.import_module("zservices.preflight.style_fit_shadow_report_service")
-        predict_supervised_style_fit_score = service_module._predict_supervised_style_fit_score
-        return predict_supervised_style_fit_score(
-            shadow_models=shadow_models,
-            trader_type=trader_type,
-            symbol=symbol,
-            as_of_date=as_of_date,
-        )
+        ...
 
     def predict_from_ohlcv(
         self,
@@ -169,81 +151,24 @@ class _ZServicesStyleFitShadowAdapter:
         as_of_date: str,
         ohlcv_df: pd.DataFrame,
     ) -> dict[str, Any] | None:
-        service_module = importlib.import_module("zservices.preflight.style_fit_shadow_report_service")
-        training_module = importlib.import_module("zservices.training.style_fit_shadow_training_service")
-        build_feature_row = training_module._build_style_fit_feature_row
-        normalize_score = service_module._normalise_supervised_prediction_with_calibration
-
-        model_payload = dict((shadow_models.get("models") or {}).get(str(trader_type).strip().lower()) or {})
-        pipeline = model_payload.get("pipeline")
-        feature_cols = [str(col) for col in list(model_payload.get("feature_cols") or []) if str(col)]
-        if pipeline is None or not feature_cols:
-            return None
-        features = build_feature_row(ohlcv_df=ohlcv_df, as_of_date=str(as_of_date))
-        if not isinstance(features, dict):
-            return None
-        values: list[float] = []
-        for col in feature_cols:
-            try:
-                values.append(float(features.get(col)))
-            except LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS:
-                values.append(float("nan"))
-        try:
-            raw_score = float(pipeline.predict(np.asarray([values], dtype=float))[0])
-        except (IndexError, TypeError, ValueError):
-            return None
-        score_payload = normalize_score(
-            raw_score,
-            score_calibration=dict(model_payload.get("score_calibration") or {}),
-        )
-        if not isinstance(score_payload, dict):
-            return None
-        return {
-            "score": float(score_payload.get("score")),
-            "raw_score": float(raw_score),
-            "raw_percentile": score_payload.get("raw_percentile"),
-            "score_calibration_mode": str(score_payload.get("calibration_mode") or ""),
-            "score_source": "supervised_shadow_model",
-            "model_path": str(model_payload.get("model_path") or ""),
-            "label_version": str(model_payload.get("label_version") or ""),
-            "symbol": str(symbol),
-        }
+        ...
 
 
-def _get_style_fit_shadow_adapter() -> _ZServicesStyleFitShadowAdapter:
-    return _ZServicesStyleFitShadowAdapter()
-
-
-class _ZServicesSectorFeatureAdapter:
+class _SectorFeatureAdapterProtocol(Protocol):
     def create_provider(self) -> object | None:
-        udm_module = importlib.import_module("zinfra.persistence.unified_data_manager")
-        sector_module = importlib.import_module("zservices.sector.sector_feature_provider")
-        get_local_unified_data_manager = udm_module.get_local_unified_data_manager
-        provider_cls = sector_module.SectorFeatureProvider
-        return provider_cls(get_local_unified_data_manager())
+        ...
 
     def warmup_day(self, *, provider: object, as_of_date: str) -> None:
-        provider.warmup_day(as_of_date)
+        ...
 
     def build_summary_row(self, *, provider: object, as_of_yyyymmdd: str) -> dict[str, Any]:
-        summary = provider.build_global_sector_summary_feature_frame(
-            start_date=as_of_yyyymmdd,
-            end_date=as_of_yyyymmdd,
-            member_date=as_of_yyyymmdd,
-        )
-        if isinstance(summary, pd.DataFrame) and not summary.empty:
-            return summary.tail(1).iloc[0].to_dict()
-        return {}
+        ...
 
     def get_stock_sector_features(self, *, provider: object, symbol: str, as_of_date: str) -> object | None:
-        return provider.get_stock_sector_features(con_code=str(symbol), trade_date=as_of_date)
+        ...
 
 
-def _get_sector_feature_adapter() -> _ZServicesSectorFeatureAdapter:
-    return _ZServicesSectorFeatureAdapter()
-
-
-class _ZServicesMarketEnvDailyFactsAdapter:
+class _MarketEnvDailyFactsAdapterProtocol(Protocol):
     def load_active(
         self,
         *,
@@ -251,51 +176,115 @@ class _ZServicesMarketEnvDailyFactsAdapter:
         index_symbol: str,
         lookback_days: int,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        runtime_module = importlib.import_module("zservices.market_env.daily_facts_runtime")
-        load_active_market_env_daily_fact = runtime_module.load_active_market_env_daily_fact
-        return load_active_market_env_daily_fact(
-            as_of_date=str(as_of_date),
-            index_symbol=str(index_symbol),
-            lookback_days=int(lookback_days),
-        )
+        ...
 
 
-def _get_market_env_daily_facts_adapter() -> _ZServicesMarketEnvDailyFactsAdapter:
-    return _ZServicesMarketEnvDailyFactsAdapter()
-
-
-class _ZServicesMarketIndexRiskFactsAdapter:
-    def build(self, *, as_of_date: str) -> dict[str, Any]:
-        service_module = importlib.import_module("zservices.market_env.market_index_risk_facts_service")
-        build_market_index_risk_facts = service_module.build_market_index_risk_facts
-        return build_market_index_risk_facts(as_of_date=str(as_of_date))
-
-
-def _get_market_index_risk_facts_adapter() -> _ZServicesMarketIndexRiskFactsAdapter:
-    return _ZServicesMarketIndexRiskFactsAdapter()
-
-
-class _ZServicesStockBehaviorAdapter:
+class _StockBehaviorAdapterProtocol(Protocol):
     def create_provider(self) -> object | None:
-        provider_module = importlib.import_module("zservices.providers.stock_behavior_provider")
-        provider_cls = provider_module.StockBehaviorProvider
-        return provider_cls()
+        ...
 
     def get_stock_behavior_row(self, *, provider: object, symbol: str, as_of_date: str) -> dict[str, Any]:
-        features = provider.get_stock_behavior_features(
-            symbol=str(symbol),
-            trade_date=as_of_date,
-        )
-        return dict(features.__dict__)
+        ...
 
 
-def _get_stock_behavior_adapter() -> _ZServicesStockBehaviorAdapter:
-    return _ZServicesStockBehaviorAdapter()
+class _StructureIntentAdapterProtocol(Protocol):
+    def build_row_from_ohlcv(self, *, ohlcv_df: pd.DataFrame, as_of_date: str) -> dict[str, Any]:
+        ...
 
 
-def _load_current_supervised_style_fit_shadow(*, runtime_dir: Path | None = None) -> dict[str, Any]:
+class LGBMRankerRuntimeAdapters(Protocol):
+    style_fit_shadow: _StyleFitShadowAdapterProtocol
+    sector_feature: _SectorFeatureAdapterProtocol
+    market_env_daily_facts: _MarketEnvDailyFactsAdapterProtocol
+    stock_behavior: _StockBehaviorAdapterProtocol
+    structure_intent: _StructureIntentAdapterProtocol
+
+
+class _NullStyleFitShadowAdapter:
+    def load_current(self, *, runtime_dir: Path | None = None) -> dict[str, Any]:
+        return {"status": "adapter_not_configured", "models": {}, "errors": {}}
+
+    def predict(
+        self,
+        *,
+        shadow_models: dict[str, Any],
+        trader_type: str,
+        symbol: str,
+        as_of_date: str,
+    ) -> dict[str, Any] | None:
+        return None
+
+    def predict_from_ohlcv(
+        self,
+        *,
+        shadow_models: dict[str, Any],
+        trader_type: str,
+        symbol: str,
+        as_of_date: str,
+        ohlcv_df: pd.DataFrame,
+    ) -> dict[str, Any] | None:
+        return None
+
+
+class _NullSectorFeatureAdapter:
+    def create_provider(self) -> object | None:
+        return None
+
+    def warmup_day(self, *, provider: object, as_of_date: str) -> None:
+        return None
+
+    def build_summary_row(self, *, provider: object, as_of_yyyymmdd: str) -> dict[str, Any]:
+        return {}
+
+    def get_stock_sector_features(self, *, provider: object, symbol: str, as_of_date: str) -> object | None:
+        return None
+
+
+class _NullMarketEnvDailyFactsAdapter:
+    def load_active(
+        self,
+        *,
+        as_of_date: str,
+        index_symbol: str,
+        lookback_days: int,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        return {}, {"status": "adapter_not_configured"}
+
+
+class _NullStockBehaviorAdapter:
+    def create_provider(self) -> object | None:
+        return None
+
+    def get_stock_behavior_row(self, *, provider: object, symbol: str, as_of_date: str) -> dict[str, Any]:
+        return {}
+
+
+class _NullStructureIntentAdapter:
+    def build_row_from_ohlcv(self, *, ohlcv_df: pd.DataFrame, as_of_date: str) -> dict[str, Any]:
+        return {}
+
+
+class _DefaultLGBMRankerRuntimeAdapters:
+    def __init__(self) -> None:
+        self.style_fit_shadow = _NullStyleFitShadowAdapter()
+        self.sector_feature = _NullSectorFeatureAdapter()
+        self.market_env_daily_facts = _NullMarketEnvDailyFactsAdapter()
+        self.stock_behavior = _NullStockBehaviorAdapter()
+        self.structure_intent = _NullStructureIntentAdapter()
+
+
+def create_default_lgbm_ranker_runtime_adapters() -> LGBMRankerRuntimeAdapters:
+    return _DefaultLGBMRankerRuntimeAdapters()
+
+
+def _load_current_supervised_style_fit_shadow(
+    *,
+    runtime_dir: Path | None = None,
+    runtime_adapters: LGBMRankerRuntimeAdapters | None = None,
+) -> dict[str, Any]:
     try:
-        return _get_style_fit_shadow_adapter().load_current(runtime_dir=runtime_dir)
+        adapters = runtime_adapters or create_default_lgbm_ranker_runtime_adapters()
+        return adapters.style_fit_shadow.load_current(runtime_dir=runtime_dir)
     except LGBM_RANKER_SHADOW_READONLY_EXCEPTIONS as exc:
         return {"status": f"style_fit_supervised_shadow_load_failed:{exc}", "models": {}, "errors": {}}
 
@@ -306,9 +295,11 @@ def _predict_current_supervised_style_fit(
     trader_type: str,
     symbol: str,
     as_of_date: str,
+    runtime_adapters: LGBMRankerRuntimeAdapters | None = None,
 ) -> dict[str, Any] | None:
     try:
-        return _get_style_fit_shadow_adapter().predict(
+        adapters = runtime_adapters or create_default_lgbm_ranker_runtime_adapters()
+        return adapters.style_fit_shadow.predict(
             shadow_models=shadow_models,
             trader_type=trader_type,
             symbol=symbol,
@@ -325,9 +316,11 @@ def _predict_current_supervised_style_fit_from_ohlcv(
     symbol: str,
     as_of_date: str,
     ohlcv_df: pd.DataFrame,
+    runtime_adapters: LGBMRankerRuntimeAdapters | None = None,
 ) -> dict[str, Any] | None:
     try:
-        return _get_style_fit_shadow_adapter().predict_from_ohlcv(
+        adapters = runtime_adapters or create_default_lgbm_ranker_runtime_adapters()
+        return adapters.style_fit_shadow.predict_from_ohlcv(
             shadow_models=shadow_models,
             trader_type=trader_type,
             symbol=symbol,
@@ -376,14 +369,15 @@ def _resolve_style_fit_formal_blend_weight(payload: dict[str, Any]) -> float:
     return float(np.clip(value, 0.0, MAX_STYLE_FIT_FORMAL_BLEND_WEIGHT))
 
 
-def _build_structure_intent_row_from_ohlcv(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> dict[str, Any]:
+def _build_structure_intent_row_from_ohlcv(
+    *,
+    ohlcv_df: pd.DataFrame,
+    as_of_date: str,
+    runtime_adapters: LGBMRankerRuntimeAdapters | None = None,
+) -> dict[str, Any]:
     try:
-        svc = importlib.import_module("zservices.preflight.structure_intent_phase1a_probe_service")
-        features = svc._build_features_for_symbol(ohlcv_df, trade_date=str(as_of_date))
-        if features is None:
-            return {}
-        scored = svc._score_symbol(features)
-        return dict(scored) if isinstance(scored, dict) else {}
+        adapters = runtime_adapters or create_default_lgbm_ranker_runtime_adapters()
+        return adapters.structure_intent.build_row_from_ohlcv(ohlcv_df=ohlcv_df, as_of_date=as_of_date)
     except LGBM_RANKER_STRUCTURE_INTENT_EXCEPTIONS:
         return {}
 
@@ -459,6 +453,7 @@ def score_candidates_with_lgbm_ranker(
     payload: dict[str, Any],
     trader_type: str | None = None,
     lookback_days: int = 120,
+    runtime_adapters: LGBMRankerRuntimeAdapters | None = None,
 ) -> tuple[list[tuple[str, float]], dict[str, Any]]:
     """Score candidates using an LGBMRanker payload.
 
@@ -504,6 +499,7 @@ def score_candidates_with_lgbm_ranker(
 
     model = payload["model"]
     feature_cols: list[str] = list(payload["feature_cols"])
+    adapters = runtime_adapters or create_default_lgbm_ranker_runtime_adapters()
 
     # v3/v4 需要 SSOT 快照数据（facts-only）。在一次评分调用内只加载一次，避免按 symbol 重复 IO。
     as_of_yyyymmdd = str(as_of_date).replace("-", "")[:8]
@@ -516,7 +512,7 @@ def score_candidates_with_lgbm_ranker(
     sector_summary_row: dict[str, Any] = {}
     stock_behavior_provider = None
     # A5: sector（同花顺板块；默认启用 best-effort，不依赖“开关”被记住）
-    sector_feature_adapter = _get_sector_feature_adapter()
+    sector_feature_adapter = adapters.sector_feature
     sector_provider = None
     sector_diag = {"sector_count_nonzero": 0, "sector_pct_nonnull": 0, "sector_turnover_nonnull": 0}
     uses_v6_base_sources = bool(feature_set_spec.uses_v6_base_sources)
@@ -632,7 +628,7 @@ def score_candidates_with_lgbm_ranker(
 
     if uses_market_env_and_behavior:
         try:
-            market_env_row, market_env_diag = _get_market_env_daily_facts_adapter().load_active(
+            market_env_row, market_env_diag = adapters.market_env_daily_facts.load_active(
                 as_of_date=str(as_of_date),
                 index_symbol=str(payload.get("market_env_index_symbol") or "000001.SH"),
                 lookback_days=int(payload.get("market_env_lookback_days") or 120),
@@ -641,7 +637,7 @@ def score_candidates_with_lgbm_ranker(
         except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS as exc:
             diag["market_env_daily_facts"] = {"status": "load_failed", "reason": str(exc)}
             market_env_row = {}
-        stock_behavior_adapter = _get_stock_behavior_adapter()
+        stock_behavior_adapter = adapters.stock_behavior
         try:
             stock_behavior_provider = stock_behavior_adapter.create_provider()
         except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS as exc:
@@ -696,6 +692,7 @@ def score_candidates_with_lgbm_ranker(
             structure_row_by_symbol[key] = _build_structure_intent_row_from_ohlcv(
                 ohlcv_df=raw_frame,
                 as_of_date=as_of_date,
+                runtime_adapters=adapters,
             )
         return structure_row_by_symbol.get(key) or {}
 
@@ -818,7 +815,10 @@ def score_candidates_with_lgbm_ranker(
     feature_df = pd.DataFrame(rows)
     feature_df["symbol"] = syms
     feature_rows_by_symbol = {str(row.get("symbol") or ""): dict(row) for row in feature_df.to_dict(orient="records")}
-    style_fit_shadow_models = _load_current_supervised_style_fit_shadow(runtime_dir=Path("runtime_data"))
+    style_fit_shadow_models = _load_current_supervised_style_fit_shadow(
+        runtime_dir=Path("runtime_data"),
+        runtime_adapters=adapters,
+    )
     style_models = dict(style_fit_shadow_models.get("models") or {})
     trader_style_model_loaded = str(trader_type or "").strip().lower() in style_models
     style_fit_blend_weight = _resolve_style_fit_formal_blend_weight(payload)
@@ -848,6 +848,7 @@ def score_candidates_with_lgbm_ranker(
                     symbol=str(sym),
                     as_of_date=str(as_of_date),
                     ohlcv_df=raw_for_style_fit,
+                    runtime_adapters=adapters,
                 )
             else:
                 style_fit_prediction = None
@@ -857,6 +858,7 @@ def score_candidates_with_lgbm_ranker(
                     trader_type=str(trader_type or ""),
                     symbol=str(sym),
                     as_of_date=str(as_of_date),
+                    runtime_adapters=adapters,
                 )
             style_fit_by_symbol[str(sym)] = dict(style_fit_prediction) if isinstance(style_fit_prediction, dict) else {}
 
@@ -994,4 +996,5 @@ __all__ = [
     "resolve_lgbm_ranker_model_path",
     "load_lgbm_ranker_payload",
     "score_candidates_with_lgbm_ranker",
+    "create_default_lgbm_ranker_runtime_adapters",
 ]

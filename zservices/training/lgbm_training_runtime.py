@@ -37,33 +37,17 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DESIGN_VERSION,
-    STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
-    STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION,
-    STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
-    STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
     STOCK_SELECTION_SUPERVISED_DESIGN_VERSION,
     STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION,
     STOCK_SELECTION_SUPERVISED_LABEL_VERSION,
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
 from share.utils.stock_selection_feature_builders import (
-    ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES,
-    LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
-    MARKET_HEAT_CANDIDATE_FEATURE_NAMES,
-    MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES,
-    MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES,
-    SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
-    STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
-    STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE,
-    STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE,
-    STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-    STOCK_SELECTION_FEATURES_V10_2A_MARKET_HEAT_CANDIDATE,
-    STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
+    ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES,  # noqa: F401 - legacy test/import surface
     STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE,
     STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
     STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
-    STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES,
     build_stock_selection_features_v2,
 )
 from share.utils.stock_selection_supervised_features import (
@@ -177,786 +161,37 @@ class _EnsureStockBehaviorRangeReady(Protocol):
     def __call__(self, *, start_date: str, end_date: str) -> dict[str, Any]: ...
 
 
-def _default_lgbm_trader_horizon_days() -> dict[str, int]:
-    return {"stable": 12, "trend": 10, "opportunistic": 5, "explorer": 5}
-
-
-def _default_lgbm_ranker_feature_cols() -> list[str]:
-    return [
-        # v2 (OHLCV)
-        "atr_20d",
-        "avg_amount_60d",
-        "avg_volume_60d",
-        "return_5d",
-        "return_10d",
-        "return_20d",
-        "return_60d",
-        "volatility_20d",
-        # A1: fundamental (daily_basic snapshot)
-        "pe_ttm",
-        "pb",
-        "ps_ttm",
-        "dv_ttm",
-        "turnover_rate_f",
-        "total_mv_log",
-        "circ_mv_log",
-        # A2: industry
-        "industry_code",
-        # A3: margin
-        "margin_balance_ratio",
-        "margin_buy_chg_5d",
-        # A4: fina_indicator (quarterly PIT)
-        "roe",
-        "gross_margin",
-        "debt_to_assets",
-        "ocf_to_or",
-        "current_ratio",
-        # v5: 趋势结构 / 风险收益比
-        "ma_spread_5_20",
-        "ma_spread_20_60",
-        "trend_persistence_10d",
-        "pullback_from_20d_high",
-        "upside_capture_5d",
-        "downside_capture_5d",
-        "mfe_5d",
-        "mae_5d",
-        "profit_loss_asymmetry_5d",
-        # v6: 板块热度 / Top3 资金流
-        "sector_pct_change",
-        "sector_turnover_rate",
-        "sector_count",
-        "industry_net_amount",
-        "industry_flow_balance_ratio",
-        "industry_net_amount_per_company",
-        "concept_net_amount",
-        "concept_flow_balance_ratio",
-        "sector_heat_strength",
-        "sector_heat_persistence",
-        "sector_breadth_ratio",
-        "sector_concentration_hhi",
-        # v7: MarketEnv 概率市场表达（只保留概率核心；五轴候选字段已降级为诊断专用）
-        "market_env_prob_high_volatility",
-        "market_env_prob_low_volatility",
-        "market_env_prob_trend_up",
-        "market_env_prob_trend_down",
-        "market_env_prob_neutral",
-        "market_env_probability_top1",
-        "market_env_probability_top2_margin",
-        "market_env_probability_entropy",
-        "market_env_probability_missing_flag",
-        # v5: 股性
-        "amplitude_mean_20d",
-        "gap_up_freq_20d",
-        "limit_up_like_freq_60d",
-        "long_upper_shadow_freq_20d",
-        "long_lower_shadow_freq_20d",
-        "turnover_spike_freq_20d",
-        "return_skew_20d",
-        "crash_tail_ratio_20d",
-    ]
-
-
-def _resolve_lgbm_ranker_feature_contract(
-    *,
-    requested_feature_set_version: str | None = None,
-    requested_feature_cols: list[str] | tuple[str, ...] | None = None,
-) -> dict[str, Any]:
-    base_feature_cols = _default_lgbm_ranker_feature_cols()
-    feature_set_version = str(requested_feature_set_version or STOCK_SELECTION_LGBM_FEATURE_SET_VERSION).strip()
-    if not feature_set_version:
-        feature_set_version = STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
-    if requested_feature_cols is not None:
-        feature_cols = [str(item) for item in list(requested_feature_cols or []) if str(item).strip()]
-        if not feature_cols:
-            raise ValueError("feature_cols_override_empty")
-        return {
-            "feature_set_version": feature_set_version,
-            "feature_cols": feature_cols,
-            "feature_contract_source": "explicit_override",
-        }
-    if feature_set_version == STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE:
-        return {
-            "feature_set_version": feature_set_version,
-            "feature_cols": [*base_feature_cols, *list(SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES)],
-            "feature_contract_source": "candidate_v7_sector_resonance_preset",
-        }
-    if feature_set_version == STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE:
-        return {
-            "feature_set_version": feature_set_version,
-            "feature_cols": [*base_feature_cols, *list(LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES)],
-            "feature_contract_source": "candidate_v8_large_order_flow_preset",
-        }
-    if feature_set_version == STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE:
-        return {
-            "feature_set_version": feature_set_version,
-            "feature_cols": [*base_feature_cols, *list(STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES)],
-            "feature_contract_source": "candidate_v9_structure_intent_preset",
-        }
-    if feature_set_version == STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE:
-        return {
-            "feature_set_version": feature_set_version,
-            "feature_cols": [*base_feature_cols, *list(MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES)],
-            "feature_contract_source": "candidate_v10_1_market_heat_plus_structure_preset",
-        }
-    if feature_set_version == STOCK_SELECTION_FEATURES_V10_2A_MARKET_HEAT_CANDIDATE:
-        return {
-            "feature_set_version": feature_set_version,
-            "feature_cols": [*base_feature_cols, *list(MARKET_HEAT_CANDIDATE_FEATURE_NAMES)],
-            "feature_contract_source": "candidate_v10_2a_market_heat_preset",
-        }
-    if feature_set_version == STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE:
-        return {
-            "feature_set_version": feature_set_version,
-            "feature_cols": [*base_feature_cols, *list(STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES)],
-            "feature_contract_source": "candidate_v10_2b_structure_preset",
-        }
-    if feature_set_version == STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT:
-        return {
-            "feature_set_version": feature_set_version,
-            "feature_cols": [*base_feature_cols, *list(MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES)],
-            "feature_contract_source": "formal_v11_structure_stable_heat",
-        }
-    if feature_set_version in {
-        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE,
-        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
-    }:
-        return {
-            "feature_set_version": feature_set_version,
-            "feature_cols": [*base_feature_cols, *list(MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES)],
-            "feature_contract_source": (
-                "formal_v11_1_energy_profile_trader_specific"
-                if feature_set_version == STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC
-                else "candidate_v11_1_energy_profile_preset"
-            ),
-        }
-    if feature_set_version != STOCK_SELECTION_LGBM_FEATURE_SET_VERSION:
-        raise ValueError(f"unsupported_lgbm_feature_set_version:{feature_set_version}")
-    return {
-        "feature_set_version": STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
-        "feature_cols": base_feature_cols,
-        "feature_contract_source": "formal_default",
-    }
-
-
-def _base_v2_lgbm_ranker_feature_cols() -> tuple[str, ...]:
-    return (
-        "atr_20d",
-        "avg_amount_60d",
-        "avg_volume_60d",
-        "return_5d",
-        "return_10d",
-        "return_20d",
-        "return_60d",
-        "volatility_20d",
-    )
-
-
-def _emit_lgbm_ranker_progress(payload: dict[str, Any]) -> None:
-    try:
-        logger.info(
-            "lgbm_ranker_progress %s",
-            json.dumps(payload, ensure_ascii=False, sort_keys=True),
-        )
-    except LGBM_RUNTIME_PROGRESS_EMIT_EXCEPTIONS:
-        return
-
-
-def _shift_yyyymm(yyyymm: int, delta_months: int) -> int:
-    year = int(yyyymm) // 100
-    month = int(yyyymm) % 100
-    month_index = year * 12 + (month - 1) + int(delta_months)
-    new_year = month_index // 12
-    new_month = month_index % 12 + 1
-    return int(new_year * 100 + new_month)
-
-
-def _yyyymm_to_first_day(yyyymm: int) -> str:
-    year = int(yyyymm) // 100
-    month = int(yyyymm) % 100
-    return f"{year:04d}{month:02d}01"
-
-
-def _resolve_lgbm_train_window(
-    *,
-    max_month: int,
-    max_date_yyyymmdd: str,
-    train_window_months: int,
-    val_window_months: int,
-    test_window_months: int,
-) -> dict[str, Any]:
-    train_window = int(train_window_months)
-    val_window = int(val_window_months)
-    test_window = int(test_window_months)
-    if train_window < int(val_window + test_window + 2):
-        raise ValueError("train_window_months_too_small_for_val_test")
-    train_span = int(train_window - val_window - test_window)
-    test_end = int(max_month)
-    test_start = _shift_yyyymm(test_end, -(test_window - 1))
-    val_end = _shift_yyyymm(test_start, -1)
-    val_start = _shift_yyyymm(val_end, -(val_window - 1))
-    train_end = _shift_yyyymm(val_start, -1)
-    train_start = _shift_yyyymm(train_end, -(train_span - 1))
-    return {
-        "train_month_start": int(train_start),
-        "train_month_end": int(train_end),
-        "val_month_start": int(val_start),
-        "val_month_end": int(val_end),
-        "test_month_start": int(test_start),
-        "test_month_end": int(test_end),
-        "train_window_months": int(train_window),
-        "val_window_months": int(val_window),
-        "test_window_months": int(test_window),
-        "start_yyyymmdd": _yyyymm_to_first_day(train_start),
-        "end_yyyymmdd": str(max_date_yyyymmdd),
-    }
-
-
-def _safe_market_code(value: object) -> int | None:
-    try:
-        if value is None:
-            return None
-        x = float(value)
-        if not math.isfinite(x):
-            return None
-        return int(round(x))
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
-def _extract_group_market_state(*, X_group: np.ndarray, feature_index: dict[str, int]) -> dict[str, Any] | None:
-    try:
-        if X_group is None or getattr(X_group, "shape", (0, 0))[0] <= 0:
-            return None
-        row = X_group[0]
-        prob_names = [
-            "market_env_prob_high_volatility",
-            "market_env_prob_low_volatility",
-            "market_env_prob_trend_up",
-            "market_env_prob_trend_down",
-            "market_env_prob_neutral",
-        ]
-        probs: list[float] = []
-        for name in prob_names:
-            if name not in feature_index:
-                return None
-            try:
-                value = float(row[feature_index[name]])
-            except (IndexError, TypeError, ValueError, OverflowError):
-                value = 0.0
-            probs.append(float(value) if math.isfinite(value) else 0.0)
-        if not any(value > 0.0 for value in probs):
-            return None
-        top2_margin = 0.0
-        if "market_env_probability_top2_margin" in feature_index:
-            try:
-                top2_margin = float(row[feature_index["market_env_probability_top2_margin"]])
-            except (IndexError, TypeError, ValueError, OverflowError):
-                top2_margin = 0.0
-        confidence = float(max(0.0, min(1.0, top2_margin if math.isfinite(top2_margin) else 0.0)))
-        return {
-            "market_env_probability_vector": probs,
-            "market_env_confidence": confidence,
-        }
-    except LGBM_RUNTIME_MARKET_ENV_HELPER_EXCEPTIONS:
-        return None
-
-
-def _resolve_anchor_market_state(
-    *,
-    group_as_of_dates: dict[str, list[str]],
-    parts_X: dict[str, list[np.ndarray]],
-    feature_cols: list[str],
-) -> dict[str, Any] | None:
-    feature_index = {str(col): idx for idx, col in enumerate(list(feature_cols or []))}
-    latest_date = ""
-    latest_state: dict[str, Any] | None = None
-    for split in ("train", "val", "test"):
-        dates = list((group_as_of_dates or {}).get(split) or [])
-        groups = list((parts_X or {}).get(split) or [])
-        for as_of_date, X_group in zip(dates, groups, strict=False):
-            day = str(as_of_date or "")
-            if not day or day < latest_date:
-                continue
-            state = _extract_group_market_state(X_group=X_group, feature_index=feature_index)
-            if state is None:
-                continue
-            latest_date = day
-            latest_state = {"anchor_as_of_date": day, **state}
-    return latest_state
-
-
-def _calc_time_decay_multiplier(
-    *,
-    as_of_date: str,
-    anchor_as_of_date: str,
-    enabled: bool,
-    half_life_days: int,
-    weight_min: float,
-    weight_max: float,
-) -> float:
-    if not bool(enabled):
-        return 1.0
-    try:
-        base_dt = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
-        anchor_dt = datetime.strptime(str(anchor_as_of_date), "%Y-%m-%d").date()
-        age_days = max(0, int((anchor_dt - base_dt).days))
-    except ValueError:
-        return 1.0
-    hl = max(1, int(half_life_days))
-    raw = float(2.0 * math.exp(-math.log(2.0) * float(age_days) / float(hl)))
-    return float(min(float(weight_max), max(float(weight_min), raw)))
-
-
-def _calc_market_state_multiplier(
-    *,
-    sample_state: dict[str, Any] | None,
-    anchor_state: dict[str, Any] | None,
-    enabled: bool,
-    profile: str,
-) -> tuple[float, str]:
-    if not bool(enabled):
-        return 1.0, "disabled"
-    if str(profile or "") != "market_state_soft_v1":
-        return 1.0, "unsupported_profile"
-    if not isinstance(sample_state, dict) or not isinstance(anchor_state, dict):
-        return 1.0, "missing_state"
-
-    sample_probs = [float(item or 0.0) for item in list(sample_state.get("market_env_probability_vector") or [])]
-    anchor_probs = [float(item or 0.0) for item in list(anchor_state.get("market_env_probability_vector") or [])]
-    if len(sample_probs) != len(anchor_probs) or not sample_probs:
-        return 1.0, "missing_state"
-    l1_distance = sum(abs(lhs - rhs) for lhs, rhs in zip(sample_probs, anchor_probs, strict=True))
-    sim = float(max(0.0, min(1.0, 1.0 - l1_distance / 2.0)))
-    confidence = min(
-        float(sample_state.get("market_env_confidence") or 0.0),
-        float(anchor_state.get("market_env_confidence") or 0.0),
-    )
-    confidence = float(max(0.0, min(1.0, confidence)))
-    if sim >= 0.84:
-        base = 1.22
-        bucket = "high"
-    elif sim >= 0.55:
-        base = 1.08
-        bucket = "mid"
-    else:
-        base = 0.92
-        bucket = "low"
-    weight = float(1.0 + (float(base) - 1.0) * confidence)
-    return weight, bucket
-
-
-def _build_sample_weights_for_ranker(
-    *,
-    group_as_of_dates: dict[str, list[str]],
-    parts_X: dict[str, list[np.ndarray]],
-    group_sizes: dict[str, list[int]],
-    feature_cols: list[str],
-    sample_time_decay_enabled: bool,
-    sample_time_decay_half_life_days: int,
-    sample_time_decay_weight_min: float,
-    sample_time_decay_weight_max: float,
-    market_state_weight_enabled: bool,
-    market_state_weight_profile: str,
-) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
-    anchor_state = _resolve_anchor_market_state(
-        group_as_of_dates=group_as_of_dates,
-        parts_X=parts_X,
-        feature_cols=feature_cols,
-    )
-    anchor_as_of_date = str((anchor_state or {}).get("anchor_as_of_date") or "")
-    feature_index = {str(col): idx for idx, col in enumerate(list(feature_cols or []))}
-    weights_by_split: dict[str, np.ndarray] = {}
-    split_summary: dict[str, Any] = {}
-    for split in ("train", "val", "test"):
-        split_weights: list[np.ndarray] = []
-        time_terms: list[float] = []
-        market_terms: list[float] = []
-        bucket_counts = {"high": 0, "mid": 0, "low": 0, "disabled": 0, "missing_state": 0, "unsupported_profile": 0}
-        dates = list((group_as_of_dates or {}).get(split) or [])
-        groups = list((parts_X or {}).get(split) or [])
-        sizes = list((group_sizes or {}).get(split) or [])
-        for as_of_date, X_group, sz in zip(dates, groups, sizes, strict=False):
-            group_size = int(sz or 0)
-            if group_size <= 0:
-                continue
-            time_mult = _calc_time_decay_multiplier(
-                as_of_date=str(as_of_date or ""),
-                anchor_as_of_date=str(anchor_as_of_date or as_of_date or ""),
-                enabled=bool(sample_time_decay_enabled),
-                half_life_days=int(sample_time_decay_half_life_days),
-                weight_min=float(sample_time_decay_weight_min),
-                weight_max=float(sample_time_decay_weight_max),
-            )
-            sample_state = _extract_group_market_state(X_group=X_group, feature_index=feature_index)
-            market_mult, bucket = _calc_market_state_multiplier(
-                sample_state=sample_state,
-                anchor_state=anchor_state,
-                enabled=bool(market_state_weight_enabled),
-                profile=str(market_state_weight_profile or ""),
-            )
-            bucket_counts[str(bucket)] = int(bucket_counts.get(str(bucket), 0)) + 1
-            final_weight = float(time_mult * market_mult)
-            split_weights.append(np.full(group_size, final_weight, dtype=float))
-            time_terms.append(float(time_mult))
-            market_terms.append(float(market_mult))
-        weights = np.concatenate(split_weights) if split_weights else np.asarray([], dtype=float)
-        weights_by_split[split] = weights
-        split_summary[split] = {
-            "rows": int(weights.size),
-            "groups": int(len(split_weights)),
-            "weight_min": float(weights.min()) if weights.size > 0 else None,
-            "weight_mean": float(weights.mean()) if weights.size > 0 else None,
-            "weight_max": float(weights.max()) if weights.size > 0 else None,
-            "time_decay_mean": float(sum(time_terms) / len(time_terms)) if time_terms else None,
-            "market_state_weight_mean": float(sum(market_terms) / len(market_terms)) if market_terms else None,
-            "market_state_bucket_counts": {k: int(v) for k, v in bucket_counts.items() if int(v) > 0},
-        }
-    return weights_by_split, {
-        "anchor_market_state": dict(anchor_state or {}),
-        "sample_time_decay_enabled": bool(sample_time_decay_enabled),
-        "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
-        "sample_time_decay_weight_min": float(sample_time_decay_weight_min),
-        "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
-        "market_state_weight_enabled": bool(market_state_weight_enabled),
-        "market_state_weight_profile": str(market_state_weight_profile or ""),
-        "split_summary": split_summary,
-    }
-
-
-def _resolve_lgbm_training_profile_id(
-    *,
-    explicit_profile_id: str | None,
-    design_version: str,
-    train_window_months: int,
-    val_window_months: int,
-    test_window_months: int,
-    sample_time_decay_enabled: bool,
-    sample_time_decay_half_life_days: int,
-    sample_time_decay_weight_min: float,
-    sample_time_decay_weight_max: float,
-    market_state_weight_enabled: bool,
-    market_state_weight_profile: str,
-    feature_scope_signature: str = "",
-) -> tuple[str, str]:
-    explicit = str(explicit_profile_id or "").strip()
-    if explicit:
-        return explicit, "cli_explicit"
-    is_default = (
-        str(design_version) == STOCK_SELECTION_LGBM_DESIGN_VERSION
-        and int(train_window_months) == int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS)
-        and int(val_window_months) == int(STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS)
-        and int(test_window_months) == int(STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS)
-        and bool(sample_time_decay_enabled) == bool(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED)
-        and int(sample_time_decay_half_life_days) == int(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS)
-        and abs(float(sample_time_decay_weight_min) - float(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN)) <= 1e-9
-        and abs(float(sample_time_decay_weight_max) - float(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX)) <= 1e-9
-        and bool(market_state_weight_enabled) == bool(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED)
-        and str(market_state_weight_profile or "") == str(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE)
-        and not str(feature_scope_signature or "").strip()
-    )
-    if is_default:
-        return STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID, "contract_default"
-    derived = (
-        f"{str(design_version)}__"
-        f"tw{int(train_window_months)}_vw{int(val_window_months)}_te{int(test_window_months)}__"
-        f"td{'on' if sample_time_decay_enabled else 'off'}_{int(sample_time_decay_half_life_days)}_"
-        f"{float(sample_time_decay_weight_min):.2f}_{float(sample_time_decay_weight_max):.2f}__"
-        f"msw{'on' if market_state_weight_enabled else 'off'}_{str(market_state_weight_profile or 'none')}"
-    )
-    if str(feature_scope_signature or "").strip():
-        derived = f"{derived}__{str(feature_scope_signature).strip()}"
-    return derived, "derived_from_params"
-
-
-def _normalize_feature_scope_items(values: list[str] | tuple[str, ...] | None) -> list[str]:
-    out: list[str] = []
-    seen: set[str] = set()
-    for raw in list(values or []):
-        item = str(raw or "").strip().lower()
-        if not item or item in seen:
-            continue
-        seen.add(item)
-        out.append(item)
-    return out
-
-
-def _build_feature_scope_signature(
-    *,
-    excluded_feature_groups: list[str],
-    excluded_features: list[str],
-) -> str:
-    tokens: list[str] = []
-    if excluded_feature_groups:
-        tokens.append(f"fgx_{'_'.join(excluded_feature_groups)}")
-    if excluded_features:
-        tokens.append(f"fx_{'_'.join(excluded_features)}")
-    return "__".join(tokens)
-
-
-def _build_feature_scope_tracking_by_trader(
-    *,
-    trader_types: list[str],
-    feature_scope_signature: str,
-) -> dict[str, Any]:
-    normalized_traders = _normalize_feature_scope_items(trader_types)
-    if not normalized_traders:
-        normalized_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
-    scope_id = str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
-    scope_signature = str(feature_scope_signature or "").strip() or scope_id
-    return {
-        "feature_scope_by_trader": {
-            str(trader_type): scope_id
-            for trader_type in normalized_traders
-        },
-        "feature_scope_signature_by_trader": {
-            str(trader_type): scope_signature
-            for trader_type in normalized_traders
-        },
-        "scope_evidence_run_ids": [],
-        "scope_decision_note": (
-            "compat_default_shared_scope_all_traders;"
-            " per-trader factor scope not formally enabled yet"
-        ),
-    }
-
-
-def _normalize_feature_scope_spec_by_trader(
-    *,
-    trader_types: list[str],
-    feature_scope_spec_by_trader: dict[str, Any] | None,
-) -> dict[str, Any]:
-    normalized_traders = _normalize_feature_scope_items(trader_types)
-    if not normalized_traders:
-        normalized_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
-    payload = dict(feature_scope_spec_by_trader or {})
-    raw_by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
-    normalized_by_trader: dict[str, dict[str, Any]] = {}
-    for trader_type in normalized_traders:
-        raw_node = raw_by_trader.get(trader_type) if isinstance(raw_by_trader.get(trader_type), dict) else {}
-        normalized_by_trader[str(trader_type)] = {
-            "scope_id": str(raw_node.get("scope_id") or "").strip(),
-            "excluded_feature_groups": _normalize_feature_scope_items(raw_node.get("excluded_feature_groups"))
-            if "excluded_feature_groups" in raw_node
-            else None,
-            "excluded_features": _normalize_feature_scope_items(raw_node.get("excluded_features"))
-            if "excluded_features" in raw_node
-            else None,
-            "fit_reason": str(raw_node.get("fit_reason") or "").strip(),
-            "expected_money_improvement": str(raw_node.get("expected_money_improvement") or "").strip(),
-            "risk_guardrail": str(raw_node.get("risk_guardrail") or "").strip(),
-        }
-    return {
-        "by_trader": normalized_by_trader,
-        "scope_evidence_run_ids": [
-            str(item).strip()
-            for item in list(payload.get("scope_evidence_run_ids") or [])
-            if str(item).strip()
-        ],
-        "scope_decision_note": str(payload.get("scope_decision_note") or "").strip(),
-        "paired_control_run_id": str(payload.get("paired_control_run_id") or "").strip(),
-        "paired_control_role": str(payload.get("paired_control_role") or "").strip(),
-    }
-
-
-def _default_formal_v11_feature_scope_spec_by_trader(
-    *,
-    trader_types: list[str],
-    feature_set_version: str = STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
-) -> dict[str, Any]:
-    normalized_traders = _normalize_feature_scope_items(trader_types)
-    if not normalized_traders:
-        normalized_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
-    is_v11_1_formal = str(feature_set_version) == STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC
-    by_trader: dict[str, dict[str, Any]] = {}
-    for trader_type in normalized_traders:
-        if str(trader_type) == "stable" and is_v11_1_formal:
-            by_trader[str(trader_type)] = {
-                "scope_id": "stable_v11_1_structure_plus_market_heat_no_energy_v1",
-                "excluded_features": list(ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES),
-                "fit_reason": "v11.1 shared paired-control 显示 energy profile 明显伤害 stable，因此 stable 保留 v11 结构 + 热度个性边界并排除 energy 字段。",
-                "expected_money_improvement": "保留 stable 已验证的 relative_strength_20d / volume_ratio_10d 收益，同时避免 energy profile 对 stable 前排质量的负向扰动。",
-                "risk_guardrail": "stable 不消费 amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality。",
-            }
-        elif str(trader_type) == "stable":
-            by_trader[str(trader_type)] = {
-                "scope_id": "stable_v11_structure_plus_market_heat_v1",
-                "excluded_features": [],
-                "fit_reason": "stable paired-control 证据显示 relative_strength_20d / volume_ratio_10d 大幅改善前排真钱质量，并明显降低 60d 伤害。",
-                "expected_money_improvement": "stable 在共享结构字段基础上额外使用热度/量能事实，优先改善 5/10/20d 前排收益，并减少 60d 严重负向暴露。",
-                "risk_guardrail": "该热度增强只给 stable，避免共享接入伤害 explorer。",
-            }
-        elif is_v11_1_formal:
-            by_trader[str(trader_type)] = {
-                "scope_id": f"{trader_type}_v11_1_structure_plus_energy_v1",
-                "excluded_features": list(_STABLE_ONLY_MARKET_HEAT_FEATURE_NAMES),
-                "fit_reason": "v11.1 shared paired-control 已显示 energy profile 对 trend/opportunistic/explorer 为正向信号，按 trader-specific 个性因子接入。",
-                "expected_money_improvement": "保留 B 组结构字段收益，并让非 stable trader 使用放量确认、放量滞涨风险、缩量回调质量等量能画像字段。",
-                "risk_guardrail": "trend/opportunistic/explorer 仍不消费 stable 专用 relative_strength_20d / volume_ratio_10d，避免重放 v10.2A 共享伤害。",
-            }
-        else:
-            by_trader[str(trader_type)] = {
-                "scope_id": f"{trader_type}_v11_structure_only_v1",
-                "excluded_features": list(_STABLE_ONLY_MARKET_HEAT_FEATURE_NAMES),
-                "fit_reason": "v10.2A 共享实验显示热度/量能字段伤害 explorer；非 stable 默认只使用 v10.2B 已验证的结构字段。",
-                "expected_money_improvement": "保留 B 组共享结构字段收益，避免把 stable 专用热度增强扩散到其他 trader。",
-                "risk_guardrail": "trend/opportunistic/explorer 不应消费 relative_strength_20d / volume_ratio_10d，除非后续单独 paired-control 证明有效。",
-            }
-    return {
-        "by_trader": by_trader,
-        "scope_evidence_run_ids": [
-            "selector_quality_repair__20260515T180157Z",
-            "selector_quality_repair__20260515T203719Z",
-        ],
-        "scope_decision_note": (
-            "formal_v11_1: B structure fields are shared for all traders; "
-            "A market heat fields are stable-only; energy profile fields are trend/opportunistic/explorer-only."
-            if is_v11_1_formal
-            else (
-                "formal_v11: B structure fields are shared for all traders; "
-                "A market heat fields are stable-only based on paired-control evidence."
-            )
-        ),
-    }
-
-
-def _resolve_feature_scope_plan_for_traders(
-    *,
-    trader_types: list[str],
-    base_feature_cols: list[str],
-    feature_supply_registry: dict[str, dict[str, Any]],
-    excluded_feature_groups: list[str] | None,
-    excluded_features: list[str] | None,
-    feature_scope_spec_by_trader: dict[str, Any] | None,
-) -> dict[str, Any]:
-    normalized_traders = _normalize_feature_scope_items(trader_types)
-    if not normalized_traders:
-        normalized_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
-    normalized_spec = _normalize_feature_scope_spec_by_trader(
-        trader_types=list(normalized_traders),
-        feature_scope_spec_by_trader=feature_scope_spec_by_trader,
-    )
-    feature_scope_by_trader: dict[str, str] = {}
-    feature_scope_signature_by_trader: dict[str, str] = {}
-    feature_scope_details_by_trader: dict[str, dict[str, Any]] = {}
-    for trader_type in normalized_traders:
-        override = dict((normalized_spec.get("by_trader") or {}).get(trader_type) or {})
-        resolved_scope = _resolve_feature_scope_for_lgbm_training(
-            feature_cols=list(base_feature_cols),
-            feature_supply_registry=feature_supply_registry,
-            excluded_feature_groups=(
-                list(override.get("excluded_feature_groups") or [])
-                if "excluded_feature_groups" in override and override.get("excluded_feature_groups") is not None
-                else list(excluded_feature_groups or [])
-            ),
-            excluded_features=(
-                list(override.get("excluded_features") or [])
-                if "excluded_features" in override and override.get("excluded_features") is not None
-                else list(excluded_features or [])
-            ),
-        )
-        scope_signature = str(resolved_scope.get("feature_scope_signature") or "").strip() or str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
-        explicit_scope_id = str(override.get("scope_id") or "").strip()
-        scope_id = explicit_scope_id or scope_signature
-        if (
-            not explicit_scope_id
-            and not list(resolved_scope.get("excluded_feature_groups") or [])
-            and not list(resolved_scope.get("excluded_features") or [])
-        ):
-            scope_id = str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
-            scope_signature = str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
-        feature_scope_by_trader[str(trader_type)] = str(scope_id)
-        feature_scope_signature_by_trader[str(trader_type)] = str(scope_signature)
-        feature_scope_details_by_trader[str(trader_type)] = {
-            "scope_id": str(scope_id),
-            "feature_scope_signature": str(scope_signature),
-            "excluded_feature_groups": list(resolved_scope.get("excluded_feature_groups") or []),
-            "excluded_features": list(resolved_scope.get("excluded_features") or []),
-            "resolved_excluded_feature_names": list(resolved_scope.get("resolved_excluded_feature_names") or []),
-            "feature_cols": list(resolved_scope.get("feature_cols") or []),
-            "fit_reason": str(override.get("fit_reason") or "").strip(),
-            "expected_money_improvement": str(override.get("expected_money_improvement") or "").strip(),
-            "risk_guardrail": str(override.get("risk_guardrail") or "").strip(),
-        }
-    unique_scope_signatures = [
-        str(feature_scope_signature_by_trader.get(str(trader)) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
-        for trader in normalized_traders
-    ]
-    unique_scope_signature_set = {sig for sig in unique_scope_signatures if sig}
-    if len(unique_scope_signature_set) == 1:
-        only_signature = next(iter(unique_scope_signature_set))
-        aggregate_signature = "" if only_signature == str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID) else str(only_signature)
-    else:
-        aggregate_signature = "__".join(
-            f"{str(trader)}:{str(feature_scope_signature_by_trader.get(str(trader)) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)}"
-            for trader in normalized_traders
-        )
-    scope_decision_note = str(normalized_spec.get("scope_decision_note") or "").strip()
-    if not scope_decision_note:
-        scope_decision_note = (
-            "compat_default_shared_scope_all_traders"
-            if not aggregate_signature
-            else "per_trader_feature_scope_experiment"
-        )
-    return {
-        "feature_scope_by_trader": feature_scope_by_trader,
-        "feature_scope_signature_by_trader": feature_scope_signature_by_trader,
-        "feature_scope_details_by_trader": feature_scope_details_by_trader,
-        "scope_evidence_run_ids": list(normalized_spec.get("scope_evidence_run_ids") or []),
-        "scope_decision_note": str(scope_decision_note),
-        "paired_control_run_id": str(normalized_spec.get("paired_control_run_id") or ""),
-        "paired_control_role": str(normalized_spec.get("paired_control_role") or ""),
-        "aggregate_feature_scope_signature": str(aggregate_signature),
-    }
-
-
-def _resolve_feature_scope_for_lgbm_training(
-    *,
-    feature_cols: list[str],
-    feature_supply_registry: dict[str, dict[str, Any]],
-    excluded_feature_groups: list[str] | None,
-    excluded_features: list[str] | None,
-) -> dict[str, Any]:
-    normalized_groups = _normalize_feature_scope_items(excluded_feature_groups)
-    normalized_features = _normalize_feature_scope_items(excluded_features)
-    available_groups = {
-        str((spec or {}).get("source_provider") or "").strip().lower()
-        for spec in dict(feature_supply_registry or {}).values()
-        if str((spec or {}).get("source_provider") or "").strip()
-    }
-    registry_keys = {str(key or "").strip().lower() for key in dict(feature_supply_registry or {}).keys()}
-
-    unknown_groups = [name for name in normalized_groups if name not in available_groups]
-    if unknown_groups:
-        raise ValueError(f"unknown_feature_groups:{','.join(unknown_groups)}")
-    unknown_features = [name for name in normalized_features if name not in registry_keys]
-    if unknown_features:
-        raise ValueError(f"unknown_features:{','.join(unknown_features)}")
-
-    selected_feature_cols: list[str] = []
-    resolved_excluded_feature_names: list[str] = []
-    for col in list(feature_cols or []):
-        feature_name = str(col or "")
-        feature_key = feature_name.strip().lower()
-        spec = dict(feature_supply_registry or {}).get(feature_name) or {}
-        source_provider = str(spec.get("source_provider") or "").strip().lower()
-        if feature_key in normalized_features or source_provider in normalized_groups:
-            resolved_excluded_feature_names.append(feature_name)
-            continue
-        selected_feature_cols.append(feature_name)
-
-    if not selected_feature_cols:
-        raise ValueError("feature_scope_excludes_all_features")
-
-    return {
-        "feature_cols": list(selected_feature_cols),
-        "excluded_feature_groups": list(normalized_groups),
-        "excluded_features": list(normalized_features),
-        "resolved_excluded_feature_names": list(resolved_excluded_feature_names),
-        "feature_scope_signature": _build_feature_scope_signature(
-            excluded_feature_groups=list(normalized_groups),
-            excluded_features=list(normalized_features),
-        ),
-    }
+from zservices.training.lgbm_training_runtime_ranker_config import (
+    _base_v2_lgbm_ranker_feature_cols,  # noqa: F401 - legacy test/import surface
+    _build_feature_scope_signature,  # noqa: F401 - legacy test/import surface
+    _build_feature_scope_tracking_by_trader,  # noqa: F401 - legacy test/import surface
+    _build_lgbm_ranker_failure_payload,
+    _build_lgbm_ranker_model_artifact_payload,
+    _build_lgbm_ranker_model_result_payload,
+    _build_lgbm_training_parameter_snapshot,
+    _build_sample_weights_for_ranker,  # noqa: F401 - legacy test/import surface
+    _calc_market_state_multiplier,  # noqa: F401 - legacy test/import surface
+    _calc_time_decay_multiplier,  # noqa: F401 - legacy test/import surface
+    _compute_lgbm_ranker_post_fit_diagnostics,
+    _default_formal_v11_feature_scope_spec_by_trader,
+    _default_lgbm_ranker_feature_cols,  # noqa: F401 - legacy test/import surface
+    _default_lgbm_trader_horizon_days,
+    _emit_lgbm_ranker_progress,
+    _extract_group_market_state,  # noqa: F401 - legacy test/import surface
+    _normalize_feature_scope_items,  # noqa: F401 - legacy test/import surface
+    _normalize_feature_scope_spec_by_trader,  # noqa: F401 - legacy test/import surface
+    _prepare_lgbm_ranker_training_inputs,
+    _resolve_anchor_market_state,  # noqa: F401 - legacy test/import surface
+    _resolve_feature_scope_for_lgbm_training,  # noqa: F401 - legacy test/import surface
+    _resolve_feature_scope_plan_for_traders,
+    _resolve_lgbm_ranker_feature_contract,
+    _resolve_lgbm_train_window,
+    _resolve_lgbm_training_profile_id,
+    _run_lgbm_stock_behavior_preflight_if_needed,
+    _safe_market_code,  # noqa: F401 - legacy test/import surface
+    _shift_yyyymm,  # noqa: F401 - legacy test/import surface
+    _yyyymm_to_first_day,  # noqa: F401 - legacy test/import surface
+)
 
 
 def _compute_ranker_future_return_diagnostics(
@@ -1233,119 +468,8 @@ def _resolve_lgbm_training_max_date(
     return str(max_date), source, None
 
 
-def _build_lgbm_ranker_failure_payload(
-    *,
-    error: str,
-    design_version: str,
-    feature_set_version: str,
-    label_family_version: str,
-    training_profile_id: str,
-    training_profile_source: str,
-    training_parameter_snapshot: dict[str, Any],
-    label_spec_overrides_by_trader: dict[str, dict[str, Any]],
-    feature_scope_tracking: dict[str, Any],
-    paired_control_run_id: str = "",
-    paired_control_role: str = "",
-    shared_dataset_build_reuse: dict[str, Any] | None = None,
-    stock_behavior_preflight: dict[str, Any] | None = None,
-    extra: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "success": False,
-        "error": str(error),
-        "models": [],
-        "design_version": design_version,
-        "feature_set_version": feature_set_version,
-        "label_family_version": label_family_version,
-        "training_profile_id": str(training_profile_id),
-        "training_profile_source": str(training_profile_source),
-        "training_parameter_snapshot": dict(training_parameter_snapshot),
-        "label_spec_overrides_by_trader": dict(label_spec_overrides_by_trader),
-        "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
-        "feature_scope_signature_by_trader": dict(
-            feature_scope_tracking.get("feature_scope_signature_by_trader") or {}
-        ),
-        "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
-        "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
-        "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
-        "paired_control_run_id": str(paired_control_run_id),
-        "paired_control_role": str(paired_control_role),
-        "shared_dataset_build_reuse": dict(shared_dataset_build_reuse or {}),
-        "stock_behavior_preflight": dict(stock_behavior_preflight or {}),
-        "stock_selection_quality_snapshot_path": "",
-        "stock_selection_quality_frozen_snapshot_path": "",
-        "stock_selection_quality_history_path": "",
-        "stock_selection_quality_summary_by_trader": {},
-        "market_state_slice_diagnostics_by_trader": {},
-        "label_distribution_by_trader": {},
-    }
-    if isinstance(extra, dict):
-        payload.update(extra)
-    return payload
 
 
-def _build_lgbm_training_parameter_snapshot(
-    *,
-    resolved_training_profile_id: str,
-    training_profile_source: str,
-    train_window_months: int,
-    val_window_months: int,
-    test_window_months: int,
-    sample_time_decay_enabled: bool,
-    sample_time_decay_half_life_days: int,
-    sample_time_decay_weight_min: float,
-    sample_time_decay_weight_max: float,
-    market_state_weight_enabled: bool,
-    market_state_weight_profile: str,
-    max_date_yyyymmdd: str,
-    max_date_source: str,
-    new_feature_coverage_gate_mode: str,
-    allow_experimental_research_label_families: bool,
-    excluded_feature_groups: list[str] | None,
-    excluded_features: list[str] | None,
-    feature_scope_tracking: dict[str, Any],
-    lgbm_ranker_overrides: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    resolved_excluded_feature_names: list[str] = []
-    seen_resolved_excluded: set[str] = set()
-    for trader_scope in list((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).values()):
-        if not isinstance(trader_scope, dict):
-            continue
-        for item in list(trader_scope.get("resolved_excluded_feature_names") or []):
-            text = str(item or "")
-            if not text or text in seen_resolved_excluded:
-                continue
-            seen_resolved_excluded.add(text)
-            resolved_excluded_feature_names.append(text)
-
-    return {
-        "training_profile_id": str(resolved_training_profile_id),
-        "training_profile_source": str(training_profile_source),
-        "train_window_months": int(train_window_months),
-        "val_window_months": int(val_window_months),
-        "test_window_months": int(test_window_months),
-        "sample_time_decay_enabled": bool(sample_time_decay_enabled),
-        "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
-        "sample_time_decay_weight_min": float(sample_time_decay_weight_min),
-        "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
-        "market_state_weight_enabled": bool(market_state_weight_enabled),
-        "market_state_weight_profile": str(market_state_weight_profile or ""),
-        "max_date_yyyymmdd": str(max_date_yyyymmdd),
-        "max_date_source": str(max_date_source),
-        "new_feature_coverage_gate_mode": str(new_feature_coverage_gate_mode or "strict"),
-        "allow_experimental_research_label_families": bool(allow_experimental_research_label_families),
-        "excluded_feature_groups": list(excluded_feature_groups or []),
-        "excluded_features": list(excluded_features or []),
-        "resolved_excluded_feature_names": list(resolved_excluded_feature_names),
-        "feature_scope_signature": str(feature_scope_tracking.get("aggregate_feature_scope_signature") or ""),
-        "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
-        "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
-        "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
-        "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
-        "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
-        "label_spec_overrides_by_trader": {},
-        "lgbm_ranker_overrides": dict(lgbm_ranker_overrides or {}),
-    }
 
 
 def _default_lgbm_ranker_hyperparams() -> dict[str, Any]:
@@ -1435,72 +559,6 @@ def _apply_lgbm_label_spec_overrides(
     return normalized_label_overrides
 
 
-def _run_lgbm_stock_behavior_preflight_if_needed(
-    *,
-    job_id: str,
-    as_of_date: str,
-    total_traders: int,
-    total_started_at: float,
-    feature_scope_tracking: dict[str, Any],
-    trader_runtime_specs: dict[str, dict[str, Any]],
-    stock_behavior_feature_columns: list[str] | tuple[str, ...],
-    ensure_stock_behavior_range_ready: _EnsureStockBehaviorRangeReady,
-) -> dict[str, Any]:
-    stock_behavior_feature_set = set(stock_behavior_feature_columns)
-    all_feature_cols = {
-        str(col)
-        for scope in list((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).values())
-        if isinstance(scope, dict)
-        for col in list(scope.get("feature_cols") or [])
-    }
-    if not any(str(col) in stock_behavior_feature_set for col in all_feature_cols):
-        return {}
-
-    range_start = min(str(spec["cfg"].start_yyyymmdd) for spec in trader_runtime_specs.values())
-    range_end = max(str(spec["cfg"].end_yyyymmdd) for spec in trader_runtime_specs.values())
-    _emit_lgbm_ranker_progress(
-        {
-            "job_id": str(job_id),
-            "as_of_date": str(as_of_date),
-            "trader_type": "shared",
-            "trader_index": 0,
-            "trader_total": int(total_traders),
-            "phase": "stock_behavior_preflight_start",
-            "phase_progress_pct": 0.0,
-            "overall_progress_pct_est": 0.0,
-            "elapsed_min": 0.0,
-            "eta_min_est": None,
-            "required_start_date": str(range_start),
-            "required_end_date": str(range_end),
-        }
-    )
-    stock_behavior_preflight = ensure_stock_behavior_range_ready(
-        start_date=str(range_start),
-        end_date=str(range_end),
-        allow_refresh=True,
-        refresh_reason="lgbm_training_preflight",
-    )
-    _emit_lgbm_ranker_progress(
-        {
-            "job_id": str(job_id),
-            "as_of_date": str(as_of_date),
-            "trader_type": "shared",
-            "trader_index": 0,
-            "trader_total": int(total_traders),
-            "phase": "stock_behavior_preflight_done",
-            "phase_progress_pct": 100.0,
-            "overall_progress_pct_est": 2.0,
-            "elapsed_min": round(float(max(0.0, time.time() - total_started_at) / 60.0), 2),
-            "eta_min_est": None,
-            "required_start_date": str(range_start),
-            "required_end_date": str(range_end),
-            "expected_days": int(stock_behavior_preflight.get("expected_days") or 0),
-            "ready_days": int(stock_behavior_preflight.get("ready_days") or 0),
-            "missing_days": int(stock_behavior_preflight.get("missing_days") or 0),
-            "refreshed_days": int(stock_behavior_preflight.get("refreshed_days") or 0),
-        }
-    )
-    return dict(stock_behavior_preflight or {})
 
 
 def _resolve_lgbm_cost_assumptions() -> tuple[float, float, str]:
@@ -2088,161 +1146,47 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 {},
             )
 
-        if not group_sizes["train"] or not group_sizes["val"]:
-            return (
-                {
-                    "trader_type": tt,
-                    "success": False,
-                    "error": "insufficient_groups_for_split",
-                    "label_version": label_version,
-                    "label_family": label_family,
-                    "horizon_days": int(horizon_days),
-                    "train_group_count": int(len(group_sizes["train"])),
-                    "val_group_count": int(len(group_sizes["val"])),
-                    "test_group_count": int(len(group_sizes["test"])),
-                },
-                ds_stats if isinstance(ds_stats, dict) else None,
-                {},
-            )
-
-        X_train = np.vstack(parts_X["train"]).astype(float, copy=False)
-        y_train = np.concatenate(parts_y["train"]).astype(int, copy=False)
-        g_train = list(group_sizes["train"])
-
-        X_val = np.vstack(parts_X["val"]).astype(float, copy=False)
-        y_val = np.concatenate(parts_y["val"]).astype(int, copy=False)
-        g_val = list(group_sizes["val"])
-        effective_feature_cols = list(cfg.feature_cols)
-        effective_parts_X = {
-            "train": list(parts_X.get("train") or []),
-            "val": list(parts_X.get("val") or []),
-            "test": list(parts_X.get("test") or []),
-        }
-        weights_by_split, dataset_weight_summary = _build_sample_weights_for_ranker(
-            group_as_of_dates=group_as_of_dates,
+        prepared_inputs = _prepare_lgbm_ranker_training_inputs(
+            trader_type=str(tt),
+            cfg=cfg,
             parts_X=parts_X,
+            parts_y=parts_y,
             group_sizes=group_sizes,
-            feature_cols=list(cfg.feature_cols),
+            group_as_of_dates=group_as_of_dates,
+            label_version=str(label_version),
+            label_family=str(label_family),
+            horizon_days=int(horizon_days),
+            ds_stats=ds_stats if isinstance(ds_stats, dict) else None,
             sample_time_decay_enabled=bool(sample_time_decay_enabled),
             sample_time_decay_half_life_days=int(sample_time_decay_half_life_days),
             sample_time_decay_weight_min=float(sample_time_decay_weight_min),
             sample_time_decay_weight_max=float(sample_time_decay_weight_max),
             market_state_weight_enabled=bool(market_state_weight_enabled),
             market_state_weight_profile=str(market_state_weight_profile or ""),
+            evaluate_new_feature_coverage_gate=evaluate_new_feature_coverage_gate,
+            base_feature_cols=tuple(_BASE_V2_FEATURE_COLS),
+            min_new_feature_non_nan_ratio=float(_MIN_NEW_FEATURE_NON_NAN_RATIO),
+            feature_supply_registry=feature_supply_registry,
+            new_feature_coverage_gate_mode=str(new_feature_coverage_gate_mode or "strict"),
         )
-        w_train = weights_by_split.get("train")
-        w_val = weights_by_split.get("val")
-
-        # Data quality gate (fix-xuangu-2): new features must have enough coverage,
-        # otherwise the training signal is dominated by missing values.
-        try:
-            dq_train = evaluate_new_feature_coverage_gate(
-                X=X_train,
-                feature_cols=tuple(cfg.feature_cols),
-                base_feature_cols=tuple(_BASE_V2_FEATURE_COLS),
-                min_non_nan_ratio=float(_MIN_NEW_FEATURE_NON_NAN_RATIO),
-                feature_supply_registry=feature_supply_registry,
+        if not bool(prepared_inputs.get("success")):
+            return (
+                dict(prepared_inputs.get("model") or {}),
+                prepared_inputs.get("ds_stats") if isinstance(prepared_inputs.get("ds_stats"), dict) else None,
+                {},
             )
-            dq_val = evaluate_new_feature_coverage_gate(
-                X=X_val,
-                feature_cols=tuple(cfg.feature_cols),
-                base_feature_cols=tuple(_BASE_V2_FEATURE_COLS),
-                min_non_nan_ratio=float(_MIN_NEW_FEATURE_NON_NAN_RATIO),
-                feature_supply_registry=feature_supply_registry,
-            )
-            data_quality = {"train": dict(dq_train), "val": dict(dq_val)}
-        except LGBM_RUNTIME_QUALITY_GATE_EXCEPTIONS as exc:
-            data_quality = {"error": f"data_quality_gate_eval_failed:{exc}"}
-
-        # Fail-fast on train split (the model is trained on train; train coverage is the hard requirement).
-        if isinstance(data_quality, dict) and isinstance(data_quality.get("train"), dict):
-            if not bool(data_quality["train"].get("passed", False)):
-                gate_mode = str(new_feature_coverage_gate_mode or "strict").strip().lower()
-                failing_train_features = [
-                    str(item.get("feature") or "")
-                    for item in list(data_quality["train"].get("failing_new_features") or [])
-                    if str(item.get("feature") or "").strip()
-                ]
-                failing_train_feature_set = set(failing_train_features)
-                if gate_mode == "repair_soft_drop" and failing_train_feature_set:
-                    keep_indices = [
-                        idx
-                        for idx, feature_name in enumerate(effective_feature_cols)
-                        if str(feature_name) not in failing_train_feature_set
-                    ]
-                    soft_dropped_features = [
-                        str(feature_name)
-                        for feature_name in effective_feature_cols
-                        if str(feature_name) in failing_train_feature_set
-                    ]
-                    if not keep_indices:
-                        return (
-                            {
-                                "trader_type": tt,
-                                "success": False,
-                                "error": "data_quality_gate_failed:no_effective_features_after_soft_drop",
-                                "label_version": label_version,
-                                "label_family": label_family,
-                                "horizon_days": int(horizon_days),
-                                "train_group_count": int(len(g_train)),
-                                "val_group_count": int(len(g_val)),
-                                "test_group_count": int(len(group_sizes["test"])),
-                                "data_quality": dict(data_quality),
-                            },
-                            ds_stats if isinstance(ds_stats, dict) else None,
-                            {},
-                        )
-                    effective_feature_cols = [str(effective_feature_cols[idx]) for idx in keep_indices]
-                    effective_parts_X = {
-                        split: [
-                            np.asarray(arr, dtype=float)[:, keep_indices].astype(float, copy=False)
-                            for arr in list(parts_X.get(split) or [])
-                        ]
-                        for split in ("train", "val", "test")
-                    }
-                    X_train = np.vstack(effective_parts_X["train"]).astype(float, copy=False)
-                    X_val = np.vstack(effective_parts_X["val"]).astype(float, copy=False)
-                    data_quality["gate_mode"] = "repair_soft_drop"
-                    data_quality["soft_dropped_features"] = list(soft_dropped_features)
-                    data_quality["soft_drop_reason"] = "new_features_insufficient_coverage"
-                    try:
-                        data_quality["effective_train"] = dict(
-                            evaluate_new_feature_coverage_gate(
-                                X=X_train,
-                                feature_cols=tuple(effective_feature_cols),
-                                base_feature_cols=tuple(_BASE_V2_FEATURE_COLS),
-                                min_non_nan_ratio=float(_MIN_NEW_FEATURE_NON_NAN_RATIO),
-                                feature_supply_registry=feature_supply_registry,
-                            )
-                        )
-                        data_quality["effective_val"] = dict(
-                            evaluate_new_feature_coverage_gate(
-                                X=X_val,
-                                feature_cols=tuple(effective_feature_cols),
-                                base_feature_cols=tuple(_BASE_V2_FEATURE_COLS),
-                                min_non_nan_ratio=float(_MIN_NEW_FEATURE_NON_NAN_RATIO),
-                                feature_supply_registry=feature_supply_registry,
-                            )
-                        )
-                    except LGBM_RUNTIME_QUALITY_GATE_EXCEPTIONS as exc:
-                        data_quality["effective_eval_error"] = f"data_quality_gate_eval_failed_after_soft_drop:{exc}"
-                else:
-                    return (
-                        {
-                            "trader_type": tt,
-                            "success": False,
-                            "error": "data_quality_gate_failed:new_features_insufficient_coverage",
-                            "label_version": label_version,
-                            "label_family": label_family,
-                            "horizon_days": int(horizon_days),
-                            "train_group_count": int(len(g_train)),
-                            "val_group_count": int(len(g_val)),
-                            "test_group_count": int(len(group_sizes["test"])),
-                            "data_quality": dict(data_quality),
-                        },
-                        ds_stats if isinstance(ds_stats, dict) else None,
-                        {},
-                    )
+        X_train = np.asarray(prepared_inputs["X_train"], dtype=float)
+        y_train = np.asarray(prepared_inputs["y_train"], dtype=int)
+        g_train = list(prepared_inputs["g_train"])
+        X_val = np.asarray(prepared_inputs["X_val"], dtype=float)
+        y_val = np.asarray(prepared_inputs["y_val"], dtype=int)
+        g_val = list(prepared_inputs["g_val"])
+        effective_feature_cols = list(prepared_inputs["effective_feature_cols"])
+        effective_parts_X = dict(prepared_inputs["effective_parts_X"])
+        w_train = prepared_inputs.get("w_train")
+        w_val = prepared_inputs.get("w_val")
+        dataset_weight_summary = dict(prepared_inputs.get("dataset_weight_summary") or {})
+        data_quality = dict(prepared_inputs.get("data_quality") or {})
 
         fit_started_at = time.time()
         total_elapsed_before_fit = max(0.0, float(fit_started_at - total_started_at))
@@ -2305,179 +1249,100 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             }
         )
 
-        # 可执行排序质量指标（SSOT）：优先取 LightGBM 训练过程的 ndcg@10；拿不到再回退为自算。
-        ranking_metrics: dict[str, Any] = {}
-        try:
-            ev = getattr(model, "evals_result_", None) or {}
-            v0 = (ev or {}).get("valid_0") or (ev or {}).get("eval") or {}
-            ndcg10 = None
-            for k in ("ndcg@10", "ndcg@10.0"):
-                if k in v0 and isinstance(v0.get(k), list) and v0.get(k):
-                    ndcg10 = float(v0[k][-1])
-                    break
-            if ndcg10 is not None:
-                ranking_metrics["val_ndcg@10"] = float(ndcg10)
-                ranking_metrics["source"] = "lightgbm.evals_result_"
-        except LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS:
-            ranking_metrics = {}
-        if "val_ndcg@10" not in ranking_metrics:
-            try:
-                scores = model.predict(X_val)
-
-                def _ndcg_at_k(rels: list[int], preds: list[float], k: int = 10) -> float:
-                    order = list(sorted(range(len(preds)), key=lambda i: float(preds[i]), reverse=True))
-                    k2 = int(min(max(1, k), len(order)))
-                    dcg = 0.0
-                    for rank, i in enumerate(order[:k2], start=1):
-                        dcg += (2.0 ** float(rels[i]) - 1.0) / math.log2(float(rank) + 1.0)
-                    ideal = sorted([float(r) for r in rels], reverse=True)
-                    idcg = 0.0
-                    for rank, r in enumerate(ideal[:k2], start=1):
-                        idcg += (2.0 ** float(r) - 1.0) / math.log2(float(rank) + 1.0)
-                    return float(dcg / idcg) if idcg > 0.0 else 0.0
-
-                idx = 0
-                ndcgs: list[float] = []
-                for sz in g_val:
-                    sz2 = int(sz)
-                    rels = [int(x) for x in y_val[idx : idx + sz2].tolist()]
-                    preds = [float(x) for x in scores[idx : idx + sz2].tolist()]
-                    ndcgs.append(_ndcg_at_k(rels, preds, k=10))
-                    idx += sz2
-                ranking_metrics["val_ndcg@10"] = float(sum(ndcgs) / max(1, len(ndcgs)))
-                ranking_metrics["source"] = "self_calc(pred+group)"
-            except LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS:
-                pass
-        future_return_diagnostics: dict[str, Any] = {}
-        try:
-            scores = np.asarray(model.predict(X_val), dtype=float)
-            future_return_diagnostics["val"] = _compute_ranker_future_return_diagnostics(
-                scores=scores,
-                group_sizes=list(g_val),
-                future_return_parts=(
-                    future_return_parts.get("val") if isinstance(future_return_parts.get("val"), dict) else {}
-                ),
-                group_as_of_dates=list((group_as_of_dates or {}).get("val") or []),
-                runtime_dir=runtime_dir,
-            )
-        except LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS:
-            future_return_diagnostics = {}
-
-        quality_payload: dict[str, Any] = {
-            "feature_cols": list(effective_feature_cols),
-            "parts_X": effective_parts_X,
-            "group_sizes": group_sizes,
-            "group_as_of_dates": group_as_of_dates,
-            "future_return_parts": future_return_parts,
-            "future_max_drawdown_parts": (
-                shared_parts.get("future_max_drawdown_parts")
-                if isinstance(shared_parts.get("future_max_drawdown_parts"), dict)
-                else {}
-            ),
-            "score_parts": {},
-        }
-        try:
-            val_scores = np.asarray(model.predict(X_val), dtype=float)
-            quality_payload["score_parts"]["val"] = [
-                np.asarray(x, dtype=float)
-                for x in _split_scores_by_group_sizes(scores=val_scores, group_sizes=list(g_val))
-            ]
-        except LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS:
-            quality_payload["score_parts"]["val"] = []
-        try:
-            if group_sizes["test"] and effective_parts_X["test"]:
-                X_test = np.vstack(effective_parts_X["test"]).astype(float, copy=False)
-                test_scores = np.asarray(model.predict(X_test), dtype=float)
-                quality_payload["score_parts"]["test"] = [
-                    np.asarray(x, dtype=float)
-                    for x in _split_scores_by_group_sizes(scores=test_scores, group_sizes=list(group_sizes["test"]))
-                ]
-        except LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS:
-            quality_payload["score_parts"]["test"] = []
+        diagnostics = _compute_lgbm_ranker_post_fit_diagnostics(
+            model=model,
+            X_val=X_val,
+            y_val=y_val,
+            g_val=list(g_val),
+            group_sizes=group_sizes,
+            group_as_of_dates=group_as_of_dates,
+            future_return_parts=future_return_parts,
+            shared_parts=shared_parts,
+            effective_feature_cols=list(effective_feature_cols),
+            effective_parts_X=effective_parts_X,
+            runtime_dir=runtime_dir,
+            compute_future_return_diagnostics_fn=_compute_ranker_future_return_diagnostics,
+            model_diagnostic_exceptions=LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS,
+        )
+        ranking_metrics = dict(diagnostics.get("ranking_metrics") or {})
+        future_return_diagnostics = dict(diagnostics.get("future_return_diagnostics") or {})
+        quality_payload = dict(diagnostics.get("quality_payload") or {})
 
         model_path = out_dir / f"{tt}__{job_id}.pkl"
+        artifact_payload = _build_lgbm_ranker_model_artifact_payload(
+            model=model,
+            trader_type=str(tt),
+            effective_feature_cols=list(effective_feature_cols),
+            design_version=str(design_version),
+            feature_set_version=str(feature_set_version),
+            label_family_version=str(label_family_version),
+            resolved_training_profile_id=str(resolved_training_profile_id),
+            training_profile_source=str(training_profile_source),
+            training_parameter_snapshot=dict(training_parameter_snapshot),
+            ds_stats=ds_stats if isinstance(ds_stats, dict) else None,
+            label_version=str(label_version),
+            label_family=str(label_family),
+            risk_adjusted_label=bool(risk_adjusted_label),
+            label_epsilon=float(label_epsilon),
+            tail_risk_threshold=float(tail_risk_threshold),
+            entry_delay_days=int(entry_delay_days),
+            horizon_days=int(horizon_days),
+            commission=float(commission),
+            slippage=float(slippage),
+            cost_source=str(cost_source),
+            target_encoding=str(target_encoding),
+            train_group_count=int(len(g_train)),
+            val_group_count=int(len(g_val)),
+            test_group_count=int(len(group_sizes["test"])),
+            ranking_metrics=dict(ranking_metrics),
+            future_return_diagnostics=dict(future_return_diagnostics),
+            data_quality=dict(data_quality) if isinstance(data_quality, dict) else {},
+            dataset_weight_summary=dict(dataset_weight_summary),
+        )
         with model_path.open("wb") as f:
-            pickle.dump(
-                {
-                    "model": model,
-                    "trader_type": tt,
-                    "feature_cols": list(effective_feature_cols),
-                    "design_version": design_version,
-                    "feature_set_version": feature_set_version,
-                    "label_family_version": label_family_version,
-                    "training_profile_id": str(resolved_training_profile_id),
-                    "training_profile_source": str(training_profile_source),
-                    "training_parameter_snapshot": dict(training_parameter_snapshot),
-                    "industry_code_map": (ds_stats or {}).get("industry_code_map", {}),
-                    "trained_at": datetime.now().isoformat(),
-                    "label_version": label_version,
-                    "label_family": label_family,
-                    "risk_adjusted_label": bool(risk_adjusted_label),
-                    "risk_adjusted_epsilon": float(label_epsilon),
-                    "tail_risk_threshold": float(tail_risk_threshold),
-                    "entry_delay_days": entry_delay_days,
-                    "horizon_days": horizon_days,
-                    "commission": commission,
-                    "slippage": slippage,
-                    "cost_model_source": cost_source,
-                    "target_encoding": target_encoding,
-                    "group_key": "as_of_date",
-                    "dataset_source": "ssot_stock_daily_daily_snapshots",
-                    "train_group_count": int(len(g_train)),
-                    "val_group_count": int(len(g_val)),
-                    "test_group_count": int(len(group_sizes["test"])),
-                    "ranking_metrics": dict(ranking_metrics),
-                    "future_return_diagnostics": dict(future_return_diagnostics),
-                    "data_quality": dict(data_quality) if isinstance(data_quality, dict) else {},
-                    "dataset_weight_summary": dict(dataset_weight_summary),
-                },
-                f,
-            )
+            pickle.dump(artifact_payload, f)
 
+        model_result = _build_lgbm_ranker_model_result_payload(
+            trader_type=str(tt),
+            model_path=model_path,
+            label_version=str(label_version),
+            label_family=str(label_family),
+            risk_adjusted_label=bool(risk_adjusted_label),
+            label_epsilon=float(label_epsilon),
+            industry_neutral_label=bool(label_spec.get("industry_neutral_label", industry_neutral_label)),
+            tail_risk_threshold=float(tail_risk_threshold),
+            entry_delay_days=int(entry_delay_days),
+            horizon_days=int(horizon_days),
+            commission=float(commission),
+            slippage=float(slippage),
+            cost_source=str(cost_source),
+            target_encoding=str(target_encoding),
+            design_version=str(design_version),
+            feature_set_version=str(feature_set_version),
+            feature_contract_source=str(feature_contract_source),
+            label_family_version=str(label_family_version),
+            resolved_training_profile_id=str(resolved_training_profile_id),
+            training_profile_source=str(training_profile_source),
+            train_window_months=int(train_window_months),
+            val_window_months=int(val_window_months),
+            test_window_months=int(test_window_months),
+            sample_time_decay_enabled=bool(sample_time_decay_enabled),
+            sample_time_decay_half_life_days=int(sample_time_decay_half_life_days),
+            sample_time_decay_weight_min=float(sample_time_decay_weight_min),
+            sample_time_decay_weight_max=float(sample_time_decay_weight_max),
+            market_state_weight_enabled=bool(market_state_weight_enabled),
+            market_state_weight_profile=str(market_state_weight_profile or ""),
+            train_group_count=int(len(g_train)),
+            val_group_count=int(len(g_val)),
+            test_group_count=int(len(group_sizes["test"])),
+            ranking_metrics=dict(ranking_metrics),
+            future_return_diagnostics=dict(future_return_diagnostics),
+            data_quality=dict(data_quality) if isinstance(data_quality, dict) else {},
+            dataset_weight_summary=dict(dataset_weight_summary),
+            effective_feature_cols=list(effective_feature_cols),
+        )
         return (
-            {
-                "trader_type": tt,
-                "success": True,
-                "error": "",
-                "model_path": str(model_path.as_posix()),
-                "label_version": label_version,
-                "label_family": label_family,
-                "risk_adjusted_label": bool(risk_adjusted_label),
-                "risk_adjusted_epsilon": float(label_epsilon),
-                "industry_neutral_label": bool(label_spec.get("industry_neutral_label", industry_neutral_label)),
-                "tail_risk_threshold": float(tail_risk_threshold),
-                "entry_delay_days": entry_delay_days,
-                "horizon_days": horizon_days,
-                "commission": commission,
-                "slippage": slippage,
-                "cost_model_source": cost_source,
-                "target_encoding": target_encoding,
-                "group_key": "as_of_date",
-                "design_version": design_version,
-                "feature_set_version": feature_set_version,
-                "feature_contract_source": str(feature_contract_source),
-                "label_family_version": label_family_version,
-                "training_profile_id": str(resolved_training_profile_id),
-                "training_profile_source": str(training_profile_source),
-                "train_window_months": int(train_window_months),
-                "val_window_months": int(val_window_months),
-                "test_window_months": int(test_window_months),
-                "sample_time_decay_enabled": bool(sample_time_decay_enabled),
-                "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
-                "sample_time_decay_weight_min": float(sample_time_decay_weight_min),
-                "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
-                "market_state_weight_enabled": bool(market_state_weight_enabled),
-                "market_state_weight_profile": str(market_state_weight_profile or ""),
-                "train_group_count": int(len(g_train)),
-                "val_group_count": int(len(g_val)),
-                "test_group_count": int(len(group_sizes["test"])),
-                "dataset_source": "ssot_stock_daily_daily_snapshots",
-                "ranking_metrics": dict(ranking_metrics),
-                "future_return_diagnostics": dict(future_return_diagnostics),
-                "data_quality": dict(data_quality) if isinstance(data_quality, dict) else {},
-                "dataset_weight_summary": dict(dataset_weight_summary),
-                "effective_feature_cols": list(effective_feature_cols),
-            },
+            model_result,
             ds_stats if isinstance(ds_stats, dict) else None,
             quality_payload,
         )

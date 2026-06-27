@@ -675,8 +675,11 @@ class WebPerformanceManager(IWebPerformanceManager):
             self.logger.error("关闭性能管理器失败: %s", e)
 
 
-# 全局实例管理
-_global_performance_manager: WebPerformanceManager | None = None
+class _WebPerformanceManagerHolder:
+    manager: WebPerformanceManager | None = None
+
+
+_WEB_PERFORMANCE_MANAGER_HOLDER = _WebPerformanceManagerHolder()
 _manager_lock = threading.Lock()
 
 
@@ -684,21 +687,17 @@ def get_web_performance_manager(
     config: WebPerformanceConfig | None = None,
 ) -> WebPerformanceManager:
     """获取全局Web性能管理器实例"""
-    global _global_performance_manager
-
     with _manager_lock:
-        if _global_performance_manager is None:
-            _global_performance_manager = WebPerformanceManager(config)
+        if _WEB_PERFORMANCE_MANAGER_HOLDER.manager is None:
+            _WEB_PERFORMANCE_MANAGER_HOLDER.manager = WebPerformanceManager(config)
 
-        return _global_performance_manager
+        return _WEB_PERFORMANCE_MANAGER_HOLDER.manager
 
 
 def reset_web_performance_manager() -> None:
     """重置全局性能管理器（主要用于测试）"""
-    global _global_performance_manager
-
     with _manager_lock:
-        if _global_performance_manager:
-            _global_performance_manager.shutdown()
+        if _WEB_PERFORMANCE_MANAGER_HOLDER.manager:
+            _WEB_PERFORMANCE_MANAGER_HOLDER.manager.shutdown()
 
-        _global_performance_manager = None
+        _WEB_PERFORMANCE_MANAGER_HOLDER.manager = None

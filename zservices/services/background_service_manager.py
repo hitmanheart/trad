@@ -609,8 +609,11 @@ class BackgroundServiceManager:
             logger.error("Error during shutdown: %s", e)
 
 
-# Global instance
-_service_manager_instance: BackgroundServiceManager | None = None
+class _ServiceManagerHolder:
+    service_manager: BackgroundServiceManager | None = None
+
+
+_SERVICE_MANAGER_HOLDER = _ServiceManagerHolder()
 _service_manager_lock = threading.Lock()
 
 
@@ -620,14 +623,12 @@ def get_service_manager() -> BackgroundServiceManager:
     Returns:
         BackgroundServiceManager: Global service manager instance
     """
-    global _service_manager_instance
-
-    if _service_manager_instance is None:
+    if _SERVICE_MANAGER_HOLDER.service_manager is None:
         with _service_manager_lock:
-            if _service_manager_instance is None:
-                _service_manager_instance = BackgroundServiceManager()
+            if _SERVICE_MANAGER_HOLDER.service_manager is None:
+                _SERVICE_MANAGER_HOLDER.service_manager = BackgroundServiceManager()
 
-    return _service_manager_instance
+    return _SERVICE_MANAGER_HOLDER.service_manager
 
 
 # Export public interface

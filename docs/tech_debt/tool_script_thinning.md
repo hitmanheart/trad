@@ -26,7 +26,7 @@
 
 - 2026-06-21 已删除 `tools/` 下 18 个 `tmp_*.py` 一次性研究探针，合计约 `5388` 行；删除前已复核 Git 跟踪、生产消费者、测试消费者、文档引用、CI / Makefile / scheduler / UI 引用，历史说明保留在 `docs/archive/fix-celue-1-archive.md`，并由 `tests/tools/test_tmp_probe_import_boundaries.py` 防止回流。
 - 2026-06-21 已补 `tests/tools/test_tools_large_file_governance.py`，将当前 `>1500` 行 tools 大文件显式纳入分类护栏；新增超大工具脚本必须先完成职责分类和治理说明。
-- 2026-06-21 已删除 5 个零当前消费者旧检查脚本：`tools/checks/scan_large_py.py`（由大工具分类护栏替代）、`tools/syntax_check_ast.py`（由 CI `smart_syntax_check.py` / `ruff` 替代）、`tools/checks/check_file_encoding.py`（由 CI `check_utf8_readonly.py` 替代）、`tools/checks/check_dependencies.py`（由 CI 依赖安装验证替代）、`tools/dependency_analyzer.py`（由 import-linter / architecture report 替代）；并由 `tests/tools/test_tools_large_file_governance.py` 防止回流到当前入口。
+- 2026-06-21 已删除 5 个零当前消费者旧检查脚本：`tools/checks/scan_large_py.py`（由大工具分类护栏替代）、`tools/syntax_check_ast.py`（由 CI `no_pyc_syntax_gate.py` 关键入口语法检查 / `ruff` 全仓检查替代）、`tools/checks/check_file_encoding.py`（由 CI `check_utf8_readonly.py` 替代）、`tools/checks/check_dependencies.py`（由 CI 依赖安装验证替代）、`tools/dependency_analyzer.py`（由 import-linter / architecture report 替代）；并由 `tests/tools/test_tools_large_file_governance.py` 防止回流到当前入口。
 - `run_stock_selector_quality_repair.py` 已完成多批 report、路径、context、CLI kwargs、factor matrix 只读 helper 和 flow helper 下沉。
 - `run_rl_manual_compat_training.py` 已完成多批 report、progress、screening、paired diagnostic、runtime hooks、schedule、command 组装等薄壳下沉。
 - 旧入口多数保留为兼容转发，便于测试和 monkeypatch 面继续工作。

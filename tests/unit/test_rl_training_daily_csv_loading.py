@@ -13,7 +13,6 @@ import pandas as pd
 
 from zservices.training.rl_training_runtime_data import (
     _RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT,
-    _build_ohlcv_parsed_cache_path,
     _load_ohlcv_df,
     _load_ohlcv_df_via_session_cache,
     _load_universe_symbols_from_local_daily_dir,
@@ -366,9 +365,10 @@ def test_load_ohlcv_df_write_path_prunes_old_parsed_cache_and_keeps_new_cache(
     )
     assert df is not None
 
-    new_cache_path = _build_ohlcv_parsed_cache_path(source)
-    assert new_cache_path is not None
-    assert new_cache_path.exists() is True
+    parsed_cache_files = set(parsed_cache_dir.glob("*.pkl"))
+    assert stale_a not in parsed_cache_files
+    assert stale_b in parsed_cache_files
+    assert any(path not in {stale_a, stale_b} for path in parsed_cache_files)
     assert stale_a.exists() is False
     assert stale_b.exists() is True
 

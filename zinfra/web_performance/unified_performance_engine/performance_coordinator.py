@@ -473,18 +473,19 @@ class PerformanceCoordinator:
         return False
 
 
-# 全局单例
-_performance_coordinator: PerformanceCoordinator | None = None
+class _PerformanceCoordinatorHolder:
+    coordinator: PerformanceCoordinator | None = None
+
+
+_PERFORMANCE_COORDINATOR_HOLDER = _PerformanceCoordinatorHolder()
 _coordinator_lock = threading.Lock()
 
 
 def get_performance_coordinator(config: dict[str, Any] | None = None) -> PerformanceCoordinator:
     """获取性能协调器单例实例"""
-    global _performance_coordinator
-
-    if _performance_coordinator is None:
+    if _PERFORMANCE_COORDINATOR_HOLDER.coordinator is None:
         with _coordinator_lock:
-            if _performance_coordinator is None:
-                _performance_coordinator = PerformanceCoordinator(config)
+            if _PERFORMANCE_COORDINATOR_HOLDER.coordinator is None:
+                _PERFORMANCE_COORDINATOR_HOLDER.coordinator = PerformanceCoordinator(config)
 
-    return _performance_coordinator
+    return _PERFORMANCE_COORDINATOR_HOLDER.coordinator

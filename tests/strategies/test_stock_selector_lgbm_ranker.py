@@ -774,7 +774,10 @@ def test_lgbm_ranker_blends_supervised_style_fit_into_formal_score(tmp_path, mon
     monkeypatch.setattr(
         ranker,
         "_load_current_supervised_style_fit_shadow",
-        lambda *, runtime_dir=None: {"status": "ok", "models": {"stable": {"model_path": "shadow.pkl"}}},
+        lambda *, runtime_dir=None, runtime_adapters=None: {
+            "status": "ok",
+            "models": {"stable": {"model_path": "shadow.pkl"}},
+        },
     )
     style_scores = {"AAA": 0.0, "BBB": 0.0, "CCC": 1.0}
 
@@ -841,7 +844,10 @@ def test_lgbm_ranker_fails_fast_when_formal_style_fit_model_missing(tmp_path, mo
     monkeypatch.setattr(
         ranker,
         "_load_current_supervised_style_fit_shadow",
-        lambda *, runtime_dir=None: {"status": "not_supervised_source", "models": {}},
+        lambda *, runtime_dir=None, runtime_adapters=None: {
+            "status": "not_supervised_source",
+            "models": {},
+        },
     )
 
     dm = _StubDataManager({"AAA": _mk_df(10.0), "BBB": _mk_df(20.0), "CCC": _mk_df(30.0)})

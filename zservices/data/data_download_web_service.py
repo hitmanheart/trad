@@ -12,6 +12,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import cache
 from json import JSONDecodeError
 from pathlib import Path
 from typing import Any
@@ -2228,19 +2229,11 @@ class DataDownloadWebService:
             }
 
 
-# 全局单例
-_web_service_instance: DataDownloadWebService | None = None
-
-
+@cache
 def get_web_service() -> DataDownloadWebService:
     """获取全局WEB服务实例
 
     Returns:
         DataDownloadWebService实例
     """
-    global _web_service_instance
-
-    if _web_service_instance is None:
-        _web_service_instance = DataDownloadWebService()
-
-    return _web_service_instance
+    return DataDownloadWebService()

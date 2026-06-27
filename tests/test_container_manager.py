@@ -14,16 +14,13 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import docker
+import pymongo
+import redis
 from docker.errors import DockerException
 
 from zinfra.config.mongo_settings import mongo_uri_from_env
 from zinfra.config.redis_settings import resolve_redis_db, resolve_redis_host, resolve_redis_port
 
-# Optional imports - handle cases where these dependencies might not be available
-pymongo = None
-redis = None
-HAS_PYMONGO = False
-HAS_REDIS = False
 TEST_CONTAINER_MANAGER_RUNTIME_EXCEPTIONS = (
     AttributeError,
     ConnectionError,
@@ -32,20 +29,6 @@ TEST_CONTAINER_MANAGER_RUNTIME_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
-
-try:
-    import pymongo
-
-    HAS_PYMONGO = True
-except ImportError:
-    pass
-
-try:
-    import redis
-
-    HAS_REDIS = True
-except ImportError:
-    pass
 
 
 class IContainerManager(Protocol):
@@ -100,31 +83,25 @@ class BaseTestContainerManager:
     def get_mongo_client(self) -> Any:
         """Get MongoDB client"""
         if self._mongo_client is None:
-            if HAS_PYMONGO and pymongo:
-                mongo_uri = mongo_uri_from_env()
-                if mongo_uri:
-                    self._mongo_client = pymongo.MongoClient(mongo_uri)
-                elif self._is_in_container:
-                    # Use service name to connect when in container
-                    self._mongo_client = pymongo.MongoClient("mongodb://mongo:27017/")
-                else:
-                    # Use localhost to connect when outside container
-                    self._mongo_client = pymongo.MongoClient("mongodb://localhost:27017/")
+            mongo_uri = mongo_uri_from_env()
+            if mongo_uri:
+                self._mongo_client = pymongo.MongoClient(mongo_uri)
+            elif self._is_in_container:
+                # Use service name to connect when in container
+                self._mongo_client = pymongo.MongoClient("mongodb://mongo:27017/")
             else:
-                raise RuntimeError("pymongo is not available")
+                # Use localhost to connect when outside container
+                self._mongo_client = pymongo.MongoClient("mongodb://localhost:27017/")
         return self._mongo_client
 
     def get_redis_client(self) -> Any:
         """Get Redis client"""
         if self._redis_client is None:
-            if HAS_REDIS and redis:
-                default_host = "redis" if self._is_in_container else "localhost"
-                host = resolve_redis_host(default=default_host)
-                port = resolve_redis_port(default=6379)
-                db = resolve_redis_db(default=0)
-                self._redis_client = redis.Redis(host=host, port=port, db=db)
-            else:
-                raise RuntimeError("redis is not available")
+            default_host = "redis" if self._is_in_container else "localhost"
+            host = resolve_redis_host(default=default_host)
+            port = resolve_redis_port(default=6379)
+            db = resolve_redis_db(default=0)
+            self._redis_client = redis.Redis(host=host, port=port, db=db)
         return self._redis_client
 
     def setup_test_environment(self) -> None:
@@ -139,19 +116,13 @@ class BaseTestContainerManager:
     def _wait_for_services(self) -> None:
         """Wait for services to be ready"""
         max_retries = 30
-        services = []
-        if HAS_PYMONGO:
-            services.append("mongo")
-        if HAS_REDIS:
-            services.append("redis")
-
-        for service in services:
+        for service in ("mongo", "redis"):
             for i in range(max_retries):
                 try:
-                    if service == "mongo" and HAS_PYMONGO:
+                    if service == "mongo":
                         client = self.get_mongo_client()
                         client.admin.command("ping")
-                    elif service == "redis" and HAS_REDIS:
+                    elif service == "redis":
                         client = self.get_redis_client()
                         client.ping()
                     self.logger.info("%s service ready", service)
@@ -168,27 +139,23 @@ class BaseTestContainerManager:
         try:
             self._docker_client = docker.from_env()
 
-            # Start MongoDB container if pymongo is available
-            if HAS_PYMONGO and pymongo:
-                mongo_container = self._docker_client.containers.run(
-                    "mongo:latest",
-                    detach=True,
-                    ports={"27017/tcp": 27017},
-                    name="test_mongo",
-                    remove=True,
-                )
-                self._containers["mongo"] = mongo_container
+            mongo_container = self._docker_client.containers.run(
+                "mongo:latest",
+                detach=True,
+                ports={"27017/tcp": 27017},
+                name="test_mongo",
+                remove=True,
+            )
+            self._containers["mongo"] = mongo_container
 
-            # Start Redis container if redis is available
-            if HAS_REDIS and redis:
-                redis_container = self._docker_client.containers.run(
-                    "redis:latest",
-                    detach=True,
-                    ports={"6379/tcp": 6379},
-                    name="test_redis",
-                    remove=True,
-                )
-                self._containers["redis"] = redis_container
+            redis_container = self._docker_client.containers.run(
+                "redis:latest",
+                detach=True,
+                ports={"6379/tcp": 6379},
+                name="test_redis",
+                remove=True,
+            )
+            self._containers["redis"] = redis_container
 
             # Wait for containers to start
             time.sleep(5)
@@ -204,11 +171,11 @@ class BaseTestContainerManager:
             self._stop_test_containers()
 
         # Close client connections
-        if self._mongo_client and HAS_PYMONGO and pymongo:
+        if self._mongo_client:
             self._mongo_client.close()
             self._mongo_client = None
 
-        if self._redis_client and HAS_REDIS and redis:
+        if self._redis_client:
             self._redis_client.close()
             self._redis_client = None
 
@@ -225,17 +192,15 @@ class BaseTestContainerManager:
 
     def reset_database(self, connection_string: str) -> None:
         """Reset database"""
-        if HAS_PYMONGO and pymongo:
-            client = self.get_mongo_client()
-            # Drop all test databases
-            for db_name in client.list_database_names():
-                if db_name.startswith("test_"):
-                    client.drop_database(db_name)
+        client = self.get_mongo_client()
+        # Drop all test databases
+        for db_name in client.list_database_names():
+            if db_name.startswith("test_"):
+                client.drop_database(db_name)
 
-        if HAS_REDIS and redis:
-            # Clear Redis
-            redis_client = self.get_redis_client()
-            redis_client.flushall()
+        # Clear Redis
+        redis_client = self.get_redis_client()
+        redis_client.flushall()
 
         self.logger.info("Database reset completed")
 
@@ -282,8 +247,8 @@ def create_isolated_container(test_name: str) -> Iterator[ContainerContext]:
 
     ctx = ContainerContext(
         test_name=test_name,
-        mongo_client=manager.get_mongo_client() if HAS_PYMONGO else None,
-        redis_client=manager.get_redis_client() if HAS_REDIS else None,
+        mongo_client=manager.get_mongo_client(),
+        redis_client=manager.get_redis_client(),
         database_name=db_name,
     )
     try:

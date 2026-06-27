@@ -10,19 +10,6 @@ from share.interfaces import IUnifiedDataValidationService
 from zinfra.logging import get_logger
 from zservices.validation.validation_service import UnifiedDataValidationService
 
-# 规则类导入（按需导入避免循环依赖）
-RequiredFieldsRule = None
-DataTypeValidationRule = None
-RangeValidationRule = None
-NullValueRule = None
-DataQualityRule = None
-OutlierDetectionRule = None
-TimeSeriesValidationRule = None
-StockDataBusinessRule = None
-FundDataBusinessRule = None
-PriceConsistencyRule = None
-EnhancedStockValidationRule = None
-
 _RULE_IMPORT_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "zinfra.persistence.validation_rules.basic_validation_rules",
@@ -60,15 +47,11 @@ class ValidationServiceFactory:
     def __init__(self) -> None:
         self.logger = get_logger(__name__)
         self.optional_rule_classes_missing: dict[str, list[str]] = {}
+        self._rule_classes: dict[str, Any] = {}
         self._load_rule_classes()
 
     def _load_rule_classes(self):
         """按需加载可选规则类，并区分模块缺失与真实导入错误。"""
-        global RequiredFieldsRule, DataTypeValidationRule, RangeValidationRule
-        global NullValueRule, DataQualityRule, OutlierDetectionRule
-        global TimeSeriesValidationRule, StockDataBusinessRule, FundDataBusinessRule
-        global PriceConsistencyRule, EnhancedStockValidationRule
-
         loaded: dict[str, Any] = {}
         self.optional_rule_classes_missing = {}
         for module_name, class_names in _RULE_IMPORT_SPECS:
@@ -100,17 +83,7 @@ class ValidationServiceFactory:
                     ", ".join(missing_names),
                 )
 
-        RequiredFieldsRule = loaded.get("RequiredFieldsRule")
-        DataTypeValidationRule = loaded.get("DataTypeValidationRule")
-        RangeValidationRule = loaded.get("RangeValidationRule")
-        NullValueRule = loaded.get("NullValueRule")
-        DataQualityRule = loaded.get("DataQualityRule")
-        OutlierDetectionRule = loaded.get("OutlierDetectionRule")
-        TimeSeriesValidationRule = loaded.get("TimeSeriesValidationRule")
-        StockDataBusinessRule = loaded.get("StockDataBusinessRule")
-        FundDataBusinessRule = loaded.get("FundDataBusinessRule")
-        PriceConsistencyRule = loaded.get("PriceConsistencyRule")
-        EnhancedStockValidationRule = loaded.get("EnhancedStockValidationRule")
+        self._rule_classes = loaded
 
     def create_validation_service(
         self,

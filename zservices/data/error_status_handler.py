@@ -12,6 +12,7 @@ ERROR 状态处理服务
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
 from typing import Any
 
 from share.types import DataType
@@ -347,12 +348,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
             }
         }
 
-# 全局实例
-_error_status_handler = None
-
+@cache
 def get_error_status_handler() -> ErrorStatusHandler:
     """获取错误状态处理服务实例"""
-    global _error_status_handler
-    if _error_status_handler is None:
-        _error_status_handler = ErrorStatusHandler()
-    return _error_status_handler
+    return ErrorStatusHandler()
