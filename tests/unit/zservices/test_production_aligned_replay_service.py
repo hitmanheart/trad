@@ -323,11 +323,15 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_passes_re
     override_payload = {
         "schema_version": 1,
         "policy_version": "research_idle_cash_compare_v1",
+        "max_orders_per_trader_override": 2,
         "idle_cash_deployment": {
             "enabled": True,
             "min_cash_ratio_above_target": 0.1,
             "deployment_fraction": 0.7,
             "max_daily_turnover_buy_cap": 0.6,
+        },
+        "generation_limits_override": {
+            "freeze_max_orders_at_base": True,
         },
     }
     override_path.write_text(json.dumps(override_payload, ensure_ascii=False), encoding="utf-8")
@@ -389,6 +393,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_passes_re
     assert report["results"]["trading_policy_override"]["status"] == "loaded"
     assert report["results"]["trading_policy_override"]["policy_version"] == "research_idle_cash_compare_v1"
     assert generate_calls
+    assert int(generate_calls[0]["config"].max_orders_per_trader) == 2
     assert generate_calls[0]["policy_config_override"] == override_payload
     assert str(generate_calls[0]["policy_config_override_source"]).endswith("policy_override.json")
 

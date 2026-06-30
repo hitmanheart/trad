@@ -896,8 +896,10 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
             - 上游显式输入：`plan_inputs.candidate_pool.excluded_symbols`（人工/运维剔除清单）。
             - 计划生成内部自动剔除：local-only preflight + tradability（停牌/不可交易）得出的 `auto_exclusions`（facts-only 写入 `diagnostics.candidate_pool_exclusions.auto_exclusions`）。
       - orders vs signals（强约束，避免 SSOT 脑裂）
-        - `signals` 是回放/离线评估的 canonical 事实输入（RealDailyBacktestEngine 回放使用 signals）。
-        - `trading_plan.orders` 仅作为"可执行性预览/汇总展示"的产物（例如 scheduler 导出汇总、UI 展示），不得被当作回放 SSOT。
+        - `signals` 是意图层事实：表达选股/目标仓位/解释证据，默认用于研究回放、离线评估、compare 与 diagnostics。
+        - `trading_plan.orders` 是执行层事实：表达正式主链在预算、风控、凑整、席位现金约束之后真正可执行的订单结果。
+        - `official_team_plan`（`reports/trader_plans/<date>/trading_plan_default.json`）的正式执行 SSOT 固定为 `trading_plan.orders`；正式纸面回放、正式成交入账、正式执行诊断必须优先消费 `orders`，不得再把 `signals` 直接解释成官方成交事实。
+        - 非 official / research / compare 路径允许继续使用 `signals` 作为回放输入，但产物必须停留在 evidence-only，禁止写官方 `runtime_data/accounting/*`。
         - 可执行性证据（facts-only，便于解释"为何无订单/订单金额偏小/为何资金利用率低"）：计划生成会在 `diagnostics.executable_orders` 写入
           `missing_price_count/missing_price_preview/transaction_cost_rate/cash_before/cash_after/decision_value`
           以及 `buy_order_count/sell_order_count/buy_value_total/sell_value_total/transaction_cost_estimate_total` 等字段（不改变交易行为）。
@@ -1834,6 +1836,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `fill` 事件兼容期允许附带 `owner_trader / seat_id / policy_scope / override_reason`；若缺失则统一归入 `legacy_unassigned`，禁止 snapshot/accounting 层二次猜 owner
     - 当来源是 `paper_trading_last.json` 的纸面交易回放成交时：只允许把 `trade_history` 的事实成交回写为 `fill` 事件，禁止把候选信号/目标仓位直接写成成交
     - 官方纸面账本只允许由 `reports/trader_plans/<date>/trading_plan_default.json` 这条 `default/team` 正式计划驱动；`per-trader` 计划、`production_aligned_replay`、`team_gate_long_window_compare`、其他 compare/实验目录默认只能生成证据，不得写入官方 `account_events.jsonl`
+    - 官方纸面回放与官方纸面账本必须共享同一执行语义：`plan_day=T` 的 `trading_plan.orders` 在 `T+1 open` 执行，并继续受正式 seat cash guard 约束。人话：正式 replay、正式账本、正式计划必须回答同一批订单，不允许一个看 signals、一个看 orders。
     - 纸面回放 `fill` 必须带明确来源身份：至少包含 `source_scope / source_plan_root / source_plan_identity / source_epoch_id`（人话：这笔纸面成交到底是哪个正式计划、哪次账户 epoch 写进去的身份证）
     - 纸面回放 `fill.event_id` 必须在同一 `source_scope + source_plan_identity + epoch_id + trader_type + trade_signature` 下稳定可复现，用于防止重复回放时重复入账；重复检测只允许按 `event_id` 去重，禁止按 snapshot 结果反推删除历史事件
   - 初始化/重置标记（清零持仓、重置初始资金）：`runtime_data/accounting/account_epoch.json`
@@ -2451,6 +2454,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - `compare_score_weights.profitability` 当前正式只读 `rolling_20d_profitability_after_fee_p50`；缺失时应明确记为缺证，不得再回退 `rolling_20d_profitability_after_fee.mean`、`profitability_after_fee` 或 `profitability_mean` 冒充当前市场收益锚；可新增 `profitability_metric_used`。
     - 正式 `optimization_context` / manifest metadata 需同时记录 `compare_baseline_run_id` 与 `compare_baseline_as_of_date`；`registry_write_gate` 只允许“challenger 的 `as_of_date` 与 baseline summary 的 `as_of_date` 一致”的比较写入正式 `incumbent registry`，否则必须阻断并留痕 `compare_baseline_as_of_date_mismatch`。
     - 若 `optimization_context` / metadata 已显式提供 `compare_baseline_manifest_path`，则 compare incumbent 必须优先解析该 explicit baseline，不得静默回退成 registry current incumbent；但 warm-start / continue lineage 仍按 `incumbent_artifact_id_before_run` 记录真实父模型。人话：同一天公平对照时，“拿谁来比”和“从谁开始练”可以不是同一个对象，但 compare 那条线必须先尊重显式 baseline。
+    - 若正式链在最近 `30` 个交易日内无法凑齐连续 `25d` 的 `formal-current` 公平 compare，允许把研究链 `formal-current + 最近连续25d + 同账户快照 + plan_coverage_ratio=1.0`、且 replay/offline_eval 成对可读的 fairness result，登记为 formal challenger 的 `compare baseline` 主证据；但它只解决当前 compare baseline 的可比性问题，不得绕过 `promotion_evidence / model_gate / registry_write_gate`，也不得直接覆盖正式 `latest/history/manifest`。人话：正式链近期轨迹不完整时，可以借研究链重建的同窗公平成绩来回答“现在能不能挑战冠军”，但正式接班的登记和风控门还得保留。
   - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）。
     - 正式回放固定 `official`，研究回放必须用独立 `runtime_channel`；`trace_id / parent_trace_id` 原样保留，避免研究任务和正式任务混串。
     - A4 / Phase B / Raw snapshot 只保留事实摘要和硬门禁用途：`inputs.team_arbitration_weight_policy_compare`、`inputs.plan_diagnostics_window_end.by_trader.default.diagnostics.team_account_exposure_summary`、`runtime_data/raw_snapshot_coverage_last.json` 等字段只做读板与门禁，不回写交易语义。

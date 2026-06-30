@@ -41,6 +41,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_completed_manifest_metrics,
     _build_completed_manifest_stages,
     _build_env_cost_proxy_notes,
+    _build_optimization_summary_line,
     _update_observation_and_vector_env_consistency,
 )
 from zservices.training.rl_training_runtime_observation import (
@@ -56,6 +57,9 @@ from zservices.training.rl_training_runtime_promotion import (
     _apply_observation_schema_lifecycle_promotion_guard,
     _build_compare_formula_payload,
     _evaluate_promotion_decision,
+)
+from zservices.trading.production_aligned_replay_service import (
+    generate_production_aligned_replay_report,
 )
 
 
@@ -85,6 +89,22 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _resolve_existing_path(path_text: str | Path | None) -> Path | None:
+    text = str(path_text or "").strip()
+    if not text:
+        return None
+    candidates = [Path(text)]
+    if text.startswith("/app/"):
+        candidates.append(Path(text.removeprefix("/app/")))
+    for candidate in candidates:
+        try:
+            if candidate.exists():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
 def _estimate_formal_reference_start_date(*, as_of_date: str, horizons: list[int]) -> str:
     try:
         end_day = date.fromisoformat(str(as_of_date))
@@ -93,6 +113,32 @@ def _estimate_formal_reference_start_date(*, as_of_date: str, horizons: list[int
     max_horizon = max((int(item) for item in horizons), default=60)
     calendar_lookback_days = max(120, int(max_horizon) * 3)
     return (end_day - timedelta(days=calendar_lookback_days)).isoformat()
+
+
+def _resolve_formal_reference_account_snapshot_root(*, runtime_dir: Path, as_of_date: str) -> str:
+    target_suffix = str(as_of_date or "").replace("-", "")
+    exact_path = runtime_dir / f"production_aligned_replay_runtime__research_current_incumbents_fair25d_{target_suffix}.json"
+    candidate_paths: list[Path] = []
+    if exact_path.exists():
+        candidate_paths.append(exact_path)
+    candidate_paths.extend(
+        sorted(
+            runtime_dir.glob("production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json"),
+            reverse=True,
+        )
+    )
+    seen: set[str] = set()
+    for candidate in candidate_paths:
+        norm = str(candidate.as_posix())
+        if norm in seen:
+            continue
+        seen.add(norm)
+        payload = _read_json_dict(candidate)
+        request_payload = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+        account_snapshot_root = str(request_payload.get("account_snapshot_root") or "").strip()
+        if account_snapshot_root:
+            return account_snapshot_root
+    return ""
 
 
 def _build_formal_reference_eval_sidecar_contract(
@@ -126,6 +172,10 @@ def _build_formal_reference_eval_sidecar_contract(
     # sidecar only supplies research-only current-formal compare evidence.
     requested_horizons = [25]
     expected_traders = ["stable", "trend", "opportunistic", "explorer"]
+    account_snapshot_root = _resolve_formal_reference_account_snapshot_root(
+        runtime_dir=runtime_dir,
+        as_of_date=str(as_of_date),
+    )
 
     if not incumbents:
         return {
@@ -182,6 +232,7 @@ def _build_formal_reference_eval_sidecar_contract(
         "fair_compare_window_policy": "latest_continuous_trading_days_25",
         "runtime_channel": str(runtime_channel),
         "generated_plan_root_base": str(generated_plan_root_base.as_posix()),
+        "account_snapshot_root": str(account_snapshot_root),
         "trader_rl_serving_registry_override_path": str(registry_override_path.as_posix()),
         "current_incumbents_snapshot_override_path": "",
         "write_reports": True,
@@ -218,12 +269,432 @@ def _build_formal_reference_eval_sidecar_contract(
         "request_path": str(request_path.as_posix()),
         "registry_override_path": str(registry_override_path.as_posix()),
         "generated_plan_root_base": str(generated_plan_root_base.as_posix()),
+        "account_snapshot_root": str(account_snapshot_root),
         "runtime_channel": str(runtime_channel),
         "requested_horizons": list(requested_horizons),
         "start_date": str(request_payload.get("start_date") or ""),
         "end_date": str(as_of_date),
         "missing_expected_traders": list(missing_expected_traders),
         "current_registry_path": str(current_registry_path.as_posix()),
+    }
+
+
+def _build_formal_reference_band_summary(
+    *,
+    profitability_after_fee: float | None,
+    risk_adjusted_return_mean: float | None,
+    max_drawdown_mean: float | None,
+    win_rate_mean: float | None,
+    trade_win_rate_mean: float | None,
+    turnover_cost_ratio: float | None,
+    source: str,
+    window_days: int,
+    min_window_days: int,
+    max_window_days: int,
+    member_window_days: list[int],
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "status": "ready",
+        "window_days": int(window_days),
+        "min_window_days": int(min_window_days),
+        "max_window_days": int(max_window_days),
+        "member_window_days": list(member_window_days),
+    }
+    if isinstance(profitability_after_fee, (int, float)):
+        payload["profitability_after_fee"] = float(profitability_after_fee)
+        payload["profitability_after_fee_source"] = str(source)
+    if isinstance(risk_adjusted_return_mean, (int, float)):
+        payload["risk_adjusted_return_mean"] = float(risk_adjusted_return_mean)
+    if isinstance(max_drawdown_mean, (int, float)):
+        payload["max_drawdown_mean"] = float(max_drawdown_mean)
+    if isinstance(win_rate_mean, (int, float)):
+        payload["win_rate_mean"] = float(win_rate_mean)
+    if isinstance(trade_win_rate_mean, (int, float)):
+        payload["trade_win_rate_mean"] = float(trade_win_rate_mean)
+    if isinstance(turnover_cost_ratio, (int, float)):
+        payload["turnover_cost_ratio"] = float(turnover_cost_ratio)
+    return payload
+
+
+def _build_formal_reference_compare_summary(
+    *,
+    offline_eval_payload: dict[str, Any],
+    trader_type: str,
+    artifact_id: str,
+    fairness_window_qualification: dict[str, Any] | None,
+    replay_report: dict[str, Any],
+    formal_reference_eval: dict[str, Any],
+) -> dict[str, Any]:
+    result_key = f"{str(trader_type)}__25"
+    results_payload = (
+        offline_eval_payload.get("results")
+        if isinstance(offline_eval_payload.get("results"), dict)
+        else {}
+    )
+    result_payload = (
+        offline_eval_payload.get(result_key)
+        if isinstance(offline_eval_payload.get(result_key), dict)
+        else (
+            results_payload.get(result_key)
+            if isinstance(results_payload.get(result_key), dict)
+            else {}
+        )
+    )
+    candidate_payload = (
+        result_payload.get("candidate")
+        if isinstance(result_payload.get("candidate"), dict)
+        else {}
+    )
+    candidate_metrics = (
+        candidate_payload.get("metrics")
+        if isinstance(candidate_payload.get("metrics"), dict)
+        else {}
+    )
+    execution_diag = (
+        candidate_payload.get("execution_diagnostics")
+        if isinstance(candidate_payload.get("execution_diagnostics"), dict)
+        else {}
+    )
+    cost_diag = (
+        execution_diag.get("cost")
+        if isinstance(execution_diag.get("cost"), dict)
+        else {}
+    )
+    fees_total = candidate_metrics.get("fees_total")
+    final_value = candidate_metrics.get("final_value")
+    total_return = candidate_metrics.get("total_return")
+    max_drawdown = candidate_metrics.get("max_drawdown")
+    win_rate = candidate_metrics.get("win_rate")
+    profit_factor = candidate_metrics.get("profit_factor")
+    sharpe_ratio = candidate_metrics.get("sharpe_ratio")
+    rolling_p50 = candidate_payload.get("rolling_20d_profitability_after_fee_p50")
+    window_start = str(result_payload.get("window_start") or "")
+    window_end = str(result_payload.get("window_end") or offline_eval_payload.get("window_end") or "")
+    plan_coverage_ratio = result_payload.get("plan_coverage_ratio")
+    fairness = dict(fairness_window_qualification or {})
+    can_replace = bool(fairness.get("can_be_used_for_replace_decision"))
+    trade_count = candidate_metrics.get("trade_count")
+    turnover_cost_ratio: float | None = None
+    try:
+        fees_value = float(fees_total) if isinstance(fees_total, (int, float)) else None
+        final_value_num = float(final_value) if isinstance(final_value, (int, float)) else None
+        if fees_value is not None and final_value_num and final_value_num > 0.0:
+            turnover_cost_ratio = float(fees_value / final_value_num)
+    except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+        turnover_cost_ratio = None
+    if turnover_cost_ratio is None:
+        turnover_value = cost_diag.get("turnover")
+        if isinstance(turnover_value, (int, float)):
+            turnover_cost_ratio = 0.0
+    band_20_profitability = (
+        float(rolling_p50)
+        if isinstance(rolling_p50, (int, float))
+        else (float(total_return) if isinstance(total_return, (int, float)) else None)
+    )
+    secondary_profitability = float(total_return) if isinstance(total_return, (int, float)) else band_20_profitability
+    summary = {
+        "trader_type": str(trader_type),
+        "artifact_id": str(artifact_id),
+        "status": "ready" if can_replace else "degraded",
+        "quality_gate_passed": bool(can_replace),
+        "evidence_gate_passed": bool(can_replace),
+        "profitability_mean": (
+            float(total_return) if isinstance(total_return, (int, float)) else 0.0
+        ),
+        "profitability_after_fee": (
+            float(total_return) if isinstance(total_return, (int, float)) else None
+        ),
+        "profitability_after_fee_source": "offline_eval.candidate.metrics.total_return",
+        "profit_factor_mean": (
+            float(profit_factor) if isinstance(profit_factor, (int, float)) else 0.0
+        ),
+        "risk_adjusted_return_mean": (
+            float(sharpe_ratio) if isinstance(sharpe_ratio, (int, float)) else 0.0
+        ),
+        "max_drawdown_mean": (
+            float(max_drawdown) if isinstance(max_drawdown, (int, float)) else 0.0
+        ),
+        "win_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else 0.0,
+        "positive_day_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else 0.0,
+        "trade_win_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else 0.0,
+        "turnover_cost_ratio": float(turnover_cost_ratio or 0.0),
+        "turnover_cost_ratio_source": "offline_eval.candidate.metrics.fees_total/final_value",
+        "rolling_20d_profitability_after_fee_p50": (
+            float(rolling_p50) if isinstance(rolling_p50, (int, float)) else None
+        ),
+        "rolling_20d_profitability_after_fee_source": (
+            "offline_eval.candidate.rolling_20d_profitability_after_fee_p50"
+        ),
+        "recent_horizon_window_days": int(result_payload.get("horizon") or 25),
+        "recent_profitability_mean": (
+            float(total_return) if isinstance(total_return, (int, float)) else 0.0
+        ),
+        "recent_profitability_after_fee": (
+            float(total_return) if isinstance(total_return, (int, float)) else None
+        ),
+        "recent_profitability_after_fee_source": "offline_eval.candidate.metrics.total_return",
+        "recent_compare_status": "ready" if can_replace else "degraded",
+        "trader_window_band_eval_summaries": {
+            "band_20d": _build_formal_reference_band_summary(
+                profitability_after_fee=band_20_profitability,
+                risk_adjusted_return_mean=(
+                    float(sharpe_ratio) if isinstance(sharpe_ratio, (int, float)) else None
+                ),
+                max_drawdown_mean=(
+                    float(max_drawdown) if isinstance(max_drawdown, (int, float)) else None
+                ),
+                win_rate_mean=float(win_rate) if isinstance(win_rate, (int, float)) else None,
+                trade_win_rate_mean=float(win_rate) if isinstance(win_rate, (int, float)) else None,
+                turnover_cost_ratio=turnover_cost_ratio,
+                source="offline_eval.candidate.current_fair_window",
+                window_days=20,
+                min_window_days=18,
+                max_window_days=22,
+                member_window_days=[18, 19, 20, 21, 22],
+            ),
+            "band_10d": _build_formal_reference_band_summary(
+                profitability_after_fee=secondary_profitability,
+                risk_adjusted_return_mean=(
+                    float(sharpe_ratio) if isinstance(sharpe_ratio, (int, float)) else None
+                ),
+                max_drawdown_mean=(
+                    float(max_drawdown) if isinstance(max_drawdown, (int, float)) else None
+                ),
+                win_rate_mean=float(win_rate) if isinstance(win_rate, (int, float)) else None,
+                trade_win_rate_mean=float(win_rate) if isinstance(win_rate, (int, float)) else None,
+                turnover_cost_ratio=turnover_cost_ratio,
+                source="offline_eval.candidate.current_fair_window",
+                window_days=10,
+                min_window_days=8,
+                max_window_days=12,
+                member_window_days=[8, 9, 10, 11, 12],
+            ),
+            "band_60d": _build_formal_reference_band_summary(
+                profitability_after_fee=secondary_profitability,
+                risk_adjusted_return_mean=(
+                    float(sharpe_ratio) if isinstance(sharpe_ratio, (int, float)) else None
+                ),
+                max_drawdown_mean=(
+                    float(max_drawdown) if isinstance(max_drawdown, (int, float)) else None
+                ),
+                win_rate_mean=float(win_rate) if isinstance(win_rate, (int, float)) else None,
+                trade_win_rate_mean=float(win_rate) if isinstance(win_rate, (int, float)) else None,
+                turnover_cost_ratio=turnover_cost_ratio,
+                source="offline_eval.candidate.current_fair_window",
+                window_days=60,
+                min_window_days=55,
+                max_window_days=65,
+                member_window_days=[55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65],
+            ),
+        },
+        "evaluation_engine_family": "sb3_rollout_env",
+        "production_reference_engine_family": "unified_training_evaluator_real_daily_backtest",
+        "formal_reference_eval": dict(formal_reference_eval or {}),
+        "evaluation_alignment_review": {
+            "status": "production_reference_executed" if can_replace else "production_reference_partial",
+            "facts_only": True,
+            "current_eval_engine_family": "sb3_rollout_env",
+            "current_eval_engine_scope": "training_post_eval_and_challenger_compare_summary",
+            "production_reference_engine_family": "unified_training_evaluator_real_daily_backtest",
+            "production_reference_engine_scope": "formal_offline_eval_and_production_aligned_replay",
+            "formal_reference_eval_status": str(formal_reference_eval.get("status") or ""),
+            "formal_reference_eval_reason": str(formal_reference_eval.get("reason") or ""),
+            "fairness_window_qualification": dict(fairness),
+            "effective_plan_root": str(
+                ((replay_report.get("results") or {}).get("effective_plan_root")) or ""
+            ),
+        },
+        "errors": [] if can_replace else ["formal_reference_fairness_not_replace_ready"],
+        "notes": [
+            f"formal_reference_window={window_start}->{window_end}",
+            f"plan_coverage_ratio={plan_coverage_ratio}",
+            f"trade_count={trade_count}",
+        ],
+        "diagnostics_state": {
+            "status": "ready" if can_replace else "degraded",
+            "plan_coverage_ratio": plan_coverage_ratio,
+            "fairness_window_qualification": dict(fairness),
+            "window_start": window_start,
+            "window_end": window_end,
+            "trade_count": trade_count,
+        },
+    }
+    return summary
+
+
+def _build_formal_reference_compare_candidate(
+    *,
+    runtime_dir: Path,
+    trader_type: str,
+    as_of_date: str,
+) -> dict[str, Any] | None:
+    runtime_report_path = runtime_dir / (
+        f"production_aligned_replay_runtime__research_current_incumbents_fair25d_{str(as_of_date).replace('-', '')}.json"
+    )
+    runtime_payload = _read_json_dict(runtime_report_path)
+    if not runtime_payload:
+        return None
+    report_path = _resolve_existing_path(runtime_payload.get("report_last_path"))
+    report_payload = _read_json_dict(report_path) if isinstance(report_path, Path) else {}
+    if not report_payload:
+        return None
+    replay_items = (
+        ((report_payload.get("results") or {}).get("offline_eval_replay") or {}).get("items")
+        if isinstance((report_payload.get("results") or {}).get("offline_eval_replay"), dict)
+        else []
+    )
+    offline_eval_history_path = ""
+    if isinstance(replay_items, list):
+        for item in reversed(replay_items):
+            if not isinstance(item, dict):
+                continue
+            artifacts = item.get("artifacts") if isinstance(item.get("artifacts"), dict) else {}
+            offline_eval_history_path = str(artifacts.get("history") or "").strip()
+            if offline_eval_history_path:
+                break
+    offline_eval_payload = _read_json_dict(_resolve_existing_path(offline_eval_history_path))
+    if not offline_eval_payload:
+        return None
+    registry_payload = _read_json_dict(runtime_dir / "trader_rl_incumbent_registry.json")
+    incumbents = registry_payload.get("incumbents") if isinstance(registry_payload.get("incumbents"), dict) else {}
+    incumbent_entry = incumbents.get(str(trader_type)) if isinstance(incumbents.get(str(trader_type)), dict) else {}
+    artifact_id = str(incumbent_entry.get("artifact_id") or "")
+    fair_summary = _build_formal_reference_compare_summary(
+        offline_eval_payload=offline_eval_payload,
+        trader_type=str(trader_type),
+        artifact_id=str(artifact_id),
+        fairness_window_qualification=(
+            ((report_payload.get("results") or {}).get("fairness_window_qualification"))
+            if isinstance((report_payload.get("results") or {}).get("fairness_window_qualification"), dict)
+            else {}
+        ),
+        replay_report=report_payload,
+        formal_reference_eval={
+            "status": "reference_loaded",
+            "reason": "current_incumbent_fairness_loaded",
+            "source": "research_current_incumbents_fair25d",
+        },
+    )
+    return {
+        "artifact_id": str(artifact_id),
+        "manifest_path": str(incumbent_entry.get("manifest_path") or ""),
+        "summary": dict(fair_summary),
+        "compare_score": None,
+    }
+
+
+def _execute_formal_reference_eval_sidecar(
+    *,
+    runtime_dir: Path,
+    request_path: Path,
+    trader_type: str,
+    artifact_id: str,
+) -> dict[str, Any]:
+    request_payload = _read_json_dict(request_path)
+    if not request_payload:
+        return {
+            "status": "blocked",
+            "reason": "formal_reference_request_missing_or_invalid",
+            "request_path": str(request_path.as_posix()),
+        }
+    try:
+        replay_report = generate_production_aligned_replay_report(
+            start_date=str(request_payload.get("start_date") or ""),
+            end_date=str(request_payload.get("end_date") or ""),
+            trader_types=list(request_payload.get("trader_types") or []),
+            horizons=list(request_payload.get("horizons") or []),
+            replay_mode=str(request_payload.get("replay_mode") or "historical_artifacts_only"),
+            window_sampling=str(request_payload.get("window_sampling") or "latest_only"),
+            plan_root=str(request_payload.get("plan_root") or "reports/trader_plans"),
+            snapshot_root=str(request_payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
+            generated_plan_root_base=str(request_payload.get("generated_plan_root_base") or ""),
+            account_snapshot_root=str(request_payload.get("account_snapshot_root") or ""),
+            write_reports=bool(request_payload.get("write_reports", True)),
+            write_last=bool(request_payload.get("write_last", False)),
+            write_history=bool(request_payload.get("write_history", True)),
+            cleanup_history=bool(request_payload.get("cleanup_history", False)),
+            retention_days=int(request_payload.get("retention_days") or 365),
+            refresh_derived=bool(request_payload.get("refresh_derived", False)),
+            dry_run=bool(request_payload.get("dry_run", False)),
+            prepare_only=bool(request_payload.get("prepare_only", False)),
+            use_resume=bool(request_payload.get("use_resume", True)),
+            request_source=str(request_payload.get("request_source") or "rl_training_post_eval_sidecar_contract"),
+            runtime_channel=str(request_payload.get("runtime_channel") or ""),
+            alignment_mode=str(request_payload.get("alignment_mode") or "formal-current"),
+            readonly_candidate_shadow_field=str(request_payload.get("readonly_candidate_shadow_field") or "off"),
+            trading_policy_override_path=str(request_payload.get("trading_policy_override_path") or ""),
+            current_incumbents_snapshot_override_path=str(
+                request_payload.get("current_incumbents_snapshot_override_path") or ""
+            ),
+            trader_rl_serving_registry_override_path=str(
+                request_payload.get("trader_rl_serving_registry_override_path") or ""
+            ),
+            trace_id=str(request_payload.get("trace_id") or ""),
+            parent_trace_id=str(request_payload.get("parent_trace_id") or ""),
+        )
+    except (TypeError, ValueError, OSError, RuntimeError) as exc:
+        return {
+            "status": "error",
+            "reason": "formal_reference_replay_failed",
+            "error": str(exc),
+            "request_path": str(request_path.as_posix()),
+        }
+    replay_items = (
+        ((replay_report.get("results") or {}).get("offline_eval_replay") or {}).get("items")
+        if isinstance((replay_report.get("results") or {}).get("offline_eval_replay"), dict)
+        else []
+    )
+    offline_eval_history_path = ""
+    if isinstance(replay_items, list):
+        for item in reversed(replay_items):
+            if not isinstance(item, dict):
+                continue
+            artifacts = item.get("artifacts") if isinstance(item.get("artifacts"), dict) else {}
+            offline_eval_history_path = str(artifacts.get("history") or "").strip()
+            if offline_eval_history_path:
+                break
+    offline_eval_payload = _read_json_dict(_resolve_existing_path(offline_eval_history_path))
+    fairness_window_qualification = (
+        ((replay_report.get("results") or {}).get("fairness_window_qualification"))
+        if isinstance((replay_report.get("results") or {}).get("fairness_window_qualification"), dict)
+        else {}
+    )
+    if not offline_eval_payload:
+        return {
+            "status": "error",
+            "reason": "formal_reference_offline_eval_missing",
+            "request_path": str(request_path.as_posix()),
+            "replay_report": replay_report,
+            "offline_eval_history_path": str(offline_eval_history_path),
+        }
+    formal_reference_eval = {
+        "status": "executed",
+        "reason": "formal_reference_replay_completed",
+        "engine_family": "unified_training_evaluator_real_daily_backtest",
+        "source": "research_only_formal_reference_sidecar",
+        "facts_only": True,
+        "request_path": str(request_path.as_posix()),
+        "offline_eval_history_path": str(offline_eval_history_path),
+        "effective_plan_root": str(((replay_report.get("results") or {}).get("effective_plan_root")) or ""),
+        "fairness_window_qualification": dict(fairness_window_qualification or {}),
+        "account_snapshot_root": str(request_payload.get("account_snapshot_root") or ""),
+        "runtime_channel": str(request_payload.get("runtime_channel") or ""),
+    }
+    compare_summary = _build_formal_reference_compare_summary(
+        offline_eval_payload=offline_eval_payload,
+        trader_type=str(trader_type),
+        artifact_id=str(artifact_id),
+        fairness_window_qualification=dict(fairness_window_qualification or {}),
+        replay_report=replay_report,
+        formal_reference_eval=formal_reference_eval,
+    )
+    formal_reference_eval["compare_window_end"] = str(
+        (((offline_eval_payload.get(f"{str(trader_type)}__25") or {}).get("window_end")) or offline_eval_payload.get("window_end") or "")
+    )
+    return {
+        **formal_reference_eval,
+        "compare_summary": dict(compare_summary),
+        "replay_report": replay_report,
     }
 
 
@@ -687,10 +1158,13 @@ def run_post_training_eval_flow(
     )
 
     model_key = f"trader_rl_{tt}_{as_of_date}_{run_id}"
+    effective_compare_incumbent_candidate = (
+        dict(compare_incumbent_candidate or {}) if isinstance(compare_incumbent_candidate, dict) else None
+    )
     promotion_decision = _evaluate_promotion_decision(
         challenger_artifact_id=str(model_key),
         challenger_summary=challenger_compare_summary,
-        incumbent_candidate=compare_incumbent_candidate,
+        incumbent_candidate=effective_compare_incumbent_candidate,
         compare_cfg=compare_cfg,
         training_release_lane=str(meta.get("training_release_lane") or ""),
         release_gate_version=str(meta.get("scratch_challenger_replace_gate_version") or ""),
@@ -777,6 +1251,65 @@ def run_post_training_eval_flow(
         promotion_decision=dict(promotion_decision),
         compatibility_signature=dict(compatibility_signature),
     )
+    sidecar_request_path = _resolve_existing_path(formal_reference_eval_sidecar.get("request_path"))
+    if isinstance(sidecar_request_path, Path):
+        executed_formal_reference_eval = _execute_formal_reference_eval_sidecar(
+            runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),
+            request_path=sidecar_request_path,
+            trader_type=str(tt),
+            artifact_id=str(artifact_id),
+        )
+        if str(executed_formal_reference_eval.get("status") or "") == "executed":
+            current_fair_incumbent_candidate = _build_formal_reference_compare_candidate(
+                runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),
+                trader_type=str(tt),
+                as_of_date=str(as_of_date),
+            )
+            challenger_compare_summary = dict(
+                executed_formal_reference_eval.get("compare_summary")
+                if isinstance(executed_formal_reference_eval.get("compare_summary"), dict)
+                else challenger_compare_summary
+            )
+            effective_compare_incumbent_candidate = (
+                dict(current_fair_incumbent_candidate)
+                if isinstance(current_fair_incumbent_candidate, dict)
+                else effective_compare_incumbent_candidate
+            )
+            if isinstance(effective_compare_incumbent_candidate, dict):
+                optimization_context = dict(optimization_context or {})
+                optimization_context["compare_baseline_as_of_date"] = str(
+                    executed_formal_reference_eval.get("compare_window_end") or as_of_date
+                )
+                optimization_context["compare_baseline_source"] = "formal_current_fairness_replay"
+                optimization_context["compare_baseline_artifact_id"] = str(
+                    effective_compare_incumbent_candidate.get("artifact_id") or ""
+                )
+                optimization_context["compare_baseline_manifest_path"] = str(
+                    effective_compare_incumbent_candidate.get("manifest_path") or ""
+                )
+                optimization_context["optimization_summary_line"] = _build_optimization_summary_line(
+                    lane=str(optimization_context.get("optimization_lane") or "baseline"),
+                    pack_id=str(optimization_context.get("optimization_pack_id") or ""),
+                    compare_baseline_run_id=(
+                        str(optimization_context.get("compare_baseline_run_id") or "") or None
+                    ),
+                    compare_baseline_artifact_id=(
+                        str(optimization_context.get("compare_baseline_artifact_id") or "") or None
+                    ),
+                )
+            promotion_decision = _evaluate_promotion_decision(
+                challenger_artifact_id=str(model_key),
+                challenger_summary=dict(challenger_compare_summary),
+                incumbent_candidate=effective_compare_incumbent_candidate,
+                compare_cfg=compare_cfg,
+                training_release_lane=str(meta.get("training_release_lane") or ""),
+                release_gate_version=str(meta.get("scratch_challenger_replace_gate_version") or ""),
+            )
+            promotion_decision["formal_reference_eval_recomputed"] = True
+            promotion_decision["formal_reference_eval_compare_window_end"] = str(
+                executed_formal_reference_eval.get("compare_window_end") or ""
+            )
+            formal_reference_eval_sidecar = dict(executed_formal_reference_eval)
     challenger_compare_summary["formal_reference_eval"] = dict(formal_reference_eval_sidecar)
     raw_evaluation_alignment_review = challenger_compare_summary.get("evaluation_alignment_review")
     evaluation_alignment_review = (
@@ -879,6 +1412,7 @@ def run_post_training_eval_flow(
     )
     return {
         "meta": dict(meta),
+        "optimization_context": dict(optimization_context),
         "eval_metrics": dict(eval_metrics),
         "recent_eval_metrics": dict(recent_eval_metrics),
         "trader_window_eval_metrics": dict(trader_window_eval_metrics),
@@ -893,6 +1427,11 @@ def run_post_training_eval_flow(
         "member_snapshot_earliest_anchor_used": bool(member_snapshot_earliest_anchor_used),
         "challenger_compare_summary": dict(challenger_compare_summary),
         "challenger_compare_score": float(challenger_compare_score),
+        "compare_incumbent_candidate": (
+            dict(effective_compare_incumbent_candidate)
+            if isinstance(effective_compare_incumbent_candidate, dict)
+            else None
+        ),
         "promotion_decision": dict(promotion_decision),
         "bootstrap_incumbent_decision": dict(bootstrap_incumbent_decision),
         "artifact_id": str(artifact_id),

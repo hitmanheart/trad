@@ -169,6 +169,7 @@ def execute_trading_account_reset(
                 "as_of_date": str(export_as_of_date),
                 "gate_version_id": "gate_v1_preview",
                 "prefer_governed_output": False,
+                "accounting_health_gate_enabled": True,
                 "trade_executability_snapshot_gate_enabled": True,
                 "plan_output_root": "reports/trader_plans",
                 "plan_generation": {"mode": "force_regenerate"},

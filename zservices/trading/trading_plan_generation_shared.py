@@ -825,6 +825,26 @@ def resolve_existing_formal_team_plan_path(
     return None
 
 
+def resolve_current_formal_team_plan_path(
+    path: str | Path,
+    *,
+    governed: bool = False,
+) -> Path | None:
+    """Resolve the current formal team-plan artifact only.
+
+    Notes:
+    - current formal: `trading_plan_final.json` or its `trading_plan_default.json`
+      formal entry alias.
+    - workflow-visible plans may additionally include `trading_plan_baseline.json`,
+      but baseline is not a current formal plan by itself.
+    """
+    return resolve_existing_formal_team_plan_path(
+        path,
+        governed=governed,
+        include_baseline=False,
+    )
+
+
 def plan_path_for(output_dir: str, trader_type: str | None) -> str:
     name = f"trading_plan_{trader_type}.json" if trader_type else FORMAL_TEAM_PLAN_FILE
     return os.path.join(output_dir, name)
@@ -1621,6 +1641,7 @@ __all__ = [
     "plan_path_for",
     "positive_min",
     "position_sizing_module",
+    "resolve_current_formal_team_plan_path",
     "resolve_existing_formal_team_plan_path",
     "resolve_cost_model",
     "resolve_generation_runtime_helpers",

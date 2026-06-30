@@ -103,7 +103,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(
             },
         },
     )
-    _write_json(tmp_path / "runtime_data" / "trading_plan_brief_last.json", {"team_weights": {"stable": {"nav_target_ratio": 0.4}}, "orders_summary": {"order_count": 0}, "top_picks": []})
+    _write_json(tmp_path / "runtime_data" / "trading_plan_brief_last.json", {"team_weights": {"stable": {"nav_target_ratio": 0.4}}, "orders_summary": {"order_count": 0}})
     _write_json(
         tmp_path / "runtime_data" / "market_env_regime_similarity_last.json",
         {
@@ -704,6 +704,9 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert out["case_meta"]["source_lane"] == "paper"
     assert "market_plan_summary" in out
     assert "selected_targets_summary" in out
+    focus_targets = out["selected_targets_summary"]["focus_targets"]
+    assert isinstance(focus_targets, list)
+    assert focus_targets == []
     assert "realized_outcome_summary" in out
     assert any(item["code"] == "trade_gate_blocked" for item in out["local_hypothesis_candidates"])
     assert any(item["code"] == "held_positions_reduce_exit_pressure" for item in out["local_hypothesis_candidates"])
@@ -1192,3 +1195,43 @@ def test_review_case_pack_report_distinguishes_risk_blocked_no_order_from_low_co
     codes = [str(item.get("code") or "") for item in out["local_hypothesis_candidates"]]
     assert "risk_hard_limits_blocked_no_order" in codes
     assert "low_conviction_or_no_valid_order" not in codes
+
+
+def test_review_case_pack_report_builds_focus_targets_from_formal_plan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    as_of = "2026-06-26"
+    _write_json(
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
+        {
+            "signals": [
+                {"symbol": "300054.SZ", "target_position": 0.15, "team_score": 0.9, "confidence": 0.8, "owner_trader": "trend"},
+                {"symbol": "300274.SZ", "target_position": 0.15, "team_score": 0.8, "confidence": 0.7, "owner_trader": "explorer"},
+                {"symbol": "603019.SH", "target_position": 0.22, "team_score": 0.6, "confidence": 0.9, "owner_trader": "stable"},
+                {"symbol": "600549.SH", "target_position": 0.0, "signal_action": "sell", "owner_trader": "stable"},
+            ],
+            "trading_plan": {
+                "orders": [
+                    {"symbol": "300054.SZ", "action": "buy", "owner_trader": "trend"},
+                    {"symbol": "300274.SZ", "action": "buy", "owner_trader": "explorer"},
+                    {"symbol": "603019.SH", "action": "buy", "owner_trader": "stable"},
+                    {"symbol": "600549.SH", "action": "sell", "owner_trader": "stable"},
+                ],
+                "status": "ok",
+            },
+            "trade_gate": {"trade_enabled": True, "reason": ""},
+            "diagnostics": {},
+        },
+    )
+    _write_json(tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json", {"window_end": as_of, "results": {}})
+    _write_json(tmp_path / "runtime_data" / "promotion_evidence_last.json", {"recommendation": {"decision": "hold"}})
+    _write_json(tmp_path / "runtime_data" / "paper_trading_feedback_last.json", {"status": "ok", "summary": {"portfolio_days": 3}})
+    _write_json(tmp_path / "runtime_data" / "weekly_governance_review_last.json", {"results": {}})
+
+    out = generate_review_case_pack_report(as_of_date=as_of, source_lane="real", write=False)
+
+    focus_targets = out["selected_targets_summary"]["focus_targets"]
+    assert [str(item["symbol"]) for item in focus_targets] == ["603019.SH", "300054.SZ", "300274.SZ"]
+    assert all(str(item.get("symbol") or "") != "600549.SH" for item in focus_targets)

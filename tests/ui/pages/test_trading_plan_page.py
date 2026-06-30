@@ -15,6 +15,7 @@ from tests.ui.pages.trading_plan_page_test_helpers import (
 )
 from zui.pages.trading_plan_page import (
     TradingPlanPage,
+    _build_same_day_plan_file_row,
     _build_distribution_plan_adjustment_readout,
     _build_distribution_t_track_formal_pre_review_readout,
     _build_executable_order_summary_rows,
@@ -81,6 +82,41 @@ def test_trading_plan_page_stock_selection_summary_shows_top20_table() -> None:
     assert rows[0]["symbol"] == "000001.SZ"
     assert rows[0]["股票名称"] == "平安银行"
     assert rows[-1]["rank"] == 20
+
+
+def test_trading_plan_page_trader_top3_candidates_summary_reads_same_day_snapshot() -> None:
+    page = TradingPlanPage()
+    snapshot = {
+        "as_of_date": "2026-06-26",
+        "stock_selection_by_trader": {
+            "stable": {
+                "selected_symbols": ["000001.SZ", "000002.SZ", "000003.SZ"],
+                "scores": [0.91, 0.82, 0.73],
+            },
+            "trend": {
+                "selected_symbols": ["300001.SZ", "300002.SZ", "300003.SZ"],
+                "scores": [0.88, 0.77, 0.66],
+            },
+            "opportunistic": {
+                "selected_symbols": ["600001.SH", "600002.SH", "600003.SH"],
+                "scores": [0.95, 0.75, 0.55],
+            },
+            "explorer": {
+                "selected_symbols": ["688001.SH", "688002.SH", "688003.SH"],
+                "scores": [0.93, 0.72, 0.51],
+            },
+        },
+    }
+
+    with (
+        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch("zui.pages.trading_plan_page._load_stock_selection_snapshot_for_date", return_value=snapshot),
+        patch("zui.pages.trading_plan_page._load_stock_name_map_for_ui", return_value={"000001.SZ": "平安银行"}),
+    ):
+        mock_st.columns.side_effect = lambda n: [nullcontext() for _ in range(n)]
+        page._render_trader_top3_candidates_summary(as_of_date="2026-06-26")
+
+    assert mock_st.dataframe.call_count == 4
 
 
 def test_trading_plan_page_availability_probe_does_not_import_generator() -> None:
@@ -662,6 +698,34 @@ def test_trading_plan_page_workflow_history_index_prioritizes_default_final_base
     assert "当前正式计划" in str(rows[0].get("display_label") or "")
     assert "前夜基础计划" in str(rows[1].get("display_label") or "")
     assert "正式入口" in str(rows[2].get("display_label") or "")
+
+
+def test_build_same_day_plan_file_row_includes_order_count_in_history_label(tmp_path: Path) -> None:
+    plan_path = tmp_path / "reports" / "trader_plans" / "2026-05-30" / "trading_plan_final.json"
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    raw_plan = {
+        "plan_metadata": {"generated_at": "2026-05-30T09:00:00+08:00"},
+        "signals": [
+            {"symbol": "600001.SH", "target_position": 0.3},
+            {"symbol": "600002.SH", "target_position": 0.2},
+        ],
+        "trading_plan": {
+            "orders": [{"symbol": "600001.SH"}, {"symbol": "600002.SH"}],
+            "total_value": 50000.0,
+        },
+    }
+
+    row = _build_same_day_plan_file_row(
+        plan_date="2026-05-30",
+        file_name="trading_plan_final.json",
+        path=plan_path,
+        raw_plan=raw_plan,
+    )
+
+    assert row["order_count"] == 2
+    assert row["signal_count"] == 2
+    assert "正式订单2" in str(row.get("display_label_with_counts") or "")
+    assert "信号2" in str(row.get("display_label_with_counts") or "")
 
 
 def test_trading_plan_page_pending_research_sections_use_readonly_label_and_redirect_rl() -> None:

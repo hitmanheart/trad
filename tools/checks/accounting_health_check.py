@@ -102,6 +102,46 @@ def _find_duplicate_official_fills(events: list[JsonObject]) -> list[JsonObject]
     return duplicates
 
 
+def _find_official_fill_oversells(events: list[JsonObject]) -> list[JsonObject]:
+    holdings_by_seat_symbol: dict[tuple[str, str], float] = {}
+    oversells: list[JsonObject] = []
+    ordered = sorted(
+        [event for event in events if isinstance(event, dict)],
+        key=lambda event: str(event.get("event_time") or ""),
+    )
+    for event in ordered:
+        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        if str(payload.get("source_scope") or "") != "official_team_plan":
+            continue
+        seat_id = str(payload.get("seat_id") or payload.get("owner_trader") or "").strip()
+        symbol = str(payload.get("symbol") or "").strip()
+        side = str(payload.get("side") or "").strip().lower()
+        quantity = _to_float(payload.get("quantity"))
+        if not seat_id or not symbol or side not in {"buy", "sell"} or quantity <= 0.0:
+            continue
+        key = (seat_id, symbol)
+        current_qty = float(holdings_by_seat_symbol.get(key, 0.0))
+        if side == "buy":
+            holdings_by_seat_symbol[key] = float(current_qty + quantity)
+            continue
+        if current_qty + TOLERANCE < quantity:
+            oversells.append(
+                {
+                    "event_id": event.get("event_id"),
+                    "event_time": event.get("event_time"),
+                    "seat_id": seat_id,
+                    "symbol": symbol,
+                    "sell_quantity": quantity,
+                    "available_before_sell": current_qty,
+                    "source_plan_identity": payload.get("source_plan_identity"),
+                }
+            )
+            holdings_by_seat_symbol[key] = 0.0
+        else:
+            holdings_by_seat_symbol[key] = float(max(0.0, current_qty - quantity))
+    return oversells
+
+
 def _holding_value_from_snapshot(snapshot: JsonObject) -> float:
     positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
     evidence = snapshot.get("evidence") if isinstance(snapshot.get("evidence"), dict) else {}
@@ -115,6 +155,54 @@ def _holding_value_from_snapshot(snapshot: JsonObject) -> float:
         if shares > 0.0 and price > 0.0:
             holding_value += shares * price
     return float(holding_value)
+
+
+def _recent_snapshot_rows(accounting_dir: Path, *, latest_snapshot: JsonObject, limit: int = 5) -> list[JsonObject]:
+    rows: list[JsonObject] = []
+    seen_as_of_dates: set[str] = set()
+
+    def _append(row: JsonObject) -> None:
+        as_of_date = _parse_date_text(row.get("as_of_date"))
+        if not as_of_date or as_of_date in seen_as_of_dates:
+            return
+        seen_as_of_dates.add(as_of_date)
+        rows.append(row)
+
+    if latest_snapshot:
+        _append(latest_snapshot)
+
+    history_dir = accounting_dir / "account_snapshot_history"
+    if history_dir.exists():
+        for path in sorted(history_dir.glob("*_account_snapshot.json"), reverse=True):
+            _append(_read_json(path))
+            if len(rows) >= limit:
+                break
+    return rows
+
+
+def _formal_seat_negative_cash_streaks(
+    *,
+    accounting_dir: Path,
+    latest_snapshot: JsonObject,
+) -> dict[str, int]:
+    rows = _recent_snapshot_rows(accounting_dir, latest_snapshot=latest_snapshot, limit=5)
+    if not rows:
+        return {}
+
+    streaks: dict[str, int] = {}
+    for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+        streak = 0
+        for row in rows:
+            seat_cash_by_id = row.get("seat_cash_by_id") if isinstance(row.get("seat_cash_by_id"), dict) else {}
+            if str(seat_id) not in seat_cash_by_id:
+                break
+            if _to_float(seat_cash_by_id.get(str(seat_id))) < -TOLERANCE:
+                streak += 1
+                continue
+            break
+        if streak > 0:
+            streaks[str(seat_id)] = int(streak)
+    return streaks
 
 
 def build_accounting_health_report(root: Path) -> JsonObject:
@@ -137,6 +225,22 @@ def build_accounting_health_report(root: Path) -> JsonObject:
     derived_holding = float(total_value - cash)
     priced_holding = _holding_value_from_snapshot(snapshot)
     duplicates = _find_duplicate_official_fills(events)
+    oversells = _find_official_fill_oversells(events)
+    snapshot_seat_cash_by_id = snapshot.get("seat_cash_by_id") if isinstance(snapshot.get("seat_cash_by_id"), dict) else {}
+    negative_formal_seat_cash_streaks = _formal_seat_negative_cash_streaks(
+        accounting_dir=accounting_dir,
+        latest_snapshot=snapshot,
+    )
+    persistently_negative_formal_seats = {
+        str(seat_id): int(streak)
+        for seat_id, streak in negative_formal_seat_cash_streaks.items()
+        if int(streak) >= 2
+    }
+    currently_negative_formal_seats = [
+        str(seat_id)
+        for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+        if _to_float(snapshot_seat_cash_by_id.get(str(seat_id))) < -TOLERANCE
+    ]
 
     if not snapshot:
         failures.append("account_snapshot_last_missing_or_invalid")
@@ -157,6 +261,8 @@ def build_accounting_health_report(root: Path) -> JsonObject:
 
     if duplicates:
         failures.append("duplicate_official_physical_fills")
+    if oversells:
+        failures.append("official_fill_oversell_detected")
 
     seats = seat_ledger.get("seats") if isinstance(seat_ledger.get("seats"), dict) else {}
     missing_formal_seats = [
@@ -166,6 +272,19 @@ def build_accounting_health_report(root: Path) -> JsonObject:
     ]
     if missing_formal_seats:
         failures.append("seat_ledger_formal_named_seats_missing:" + ",".join(missing_formal_seats))
+
+    if persistently_negative_formal_seats:
+        failures.append(
+            "formal_seat_cash_persistently_negative:"
+            + ",".join(
+                f"{seat_id}={streak}"
+                for seat_id, streak in sorted(persistently_negative_formal_seats.items())
+            )
+        )
+    elif currently_negative_formal_seats:
+        warnings.append(
+            "formal_seat_cash_negative:" + ",".join(sorted(currently_negative_formal_seats))
+        )
 
     epoch_initial_capital = _to_float(epoch.get("initial_capital"))
     epoch_reset_at = _parse_date_text(epoch.get("reset_at"))
@@ -202,12 +321,17 @@ def build_accounting_health_report(root: Path) -> JsonObject:
             "priced_holding_value": priced_holding,
             "event_count": len([row for row in events if not row.get("_invalid_jsonl")]),
             "duplicate_official_physical_fill_count": len(duplicates),
+            "official_fill_oversell_count": len(oversells),
             "epoch_initial_capital": epoch_initial_capital,
             "seat_ledger_seat_count": len(seats),
             "seat_ledger_formal_missing_count": len(missing_formal_seats),
             "account_snapshot_has_seat_cash_by_id": isinstance(snapshot.get("seat_cash_by_id"), dict),
+            "formal_seat_negative_cash_count": len(currently_negative_formal_seats),
+            "formal_seat_persistently_negative_cash_count": len(persistently_negative_formal_seats),
         },
         "duplicates": duplicates[:20],
+        "oversells": oversells[:20],
+        "formal_seat_negative_cash_streaks": negative_formal_seat_cash_streaks,
     }
 
 
@@ -224,12 +348,13 @@ def main(argv: list[str] | None = None) -> int:
         summary = report["summary"]
         print(
             "status={status} cash={cash:.2f} total={total:.2f} holding={holding:.2f} "
-            "duplicates={duplicates}".format(
+            "duplicates={duplicates} oversells={oversells}".format(
                 status=report["status"],
                 cash=float(summary["cash"]),
                 total=float(summary["current_portfolio_value"]),
                 holding=float(summary["derived_holding_value"]),
                 duplicates=int(summary["duplicate_official_physical_fill_count"]),
+                oversells=int(summary["official_fill_oversell_count"]),
             )
         )
         if report["failures"]:

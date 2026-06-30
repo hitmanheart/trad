@@ -19,6 +19,7 @@ from zservices.trading.trading_plan_generation_shared import (
     describe_workflow_plan_file,
     is_canonical_default_team_plan,
     positive_min,
+    resolve_current_formal_team_plan_path,
     resolve_existing_formal_team_plan_path,
     resolve_governance_cap_factor,
     safe_float,
@@ -78,6 +79,16 @@ def test_resolve_existing_formal_team_plan_path_prefers_default_entry(tmp_path: 
 
     assert resolved is not None
     assert resolved.name == FORMAL_DEFAULT_PLAN_FILE
+
+
+def test_resolve_current_formal_team_plan_path_excludes_baseline_only(tmp_path: Path) -> None:
+    plan_dir = tmp_path / "2026-06-03"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / FORMAL_BASELINE_PLAN_FILE).write_text(json.dumps({"kind": "baseline"}), encoding="utf-8")
+
+    resolved = resolve_current_formal_team_plan_path(plan_dir)
+
+    assert resolved is None
 
 
 def test_shared_numeric_helpers_keep_generate_evidence_semantics() -> None:

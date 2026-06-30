@@ -60,6 +60,14 @@ _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS = (
     ValueError,
 )
 
+_SUPPORTED_RL_SERVING_READONLY_CANDIDATE_SHADOW_FIELDS = {
+    "off",
+    "selection_scores_raw",
+    "effective_scores",
+    "effective_scores_rank_based",
+    "ranked_symbols",
+}
+
 
 @dataclass(frozen=True)
 class TradingPlanGenerationConfig:
@@ -302,6 +310,45 @@ def _get_trading_plan_bool_config(
     )
 
 
+def _resolve_rl_serving_readonly_candidate_shadow_field_from_ssot(
+    get_config_value: Any,
+    cfg: TradingPlanGenerationConfig,
+) -> tuple[str, dict[str, Any]]:
+    explicit_value = get_config_value(
+        "trading_plan_generation.rl_serving_readonly_candidate_shadow_field",
+        None,
+    )
+    legacy_value = get_config_value(
+        "trading_plan_generation.rl_serving_selection_scores_raw_shadow_mode",
+        None,
+    )
+
+    source = "default"
+    raw_value = getattr(cfg, "rl_serving_readonly_candidate_shadow_field", "off")
+    legacy_compat_used = False
+
+    if explicit_value not in {None, ""}:
+        raw_value = explicit_value
+        source = "ssot_current"
+    elif legacy_value not in {None, ""}:
+        raw_value = legacy_value
+        source = "ssot_legacy_compat"
+        legacy_compat_used = True
+
+    normalized = str(raw_value or "").strip().lower() or "off"
+    if normalized not in _SUPPORTED_RL_SERVING_READONLY_CANDIDATE_SHADOW_FIELDS:
+        normalized = "off"
+
+    return normalized, {
+        "status": "loaded",
+        "source": source,
+        "legacy_compat_used": bool(legacy_compat_used),
+        "current_key_present": explicit_value not in {None, ""},
+        "legacy_key_present": legacy_value not in {None, ""},
+        "formal_entry_only": True,
+    }
+
+
 def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerationConfig:
     """Best-effort: read TradingPlanGenerationConfig defaults from config/config.json (SSOT).
 
@@ -362,18 +409,10 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
             str(raw_trader_rl_registry_path or "").strip()
             or "runtime_data/trader_rl_incumbent_registry.json"
         )
-        raw_rl_shadow_field = get_config_value(
-            "trading_plan_generation.rl_serving_readonly_candidate_shadow_field",
-            None,
+        rl_shadow_field, _rl_shadow_diag = _resolve_rl_serving_readonly_candidate_shadow_field_from_ssot(
+            get_config_value,
+            cfg,
         )
-        if raw_rl_shadow_field in {None, ""}:
-            raw_rl_shadow_field = get_config_value(
-                "trading_plan_generation.rl_serving_selection_scores_raw_shadow_mode",
-                getattr(cfg, "rl_serving_readonly_candidate_shadow_field", "off"),
-            )
-        rl_shadow_field = str(raw_rl_shadow_field or "").strip().lower() or "off"
-        if rl_shadow_field not in {"off", "selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"}:
-            rl_shadow_field = "off"
         raw_h3_apply_mode = get_config_value(
             "trading_plan_generation.h3_formal_apply_mode",
             getattr(cfg, "h3_formal_apply_mode", "off"),

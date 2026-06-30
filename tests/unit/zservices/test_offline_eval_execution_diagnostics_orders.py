@@ -11,6 +11,8 @@ from pathlib import Path
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.trading.trading_plan_offline_evaluation_service import (
     _append_paper_trade_fills_to_account_ledger,
+    _build_execution_day_owner_snapshots,
+    _build_execution_day_trade_fills_from_orders,
     _extract_execution_diagnostics,
 )
 
@@ -243,3 +245,44 @@ def test_append_official_team_plan_fills_dedupes_same_physical_fill_across_windo
     payload = events[0]["payload"]
     assert payload["source_scope"] == "official_team_plan"
     assert payload["source_plan_identity"].endswith("|default|2026-01-02")
+    assert payload["source"] == "official_order_based_replay"
+
+
+def test_build_execution_day_trade_fills_and_owner_snapshots_use_next_day_execution_contract() -> None:
+    execution_meta_by_date = {
+        "2026-01-03": {
+            "plan_day": "2026-01-02",
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.5,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "policy_scope": "seat",
+                }
+            ],
+            "orders": [
+                {
+                    "symbol": "AAA",
+                    "action": "buy",
+                    "quantity": 100,
+                    "price": 10.0,
+                    "transaction_cost_estimate": 0.12,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "policy_scope": "seat",
+                }
+            ],
+        }
+    }
+
+    fills = _build_execution_day_trade_fills_from_orders(execution_meta_by_date=execution_meta_by_date)
+    owners = _build_execution_day_owner_snapshots(execution_meta_by_date=execution_meta_by_date)
+
+    assert len(fills) == 1
+    assert fills[0]["execution_time"] == "2026-01-03T09:30:00"
+    assert fills[0]["asset_id"] == "AAA"
+    assert fills[0]["executed_quantity"] == 100.0
+    assert fills[0]["fees"] == 0.12
+    assert owners["2026-01-03"]["AAA"]["owner_trader"] == "stable"
+    assert owners["2026-01-03"]["AAA"]["seat_id"] == "stable"

@@ -1373,17 +1373,10 @@ def test_run_optuna_research_once_enqueues_section_seed_trials_before_sampling(
                     "type": "categorical",
                     "values": ["candidate_order_prefix_then_seeded_backfill"],
                 },
-                "fine_selection_priority_ratio": {"type": "categorical", "values": [0.25, 0.3, 0.35]},
-                "fine_selection_min_ordered_count": {"type": "categorical", "values": [48, 64]},
+                "fine_selection_priority_ratio": {"type": "categorical", "values": [0.25, 0.3]},
+                "fine_selection_min_ordered_count": {"type": "categorical", "values": [48]},
                 "fine_selection_backfill_shuffle": {"type": "categorical", "values": [True]},
-                "continue_stage1_scale": {"type": "categorical", "values": [0.5, 0.55, 0.6]},
-                "continue_stage2_scale": {"type": "categorical", "values": [1.0, 1.1]},
-                "continue_lr_scale": {"type": "categorical", "values": [0.2, 0.26]},
                 "action_space_family": {"type": "categorical", "values": ["continuous_target_position"]},
-                "seat_target_position_buckets": {
-                    "type": "categorical",
-                    "values": ["[0.0, 0.2, 0.4, 0.7, 1.0]", "[0.0, 0.25, 0.5, 0.75, 1.0]"],
-                },
             }
         },
         section_targets={"schedule_overrides_explorer_challenger_first_v1": "schedule_overrides"},
@@ -1403,11 +1396,7 @@ def test_run_optuna_research_once_enqueues_section_seed_trials_before_sampling(
                 "fine_selection_priority_ratio": 0.3,
                 "fine_selection_min_ordered_count": 48,
                 "fine_selection_backfill_shuffle": True,
-                "continue_stage1_scale": 0.55,
-                "continue_stage2_scale": 1.1,
-                "continue_lr_scale": 0.2,
                 "action_space_family": "continuous_target_position",
-                "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0],
             }
         ]
     }
@@ -1501,11 +1490,7 @@ def test_run_optuna_research_once_enqueues_section_seed_trials_before_sampling(
             "fine_selection_priority_ratio",
             "fine_selection_min_ordered_count",
             "fine_selection_backfill_shuffle",
-            "continue_stage1_scale",
-            "continue_stage2_scale",
-            "continue_lr_scale",
             "action_space_family",
-            "seat_target_position_buckets",
         ],
         n_trials=2,
         timeout_sec=None,
@@ -1927,11 +1912,8 @@ def test_repo_default_hpo_config_keeps_active_and_supported_optuna_surface() -> 
             "fine_selection_priority_ratio": 0.3,
             "fine_selection_min_ordered_count": 48,
             "fine_selection_backfill_shuffle": True,
-            "continue_stage1_scale": 0.55,
-            "continue_stage2_scale": 1.1,
-            "continue_lr_scale": 0.2,
+            "max_position_size": 0.5,
             "action_space_family": "continuous_target_position",
-            "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0],
         }
     ]
     assert payload["param_space"]["schedule_overrides_explorer_challenger_first_v1"] == {
@@ -1969,43 +1951,23 @@ def test_repo_default_hpo_config_keeps_active_and_supported_optuna_surface() -> 
         },
         "fine_selection_priority_ratio": {
             "type": "categorical",
-            "values": [0.25, 0.3, 0.35],
+            "values": [0.25, 0.3],
         },
         "fine_selection_min_ordered_count": {
             "type": "categorical",
-            "values": [48, 64],
+            "values": [48],
         },
         "fine_selection_backfill_shuffle": {
             "type": "categorical",
             "values": [True],
         },
-        "continue_stage1_scale": {
+        "max_position_size": {
             "type": "categorical",
-            "values": [0.5, 0.55, 0.6],
-        },
-        "continue_stage2_scale": {
-            "type": "categorical",
-            "values": [1.0, 1.1],
-        },
-        "continue_lr_scale": {
-            "type": "categorical",
-            "values": [0.2, 0.26],
-        },
-        "buy_step_ratio": {
-            "type": "categorical",
-            "values": [0.18, 0.22, 0.26, 0.3],
+            "values": [0.4, 0.5, 0.6],
         },
         "action_space_family": {
             "type": "categorical",
             "values": ["continuous_target_position"],
-        },
-        "seat_target_position_buckets": {
-            "type": "categorical",
-            "values": [
-                "[0.0, 0.2, 0.4, 0.7, 1.0]",
-                "[0.0, 0.25, 0.5, 0.75, 1.0]",
-                "[0.0, 0.15, 0.35, 0.6, 1.0]",
-            ],
         },
     }
     challenger_first = payload["param_space"]["schedule_overrides_explorer_challenger_first_v1"]
@@ -2014,7 +1976,7 @@ def test_repo_default_hpo_config_keeps_active_and_supported_optuna_surface() -> 
     assert challenger_first["preferred_holding_count_min"]["low"] < challenger_first["preferred_holding_count_min"]["high"]
     assert challenger_first["preferred_holding_count_max"]["low"] < challenger_first["preferred_holding_count_max"]["high"]
     assert len(challenger_first["fine_selection_priority_ratio"]["values"]) > 1
-    assert len(challenger_first["fine_selection_min_ordered_count"]["values"]) > 1
+    assert challenger_first["fine_selection_min_ordered_count"]["values"] == [48]
     specs = m._resolve_param_specs(
         payload,
         section="ppo_train_config",

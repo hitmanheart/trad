@@ -51,6 +51,7 @@ from zservices.preflight.held_quality_for_team_gate_shadow_service import (
 from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 from zservices.trading.trading_plan_generation_shared import (
     describe_workflow_plan_file,
+    resolve_current_formal_team_plan_path,
     resolve_existing_formal_team_plan_path,
 )
 
@@ -282,6 +283,76 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return obj if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
+
+
+def _build_focus_targets_from_formal_plan(
+    *,
+    plan_payload: dict[str, Any] | None,
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    if not isinstance(plan_payload, dict):
+        return []
+    signals = plan_payload.get("signals") if isinstance(plan_payload.get("signals"), list) else []
+    trading_plan = plan_payload.get("trading_plan") if isinstance(plan_payload.get("trading_plan"), dict) else {}
+    orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+
+    order_by_symbol: dict[str, dict[str, Any]] = {}
+    for row in orders:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get("symbol") or "").strip()
+        if symbol:
+            order_by_symbol[symbol] = row
+
+    candidates: list[dict[str, Any]] = []
+    for row in signals:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get("symbol") or "").strip()
+        if not symbol:
+            continue
+        try:
+            target_position = float(row.get("target_position") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            target_position = 0.0
+        if target_position <= 0.0:
+            continue
+        action_text = str(row.get("signal_action") or "").strip().lower()
+        if action_text == "sell":
+            continue
+        try:
+            team_score = float(row.get("team_score") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            team_score = 0.0
+        try:
+            confidence = float(row.get("confidence") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            confidence = 0.0
+        order_row = order_by_symbol.get(symbol) if isinstance(order_by_symbol.get(symbol), dict) else {}
+        candidates.append(
+            {
+                "symbol": symbol,
+                "owner_trader": str(row.get("owner_trader") or order_row.get("owner_trader") or ""),
+                "source_traders": list(row.get("source_traders") or []) if isinstance(row.get("source_traders"), list) else [],
+                "consensus_count": int(len(row.get("source_traders") or [])) if isinstance(row.get("source_traders"), list) else 0,
+                "target_position": float(target_position),
+                "team_score": float(team_score),
+                "confidence": float(confidence),
+                "order_action": str(order_row.get("action") or order_row.get("action_type") or ""),
+                "signal_action": str(row.get("signal_action") or ""),
+            }
+        )
+    ranked = sorted(
+        candidates,
+        key=lambda item: (
+            -float(item.get("target_position") or 0.0),
+            -int(item.get("consensus_count") or 0),
+            -float(item.get("team_score") or 0.0),
+            -float(item.get("confidence") or 0.0),
+            str(item.get("symbol") or ""),
+        ),
+    )
+    return ranked[: max(0, int(limit))]
 
 
 def _build_upstream_selection_repair_priority_summary(rootcause: dict[str, Any] | None) -> dict[str, Any]:
@@ -656,7 +727,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
             [
                 p.name
                 for p in plan_root.iterdir()
-                if p.is_dir() and resolve_existing_formal_team_plan_path(p, include_baseline=True) is not None
+                if p.is_dir() and resolve_current_formal_team_plan_path(p) is not None
             ]
         )
         if plan_root.exists()
@@ -669,7 +740,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
 
 def _formal_plan_path(plan_root: Path, as_of_date: str) -> Path:
     plan_dir = plan_root / str(as_of_date)
-    resolved = resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+    resolved = resolve_current_formal_team_plan_path(plan_dir)
     return resolved if resolved is not None else plan_dir / "trading_plan_final.json"
 
 
@@ -1200,7 +1271,10 @@ def generate_review_case_pack_report(
         "selected_targets_summary": {
             "orders_count": int(len(orders)),
             "orders_summary": brief.get("orders_summary") if isinstance(brief, dict) and isinstance(brief.get("orders_summary"), dict) else {},
-            "top_picks": brief.get("top_picks") if isinstance(brief, dict) and isinstance(brief.get("top_picks"), list) else [],
+            "focus_targets": _build_focus_targets_from_formal_plan(
+                plan_payload=plan_payload,
+                limit=3,
+            ),
         },
         "realized_outcome_summary": {
             "offline_eval": offline_eval_summary,

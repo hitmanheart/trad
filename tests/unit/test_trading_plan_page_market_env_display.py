@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from zui.pages.trading_plan_page import (
+    TradingPlanPage,
     _build_sector_env_status_readout,
     _load_market_breadth_crosscheck_for_display,
     _load_sector_env_validation_for_display,
@@ -285,3 +287,26 @@ def test_sector_env_validation_display_reads_research_boundary(
     assert "sector_heat_trend_phase_code" not in out
     assert "resonance_switch_count" not in out
     assert out["no_behavior_change"] is True
+
+
+def test_render_plan_places_trader_candidates_after_holdings_section() -> None:
+    page = TradingPlanPage()
+    calls: list[str] = []
+
+    with (
+        patch("zui.pages.trading_plan_page.st.subheader"),
+        patch("zui.pages.trading_plan_page.st.caption"),
+        patch("zui.pages.trading_plan_page.st.markdown"),
+        patch.object(page, "_render_current_holdings_vs_plan_section", side_effect=lambda _full_plan: calls.append("holdings")),
+        patch.object(page, "_render_trader_top3_candidates_summary", side_effect=lambda **_kwargs: calls.append("candidates")),
+        patch.object(page, "_render_opening_overview", side_effect=lambda **_kwargs: calls.append("overview")),
+        patch.object(page, "_render_distribution_plan_adjustment_summary", side_effect=lambda **_kwargs: calls.append("adjustment")),
+        patch.object(page, "_render_pending_research_sections", side_effect=lambda **_kwargs: calls.append("research")),
+        patch.object(page, "_render_plan_detail_sections", side_effect=lambda _full_plan: calls.append("details")),
+        patch("zui.pages.trading_plan_page._load_market_breadth_crosscheck_for_display", return_value={}),
+        patch("zui.pages.trading_plan_page._load_stable_env_shadow_summary_for_display", return_value={}),
+        patch("zui.pages.trading_plan_page._load_sector_env_validation_for_display", return_value={}),
+    ):
+        page._render_plan({"date": "2026-06-26", "display_date": "2026-06-29", "generated_at": "2026-06-29T04:45:46+00:00"})
+
+    assert calls == ["holdings", "candidates", "overview", "adjustment", "research", "details"]

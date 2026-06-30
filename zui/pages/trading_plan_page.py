@@ -125,6 +125,14 @@ def _load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
     return _impl()
 
 
+def _load_stock_selection_snapshot_for_date(as_of_date: str) -> dict[str, Any] | None:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
+        _load_stock_selection_snapshot_for_date as _impl,
+    )
+
+    return _impl(as_of_date)
+
+
 def _load_stock_name_map_for_ui() -> dict[str, str]:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _load_stock_name_map_for_ui as _impl,
@@ -2133,46 +2141,13 @@ class TradingPlanPage(ZBasePage):
             envs.append(("沪深300（000300.SH）", e2))
         return envs
 
-    def _render_action_recommendations_section(self, full_plan: dict[str, Any]) -> bool:
-        """把最关键的买卖建议放在前面，降低页面阅读负担。"""
-        st.markdown("### 📋 今日建议动作")
-        st.caption('先看这块：这里直接回答"今天计划买什么、卖什么、当前持仓如何处理"。')
-
-        trading_plan = full_plan.get("trading_plan", {})
-        orders = trading_plan.get("orders", [])
-
-        if not orders:
-            status = trading_plan.get("status", "unknown")
-            if status == "no_signals":
-                st.warning("⚠️ 当前没有新的交易信号，建议继续观察。")
-            elif status == "risk_blocked":
-                st.error(f"🚫 风险阻止: {trading_plan.get('reason', '未知原因')}")
-            elif status == "error":
-                st.error(f"❌ 生成失败: {trading_plan.get('error', '未知错误')}")
-            else:
-                st.info("📭 暂无操作建议")
-            return False
-
-        orders_by_action = self._group_orders_by_action(orders)
-        total_orders = len(orders)
-        total_value = trading_plan.get("total_value", 0)
-
-        col1, col2 = st.columns(2)
-        with col1:
-            st.metric("操作数量", f"{total_orders}只")
-        with col2:
-            st.metric("涉及金额", f"¥{total_value:,.2f}")
-
-        self._render_orders_by_action(orders_by_action)
-        return True
-
     def _render_current_holdings_vs_plan_section(self, full_plan: dict[str, Any]) -> None:
         holdings = _load_current_holdings_readout()
         order_rows = _build_executable_order_summary_rows(full_plan)
         holdings_rows = holdings.get("rows") if isinstance(holdings.get("rows"), list) else []
         holdings_count = int(holdings.get("row_count") or len(holdings_rows) or 0)
         plan_date_label = _format_cn_date_label(full_plan.get("display_date") or full_plan.get("date"))
-        st.markdown("### 🧩 当前持仓")
+        st.markdown("### 🧩 当前持仓和今日交易计划")
 
         left, right = st.columns(2)
         with left:
@@ -2416,6 +2391,8 @@ class TradingPlanPage(ZBasePage):
         st.caption(summary_line)
 
         self._render_current_holdings_vs_plan_section(full_plan)
+        st.markdown("---")
+        self._render_trader_top3_candidates_summary(as_of_date=str(full_plan.get("date") or ""))
         st.markdown("---")
         market_breadth_crosscheck = _load_market_breadth_crosscheck_for_display()
         stable_env_shadow = _load_stable_env_shadow_summary_for_display()
@@ -2790,6 +2767,18 @@ class TradingPlanPage(ZBasePage):
             st=st,
             expected_trader_types=_EXPECTED_TRADER_TYPES,
             snapshot=_load_latest_stock_selection_snapshot(),
+            load_stock_name_map_for_ui=_load_stock_name_map_for_ui,
+        )
+
+    def _render_trader_top3_candidates_summary(self, *, as_of_date: str) -> None:
+        from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            render_trader_top3_candidates_summary as _impl,
+        )
+
+        return _impl(
+            st=st,
+            expected_trader_types=_EXPECTED_TRADER_TYPES,
+            snapshot=_load_stock_selection_snapshot_for_date(as_of_date) or {},
             load_stock_name_map_for_ui=_load_stock_name_map_for_ui,
         )
 

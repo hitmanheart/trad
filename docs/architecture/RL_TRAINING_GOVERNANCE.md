@@ -422,7 +422,7 @@
     - 继续用接近正式预算：`1000000 + 400000`
     - repeat 沿 base schedule；若正式配方要求 repeat，不得为省时直接砍掉 confirm 证据
 
-- 当前统一纪律：
+  - 当前统一纪律：
   - Optuna 负责“更宽覆盖找方向”
   - fairness confirm 负责“把 compare 公平性钉死”
   - formal challenger 负责“正式接班裁决”
@@ -430,6 +430,13 @@
   - 历史冠军 run 自带的历史成绩，只能用于解释“它当时为何晋级”或“历史成功结构是什么”。
   - 当前是否允许替换 incumbent，必须看当前近期同窗、同语义、正式 compare 口径下的公平结果；不得把历史冠军旧窗口成绩当永久基线。
   - 当前公平 compare 的正式基线，默认优先读取当前 `window_end` 对应的 `promotion_evidence_last/history`、`trading_plan_offline_eval_last/history`，以及显式 `alignment_mode=formal-current` 的近期同窗 replay 结果；不得用旧 manifest 里的历史 compare 数值冒充当前基线。
+  - 若正式链在最近 `30` 个交易日内，因为计划缺口、账户多次初始化或等价连续性破坏，无法凑齐连续 `25d` 的 current-formal 公平 compare，则允许把研究链满足以下全部条件的 fairness result，作为 formal challenger 的主 compare baseline evidence：
+    - `alignment_mode=formal-current`
+    - 最近连续交易日 `25d`
+    - 同账户快照
+    - `plan_coverage_ratio=1.0`
+    - replay 与 offline eval 成对可读，且能通过同一个 `plan_root` 对上
+  - 该放行只改变“正式挑战时用哪份公平 compare 主证据”，不允许 research 结果直接覆盖正式 registry；formal challenger / model_gate / registry_write_gate 的正式登记与留痕步骤仍必须存在。
   - 若当前要回答“现任 incumbent 在最近连续交易日 `25d`、`formal-current` 同窗下到底多强”，默认优先读取成对出现的 current-incumbent fairness 产物：
     - replay：`runtime_data/production_aligned_replay_history__research_current_incumbents_fair25d_<window_end>/...json`
     - offline eval：`runtime_data/trading_plan_offline_eval_history/<window_end>_*_trading_plan_offline_eval.json`

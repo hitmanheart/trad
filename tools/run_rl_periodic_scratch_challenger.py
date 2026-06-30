@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
+import sys
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -25,11 +26,18 @@ from tools.rl_training_schedule_batch_helpers import (
     _latest_snapshot_trade_date_ymd_from_receipts,
     _ymd_to_iso,
 )
+from tools.watch_rl_periodic_scratch_challenger_finish import (
+    _generate_summary_and_handoff,
+    resolve_batch_path_from_report_payload,
+)
 
+_REPO_ROOT = Path(__file__).resolve().parents[1]
 _TMP_ROOT = Path("runtime_data/tmp/rl_periodic_scratch_challenger")
 _LAST_PATH = Path("runtime_data/tmp/rl_periodic_scratch_challenger_last.json")
 _FORMAL_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _INCUMBENT_REGISTRY_PATH = Path("runtime_data/trader_rl_incumbent_registry.json")
+_DEFAULT_FINISH_SUMMARY_PATH = _REPO_ROOT / "runtime_data" / "tmp" / "challenger_finish_summary.txt"
+_DEFAULT_FINISH_LOG_PATH = _REPO_ROOT / "runtime_data" / "tmp" / "challenger_finish_watch.log"
 
 
 def _utc_now_iso() -> str:
@@ -48,6 +56,139 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
+
+
+def _normalize_repo_relative_path(value: object) -> str:
+    text = str(value or "").strip().replace("\\", "/")
+    if text.startswith("/app/"):
+        text = text[len("/app/") :]
+    while text.startswith("./"):
+        text = text[2:]
+    return text.rstrip("/")
+
+
+def _try_int_list(value: object) -> list[int]:
+    items = value if isinstance(value, list) else []
+    out: list[int] = []
+    for item in items:
+        try:
+            out.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _looks_like_completed_research_fairness_baseline(
+    *,
+    manifest: dict[str, Any],
+    trader_type: str,
+) -> bool:
+    run_id = str(manifest.get("run_id") or "").strip()
+    as_of_date = str(manifest.get("as_of_date") or "").strip()
+    metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+    formal_reference_eval = (
+        metadata.get("formal_reference_eval") if isinstance(metadata.get("formal_reference_eval"), dict) else {}
+    )
+    registry_override_path = _normalize_repo_relative_path(
+        formal_reference_eval.get("registry_override_path") if isinstance(formal_reference_eval, dict) else ""
+    )
+    if not run_id or not as_of_date or not registry_override_path:
+        return False
+
+    runtime_root = Path("runtime_data")
+    runtime_candidates = sorted(runtime_root.glob("production_aligned_replay_runtime__research_formal_reference*.json"))
+    for runtime_path in runtime_candidates:
+        runtime_payload = _read_json(runtime_path)
+        request = runtime_payload.get("request") if isinstance(runtime_payload.get("request"), dict) else {}
+        runtime_status = str(runtime_payload.get("status") or "").strip().lower()
+        runtime_phase = str(runtime_payload.get("phase") or "").strip().lower()
+        result_status = str(runtime_payload.get("result_status") or "").strip().lower()
+        if runtime_status not in {"ok", "finished"}:
+            continue
+        if runtime_phase != "finished" and result_status not in {"", "ok"}:
+            continue
+        if str(runtime_payload.get("parent_trace_id") or "").strip() != run_id:
+            continue
+        if str(runtime_payload.get("alignment_mode") or request.get("alignment_mode") or "").strip() != "formal-current":
+            continue
+        if _try_int_list(request.get("horizons")) != [25]:
+            continue
+        if str(request.get("window_sampling") or "").strip() != "latest_only":
+            continue
+        if str(request.get("replay_mode") or "").strip() != "rebuild_all_with_current_incumbents":
+            continue
+        if str(request.get("end_date") or "").strip() != as_of_date:
+            continue
+        if (
+            _normalize_repo_relative_path(request.get("trader_rl_serving_registry_override_path"))
+            != registry_override_path
+        ):
+            continue
+        effective_plan_root = _normalize_repo_relative_path(runtime_payload.get("effective_plan_root"))
+        if not effective_plan_root:
+            continue
+
+        offline_eval_dir = runtime_root / "trading_plan_offline_eval_history"
+        label = f"{str(trader_type).strip()}__25"
+        for offline_eval_path in sorted(offline_eval_dir.glob("*.json")):
+            report = _read_json(offline_eval_path)
+            inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
+            config = report.get("config") if isinstance(report.get("config"), dict) else {}
+            results = report.get("results") if isinstance(report.get("results"), dict) else {}
+            plan_root = _normalize_repo_relative_path(
+                inputs.get("plan_root") if isinstance(inputs, dict) else report.get("plan_root")
+            )
+            if plan_root != effective_plan_root:
+                continue
+            if str(report.get("window_end") or "").strip() != as_of_date:
+                continue
+            if _try_int_list(report.get("horizons") or inputs.get("horizons") or config.get("horizons")) != [25]:
+                continue
+            result_node = results.get(label) if isinstance(results.get(label), dict) else {}
+            try:
+                coverage = (
+                    result_node.get("plan_coverage_ratio")
+                    if isinstance(result_node, dict)
+                    else report.get("plan_coverage_ratio")
+                )
+                if float(coverage or 0.0) != 1.0:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            summary_by_label = (
+                report.get("summary_by_label") if isinstance(report.get("summary_by_label"), dict) else {}
+            )
+            if not isinstance(summary_by_label.get(label), dict) and not isinstance(result_node, dict):
+                continue
+            return True
+    return False
+
+
+def _finalize_successful_periodic_scratch_challenger_report(
+    *,
+    report: dict[str, Any],
+    repo_root: Path,
+) -> dict[str, Any]:
+    batch_path = resolve_batch_path_from_report_payload(report=report, repo_root=repo_root)
+    if not isinstance(batch_path, Path):
+        return {
+            "status": "skipped",
+            "reason": "final_formal_four_trader_batch_not_found",
+        }
+
+    summary_meta = _generate_summary_and_handoff(
+        repo_root=repo_root,
+        batch_path=batch_path,
+        summary_out_path=_DEFAULT_FINISH_SUMMARY_PATH,
+        log_path=_DEFAULT_FINISH_LOG_PATH,
+    )
+    summary_rc = int(summary_meta.get("summary_returncode") or 0)
+    handoff_rc = int(summary_meta.get("handoff_returncode") or 0)
+    return {
+        "status": "generated" if summary_rc == 0 and handoff_rc == 0 else "generated_with_errors",
+        "batch_path": str(batch_path),
+        **summary_meta,
+    }
 
 
 def _resolve_selected_traders(raw: str, *, base_schedule: dict[str, Any]) -> list[str]:
@@ -157,6 +298,94 @@ def _resolve_selection_artifact_path_by_trader(
         path_text = str(raw_map.get(str(trader)) or "").strip()
         if path_text:
             out[str(trader)] = path_text
+    return out
+
+
+def _resolve_selection_artifact_path_from_run_id_by_trader(
+    *,
+    raw_mapping: str,
+    traders: list[str],
+) -> dict[str, str]:
+    text = str(raw_mapping or "").strip()
+    if not text:
+        return {}
+    items = [str(part).strip() for part in text.split(",") if str(part).strip()]
+    if not items:
+        return {}
+
+    if "=" not in text:
+        if len(traders) != 1:
+            raise ValueError("selection_artifact_from_run_id_by_trader_requires_mapping_for_multi_trader")
+        parsed = {str(traders[0]): text}
+    else:
+        parsed: dict[str, str] = {}
+        for item in items:
+            if "=" not in item:
+                raise ValueError(f"invalid_selection_artifact_from_run_id_by_trader_entry:{item}")
+            trader_raw, run_id_raw = item.split("=", 1)
+            trader = str(trader_raw).strip()
+            run_id = str(run_id_raw).strip()
+            if not trader or not run_id:
+                raise ValueError(f"invalid_selection_artifact_from_run_id_by_trader_entry:{item}")
+            parsed[trader] = run_id
+
+    out: dict[str, str] = {}
+    for trader in traders:
+        run_id = str(parsed.get(str(trader)) or "").strip()
+        if not run_id:
+            continue
+        selection_path = Path("runtime_data") / "training_runs" / run_id / "selection_symbols.json"
+        if not selection_path.exists():
+            raise ValueError(f"selection_artifact_from_run_id_not_found:{trader}:{run_id}")
+        out[str(trader)] = f"/app/{selection_path.as_posix()}"
+    return out
+
+
+def _resolve_continue_overrides_from_run_id_by_trader(
+    *,
+    raw_mapping: str,
+    traders: list[str],
+) -> dict[str, dict[str, str]]:
+    text = str(raw_mapping or "").strip()
+    if not text:
+        return {}
+    items = [str(part).strip() for part in text.split(",") if str(part).strip()]
+    if not items:
+        return {}
+
+    if "=" not in text:
+        if len(traders) != 1:
+            raise ValueError("continue_from_run_id_by_trader_requires_mapping_for_multi_trader")
+        parsed = {str(traders[0]): text}
+    else:
+        parsed: dict[str, str] = {}
+        for item in items:
+            if "=" not in item:
+                raise ValueError(f"invalid_continue_from_run_id_by_trader_entry:{item}")
+            trader_raw, run_id_raw = item.split("=", 1)
+            trader = str(trader_raw).strip()
+            run_id = str(run_id_raw).strip()
+            if not trader or not run_id:
+                raise ValueError(f"invalid_continue_from_run_id_by_trader_entry:{item}")
+            parsed[trader] = run_id
+
+    out: dict[str, dict[str, str]] = {}
+    for trader in traders:
+        run_id = str(parsed.get(str(trader)) or "").strip()
+        if not run_id:
+            continue
+        manifest_path = Path("runtime_data") / "training_runs" / run_id / "manifest.json"
+        if not manifest_path.exists():
+            raise ValueError(f"continue_manifest_not_found:{trader}:{run_id}")
+        manifest = _read_json(manifest_path)
+        artifact_id = str((manifest.get("stages") or {}).get("artifact", {}).get("artifact_id") or "").strip()
+        if not artifact_id:
+            raise ValueError(f"continue_artifact_id_missing:{trader}:{run_id}")
+        out[str(trader)] = {
+            "force_continue_artifact_id": str(artifact_id),
+            "force_continue_manifest_path": f"/app/{manifest_path.as_posix()}",
+            "force_continue_source": "periodic_scratch_challenger_explicit_continue",
+        }
     return out
 
 
@@ -391,6 +620,8 @@ def _build_explicit_compare_baseline_forbidden_payload(
         request_purpose = str(metadata.get("request_purpose") or "").strip().lower()
         if request_purpose.endswith("_same_day_current_formal_baseline_evidence"):
             continue
+        if _looks_like_completed_research_fairness_baseline(manifest=manifest, trader_type=str(trader)):
+            continue
         disallowed.append(
             {
                 "trader_type": str(trader),
@@ -409,6 +640,7 @@ def _build_explicit_compare_baseline_forbidden_payload(
         "note": (
             "periodic scratch challenger 默认只允许挑战当前 registry incumbent；"
             "只有已完成、且 manifest 明确标记为 same-day current-formal baseline evidence 的显式 baseline，"
+            "或已补齐 formal-current 25d replay/offline_eval 成对 fairness 证据的 research baseline，"
             "才允许作为 formal challenger 的受控同日对照。"
         ),
     }
@@ -479,6 +711,7 @@ def _build_periodic_scratch_challenger_schedule(
     algo_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
     schedule_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
     selection_artifact_path_by_trader: dict[str, str] | None = None,
+    continue_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
     compare_baseline_run_id_by_trader: dict[str, str] | None = None,
     compare_baseline_manifest_path_by_trader: dict[str, str] | None = None,
     compare_baseline_artifact_id_by_trader: dict[str, str] | None = None,
@@ -491,6 +724,7 @@ def _build_periodic_scratch_challenger_schedule(
     overrides_map = dict(algo_overrides_by_trader or {})
     schedule_map = dict(schedule_overrides_by_trader or {})
     selection_artifact_map = dict(selection_artifact_path_by_trader or {})
+    continue_overrides_map = dict(continue_overrides_by_trader or {})
     baseline_run_map = dict(compare_baseline_run_id_by_trader or {})
     baseline_manifest_map = dict(compare_baseline_manifest_path_by_trader or {})
     baseline_artifact_map = dict(compare_baseline_artifact_id_by_trader or {})
@@ -536,6 +770,21 @@ def _build_periodic_scratch_challenger_schedule(
         selection_artifact_path = str(selection_artifact_map.get(str(trader)) or "").strip()
         if selection_artifact_path:
             node["selection_artifact_path"] = selection_artifact_path
+        continue_override = (
+            continue_overrides_map.get(str(trader))
+            if isinstance(continue_overrides_map.get(str(trader)), dict)
+            else {}
+        )
+        if continue_override:
+            for key in [
+                "force_continue_artifact_id",
+                "force_continue_manifest_path",
+                "force_continue_source",
+                "force_continue_signature",
+            ]:
+                value = continue_override.get(key)
+                if value:
+                    node[str(key)] = value
         compare_baseline_run_id = str(baseline_run_map.get(str(trader)) or "").strip()
         if compare_baseline_run_id:
             node["compare_baseline_run_id"] = compare_baseline_run_id
@@ -599,6 +848,16 @@ def main() -> int:
         default="",
         help="可选：显式指定 same-day baseline run_id；支持单 run_id（仅单 trader）或 stable=run1,trend=run2 形式",
     )
+    parser.add_argument(
+        "--selection-artifact-from-run-id-by-trader",
+        default="",
+        help="可选：显式指定固定选股 artifact 的来源 run_id；支持单 run_id（仅单 trader）或 stable=run1,trend=run2 形式",
+    )
+    parser.add_argument(
+        "--continue-from-run-id-by-trader",
+        default="",
+        help="可选：显式指定 formal 首轮继续训练来源 run_id；支持单 run_id（仅单 trader）或 stable=run1,trend=run2 形式",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -616,6 +875,18 @@ def main() -> int:
     )
     selection_artifact_path_by_trader = _resolve_selection_artifact_path_by_trader(
         optuna_batch_summary_path=str(args.optuna_batch_summary_path or ""),
+        traders=traders,
+    )
+    explicit_selection_artifact_raw = str(args.selection_artifact_from_run_id_by_trader or "").strip()
+    if explicit_selection_artifact_raw:
+        selection_artifact_path_by_trader.update(
+            _resolve_selection_artifact_path_from_run_id_by_trader(
+                raw_mapping=explicit_selection_artifact_raw,
+                traders=traders,
+            )
+        )
+    continue_overrides_by_trader = _resolve_continue_overrides_from_run_id_by_trader(
+        raw_mapping=str(args.continue_from_run_id_by_trader or ""),
         traders=traders,
     )
     (
@@ -679,6 +950,7 @@ def main() -> int:
         algo_overrides_by_trader=algo_overrides_by_trader,
         schedule_overrides_by_trader=schedule_overrides_by_trader,
         selection_artifact_path_by_trader=selection_artifact_path_by_trader,
+        continue_overrides_by_trader=continue_overrides_by_trader,
         compare_baseline_run_id_by_trader=compare_baseline_run_id_by_trader,
         compare_baseline_manifest_path_by_trader=compare_baseline_manifest_path_by_trader,
         compare_baseline_artifact_id_by_trader=compare_baseline_artifact_id_by_trader,
@@ -700,8 +972,9 @@ def main() -> int:
     _write_json(schedule_path, derived_schedule)
 
     command = [
-        "python",
-        "tools/run_rl_training_from_schedule.py",
+        sys.executable,
+        "-m",
+        "tools.run_rl_training_from_schedule",
         "--mode",
         "formal",
         "--device",
@@ -760,7 +1033,7 @@ def main() -> int:
         print(json.dumps({"status": "planned", "report_path": str(report_path.as_posix())}, ensure_ascii=False, indent=2))
         return 0
 
-    proc = subprocess.run(command, text=True, capture_output=True)
+    proc = subprocess.run(command, text=True, capture_output=True, cwd=_REPO_ROOT)
     report["execution"] = {
         "returncode": int(proc.returncode),
         "stdout": str(proc.stdout or "").strip(),
@@ -768,6 +1041,11 @@ def main() -> int:
         "finished_at_utc": _utc_now_iso(),
     }
     report["status"] = "finished" if int(proc.returncode or 0) == 0 else "failed"
+    if report["status"] == "finished":
+        report["post_run_finalize"] = _finalize_successful_periodic_scratch_challenger_report(
+            report=report,
+            repo_root=Path.cwd(),
+        )
     _write_json(report_path, report)
     _write_json(_LAST_PATH, report)
     print(json.dumps({"status": report["status"], "report_path": str(report_path.as_posix())}, ensure_ascii=False, indent=2))

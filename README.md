@@ -139,6 +139,11 @@
 - canonical 入口（以代码事实为准）
   - 交易计划生成：`zservices/trading/trading_plan_generation_service.py`
   - 离线评估：`zservices/trading/trading_plan_offline_evaluation_service.py`（执行语义：`backtest/engine/real_daily_backtest.py`，T+1 open 强防 lookahead）
+  - 交易计划文件读法（重要，防脑裂）
+    - 当前正式计划：`reports/trader_plans/<as_of>/trading_plan_final.json`
+    - 当前正式入口别名：`reports/trader_plans/<as_of>/trading_plan_default.json`
+    - 前夜基础计划：`reports/trader_plans/<as_of>/trading_plan_baseline.json`
+    - 人话：`default` 只是“当前正式计划入口别名”，不是第三类业务计划；`baseline` 只代表基础计划，不得被正式简报、正式复盘案卷、正式开关页误读成 current formal。
   - 组合层证据（facts-only，便于"为什么敢加仓/为什么要收缩仓位"）
     - Score->Return 校准（把分数对齐到扣费后期望收益 + 不确定性）：`runtime_data/score_return_calibration_last.json`
       - Horizon 成熟口径：Bayes/Kelly 只消费已经走完、样本达标、未过期的历史 horizon；`60d` 未成熟不得硬阻断 `5d/20d` 的 shadow/paper 验证，禁止偷看未来。

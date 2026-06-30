@@ -1819,10 +1819,11 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
                 _ = generate_paper_trading_last_report(
                     plan_root="reports/trader_plans",
                     trader_type="default",
-                    # Aim to cover at least ~1y trading days so YoY is possible when data exists.
+                    window_end=str(as_of_date),
                     horizon=260,
                     retention_days=90,
                     write=True,
+                    allow_account_ledger_write=False,
                 )
             if skip_paper_refresh_for_reset_seed:
                 task.metadata["paper_trading_refresh_skipped"] = {

@@ -1736,6 +1736,343 @@ def _extract_signals_list(plan_payload: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+def _extract_orders_list(plan_payload: dict[str, Any]) -> list[dict[str, Any]]:
+    plan = plan_payload.get("trading_plan")
+    if not isinstance(plan, dict):
+        return []
+    raw = plan.get("orders")
+    if isinstance(raw, list):
+        out: list[dict[str, Any]] = []
+        for item in raw:
+            if isinstance(item, dict):
+                out.append(dict(item))
+        return out
+    return []
+
+
+def _build_execution_day_owner_snapshots(
+    *,
+    execution_meta_by_date: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    state: dict[str, dict[str, Any]] = {}
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for day in sorted(str(k) for k in (execution_meta_by_date or {}).keys() if str(k)):
+        payload = execution_meta_by_date.get(day) if isinstance(execution_meta_by_date.get(day), dict) else {}
+        signals_rows = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+        orders_rows = payload.get("orders") if isinstance(payload.get("orders"), list) else []
+        rows: list[dict[str, Any]] = []
+        for row in signals_rows:
+            if isinstance(row, dict):
+                rows.append(dict(row))
+        for row in orders_rows:
+            if isinstance(row, dict):
+                rows.append(dict(row))
+        for row in rows:
+            sym = str(row.get("symbol") or row.get("asset_id") or "").strip()
+            if not sym:
+                continue
+            owner_trader = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
+            seat_id = str(row.get("seat_id") or owner_trader or "").strip()
+            if not owner_trader and not seat_id:
+                continue
+            meta: dict[str, Any] = {
+                "owner_trader": str(owner_trader or seat_id),
+                "seat_id": str(seat_id or owner_trader),
+            }
+            policy_scope = str(row.get("policy_scope") or "").strip()
+            override_reason = str(row.get("override_reason") or "").strip()
+            if policy_scope:
+                meta["policy_scope"] = policy_scope
+            if override_reason:
+                meta["override_reason"] = override_reason
+            state[sym] = meta
+        out[day] = {sym: dict(meta) for sym, meta in state.items()}
+    return out
+
+
+def _build_execution_day_trade_fills_from_orders(
+    *,
+    execution_meta_by_date: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for day in sorted(str(k) for k in (execution_meta_by_date or {}).keys() if str(k)):
+        payload = execution_meta_by_date.get(day) if isinstance(execution_meta_by_date.get(day), dict) else {}
+        orders_rows = payload.get("orders") if isinstance(payload.get("orders"), list) else []
+        for row in orders_rows:
+            if not isinstance(row, dict):
+                continue
+            symbol = str(row.get("symbol") or row.get("asset_id") or "").strip()
+            side = str(row.get("action") or row.get("action_type") or row.get("side") or "").strip().lower()
+            if not symbol or side not in {"buy", "sell"}:
+                continue
+            try:
+                quantity = float(row.get("quantity") or row.get("executed_quantity") or 0.0)
+                price = float(row.get("price") or row.get("executed_price") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if quantity <= 0.0 or price <= 0.0:
+                continue
+            fee_raw = row.get("transaction_cost_estimate")
+            if fee_raw is None:
+                fee_raw = row.get("fees")
+            if fee_raw is None:
+                fee_raw = row.get("fee")
+            try:
+                fees = float(fee_raw or 0.0)
+            except (TypeError, ValueError):
+                fees = 0.0
+            out.append(
+                {
+                    "asset_id": symbol,
+                    "symbol": symbol,
+                    "executed_quantity": float(quantity),
+                    "executed_price": float(price),
+                    "execution_time": f"{day}T09:30:00",
+                    "timestamp": f"{day}T09:30:00",
+                    "fees": float(fees),
+                    "action": side,
+                    "source": "official_plan_orders",
+                }
+            )
+    return out
+
+
+def _load_close_price_map_for_symbol(
+    *,
+    symbol: str,
+    start_date: str,
+    end_date: str,
+) -> dict[str, float]:
+    try:
+        from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
+        return {}
+
+    try:
+        mgr = get_local_unified_data_manager()
+        df = mgr.get_stock_data(symbol=str(symbol), start_date=str(start_date), end_date=str(end_date))
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+        return {}
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+        return {}
+
+    d = df.copy()
+    if "date" in d.columns:
+        d["date"] = pd.to_datetime(d["date"], errors="coerce")
+        d = d.dropna(subset=["date"]).set_index("date")
+    elif "trade_date" in d.columns:
+        d["trade_date"] = pd.to_datetime(d["trade_date"], errors="coerce")
+        d = d.dropna(subset=["trade_date"]).set_index("trade_date")
+    elif not isinstance(d.index, pd.DatetimeIndex):
+        return {}
+
+    try:
+        d.index = pd.to_datetime(d.index, errors="coerce").normalize()
+        d = d[~d.index.isna()]
+    except (TypeError, ValueError, AttributeError):
+        return {}
+
+    close_col = "close" if "close" in d.columns else "last_price" if "last_price" in d.columns else None
+    if close_col is None:
+        return {}
+    out: dict[str, float] = {}
+    for idx, row in d.iterrows():
+        try:
+            px = float(row.get(close_col) or 0.0)
+        except (TypeError, ValueError, AttributeError):
+            px = 0.0
+        if px <= 0.0:
+            continue
+        out[str(idx.strftime("%Y-%m-%d"))] = float(px)
+    return out
+
+
+def _build_official_order_based_paper_replay(
+    *,
+    execution_meta_by_date: dict[str, dict[str, Any]],
+    days: list[str],
+    initial_capital: float,
+) -> dict[str, Any]:
+    try:
+        from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
+        return {
+            "status": "error",
+            "reason": "missing_formal_seat_cash_seed_helper",
+            "portfolio_history": [],
+            "trade_history": [],
+            "order_history": [],
+            "daily_returns": [],
+            "blocked_order_count": 0,
+            "blocked_orders": [],
+        }
+
+    portfolio_history: list[dict[str, Any]] = []
+    trade_history: list[dict[str, Any]] = []
+    order_history: list[dict[str, Any]] = []
+    daily_returns: list[float] = []
+    current_cash = float(initial_capital)
+    positions: dict[str, float] = {}
+    prev_value: float | None = None
+    seat_cash_by_id, _seed_evidence = _build_reset_formal_seat_cash_seed(total_value=float(initial_capital))
+    close_price_cache: dict[str, dict[str, float]] = {}
+    blocked_orders: list[dict[str, Any]] = []
+
+    if not days:
+        return {
+            "status": "no_data",
+            "reason": "empty_replay_days",
+            "portfolio_history": [],
+            "trade_history": [],
+            "order_history": [],
+            "daily_returns": [],
+            "blocked_order_count": 0,
+            "blocked_orders": [],
+        }
+
+    window_start = str(days[0])
+    window_end = str(days[-1])
+
+    for day in days:
+        payload = execution_meta_by_date.get(str(day)) if isinstance(execution_meta_by_date.get(str(day)), dict) else {}
+        orders_rows = payload.get("orders") if isinstance(payload.get("orders"), list) else []
+        for row in orders_rows:
+            if not isinstance(row, dict):
+                continue
+            symbol = str(row.get("symbol") or row.get("asset_id") or "").strip()
+            side = str(row.get("action") or row.get("action_type") or row.get("side") or "").strip().lower()
+            seat_id = str(row.get("seat_id") or row.get("owner_trader") or "").strip()
+            owner_trader = str(row.get("owner_trader") or seat_id or "").strip()
+            if not symbol or side not in {"buy", "sell"}:
+                continue
+            try:
+                quantity = float(row.get("quantity") or 0.0)
+                price = float(row.get("price") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if quantity <= 0.0 or price <= 0.0:
+                continue
+            try:
+                fees = float(
+                    row.get("transaction_cost_estimate")
+                    or row.get("fees")
+                    or row.get("fee")
+                    or 0.0
+                )
+            except (TypeError, ValueError):
+                fees = 0.0
+
+            gross = float(quantity) * float(price)
+            if side == "buy":
+                seat_cash_before = float(seat_cash_by_id.get(seat_id, 0.0))
+                required_cash = float(gross + fees)
+                if seat_id and seat_cash_before + 1e-6 < required_cash:
+                    blocked_orders.append(
+                        {
+                            "date": str(day),
+                            "symbol": symbol,
+                            "side": side,
+                            "seat_id": seat_id,
+                            "owner_trader": owner_trader,
+                            "required_cash": float(required_cash),
+                            "seat_cash_before": float(seat_cash_before),
+                        }
+                    )
+                    continue
+                current_cash -= float(required_cash)
+                positions[symbol] = float(positions.get(symbol, 0.0) + quantity)
+                if seat_id:
+                    seat_cash_by_id[seat_id] = float(seat_cash_before - required_cash)
+            else:
+                sellable = float(positions.get(symbol, 0.0))
+                executed_qty = min(float(quantity), float(max(0.0, sellable)))
+                if executed_qty <= 0.0:
+                    continue
+                gross = float(executed_qty) * float(price)
+                current_cash += float(gross - fees)
+                remaining = float(max(0.0, sellable - executed_qty))
+                if remaining > 0.0:
+                    positions[symbol] = float(remaining)
+                else:
+                    positions.pop(symbol, None)
+                if seat_id:
+                    seat_cash_before = float(seat_cash_by_id.get(seat_id, 0.0))
+                    seat_cash_by_id[seat_id] = float(seat_cash_before + gross - fees)
+                quantity = float(executed_qty)
+
+            execution_ts = f"{day}T09:30:00"
+            trade_history.append(
+                {
+                    "asset_id": symbol,
+                    "executed_quantity": float(quantity),
+                    "executed_price": float(price),
+                    "execution_time": execution_ts,
+                    "timestamp": execution_ts,
+                    "fees": float(fees),
+                    "action": side,
+                }
+            )
+            order_history.append(
+                {
+                    "asset_id": symbol,
+                    "quantity": float(quantity),
+                    "executed_quantity": float(quantity),
+                    "executed_price": float(price),
+                    "side": side,
+                    "timestamp": execution_ts,
+                    "status": "FILLED",
+                    "fee": float(fees),
+                    "tags": {
+                        "source": "official_order_based_replay",
+                        "owner_trader": owner_trader,
+                        "seat_id": seat_id,
+                    },
+                }
+            )
+
+        close_value = 0.0
+        position_snapshot: dict[str, float] = {}
+        for symbol, qty in sorted(positions.items()):
+            if qty <= 0.0:
+                continue
+            if symbol not in close_price_cache:
+                close_price_cache[symbol] = _load_close_price_map_for_symbol(
+                    symbol=symbol,
+                    start_date=window_start,
+                    end_date=window_end,
+                )
+            px = float((close_price_cache.get(symbol) or {}).get(str(day)) or 0.0)
+            if px <= 0.0:
+                continue
+            position_snapshot[symbol] = float(qty)
+            close_value += float(qty) * float(px)
+
+        portfolio_value = float(current_cash + close_value)
+        if prev_value is not None and prev_value > 0.0:
+            daily_returns.append(float((portfolio_value / prev_value) - 1.0))
+        prev_value = float(portfolio_value)
+        portfolio_history.append(
+            {
+                "date": str(day),
+                "timestamp": f"{day}T15:00:00",
+                "portfolio_value": float(portfolio_value),
+                "cash": float(current_cash),
+                "positions": dict(position_snapshot),
+            }
+        )
+
+    return {
+        "status": "ok",
+        "reason": None,
+        "portfolio_history": portfolio_history,
+        "trade_history": trade_history,
+        "order_history": order_history,
+        "daily_returns": daily_returns,
+        "blocked_order_count": int(len(blocked_orders)),
+        "blocked_orders": list(blocked_orders[:20]),
+    }
+
+
 def _extract_trader_evidence(plan_payload: dict[str, Any]) -> dict[str, Any] | None:
     """Extract stable per-trader evidence snapshot from a plan payload (facts-only)."""
     te = plan_payload.get("trader_evidence")
@@ -1891,6 +2228,11 @@ def _append_paper_trade_fills_to_account_ledger(
         [normalized_source_scope, normalized_source_plan_root, str(trader_type or ""), "legacy"]
     )
     normalized_source_trace_id = str(source_trace_id or "").strip()
+    normalized_event_source = (
+        "official_order_based_replay"
+        if normalized_source_scope == "official_team_plan"
+        else "paper_trading_replay"
+    )
     seat_cash_guard_enabled = False
     seat_cash_by_id: dict[str, float] = {}
     seat_cash_blocked_count = 0
@@ -2044,7 +2386,7 @@ def _append_paper_trade_fills_to_account_ledger(
             "owner_trader": owner_trader,
             "seat_id": seat_id,
             "policy_scope": policy_scope,
-            "source": "paper_trading_replay",
+            "source": normalized_event_source,
             "source_trader_type": str(trader_type),
             "source_epoch_id": epoch_id,
             "source_scope": normalized_source_scope,

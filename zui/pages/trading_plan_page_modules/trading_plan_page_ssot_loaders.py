@@ -41,6 +41,18 @@ def _load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
     return obj
 
 
+def _load_stock_selection_snapshot_for_date(as_of_date: str) -> dict[str, Any] | None:
+    """按指定日期读取 stock_selection_by_trader 快照（只读）。"""
+    date_text = str(as_of_date or "").strip()
+    if not date_text:
+        return None
+    path = Path("runtime_data") / "stock_selection_history" / f"{date_text}_stock_selection_by_trader.json"
+    obj = _try_read_json_dict(path)
+    if obj is not None:
+        obj["_snapshot_path"] = str(path.as_posix())
+    return obj
+
+
 def _load_trade_gate_pre_execution_snapshot() -> dict[str, Any] | None:
     """Read latest TradeGate pre-execution snapshot (facts-only)."""
     path = Path("runtime_data") / "trade_gate_pre_execution.json"

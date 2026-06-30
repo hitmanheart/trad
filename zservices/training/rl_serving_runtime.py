@@ -29,9 +29,9 @@ from zservices.training.rl_training_runtime import (
     _assert_observation_vector_matches_contract,
     _extract_runtime_risk_meta_from_env,
     _normalize_action_ids,
-    _normalize_target_position_ratios,
     _SeatPortfolioEnv,
 )
+from zservices.training.rl_training_runtime_env import _normalize_target_position_ratios
 from zservices.training.rl_training_runtime_observation import (
     _DEFAULT_SEAT_SYMBOL_COUNT,
     _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,

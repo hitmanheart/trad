@@ -2346,6 +2346,83 @@ def test_seat_portfolio_env_reallocates_leftover_cash_after_lot_rounding() -> No
     assert abs(float(buy_summary.get("executed_value_total") or 0.0) - 300.0) < 1e-6
 
 
+def test_continuous_buy_prunes_weaker_guarded_sub_lot_intents() -> None:
+    import numpy as np
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.full(len(dates), 10.0)
+
+    def _df(symbol: str) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "symbol": [symbol] * len(dates),
+                "date": dates,
+                "open": close,
+                "high": close,
+                "low": close,
+                "close": close,
+                "volume": np.full(len(dates), 1000.0),
+                "ma5": close,
+                "ma10": close,
+                "ma20": close,
+                "ma60": close,
+                "macd": np.zeros(len(dates)),
+                "macdsignal": np.zeros(len(dates)),
+                "macdhist": np.zeros(len(dates)),
+                "rsi14": np.full(len(dates), 50.0),
+                "slowk": np.full(len(dates), 50.0),
+                "slowd": np.full(len(dates), 50.0),
+                "fastj": np.full(len(dates), 50.0),
+                "upperband": close,
+                "middleband": close,
+                "lowerband": close,
+                "volume_ma5": np.full(len(dates), 1000.0),
+                "volume_ma10": np.full(len(dates), 1000.0),
+            }
+        )
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={
+            "000001.SZ": _df("000001.SZ"),
+            "000002.SZ": _df("000002.SZ"),
+            "000003.SZ": _df("000003.SZ"),
+        },
+        window_size=20,
+        initial_balance=1_000.0,
+        trader_id="explorer_rl_trainer",
+        seed=42,
+        seat_symbol_count=3,
+        action_space_family="continuous_target_position",
+        risk_params_override={"max_position_size": 1.0},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ", "000002.SZ", "000003.SZ"]})
+
+    _obs, _reward, _terminated, _truncated, info = env.step(
+        np.asarray([0.4, 0.2, 0.9], dtype=np.float32)
+    )
+    buy_trades = [
+        t
+        for t in list(info.get("trades") or [])
+        if isinstance(t, dict) and str(t.get("action") or "") == "buy" and bool(t.get("executed"))
+    ]
+    assert len(buy_trades) == 1
+    assert str(buy_trades[0].get("symbol") or "") == "000003.SZ"
+    assert bool(buy_trades[0].get("buy_reallocation_fill")) is False
+    assert abs(float(buy_trades[0].get("value") or 0.0) - 1000.0) < 1e-6
+
+    buy_summary = info.get("buy_execution_summary") if isinstance(info, dict) else {}
+    assert isinstance(buy_summary, dict)
+    assert int(buy_summary.get("buy_request_count") or 0) == 1
+    assert int(buy_summary.get("buy_trade_count") or 0) == 1
+    assert int(buy_summary.get("buy_zero_fill_count") or 0) == 0
+    assert int(buy_summary.get("buy_lot_size_blocked_count") or 0) == 0
+    assert int(buy_summary.get("buy_reallocation_fill_count") or 0) == 0
+
+
 def test_seat_portfolio_env_blocks_buy_when_limit_up(monkeypatch) -> None:
     import numpy as np
 

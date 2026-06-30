@@ -107,3 +107,43 @@ def test_build_seat_ledger_preserves_t1_and_multi_seat_symbol(tmp_path: Path) ->
     assert summary.get("owned_symbols") == ["BBB"]
     assert summary.get("legacy_unassigned_symbols") == []
     assert set((symbol_ownership.get("AAA") or {}).keys()) == {"stable", "trend"}
+
+
+def test_build_and_persist_does_not_overwrite_newer_seat_ledger_last_with_older_day(tmp_path: Path) -> None:
+    paths = SeatLedgerPaths(base_dir=tmp_path / "accounting")
+    svc = SeatLedgerService(paths=paths)
+
+    newer = {
+        "schema_version": 1,
+        "as_of_date": "2026-06-26",
+        "status": "ok",
+        "seats": {"stable": {"cash": 1.0, "reserved_cash": 0.0, "deployable_cash": 1.0, "positions": {}}},
+        "symbol_ownership": {},
+        "summary": {
+            "facts_only": True,
+            "seat_count": 1,
+            "owned_symbols": [],
+            "shared_symbols": [],
+            "legacy_unassigned_symbols": [],
+            "owner_assignment_method": "snapshot_position_rows_v1",
+        },
+    }
+    paths.last_path.parent.mkdir(parents=True, exist_ok=True)
+    paths.last_path.write_text(json.dumps(newer, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    older = svc.build_and_persist_from_snapshot(
+        as_of_date="2026-06-08",
+        snapshot={
+            "status": "ok",
+            "cash": 100000.0,
+            "positions": {},
+            "seat_cash_by_id": {"stable": 45000.0, "trend": 45000.0, "opportunistic": 45000.0, "explorer": 45000.0},
+        },
+    )
+
+    last = json.loads(paths.last_path.read_text(encoding="utf-8"))
+    history = json.loads(paths.history_path(as_of_date="2026-06-08").read_text(encoding="utf-8"))
+
+    assert last["as_of_date"] == "2026-06-26"
+    assert history["as_of_date"] == "2026-06-08"
+    assert older["as_of_date"] == "2026-06-08"

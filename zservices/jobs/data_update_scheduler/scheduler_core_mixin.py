@@ -264,6 +264,7 @@ class DataUpdateSchedulerCoreMixin:
                     "workflow_id": workflow_id,
                     "gate_version_id": "gate_v1_preview",
                     "prefer_governed_output": False,
+                    "accounting_health_gate_enabled": True,
                     "trade_executability_snapshot_gate_enabled": True,
                     "as_of_date": as_of_date,
                     "plan_output_root": "reports/trader_plans",
@@ -341,6 +342,29 @@ class DataUpdateSchedulerCoreMixin:
         out["status"] = "ok" if not out["failed_days"] else "partial_error"
         out["evidence_refresh"] = evidence_refresh
         return out
+
+    def _run_trading_plan_gap_repair_cycle(self, *, trigger_source: str) -> dict[str, Any]:
+        snapshot_reconcile: dict[str, Any] = {}
+        try:
+            snapshot_reconcile = self._reconcile_trad_data_snapshot_on_startup()
+        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:
+            logger.error("trading_plan_gap_repair 对账失败 [source=%s]: %s", trigger_source, e)
+        repair_result = self._repair_recent_trading_plan_chain_gaps_on_startup(
+            snapshot_reconcile=snapshot_reconcile,
+        )
+        logger.info(
+            "trading_plan_gap_repair 完成 [source=%s status=%s repaired_days=%s failed_days=%s]",
+            trigger_source,
+            str(repair_result.get("status") or ""),
+            ",".join(str(x) for x in (repair_result.get("repaired_days") or [])) or "-",
+            ",".join(
+                str((item or {}).get("as_of_date") or "")
+                for item in (repair_result.get("failed_days") or [])
+                if isinstance(item, dict)
+            )
+            or "-",
+        )
+        return repair_result
 
     def _get_task_state_service(self) -> SchedulerTaskStateService:
         service = getattr(self, "_task_state_service", None)
@@ -490,21 +514,8 @@ class DataUpdateSchedulerCoreMixin:
         return self._task_handlers.get(task_type)
 
     def initialize(self) -> None:
-        snapshot_reconcile: dict[str, Any] = {}
         try:
-            snapshot_reconcile = self._reconcile_trad_data_snapshot_on_startup()
-        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:
-            logger.error("trad_data 快照启动对账失败: %s", e)
-        try:
-            repair_result = self._repair_recent_trading_plan_chain_gaps_on_startup(
-                snapshot_reconcile=snapshot_reconcile,
-            )
-            logger.info(
-                "scheduler 启动补洞完成: status=%s repaired_days=%s failed_days=%s",
-                str(repair_result.get("status") or ""),
-                ",".join(str(x) for x in (repair_result.get("repaired_days") or [])) or "-",
-                ",".join(str((item or {}).get("as_of_date") or "") for item in (repair_result.get("failed_days") or []) if isinstance(item, dict)) or "-",
-            )
+            self._run_trading_plan_gap_repair_cycle(trigger_source="startup")
         except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:
             logger.error("scheduler 启动补洞失败: %s", e, exc_info=True)
         try:
@@ -691,6 +702,13 @@ class DataUpdateSchedulerCoreMixin:
                 priority=TaskPriority.LOW,
                 metadata=metadata,
             )
+            return
+
+        if job_id == "trading_plan_gap_repair":
+            try:
+                self._run_trading_plan_gap_repair_cycle(trigger_source="cron")
+            except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:
+                logger.error("定时 trading_plan_gap_repair 失败: %s", e, exc_info=True)
             return
 
         if job_id == "sector_env_training":

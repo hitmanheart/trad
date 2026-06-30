@@ -1721,6 +1721,12 @@ def run_scheduled_trader_rl_training_job(
         evidence_gate = dict(eval_flow_result["evidence_gate"])
         challenger_compare_summary = dict(eval_flow_result["challenger_compare_summary"])
         challenger_compare_score = float(eval_flow_result["challenger_compare_score"])
+        optimization_context = dict(eval_flow_result.get("optimization_context") or optimization_context)
+        compare_incumbent_candidate = (
+            dict(eval_flow_result["compare_incumbent_candidate"])
+            if isinstance(eval_flow_result.get("compare_incumbent_candidate"), dict)
+            else compare_incumbent_candidate
+        )
         promotion_decision = dict(eval_flow_result["promotion_decision"])
         bootstrap_incumbent_decision = dict(eval_flow_result["bootstrap_incumbent_decision"])
         artifact_id = str(eval_flow_result["artifact_id"])

@@ -49,11 +49,8 @@
                 "fine_selection_priority_ratio": 0.3,
                 "fine_selection_min_ordered_count": 48,
                 "fine_selection_backfill_shuffle": true,
-                "continue_stage1_scale": 0.55,
-                "continue_stage2_scale": 1.1,
-                "continue_lr_scale": 0.2,
-                "action_space_family": "continuous_target_position",
-                "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0]
+                "max_position_size": 0.5,
+                "action_space_family": "continuous_target_position"
             }
         ]
     },
@@ -1262,43 +1259,23 @@
             },
             "fine_selection_priority_ratio": {
                 "type": "categorical",
-                "values": [0.25, 0.3, 0.35]
+                "values": [0.25, 0.3]
             },
             "fine_selection_min_ordered_count": {
                 "type": "categorical",
-                "values": [48, 64]
+                "values": [48]
             },
             "fine_selection_backfill_shuffle": {
                 "type": "categorical",
                 "values": [true]
             },
-            "continue_stage1_scale": {
+            "max_position_size": {
                 "type": "categorical",
-                "values": [0.5, 0.55, 0.6]
-            },
-            "continue_stage2_scale": {
-                "type": "categorical",
-                "values": [1.0, 1.1]
-            },
-            "continue_lr_scale": {
-                "type": "categorical",
-                "values": [0.2, 0.26]
-            },
-            "buy_step_ratio": {
-                "type": "categorical",
-                "values": [0.18, 0.22, 0.26, 0.3]
+                "values": [0.4, 0.5, 0.6]
             },
             "action_space_family": {
                 "type": "categorical",
                 "values": ["continuous_target_position"]
-            },
-            "seat_target_position_buckets": {
-                "type": "categorical",
-                "values": [
-                    "[0.0, 0.2, 0.4, 0.7, 1.0]",
-                    "[0.0, 0.25, 0.5, 0.75, 1.0]",
-                    "[0.0, 0.15, 0.35, 0.6, 1.0]"
-                ]
             }
         },
         "schedule_overrides_stable_hold_realign_v1": {

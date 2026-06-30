@@ -43,6 +43,33 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _official_orders_payload(
+    *,
+    symbol: str = "AAA",
+    side: str = "buy",
+    quantity: int = 100,
+    price: float = 10.0,
+) -> dict[str, object]:
+    target_position = 0.1 if side == "buy" else 0.0
+    return {
+        "trading_plan": {
+            "orders": [
+                {
+                    "symbol": symbol,
+                    "action": side,
+                    "quantity": quantity,
+                    "price": price,
+                    "transaction_cost_estimate": 0.12,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "policy_scope": "seat",
+                }
+            ]
+        },
+        "signals": [{"symbol": symbol, "target_position": target_position}],
+    }
+
+
 def test_generate_paper_trading_last_report_forwards_initial_account_snapshot(
     tmp_path: Path,
     monkeypatch,
@@ -162,14 +189,14 @@ def test_generate_paper_trading_last_report_does_not_forward_empty_initial_accou
 
     monkeypatch.chdir(tmp_path)
 
-    plan_root = tmp_path / "reports" / "trader_plans"
+    plan_root = tmp_path / "sandbox" / "paper_replay_plans"
     _write_json(
         plan_root / "2025-01-02" / "trading_plan_default.json",
-        {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
+        _official_orders_payload(symbol="AAA", side="buy", quantity=100, price=10.0),
     )
     _write_json(
         plan_root / "2025-01-03" / "trading_plan_default.json",
-        {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+        {"trading_plan": {"orders": []}, "signals": [{"symbol": "AAA", "target_position": 0.0}]},
     )
 
     monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
@@ -197,7 +224,6 @@ def test_generate_paper_trading_last_report_does_not_forward_empty_initial_accou
     monkeypatch.setattr(svc, "_build_plan_fs_diagnostics", lambda **_kw: {"facts_only": True, "counts": {}})
     monkeypatch.setattr(svc, "_build_trader_plan_export_history_diagnostics", lambda **_kw: {"facts_only": True})
     monkeypatch.setattr(offline_mode_mod, "enforce_offline_env", _noop_offline_env)
-
     captured: dict[str, object] = {}
 
     class _DummyResult:
@@ -224,6 +250,7 @@ def test_generate_paper_trading_last_report_does_not_forward_empty_initial_accou
         write=False,
     )
 
+    assert out["status"] == "ok"
     assert captured.get("initial_account_snapshot") is None
     assert out["inputs"].get("initial_account_snapshot_loaded") is None
 
@@ -238,14 +265,14 @@ def test_generate_paper_trading_last_report_ignores_suspicious_zero_initial_acco
 
     monkeypatch.chdir(tmp_path)
 
-    plan_root = tmp_path / "reports" / "trader_plans"
+    plan_root = tmp_path / "sandbox" / "paper_replay_plans"
     _write_json(
         plan_root / "2025-01-02" / "trading_plan_default.json",
-        {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
+        _official_orders_payload(symbol="AAA", side="buy", quantity=100, price=10.0),
     )
     _write_json(
         plan_root / "2025-01-03" / "trading_plan_default.json",
-        {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+        {"trading_plan": {"orders": []}, "signals": [{"symbol": "AAA", "target_position": 0.0}]},
     )
 
     monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
@@ -274,7 +301,6 @@ def test_generate_paper_trading_last_report_ignores_suspicious_zero_initial_acco
     monkeypatch.setattr(svc, "_build_trader_plan_export_history_diagnostics", lambda **_kw: {"facts_only": True})
     monkeypatch.setattr(svc, "_load_account_epoch", lambda: {"initial_capital": 100000.0})
     monkeypatch.setattr(offline_mode_mod, "enforce_offline_env", _noop_offline_env)
-
     captured: dict[str, object] = {}
 
     class _DummyResult:
@@ -309,6 +335,7 @@ def test_generate_paper_trading_last_report_ignores_suspicious_zero_initial_acco
         write=False,
     )
 
+    assert out["status"] == "ok"
     assert captured.get("initial_account_snapshot") is None
     assert out["inputs"].get("initial_account_snapshot_ignored") is True
     assert out["inputs"].get("initial_account_snapshot_ignored_reason") == (
@@ -329,11 +356,11 @@ def test_generate_paper_trading_last_report_official_team_replay_forbids_externa
     plan_root = tmp_path / "reports" / "trader_plans"
     _write_json(
         plan_root / "2025-01-02" / "trading_plan_default.json",
-        {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
+        _official_orders_payload(symbol="AAA", side="buy", quantity=100, price=10.0),
     )
     _write_json(
         plan_root / "2025-01-03" / "trading_plan_default.json",
-        {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+        {"trading_plan": {"orders": []}, "signals": [{"symbol": "AAA", "target_position": 0.0}]},
     )
 
     monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
@@ -362,23 +389,6 @@ def test_generate_paper_trading_last_report_official_team_replay_forbids_externa
     monkeypatch.setattr(svc, "_build_trader_plan_export_history_diagnostics", lambda **_kw: {"facts_only": True})
     monkeypatch.setattr(offline_mode_mod, "enforce_offline_env", _noop_offline_env)
 
-    captured: dict[str, object] = {}
-
-    class _DummyResult:
-        portfolio_history = [
-            {"date": "2025-01-02", "portfolio_value": 100000.0, "cash": 100000.0, "positions": {}},
-            {"date": "2025-01-03", "portfolio_value": 100000.0, "cash": 100000.0, "positions": {}},
-        ]
-        trade_history: list[dict[str, object]] = []
-        metadata = {"engine_facts": {"order_history": [], "daily_returns": [0.0, 0.0]}}
-
-    def _fake_run_backtest_via_unified(*_args, config, **_kwargs):
-        esc = config.evaluator_specific_config if isinstance(config.evaluator_specific_config, dict) else {}
-        captured["initial_account_snapshot"] = esc.get("initial_account_snapshot")
-        return _DummyResult()
-
-    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
-
     out = generate_paper_trading_last_report(
         plan_root=str(plan_root),
         trader_type="default",
@@ -395,7 +405,7 @@ def test_generate_paper_trading_last_report_official_team_replay_forbids_externa
         write=False,
     )
 
-    assert captured.get("initial_account_snapshot") is None
+    assert out["result"]["replay_mode"] == "official_order_based_v1"
     assert out["inputs"].get("initial_account_snapshot_ignored") is True
     assert out["inputs"].get("initial_account_snapshot_ignored_reason") == (
         "official_team_paper_replay_forbids_external_initial_snapshot"
@@ -412,7 +422,7 @@ def test_generate_paper_trading_last_report_forwards_market_data_min_bars(
 
     monkeypatch.chdir(tmp_path)
 
-    plan_root = tmp_path / "reports" / "trader_plans"
+    plan_root = tmp_path / "sandbox" / "paper_replay_plans"
     _write_json(
         plan_root / "2025-01-02" / "trading_plan_default.json",
         {"signals": [{"symbol": "AAA", "target_position": 0.5}, {"symbol": "BBB", "target_position": 0.5}]},
@@ -489,7 +499,7 @@ def test_generate_paper_trading_last_report_uses_available_plan_days_without_res
 
     monkeypatch.chdir(tmp_path)
 
-    plan_root = tmp_path / "reports" / "trader_plans"
+    plan_root = tmp_path / "sandbox" / "paper_replay_plans"
     _write_json(
         plan_root / "2025-01-02" / "trading_plan_default.json",
         {"signals": [{"symbol": "AAA", "target_position": 1.0}]},
@@ -549,7 +559,7 @@ def test_generate_paper_trading_last_report_uses_available_plan_days_without_res
     )
 
     assert out["status"] == "ok"
-    assert out["inputs"]["plan_root"].endswith("reports/trader_plans")
+    assert out["inputs"]["plan_root"].endswith("sandbox/paper_replay_plans")
 
 
 def test_generate_paper_trading_last_report_long_horizon_uses_plan_window_for_calendar_start(
@@ -595,7 +605,7 @@ def test_generate_paper_trading_last_report_long_horizon_uses_plan_window_for_ca
     monkeypatch.setattr(
         svc,
         "_try_read_json_dict",
-        lambda p: {"signals": [{"symbol": "AAA", "target_position": 0.1}]}
+        lambda p: _official_orders_payload(symbol="AAA", side="buy", quantity=100, price=10.0)
         if Path(p).parent.name in plan_day_set
         else None,
     )
@@ -605,16 +615,6 @@ def test_generate_paper_trading_last_report_long_horizon_uses_plan_window_for_ca
     monkeypatch.setattr(svc, "_build_plan_fs_diagnostics", lambda **_kw: {"facts_only": True, "counts": {}})
     monkeypatch.setattr(svc, "_build_trader_plan_export_history_diagnostics", lambda **_kw: {"facts_only": True})
     monkeypatch.setattr(offline_mode_mod, "enforce_offline_env", _noop_offline_env)
-
-    class _DummyResult:
-        portfolio_history = [
-            {"date": trading_days[0], "portfolio_value": 100000.0, "cash": 100000.0, "positions": {}},
-            {"date": trading_days[-1], "portfolio_value": 101000.0, "cash": 101000.0, "positions": {}},
-        ]
-        trade_history: list[dict[str, object]] = []
-        metadata = {"engine_facts": {"order_history": [], "daily_returns": [0.0, 0.01]}}
-
-    monkeypatch.setattr(svc, "_run_backtest_via_unified", lambda *_args, **_kwargs: _DummyResult())
 
     out = generate_paper_trading_last_report(
         plan_root=str(tmp_path / "reports" / "trader_plans"),
@@ -630,6 +630,7 @@ def test_generate_paper_trading_last_report_long_horizon_uses_plan_window_for_ca
     assert out["inputs"]["calendar_start_guess_source"] == "plan_window_start"
     assert out["window_start"] == trading_days[0]
     assert out["inputs"]["window_mode"] == "calendar_trading_days"
+    assert out["result"]["replay_mode"] == "official_order_based_v1"
 
 
 def test_generate_paper_trading_last_report_lightweight_skips_heavy_diagnostics(
@@ -645,11 +646,11 @@ def test_generate_paper_trading_last_report_lightweight_skips_heavy_diagnostics(
     plan_root = tmp_path / "reports" / "trader_plans"
     _write_json(
         plan_root / "2025-01-02" / "trading_plan_default.json",
-        {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
+        _official_orders_payload(symbol="AAA", side="buy", quantity=100, price=10.0),
     )
     _write_json(
         plan_root / "2025-01-03" / "trading_plan_default.json",
-        {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+        {"trading_plan": {"orders": []}, "signals": [{"symbol": "AAA", "target_position": 0.0}]},
     )
 
     monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
@@ -691,27 +692,6 @@ def test_generate_paper_trading_last_report_lightweight_skips_heavy_diagnostics(
         "_build_trader_plan_export_history_diagnostics",
         lambda **_kw: (_ for _ in ()).throw(AssertionError("history diagnostics should be skipped in lightweight mode")),
     )
-    monkeypatch.setattr(
-        svc,
-        "_build_signal_owner_snapshots",
-        lambda **_kw: (_ for _ in ()).throw(AssertionError("owner snapshots should be skipped in lightweight mode")),
-    )
-    monkeypatch.setattr(
-        svc,
-        "_build_paper_fill_source_context",
-        lambda **_kw: (_ for _ in ()).throw(AssertionError("fill source context should be skipped in lightweight mode")),
-    )
-
-    class _DummyResult:
-        portfolio_history = [
-            {"date": "2025-01-02", "portfolio_value": 100000.0, "cash": 100000.0, "positions": {}},
-            {"date": "2025-01-03", "portfolio_value": 101500.0, "cash": 101500.0, "positions": {}},
-        ]
-        trade_history: list[dict[str, object]] = []
-        metadata = {"engine_facts": {"order_history": [], "daily_returns": [0.0, 0.015]}}
-
-    monkeypatch.setattr(svc, "_run_backtest_via_unified", lambda *_args, **_kwargs: _DummyResult())
-
     out = generate_paper_trading_last_report(
         plan_root=str(plan_root),
         trader_type="default",
@@ -723,7 +703,7 @@ def test_generate_paper_trading_last_report_lightweight_skips_heavy_diagnostics(
     )
 
     assert out["status"] == "ok"
-    assert out["result"]["metrics_basic"]["final_value"] == 101500.0
+    assert out["result"]["replay_mode"] == "official_order_based_v1"
     assert out["result"]["execution_diagnostics"]["cash_utilization"]["avg_invested_ratio"] == 0.5
     assert "metrics_periodic" not in out["result"]
     assert out.get("accounting") is None

@@ -853,6 +853,10 @@ def _build_same_day_plan_file_row(
         "date": str(plan_date),
         "role": str(desc.get("role") or ""),
         "display_label": str(desc.get("display_label") or file_name),
+        "display_label_with_counts": (
+            f"{str(desc.get('display_label') or file_name)}"
+            f"｜正式订单{int(len(orders))}｜信号{int(len(signals))}"
+        ),
         "file_name": str(file_name),
         "path": str(path.as_posix()),
         "generated_at": str(plan_metadata.get("generated_at") or "生成时间缺失"),

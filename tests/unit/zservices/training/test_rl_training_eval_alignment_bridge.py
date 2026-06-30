@@ -14,6 +14,13 @@ from zservices.training.rl_training_runtime_eval_diagnostics import (
 )
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _build_formal_reference_eval_sidecar_contract,
+    _build_formal_reference_compare_summary,
+    _build_formal_reference_compare_candidate,
+    _execute_formal_reference_eval_sidecar,
+)
+from zservices.training.rl_training_runtime_promotion import (
+    _evaluate_promotion_decision,
+    _evaluate_registry_write_gate,
 )
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
@@ -66,10 +73,10 @@ def test_post_eval_compare_summary_marks_engine_family_and_formal_reference_pend
         challenger_compare_summary["production_reference_engine_family"]
         == "unified_training_evaluator_real_daily_backtest"
     )
-    assert challenger_compare_summary["formal_reference_eval"]["status"] == "not_run"
+    assert challenger_compare_summary["formal_reference_eval"]["status"] == "pending_contract_generation"
     assert (
         challenger_compare_summary["formal_reference_eval"]["reason"]
-        == "research_only_formal_reference_sidecar_not_yet_integrated"
+        == "research_only_formal_reference_sidecar_contract_pending"
     )
     assert challenger_compare_summary["evaluation_alignment_review"]["status"] == "production_reference_pending"
     assert (
@@ -85,8 +92,8 @@ def test_apply_completed_manifest_metadata_mirrors_eval_alignment_fields() -> No
         "evaluation_engine_family": "sb3_rollout_env",
         "production_reference_engine_family": "unified_training_evaluator_real_daily_backtest",
         "formal_reference_eval": {
-            "status": "not_run",
-            "reason": "research_only_formal_reference_sidecar_not_yet_integrated",
+            "status": "pending_contract_generation",
+            "reason": "research_only_formal_reference_sidecar_contract_pending",
         },
         "evaluation_alignment_review": {
             "status": "production_reference_pending",
@@ -127,8 +134,8 @@ def test_artifact_save_metadata_payload_includes_eval_alignment_fields() -> None
         "evaluation_engine_family": "sb3_rollout_env",
         "production_reference_engine_family": "unified_training_evaluator_real_daily_backtest",
         "formal_reference_eval": {
-            "status": "not_run",
-            "reason": "research_only_formal_reference_sidecar_not_yet_integrated",
+            "status": "pending_contract_generation",
+            "reason": "research_only_formal_reference_sidecar_contract_pending",
         },
         "evaluation_alignment_review": {
             "status": "production_reference_pending",
@@ -225,3 +232,542 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
         registry_override_path.as_posix()
     )
     assert registry_override_payload["incumbents"]["explorer"]["artifact_id"] == "explorer_candidate_artifact"
+
+
+def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_root(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    run_dir = runtime_dir / "training_runs" / "demo_run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "incumbents": {
+                    "stable": {"artifact_id": "stable_old"},
+                    "trend": {"artifact_id": "trend_old"},
+                    "opportunistic": {"artifact_id": "opp_old"},
+                    "explorer": {"artifact_id": "explorer_old"},
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+    (runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260622.json").write_text(
+        json.dumps(
+            {
+                "request": {
+                    "account_snapshot_root": "runtime_data/research_accounts/demo",
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+
+    result = _build_formal_reference_eval_sidecar_contract(
+        run_dir=run_dir,
+        run_id="demo_run",
+        trader_type="explorer",
+        as_of_date="2026-06-22",
+        artifact_id="explorer_candidate_artifact",
+        challenger_compare_summary={"profitability_after_fee": 0.1},
+        challenger_compare_score=0.9,
+        promotion_decision={"decision": "keep_incumbent"},
+        compatibility_signature={"observation": "v1"},
+    )
+
+    request_payload = json.loads(Path(str(result["request_path"])).read_text(encoding="utf-8"))
+    assert request_payload["account_snapshot_root"] == "runtime_data/research_accounts/demo"
+
+
+def test_execute_formal_reference_eval_sidecar_returns_compare_summary(monkeypatch, tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    run_dir = runtime_dir / "training_runs" / "demo_run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    request_path = run_dir / "formal_reference_eval" / "formal_reference_eval_request.json"
+    request_path.parent.mkdir(parents=True, exist_ok=True)
+    offline_eval_history = runtime_dir / "trading_plan_offline_eval_history" / "demo.json"
+    offline_eval_history.parent.mkdir(parents=True, exist_ok=True)
+    offline_eval_history.write_text(
+        json.dumps(
+            {
+                "window_end": "2026-06-22",
+                "explorer__25": {
+                    "window_start": "2026-05-19",
+                    "window_end": "2026-06-22",
+                    "horizon": 25,
+                    "plan_coverage_ratio": 1.0,
+                    "candidate": {
+                        "metrics": {
+                            "total_return": 0.12,
+                            "max_drawdown": -0.05,
+                            "win_rate": 0.58,
+                            "profit_factor": 1.8,
+                            "sharpe_ratio": 1.2,
+                            "final_value": 112000.0,
+                            "fees_total": 120.0,
+                            "trade_count": 7,
+                        },
+                        "rolling_20d_profitability_after_fee_p50": 0.10,
+                    },
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+    request_path.write_text(
+        json.dumps(
+            {
+                "start_date": "2026-05-19",
+                "end_date": "2026-06-22",
+                "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
+                "horizons": [25],
+                "replay_mode": "rebuild_all_with_current_incumbents",
+                "window_sampling": "latest_only",
+                "plan_root": "reports/trader_plans",
+                "snapshot_root": "runtime_data/stock_selection_history",
+                "generated_plan_root_base": "runtime_data/generated/demo",
+                "account_snapshot_root": "runtime_data/research_accounts/demo",
+                "write_reports": True,
+                "write_last": False,
+                "write_history": True,
+                "cleanup_history": False,
+                "retention_days": 365,
+                "refresh_derived": False,
+                "dry_run": False,
+                "prepare_only": False,
+                "use_resume": True,
+                "request_source": "test",
+                "runtime_channel": "research_demo",
+                "alignment_mode": "formal-current",
+                "readonly_candidate_shadow_field": "off",
+                "trader_rl_serving_registry_override_path": "runtime_data/override.json",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+
+    def _fake_replay(**_: object) -> dict[str, object]:
+        return {
+            "results": {
+                "effective_plan_root": "runtime_data/generated/demo/abc",
+                "fairness_window_qualification": {
+                    "status": "ok",
+                    "can_be_used_for_replace_decision": True,
+                    "required_for_replace_decision": True,
+                },
+                "offline_eval_replay": {
+                    "items": [
+                        {
+                            "artifacts": {
+                                "history": str(offline_eval_history.as_posix()),
+                            }
+                        }
+                    ]
+                },
+            }
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers.generate_production_aligned_replay_report",
+        _fake_replay,
+    )
+
+    result = _execute_formal_reference_eval_sidecar(
+        runtime_dir=runtime_dir,
+        request_path=request_path,
+        trader_type="explorer",
+        artifact_id="candidate_artifact",
+    )
+
+    assert result["status"] == "executed"
+    compare_summary = result["compare_summary"]
+    assert compare_summary["status"] == "ready"
+    assert compare_summary["profitability_after_fee"] == 0.12
+    assert compare_summary["rolling_20d_profitability_after_fee_p50"] == 0.10
+    assert compare_summary["quality_gate_passed"] is True
+
+
+def test_build_formal_reference_compare_candidate_loads_current_fair_incumbent(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "trader_rl_incumbent_registry.json").write_text(
+        json.dumps(
+            {
+                "incumbents": {
+                    "explorer": {
+                        "artifact_id": "explorer_incumbent_artifact",
+                        "manifest_path": "/app/runtime_data/training_runs/explorer_incumbent/manifest.json",
+                    }
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+    report_last_path = runtime_dir / "production_aligned_replay_last__research_current_incumbents_fair25d_20260622.json"
+    offline_eval_history = runtime_dir / "trading_plan_offline_eval_history" / "current_incumbent.json"
+    offline_eval_history.parent.mkdir(parents=True, exist_ok=True)
+    offline_eval_history.write_text(
+        json.dumps(
+            {
+                "window_end": "2026-06-22",
+                "explorer__25": {
+                    "window_start": "2026-05-19",
+                    "window_end": "2026-06-22",
+                    "horizon": 25,
+                    "plan_coverage_ratio": 1.0,
+                    "candidate": {
+                        "metrics": {
+                            "total_return": 0.09,
+                            "max_drawdown": -0.04,
+                            "win_rate": 0.55,
+                            "profit_factor": 1.6,
+                            "sharpe_ratio": 1.1,
+                            "final_value": 109000.0,
+                            "fees_total": 100.0,
+                            "trade_count": 5,
+                        },
+                        "rolling_20d_profitability_after_fee_p50": 0.08,
+                    },
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+    report_last_path.write_text(
+        json.dumps(
+            {
+                "results": {
+                    "fairness_window_qualification": {
+                        "status": "ok",
+                        "can_be_used_for_replace_decision": True,
+                        "required_for_replace_decision": True,
+                    },
+                    "offline_eval_replay": {
+                        "items": [
+                            {
+                                "artifacts": {
+                                    "history": str(offline_eval_history.as_posix()),
+                                }
+                            }
+                        ]
+                    },
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+    (runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260622.json").write_text(
+        json.dumps(
+            {
+                "report_last_path": str(report_last_path.as_posix()),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+
+    candidate = _build_formal_reference_compare_candidate(
+        runtime_dir=runtime_dir,
+        trader_type="explorer",
+        as_of_date="2026-06-22",
+    )
+
+    assert candidate is not None
+    assert candidate["artifact_id"] == "explorer_incumbent_artifact"
+    assert candidate["summary"]["profitability_after_fee"] == 0.09
+    assert candidate["summary"]["rolling_20d_profitability_after_fee_p50"] == 0.08
+
+
+def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() -> None:
+    offline_eval_payload = {
+        "window_end": "2026-06-22",
+        "results": {
+            "explorer__25": {
+                "window_start": "2026-05-19",
+                "window_end": "2026-06-22",
+                "horizon": 25,
+                "plan_coverage_ratio": 1.0,
+                "candidate": {
+                    "metrics": {
+                        "total_return": 0.12,
+                        "max_drawdown": -0.05,
+                        "win_rate": 0.58,
+                        "profit_factor": 1.8,
+                        "sharpe_ratio": 1.2,
+                        "final_value": 112000.0,
+                        "fees_total": 120.0,
+                        "trade_count": 7,
+                    },
+                    "rolling_20d_profitability_after_fee_p50": 0.10,
+                },
+            }
+        },
+    }
+
+    summary = _build_formal_reference_compare_summary(
+        offline_eval_payload=offline_eval_payload,
+        trader_type="explorer",
+        artifact_id="demo_artifact",
+        fairness_window_qualification={
+            "status": "ok",
+            "can_be_used_for_replace_decision": True,
+            "required_for_replace_decision": True,
+        },
+        replay_report={"results": {"effective_plan_root": "runtime_data/generated/demo/abc"}},
+        formal_reference_eval={
+            "status": "executed",
+            "reason": "test",
+            "engine_family": "unified_training_evaluator_real_daily_backtest",
+        },
+    )
+
+    assert summary["status"] == "ready"
+    assert summary["profitability_after_fee"] == 0.12
+    assert summary["rolling_20d_profitability_after_fee_p50"] == 0.10
+
+
+def test_formal_current_compare_summary_can_drive_promote_decision() -> None:
+    challenger_summary = {
+        "trader_type": "explorer",
+        "artifact_id": "challenger_artifact",
+        "status": "ready",
+        "quality_gate_passed": True,
+        "evidence_gate_passed": True,
+        "profitability_mean": 0.12134106300000025,
+        "profitability_after_fee": 0.12134106300000025,
+        "profitability_after_fee_source": "offline_eval.candidate.metrics.total_return",
+        "profit_factor_mean": 1.8152329923215575,
+        "risk_adjusted_return_mean": 3.778311870335785,
+        "max_drawdown_mean": -0.05376432336220123,
+        "win_rate_mean": 0.5833333333333334,
+        "positive_day_rate_mean": 0.5833333333333334,
+        "trade_win_rate_mean": 0.5833333333333334,
+        "turnover_cost_ratio": 0.0,
+        "turnover_cost_ratio_source": "offline_eval.candidate.metrics.fees_total/final_value",
+        "rolling_20d_profitability_after_fee_p50": 0.1036183367233956,
+        "rolling_20d_profitability_after_fee_source": "offline_eval.candidate.rolling_20d_profitability_after_fee_p50",
+        "recent_horizon_window_days": 25,
+        "recent_profitability_mean": 0.12134106300000025,
+        "recent_profitability_after_fee": 0.12134106300000025,
+        "recent_profitability_after_fee_source": "offline_eval.candidate.metrics.total_return",
+        "recent_compare_status": "ready",
+        "trader_window_band_eval_summaries": {
+            "band_20d": {
+                "status": "ready",
+                "window_days": 20,
+                "min_window_days": 18,
+                "max_window_days": 22,
+                "member_window_days": [18, 19, 20, 21, 22],
+                "profitability_after_fee": 0.1036183367233956,
+                "profitability_after_fee_source": "offline_eval.candidate.current_fair_window",
+                "risk_adjusted_return_mean": 3.778311870335785,
+                "max_drawdown_mean": -0.05376432336220123,
+                "win_rate_mean": 0.5833333333333334,
+                "trade_win_rate_mean": 0.5833333333333334,
+                "turnover_cost_ratio": 0.0,
+            },
+            "band_10d": {
+                "status": "ready",
+                "window_days": 10,
+                "min_window_days": 8,
+                "max_window_days": 12,
+                "member_window_days": [8, 9, 10, 11, 12],
+                "profitability_after_fee": 0.12134106300000025,
+                "profitability_after_fee_source": "offline_eval.candidate.current_fair_window",
+                "risk_adjusted_return_mean": 3.778311870335785,
+                "max_drawdown_mean": -0.05376432336220123,
+                "win_rate_mean": 0.5833333333333334,
+                "trade_win_rate_mean": 0.5833333333333334,
+                "turnover_cost_ratio": 0.0,
+            },
+            "band_60d": {
+                "status": "ready",
+                "window_days": 60,
+                "min_window_days": 55,
+                "max_window_days": 65,
+                "member_window_days": [55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65],
+                "profitability_after_fee": 0.12134106300000025,
+                "profitability_after_fee_source": "offline_eval.candidate.current_fair_window",
+                "risk_adjusted_return_mean": 3.778311870335785,
+                "max_drawdown_mean": -0.05376432336220123,
+                "win_rate_mean": 0.5833333333333334,
+                "trade_win_rate_mean": 0.5833333333333334,
+                "turnover_cost_ratio": 0.0,
+            },
+        },
+    }
+    incumbent_candidate = {
+        "artifact_id": "incumbent_artifact",
+        "manifest_path": "/app/runtime_data/training_runs/incumbent/manifest.json",
+        "summary": {
+            "trader_type": "explorer",
+            "artifact_id": "incumbent_artifact",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_mean": 0.09925318200000044,
+            "profitability_after_fee": 0.09925318200000044,
+            "profitability_after_fee_source": "offline_eval.candidate.metrics.total_return",
+            "profit_factor_mean": 1.6400201370531429,
+            "risk_adjusted_return_mean": 3.0974160563868285,
+            "max_drawdown_mean": -0.06077674614910477,
+            "win_rate_mean": 0.5,
+            "positive_day_rate_mean": 0.5,
+            "trade_win_rate_mean": 0.5,
+            "turnover_cost_ratio": 0.0,
+            "turnover_cost_ratio_source": "offline_eval.candidate.metrics.fees_total/final_value",
+            "rolling_20d_profitability_after_fee_p50": 0.07732089552153454,
+            "rolling_20d_profitability_after_fee_source": "offline_eval.candidate.rolling_20d_profitability_after_fee_p50",
+            "recent_horizon_window_days": 25,
+            "recent_profitability_mean": 0.09925318200000044,
+            "recent_profitability_after_fee": 0.09925318200000044,
+            "recent_profitability_after_fee_source": "offline_eval.candidate.metrics.total_return",
+            "recent_compare_status": "ready",
+            "trader_window_band_eval_summaries": {
+                "band_20d": {
+                    "status": "ready",
+                    "window_days": 20,
+                    "min_window_days": 18,
+                    "max_window_days": 22,
+                    "member_window_days": [18, 19, 20, 21, 22],
+                    "profitability_after_fee": 0.07732089552153454,
+                    "profitability_after_fee_source": "offline_eval.candidate.current_fair_window",
+                    "risk_adjusted_return_mean": 3.0974160563868285,
+                    "max_drawdown_mean": -0.06077674614910477,
+                    "win_rate_mean": 0.5,
+                    "trade_win_rate_mean": 0.5,
+                    "turnover_cost_ratio": 0.0,
+                },
+                "band_10d": {
+                    "status": "ready",
+                    "window_days": 10,
+                    "min_window_days": 8,
+                    "max_window_days": 12,
+                    "member_window_days": [8, 9, 10, 11, 12],
+                    "profitability_after_fee": 0.09925318200000044,
+                    "profitability_after_fee_source": "offline_eval.candidate.current_fair_window",
+                    "risk_adjusted_return_mean": 3.0974160563868285,
+                    "max_drawdown_mean": -0.06077674614910477,
+                    "win_rate_mean": 0.5,
+                    "trade_win_rate_mean": 0.5,
+                    "turnover_cost_ratio": 0.0,
+                },
+                "band_60d": {
+                    "status": "ready",
+                    "window_days": 60,
+                    "min_window_days": 55,
+                    "max_window_days": 65,
+                    "member_window_days": [55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65],
+                    "profitability_after_fee": 0.09925318200000044,
+                    "profitability_after_fee_source": "offline_eval.candidate.current_fair_window",
+                    "risk_adjusted_return_mean": 3.0974160563868285,
+                    "max_drawdown_mean": -0.06077674614910477,
+                    "win_rate_mean": 0.5,
+                    "trade_win_rate_mean": 0.5,
+                    "turnover_cost_ratio": 0.0,
+                },
+            },
+        },
+        "compare_score": None,
+    }
+    compare_cfg = {
+        "weights": {
+            "profitability": 0.55,
+            "risk_adjusted_return": 0.15,
+            "max_drawdown": 0.1,
+            "win_rate": 0.05,
+            "trade_win_rate": 0.1,
+            "turnover_cost": 0.05,
+        },
+        "min_improvement_threshold": 0.004,
+        "max_drawdown_degrade_tolerance": 0.05,
+        "turnover_cost_degrade_tolerance": 0.004,
+    }
+
+    decision = _evaluate_promotion_decision(
+        challenger_artifact_id="challenger_artifact",
+        challenger_summary=challenger_summary,
+        incumbent_candidate=incumbent_candidate,
+        compare_cfg=compare_cfg,
+        training_release_lane="periodic_scratch_challenger",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert str(decision.get("decision") or "") == "promote"
+    assert bool(decision.get("promoted")) is True
+    assert str(decision.get("reason") or "") == "model_gate_passed"
+    assert str(decision.get("training_release_lane") or "") == "periodic_scratch_challenger"
+    assert float(decision.get("model_gate_score") or 0.0) > float(decision.get("model_gate_incumbent_score") or 0.0)
+
+
+def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
+    challenger_summary = {
+        "status": "ready",
+        "trader_type": "explorer",
+        "artifact_id": "challenger_artifact",
+        "rolling_20d_profitability_after_fee_p50": 0.1036,
+        "recent_profitability_after_fee": 0.1213,
+    }
+    promotion_decision = {
+        "decision": "promote",
+        "promoted": True,
+        "reason": "model_gate_passed",
+    }
+    runtime_metadata = {
+        "training_release_lane": "periodic_scratch_challenger",
+        "request_purpose": "periodic_scratch_challenger",
+        "as_of_date": "2026-06-26",
+        "compare_baseline_run_id": "rl_explorer_20260629_150337_40609",
+        "compare_baseline_artifact_id": "trader_rl_explorer_2026-06-26_rl_explorer_20260629_150337_40609",
+        "compare_baseline_manifest_path": "/app/runtime_data/training_runs/rl_explorer_20260629_150337_40609/manifest.json",
+        "compare_baseline_as_of_date": "2026-06-26",
+        "compare_baseline_source": "formal_current_fairness_replay",
+    }
+
+    gate = _evaluate_registry_write_gate(
+        promotion_decision=promotion_decision,
+        challenger_summary=challenger_summary,
+        runtime_metadata=runtime_metadata,
+    )
+
+    assert bool(gate.get("allowed")) is True
+    assert str(gate.get("status") or "") == "allowed"
+    assert str(gate.get("reason") or "") == "promotion_and_compare_summary_ready"
+    assert str(gate.get("training_release_lane") or "") == "periodic_scratch_challenger"
+    assert bool(gate.get("diagnostic_only")) is False
+
+
+def test_registry_write_gate_blocks_diagnostic_only_even_when_promoted() -> None:
+    gate = _evaluate_registry_write_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "model_gate_passed",
+        },
+        challenger_summary={"status": "ready"},
+        runtime_metadata={
+            "training_release_lane": "periodic_scratch_challenger",
+            "request_purpose": "same_pool_paired_control",
+            "as_of_date": "2026-06-26",
+            "compare_baseline_as_of_date": "2026-06-26",
+        },
+    )
+
+    assert bool(gate.get("allowed")) is False
+    assert str(gate.get("reason") or "") == "diagnostic_only_forbids_registry_write"

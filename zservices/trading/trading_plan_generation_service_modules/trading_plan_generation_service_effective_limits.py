@@ -27,6 +27,15 @@ _RECOVERABLE_POLICY_PARAM_EXCEPTIONS = (
 )
 
 
+def _read_generation_limits_override(
+    policy_config_override: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if not isinstance(policy_config_override, dict) or not policy_config_override:
+        return {}
+    raw = policy_config_override.get("generation_limits_override")
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
 def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | None, str | None]:
     """Best-effort: load paper-active TradingPolicy override (runtime-only SSOT).
 
@@ -84,6 +93,11 @@ def _compute_effective_generation_config_for_day(
         out["reason"] = "invalid_max_position_size"
         return cfg, out
 
+    generation_limits_override = _read_generation_limits_override(policy_config_override)
+    freeze_max_orders_at_base = bool(
+        generation_limits_override.get("freeze_max_orders_at_base") is True
+    )
+
     # Derive target_cash_ratio from TradingPolicy.
     # - If caller passes an explicit policy override: use it.
     # - Else: use git-tracked SSOT policy config (or deterministic in-code fallback).
@@ -129,11 +143,14 @@ def _compute_effective_generation_config_for_day(
     required_orders = int(math.ceil(target_exposure / max_pos)) if target_exposure > 0.0 else 0
     base_orders = int(max(0, cfg.max_orders_per_trader))
     hard_cap = int(max(0, cfg.max_orders_per_trader_cap))
-    effective_orders = (
-        int(min(hard_cap, max(base_orders, required_orders)))
-        if hard_cap > 0
-        else int(max(base_orders, required_orders))
-    )
+    if freeze_max_orders_at_base:
+        effective_orders = int(min(hard_cap, base_orders)) if hard_cap > 0 else int(base_orders)
+    else:
+        effective_orders = (
+            int(min(hard_cap, max(base_orders, required_orders)))
+            if hard_cap > 0
+            else int(max(base_orders, required_orders))
+        )
 
     cfg_out = replace(
         cfg,
@@ -151,6 +168,9 @@ def _compute_effective_generation_config_for_day(
         "target_gross_exposure_effective": float(target_exposure),
         "required_orders_to_fill_budget": int(required_orders),
         "max_orders_per_trader_effective": int(effective_orders),
+        "generation_limits_override": {
+            "freeze_max_orders_at_base": bool(freeze_max_orders_at_base),
+        },
     }
 
     return cfg_out, out

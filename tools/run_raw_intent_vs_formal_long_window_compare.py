@@ -48,6 +48,18 @@ def _split_csv(raw: str) -> list[str]:
     return [str(item).strip() for item in str(raw or "").split(",") if str(item).strip()]
 
 
+def _dedup_keep_order(values: list[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in values:
+        value = str(item or "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        out.append(value)
+    return out
+
+
 def _get_current_incumbents_helpers():
     from zservices.trading.production_aligned_replay_service import (
         _build_current_incumbents_snapshot,
@@ -288,6 +300,7 @@ def _build_compare_identity(
         "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
         "initial_cash": float(args.initial_cash),
         "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
+        "trading_policy_override_path": str(args.trading_policy_override_path or ""),
     }
     if bootstrap_current_incumbents_source is not None:
         compare_identity["bootstrap_current_incumbents_source"] = (
@@ -2183,6 +2196,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="可选：从已有 segment/report JSON 提取 current incumbents，并在新 sandbox 内冻结 override，避免读取 live runtime registry",
     )
     parser.add_argument(
+        "--trading-policy-override-path",
+        default="",
+        help="可选：研究链专用 TradingPolicy override JSON；仅透传给 research replay，不可用于正式 channel",
+    )
+    parser.add_argument(
         "--resume-mode",
         default="none",
         choices=["none", "compare_only", "continue_partial"],
@@ -2225,8 +2243,13 @@ def main(argv: list[str] | None = None) -> int:
                 f"{bootstrap_current_incumbents_source.as_posix()}"
             )
     trader_types = _split_csv(str(args.trader_types))
-    if "default" not in trader_types:
-        trader_types = ["default", *trader_types]
+    if not trader_types:
+        trader_types = ["default", "stable", "trend", "opportunistic", "explorer"]
+    replay_trader_types = (
+        list(trader_types)
+        if "default" in trader_types
+        else _dedup_keep_order(["default", *trader_types])
+    )
 
     snapshot_days = _collect_snapshot_days(
         snapshot_root=snapshot_root,
@@ -2437,7 +2460,7 @@ def main(argv: list[str] | None = None) -> int:
                     replay_kwargs={
                         "start_date": str(args.start_date),
                         "end_date": str(args.end_date),
-                        "trader_types": list(trader_types),
+                        "trader_types": list(replay_trader_types),
                         "replay_mode": "rebuild_all_with_current_incumbents",
                         "window_sampling": "latest_only",
                         "plan_root": "reports/trader_plans",
@@ -2452,6 +2475,7 @@ def main(argv: list[str] | None = None) -> int:
                         "request_source": str(args.request_source),
                         "trace_id": f"{trace_id}__round1",
                         "alignment_mode": "formal-current",
+                        "trading_policy_override_path": str(args.trading_policy_override_path or ""),
                         "current_incumbents_snapshot_override_path": str(
                             frozen_current_incumbents.get("snapshot_override_path") or ""
                         ),
@@ -2502,13 +2526,23 @@ def main(argv: list[str] | None = None) -> int:
                     runtime_state=runtime_state,
                     updates={"phase": "round2_snapshot_build"},
                 )
+                snapshot_owner_trader = next(
+                    (
+                        str(item).strip()
+                        for item in trader_types
+                        if str(item).strip() and str(item).strip() != "default"
+                    ),
+                    "",
+                )
+                if not snapshot_owner_trader:
+                    raise RuntimeError("round2_snapshot_owner_trader_missing_non_default_formal_seat")
                 round2_snapshot_build = build_isolated_account_snapshots_from_portfolio_history(
                     portfolio_history=_extract_portfolio_history(round1_paper if isinstance(round1_paper, dict) else {}),
                     order_history=_extract_order_history(round1_paper if isinstance(round1_paper, dict) else {}),
                     snapshot_root=round2_snapshot_root,
                     trace_id=trace_id,
                     paper_payload_path=round1_paper_path.as_posix(),
-                    owner_trader="default",
+                    owner_trader=snapshot_owner_trader,
                 )
 
             existing_round2_root: Path | None = None
@@ -2550,7 +2584,7 @@ def main(argv: list[str] | None = None) -> int:
                     replay_kwargs={
                         "start_date": str(args.start_date),
                         "end_date": str(args.end_date),
-                        "trader_types": list(trader_types),
+                        "trader_types": list(replay_trader_types),
                         "replay_mode": "rebuild_all_with_current_incumbents",
                         "window_sampling": "latest_only",
                         "plan_root": "reports/trader_plans",
@@ -2565,6 +2599,7 @@ def main(argv: list[str] | None = None) -> int:
                         "request_source": str(args.request_source),
                         "trace_id": f"{trace_id}__round2",
                         "alignment_mode": "formal-current",
+                        "trading_policy_override_path": str(args.trading_policy_override_path or ""),
                         "current_incumbents_snapshot_override_path": str(
                             frozen_current_incumbents.get("snapshot_override_path") or ""
                         ),

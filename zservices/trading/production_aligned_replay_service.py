@@ -214,11 +214,25 @@ def _normalize_readonly_candidate_shadow_field(raw: str | None) -> str:
     return text if text in SUPPORTED_READONLY_CANDIDATE_SHADOW_FIELDS else "off"
 
 
+def _extract_research_max_orders_override(
+    trading_policy_override: dict[str, Any] | None,
+) -> int | None:
+    if not isinstance(trading_policy_override, dict) or not trading_policy_override:
+        return None
+    raw = trading_policy_override.get("max_orders_per_trader_override")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return max(0, value)
+
+
 def _build_replay_plan_generation_config(
     *,
     readonly_candidate_shadow_field: str,
     generated_plan_root: Path | None = None,
     trader_rl_serving_registry_path: str | None = None,
+    trading_policy_override: dict[str, Any] | None = None,
 ) -> TradingPlanGenerationConfig | None:
     field = _normalize_readonly_candidate_shadow_field(readonly_candidate_shadow_field)
     try:
@@ -230,8 +244,14 @@ def _build_replay_plan_generation_config(
         if isinstance(generated_plan_root, Path)
         else Path("runtime_data")
     )
+    research_max_orders_override = _extract_research_max_orders_override(trading_policy_override)
     return replace(
         cfg,
+        max_orders_per_trader=(
+            int(research_max_orders_override)
+            if research_max_orders_override is not None
+            else int(getattr(cfg, "max_orders_per_trader", 3) or 3)
+        ),
         trader_rl_serving_registry_path=(
             str(trader_rl_serving_registry_path or getattr(cfg, "trader_rl_serving_registry_path", "")).strip()
             or "runtime_data/trader_rl_incumbent_registry.json"
@@ -892,6 +912,7 @@ def _rebuild_all_plans_with_current_incumbents(
         readonly_candidate_shadow_field=readonly_candidate_shadow_field,
         generated_plan_root=plan_root,
         trader_rl_serving_registry_path=trader_rl_serving_registry_path,
+        trading_policy_override=trading_policy_override,
     )
 
     total_days = int(len(trading_days))

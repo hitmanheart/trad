@@ -533,6 +533,47 @@ def render_latest_stock_selection_summary(
                 st.caption("提示：未读取到 stock_basic 名称映射，本表仅展示代码。")
 
 
+def render_trader_top3_candidates_summary(
+    *,
+    st: Any,
+    expected_trader_types: tuple[str, ...],
+    snapshot: dict[str, Any] | None,
+    load_stock_name_map_for_ui: Callable[[], dict[str, str]],
+) -> None:
+    if not isinstance(snapshot, dict):
+        return
+    by_trader = snapshot.get("stock_selection_by_trader")
+    if not isinstance(by_trader, dict) or not by_trader:
+        return
+
+    st.markdown("### 🎯 4个Trader当日前3候选（只读）")
+    st.caption("这是各 Trader 自己最看好的原始候选及分数，仅供盘前理解，不等于最终执行单。")
+
+    name_map = load_stock_name_map_for_ui()
+    cols = st.columns(4)
+    for idx, trader_type in enumerate(expected_trader_types[:4]):
+        item = by_trader.get(trader_type) if isinstance(by_trader.get(trader_type), dict) else {}
+        selected = item.get("selected_symbols") if isinstance(item.get("selected_symbols"), list) else []
+        scores = item.get("scores") if isinstance(item.get("scores"), list) else []
+        top_rows: list[dict[str, Any]] = []
+        for rank, symbol in enumerate([str(x) for x in selected[:3] if str(x).strip()], start=1):
+            score_value = scores[rank - 1] if rank - 1 < len(scores) else None
+            top_rows.append(
+                {
+                    "名次": rank,
+                    "代码": symbol,
+                    "名称": name_map.get(symbol, ""),
+                    "分数": f"{float(score_value):.6f}" if isinstance(score_value, (int, float)) else "",
+                }
+            )
+        with cols[idx]:
+            st.markdown(f"**{trader_type}**")
+            if top_rows:
+                st.dataframe(pd.DataFrame(top_rows), use_container_width=True, hide_index=True)
+            else:
+                st.caption("当天无候选")
+
+
 def render_workflow_history_section(
     *,
     st: Any,
@@ -591,7 +632,12 @@ def render_workflow_history_section(
 
     file_options = [p.get("file_name", "") for p in date_plans]
     display_by_file = {
-        str(p.get("file_name") or ""): str(p.get("display_label") or p.get("file_name") or "")
+        str(p.get("file_name") or ""): str(
+            p.get("display_label_with_counts")
+            or p.get("display_label")
+            or p.get("file_name")
+            or ""
+        )
         for p in date_plans
     }
     preferred_file = st.session_state.get("workflow_plan_selected_file")

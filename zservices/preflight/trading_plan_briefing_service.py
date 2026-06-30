@@ -53,7 +53,6 @@ from zservices.preflight.trading_plan_briefing_helpers import (
     build_structure_intent_research_summary as _build_structure_intent_research_summary,
     build_team_weights as _build_team_weights,
     build_theme_structure_brief as _build_theme_structure_brief,
-    build_top_picks as _build_top_picks,
     build_upstream_selection_repair_priority_summary as _build_upstream_selection_repair_priority_summary,
     load_runtime_artifact_snapshot as _load_runtime_artifact_snapshot,
     summarize_rl_step_c_system_review as _summarize_rl_step_c_system_review,
@@ -61,6 +60,7 @@ from zservices.preflight.trading_plan_briefing_helpers import (
 )
 from zservices.trading.trading_plan_generation_shared import (
     describe_workflow_plan_file,
+    resolve_current_formal_team_plan_path,
     resolve_existing_formal_team_plan_path,
 )
 
@@ -104,7 +104,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
             [
                 p.name
                 for p in plan_root.iterdir()
-                if p.is_dir() and resolve_existing_formal_team_plan_path(p, include_baseline=True) is not None
+                if p.is_dir() and resolve_current_formal_team_plan_path(p) is not None
             ]
         )
         if plan_root.exists()
@@ -120,7 +120,7 @@ def _plan_path(plan_root: Path, as_of_date: str, *, governed: bool = False) -> P
     if governed:
         resolved = resolve_existing_formal_team_plan_path(plan_dir, governed=True)
         return resolved if resolved is not None else plan_dir / "trading_plan_governed_final.json"
-    resolved = resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+    resolved = resolve_current_formal_team_plan_path(plan_dir)
     return resolved if resolved is not None else plan_dir / "trading_plan_final.json"
 
 
@@ -132,7 +132,6 @@ def generate_trading_plan_briefing_report(
     *,
     as_of_date: str | None = None,
     write: bool = False,
-    top_n: int = 3,
     plan_root: str | Path = Path("reports") / "trader_plans",
     output_root: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -572,7 +571,6 @@ def generate_trading_plan_briefing_report(
         },
         "market_env": diagnostics.get("market_env") if isinstance(diagnostics.get("market_env"), dict) else {"status": "missing"},
         "team_weights": _build_team_weights(formal_plan),
-        "top_picks": _build_top_picks(selection_snapshot=selection_snapshot, orders=orders, top_n=top_n),
         "orders_summary": _build_orders_summary(orders=orders, trading_plan=trading_plan),
         "governance_applied": {
             "status": "present" if isinstance(governed_plan, dict) else "missing",

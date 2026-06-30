@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,19 @@ def _to_float(v: object, default: float = 0.0) -> float:
         return float(v)
     except (TypeError, ValueError):
         return float(default)
+
+
+def _try_parse_date(s: str) -> date | None:
+    try:
+        return date.fromisoformat(str(s or "").strip())
+    except ValueError:
+        return None
+
+
+def _extract_ledger_as_of_day(ledger: dict[str, Any] | None) -> date | None:
+    if not isinstance(ledger, dict):
+        return None
+    return _try_parse_date(str(ledger.get("as_of_date") or ""))
 
 
 class SeatLedgerService:
@@ -193,7 +207,8 @@ class SeatLedgerService:
 
     def build_and_persist_from_snapshot(self, *, as_of_date: str, snapshot: dict[str, Any]) -> dict[str, Any]:
         ledger = self.build_from_snapshot(as_of_date=str(as_of_date), snapshot=dict(snapshot or {}))
-        _write_json_atomic(self.paths.last_path, ledger)
+        if self._should_update_last(candidate_ledger=ledger):
+            _write_json_atomic(self.paths.last_path, ledger)
         _write_json_atomic(self.paths.history_path(as_of_date=str(as_of_date)), ledger)
         return ledger
 
@@ -280,12 +295,23 @@ class SeatLedgerService:
             "sellable_shares": float(max(0.0, min(shares_total, sellable_shares))),
             "locked_shares_today": float(max(0.0, locked_shares_today)),
             "avg_cost": float(avg_cost),
-            "purchase_lots": (
+                "purchase_lots": (
                 list(row.get("purchase_lots"))
                 if isinstance(row.get("purchase_lots"), list)
                 else []
             ),
         }
+
+    def _should_update_last(self, *, candidate_ledger: dict[str, Any] | None) -> bool:
+        candidate_day = _extract_ledger_as_of_day(candidate_ledger)
+        if candidate_day is None:
+            return True
+
+        current_last = _json_load(self.paths.last_path)
+        current_day = _extract_ledger_as_of_day(current_last if isinstance(current_last, dict) else None)
+        if current_day is None:
+            return True
+        return candidate_day >= current_day
 
 
 __all__ = ["LEGACY_UNASSIGNED_SEAT", "SeatLedgerPaths", "SeatLedgerService"]

@@ -721,12 +721,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert out["orders_summary"]["order_count"] == 1
     assert out["orders_summary"]["symbols_preview"] == ["600001.SH"]
     assert out["governance_applied"]["status"] == "missing"
-    assert out["top_picks"][0]["symbol"] == "600001.SH"
-    assert out["top_picks"][0]["target_position_source"] == "order_target_snapshot"
-    assert out["top_picks"][0]["local_intended_target_position_source"] == "order_target_snapshot"
-    assert out["top_picks"][0]["local_intended_target_position_before_position_sizing"] == 0.2
-    assert "trader_intended_target_position" not in out["top_picks"][0]
-    assert out["top_picks"][0]["compat_order_target_snapshot_source"] == "legacy_alias_order_target_snapshot"
+    assert "top_picks" not in out
     stable_weight_source = out["team_weights"]["stable"]["weight_source_summary"]
     assert stable_weight_source["scope"] == "default_team_only"
     assert stable_weight_source["weights_source_mode"] == "offline_eval_applied_market_env_policy"

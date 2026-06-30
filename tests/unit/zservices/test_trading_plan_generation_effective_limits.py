@@ -91,3 +91,44 @@ def test_low_confidence_market_env_does_not_reduce_effective_generation_limits()
     assert float(cfg_out.target_gross_exposure) == float(cfg.exposure_cap)
     gate = ((diag.get("derived") or {}).get("market_env_behavior_gate") or {})
     assert gate == {} or gate.get("allowed") is False
+
+
+def test_generation_limits_override_can_freeze_max_orders_at_base_for_research() -> None:
+    cfg = TradingPlanGenerationConfig(
+        max_position_size=0.10,
+        target_gross_exposure=1.0,
+        exposure_cap=0.90,
+        max_orders_per_trader=2,
+        max_orders_per_trader_cap=15,
+    )
+
+    cfg_out, diag = compute_effective_generation_config_for_day(
+        cfg=cfg,
+        as_of_date="2025-01-02",
+        market_env_evidence={"status": "success", "risk_level": "low"},
+        market_env_cap_factor=1.0,
+        policy_config_override={
+            "policy_version": "research_true_cap2_v1",
+            "risk_level_defaults": {
+                "low": {
+                    "target_cash_ratio": 0.0,
+                    "max_daily_turnover_buy": 1.0,
+                    "max_daily_turnover_sell": 1.0,
+                    "entry_delta_score": 0.0,
+                }
+            },
+            "generation_limits_override": {
+                "freeze_max_orders_at_base": True,
+            },
+        },
+        policy_config_override_source="ut_research_true_cap2",
+    )
+
+    derived = diag.get("derived")
+    assert isinstance(derived, dict)
+    assert int(derived.get("required_orders_to_fill_budget") or 0) > int(cfg.max_orders_per_trader)
+    assert int(derived.get("max_orders_per_trader_effective") or 0) == 2
+    assert int(cfg_out.max_orders_per_trader) == 2
+    override_diag = derived.get("generation_limits_override")
+    assert isinstance(override_diag, dict)
+    assert override_diag.get("freeze_max_orders_at_base") is True

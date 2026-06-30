@@ -80,6 +80,7 @@ def main() -> int:
             "plan_generation": {"mode": str(args.plan_mode)},
             "gate_version_id": "gate_v1_preview",
             "prefer_governed_output": False,
+            "accounting_health_gate_enabled": True,
             "trader_types": ["stable", "trend", "opportunistic", "explorer"],
             "stock_selection_snapshot_paths": (
                 {"runtime_history": snapshot_path} if snapshot_path else {}

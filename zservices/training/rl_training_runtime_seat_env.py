@@ -135,6 +135,7 @@ from zservices.training.rl_training_runtime_step_helpers import (
     build_step_info_payload as _helper_build_step_info_payload,
     execute_buy_requests as _helper_execute_buy_requests,
     execute_sell_requests as _helper_execute_sell_requests,
+    prune_continuous_weak_buy_requests as _helper_prune_continuous_weak_buy_requests,
 )
 from zservices.training.rl_training_runtime_symbol_view_helpers import _SeatSymbolRuntimeView
 from zservices.training.rl_training_runtime_tradability_helpers import (
@@ -1305,6 +1306,7 @@ class _SeatPortfolioEnv(gym.Env):
                     )
                     continue
                 target_value_to_buy = float(max(0.0, total_pv * max(0.0, ratio_delta)))
+                target_value_to_buy_before_min_trade_guard = float(target_value_to_buy)
                 if ratio_delta <= 0.0:
                     invalid_count += 1
                     self._record_trade(
@@ -1366,13 +1368,26 @@ class _SeatPortfolioEnv(gym.Env):
                         "target_bucket_id": target_bucket_id,
                         "target_position_ratio": float(desired_target_ratio),
                         "requested_value": float(target_value_to_buy),
+                        "requested_value_before_min_trade_guard": float(
+                            target_value_to_buy_before_min_trade_guard
+                        ),
                         "current_price": float(current_price),
                         "current_date": pd.Timestamp(current_date) if current_date is not None else None,
-                        "buy_diag_index": int(
-                            self._record_buy_execution_request(requested_value=float(target_value_to_buy))
-                        ),
                     }
                 )
+
+        lot_size = int(max(1, int(_A_SHARE_BUY_LOT_SIZE)))
+        if not self._uses_bucket_action_space():
+            buy_requests = _helper_prune_continuous_weak_buy_requests(
+                buy_requests=buy_requests,
+                lot_size=int(lot_size),
+            )
+        for req in buy_requests:
+            req["buy_diag_index"] = int(
+                self._record_buy_execution_request(
+                    requested_value=float(req.get("requested_value") or 0.0)
+                )
+            )
 
         pre_execution_risk_response_summary, _ = self._build_risk_pressure_summary(
             slot_action_plans=list(slot_action_plans),
@@ -1392,7 +1407,6 @@ class _SeatPortfolioEnv(gym.Env):
             turnover_value=float(turnover_value),
         )
 
-        lot_size = int(max(1, int(_A_SHARE_BUY_LOT_SIZE)))
         buy_execution_result = _helper_execute_buy_requests(
             env=self,
             buy_requests=buy_requests,

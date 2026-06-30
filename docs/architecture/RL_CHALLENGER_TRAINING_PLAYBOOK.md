@@ -155,6 +155,7 @@
   - `objective_mode=formal_money_primary_v1`
   - `secondary_acceptance_mode=formal_quality_guard_v2_wide_v1`
   - `selection_artifact_from_candidate_order=top24top48_holdout4_currentcg_v1`
+  - 当前 scratch-only 研究 runner 里，`continue_stage* / continue_lr_scale / seat_target_position_buckets` 不应继续当成 explorer challenger-first 的主动搜索维度；这些键在该研究路由里更接近元数据或 inert key，容易制造“看起来在搜，实际没生效”的假象。
   - 人话：先把票池固定成接近历史强冠军的 `24 / 48 / 4` 结构，再在这个稳定语义里判断当前窗口有没有 challenger，而不是继续在 sampled 票池里混着看。
 
 ## 5）稳定反模式

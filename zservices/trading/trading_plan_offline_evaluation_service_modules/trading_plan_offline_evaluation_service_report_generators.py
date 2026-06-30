@@ -501,6 +501,7 @@ def generate_paper_trading_last_report(
     # - We still record missing_days as a *decision-chain gap* (needs operator action), and expose coverage stats.
     signals_by_date: dict[str, list[dict[str, Any]]] = {}
     raw_signals_by_date: dict[str, list[dict[str, Any]]] = {}
+    execution_meta_by_date: dict[str, dict[str, Any]] = {}
     uni_syms: list[str] = []
     missing_days: list[str] = []
     carried_forward_days: list[str] = []
@@ -510,6 +511,9 @@ def generate_paper_trading_last_report(
     tracked_symbols: set[str] = set()
     last_known_signals: list[dict[str, Any]] | None = None
     last_known_raw_signals: list[dict[str, Any]] | None = None
+    next_trading_day_by_plan_day: dict[str, str] = {}
+    for idx, day_value in enumerate(days2[:-1]):
+        next_trading_day_by_plan_day[str(day_value)] = str(days2[idx + 1])
     for d in days2:
         p = _svc_helper("_plan_path_for")(plan_root=plan_root_path, as_of=date.fromisoformat(d), trader_type=str(trader_type))
         payload = _svc_helper("_try_read_json_dict")(p)
@@ -526,6 +530,7 @@ def generate_paper_trading_last_report(
                 raw_signals_by_date[d] = []
             continue
         sig_list = _svc_helper("_extract_signals_list")(payload)
+        orders_list = _svc_helper("_extract_orders_list")(payload)
         raw_signals_by_date[d] = list(sig_list)
         s_engine = _svc_helper("_signals_to_engine_format")(sig_list)
         full_signals, tracked_symbols = _svc_helper("_expand_replay_signals_with_zero_targets")(
@@ -536,6 +541,13 @@ def generate_paper_trading_last_report(
         uni_syms.extend([str(x.get("symbol") or "") for x in full_signals])
         last_known_signals = list(full_signals)
         last_known_raw_signals = list(sig_list)
+        execution_day = next_trading_day_by_plan_day.get(str(d))
+        if execution_day:
+            execution_meta_by_date[execution_day] = {
+                "signals": list(sig_list),
+                "orders": list(orders_list),
+                "plan_day": str(d),
+            }
 
     universe = _svc_helper("_dedup_keep_order")([s for s in uni_syms if s])
     if isinstance(initial_snapshot_payload, dict):
@@ -562,6 +574,7 @@ def generate_paper_trading_last_report(
     )
     out["universe"] = universe
     out["universe_size"] = int(len(universe))
+    is_official_order_ssot = _is_official_team_paper_replay(plan_root=plan_root_path, trader_type=str(trader_type))
     if not universe:
         # Cash-only report: still useful as an account SSOT (e.g., right after reset).
         cash_events_by_date = _svc_helper("_load_cash_events_by_date")(start_date=str(window_start), end_date=str(window_end2))
@@ -706,99 +719,141 @@ def generate_paper_trading_last_report(
         # the engine will fail-fast later if needed.
         out["universe_filter_error"] = str(exc)
 
-    cfg = svc.EvaluationConfig(
-        evaluator_type=svc.EvaluatorType.BACKTEST,
-        evaluation_mode=svc.EvaluationMode.PAPER_TRADING,
-        symbol=universe[0],
-        start_date=window_start,
-        end_date=window_end2,
-        initial_capital=float(out["inputs"].get("initial_capital") or 0.0),
-        commission=float(cost.commission),
-        slippage=float(cost.slippage),
-        evaluator_specific_config={
-            "universe": universe,
-            "cash_events_by_date": _svc_helper("_load_cash_events_by_date")(
-                start_date=str(window_start),
-                end_date=str(window_end2),
-            ),
-            "market_data_min_bars": normalized_market_data_min_bars,
-            "initial_account_snapshot": (
-                dict(initial_snapshot_payload)
-                if isinstance(initial_snapshot_payload, dict) and initial_snapshot_payload
-                else None
-            ),
-        },
-        metadata={
-            "source": "zservices.trading.trading_plan_offline_evaluation_service",
-            "purpose": "paper_trading_monitoring_only",
-            "trader_type": str(trader_type),
-            "horizon": int(hz),
-            "universe_size": int(len(universe)),
-            "valuation": "close",
-        },
-    )
+    portfolio_history: list[dict[str, Any]]
+    trade_history: list[dict[str, Any]]
+    order_history: list[dict[str, Any]]
+    result_raw: dict[str, Any]
+    execution_diagnostics_source: dict[str, Any]
 
-    try:
-        from zinfra.utils.offline_mode import enforce_offline_env
-
-        with enforce_offline_env(reason="paper_trading_replay", enabled=True):
-            res = _svc_helper("_run_backtest_via_unified")(
-                ue,
-                config=cfg,
-                strategy_instance=svc.ReplaySignalsStrategy(
-                    signals_by_date=signals_by_date,
-                    name="PaperTradingReplay",
+    if is_official_order_ssot:
+        replay = _svc_helper("_build_official_order_based_paper_replay")(
+            execution_meta_by_date=execution_meta_by_date,
+            days=list(days2),
+            initial_capital=float(out["inputs"].get("initial_capital") or 0.0),
+        )
+        portfolio_history = replay.get("portfolio_history") if isinstance(replay.get("portfolio_history"), list) else []
+        trade_history = replay.get("trade_history") if isinstance(replay.get("trade_history"), list) else []
+        order_history = replay.get("order_history") if isinstance(replay.get("order_history"), list) else []
+        result_raw = {
+            "start_date": str(window_start),
+            "end_date": str(window_end2),
+            "daily_returns": replay.get("daily_returns") if isinstance(replay.get("daily_returns"), list) else [],
+        }
+        execution_diagnostics_source = {
+            "portfolio_history": portfolio_history,
+            "trade_history": trade_history,
+            "order_history": order_history,
+        }
+        out["status"] = "partial_data" if dropped else "ok"
+        out["result"] = {
+            "raw": result_raw,
+            "metrics_basic": svc.compute_basic_metrics(execution_diagnostics_source),
+            "portfolio_history": portfolio_history,
+            "trade_history": trade_history,
+            "order_history": order_history,
+            "facts_only": True,
+            "replay_mode": "official_order_based_v1",
+            "blocked_order_count": int(replay.get("blocked_order_count") or 0),
+            "blocked_orders_preview": list(replay.get("blocked_orders") or [])[:10],
+        }
+    else:
+        cfg = svc.EvaluationConfig(
+            evaluator_type=svc.EvaluatorType.BACKTEST,
+            evaluation_mode=svc.EvaluationMode.PAPER_TRADING,
+            symbol=universe[0],
+            start_date=window_start,
+            end_date=window_end2,
+            initial_capital=float(out["inputs"].get("initial_capital") or 0.0),
+            commission=float(cost.commission),
+            slippage=float(cost.slippage),
+            evaluator_specific_config={
+                "universe": universe,
+                "cash_events_by_date": _svc_helper("_load_cash_events_by_date")(
+                    start_date=str(window_start),
+                    end_date=str(window_end2),
                 ),
-            )
-    except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:
-        out["status"] = "error"
-        # Make data readiness errors actionable (facts-only).
+                "market_data_min_bars": normalized_market_data_min_bars,
+                "initial_account_snapshot": (
+                    dict(initial_snapshot_payload)
+                    if isinstance(initial_snapshot_payload, dict) and initial_snapshot_payload
+                    else None
+                ),
+            },
+            metadata={
+                "source": "zservices.trading.trading_plan_offline_evaluation_service",
+                "purpose": "paper_trading_monitoring_only",
+                "trader_type": str(trader_type),
+                "horizon": int(hz),
+                "universe_size": int(len(universe)),
+                "valuation": "close",
+            },
+        )
+
         try:
-            from zservices.preflight.data_readiness_service import DataReadinessError
+            from zinfra.utils.offline_mode import enforce_offline_env
 
-            if isinstance(exc, DataReadinessError):
-                out["reasons"].append(f"data_readiness:{exc.issue.code}")
-                out["data_readiness_issue"] = {
-                    "code": str(exc.issue.code),
-                    "message": str(exc.issue.message),
-                    "details": dict(exc.issue.details or {}),
-                }
-            else:
+            with enforce_offline_env(reason="paper_trading_replay", enabled=True):
+                res = _svc_helper("_run_backtest_via_unified")(
+                    ue,
+                    config=cfg,
+                    strategy_instance=svc.ReplaySignalsStrategy(
+                        signals_by_date=signals_by_date,
+                        name="PaperTradingReplay",
+                    ),
+                )
+        except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:
+            out["status"] = "error"
+            try:
+                from zservices.preflight.data_readiness_service import DataReadinessError
+
+                if isinstance(exc, DataReadinessError):
+                    out["reasons"].append(f"data_readiness:{exc.issue.code}")
+                    out["data_readiness_issue"] = {
+                        "code": str(exc.issue.code),
+                        "message": str(exc.issue.message),
+                        "details": dict(exc.issue.details or {}),
+                    }
+                else:
+                    out["reasons"].append(f"paper_trading_error:{exc}")
+            except (ImportError, AttributeError):
                 out["reasons"].append(f"paper_trading_error:{exc}")
-        except (ImportError, AttributeError):
-            out["reasons"].append(f"paper_trading_error:{exc}")
 
-        out["result"] = {"metrics": {"success": False, "reason": str(exc)}}
-        if write:
-            _svc_helper("_cleanup_paper_history")(retention_days=int(retention_days))
-            _svc_helper("_safe_write_json")(svc.PAPER_OUT_LAST, out)
-        return out
+            out["result"] = {"metrics": {"success": False, "reason": str(exc)}}
+            if write:
+                _svc_helper("_cleanup_paper_history")(retention_days=int(retention_days))
+                _svc_helper("_safe_write_json")(svc.PAPER_OUT_LAST, out)
+            return out
 
-    portfolio_history = res.portfolio_history if isinstance(getattr(res, "portfolio_history", None), list) else []
-    trade_history = res.trade_history if isinstance(getattr(res, "trade_history", None), list) else []
-    ef = _svc_helper("_extract_engine_facts")(res)
-    oh = ef.get("order_history")
-    order_history = oh if isinstance(oh, list) else []
-
-    out["status"] = "partial_data" if dropped else "ok"
-    out["result"] = {
-        "raw": {
+        portfolio_history = res.portfolio_history if isinstance(getattr(res, "portfolio_history", None), list) else []
+        trade_history = res.trade_history if isinstance(getattr(res, "trade_history", None), list) else []
+        ef = _svc_helper("_extract_engine_facts")(res)
+        oh = ef.get("order_history")
+        order_history = oh if isinstance(oh, list) else []
+        result_raw = {
             "start_date": getattr(res, "start_date", "") or ef.get("start_date") or str(window_start),
             "end_date": getattr(res, "end_date", "") or ef.get("end_date") or str(window_end2),
             "daily_returns": ef.get("daily_returns"),
-        },
-        "metrics_basic": svc.compute_basic_metrics(res),
-        "portfolio_history": portfolio_history,
-        "trade_history": trade_history,
-        "order_history": order_history,
-        "facts_only": True,
-    }
+        }
+        execution_diagnostics_source = {
+            "portfolio_history": portfolio_history,
+            "trade_history": trade_history,
+            "order_history": order_history,
+        }
+        out["status"] = "partial_data" if dropped else "ok"
+        out["result"] = {
+            "raw": result_raw,
+            "metrics_basic": svc.compute_basic_metrics(res),
+            "portfolio_history": portfolio_history,
+            "trade_history": trade_history,
+            "order_history": order_history,
+            "facts_only": True,
+        }
     if not bool(lightweight):
         out["result"]["metrics_periodic"] = _svc_helper("_compute_periodic_return_summaries_from_portfolio_history")(portfolio_history)
 
     try:
         diag = _svc_helper("_extract_execution_diagnostics")(
-            result=out["result"] if isinstance(out.get("result"), dict) else {},
+            result=execution_diagnostics_source,
             signals_by_date=signals_by_date,
             window_end=str(window_end2),
         )
@@ -932,7 +987,9 @@ def generate_paper_trading_last_report(
     if bool(lightweight):
         return out
 
-    owner_snapshots_by_date = _svc_helper("_build_signal_owner_snapshots")(raw_signals_by_date=raw_signals_by_date)
+    owner_snapshots_by_date = _svc_helper("_build_execution_day_owner_snapshots")(
+        execution_meta_by_date=execution_meta_by_date
+    )
     fill_source_context = _svc_helper("_build_paper_fill_source_context")(
         plan_root=plan_root_path,
         trader_type=str(trader_type),
@@ -943,11 +1000,13 @@ def generate_paper_trading_last_report(
     if isinstance(out.get("accounting"), dict):
         out["accounting"]["paper_fill_source"] = dict(fill_source_context)
 
+    ingest_trade_history = trade_history
+
     if write:
         try:
             if bool(fill_source_context.get("allow_account_ledger_write")):
                 ingest = _svc_helper("_append_paper_trade_fills_to_account_ledger")(
-                    trade_history=trade_history,
+                    trade_history=ingest_trade_history,
                     owner_snapshots_by_date=owner_snapshots_by_date,
                     trader_type=str(trader_type),
                     epoch=epoch if isinstance(epoch, dict) else None,

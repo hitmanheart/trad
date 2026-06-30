@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import tools.run_rl_periodic_scratch_challenger as m
@@ -12,8 +13,10 @@ from tools.run_rl_periodic_scratch_challenger import (
     _build_selection_artifact_preflight_payload,
     _resolve_algo_overrides_input,
     _resolve_compare_baseline_by_trader,
+    _resolve_continue_overrides_from_run_id_by_trader,
     _resolve_effective_as_of_date,
     _resolve_explicit_compare_baseline_by_trader,
+    _resolve_selection_artifact_path_from_run_id_by_trader,
 )
 
 
@@ -181,6 +184,43 @@ def test_build_periodic_scratch_challenger_schedule_attaches_compare_baseline_id
     assert node["compare_baseline_source"] == "registry"
 
 
+def test_build_periodic_scratch_challenger_schedule_attaches_selection_artifact_and_continue_override() -> None:
+    base = {
+        "stable": {
+            "formal_repeat_runs": 2,
+            "disable_incumbent_continue": False,
+        }
+    }
+
+    out = _build_periodic_scratch_challenger_schedule(
+        base_schedule=base,
+        traders=["stable"],
+        cycle_id="psc_20260630",
+        observation_schema_version=None,
+        stage1_timesteps=None,
+        stage2_timesteps=None,
+        eval_episodes=None,
+        selection_artifact_path_by_trader={
+            "stable": "/app/runtime_data/training_runs/rl_stable_fair/selection_symbols.json"
+        },
+        continue_overrides_by_trader={
+            "stable": {
+                "force_continue_artifact_id": "artifact_stable_fair",
+                "force_continue_manifest_path": "/app/runtime_data/training_runs/rl_stable_fair/manifest.json",
+                "force_continue_source": "periodic_scratch_challenger_explicit_continue",
+            }
+        },
+        requested_max_parallel_traders=4,
+        expected_container="scheduler_iofast",
+    )
+
+    node = out["stable"]
+    assert node["selection_artifact_path"] == "/app/runtime_data/training_runs/rl_stable_fair/selection_symbols.json"
+    assert node["force_continue_artifact_id"] == "artifact_stable_fair"
+    assert node["force_continue_manifest_path"] == "/app/runtime_data/training_runs/rl_stable_fair/manifest.json"
+    assert node["force_continue_source"] == "periodic_scratch_challenger_explicit_continue"
+
+
 def test_resolve_compare_baseline_by_trader_reads_registry_as_of_date_and_source(tmp_path: Path, monkeypatch) -> None:
     registry_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
     registry_path.parent.mkdir(parents=True, exist_ok=True)
@@ -252,6 +292,57 @@ def test_resolve_explicit_compare_baseline_by_trader_reads_manifest_identity(tmp
     assert artifact_map == {"stable": "artifact_stable_same_day"}
     assert as_of_date_map == {"stable": "2026-06-17"}
     assert source_map == {"stable": "explicit_run_id"}
+
+
+def test_resolve_selection_artifact_path_from_run_id_by_trader_reads_selection_file(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    run_dir = repo_root / "runtime_data" / "training_runs" / "rl_stable_same_day"
+    selection_path = run_dir / "selection_symbols.json"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    selection_path.write_text("{\"schema_version\":1}\n", encoding="utf-8")
+    monkeypatch.chdir(repo_root)
+
+    out = _resolve_selection_artifact_path_from_run_id_by_trader(
+        raw_mapping="stable=rl_stable_same_day",
+        traders=["stable"],
+    )
+
+    assert out == {"stable": "/app/runtime_data/training_runs/rl_stable_same_day/selection_symbols.json"}
+
+
+def test_resolve_continue_overrides_from_run_id_by_trader_reads_manifest_identity(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    run_dir = repo_root / "runtime_data" / "training_runs" / "rl_stable_same_day"
+    manifest_path = run_dir / "manifest.json"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_stable_same_day",
+                "trader_type": "stable",
+                "as_of_date": "2026-06-17",
+                "stages": {"artifact": {"artifact_id": "artifact_stable_same_day"}},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(repo_root)
+
+    out = _resolve_continue_overrides_from_run_id_by_trader(
+        raw_mapping="stable=rl_stable_same_day",
+        traders=["stable"],
+    )
+
+    assert out == {
+        "stable": {
+            "force_continue_artifact_id": "artifact_stable_same_day",
+            "force_continue_manifest_path": "/app/runtime_data/training_runs/rl_stable_same_day/manifest.json",
+            "force_continue_source": "periodic_scratch_challenger_explicit_continue",
+        }
+    }
 
 
 def test_resolve_effective_as_of_date_falls_back_to_receipt_snapshot(monkeypatch) -> None:
@@ -385,6 +476,157 @@ def test_build_explicit_compare_baseline_forbidden_payload_allows_same_day_evide
     )
 
     assert out is None
+
+
+def test_build_explicit_compare_baseline_forbidden_payload_allows_completed_research_fairness_baseline(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    run_dir = repo_root / "runtime_data" / "training_runs" / "rl_explorer_candidate"
+    manifest_path = run_dir / "manifest.json"
+    runtime_path = (
+        repo_root
+        / "runtime_data"
+        / "production_aligned_replay_runtime__research_formal_reference_explorer_rl_explorer_candidate_short25.json"
+    )
+    offline_eval_path = (
+        repo_root
+        / "runtime_data"
+        / "trading_plan_offline_eval_history"
+        / "2026-06-26_demo_trading_plan_offline_eval.json"
+    )
+    run_dir.mkdir(parents=True, exist_ok=True)
+    runtime_path.parent.mkdir(parents=True, exist_ok=True)
+    offline_eval_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_explorer_candidate",
+                "trader_type": "explorer",
+                "as_of_date": "2026-06-26",
+                "status": "completed",
+                "finished_at_utc": "2026-06-29T11:40:00Z",
+                "metadata": {
+                    "request_purpose": "same_pool_paired_control",
+                    "formal_reference_eval": {
+                        "registry_override_path": "/app/runtime_data/training_runs/rl_explorer_candidate/formal_reference_eval/trader_rl_serving_registry_override.json",
+                    },
+                },
+                "stages": {"artifact": {"artifact_id": "artifact_explorer_candidate"}},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    runtime_path.write_text(
+        json.dumps(
+            {
+                "run_id": "production_aligned_replay_demo",
+                "parent_trace_id": "rl_explorer_candidate",
+                "alignment_mode": "formal-current",
+                "status": "ok",
+                "phase": "finished",
+                "result_status": "ok",
+                "effective_plan_root": "runtime_data/training_runs/rl_explorer_candidate/formal_reference_eval/generated_plans_current26/demo",
+                "request": {
+                    "alignment_mode": "formal-current",
+                    "horizons": [25],
+                    "window_sampling": "latest_only",
+                    "replay_mode": "rebuild_all_with_current_incumbents",
+                    "end_date": "2026-06-26",
+                    "trader_rl_serving_registry_override_path": "runtime_data/training_runs/rl_explorer_candidate/formal_reference_eval/trader_rl_serving_registry_override.json",
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    offline_eval_path.write_text(
+        json.dumps(
+            {
+                "run_id": "demo_eval",
+                "window_end": "2026-06-26",
+                "inputs": {
+                    "plan_root": "runtime_data/training_runs/rl_explorer_candidate/formal_reference_eval/generated_plans_current26/demo",
+                },
+                "config": {
+                    "horizons": [25],
+                },
+                "results": {
+                    "explorer__25": {
+                        "plan_coverage_ratio": 1.0,
+                    }
+                },
+                "summary_by_label": {
+                    "explorer__25": {
+                        "total_return": 0.12,
+                        "rolling_20d_profitability_after_fee_p50": 0.10,
+                    },
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(repo_root)
+
+    out = _build_explicit_compare_baseline_forbidden_payload(
+        raw_mapping="explorer=rl_explorer_candidate",
+        traders=["explorer"],
+        compare_baseline_manifest_path_by_trader={"explorer": "/app/runtime_data/training_runs/rl_explorer_candidate/manifest.json"},
+    )
+
+    assert out is None
+
+
+def test_build_explicit_compare_baseline_forbidden_payload_blocks_research_baseline_without_fairness_closure(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    run_dir = repo_root / "runtime_data" / "training_runs" / "rl_explorer_candidate"
+    manifest_path = run_dir / "manifest.json"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_explorer_candidate",
+                "trader_type": "explorer",
+                "as_of_date": "2026-06-26",
+                "status": "completed",
+                "finished_at_utc": "2026-06-29T11:40:00Z",
+                "metadata": {
+                    "request_purpose": "same_pool_paired_control",
+                    "formal_reference_eval": {
+                        "registry_override_path": "/app/runtime_data/training_runs/rl_explorer_candidate/formal_reference_eval/trader_rl_serving_registry_override.json",
+                    },
+                },
+                "stages": {"artifact": {"artifact_id": "artifact_explorer_candidate"}},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(repo_root)
+
+    out = _build_explicit_compare_baseline_forbidden_payload(
+        raw_mapping="explorer=rl_explorer_candidate",
+        traders=["explorer"],
+        compare_baseline_manifest_path_by_trader={"explorer": "/app/runtime_data/training_runs/rl_explorer_candidate/manifest.json"},
+    )
+
+    assert isinstance(out, dict)
+    assert out["reason"] == "explicit_compare_baseline_forbidden_for_periodic_scratch_challenger"
+    assert out["disallowed"][0]["reason"] == "not_same_day_current_formal_baseline_evidence"
 
 
 def test_build_selection_artifact_preflight_payload_blocks_when_schedule_drops_artifact() -> None:
@@ -582,6 +824,49 @@ def test_main_real_run_updates_last_report_pointer(tmp_path: Path, monkeypatch) 
     assert last_payload["tool"] == "run_rl_periodic_scratch_challenger"
 
 
+def test_main_real_run_invokes_training_schedule_as_module_from_repo_root(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    tmp_root = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
+    last_path = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger_last.json"
+    base_schedule_path = repo_root / "config" / "training_schedule.json"
+    base_schedule_path.parent.mkdir(parents=True, exist_ok=True)
+    base_schedule_path.write_text(
+        json.dumps({"stable": {"formal_repeat_runs": 2, "disable_incumbent_continue": False}}, ensure_ascii=False, indent=2)
+        + "\n",
+        encoding="utf-8",
+    )
+
+    seen: dict[str, object] = {}
+
+    monkeypatch.setattr(m, "_REPO_ROOT", repo_root)
+    monkeypatch.setattr(m, "_TMP_ROOT", tmp_root)
+    monkeypatch.setattr(m, "_LAST_PATH", last_path)
+    monkeypatch.setattr(m, "_INCUMBENT_REGISTRY_PATH", repo_root / "runtime_data" / "trader_rl_incumbent_registry.json")
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_periodic_scratch_challenger.py",
+            "--base-schedule-path",
+            str(base_schedule_path),
+            "--trader-types",
+            "stable",
+        ],
+    )
+
+    def _fake_run(*args, **kwargs):
+        seen["command"] = args[0]
+        seen["cwd"] = kwargs.get("cwd")
+        return subprocess.CompletedProcess(args=args[0], returncode=0, stdout='{"status":"finished"}', stderr="")
+
+    monkeypatch.setattr(m.subprocess, "run", _fake_run)
+
+    rc = m.main()
+
+    assert rc == 0
+    assert seen["command"][:3] == [sys.executable, "-m", "tools.run_rl_training_from_schedule"]
+    assert seen["cwd"] == repo_root
+
+
 def test_main_real_run_sets_last_pointer_to_running_before_completion(tmp_path: Path, monkeypatch) -> None:
     repo_root = tmp_path / "repo"
     tmp_root = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
@@ -631,6 +916,105 @@ def test_main_real_run_sets_last_pointer_to_running_before_completion(tmp_path: 
     last_payload = json.loads(last_path.read_text(encoding="utf-8"))
     assert last_payload["status"] == "finished"
     assert last_payload["tool"] == "run_rl_periodic_scratch_challenger"
+
+
+def test_main_real_run_generates_summary_and_handoff_when_final_batch_is_reported(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    tmp_root = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
+    last_path = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger_last.json"
+    base_schedule_path = repo_root / "config" / "training_schedule.json"
+    final_batch_path = repo_root / "runtime_data" / "tmp" / "rl_training_batch" / "final_batch.json"
+    finish_summary_path = repo_root / "runtime_data" / "tmp" / "challenger_finish_summary.txt"
+    finish_log_path = repo_root / "runtime_data" / "tmp" / "challenger_finish_watch.log"
+    base_schedule_path.parent.mkdir(parents=True, exist_ok=True)
+    final_batch_path.parent.mkdir(parents=True, exist_ok=True)
+    base_schedule_path.write_text(
+        json.dumps({"stable": {"formal_repeat_runs": 2, "disable_incumbent_continue": False}}, ensure_ascii=False, indent=2)
+        + "\n",
+        encoding="utf-8",
+    )
+    final_batch_path.write_text(
+        json.dumps(
+            {
+                "status": "finished",
+                "mode": "formal",
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                "results_by_trader_type": {
+                    "stable": {"status": "done"},
+                    "trend": {"status": "done"},
+                    "opportunistic": {"status": "done"},
+                    "explorer": {"status": "done"},
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    seen: dict[str, Path] = {}
+
+    monkeypatch.chdir(repo_root)
+    monkeypatch.setattr(m, "_TMP_ROOT", tmp_root)
+    monkeypatch.setattr(m, "_LAST_PATH", last_path)
+    monkeypatch.setattr(m, "_INCUMBENT_REGISTRY_PATH", repo_root / "runtime_data" / "trader_rl_incumbent_registry.json")
+    monkeypatch.setattr(m, "_DEFAULT_FINISH_SUMMARY_PATH", finish_summary_path)
+    monkeypatch.setattr(m, "_DEFAULT_FINISH_LOG_PATH", finish_log_path)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_periodic_scratch_challenger.py",
+            "--base-schedule-path",
+            str(base_schedule_path),
+            "--trader-types",
+            "stable",
+        ],
+    )
+
+    def _fake_generate_summary_and_handoff(**kwargs):
+        seen["batch_path"] = kwargs["batch_path"]
+        seen["summary_out_path"] = kwargs["summary_out_path"]
+        seen["log_path"] = kwargs["log_path"]
+        return {
+            "summary_returncode": 0,
+            "summary_out_path": str(kwargs["summary_out_path"]),
+            "handoff_returncode": 0,
+            "handoff_stdout": "ok",
+            "handoff_stderr": "",
+        }
+
+    def _fake_run(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args=args[0],
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "status": "finished",
+                    "result_path": "runtime_data/tmp/rl_training_batch/final_batch.json",
+                },
+                ensure_ascii=False,
+            ),
+            stderr="",
+        )
+
+    monkeypatch.setattr(m, "_generate_summary_and_handoff", _fake_generate_summary_and_handoff)
+    monkeypatch.setattr(m.subprocess, "run", _fake_run)
+
+    rc = m.main()
+
+    assert rc == 0
+    assert seen["batch_path"] == final_batch_path
+    assert seen["summary_out_path"] == finish_summary_path
+    assert seen["log_path"] == finish_log_path
+    last_payload = json.loads(last_path.read_text(encoding="utf-8"))
+    assert last_payload["status"] == "finished"
+    assert last_payload["post_run_finalize"]["status"] == "generated"
+    assert last_payload["post_run_finalize"]["batch_path"] == str(final_batch_path)
+    assert last_payload["post_run_finalize"]["handoff_stdout"] == "ok"
 
 
 def test_main_blocks_when_registry_baseline_as_of_date_mismatches(tmp_path: Path, monkeypatch) -> None:

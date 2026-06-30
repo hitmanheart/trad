@@ -242,3 +242,22 @@ def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
     assert result["repaired_days"] == ["2026-04-08"]
     assert called_days == ["2026-04-08"]
     assert not (tmp_path / "reports" / "trader_plans" / "2026-04-07").exists()
+
+
+def test_create_scheduled_task_runs_periodic_trading_plan_gap_repair(monkeypatch) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
+
+    host = object.__new__(m.DataUpdateSchedulerCoreMixin)
+    called: list[str] = []
+    host._run_trading_plan_gap_repair_cycle = lambda *, trigger_source: called.append(str(trigger_source)) or {
+        "status": "ok"
+    }
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_core_mixin.is_daily_scheduler_enabled",
+        lambda: True,
+    )
+
+    host._create_scheduled_task("trading_plan_gap_repair")
+
+    assert called == ["cron"]

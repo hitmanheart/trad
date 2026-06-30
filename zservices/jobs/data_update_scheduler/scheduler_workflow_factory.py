@@ -216,6 +216,7 @@ class SchedulerWorkflowFactory:
                 "as_of_date": effective_as_of_date,
                 "plan_output_root": "reports/trader_plans",
                 "plan_generation": {"mode": "force_regenerate"},
+                "accounting_health_gate_enabled": True,
                 "trade_executability_snapshot_gate_enabled": True,
                 "trader_types": ["stable", "trend", "opportunistic", "explorer"],
             },

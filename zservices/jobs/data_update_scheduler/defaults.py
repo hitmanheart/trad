@@ -79,6 +79,9 @@ DEFAULT_SCHEDULE_CONFIG = {
     # 出货风险 T轨 盘前修订：09:00 复用既有 default 计划做正式化前修订。
     # 固定不重跑全链；若当日 default 计划不存在则直接跳过；执行端仍会 fail-closed。
     "distribution_t_track_pre_open_adjustment": "0 9 * * mon-fri",
+    # 交易计划缺口自愈：避免容器长时间不重启时，plan gap 永久悬挂。
+    # 复用正式 stock_selection / trader_plan_export handler，只补最近窗口真实缺口。
+    "trading_plan_gap_repair": "15,45 * * * *",
     # 周评审一键治理产物：每周日 05:40 生成（facts-only, monitoring-only；不自动改生产配置/权重）
     "weekly_governance_review": "40 5 * * sun",
 }

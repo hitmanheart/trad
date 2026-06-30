@@ -356,6 +356,16 @@ def _try_parse_date(s: str) -> date | None:
         return None
 
 
+def _extract_snapshot_as_of_day(snapshot: dict[str, Any] | None) -> date | None:
+    if not isinstance(snapshot, dict):
+        return None
+    return _try_parse_date(str(snapshot.get("as_of_date") or ""))
+
+
+def _formal_seat_ids() -> list[str]:
+    return [str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES if str(item)]
+
+
 class AccountSnapshotService:
     def __init__(
         self,
@@ -601,6 +611,203 @@ class AccountSnapshotService:
         out["evidence"] = out_evidence
         return self._carry_forward_formal_seat_cash_for_empty_snapshot(snapshot=out)
 
+    def _missing_formal_seat_cash_ids(self, *, snapshot: dict[str, Any] | None) -> list[str]:
+        raw = snapshot.get("seat_cash_by_id") if isinstance(snapshot, dict) and isinstance(snapshot.get("seat_cash_by_id"), dict) else {}
+        return [
+            str(seat_id)
+            for seat_id in _formal_seat_ids()
+            if str(seat_id) and str(seat_id) not in raw
+        ]
+
+    def _formal_seat_cash_required(self, *, snapshot: dict[str, Any] | None) -> bool:
+        if not isinstance(snapshot, dict):
+            return False
+        snapshot_day = _extract_snapshot_as_of_day(snapshot)
+        reset_day = self._resolve_epoch_reset_day()
+        if snapshot_day is None or reset_day is None or snapshot_day < reset_day:
+            return False
+        return float(_to_float(snapshot.get("current_portfolio_value"), 0.0)) > 0.0
+
+    def _try_repair_snapshot_from_latest_snapshot_when_formal_seat_cash_missing(
+        self,
+        *,
+        as_of_date: str,
+        snapshot: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        if not isinstance(snapshot, dict):
+            return snapshot
+        if str(snapshot.get("status") or "").strip().lower() != "ok":
+            return snapshot
+        if not self._formal_seat_cash_required(snapshot=snapshot):
+            return snapshot
+
+        missing_ids = self._missing_formal_seat_cash_ids(snapshot=snapshot)
+        if not missing_ids:
+            return snapshot
+
+        carried = self._try_build_snapshot_from_latest_snapshot(as_of_date=str(as_of_date))
+        if not isinstance(carried, dict):
+            return snapshot
+
+        carried_missing_ids = self._missing_formal_seat_cash_ids(snapshot=carried)
+        if carried_missing_ids:
+            return snapshot
+
+        repaired = dict(carried)
+        evidence = repaired.get("evidence") if isinstance(repaired.get("evidence"), dict) else {}
+        evidence["formal_seat_cash_repair"] = {
+            "source": "latest_account_snapshot_carry_forward",
+            "mode": "reuse_latest_snapshot_when_rebuild_loses_formal_seat_cash_v1",
+            "missing_formal_seat_ids_from_rebuild": list(missing_ids),
+        }
+        repaired["evidence"] = evidence
+        return repaired
+
+    def _fail_closed_when_formal_seat_cash_missing(
+        self,
+        *,
+        snapshot: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        if not isinstance(snapshot, dict):
+            return snapshot
+        if str(snapshot.get("status") or "").strip().lower() != "ok":
+            return snapshot
+        if not self._formal_seat_cash_required(snapshot=snapshot):
+            return snapshot
+
+        missing_ids = self._missing_formal_seat_cash_ids(snapshot=snapshot)
+        if not missing_ids:
+            return snapshot
+
+        failed = dict(snapshot)
+        failed["status"] = "no_data"
+        reasons = [
+            str(item)
+            for item in (failed.get("reasons") if isinstance(failed.get("reasons"), list) else [])
+            if str(item)
+        ]
+        reason_text = "formal_seat_cash_missing:" + ",".join(missing_ids)
+        if reason_text not in reasons:
+            reasons.append(reason_text)
+        failed["reasons"] = reasons
+        evidence = failed.get("evidence") if isinstance(failed.get("evidence"), dict) else {}
+        evidence["formal_seat_cash_missing"] = {
+            "source": "account_snapshot_rebuild_guard",
+            "required_after_epoch_reset": True,
+            "missing_formal_seat_ids": list(missing_ids),
+        }
+        failed["evidence"] = evidence
+        return failed
+
+    def _rebalance_negative_formal_seat_cash(
+        self,
+        *,
+        snapshot: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        if not isinstance(snapshot, dict):
+            return snapshot
+        if str(snapshot.get("status") or "").strip().lower() != "ok":
+            return snapshot
+        if not self._formal_seat_cash_required(snapshot=snapshot):
+            return snapshot
+
+        seat_cash_by_id_raw = snapshot.get("seat_cash_by_id")
+        if not isinstance(seat_cash_by_id_raw, dict) or not seat_cash_by_id_raw:
+            return snapshot
+
+        formal_seat_ids = _formal_seat_ids()
+        if not formal_seat_ids:
+            return snapshot
+
+        seat_cash_by_id = {
+            str(seat_id): float(_to_float(seat_cash_by_id_raw.get(str(seat_id)), 0.0))
+            for seat_id in formal_seat_ids
+        }
+        negative_map = {
+            seat_id: float(cash_v)
+            for seat_id, cash_v in seat_cash_by_id.items()
+            if float(cash_v) < 0.0
+        }
+        if not negative_map:
+            return snapshot
+
+        total_cash = float(_to_float(snapshot.get("cash"), 0.0))
+        if total_cash <= 0.0:
+            return snapshot
+
+        positive_total = float(sum(max(0.0, cash_v) for cash_v in seat_cash_by_id.values()))
+        deficit_total = float(sum(-cash_v for cash_v in negative_map.values()))
+        if positive_total <= 0.0 or deficit_total <= 0.0 or positive_total + 1e-9 < deficit_total:
+            return snapshot
+
+        adjusted = dict(seat_cash_by_id)
+        available_positive_total = positive_total
+        transfers_out_by_seat = {seat_id: 0.0 for seat_id in formal_seat_ids}
+        transfers_in_by_seat = {seat_id: 0.0 for seat_id in formal_seat_ids}
+
+        for seat_id in formal_seat_ids:
+            cash_v = float(adjusted.get(seat_id) or 0.0)
+            if cash_v >= 0.0:
+                continue
+            deficit = float(-cash_v)
+            adjusted[seat_id] = 0.0
+            transfers_in_by_seat[seat_id] = float(deficit)
+            donor_ids = [donor_id for donor_id in formal_seat_ids if float(adjusted.get(donor_id) or 0.0) > 0.0]
+            donor_base_total = float(sum(float(adjusted.get(donor_id) or 0.0) for donor_id in donor_ids))
+            for idx, donor_id in enumerate(donor_ids):
+                donor_cash = float(adjusted.get(donor_id) or 0.0)
+                if donor_cash <= 0.0 or deficit <= 1e-9:
+                    continue
+                donor_share = float(donor_cash / donor_base_total) if donor_base_total > 0.0 else 0.0
+                transfer = float(min(donor_cash, deficit * donor_share))
+                if idx == len(donor_ids) - 1:
+                    transfer = float(min(donor_cash, deficit))
+                if transfer <= 0.0:
+                    continue
+                adjusted[donor_id] = float(donor_cash - transfer)
+                transfers_out_by_seat[donor_id] = float(transfers_out_by_seat.get(donor_id, 0.0) + transfer)
+                deficit = float(max(0.0, deficit - transfer))
+            if deficit > 1e-6:
+                return snapshot
+            available_positive_total = float(sum(max(0.0, adjusted_cash) for adjusted_cash in adjusted.values()))
+
+        repaired = dict(snapshot)
+        repaired["seat_cash_by_id"] = dict(adjusted)
+        repaired["seat_deployable_cash_by_id"] = {
+            seat_id: float(max(0.0, adjusted.get(seat_id, 0.0)))
+            for seat_id in formal_seat_ids
+        }
+        evidence = repaired.get("evidence") if isinstance(repaired.get("evidence"), dict) else {}
+        evidence["formal_seat_cash_rebalanced"] = {
+            "source": "account_snapshot_rebuild_guard",
+            "mode": "non_negative_formal_seat_cash_rebalance_v1",
+            "negative_seat_ids": sorted(list(negative_map.keys())),
+            "deficit_total": float(deficit_total),
+            "transfers_in_by_seat": {
+                seat_id: float(value) for seat_id, value in transfers_in_by_seat.items() if float(value) > 0.0
+            },
+            "transfers_out_by_seat": {
+                seat_id: float(value) for seat_id, value in transfers_out_by_seat.items() if float(value) > 0.0
+            },
+        }
+        repaired["evidence"] = evidence
+        return repaired
+
+    def _should_update_snapshot_last(
+        self,
+        *,
+        candidate_snapshot: dict[str, Any] | None,
+    ) -> bool:
+        candidate_day = _extract_snapshot_as_of_day(candidate_snapshot)
+        if candidate_day is None:
+            return True
+
+        current_last = _json_load(self.paths.snapshot_last_path)
+        current_day = _extract_snapshot_as_of_day(current_last if isinstance(current_last, dict) else None)
+        if current_day is None:
+            return True
+        return candidate_day >= current_day
+
     def try_build_account_config(self, *, as_of_date: str) -> dict[str, Any] | None:
         """Build and persist snapshot; return account_config if status ok."""
         target_day = _try_parse_date(str(as_of_date))
@@ -625,7 +832,9 @@ class AccountSnapshotService:
                     "source": "ssot(runtime_data/accounting/account_epoch.json)",
                 },
             }
-            _write_json_atomic(self.paths.snapshot_last_path, snap)
+            if self._should_update_snapshot_last(candidate_snapshot=snap):
+                _write_json_atomic(self.paths.snapshot_last_path, snap)
+            _write_json_atomic(self.paths.snapshot_history_path(as_of_date=str(as_of_date)), snap)
             return None
 
         # Formal account SSOT priority:
@@ -660,7 +869,13 @@ class AccountSnapshotService:
             snap = original_snap
         if not isinstance(snap, dict):
             return None
+        snap = self._try_repair_snapshot_from_latest_snapshot_when_formal_seat_cash_missing(
+            as_of_date=str(as_of_date),
+            snapshot=snap,
+        )
         snap = self._carry_forward_formal_seat_cash_for_empty_snapshot(snapshot=snap)
+        snap = self._rebalance_negative_formal_seat_cash(snapshot=snap)
+        snap = self._fail_closed_when_formal_seat_cash_missing(snapshot=snap)
 
         seat_ledger: dict[str, Any] | None = None
         if str(snap.get("status") or "").lower() == "ok":
@@ -676,7 +891,8 @@ class AccountSnapshotService:
                 snap["seat_ledger_path"] = str(self.seat_ledger.paths.last_path.as_posix())
                 snap["seat_ownership_summary"] = dict(seat_ledger.get("summary") or {})
 
-        _write_json_atomic(self.paths.snapshot_last_path, snap)
+        if self._should_update_snapshot_last(candidate_snapshot=snap):
+            _write_json_atomic(self.paths.snapshot_last_path, snap)
         # Per-day history is append-only in concept; we overwrite the same date
         # deterministically to keep day_start stable.
         _write_json_atomic(self.paths.snapshot_history_path(as_of_date=str(as_of_date)), snap)

@@ -259,3 +259,107 @@ def test_execute_trader_plan_export_fails_closed_when_accounting_health_gate_fai
     assert ok is False
     assert "accounting_health_gate_failed" in str(task.error_message or "")
     assert task.metadata["accounting_health_gate"]["status"] == "fail"
+
+
+def test_execute_trader_plan_export_refreshes_paper_report_without_account_ledger_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    monkeypatch.setattr(
+        "zservices.preflight.local_data_coverage_service.ensure_local_stock_daily_covers_trading_day_window",
+        lambda **kwargs: {"status": "ok", "excluded_symbols": []},
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.paper_trading_feedback_service.generate_paper_trading_feedback_report",
+        lambda **kwargs: {"status": "ok"},
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._persist_trader_plan_summary_snapshot",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._write_summary_csv",
+        lambda **kwargs: "reports/trader_plans/2026-06-19/summary.csv",
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._refresh_distribution_t_track_adjustment_after_plan_export",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._refresh_held_action_score_shadow_after_plan_export",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._refresh_held_action_formal_candidate_evidence_after_plan_export",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._run_accounting_health_gate",
+        lambda **kwargs: {"enabled": True, "status": "ok", "as_of_date": kwargs.get("as_of_date")},
+    )
+    monkeypatch.setattr(
+        "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
+        lambda self, *, as_of_date: {
+            "as_of_date": as_of_date,
+            "source": "ssot(runtime_data/accounting)",
+            "total_value": 200000.0,
+            "cash": 200000.0,
+            "available_cash": 200000.0,
+            "positions": {},
+        },
+    )
+
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-06-19"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    plan_path = plan_dir / "trading_plan_default.json"
+    plan_path.write_text(
+        json.dumps(
+            {
+                "plan_metadata": {"trader_type": "default", "as_of_date": "2026-06-19"},
+                "trading_plan": {"status": "ok", "orders": []},
+                "signals": [],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._collect_plan_files",
+        lambda **kwargs: [str(plan_path)],
+    )
+
+    captured: dict[str, Any] = {}
+
+    def _fake_paper_refresh(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        paper_last = tmp_path / "runtime_data" / "paper_trading_last.json"
+        paper_last.parent.mkdir(parents=True, exist_ok=True)
+        paper_last.write_text(
+            json.dumps({"window_end": "2026-06-19", "status": "ok"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return {"status": "ok", "window_end": kwargs.get("window_end")}
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.generate_paper_trading_last_report",
+        _fake_paper_refresh,
+    )
+
+    task = DataUpdateTask(
+        task_id="plan_paper_refresh_no_ledger_write",
+        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        metadata={
+            "as_of_date": "2026-06-19",
+            "plan_output_root": "reports/trader_plans",
+            "stock_selection_snapshot_paths": {},
+        },
+    )
+
+    ok = execute_trader_plan_export(_Scheduler(), task, "trace-paper-refresh-no-ledger-write")
+
+    assert ok is True
+    assert captured["window_end"] == "2026-06-19"
+    assert captured["write"] is True
+    assert captured["allow_account_ledger_write"] is False

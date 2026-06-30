@@ -150,3 +150,90 @@ def test_accounting_health_report_flags_broken_accounting(tmp_path: Path) -> Non
     assert "account_snapshot_seat_cash_by_id_missing" in report["failures"]
     assert "duplicate_official_physical_fills" in report["failures"]
     assert "seat_ledger_formal_named_seats_missing:explorer" in report["failures"]
+
+
+def test_accounting_health_report_flags_official_fill_oversell(tmp_path: Path) -> None:
+    accounting = tmp_path / "runtime_data" / "accounting"
+    _write_json(
+        accounting / "account_epoch.json",
+        {"reset_at": "2026-01-01", "initial_capital": 200000.0, "epoch_id": "epoch_a"},
+    )
+    _write_json(
+        accounting / "account_snapshot_last.json",
+        {
+            "status": "ok",
+            "as_of_date": "2026-01-03",
+            "cash": 200100.0,
+            "current_portfolio_value": 200100.0,
+            "seat_cash_by_id": {
+                trader_type: 45000.0 for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+            },
+            "positions": {},
+            "evidence": {
+                "prices_used": {},
+                "account_epoch_initial_capital_seed": {"initial_capital": 200000.0},
+            },
+        },
+    )
+    _append_jsonl(
+        accounting / "account_events.jsonl",
+        [
+            {
+                "event_id": "buy1",
+                "event_time": "2026-01-02T09:30:00",
+                "type": "fill",
+                "payload": {
+                    "source_scope": "official_team_plan",
+                    "source_epoch_id": "epoch_a",
+                    "source_plan_identity": "official_team_plan|/app/reports/trader_plans|default|2026-01-01",
+                    "symbol": "AAA",
+                    "side": "buy",
+                    "quantity": 100.0,
+                    "price": 10.0,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                },
+            },
+            {
+                "event_id": "sell1",
+                "event_time": "2026-01-03T09:30:00",
+                "type": "fill",
+                "payload": {
+                    "source_scope": "official_team_plan",
+                    "source_epoch_id": "epoch_a",
+                    "source_plan_identity": "official_team_plan|/app/reports/trader_plans|default|2026-01-02",
+                    "symbol": "AAA",
+                    "side": "sell",
+                    "quantity": 200.0,
+                    "price": 10.5,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                },
+            },
+        ],
+    )
+    _write_json(
+        accounting / "seat_ledger_last.json",
+        {
+            "schema_version": 1,
+            "as_of_date": "2026-01-03",
+            "status": "ok",
+            "seats": {
+                trader_type: {
+                    "cash": 0.0,
+                    "reserved_cash": 0.0,
+                    "deployable_cash": 0.0,
+                    "positions": {},
+                }
+                for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+            },
+            "symbol_ownership": {},
+        },
+    )
+
+    report = build_accounting_health_report(tmp_path)
+
+    assert report["status"] == "fail"
+    assert "official_fill_oversell_detected" in report["failures"]
+    assert report["summary"]["official_fill_oversell_count"] == 1
+    assert report["oversells"][0]["symbol"] == "AAA"
