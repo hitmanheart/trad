@@ -19,7 +19,7 @@ from zservices.trading.trading_plan_generation_shared import (
     FORMAL_DEFAULT_PLAN_FILE,
     FORMAL_FINAL_PLAN_FILE,
     describe_workflow_plan_file,
-    resolve_existing_formal_team_plan_path,
+    resolve_workflow_visible_formal_team_plan_path,
 )
 
 
@@ -208,13 +208,13 @@ def _resolve_today_workflow_plan_source_dir(
 ) -> tuple[str | None, Path | None]:
     expected_today_dir = plan_root / today_str
     if expected_today_dir.exists() and expected_today_dir.is_dir():
-        if resolve_existing_formal_team_plan_path(expected_today_dir, include_baseline=True) is not None:
+        if resolve_workflow_visible_formal_team_plan_path(expected_today_dir) is not None:
             return today_str, expected_today_dir
 
     for source_as_of_date, source_dir in reversed(_iter_workflow_plan_date_dirs(plan_root)):
         if source_as_of_date >= today_str:
             continue
-        if resolve_existing_formal_team_plan_path(source_dir, include_baseline=True) is None:
+        if resolve_workflow_visible_formal_team_plan_path(source_dir) is None:
             continue
         if _resolve_next_trading_day_for_display(source_as_of_date) == today_str:
             return source_as_of_date, source_dir
@@ -372,7 +372,7 @@ def _build_formal_plan_status_for_as_of_date(
         }
     plan_dir = plan_root / day
     formal_plan_path = (
-        resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+        resolve_workflow_visible_formal_team_plan_path(plan_dir)
         if plan_dir.exists() and plan_dir.is_dir()
         else None
     )
@@ -396,7 +396,7 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
     status_dir = resolved_plan_dir if resolved_plan_dir is not None else (plan_root / "__missing_today_plan__")
     baseline_path = status_dir / FORMAL_BASELINE_PLAN_FILE
     final_path = status_dir / FORMAL_FINAL_PLAN_FILE
-    formal_plan_path = resolve_existing_formal_team_plan_path(status_dir, include_baseline=True)
+    formal_plan_path = resolve_workflow_visible_formal_team_plan_path(status_dir)
 
     baseline_exists = baseline_path.exists()
     final_exists = final_path.exists()

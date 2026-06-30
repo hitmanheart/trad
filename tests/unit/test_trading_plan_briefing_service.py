@@ -1115,3 +1115,40 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     )
     assert (tmp_path / "runtime_data" / "test" / "trading_plan_brief_last.json").exists()
     assert not (tmp_path / "runtime_data" / "trading_plan_brief_last.json").exists()
+
+
+def test_trading_plan_briefing_input_sources_expose_governed_final_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    as_of = "2026-03-03"
+    write_json(
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
+        {
+            "trading_plan": {
+                "orders": [{"symbol": "600001.SH", "target_position": 0.2}],
+                "total_value": 1000,
+                "status": "ok",
+                "reason": "ready",
+            }
+        },
+    )
+    write_json(
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_governed_final.json",
+        {
+            "trading_plan": {
+                "orders": [{"symbol": "600001.SH", "target_position": 0.18}],
+                "total_value": 1000,
+                "status": "ok",
+                "reason": "ready",
+            }
+        },
+    )
+
+    out = generate_trading_plan_briefing_report(as_of_date=as_of, write=False)
+
+    assert str(out["input_sources"]["trading_plan_governed_final"]).endswith(
+        f"reports/trader_plans/{as_of}/trading_plan_governed_final.json"
+    )
+    assert "trading_plan_governed_default" not in out["input_sources"]

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 from zui.pages import trade_switches_page as trade_switches_page_module
@@ -14,6 +16,7 @@ from zui.pages.trade_switches_page import (
     _build_runtime_fact_rows,
     _build_switch_rows,
     _get_raw_config,
+    _load_latest_default_plan,
 )
 
 
@@ -120,3 +123,27 @@ def test_get_raw_config_logs_warning_and_falls_back_on_failure() -> None:
 
     assert out == {}
     mock_warning.assert_called_once_with("读取 raw config 失败: %s", error)
+
+
+def test_load_latest_default_plan_skips_baseline_only_day(tmp_path: Path, monkeypatch) -> None:
+    reports_root = tmp_path / "reports" / "trader_plans"
+    baseline_only = reports_root / "2026-06-28"
+    baseline_only.mkdir(parents=True, exist_ok=True)
+    (baseline_only / "trading_plan_baseline.json").write_text(
+        json.dumps({"trading_plan": {"status": "ok"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    formal_day = reports_root / "2026-06-27"
+    formal_day.mkdir(parents=True, exist_ok=True)
+    (formal_day / "trading_plan_final.json").write_text(
+        json.dumps({"trading_plan": {"status": "ok", "orders": []}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(tmp_path)
+
+    day, plan, _status = _load_latest_default_plan()
+
+    assert day == "2026-06-27"
+    assert isinstance(plan, dict)

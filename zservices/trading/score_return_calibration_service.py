@@ -27,6 +27,9 @@ from typing import Any, Protocol
 import pandas as pd
 
 from zservices.governance.version_control import get_git_commit_hash
+from zservices.trading.trading_plan_generation_shared import (
+    resolve_current_formal_team_plan_path,
+)
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "score_return_calibration_last.json"
@@ -105,7 +108,12 @@ def _clamp01(x: float) -> float:
 
 def _plan_path_for(*, plan_root: Path, window_end: str, trader_type: str) -> Path:
     if str(trader_type) == "default":
-        return plan_root / str(window_end) / "trading_plan_default.json"
+        day_dir = plan_root / str(window_end)
+        if _is_official_like_plan_root(plan_root):
+            resolved = resolve_current_formal_team_plan_path(day_dir)
+            if resolved is not None:
+                return resolved
+        return day_dir / "trading_plan_default.json"
     return plan_root / str(window_end) / f"trading_plan_{str(trader_type)}.json"
 
 

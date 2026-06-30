@@ -39,6 +39,13 @@ def _write_plan(path: Path, as_of_date: str) -> None:
     )
 
 
+def _write_final_only_plan(path: Path, as_of_date: str) -> None:
+    _write_json(
+        path / "reports" / "trader_plans" / as_of_date / "trading_plan_final.json",
+        {"window_end": as_of_date, "plan_metadata": {"as_of_date": as_of_date}},
+    )
+
+
 def _write_required_evidence(path: Path, window_end: str) -> None:
     _write_json(path / "runtime_data" / "trading_plan_offline_eval_last.json", {"window_end": window_end})
     _write_json(
@@ -80,6 +87,23 @@ def test_reports_ok_when_required_evidence_matches_latest_plan(tmp_path: Path) -
     assert report["status"] == "ok"
     assert report["summary"]["required_blockers"] == []
     assert report["summary"]["next_refresh_action"]["action"] == "no_action"
+
+
+def test_latest_plan_date_accepts_final_only_current_formal_plan(tmp_path: Path) -> None:
+    _write_final_only_plan(tmp_path, "2026-04-23")
+    _write_required_evidence(tmp_path, "2026-04-23")
+
+    report = generate_evidence_chain_freshness_report(
+        input_root=tmp_path / "runtime_data",
+        output_root=tmp_path / "runtime_data" / "test",
+        reports_root=tmp_path / "reports" / "trader_plans",
+        write=False,
+    )
+
+    assert report["status"] == "ok"
+    assert report["latest_plan_window_end"] == "2026-04-23"
+    latest_plan_asset = _asset_by_key(report, "latest_trading_plan")
+    assert latest_plan_asset["snapshot_path"].endswith("/trading_plan_final.json")
 
 
 def test_default_write_goes_to_runtime_data_test_without_formal_latest(

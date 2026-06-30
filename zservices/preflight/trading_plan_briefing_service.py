@@ -61,7 +61,6 @@ from zservices.preflight.trading_plan_briefing_helpers import (
 from zservices.trading.trading_plan_generation_shared import (
     describe_workflow_plan_file,
     resolve_current_formal_team_plan_path,
-    resolve_existing_formal_team_plan_path,
 )
 
 SCHEMA_VERSION = "trading_plan_brief_v1"
@@ -118,7 +117,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
 def _plan_path(plan_root: Path, as_of_date: str, *, governed: bool = False) -> Path:
     plan_dir = plan_root / str(as_of_date)
     if governed:
-        resolved = resolve_existing_formal_team_plan_path(plan_dir, governed=True)
+        resolved = resolve_current_formal_team_plan_path(plan_dir, governed=True)
         return resolved if resolved is not None else plan_dir / "trading_plan_governed_final.json"
     resolved = resolve_current_formal_team_plan_path(plan_dir)
     return resolved if resolved is not None else plan_dir / "trading_plan_final.json"
@@ -442,7 +441,7 @@ def generate_trading_plan_briefing_report(
                 if governed_plan_path.exists()
                 else None
             ),
-            "trading_plan_governed_default": governed_plan_path.as_posix() if governed_plan_path.exists() else None,
+            "trading_plan_governed_final": governed_plan_path.as_posix() if governed_plan_path.exists() else None,
             "stock_selection_by_trader": (
                 (_RUNTIME_ROOT / _STOCK_SELECTION_HISTORY_DIR / f"{resolved_as_of}_stock_selection_by_trader.json").as_posix()
                 if selection_snapshot is not None
@@ -664,7 +663,6 @@ def generate_trading_plan_briefing_report(
             "team_account_exposure": diagnostics.get("team_account_exposure") if isinstance(diagnostics.get("team_account_exposure"), dict) else {},
         },
     }
-
     if write:
         _safe_write_json(out_last, out)
         stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")

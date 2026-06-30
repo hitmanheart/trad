@@ -13,6 +13,7 @@ from tools.run_rl_periodic_scratch_challenger import (
     _build_selection_artifact_preflight_payload,
     _resolve_algo_overrides_input,
     _resolve_compare_baseline_by_trader,
+    _resolve_completed_same_day_evidence_baseline_by_trader,
     _resolve_continue_overrides_from_run_id_by_trader,
     _resolve_effective_as_of_date,
     _resolve_explicit_compare_baseline_by_trader,
@@ -221,6 +222,48 @@ def test_build_periodic_scratch_challenger_schedule_attaches_selection_artifact_
     assert node["force_continue_source"] == "periodic_scratch_challenger_explicit_continue"
 
 
+def test_build_periodic_scratch_challenger_schedule_does_not_auto_continue_when_only_selection_artifact_and_baseline_are_set() -> None:
+    base = {
+        "stable": {
+            "formal_repeat_runs": 2,
+            "disable_incumbent_continue": False,
+        }
+    }
+
+    out = _build_periodic_scratch_challenger_schedule(
+        base_schedule=base,
+        traders=["stable"],
+        cycle_id="psc_20260630_clean",
+        observation_schema_version=None,
+        stage1_timesteps=None,
+        stage2_timesteps=None,
+        eval_episodes=None,
+        formal_repeat_runs=1,
+        selection_artifact_path_by_trader={
+            "stable": "/app/runtime_data/training_runs/rl_stable_fair/selection_symbols.json"
+        },
+        compare_baseline_run_id_by_trader={"stable": "rl_stable_fair"},
+        compare_baseline_manifest_path_by_trader={"stable": "/app/runtime_data/training_runs/rl_stable_fair/manifest.json"},
+        compare_baseline_artifact_id_by_trader={"stable": "artifact_stable_fair"},
+        compare_baseline_as_of_date_by_trader={"stable": "2026-06-26"},
+        compare_baseline_source_by_trader={"stable": "explicit_run_id"},
+        requested_max_parallel_traders=4,
+        expected_container="scheduler_iofast",
+    )
+
+    node = out["stable"]
+    assert node["formal_repeat_runs"] == 1
+    assert node["selection_artifact_path"] == "/app/runtime_data/training_runs/rl_stable_fair/selection_symbols.json"
+    assert node["compare_baseline_run_id"] == "rl_stable_fair"
+    assert node["compare_baseline_manifest_path"] == "/app/runtime_data/training_runs/rl_stable_fair/manifest.json"
+    assert node["compare_baseline_artifact_id"] == "artifact_stable_fair"
+    assert node["compare_baseline_as_of_date"] == "2026-06-26"
+    assert node["compare_baseline_source"] == "explicit_run_id"
+    assert "force_continue_artifact_id" not in node
+    assert "force_continue_manifest_path" not in node
+    assert "force_continue_source" not in node
+
+
 def test_resolve_compare_baseline_by_trader_reads_registry_as_of_date_and_source(tmp_path: Path, monkeypatch) -> None:
     registry_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
     registry_path.parent.mkdir(parents=True, exist_ok=True)
@@ -383,6 +426,71 @@ def test_build_compare_baseline_mismatch_payload_blocks_old_registry_baseline() 
             "compare_baseline_source": "registry",
         }
     ]
+
+
+def test_resolve_completed_same_day_evidence_baseline_by_trader_prefers_latest_completed_match(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    old_run_dir = repo_root / "runtime_data" / "training_runs" / "rl_trend_same_day_old"
+    new_run_dir = repo_root / "runtime_data" / "training_runs" / "rl_trend_same_day_new"
+    old_run_dir.mkdir(parents=True, exist_ok=True)
+    new_run_dir.mkdir(parents=True, exist_ok=True)
+    (old_run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "run_id": "rl_trend_same_day_old",
+                "trader_type": "trend",
+                "as_of_date": "2026-06-26",
+                "status": "completed",
+                "finished_at_utc": "2026-06-30T05:00:00Z",
+                "metadata": {
+                    "request_purpose": "trend_same_day_current_formal_baseline_evidence",
+                },
+                "stages": {"artifact": {"artifact_id": "artifact_old"}},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (new_run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "run_id": "rl_trend_same_day_new",
+                "trader_type": "trend",
+                "as_of_date": "2026-06-26",
+                "status": "completed",
+                "finished_at_utc": "2026-06-30T06:00:00Z",
+                "metadata": {
+                    "request_purpose": "trend_same_day_current_formal_baseline_evidence",
+                },
+                "stages": {"artifact": {"artifact_id": "artifact_new"}},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(repo_root)
+
+    run_id_map, manifest_path_map, artifact_id_map, as_of_date_map, source_map = (
+        _resolve_completed_same_day_evidence_baseline_by_trader(
+            traders=["trend"],
+            as_of_date="2026-06-26",
+        )
+    )
+
+    assert run_id_map == {"trend": "rl_trend_same_day_new"}
+    assert manifest_path_map == {
+        "trend": "/app/runtime_data/training_runs/rl_trend_same_day_new/manifest.json"
+    }
+    assert artifact_id_map == {"trend": "artifact_new"}
+    assert as_of_date_map == {"trend": "2026-06-26"}
+    assert source_map == {"trend": "auto_same_day_evidence_run"}
 
 
 def test_build_compare_baseline_completion_payload_blocks_running_explicit_baseline(tmp_path: Path, monkeypatch) -> None:
@@ -1265,3 +1373,92 @@ def test_main_allows_completed_same_day_evidence_baseline_run_id_mapping(tmp_pat
     rc = m.main()
 
     assert rc == 0
+
+
+def test_main_auto_uses_completed_same_day_evidence_when_registry_baseline_is_stale(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    tmp_root = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
+    last_path = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger_last.json"
+    base_schedule_path = repo_root / "config" / "training_schedule.json"
+    registry_path = repo_root / "runtime_data" / "trader_rl_incumbent_registry.json"
+    evidence_manifest = repo_root / "runtime_data" / "training_runs" / "rl_trend_same_day_ready" / "manifest.json"
+    base_schedule_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    evidence_manifest.parent.mkdir(parents=True, exist_ok=True)
+    base_schedule_path.write_text(
+        json.dumps({"trend": {"formal_repeat_runs": 2, "disable_incumbent_continue": False}}, ensure_ascii=False, indent=2)
+        + "\n",
+        encoding="utf-8",
+    )
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "incumbents": {
+                    "trend": {
+                        "artifact_id": "artifact_trend_old",
+                        "trader_type": "trend",
+                        "as_of_date": "2026-06-17",
+                        "manifest_path": "/app/runtime_data/training_runs/rl_trend_old/manifest.json",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    evidence_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_trend_same_day_ready",
+                "trader_type": "trend",
+                "as_of_date": "2026-06-26",
+                "status": "completed",
+                "finished_at_utc": "2026-06-30T07:00:00Z",
+                "metadata": {
+                    "request_purpose": "trend_same_day_current_formal_baseline_evidence",
+                },
+                "stages": {"artifact": {"artifact_id": "artifact_trend_same_day"}},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(repo_root)
+    monkeypatch.setattr(m, "_TMP_ROOT", tmp_root)
+    monkeypatch.setattr(m, "_LAST_PATH", last_path)
+    monkeypatch.setattr(m, "_INCUMBENT_REGISTRY_PATH", registry_path)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_periodic_scratch_challenger.py",
+            "--base-schedule-path",
+            str(base_schedule_path),
+            "--trader-types",
+            "trend",
+            "--as-of-date",
+            "2026-06-26",
+            "--dry-run",
+        ],
+    )
+
+    rc = m.main()
+
+    assert rc == 0
+    report_files = list(tmp_root.glob("*.json"))
+    assert report_files
+    payload = json.loads(report_files[0].read_text(encoding="utf-8"))
+    schedule_path = repo_root / payload["generated_schedule_path"]
+    schedule = json.loads(schedule_path.read_text(encoding="utf-8"))
+    trend_node = schedule["trend"]
+    assert trend_node["compare_baseline_run_id"] == "rl_trend_same_day_ready"
+    assert trend_node["compare_baseline_as_of_date"] == "2026-06-26"
+    assert trend_node["compare_baseline_source"] == "auto_same_day_evidence_run"

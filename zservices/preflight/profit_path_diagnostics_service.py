@@ -27,6 +27,9 @@ from zservices.preflight.profit_path_diagnostics_result_builders import (
 from zservices.preflight.style_fit_shadow_report_service import (
     OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
 )
+from zservices.trading.trading_plan_generation_shared import (
+    resolve_current_formal_team_plan_path,
+)
 
 SCHEMA_VERSION = "profit_path_diagnostics_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -81,6 +84,22 @@ def _extract_path(root: Path, path_text: str) -> Path:
     if path.is_absolute():
         return path
     return root / path
+
+
+def _load_formal_plan_readback(plan_root: Path, window_end: str) -> dict[str, Any] | None:
+    if not window_end:
+        return None
+    plan_dir = plan_root / window_end
+    plan_path = resolve_current_formal_team_plan_path(plan_dir)
+    if plan_path is None:
+        return None
+    return _try_read_json(plan_path)
+
+
+def _resolve_formal_plan_readback_path(plan_root: Path, window_end: str) -> Path | None:
+    if not window_end:
+        return None
+    return resolve_current_formal_team_plan_path(plan_root / window_end)
 
 
 def _mean(values: list[float | None]) -> float | None:
@@ -539,6 +558,7 @@ def _load_scene_inputs(
         report = _try_read_json(replay_path)
         selected_window_end = ""
         plan = None
+        plan_path = None
         scene_ref = replay_path.as_posix()
         offline_eval = None
         if isinstance(report, dict):
@@ -547,7 +567,9 @@ def _load_scene_inputs(
             selected_window_end = selected[-1] if selected else ""
             effective_plan_root = str(results.get("effective_plan_root") or "")
             if effective_plan_root and selected_window_end:
-                plan = _try_read_json(_extract_path(Path.cwd(), effective_plan_root) / selected_window_end / "trading_plan_default.json")
+                resolved_plan_root = _extract_path(Path.cwd(), effective_plan_root)
+                plan = _load_formal_plan_readback(resolved_plan_root, selected_window_end)
+                plan_path = _resolve_formal_plan_readback_path(resolved_plan_root, selected_window_end)
             replay = results.get("offline_eval_replay") if isinstance(results.get("offline_eval_replay"), dict) else {}
             items = replay.get("items") if isinstance(replay.get("items"), list) else []
             history_path_text = ""
@@ -572,13 +594,14 @@ def _load_scene_inputs(
             "scene_ref": scene_ref,
             "window_end": selected_window_end,
             "plan_root": _extract_path(Path.cwd(), str((report or {}).get("results", {}).get("effective_plan_root") or "")) if isinstance(report, dict) else None,
+            "plan_path": plan_path,
         }
 
     offline_eval_path = scene_path or (input_root / "trading_plan_offline_eval_last.json")
     offline_eval = _try_read_json(offline_eval_path)
     promotion = _try_read_json(input_root / "promotion_evidence_last.json")
     window_end = str((offline_eval or {}).get("window_end") or "")
-    plan = _try_read_json(reports_root / window_end / "trading_plan_default.json") if window_end else None
+    plan = _load_formal_plan_readback(reports_root, window_end)
     return {
         "offline_eval": offline_eval,
         "promotion": promotion,
@@ -588,6 +611,7 @@ def _load_scene_inputs(
         "scene_ref": offline_eval_path.as_posix(),
         "window_end": window_end,
         "plan_root": reports_root,
+        "plan_path": _resolve_formal_plan_readback_path(reports_root, window_end),
     }
 
 
@@ -610,6 +634,7 @@ def generate_profit_path_diagnostics(
     offline_eval = scene.get("offline_eval") if isinstance(scene.get("offline_eval"), dict) else None
     promotion = scene.get("promotion") if isinstance(scene.get("promotion"), dict) else None
     plan = scene.get("plan") if isinstance(scene.get("plan"), dict) else None
+    plan_path = scene.get("plan_path") if isinstance(scene.get("plan_path"), Path) else None
     plan_payload = plan if isinstance(plan, dict) else {}
     scene_payload = scene.get("scene_payload") if isinstance(scene.get("scene_payload"), dict) else None
 
@@ -758,9 +783,7 @@ def generate_profit_path_diagnostics(
             "paper_trading_last": (input_root / "paper_trading_last.json").as_posix()
             if execution_facts_by_symbol
             else None,
-            "trading_plan_default": (plan_root / window_end / "trading_plan_default.json").as_posix()
-            if plan and window_end and isinstance(plan_root, Path)
-            else None,
+            "trading_plan_default": plan_path.as_posix() if isinstance(plan_path, Path) else None,
         },
     }
 

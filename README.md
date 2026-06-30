@@ -140,10 +140,8 @@
   - 交易计划生成：`zservices/trading/trading_plan_generation_service.py`
   - 离线评估：`zservices/trading/trading_plan_offline_evaluation_service.py`（执行语义：`backtest/engine/real_daily_backtest.py`，T+1 open 强防 lookahead）
   - 交易计划文件读法（重要，防脑裂）
-    - 当前正式计划：`reports/trader_plans/<as_of>/trading_plan_final.json`
-    - 当前正式入口别名：`reports/trader_plans/<as_of>/trading_plan_default.json`
-    - 前夜基础计划：`reports/trader_plans/<as_of>/trading_plan_baseline.json`
-    - 人话：`default` 只是“当前正式计划入口别名”，不是第三类业务计划；`baseline` 只代表基础计划，不得被正式简报、正式复盘案卷、正式开关页误读成 current formal。
+    - 运行时入口矩阵：`docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
+    - 人话：正式 current、workflow-visible、research-only 的边界统一只认这份矩阵；README 不再重复维护同一套文件读法。
   - 组合层证据（facts-only，便于"为什么敢加仓/为什么要收缩仓位"）
     - Score->Return 校准（把分数对齐到扣费后期望收益 + 不确定性）：`runtime_data/score_return_calibration_last.json`
       - Horizon 成熟口径：Bayes/Kelly 只消费已经走完、样本达标、未过期的历史 horizon；`60d` 未成熟不得硬阻断 `5d/20d` 的 shadow/paper 验证，禁止偷看未来。
@@ -338,7 +336,7 @@
     - 交易计划：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
     - D1/D2 护栏：`runtime_data/d1d2_evidence_chain_last.json`
     - 本地行情预检：`runtime_data/local_market_data_preflight_last.json`（计划生成过程中写入）
-    - 页面/人工读板口径补充：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_default.json` 只回答“当前正式计划文件是否存在”；`data_cache/data_update_history/*trader_plan_export*.json` 只回答“当日日工作流/补跑任务是否成功”。两者必须分开读；若出现“正式计划文件已存在，但当日日工作流主任务失败”，页面必须明确标成“后补恢复”或“任务失败待核对”，不得直接当成“今日正式计划缺失”。
+    - 页面/人工读板口径补充：交易计划正式 current / workflow-visible / research-only 文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；`data_cache/data_update_history/*trader_plan_export*.json` 只回答“当日日工作流/补跑任务是否成功”。两者必须分开读；若出现“正式 current 计划已存在，但当日日工作流主任务失败”，页面必须明确标成“后补恢复”或“任务失败待核对”，不得直接当成“今日正式计划缺失”。
   - 周末证据链（scheduled-only；未运行时可能不存在）：
     - 离线评估（sun 04:10）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
     - TradeGate 对照（每月 1 日 04:30）：`runtime_data/trade_gate_offline_compare_last.json`（+ history）

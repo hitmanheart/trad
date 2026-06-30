@@ -44,6 +44,7 @@
 ### 评价、回放和只读诊断
 
 - 入口地图：`docs/howto/evaluation_entrypoints.md`
+- 交易计划运行时入口矩阵：`docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
 - Bayes 维护：`docs/howto/bayes_evidence_maintenance.md`
 - 人话：执行命令、隔离目录和 replay/readout 工具地图不应塞回项目总契约。
 
@@ -74,7 +75,7 @@
 | `12. Strategy monitoring facts` | 364 | `RL_MAINLINE_GUIDE.md`、`MODEL_VERSION_REGISTRY.md`、评估 howto | 暂不删正文；保留正式/只读边界 |
 | `13. 训练/优化/回测验证` | 279 | `RL_TRAINING_GOVERNANCE.md`、`RL_MAINLINE_GUIDE.md` | 暂不删正文；默认训练 pack、reward/observation 边界仍被测试和代码引用 |
 | `0.0E1 出货风险 research-only / formal-candidate 契约边界` | 236 | `DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md`、`evaluation_entrypoints.md` | 已完成主契约摘要化；专题文档已压成状态矩阵，`S轨` 已退役归档 |
-| `2. 日常闭环的信号/计划统一入口` | 81 | `evaluation_entrypoints.md`、`repo_entrypoints.md` | 保留主文件摘要，细节优先迁 howto |
+| `2. 日常闭环的信号/计划统一入口` | 81 | `evaluation_entrypoints.md`、`repo_entrypoints.md`、`TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md` | 保留主文件摘要，current formal / workflow-visible / research-only 细节已迁矩阵文档 |
 | `0.0F1 INDEX_MINUTE_30M 退役契约` | 12 | `DATA_STORAGE_AND_METADATA_GOVERNANCE.md` | 已完成摘要化；主契约只保留退役 marker、专题链接和禁止恢复红线 |
 | `2.2 仲裁权重 SSOT` | 70 | `TEAM_DECISION_FUSION_GUIDE.md`、`evaluation_entrypoints.md` | 暂保留，涉及 Team 权重和 carry-forward 边界 |
 

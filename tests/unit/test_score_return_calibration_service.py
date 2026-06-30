@@ -105,6 +105,25 @@ def _write_default_plan(plan_root: Path, *, window_end: str) -> None:
     )
 
 
+def _write_final_plan(plan_root: Path, *, window_end: str) -> None:
+    d = plan_root / str(window_end)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "trading_plan_final.json").write_text(
+        json.dumps(
+            {
+                "signals": [
+                    {"symbol": "AAA.SZ", "policy_entry_score": 0.90},
+                    {"symbol": "BBB.SZ", "policy_entry_score": 0.10},
+                ]
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
 def _official_plan_root(tmp_path: Path) -> Path:
     return tmp_path / "runtime_data" / "reset_archives" / "trading_reset_demo" / "reports__trader_plans"
 
@@ -325,6 +344,54 @@ def test_score_return_calibration_uses_governed_history_plan_root_only(
     assert str(roots.get("2026-02-01")).endswith("runtime_data/reset_archives/trading_reset_demo/reports__trader_plans")
     assert int(counts.get("history_governed_safe") or 0) == 1
     assert "input_fallback" not in counts
+
+
+def test_score_return_calibration_accepts_final_only_for_official_like_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import score_return_calibration_service as m
+
+    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
+    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
+
+    hist_dir = tmp_path / "offline_eval_history"
+    plan_root = _official_plan_root(tmp_path)
+    _write_offline_eval_history_stub(
+        hist_dir,
+        window_end="2026-02-01",
+        plan_root=str(plan_root),
+        evidence_mode="replay_weekly",
+    )
+    _write_final_plan(plan_root, window_end="2026-02-01")
+
+    import config.unified_config_v2 as uc
+
+    class _BT:
+        commission = 0.0
+        slippage = 0.0
+
+    monkeypatch.setattr(uc, "get_backtest_config", lambda: _BT())
+
+    rep = m.generate_score_return_calibration_report(
+        inputs=m.ScoreReturnCalibrationInputs(
+            offline_eval_history_dir=str(hist_dir),
+            plan_root=str(plan_root),
+            trader_types=["default"],
+            horizons_days=[5],
+            retention_days=365,
+            min_total_samples=2,
+            min_samples_per_bucket=1,
+            max_age_days=9999,
+        ),
+        write=False,
+        calendar=_FakeCalendar(),
+        data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
+    )
+
+    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    assert str(diag.get("status")) == "success"
+    assert int(diag.get("n_samples_total") or 0) == 2
 
 
 def test_score_return_calibration_rejects_research_history_plan_root_for_governed(

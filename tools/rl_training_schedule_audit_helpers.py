@@ -13,6 +13,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
+
 __all__ = [
     '_role_contract_fields_for_trader',
     '_build_role_observation_fit_audit',
@@ -493,7 +495,8 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
 def _training_plan_path_for(*, plan_root: Path, as_of_date: str, trader_type: str) -> Path:
     day_dir = Path(plan_root) / str(as_of_date)
     if str(trader_type or "").strip() == "default":
-        return day_dir / "trading_plan_default.json"
+        resolved = resolve_current_formal_team_plan_path(day_dir)
+        return resolved if resolved is not None else (day_dir / "trading_plan_default.json")
     return day_dir / f"trading_plan_{str(trader_type).strip()}.json"
 
 

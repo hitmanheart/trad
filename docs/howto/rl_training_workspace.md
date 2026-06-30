@@ -184,12 +184,12 @@
     - 若 `orders_count=0` 且确有风控硬阻断证据，当前期望 code：`risk_hard_limits_blocked_no_order`
     - 只有没有这类证据时，才应继续看到：`low_conviction_or_no_valid_order`
   - 看计划证据
-    - `reports/trader_plans/<as_of_date>/trading_plan_default.json`
+    - 交易计划 current formal / workflow-visible / research-only 文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
     - 重点看：`diagnostics.risk_hard_limits`、`trader_evidence.seat_state_snapshot_summary_by_trader`
   - 不得把"正确的风控停手"误说成"模型没用"。
 
 - 观察点 5：seat 现金视图兜底只在缺位时生效
-  - 看 `reports/trader_plans/<as_of_date>/trading_plan_default.json`
+  - 看交易计划正式 current 计划（文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`）
     - 重点看：`trader_evidence.seat_state_snapshot_summary_by_trader.<seat>.evidence_source_summary.deployable_cash_source`
   - 当前只允许在 named seat 缺失 ledger 行时，回退到：
     - `team_seat_budget.deployable_cash_limit_value`

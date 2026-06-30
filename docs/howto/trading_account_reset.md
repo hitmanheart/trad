@@ -249,7 +249,8 @@
     - 4 个 trader 无旧持仓残留
     - 不应继续看到旧 symbol ownership
 - **计划验收**
-  - 新生成的 `reports/trader_plans/<新日期>/trading_plan_default.json`
+  - 新生成的正式 current 计划
+    - 文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
     - 应基于空仓新账户生成
   - 如果 reset 当日真实选股快照尚未出现：
     - `trading_account_reset_initial_export.status = waiting_for_stock_selection_snapshot`

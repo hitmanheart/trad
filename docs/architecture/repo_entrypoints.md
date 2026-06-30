@@ -42,6 +42,7 @@
 - 当前专题治理补充入口：
   - `docs/architecture/EXCEPTION_HANDLING_GOVERNANCE.md`
   - `docs/architecture/LOGGING_GOVERNANCE.md`
+  - `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
   - `docs/architecture/TRADE_GATE_GOVERNANCE.md`
   - `docs/howto/add_new_data_type_checklist.md`
   - `docs/quality/testing_workflow.md`

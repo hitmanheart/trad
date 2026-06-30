@@ -17,8 +17,7 @@ from typing import Any
 import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
-from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
-from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+from tests.unit.zservices.trader_plan_export_test_helpers import build_trader_plan_export_task
 
 
 class _Scheduler:
@@ -111,12 +110,12 @@ def test_execute_trader_plan_export_prefers_explicit_snapshot_paths_over_complet
         _fake_collect_plan_files,
     )
 
-    task = DataUpdateTask(
+    task = build_trader_plan_export_task(
         task_id="plan_snapshot_priority",
-        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
-        metadata={
-            "as_of_date": "2026-05-08",
-            "plan_output_root": "reports/trader_plans",
+        as_of_date="2026-05-08",
+        plan_output_root="reports/trader_plans",
+        accounting_health_gate_enabled=False,
+        extra_metadata={
             "stock_selection_snapshot_paths": {"runtime_history": str(snapshot_path).replace("\\", "/")},
         },
     )

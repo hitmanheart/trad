@@ -23,9 +23,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
 )
 
-# 正式入口兼容文件：当前主链仍维护写入，但不再当第三类业务计划解释。
 FORMAL_DEFAULT_PLAN_FILE = "trading_plan_default.json"
-FORMAL_GOVERNED_DEFAULT_PLAN_FILE = "trading_plan_governed_default.json"
 
 # 当前正式语义：只保留 baseline -> final 两层。
 FORMAL_FINAL_PLAN_FILE = "trading_plan_final.json"
@@ -790,7 +788,7 @@ def date_minus_days(date_str: str, *, days: int) -> str:
 
 def formal_team_plan_file_candidates(*, governed: bool = False, include_baseline: bool = False) -> list[str]:
     names = (
-        [FORMAL_GOVERNED_DEFAULT_PLAN_FILE, FORMAL_GOVERNED_TEAM_PLAN_FILE]
+        [FORMAL_GOVERNED_TEAM_PLAN_FILE]
         if governed
         else [FORMAL_DEFAULT_PLAN_FILE, FORMAL_TEAM_PLAN_FILE]
     )
@@ -807,7 +805,7 @@ def formal_team_plan_file_candidates(*, governed: bool = False, include_baseline
 
 def formal_team_plan_path(path: str | Path, *, governed: bool = False) -> Path:
     root = Path(str(path))
-    name = FORMAL_GOVERNED_DEFAULT_PLAN_FILE if governed else FORMAL_DEFAULT_PLAN_FILE
+    name = FORMAL_GOVERNED_TEAM_PLAN_FILE if governed else FORMAL_DEFAULT_PLAN_FILE
     return root / name
 
 
@@ -843,6 +841,62 @@ def resolve_current_formal_team_plan_path(
         governed=governed,
         include_baseline=False,
     )
+
+
+def resolve_workflow_visible_formal_team_plan_path(path: str | Path) -> Path | None:
+    """Resolve the workflow-visible formal-team plan artifact.
+
+    Notes:
+    - workflow-visible means the history/status view may still surface
+      `trading_plan_baseline.json` when final/default is missing, because the
+      workflow has already produced a same-day or T+1 visible plan artifact.
+    - this helper must not be used by formal current-plan consumers.
+    """
+    return resolve_existing_formal_team_plan_path(
+        path,
+        governed=False,
+        include_baseline=True,
+    )
+
+
+def iter_official_historical_team_plan_paths(
+    root: str | Path,
+    *,
+    min_as_of_date: str | None = None,
+    include_baseline: bool = False,
+) -> list[Path]:
+    """List existing official historical formal-team plans under a date-root.
+
+    Notes:
+    - This helper is for official historical readback only. It must not be used
+      as a substitute for current-formal resolution.
+    - When `min_as_of_date` is provided, only date dirs on/after that day are
+      considered. This is useful after account epoch reset, where earlier formal
+      plan history is no longer relevant to the current formal account lane.
+    """
+    base = Path(str(root))
+    if not base.exists() or not base.is_dir():
+        return []
+    out: list[Path] = []
+    min_day = str(min_as_of_date or "").strip()
+    for day_dir in sorted((p for p in base.iterdir() if p.is_dir()), key=lambda p: p.name):
+        day = str(day_dir.name or "").strip()
+        if len(day) != 10:
+            continue
+        try:
+            datetime.strptime(day, "%Y-%m-%d")
+        except ValueError:
+            continue
+        if min_day and day < min_day:
+            continue
+        resolved = resolve_existing_formal_team_plan_path(
+            day_dir,
+            governed=False,
+            include_baseline=include_baseline,
+        )
+        if resolved is not None:
+            out.append(resolved)
+    return out
 
 
 def plan_path_for(output_dir: str, trader_type: str | None) -> str:
@@ -1089,14 +1143,6 @@ def describe_workflow_plan_file(file_name: str) -> dict[str, Any]:
             "sort_priority": 3,
             "display_label": f"{name}｜governed final｜只读对照",
             "compat_mode": "readonly_shadow",
-        }
-    if name == FORMAL_GOVERNED_DEFAULT_PLAN_FILE:
-        return {
-            "file_name": name,
-            "role": "legacy_governed_default_shadow",
-            "sort_priority": 4,
-            "display_label": f"{name}｜历史 governed default（已退役兼容）",
-            "compat_mode": "legacy_readonly_shadow",
         }
     if name.startswith("trading_plan_baseline_") and name.endswith(".json"):
         trader_label = name[len("trading_plan_baseline_") : -len(".json")]
@@ -1698,6 +1744,7 @@ __all__ = [
     "_resolve_generation_runtime_helpers",
     "_resolve_plan_output_paths",
     "_resolve_plan_generation_targets",
+    "resolve_workflow_visible_formal_team_plan_path",
     "_safe_float",
     "_snapshot_positions_symbol_count",
     "_to_jsonable",

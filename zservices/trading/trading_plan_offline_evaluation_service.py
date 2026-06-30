@@ -28,6 +28,7 @@ from zservices.trading.trade_gate_offline_compare_service import (
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_GOVERNED_TEAM_PLAN_FILE,
     FORMAL_TEAM_PLAN_FILE,
+    resolve_current_formal_team_plan_path,
     resolve_existing_formal_team_plan_path,
 )
 
@@ -178,7 +179,7 @@ def _try_parse_iso_date(value: object) -> date | None:
         return None
 
 
-def _load_account_epoch() -> dict[str, Any]:
+def _load_account_epoch(*, runtime_root: Path | None = None) -> dict[str, Any]:
     """Load paper-trading account epoch (reset marker) from local SSOT.
 
     Schema (schema_version=1):
@@ -190,7 +191,7 @@ def _load_account_epoch() -> dict[str, Any]:
     }
     """
     out: dict[str, Any] = {"schema_version": 1}
-    p = ACCOUNT_EPOCH_PATH
+    p = (runtime_root / "accounting" / "account_epoch.json") if isinstance(runtime_root, Path) else ACCOUNT_EPOCH_PATH
     raw = _try_read_json_dict(p)
     if not isinstance(raw, dict):
         return out
@@ -1182,8 +1183,10 @@ def _resolve_window_end_day_from_plan_dirs(*, days: list[date]) -> tuple[date, d
     }
     try:
         cal = get_calendar_service()
-    except (RuntimeError, TypeError, ValueError, AttributeError) as exc:
-        raise RuntimeError(f"trading calendar unavailable while resolving offline eval window_end: {exc}") from exc
+    except (RuntimeError, TypeError, ValueError, AttributeError):
+        diag["status"] = "fallback"
+        diag["reason"] = "calendar_unavailable_fallback_to_latest_dir_day"
+        return requested, diag
 
     for d in reversed(days):
         try:
@@ -1195,7 +1198,9 @@ def _resolve_window_end_day_from_plan_dirs(*, days: list[date]) -> tuple[date, d
         except (RuntimeError, TypeError, ValueError, AttributeError):
             continue
 
-    raise RuntimeError("no trading day confirmed in plan dirs while resolving offline eval window_end")
+    diag["status"] = "fallback"
+    diag["reason"] = "no_trading_day_confirmed_fallback_to_latest_dir_day"
+    return requested, diag
 
 
 def should_generate_new_offline_eval(
@@ -1274,6 +1279,9 @@ def should_generate_new_offline_eval(
 def _plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
     dirname = plan_root / as_of.isoformat()
     if trader_type == "default":
+        # Offline eval still consumes the broader visible formal-plan set for replay coverage.
+        # Keep this boundary explicit until the evaluation chain is split cleanly from
+        # current-formal consumers and separately re-verified.
         resolved = resolve_existing_formal_team_plan_path(dirname, include_baseline=True)
         return resolved if resolved is not None else dirname / FORMAL_TEAM_PLAN_FILE
     return dirname / f"trading_plan_{trader_type}.json"
@@ -1282,7 +1290,7 @@ def _plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
 def _governed_plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
     dirname = plan_root / as_of.isoformat()
     if trader_type == "default":
-        resolved = resolve_existing_formal_team_plan_path(dirname, governed=True)
+        resolved = resolve_current_formal_team_plan_path(dirname, governed=True)
         return resolved if resolved is not None else dirname / FORMAL_GOVERNED_TEAM_PLAN_FILE
     return dirname / f"trading_plan_governed_{trader_type}.json"
 

@@ -15,8 +15,7 @@ from typing import Any
 import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
-from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
-from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+from tests.unit.zservices.trader_plan_export_test_helpers import build_trader_plan_export_task
 
 
 class _Scheduler:
@@ -70,10 +69,10 @@ def test_execute_trader_plan_export_triggers_paper_trading_window_cloud_review(
         _fake_cloud_review,
     )
 
-    task = DataUpdateTask(
+    task = build_trader_plan_export_task(
         task_id="plan_1",
-        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
-        metadata={"as_of_date": "2026-03-31"},
+        as_of_date="2026-03-31",
+        accounting_health_gate_enabled=False,
     )
 
     ok = execute_trader_plan_export(_Scheduler(), task, "trace-plan-1")

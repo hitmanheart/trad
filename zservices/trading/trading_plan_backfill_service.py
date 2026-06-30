@@ -15,6 +15,7 @@ from typing import Any
 
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
+from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
 DEFAULT_BACKFILL_TRADER_TYPES: tuple[str, ...] = (
     "default",
@@ -50,7 +51,8 @@ def _detect_latest_day_under(plan_root: Path) -> date:
 def plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
     day_dir = plan_root / as_of.isoformat()
     if str(trader_type) == "default":
-        return day_dir / "trading_plan_default.json"
+        resolved = resolve_current_formal_team_plan_path(day_dir)
+        return resolved if resolved is not None else (day_dir / "trading_plan_default.json")
     return day_dir / f"trading_plan_{trader_type}.json"
 
 

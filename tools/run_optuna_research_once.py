@@ -153,6 +153,13 @@ _RL_PRIMARY_STYLE_BAND_BY_TRADER = {
     "opportunistic": "band_10d",
     "explorer": "band_20d",
 }
+_RESEARCH_COMPARE_ALIGNMENT_MODE = "formal-current"
+_RESEARCH_COMPARE_FAIRNESS_WINDOW_DAYS = 25
+_RESEARCH_COMPARE_WINDOW_SAMPLING = "latest_only"
+_RESEARCH_COMPARE_REPLAY_MODE = "rebuild_all_with_current_incumbents"
+_RESEARCH_COMPARE_ROLLING_RECENT_WINDOW_DAYS = 40
+_RESEARCH_COMPARE_ROLLING_WINDOW_DAYS = 20
+_RESEARCH_COMPARE_PLAN_COVERAGE_REQUIRED = 1.0
 _RL_STYLE_BAND_RANGES = {
     "band_10d": (8, 12),
     "band_20d": (18, 22),
@@ -541,6 +548,15 @@ def _safe_float_or_none(value: object) -> float | None:
     return float(value) if isinstance(value, (int, float)) else None
 
 
+def _dedupe_reason_tags(values: list[object]) -> list[str]:
+    out: list[str] = []
+    for value in values:
+        text = str(value or "").strip()
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
 def _safe_ratio(numerator: object, denominator: object) -> float | None:
     num = _safe_float_or_none(numerator)
     den = _safe_float_or_none(denominator)
@@ -644,6 +660,199 @@ def _resolve_formal_quality_metrics(
         "buy_partial_fill_ratio": partial_fill_ratio,
         "buy_lot_size_blocked_count_mean": lot_blocked_count,
         "buy_lot_size_blocked_ratio": lot_blocked_ratio,
+    }
+
+
+def _build_compare_contract(
+    *,
+    as_of_date: str,
+    compare_baseline_run_id: str,
+    compare_baseline_manifest_path: str,
+    compare_baseline_as_of_date: str,
+    compare_baseline_source: str,
+) -> dict[str, Any]:
+    return {
+        "alignment_mode": _RESEARCH_COMPARE_ALIGNMENT_MODE,
+        "same_window_required": True,
+        "same_account_snapshot_required": True,
+        "fairness_window_days": int(_RESEARCH_COMPARE_FAIRNESS_WINDOW_DAYS),
+        "fairness_window_sampling": _RESEARCH_COMPARE_WINDOW_SAMPLING,
+        "fairness_replay_mode": _RESEARCH_COMPARE_REPLAY_MODE,
+        "plan_coverage_ratio_required": float(_RESEARCH_COMPARE_PLAN_COVERAGE_REQUIRED),
+        "money_primary_metric": "rolling_20d_profitability_after_fee_p50",
+        "money_primary_metric_semantics": "recent_40d_rolling_20d_after_fee_p50",
+        "money_primary_recent_window_days": int(_RESEARCH_COMPARE_ROLLING_RECENT_WINDOW_DAYS),
+        "money_primary_rolling_window_days": int(_RESEARCH_COMPARE_ROLLING_WINDOW_DAYS),
+        "money_secondary_metric": "25d_total_return",
+        "money_secondary_window_days": int(_RESEARCH_COMPARE_FAIRNESS_WINDOW_DAYS),
+        "window_end": str(as_of_date or ""),
+        "compare_baseline_run_id": str(compare_baseline_run_id or ""),
+        "compare_baseline_manifest_path": str(compare_baseline_manifest_path or ""),
+        "compare_baseline_as_of_date": str(compare_baseline_as_of_date or ""),
+        "compare_baseline_source": str(compare_baseline_source or ""),
+    }
+
+
+def _build_research_artifact_namespace(
+    *,
+    scope: str,
+    experiment_root: Path,
+    trader_type: str,
+    study_id: str = "",
+    trial_number: int | None = None,
+    runtime_dir: str = "",
+    training_run_id: str = "",
+    as_of_date: str = "",
+) -> dict[str, Any]:
+    out = {
+        "scope": str(scope),
+        "experiment_root": _normalize_path(experiment_root),
+        "study_id": str(study_id or ""),
+        "trader_type": str(trader_type or ""),
+        "as_of_date": str(as_of_date or ""),
+    }
+    if trial_number is not None:
+        out["trial_number"] = int(trial_number)
+    if runtime_dir:
+        out["runtime_dir"] = str(runtime_dir)
+    if training_run_id:
+        out["training_run_id"] = str(training_run_id)
+    return out
+
+
+def _classify_failure_bucket(reason: str) -> str:
+    normalized = str(reason or "").strip().lower()
+    if not normalized or normalized == "accepted":
+        return "accepted"
+    if "compare_summary" in normalized or "compare_" in normalized:
+        return "compare_contract"
+    if "fill" in normalized or "blocked" in normalized or "lot_size" in normalized or "execution" in normalized:
+        return "execution_friction"
+    if "holding" in normalized or "style_band" in normalized:
+        return "style_alignment"
+    if "drawdown" in normalized:
+        return "risk_guard"
+    if "quality_gate" in normalized or "evidence_gate" in normalized:
+        return "evidence_or_quality_gate"
+    if (
+        "profitability" in normalized
+        or "after_fee" in normalized
+        or "rolling_20d" in normalized
+        or "risk_adjusted_return" in normalized
+    ):
+        return "money_quality"
+    if "runtime" in normalized or "training_failed" in normalized or "exception" in normalized:
+        return "runtime_failure"
+    return "other"
+
+
+def _build_runtime_failure_breakdown(*, error: str, stage: str) -> dict[str, Any]:
+    primary_reason = str(stage or "runtime_failure")
+    reason_tags = _dedupe_reason_tags([primary_reason, str(error or "runtime_failure")])
+    return {
+        "status": "runtime_failed",
+        "primary_reason": primary_reason,
+        "business_bucket": "runtime_failure",
+        "reason_tags": reason_tags,
+        "stage": str(stage or ""),
+        "error": str(error or ""),
+    }
+
+
+def _build_trial_failure_breakdown(
+    *,
+    hard_prune: dict[str, Any],
+    secondary_acceptance: dict[str, Any],
+    holding_alignment: dict[str, Any],
+    drawdown_guard: dict[str, Any],
+    quality_metrics: dict[str, Any],
+    quality_gate_passed: bool,
+    evidence_gate_passed: bool,
+) -> dict[str, Any]:
+    if not quality_gate_passed:
+        primary_reason = "quality_gate_failed"
+        reason_tags = [primary_reason]
+        status = "blocked"
+    elif not evidence_gate_passed:
+        primary_reason = "evidence_gate_failed"
+        reason_tags = [primary_reason]
+        status = "blocked"
+    elif hard_prune:
+        primary_reason = str(hard_prune.get("reason") or hard_prune.get("status") or "hard_pruned")
+        reason_tags = [primary_reason]
+        status = "hard_pruned"
+    elif bool(secondary_acceptance.get("accepted")):
+        primary_reason = "accepted"
+        reason_tags = [primary_reason]
+        status = "accepted"
+    else:
+        quality_guard = (
+            secondary_acceptance.get("quality_guard")
+            if isinstance(secondary_acceptance.get("quality_guard"), dict)
+            else {}
+        )
+        failed_checks = list(quality_guard.get("failed_checks") or []) if isinstance(quality_guard, dict) else []
+        holding_status = str(holding_alignment.get("status") or "").strip()
+        drawdown_reason = (
+            str(drawdown_guard.get("reason") or "").strip()
+            if isinstance(drawdown_guard, dict) and not bool(drawdown_guard.get("accepted"))
+            else ""
+        )
+        reason_tags = list(failed_checks)
+        if holding_status and holding_status != "aligned":
+            reason_tags.append(f"holding_alignment_{holding_status}")
+        if drawdown_reason:
+            reason_tags.append(drawdown_reason)
+        fill_ratio = _safe_float_or_none(quality_metrics.get("buy_fill_ratio_total_mean"))
+        blocked_ratio = _safe_float_or_none(quality_metrics.get("buy_blocked_ratio"))
+        profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
+        rolling_20d = _safe_float_or_none(quality_metrics.get("rolling_20d_profitability_after_fee"))
+        if fill_ratio is not None and fill_ratio < _FORMAL_GATE_MARGIN_V3_FILL_RATIO_FLOOR:
+            reason_tags.append("low_fill_ratio")
+        if blocked_ratio is not None and blocked_ratio > _FORMAL_QUALITY_GUARD_V2_BLOCKED_RATIO_CEILING:
+            reason_tags.append("high_blocked_ratio")
+        if profitability_after_fee is not None and profitability_after_fee < 0.0:
+            reason_tags.append("after_fee_negative")
+        if rolling_20d is not None and rolling_20d < 0.0:
+            reason_tags.append("rolling20_negative")
+        reason_tags = _dedupe_reason_tags(reason_tags)
+        primary_reason = reason_tags[0] if reason_tags else "secondary_acceptance_not_passed"
+        status = "blocked"
+    reason_tags = _dedupe_reason_tags(reason_tags)
+    return {
+        "status": status,
+        "primary_reason": primary_reason,
+        "business_bucket": _classify_failure_bucket(primary_reason),
+        "reason_tags": reason_tags,
+        "observed": {
+            "profitability_after_fee": _safe_float_or_none(quality_metrics.get("profitability_after_fee")),
+            "rolling_20d_profitability_after_fee": _safe_float_or_none(
+                quality_metrics.get("rolling_20d_profitability_after_fee")
+            ),
+            "buy_fill_ratio_total_mean": _safe_float_or_none(quality_metrics.get("buy_fill_ratio_total_mean")),
+            "buy_blocked_ratio": _safe_float_or_none(quality_metrics.get("buy_blocked_ratio")),
+        },
+    }
+
+
+def _summarize_trial_failure_breakdown(trial_records: list[dict[str, Any]]) -> dict[str, Any]:
+    status_counts: dict[str, int] = {}
+    primary_reason_counts: dict[str, int] = {}
+    business_bucket_counts: dict[str, int] = {}
+    for record in list(trial_records or []):
+        status = str(record.get("status") or "").strip() or "unknown"
+        status_counts[status] = int(status_counts.get(status) or 0) + 1
+        breakdown = record.get("failure_breakdown") if isinstance(record.get("failure_breakdown"), dict) else {}
+        primary_reason = str(breakdown.get("primary_reason") or "").strip()
+        business_bucket = str(breakdown.get("business_bucket") or "").strip()
+        if primary_reason:
+            primary_reason_counts[primary_reason] = int(primary_reason_counts.get(primary_reason) or 0) + 1
+        if business_bucket:
+            business_bucket_counts[business_bucket] = int(business_bucket_counts.get(business_bucket) or 0) + 1
+    return {
+        "status_counts": status_counts,
+        "primary_reason_counts": primary_reason_counts,
+        "business_bucket_counts": business_bucket_counts,
     }
 
 
@@ -1063,6 +1272,7 @@ def _build_running_summary_payload(
     n_trials: int,
     timeout_sec: int | None,
     schedule_mode: str,
+    as_of_date: str,
     window_days: int,
     window_size: int,
     curriculum_alignment: dict[str, Any],
@@ -1100,12 +1310,20 @@ def _build_running_summary_payload(
         best_trial_record,
         best_trial_selection_reason,
     ) = _select_best_trials(trial_records=list(trial_records))
+    compare_contract = _build_compare_contract(
+        as_of_date=str(as_of_date or ""),
+        compare_baseline_run_id=str(compare_baseline_run_id or ""),
+        compare_baseline_manifest_path=str(compare_baseline_manifest_path or ""),
+        compare_baseline_as_of_date=str(compare_baseline_as_of_date or ""),
+        compare_baseline_source=str(compare_baseline_source or ""),
+    )
     return {
         "schema_version": _MANIFEST_VERSION,
         "status": str(status),
         "generated_at_utc": _utc_now_iso(),
         "study_id": str(study_id),
         "trader_type": str(trader_type),
+        "as_of_date": str(as_of_date or ""),
         "direction": str(direction),
         "param_section": str(section),
         "param_target": str(param_target),
@@ -1121,6 +1339,7 @@ def _build_running_summary_payload(
         "window_days": int(window_days),
         "window_size": int(window_size),
         "curriculum_alignment": dict(curriculum_alignment),
+        "compare_contract": compare_contract,
         "stage1_timesteps": int(stage1_timesteps),
         "stage2_timesteps": int(stage2_timesteps),
         "eval_episodes": int(eval_episodes),
@@ -1142,6 +1361,7 @@ def _build_running_summary_payload(
         "failed_trial_count": int(len(failed_trials)),
         "pruned_trial_count": int(len(pruned_trials)),
         "best_trial": dict(best_trial_record or {}),
+        "best_trial_failure_breakdown": dict((best_trial_record or {}).get("failure_breakdown") or {}),
         "best_objective_trial": dict(best_objective_trial_record or {}),
         "best_trial_selection_reason": str(best_trial_selection_reason),
         "best_params": dict((best_trial_record or {}).get("params_effective") or (best_trial_record or {}).get("params_requested") or {}),
@@ -1158,6 +1378,14 @@ def _build_running_summary_payload(
         "best_value": float(best_trial_record.get("objective_value")) if best_trial_record else None,
         "caught_error": str(caught_error or ""),
         "abort_reason": str(abort_reason or ""),
+        "artifact_namespace": _build_research_artifact_namespace(
+            scope="optuna_study",
+            experiment_root=experiment_root,
+            trader_type=str(trader_type),
+            study_id=str(study_id),
+            as_of_date=str(as_of_date or ""),
+        ),
+        "trial_failure_breakdown_summary": _summarize_trial_failure_breakdown(list(trial_records)),
         "artifacts": {
             "experiment_root": _normalize_path(experiment_root),
             "study_storage_path": _normalize_path(storage_path),
@@ -1185,6 +1413,7 @@ def _build_manifest_payload_from_summary(
     secondary_acceptance_mode: str,
     normalized_study_tag: str,
     write_last_pointer: bool,
+    as_of_date: str,
     window_days: int,
     window_size: int,
     curriculum_alignment: dict[str, Any],
@@ -1209,6 +1438,7 @@ def _build_manifest_payload_from_summary(
         "generated_at_utc": str(summary["generated_at_utc"]),
         "study_id": str(study_id),
         "trader_type": str(trader_type),
+        "as_of_date": str(as_of_date or ""),
         "direction": str(direction),
         "param_section": str(section),
         "param_target": str(param_target),
@@ -1221,6 +1451,7 @@ def _build_manifest_payload_from_summary(
         "window_days": int(window_days),
         "window_size": int(window_size),
         "curriculum_alignment": dict(curriculum_alignment),
+        "compare_contract": dict(summary.get("compare_contract") or {}),
         "candidate_file": _normalize_path(normalized_candidate_file) if normalized_candidate_file is not None else "",
         "selection_artifact_path": (
             _normalize_path(normalized_selection_artifact_path)
@@ -1233,6 +1464,7 @@ def _build_manifest_payload_from_summary(
         "compare_baseline_as_of_date": str(compare_baseline_as_of_date or ""),
         "compare_baseline_source": str(compare_baseline_source or ""),
         "best_trial": dict(summary.get("best_trial") or {}),
+        "best_trial_failure_breakdown": dict(summary.get("best_trial_failure_breakdown") or {}),
         "best_objective_trial": dict(summary.get("best_objective_trial") or {}),
         "best_trial_selection_reason": str(summary.get("best_trial_selection_reason") or ""),
         "best_params": dict(summary.get("best_params") or {}),
@@ -1244,6 +1476,8 @@ def _build_manifest_payload_from_summary(
         "completed_trial_count": int(summary.get("completed_trial_count") or 0),
         "failed_trial_count": int(summary.get("failed_trial_count") or 0),
         "pruned_trial_count": int(summary.get("pruned_trial_count") or 0),
+        "artifact_namespace": dict(summary.get("artifact_namespace") or {}),
+        "trial_failure_breakdown_summary": dict(summary.get("trial_failure_breakdown_summary") or {}),
         "study_storage_path": _normalize_path(storage_path),
         "summary_path": _normalize_path(summary_path),
         "trials_path": _normalize_path(trials_path),
@@ -1711,6 +1945,7 @@ def _extract_objective_snapshot(
         "training_mode": str(meta.get("training_mode") or ""),
         "manifest_metrics_compare": dict(compare),
         "result_eval_metrics": dict(eval_metrics),
+        "quality_metrics": dict(quality_metrics),
         "holding_alignment": holding_alignment,
         "drawdown_guard": drawdown_guard,
         "secondary_acceptance": secondary_acceptance,
@@ -1895,6 +2130,7 @@ def run_optuna_research_once(
             n_trials=int(n_trials),
             timeout_sec=timeout_sec,
             schedule_mode=str(schedule_mode),
+            as_of_date=str(normalized_as_of_date),
             window_days=int(window_days),
             window_size=int(window_size),
             curriculum_alignment=dict(curriculum_alignment),
@@ -1936,6 +2172,7 @@ def run_optuna_research_once(
             secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
             normalized_study_tag=str(normalized_study_tag),
             write_last_pointer=bool(write_last_pointer),
+            as_of_date=str(normalized_as_of_date),
             window_days=int(window_days),
             window_size=int(window_size),
             curriculum_alignment=dict(curriculum_alignment),
@@ -2089,6 +2326,26 @@ def run_optuna_research_once(
                     "schedule_overrides_requested": dict(schedule_overrides),
                     "error": str(result.get("error") or "training_failed"),
                     "runtime_dir": _normalize_path(trial_runtime_root),
+                    "artifact_namespace": _build_research_artifact_namespace(
+                        scope="optuna_trial",
+                        experiment_root=experiment_root,
+                        trader_type=str(trader_type),
+                        study_id=str(study_id),
+                        trial_number=int(getattr(trial, "number", 0) or 0),
+                        runtime_dir=_normalize_path(trial_runtime_root),
+                        as_of_date=str(normalized_as_of_date),
+                    ),
+                    "compare_contract": _build_compare_contract(
+                        as_of_date=str(normalized_as_of_date),
+                        compare_baseline_run_id=str(normalized_compare_baseline_run_id),
+                        compare_baseline_manifest_path=str(normalized_compare_baseline_manifest_path),
+                        compare_baseline_as_of_date=str(normalized_compare_baseline_as_of_date),
+                        compare_baseline_source=str(normalized_compare_baseline_source),
+                    ),
+                    "failure_breakdown": _build_runtime_failure_breakdown(
+                        error=str(result.get("error") or "training_failed"),
+                        stage="training_job_failed",
+                    ),
                 }
             )
             _write_running_artifacts(status="running", caught_error=str(result.get("error") or "training_failed"))
@@ -2117,10 +2374,57 @@ def run_optuna_research_once(
                     "training_manifest_path": str(result.get("manifest_path") or ""),
                     "training_history_path": str(result.get("history_path") or ""),
                     "runtime_dir": _normalize_path(trial_runtime_root),
+                    "artifact_namespace": _build_research_artifact_namespace(
+                        scope="optuna_trial",
+                        experiment_root=experiment_root,
+                        trader_type=str(trader_type),
+                        study_id=str(study_id),
+                        trial_number=int(getattr(trial, "number", 0) or 0),
+                        runtime_dir=_normalize_path(trial_runtime_root),
+                        training_run_id=str(result.get("run_id") or ""),
+                        as_of_date=str(normalized_as_of_date),
+                    ),
+                    "compare_contract": _build_compare_contract(
+                        as_of_date=str(normalized_as_of_date),
+                        compare_baseline_run_id=str(normalized_compare_baseline_run_id),
+                        compare_baseline_manifest_path=str(normalized_compare_baseline_manifest_path),
+                        compare_baseline_as_of_date=str(normalized_compare_baseline_as_of_date),
+                        compare_baseline_source=str(normalized_compare_baseline_source),
+                    ),
+                    "failure_breakdown": _build_runtime_failure_breakdown(
+                        error=str(exc),
+                        stage="objective_snapshot_extract_failed",
+                    ),
                 }
             )
             _write_running_artifacts(status="running", caught_error=str(exc))
             raise
+        quality_metrics = (
+            snapshot.get("quality_metrics")
+            if isinstance(snapshot.get("quality_metrics"), dict)
+            else {}
+        )
+        failure_breakdown = _build_trial_failure_breakdown(
+            hard_prune=snapshot.get("hard_prune") if isinstance(snapshot.get("hard_prune"), dict) else {},
+            secondary_acceptance=(
+                snapshot.get("secondary_acceptance")
+                if isinstance(snapshot.get("secondary_acceptance"), dict)
+                else {}
+            ),
+            holding_alignment=(
+                snapshot.get("holding_alignment")
+                if isinstance(snapshot.get("holding_alignment"), dict)
+                else {}
+            ),
+            drawdown_guard=(
+                snapshot.get("drawdown_guard")
+                if isinstance(snapshot.get("drawdown_guard"), dict)
+                else {}
+            ),
+            quality_metrics=dict(quality_metrics),
+            quality_gate_passed=bool(snapshot.get("quality_gate_passed")),
+            evidence_gate_passed=bool(snapshot.get("evidence_gate_passed")),
+        )
         trial_record = {
             "trial_number": int(getattr(trial, "number", 0) or 0),
             "status": "completed",
@@ -2145,10 +2449,30 @@ def run_optuna_research_once(
             "training_run_id": str(result.get("run_id") or ""),
             "training_manifest_path": str(result.get("manifest_path") or ""),
             "training_history_path": str(result.get("history_path") or ""),
+            "quality_metrics": dict(quality_metrics),
             "holding_alignment": dict(snapshot.get("holding_alignment") or {}),
+            "drawdown_guard": dict(snapshot.get("drawdown_guard") or {}),
             "secondary_acceptance": dict(snapshot.get("secondary_acceptance") or {}),
             "objective_components": dict(snapshot.get("objective_components") or {}),
             "runtime_dir": _normalize_path(trial_runtime_root),
+            "artifact_namespace": _build_research_artifact_namespace(
+                scope="optuna_trial",
+                experiment_root=experiment_root,
+                trader_type=str(trader_type),
+                study_id=str(study_id),
+                trial_number=int(getattr(trial, "number", 0) or 0),
+                runtime_dir=_normalize_path(trial_runtime_root),
+                training_run_id=str(result.get("run_id") or ""),
+                as_of_date=str(normalized_as_of_date),
+            ),
+            "compare_contract": _build_compare_contract(
+                as_of_date=str(normalized_as_of_date),
+                compare_baseline_run_id=str(normalized_compare_baseline_run_id),
+                compare_baseline_manifest_path=str(normalized_compare_baseline_manifest_path),
+                compare_baseline_as_of_date=str(normalized_compare_baseline_as_of_date),
+                compare_baseline_source=str(normalized_compare_baseline_source),
+            ),
+            "failure_breakdown": failure_breakdown,
         }
         hard_prune = snapshot.get("hard_prune") if isinstance(snapshot.get("hard_prune"), dict) else {}
         if hard_prune:
@@ -2204,6 +2528,7 @@ def run_optuna_research_once(
         n_trials=int(n_trials),
         timeout_sec=timeout_sec,
         schedule_mode=str(schedule_mode),
+        as_of_date=str(normalized_as_of_date),
         window_days=int(window_days),
         window_size=int(window_size),
         curriculum_alignment=dict(curriculum_alignment),
@@ -2250,6 +2575,7 @@ def run_optuna_research_once(
         secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
         normalized_study_tag=str(normalized_study_tag),
         write_last_pointer=bool(write_last_pointer),
+        as_of_date=str(normalized_as_of_date),
         window_days=int(window_days),
         window_size=int(window_size),
         curriculum_alignment=dict(curriculum_alignment),

@@ -13,8 +13,10 @@ import logging
 from types import SimpleNamespace
 
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
-from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
-from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+from tests.unit.zservices.trader_plan_export_test_helpers import (
+    apply_basic_trader_plan_export_monkeypatches,
+    build_trader_plan_export_task,
+)
 
 
 class _Scheduler:
@@ -25,25 +27,9 @@ class _Scheduler:
 
 
 def _prepare_common_monkeypatches(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "zservices.preflight.local_data_coverage_service.ensure_local_stock_daily_covers_trading_day_window",
-        lambda **kwargs: {"status": "ok", "excluded_symbols": []},
-    )
-    monkeypatch.setattr(
-        "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
-        lambda self, as_of_date: {"source": "test", "equity": 100000.0},
-    )
-    monkeypatch.setattr(
-        "zservices.preflight.paper_trading_feedback_service.generate_paper_trading_feedback_report",
-        lambda **kwargs: {"status": "ok"},
-    )
-    monkeypatch.setattr(
-        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._persist_trader_plan_summary_snapshot",
-        lambda *args, **kwargs: None,
-    )
-    monkeypatch.setattr(
-        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._write_summary_csv",
-        lambda **kwargs: "reports/trader_plans/2026-03-31/summary.csv",
+    apply_basic_trader_plan_export_monkeypatches(
+        monkeypatch,
+        summary_csv_path="reports/trader_plans/2026-03-31/summary.csv",
     )
 
 
@@ -108,10 +94,11 @@ def test_execute_trader_plan_export_refreshes_held_action_score_shadow(tmp_path,
         },
     )
 
-    task = DataUpdateTask(
+    task = build_trader_plan_export_task(
         task_id="plan_held_ok",
-        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
-        metadata={"as_of_date": "2026-03-31", "plan_output_root": "reports/trader_plans"},
+        as_of_date="2026-03-31",
+        plan_output_root="reports/trader_plans",
+        accounting_health_gate_enabled=False,
     )
 
     ok = execute_trader_plan_export(_Scheduler(), task, "trace-held-1")
@@ -165,10 +152,11 @@ def test_execute_trader_plan_export_held_action_refresh_failure_does_not_block_m
         lambda **kwargs: (_ for _ in ()).throw(RuntimeError("formal candidate evidence boom")),
     )
 
-    task = DataUpdateTask(
+    task = build_trader_plan_export_task(
         task_id="plan_held_fail",
-        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
-        metadata={"as_of_date": "2026-03-31", "plan_output_root": "reports/trader_plans"},
+        as_of_date="2026-03-31",
+        plan_output_root="reports/trader_plans",
+        accounting_health_gate_enabled=False,
     )
 
     ok = execute_trader_plan_export(_Scheduler(), task, "trace-held-2")

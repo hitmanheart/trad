@@ -21,7 +21,7 @@ from zinfra.logging import get_logger
 from zservices.governance.service_orchestrator import ServiceOrchestrator
 from zservices.trading.trading_plan_generation_shared import (
     formal_team_plan_file_candidates,
-    resolve_existing_formal_team_plan_path,
+    resolve_current_formal_team_plan_path,
 )
 
 from .defaults import resolve_history_dir
@@ -63,7 +63,7 @@ def _resolve_distribution_t_track_pre_open_as_of_date(*, reference_date: str) ->
     if not requested:
         return None
     plan_root = Path("reports") / "trader_plans"
-    today_plan = resolve_existing_formal_team_plan_path(plan_root / requested, include_baseline=True)
+    today_plan = resolve_current_formal_team_plan_path(plan_root / requested)
     return requested if today_plan is not None else None
 
 
@@ -89,7 +89,7 @@ class DataUpdateSchedulerCoreMixin:
                 _resolve_epoch_reset_day,
             )
 
-            reset_day = _resolve_epoch_reset_day(_load_account_epoch())
+            reset_day = _resolve_epoch_reset_day(_load_account_epoch(runtime_root=Path("runtime_data")))
             return str(reset_day).strip() if reset_day else None
         except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS:
             return None
@@ -672,7 +672,7 @@ class DataUpdateSchedulerCoreMixin:
                 )
                 return
             plan_dir = _build_distribution_t_track_pre_open_plan_dir(as_of_date=as_of_date)
-            formal_plan_path = resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+            formal_plan_path = resolve_current_formal_team_plan_path(plan_dir)
             if formal_plan_path is None:
                 logger.info(
                     "跳过 T轨 09:00 盘前修订: 当日 formal plan 不存在 [as_of_date=%s, dir=%s]",

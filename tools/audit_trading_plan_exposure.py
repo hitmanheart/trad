@@ -16,6 +16,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
+
 
 def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
     try:
@@ -124,7 +126,7 @@ def audit_trading_plan_exposure(
     # Only consider days that have default plan (team plan). This keeps semantics clean.
     day_dirs: list[Path] = []
     for p in sorted([x for x in root.iterdir() if x.is_dir()]):
-        if (p / "trading_plan_default.json").exists():
+        if resolve_current_formal_team_plan_path(p) is not None:
             day_dirs.append(p)
 
     if not day_dirs:
@@ -142,7 +144,9 @@ def audit_trading_plan_exposure(
 
     for ddir in day_dirs:
         day = ddir.name
-        payload = _try_read_json_dict(ddir / "trading_plan_default.json") or {}
+        plan_path = resolve_current_formal_team_plan_path(ddir)
+        payload = _try_read_json_dict(plan_path) if isinstance(plan_path, Path) else None
+        payload = payload or {}
         diagnostics = _as_dict(payload.get("diagnostics"))
         me = _extract_market_env(diagnostics)
         pol = _extract_trading_policy(diagnostics)

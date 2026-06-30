@@ -2515,6 +2515,95 @@ def test_rl_training_runtime_manifest_records_candidate_snapshot_facts(tmp_path:
     assert (selection.get("candidate_snapshot_trader_counts") or {}).get("stable") == 2
 
 
+def test_rl_training_runtime_reused_selection_artifact_inherits_candidate_snapshot_facts(tmp_path: Path) -> None:
+    data_root, runtime_dir, symbols_eff = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=["000001.SZ", "000002.SZ", "000003.SZ"],
+        candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
+    reused_run_dir = runtime_dir / "training_runs" / "reused_run"
+    reused_run_dir.mkdir(parents=True, exist_ok=True)
+    reused_selection_path = reused_run_dir / "selection_symbols.json"
+    reused_selection_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "run_id": "reused_run",
+                "trader_type": "stable",
+                "as_of_date": "2026-03-26",
+                "selection_mode": "sampled",
+                "candidate_snapshot_path": "/app/runtime_data/candidate_symbols_by_trader__partial_stable__demo.json",
+                "candidate_snapshot_name": "candidate_symbols_by_trader__partial_stable__demo.json",
+                "candidate_snapshot_as_of_date": "2026-03-26",
+                "candidate_snapshot_requested_traders": ["stable"],
+                "candidate_snapshot_trader_counts": {"stable": 2},
+                "candidate_generation_version_id": "baseline",
+                "candidate_snapshot_history_suffix": "partial_stable__demo",
+                "candidate_snapshot_is_partial": True,
+                "broad_symbols": ["000001.SZ", "000002.SZ"],
+                "broad_train_symbols": ["000001.SZ"],
+                "holdout_symbols": ["000002.SZ"],
+                "fine_symbols": ["000001.SZ", "000002.SZ"],
+                "fine_selection_policy": {
+                    "mode": "candidate_order_prefix_then_seeded_backfill",
+                    "preserve_candidate_order": True,
+                    "priority_ratio": 0.2,
+                    "min_ordered_count": 48,
+                    "ordered_prefix_target": 72,
+                    "backfill_shuffle": True,
+                    "max_loaded": 360,
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    latest_candidate_snapshot_path = runtime_dir / "candidate_symbols_by_trader.json"
+    latest_candidate_snapshot_path.write_text(
+        json.dumps(
+            {
+                "request": {"as_of_date": "2026-06-29", "trader_types": ["stable"]},
+                "candidate_symbols_by_trader": {"stable": ["000001.SZ", "000002.SZ"]},
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    metadata = _build_training_runtime_metadata(
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols_eff,
+        extra_metadata={
+            "stage1_timesteps": 32,
+            "stage2_timesteps": 16,
+            "seed": 123,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "selection_artifact_path": str(reused_selection_path),
+        },
+    )
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata=metadata,
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    selection = manifest.get("selection") if isinstance(manifest, dict) else {}
+    selection_artifact_path = Path(str((manifest.get("metadata") or {}).get("selection_artifact_path") or ""))
+    artifact = json.loads(selection_artifact_path.read_text(encoding="utf-8"))
+
+    assert str(selection.get("candidate_snapshot_as_of_date") or "") == "2026-03-26"
+    assert str(selection.get("candidate_snapshot_name") or "") == "candidate_symbols_by_trader__partial_stable__demo.json"
+    assert str(artifact.get("candidate_snapshot_as_of_date") or "") == "2026-03-26"
+    assert str(artifact.get("selection_reuse_artifact_path") or "").endswith("/runtime_data/training_runs/reused_run/selection_symbols.json")
+
+
 @pytest.mark.parametrize("trader_type", ["opportunistic", "explorer"])
 def test_rl_training_runtime_writes_shadow_artifact_for_trader(tmp_path: Path, trader_type: str) -> None:
     _, _, _, res = _run_training_fixture(

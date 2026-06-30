@@ -562,6 +562,58 @@ def test_trading_plan_page_generate_submits_request_and_reads_plan(tmp_path: Pat
                         mock_render_plan.assert_called_once()
 
 
+def test_trading_plan_page_generate_waits_for_current_formal_plan_instead_of_baseline_only(
+    tmp_path: Path,
+) -> None:
+    plan_root, snapshot_path = prepare_generation_case(tmp_path)
+    day_dir = plan_root / "2026-01-07"
+    default_path = day_dir / "trading_plan_default.json"
+    if default_path.exists():
+        default_path.unlink()
+    (day_dir / "trading_plan_baseline.json").write_text(
+        json.dumps({"trading_plan": {"status": "ok"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    with patch("zui.pages.trading_plan_page.st") as mock_st:
+        configure_generate_page_streamlit(mock_st)
+
+        with patch(
+            "zui.pages.trading_plan_page._load_latest_stock_selection_snapshot",
+            return_value={"_snapshot_path": str(snapshot_path.as_posix())},
+        ):
+            with patch(
+                "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+                return_value={"request_id": "rid_test"},
+            ):
+                with patch(
+                    "zservices.jobs.data_update_scheduler.task_request_inbox.try_read_task_request_receipt",
+                    return_value={
+                        "status": "accepted",
+                        "resolved": {"plan_generation": {"mode": "generate_if_missing"}},
+                    },
+                ):
+                    page = TradingPlanPage()
+                    page._workflow_plan_root = lambda: plan_root  # type: ignore[method-assign]
+
+                    with patch.object(page, "_render_plan") as mock_render_plan:
+                        page._generate_and_display_plan(
+                            plan_date=date(2026, 1, 7),
+                            portfolio={
+                                "total_value": 100000.0,
+                                "available_cash": 100000.0,
+                                "position_value": 0.0,
+                                "current_position_ratio": 0.0,
+                                "positions": {},
+                            },
+                        )
+
+                        mock_render_plan.assert_not_called()
+                        assert mock_st.info.called
+                        info_msgs = [str(call.args[0]) for call in mock_st.info.call_args_list if call.args]
+                        assert any("尚未发现落盘计划文件" in msg for msg in info_msgs)
+
+
 def test_trading_plan_page_generate_can_submit_distribution_t_track_controls(tmp_path: Path) -> None:
     plan_root, snapshot_path = prepare_generation_case(tmp_path)
 
@@ -674,7 +726,7 @@ def test_trading_plan_page_workflow_history_index_prioritizes_default_final_base
     for file_name in [
         "trading_plan_stable.json",
         "trading_plan_baseline_stable.json",
-        "trading_plan_governed_default.json",
+        "trading_plan_governed_final.json",
         "trading_plan_final.json",
         "trading_plan_default.json",
         "trading_plan_baseline.json",
@@ -691,7 +743,7 @@ def test_trading_plan_page_workflow_history_index_prioritizes_default_final_base
         "trading_plan_final.json",
         "trading_plan_baseline.json",
         "trading_plan_default.json",
-        "trading_plan_governed_default.json",
+        "trading_plan_governed_final.json",
         "trading_plan_baseline_stable.json",
         "trading_plan_stable.json",
     ]

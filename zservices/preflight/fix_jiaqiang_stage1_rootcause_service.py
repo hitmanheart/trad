@@ -17,6 +17,13 @@ from typing import Any
 from zservices.trading.trading_plan_generation_service import (
     compute_team_signal_homogeneity,
 )
+from zservices.trading.trading_plan_generation_shared import (
+    iter_official_historical_team_plan_paths,
+)
+from zservices.trading.trading_plan_offline_evaluation_service import (
+    _load_account_epoch,
+    _resolve_epoch_reset_day,
+)
 
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
@@ -147,8 +154,19 @@ def _plan_candidate_sort_key(path: Path) -> tuple[Any, float, str]:
     )
 
 
-def _latest_plan_with_signal_homogeneity(reports_root: Path) -> tuple[dict[str, Any] | None, str]:
-    candidates = sorted(reports_root.glob("*/trading_plan_default.json"), key=_plan_candidate_sort_key, reverse=True)
+def _latest_plan_with_signal_homogeneity(
+    reports_root: Path,
+    *,
+    runtime_root: Path | None = None,
+) -> tuple[dict[str, Any] | None, str]:
+    candidates = sorted(
+        iter_official_historical_team_plan_paths(
+            reports_root,
+            min_as_of_date=_resolve_epoch_reset_day(_load_account_epoch(runtime_root=runtime_root)),
+        ),
+        key=_plan_candidate_sort_key,
+        reverse=True,
+    )
     for path in candidates:
         payload = _try_read_json(path)
         if not isinstance(payload, dict):
@@ -163,10 +181,18 @@ def _latest_plan_with_signal_homogeneity(reports_root: Path) -> tuple[dict[str, 
 def _collect_signal_homogeneity_history(
     reports_root: Path,
     *,
+    runtime_root: Path | None = None,
     keep: int = 24,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    candidates = sorted(reports_root.glob("*/trading_plan_default.json"), key=_plan_candidate_sort_key, reverse=True)
+    candidates = sorted(
+        iter_official_historical_team_plan_paths(
+            reports_root,
+            min_as_of_date=_resolve_epoch_reset_day(_load_account_epoch(runtime_root=runtime_root)),
+        ),
+        key=_plan_candidate_sort_key,
+        reverse=True,
+    )
     for path in candidates:
         payload = _try_read_json(path)
         if not isinstance(payload, dict):
@@ -1115,8 +1141,14 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
     weekly_rollup = _try_read_json(input_root / "stock_selection_quality_weekly_rollup_last.json")
     regime_slice = _try_read_json(input_root / "stock_selection_quality_regime_slice_last.json")
     selector_repair = _try_read_json(input_root / "stock_selector_quality_repair_last.json")
-    latest_plan, latest_plan_path = _latest_plan_with_signal_homogeneity(reports_root)
-    signal_homogeneity_history = _collect_signal_homogeneity_history(reports_root)
+    latest_plan, latest_plan_path = _latest_plan_with_signal_homogeneity(
+        reports_root,
+        runtime_root=input_root,
+    )
+    signal_homogeneity_history = _collect_signal_homogeneity_history(
+        reports_root,
+        runtime_root=input_root,
+    )
 
     quality_section = _build_quality_section(
         quality=quality,

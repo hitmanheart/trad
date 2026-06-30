@@ -85,6 +85,7 @@ from zservices.training.rl_training_runtime_data import (
     _clip_symbol_map_to_recent_window,
     _filter_symbols_for_local_d1_features,  # noqa: F401
     _get_rl_training_prepared_cache_dir,  # noqa: F401
+    _inherit_candidate_snapshot_facts_from_selection_artifact,
     _is_rl_training_prepared_cache_on_slow_filesystem,  # noqa: F401
     _load_candidate_pool,  # noqa: F401
     _load_candidate_snapshot_facts,  # noqa: F401
@@ -1215,6 +1216,10 @@ def run_scheduled_trader_rl_training_job(
     broad_map = dict(selection_runtime["broad_map"])
     broad_stats = dict(selection_runtime["broad_stats"])
     pool_filters = dict(selection_runtime["pool_filters"])
+    candidate_snapshot_facts = _inherit_candidate_snapshot_facts_from_selection_artifact(
+        candidate_snapshot_facts=dict(candidate_snapshot_facts),
+        selection_reuse_effective_path=selection_reuse_effective_path,
+    )
     _record_timing(
         "selection_broad_load",
         selection_total_started,
@@ -1394,6 +1399,14 @@ def run_scheduled_trader_rl_training_job(
         "selection_mode": selection_mode,
         "selection_reuse_run_id": selection_reuse_run_id or None,
         "selection_reuse_artifact_path": (str(selection_reuse_effective_path.as_posix()) if selection_reuse_effective_path is not None else None),
+        "candidate_snapshot_path": str(candidate_snapshot_facts.get("candidate_snapshot_path") or ""),
+        "candidate_snapshot_name": str(candidate_snapshot_facts.get("candidate_snapshot_name") or ""),
+        "candidate_snapshot_as_of_date": str(candidate_snapshot_facts.get("candidate_snapshot_as_of_date") or ""),
+        "candidate_snapshot_requested_traders": list(candidate_snapshot_facts.get("candidate_snapshot_requested_traders") or []),
+        "candidate_snapshot_trader_counts": dict(candidate_snapshot_facts.get("candidate_snapshot_trader_counts") or {}),
+        "candidate_generation_version_id": str(candidate_snapshot_facts.get("candidate_generation_version_id") or ""),
+        "candidate_snapshot_history_suffix": str(candidate_snapshot_facts.get("candidate_snapshot_history_suffix") or ""),
+        "candidate_snapshot_is_partial": bool(candidate_snapshot_facts.get("candidate_snapshot_is_partial")),
         "fine_selection_policy": dict(fine_selection_policy),
         "holdout_ratio": float(_BROAD_HOLDOUT_RATIO),
         "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,

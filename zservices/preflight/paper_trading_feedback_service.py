@@ -17,6 +17,10 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.trading.trading_plan_generation_shared import (
+    resolve_current_formal_team_plan_path,
+)
+
 RUNTIME_DIR = Path("runtime_data")
 PAPER_LAST_DEFAULT = RUNTIME_DIR / "paper_trading_last.json"
 OUT_LAST_DEFAULT = RUNTIME_DIR / "paper_trading_feedback_last.json"
@@ -106,8 +110,8 @@ def _try_compute_recent_plan_coverage(
         missing = 0
         root = Path(pr)
         for d in tail:
-            p = root / str(d) / "trading_plan_default.json"
-            if p.exists():
+            plan_dir = root / str(d)
+            if resolve_current_formal_team_plan_path(plan_dir) is not None:
                 present += 1
             else:
                 missing += 1

@@ -15,6 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
+from zservices.trading.trading_plan_generation_shared import (
+    resolve_current_formal_team_plan_path,
+)
 
 SCHEMA_VERSION = "rl_step_c_system_review_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -140,8 +143,7 @@ def _resolve_smoke_plan_path(*, input_root: Path, field: str) -> Path | None:
     if not date_dirs:
         return None
     latest = sorted(date_dirs, key=lambda item: item.name, reverse=True)[0]
-    candidate = latest / "trading_plan_default.json"
-    return candidate if candidate.exists() else None
+    return resolve_current_formal_team_plan_path(latest)
 
 
 def _extract_shadow_summary(row: dict[str, Any] | None, field: str) -> dict[str, Any] | None:

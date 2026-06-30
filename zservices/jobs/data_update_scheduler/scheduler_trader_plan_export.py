@@ -91,17 +91,14 @@ def _resolve_gate_version_id(metadata: dict[str, Any]) -> str:
 
 def _resolve_account_epoch_reset_day() -> date | None:
     try:
-        raw_path = Path("runtime_data") / "accounting" / "account_epoch.json"
-        if not raw_path.exists():
-            return None
-        raw = json.loads(raw_path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            return None
-        reset_at = str(raw.get("reset_at") or "").strip()
-        if not reset_at:
-            return None
-        return date.fromisoformat(reset_at[:10])
-    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        from zservices.trading.trading_plan_offline_evaluation_service import (
+            _load_account_epoch,
+            _resolve_epoch_reset_day,
+        )
+
+        reset_day = _resolve_epoch_reset_day(_load_account_epoch(runtime_root=Path("runtime_data")))
+        return date.fromisoformat(str(reset_day)) if reset_day else None
+    except (ImportError, OSError, TypeError, ValueError, json.JSONDecodeError):
         return None
 
 

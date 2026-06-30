@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 from zservices.trading.trading_plan_generation_shared import (
     formal_team_plan_file_candidates,
+    resolve_current_formal_team_plan_path,
     resolve_existing_formal_team_plan_path,
 )
 
@@ -282,7 +283,7 @@ class DataUpdateSchedulerSelectionMixin:
                 pass
             plan_output_root = task.metadata.get("plan_output_root") or "reports/trader_plans"
             plan_dir = os.path.join(str(plan_output_root), str(as_of_date))
-            formal_plan_path = resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+            formal_plan_path = resolve_current_formal_team_plan_path(plan_dir)
             if formal_plan_path is None:
                 msg = f"missing formal_team_plan: {plan_dir}"
                 logger.error("[%s] %s", trace_id, msg)

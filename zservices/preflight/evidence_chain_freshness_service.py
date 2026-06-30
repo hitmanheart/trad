@@ -14,6 +14,9 @@ from typing import Any
 from zservices.preflight.profit_path_diagnostics_service import (
     OUT_LAST_RELATIVE_PATH as PROFIT_PATH_OUT_LAST_RELATIVE_PATH,
 )
+from zservices.trading.trading_plan_generation_shared import (
+    resolve_current_formal_team_plan_path,
+)
 
 SCHEMA_VERSION = "evidence_chain_freshness_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -58,8 +61,8 @@ def _latest_plan_date(reports_root: Path) -> tuple[str, str]:
     for item in sorted(reports_root.iterdir(), key=lambda path: path.name):
         if not item.is_dir() or not _is_iso_date(item.name):
             continue
-        plan_path = item / "trading_plan_default.json"
-        if not plan_path.exists():
+        plan_path = resolve_current_formal_team_plan_path(item)
+        if plan_path is None:
             continue
         latest_date = item.name
         latest_path = plan_path.as_posix()

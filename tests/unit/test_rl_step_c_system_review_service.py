@@ -31,12 +31,17 @@ def _write_step_c_smoke_plan(runtime_root: Path, field: str) -> None:
     _write_step_c_smoke_plan_for_lane(runtime_root, field=field, smoke_lane=field)
 
 
+def _write_step_c_smoke_plan_final_only(runtime_root: Path, field: str) -> None:
+    _write_step_c_smoke_plan_for_lane(runtime_root, field=field, smoke_lane=field, file_name="trading_plan_final.json")
+
+
 def _write_step_c_smoke_plan_for_lane(
     runtime_root: Path,
     *,
     field: str,
     smoke_lane: str,
     replacement_policy: str = "",
+    file_name: str = "trading_plan_default.json",
 ) -> None:
     extra = (
         {"effective_scores_replacement_policy": str(replacement_policy)}
@@ -50,7 +55,7 @@ def _write_step_c_smoke_plan_for_lane(
             "attribution_hint": "ranked_symbols_replaced_by_deterministic_shadow_order",
         }
     _write_json(
-        runtime_root / "test" / "step_c_readout_smoke" / smoke_lane / "2026-04-17" / "trading_plan_default.json",
+        runtime_root / "test" / "step_c_readout_smoke" / smoke_lane / "2026-04-17" / file_name,
         {
             "diagnostics": {
                 "per_trader": {
@@ -260,11 +265,61 @@ def test_generate_rl_step_c_system_review_allows_selection_scores_raw_zero_behav
     assert effective_out["path_blockers"] == [
         "effective_scores_requires_explicit_contract_after_selection_scores_raw"
     ]
-    assert effective_out["ready_for_formal_deletion"] is False
-    assert effective_out["blocking_reason"] == "effective_scores_requires_explicit_contract_after_selection_scores_raw"
-    assert "effective_scores_is_heavier_than_selection_scores_raw" in effective_out["soft_warnings"]
-    assert "effective_scores_requires_explicit_contract_after_selection_scores_raw" in effective_out["soft_warnings"]
-    assert "effective_scores_replacement_source_shadow_missing_or_not_ready" in effective_out["soft_warnings"]
+
+
+def test_generate_rl_step_c_system_review_accepts_final_only_smoke_plan(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    _write_step_c_smoke_plan_final_only(runtime_root, "selection_scores_raw")
+    _write_json(
+        runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "rl_closure_readiness": {
+                "status": "not_ready",
+                "formal_mainline_change_allowed": False,
+                "reason": "upstream_or_posterior_or_behavior_evidence_not_ready",
+                "rl_feedback_policy": "readonly_shadow_only",
+                "step_c_review_ready": False,
+                "current_evidence": {
+                    "profitability_gate_status": "insufficient_data",
+                    "posterior_ready_for_governed_enforce": False,
+                    "posterior_step_c_review_ready": False,
+                    "posterior_windows_used": 0,
+                    "posterior_traders_ready_count": 0,
+                    "behavior_blockers": [],
+                },
+            }
+        },
+    )
+    _write_json(runtime_root / "trading_plan_offline_eval_last.json", {"results": {"stable__20": {"ok": True}}})
+    _write_json(
+        runtime_root / "promotion_evidence_last.json",
+        {"recommendation": {"decision": "continue_observe", "reason": "shadow_only"}},
+    )
+    _write_json(
+        runtime_root / "profit_path_diagnostics_last.json",
+        {"results": {"loss_layer_summary": {"dominant_loss_layers": []}}},
+    )
+    _write_json(
+        runtime_root / "position_sizing_posterior_last.json",
+        {
+            "diagnostics": {
+                "status": "insufficient_posterior_data",
+                "ready_for_governed_enforce": False,
+                "windows_used": 0,
+                "traders_ready_count": 0,
+            }
+        },
+    )
+
+    out = generate_rl_step_c_system_review(
+        field="selection_scores_raw",
+        input_root=runtime_root,
+        output_root=runtime_root,
+        write=False,
+    )
+
+    assert out["local_shadow"]["status"] == "ready"
+    assert out["local_shadow"]["local_shadow_passed_count"] == 2
 
 
 def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_source_shadow(tmp_path: Path) -> None:

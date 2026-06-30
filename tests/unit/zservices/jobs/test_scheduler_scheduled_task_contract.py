@@ -135,3 +135,31 @@ def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_skips_wh
     queue = cast(Any, scheduler).task_queues[TaskPriority.LOW]
     assert len(queue) == 0
 
+
+def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_skips_when_only_baseline_exists(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.jobs.data_update_scheduler import scheduler_core_mixin as core_mixin
+
+    class _FakeDate(core_mixin.date):
+        @classmethod
+        def today(cls):  # type: ignore[override]
+            return cls(2026, 1, 19)
+
+    monkeypatch.setattr(core_mixin, "is_daily_scheduler_enabled", lambda: True)
+    monkeypatch.setattr(core_mixin, "date", _FakeDate)
+    monkeypatch.chdir(tmp_path)
+
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-01-19"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / "trading_plan_baseline.json").write_text("{}", encoding="utf-8")
+
+    scheduler = DataUpdateScheduler(
+        config=DataUpdateSchedulerConfig(history_dir=str(tmp_path / "history")),
+    )
+
+    scheduler._create_scheduled_task("distribution_t_track_pre_open_adjustment")
+
+    queue = cast(Any, scheduler).task_queues[TaskPriority.LOW]
+    assert len(queue) == 0

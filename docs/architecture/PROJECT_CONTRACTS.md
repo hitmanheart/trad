@@ -918,6 +918,12 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
         - Contracts MUST live in `zservices/trading/contracts/*` (stable dataclasses + JSON mapping).
         - 业务计划本体 MUST 以 `trading_plan_baseline.json -> trading_plan_final.json` 两层表达。
         - `trading_plan_default.json` MUST 仅作为"当前正式计划入口文件"保留给主链消费者；它不是第三类业务计划。
+        - 读侧 helper 纪律：凡是要读取"当前正式计划"的正式消费者，只能解析 `final/default` 两层；只有工作流历史、页面对照、盘前修订 diff 这类只读工作流视图，才允许把 `baseline` 纳入“可见计划文件”解析范围。
+        - `trading_plan_offline_eval` 回退边界（2026-06-30 起，强约束）：
+          - 优先使用交易日历窗口；若日历不可用，允许回退为 plan-day 窗口，并在产物中显式记录 `window_mode=plan_days_fallback_calendar_unavailable` 或等价原因。
+          - 若请求的 `window_end` 目录不存在，但存在更早的可用计划目录，允许回退到最近可用计划日，并显式记录回退原因；不得静默报成"当前窗口正常可比"。
+          - `_filter_universe_for_calendar_alignment` 属于 facts-only 诊断护栏：可以记录 `universe_dropped`，但不得因为本地行情缺口把整个 candidate universe 过滤为空后直接中断计划评估；若过滤后为空且计划自身仍有候选，允许回退到计划原始 universe，并写明 `universe_filter_fallback` 诊断。
+          - 人话：离线评估可以诚实地说"这段行情数据不完整"，但不能因为诊断护栏过严，把整条计划评估链打塌成空结果。
         - Team fusion MUST be deterministic and based on local SSOT only:
           - Candidate/score SSOT: `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
           - Root latest contract（强约束，防止 smoke 污染正式快照）：
@@ -1062,7 +1068,8 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `trading_plan_default.json` / `trading_plan_governed_final.json` 的订单列表在 `trading_plan.orders`
     - `signals` 是并列证据字段，不得误当真实订单列表
     - 选股 trader 主数据来自 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json -> stock_selection_by_trader`
-  - `trading_plan_governed_final.json` 是当前 governed 对照主文件；历史 `trading_plan_governed_default.json` 只按兼容旧样本理解。实现时必须视为"可选输入"，禁止假设"永远存在"或"根本不存在"。
+  - `trading_plan_governed_final.json` 是当前 governed 对照主文件；历史 `trading_plan_governed_default.json` 已退役并从可再生产物中删除。当前实现不得再读取、展示、依赖或暴露该 legacy 文件。
+  - `trading_plan_brief_last.json.input_sources` 中，governed 主键只允许 `trading_plan_governed_final`；不得再暴露 `trading_plan_governed_default` 兼容别名。
   - 当前正式调度接入位置：
     - `market_env_regime_similarity`：daily workflow 中 `market_env_daily_facts` 之后
     - `trading_plan_brief`：`TRADER_PLAN_EXPORT` 之后

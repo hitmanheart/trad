@@ -12,6 +12,35 @@ def _write_json(path: Path, obj: object) -> None:
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _write_final_only_plan(day: str) -> None:
+    _write_json(
+        Path("reports") / "trader_plans" / day / "trading_plan_final.json",
+        {
+            "window_end": day,
+            "plan_metadata": {
+                "as_of_date": day,
+                "trader_type": "default",
+                "generator_id": "test",
+                "cost_model": {
+                    "model_id": "cn_a_stock_v0",
+                    "commission": 0.00012,
+                    "slippage": 0.0002,
+                    "transaction_cost_rate": 0.00032,
+                    "source": "test",
+                },
+            },
+            "diagnostics": {
+                "universe_exclusions": {"status": "success", "excluded_total": 0, "excluded_by_reason": {}},
+                "executable_orders": {
+                    "status": "success",
+                    "reason": "ok",
+                    "summary": {"status": "success", "reason_code": "ok", "order_count": 0},
+                },
+            },
+        },
+    )
+
+
 def test_d1d2_evidence_chain_ok_but_offline_eval_missing_is_warning(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     as_of = "2026-01-30"
@@ -219,3 +248,29 @@ def test_d1d2_evidence_chain_marks_explicit_non_trading_day_as_readback_only(tmp
     assert resolution.get("status") == "degraded_read_from_explicit_non_trading_day"
     assert resolution.get("resolved_window_end_day") == resolved_as_of
     assert "只回退到目录最新交易日做只读检查" in str(resolution.get("business_read") or "")
+
+
+def test_d1d2_evidence_chain_accepts_final_only_current_formal_plan(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    as_of = "2026-01-30"
+
+    _write_json(
+        Path("runtime_data") / "stock_selection_history" / f"{as_of}_stock_selection_by_trader.json",
+        {
+            "as_of_date": as_of,
+            "universe_exclusions": {"status": "success", "excluded_total": 0, "excluded_by_reason": {}},
+            "stock_selection_by_trader": {"default": {"selected_symbols": ["000001.SZ"], "scores": [0.5]}},
+        },
+    )
+    _write_final_only_plan(as_of)
+
+    report = generate_d1d2_evidence_chain_report(
+        plan_root="reports/trader_plans",
+        offline_eval_last="runtime_data/trading_plan_offline_eval_last.json",
+        as_of_date=as_of,
+        write=False,
+    )
+    issues = summarize_d1d2_evidence_chain_issues(report)
+
+    assert issues["hard_failed"] is False
+    assert report["evidence"]["trading_plan_default"]["path"].endswith("/trading_plan_final.json")

@@ -85,6 +85,54 @@ def test_team_gate_long_window_compare_service_replay_writes_snapshots_without_m
     assert progress.get("stage_input_fingerprint") == "fp_team_gate_replay"
 
 
+def test_team_gate_long_window_compare_load_latest_phase25_note_accepts_final_only_official_history(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.chdir(tmp_path)
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-06-18"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "runtime_data" / "accounting").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "runtime_data" / "accounting" / "account_epoch.json").write_text(
+        json.dumps({"reset_at": "2026-06-18"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (plan_dir / "trading_plan_final.json").write_text(
+        json.dumps(
+            {
+                "diagnostics": {
+                    "phase25_verify_summary": {
+                        "offline_eval_verify_summary": {
+                            "by_trader": {
+                                "stable": {
+                                    "business_readout": {
+                                        "headline": "headline_demo",
+                                        "note": "note_demo",
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    note = m._load_latest_phase25_note(trader_type="stable")
+
+    assert note["found"] is True
+    assert note["latest_plan_date"] == "2026-06-18"
+    assert str(note["path"]).endswith("trading_plan_final.json")
+    assert note["headline"] == "headline_demo"
+    assert note["note"] == "note_demo"
+
+
 def test_team_gate_long_window_compare_service_preset_enables_opportunistic_held_add_experiment_flag(tmp_path) -> None:
     from zservices.trading import team_gate_long_window_compare_service as m
 

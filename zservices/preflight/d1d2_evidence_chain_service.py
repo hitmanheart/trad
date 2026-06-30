@@ -19,6 +19,10 @@ from pathlib import Path
 from typing import Any
 
 from zservices.trading.calendar_service import get_calendar_service
+from zservices.trading.trading_plan_generation_shared import (
+    FORMAL_DEFAULT_PLAN_FILE,
+    resolve_current_formal_team_plan_path,
+)
 
 RUNTIME_DIR = Path("runtime_data")
 _STOCK_SELECTION_HISTORY_DIR = "stock_selection_history"
@@ -224,7 +228,8 @@ def generate_d1d2_evidence_chain_report(
         }
 
     # --- plan artifact ---
-    plan_path = plan_root_p / str(as_of) / "trading_plan_default.json"
+    plan_dir = plan_root_p / str(as_of)
+    plan_path = resolve_current_formal_team_plan_path(plan_dir) or (plan_dir / FORMAL_DEFAULT_PLAN_FILE)
     plan = _try_read_json_dict(plan_path)
     if isinstance(plan, dict):
         diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}

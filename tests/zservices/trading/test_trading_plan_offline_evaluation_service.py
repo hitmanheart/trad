@@ -32,6 +32,23 @@ def test_build_rolling_20d_profitability_from_daily_returns() -> None:
     assert payload["p75"] == pytest.approx(expected)
 
 
+def test_governed_plan_path_for_default_reads_governed_final(tmp_path: Path) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    plan_root = tmp_path / "plans"
+    day_dir = plan_root / "2026-01-02"
+    day_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(day_dir / "trading_plan_governed_final.json", {"kind": "governed_final"})
+
+    resolved = svc._governed_plan_path_for(
+        plan_root=plan_root,
+        as_of=datetime.fromisoformat("2026-01-02T00:00:00").date(),
+        trader_type="default",
+    )
+
+    assert resolved.name == "trading_plan_governed_final.json"
+
+
 def test_replay_signals_with_trading_policy_strategy_skips_policy_when_day_has_no_raw_signals(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

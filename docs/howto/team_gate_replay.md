@@ -22,9 +22,8 @@
 
 - 产物（SSOT）
   - 计划输出（按日）
-    - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_baseline.json`
-    - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_final.json`
-    - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_default.json`（正式入口文件）
+    - 交易计划文件读法统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
+    - 这里默认只把 `trading_plan_default.json` 当正式入口文件来引用，不在本文重复定义 current formal / workflow-visible 边界
     - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_{stable,trend,opportunistic,explorer}.json`
   - 离线评估（周度证据）
     - `runtime_data/trading_plan_offline_eval_last.json`（+ `runtime_data/trading_plan_offline_eval_history/*`）

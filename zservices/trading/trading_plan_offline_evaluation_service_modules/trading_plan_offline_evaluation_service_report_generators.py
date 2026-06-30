@@ -1081,17 +1081,26 @@ def generate_trading_plan_offline_evaluation_report(
         if wed not in days_all:
             available_leq = [d for d in days_all if d <= wed]
             latest_leq = available_leq[-1].isoformat() if available_leq else ""
-            raise RuntimeError(
-                "requested window_end plan day missing: "
-                f"plan_root={plan_root_path} window_end={window_end} latest_available_leq={latest_leq}"
-            )
-        days = [d for d in days_all if d <= wed]
-        window_end_day = wed
-        window_end_resolution = {
-            "requested_window_end": str(window_end),
-            "resolved_window_end_day": wed.isoformat(),
-            "reason": "requested_day_exists",
-        }
+            if not available_leq:
+                raise RuntimeError(
+                    "requested window_end plan day missing: "
+                    f"plan_root={plan_root_path} window_end={window_end} latest_available_leq={latest_leq}"
+                )
+            window_end_day = available_leq[-1]
+            days = [d for d in days_all if d <= window_end_day]
+            window_end_resolution = {
+                "requested_window_end": str(window_end),
+                "resolved_window_end_day": window_end_day.isoformat(),
+                "reason": "fallback_to_latest_available_leq",
+            }
+        else:
+            days = [d for d in days_all if d <= wed]
+            window_end_day = wed
+            window_end_resolution = {
+                "requested_window_end": str(window_end),
+                "resolved_window_end_day": wed.isoformat(),
+                "reason": "requested_day_exists",
+            }
         window_end = window_end_day.isoformat()
     else:
         days = list(days_all)
@@ -1286,7 +1295,8 @@ def generate_trading_plan_offline_evaluation_report(
             trader_types=["default", *trader_types_norm],
         )
 
-    # Calendar is required; offline evaluation must not infer trading windows from plan directories.
+    # Prefer calendar-trading-day windows when available, but fall back to plan-day windows
+    # when calendar facts are unavailable so historical replay/reporting remains usable.
     trading_days: list[str] = []
     calendar_meta: dict[str, Any] = {}
     try:
@@ -1305,20 +1315,21 @@ def generate_trading_plan_offline_evaluation_report(
         calendar_meta = {"error": str(exc)}
         trading_days = []
 
-    if not trading_days:
-        raise RuntimeError(
-            "trading calendar unavailable for offline evaluation report: "
-            f"plan_root={plan_root_path} window_end={window_end}"
-        )
-
     out["calendar"] = calendar_meta
 
     for horizon in horizons_norm:
-        # pick last N trading days ending at window_end
-        days2 = [d for d in trading_days if d <= window_end]
-        if not days2:
-            continue
-        days2 = days2[-horizon:] if len(days2) > horizon else list(days2)
+        if trading_days:
+            days2 = [d for d in trading_days if d <= window_end]
+            if not days2:
+                continue
+            days2 = days2[-horizon:] if len(days2) > horizon else list(days2)
+            window_mode = "calendar_trading_days"
+        else:
+            plan_days_iso = [d.isoformat() for d in days if d.isoformat() <= window_end]
+            if not plan_days_iso:
+                continue
+            days2 = plan_days_iso[-horizon:] if len(plan_days_iso) > horizon else list(plan_days_iso)
+            window_mode = "plan_days_fallback_calendar_unavailable"
         window_start = days2[0]
         window_end2 = days2[-1]
 
@@ -1329,6 +1340,7 @@ def generate_trading_plan_offline_evaluation_report(
                 "horizon": int(horizon),
                 "window_start": window_start,
                 "window_end": window_end2,
+                "window_mode": window_mode,
                 "missing_days": [],
                 # Facts-only plan coverage: missing_days means missing *plan files*
                 # under plan_root, not missing market data.
@@ -1475,6 +1487,14 @@ def generate_trading_plan_offline_evaluation_report(
                     ]
 
             universe = list(filtered_universe)
+            if not universe and per["universe_original"]:
+                universe = list(per["universe_original"])
+                per["universe_filter_fallback"] = {
+                    "applied": True,
+                    "reason": "filtered_universe_empty_fallback_to_plan_universe",
+                    "original_universe_size": int(len(per["universe_original"])),
+                    "dropped_count": int(per.get("universe_dropped_count") or 0),
+                }
             per["universe"] = universe
             per["universe_size"] = int(len(universe))
 
@@ -1577,6 +1597,15 @@ def generate_trading_plan_offline_evaluation_report(
             per["baselines"]["cash"] = _run_safe("CashBaseline", cash_by_date)
             per["baselines"]["equal_weight"] = _run_safe("EqualWeightBaseline", eq_by_date)
             per["candidate"] = _run_safe("TradingPlanSignals", signals_by_date)
+            if isinstance(per.get("candidate"), dict):
+                candidate_metrics = per["candidate"].get("metrics")
+                if isinstance(candidate_metrics, dict):
+                    candidate_metrics["rolling_20d_profitability_after_fee"] = per["candidate"].get(
+                        "rolling_20d_profitability_after_fee"
+                    )
+                    candidate_metrics["rolling_20d_profitability_after_fee_p50"] = per["candidate"].get(
+                        "rolling_20d_profitability_after_fee_p50"
+                    )
 
             if int(per.get("governed_days_present") or 0) > 0:
                 per["candidate_governed"] = _run_safe(

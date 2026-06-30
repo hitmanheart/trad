@@ -18,6 +18,16 @@ def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _write_final_only_plan(root: Path, as_of_date: str) -> None:
+    _write_json(
+        root / "reports" / "trader_plans" / as_of_date / "trading_plan_final.json",
+        {
+            "window_end": as_of_date,
+            "plan_metadata": {"as_of_date": as_of_date},
+        },
+    )
+
+
 def test_paper_trading_feedback_missing_is_not_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -165,3 +175,43 @@ def test_paper_trading_feedback_epoch_reset_cold_start_partial_data_stays_no_dat
     assert out["status"] == "no_data"
     assert out["reason"] == "paper_window_too_short_after_epoch_reset"
     assert out["metrics_basic"]["success"] is False
+
+
+def test_paper_trading_feedback_recent_plan_coverage_accepts_final_only_plan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.preflight.paper_trading_feedback_service import generate_paper_trading_feedback_report
+
+    class _StubCalendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return type("TradingDaysResult", (), {"trading_days": ["2026-01-09", "2026-01-10"]})()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "zservices.trading.calendar_service.get_calendar_service",
+        lambda: _StubCalendar(),
+    )
+    _write_final_only_plan(tmp_path, "2026-01-10")
+    _write_json(
+        tmp_path / "runtime_data" / "paper_trading_last.json",
+        {
+            "run_id": "deadbeef",
+            "generated_at": "2026-02-02T00:00:00Z",
+            "status": "ok",
+            "window_start": "2026-01-01",
+            "window_end": "2026-01-10",
+            "inputs": {"plan_root": "reports/trader_plans"},
+            "result": {
+                "metrics_basic": {"success": True, "total_return": 0.12, "max_drawdown": -0.05},
+                "portfolio_history": [{"date": "2026-01-01"}, {"date": "2026-01-10"}],
+            },
+        },
+    )
+
+    out = generate_paper_trading_feedback_report(write=False)
+
+    summary = out.get("summary")
+    assert isinstance(summary, dict)
+    assert summary["plan_days_present_recent_60d"] == 1
+    assert summary["plan_missing_days_count_recent_60d"] == 1

@@ -45,6 +45,10 @@ from zservices.trading.team_gate_long_window_compare_summary.index_service impor
     make_update_indices,
     utc_now_iso,
 )
+from zservices.trading.trading_plan_generation_shared import (
+    iter_official_historical_team_plan_paths,
+    resolve_current_formal_team_plan_path,
+)
 
 logger = get_logger(__name__)
 
@@ -140,6 +144,14 @@ def _load_json(path: Path) -> dict[str, Any] | None:
         return obj if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError):
         return None
+
+
+def _load_current_formal_account_epoch_reset_at() -> str | None:
+    payload = _load_json(Path("runtime_data") / "accounting" / "account_epoch.json")
+    if not isinstance(payload, dict):
+        return None
+    reset_at = str(payload.get("reset_at") or "").strip()
+    return reset_at[:10] if len(reset_at) >= 10 else None
 
 
 @dataclass
@@ -1330,7 +1342,11 @@ def _build_summary_only_report(
 
 
 def _load_latest_phase25_note(*, trader_type: str) -> dict[str, Any]:
-    candidates = sorted((Path("reports") / "trader_plans").glob("*/trading_plan_default.json"))
+    min_as_of_date = _load_current_formal_account_epoch_reset_at()
+    candidates = iter_official_historical_team_plan_paths(
+        Path("reports") / "trader_plans",
+        min_as_of_date=min_as_of_date,
+    )
     if not candidates:
         return {
             "found": False,
@@ -1648,8 +1664,12 @@ def _max_abs_signal_delta(
 
 
 def _summarize_team_gate_order_sensitivity(*, plan_root_off: Path, plan_root_apply: Path) -> dict[str, Any]:
-    off_paths = {p.parent.name: p for p in sorted(Path(plan_root_off).glob("*/trading_plan_default.json"))}
-    apply_paths = {p.parent.name: p for p in sorted(Path(plan_root_apply).glob("*/trading_plan_default.json"))}
+    off_paths = {
+        p.parent.name: p for p in sorted(Path(plan_root_off).glob("*/trading_plan_default.json"))
+    }
+    apply_paths = {
+        p.parent.name: p for p in sorted(Path(plan_root_apply).glob("*/trading_plan_default.json"))
+    }
     common_days = sorted(set(off_paths) & set(apply_paths))
     compared_days = 0
     invalid_days = 0
@@ -1911,7 +1931,11 @@ def _extract_plan_trade_lists(payload: dict[str, Any]) -> tuple[list[Any], list[
 
 
 def _summarize_default_plan_trade_evidence(plan_root: Path) -> dict[str, Any]:
-    plan_paths = sorted(Path(plan_root).glob("*/trading_plan_default.json"))
+    plan_paths: list[Path] = []
+    for day_dir in sorted((p for p in Path(plan_root).iterdir() if p.is_dir()), key=lambda p: p.name):
+        resolved = resolve_current_formal_team_plan_path(day_dir)
+        if resolved is not None:
+            plan_paths.append(resolved)
     days = 0
     days_with_signals = 0
     days_with_orders = 0

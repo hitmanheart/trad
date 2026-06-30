@@ -221,7 +221,7 @@
   - 入口：`generate_paper_trading_last_report(...)`
   - 代表产物：`runtime_data/paper_trading_last.json`
   - 适用场景：观察近实时 / 近期窗口执行健康度与反馈
-  - 关键边界：不替代正式晋级证据；自 `2026-04-19` 起，只有正式 `reports/trader_plans/<date>/trading_plan_default.json` 这份官方入口文件允许把 `trade_history` 回写到 `runtime_data/accounting/account_events.jsonl`。业务口径仍以同目录的 `trading_plan_baseline.json / trading_plan_final.json` 为准；其他 replay/compare/per-trader 目录只生成证据，不写官方账本。
+  - 关键边界：不替代正式晋级证据；自 `2026-04-19` 起，只有正式 `reports/trader_plans/<date>/trading_plan_default.json` 这份官方入口文件允许把 `trade_history` 回写到 `runtime_data/accounting/account_events.jsonl`。交易计划 current formal / workflow-visible / research-only 的文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；其他 replay/compare/per-trader 目录只生成证据，不写官方账本。
 
 - **RL 训练环境**
   - 入口：`zservices/training/rl_training_runtime.py`

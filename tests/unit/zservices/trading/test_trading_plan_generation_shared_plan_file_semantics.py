@@ -14,14 +14,16 @@ from zservices.trading.trading_plan_generation_shared import (
     FORMAL_BASELINE_PLAN_FILE,
     FORMAL_DEFAULT_PLAN_FILE,
     FORMAL_FINAL_PLAN_FILE,
-    FORMAL_GOVERNED_DEFAULT_PLAN_FILE,
     FORMAL_GOVERNED_FINAL_PLAN_FILE,
     describe_workflow_plan_file,
+    formal_team_plan_path,
     is_canonical_default_team_plan,
+    iter_official_historical_team_plan_paths,
     positive_min,
     resolve_current_formal_team_plan_path,
     resolve_existing_formal_team_plan_path,
     resolve_governance_cap_factor,
+    resolve_workflow_visible_formal_team_plan_path,
     safe_float,
     should_build_governed_plan_artifact,
     snapshot_positions_symbol_count,
@@ -47,17 +49,13 @@ def test_describe_workflow_plan_file_prioritizes_formal_three_file_semantics() -
     assert "前夜基础计划" in str(baseline_desc["display_label"])
 
 
-def test_describe_workflow_plan_file_keeps_legacy_and_shadow_roles_distinct() -> None:
+def test_describe_workflow_plan_file_keeps_governed_and_legacy_roles_distinct() -> None:
     governed_desc = describe_workflow_plan_file(FORMAL_GOVERNED_FINAL_PLAN_FILE)
-    legacy_governed_desc = describe_workflow_plan_file(FORMAL_GOVERNED_DEFAULT_PLAN_FILE)
     legacy_desc = describe_workflow_plan_file("trading_plan_baseline_stable.json")
     trader_desc = describe_workflow_plan_file("trading_plan_stable.json")
 
     assert governed_desc["role"] == "governed_final_shadow"
     assert governed_desc["sort_priority"] == 3
-
-    assert legacy_governed_desc["role"] == "legacy_governed_default_shadow"
-    assert legacy_governed_desc["sort_priority"] == 4
 
     assert legacy_desc["role"] == "legacy_baseline_backup"
     assert legacy_desc["sort_priority"] == 5
@@ -89,6 +87,51 @@ def test_resolve_current_formal_team_plan_path_excludes_baseline_only(tmp_path: 
     resolved = resolve_current_formal_team_plan_path(plan_dir)
 
     assert resolved is None
+
+
+def test_resolve_workflow_visible_formal_team_plan_path_accepts_baseline_only(tmp_path: Path) -> None:
+    plan_dir = tmp_path / "2026-06-04"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / FORMAL_BASELINE_PLAN_FILE).write_text(json.dumps({"kind": "baseline"}), encoding="utf-8")
+
+    resolved = resolve_workflow_visible_formal_team_plan_path(plan_dir)
+
+    assert resolved is not None
+    assert resolved.name == FORMAL_BASELINE_PLAN_FILE
+
+
+def test_resolve_current_formal_team_plan_path_governed_reads_governed_final_only(tmp_path: Path) -> None:
+    plan_dir = tmp_path / "2026-06-05"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / FORMAL_GOVERNED_FINAL_PLAN_FILE).write_text(
+        json.dumps({"kind": "governed_final"}),
+        encoding="utf-8",
+    )
+
+    resolved = resolve_current_formal_team_plan_path(plan_dir, governed=True)
+
+    assert resolved is not None
+    assert resolved.name == FORMAL_GOVERNED_FINAL_PLAN_FILE
+
+
+def test_iter_official_historical_team_plan_paths_filters_by_epoch_and_accepts_final_only(tmp_path: Path) -> None:
+    old_dir = tmp_path / "2026-06-17"
+    new_dir = tmp_path / "2026-06-18"
+    old_dir.mkdir(parents=True, exist_ok=True)
+    new_dir.mkdir(parents=True, exist_ok=True)
+    (old_dir / FORMAL_DEFAULT_PLAN_FILE).write_text(json.dumps({"kind": "old"}), encoding="utf-8")
+    (new_dir / FORMAL_FINAL_PLAN_FILE).write_text(json.dumps({"kind": "new"}), encoding="utf-8")
+
+    resolved = iter_official_historical_team_plan_paths(tmp_path, min_as_of_date="2026-06-18")
+
+    assert [path.name for path in resolved] == [FORMAL_FINAL_PLAN_FILE]
+    assert resolved[0].parent.name == "2026-06-18"
+
+
+def test_formal_team_plan_path_governed_points_to_governed_final(tmp_path: Path) -> None:
+    resolved = formal_team_plan_path(tmp_path, governed=True)
+
+    assert resolved.name == FORMAL_GOVERNED_FINAL_PLAN_FILE
 
 
 def test_shared_numeric_helpers_keep_generate_evidence_semantics() -> None:

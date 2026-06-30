@@ -566,6 +566,51 @@ def _load_candidate_snapshot_facts(
     }
 
 
+def _inherit_candidate_snapshot_facts_from_selection_artifact(
+    *,
+    candidate_snapshot_facts: dict[str, Any],
+    selection_reuse_effective_path: Path | None,
+) -> dict[str, Any]:
+    facts = dict(candidate_snapshot_facts or {})
+    if selection_reuse_effective_path is None:
+        return facts
+    artifact = _read_json_dict(selection_reuse_effective_path) or {}
+    if not isinstance(artifact, dict):
+        return facts
+
+    inherited_as_of_date = _safe_str(artifact.get("candidate_snapshot_as_of_date")) or _safe_str(artifact.get("as_of_date"))
+    if inherited_as_of_date:
+        facts["candidate_snapshot_as_of_date"] = inherited_as_of_date
+
+    inherited_path = _safe_str(artifact.get("candidate_snapshot_path"))
+    if inherited_path:
+        facts["candidate_snapshot_path"] = inherited_path
+
+    inherited_name = _safe_str(artifact.get("candidate_snapshot_name"))
+    if inherited_name:
+        facts["candidate_snapshot_name"] = inherited_name
+
+    inherited_requested_traders = artifact.get("candidate_snapshot_requested_traders")
+    if isinstance(inherited_requested_traders, list):
+        facts["candidate_snapshot_requested_traders"] = list(inherited_requested_traders)
+
+    inherited_counts = artifact.get("candidate_snapshot_trader_counts")
+    if isinstance(inherited_counts, dict):
+        facts["candidate_snapshot_trader_counts"] = dict(inherited_counts)
+
+    inherited_version = _safe_str(artifact.get("candidate_generation_version_id"))
+    if inherited_version:
+        facts["candidate_generation_version_id"] = inherited_version
+
+    inherited_suffix = _safe_str(artifact.get("candidate_snapshot_history_suffix"))
+    if inherited_suffix:
+        facts["candidate_snapshot_history_suffix"] = inherited_suffix
+
+    if "candidate_snapshot_is_partial" in artifact:
+        facts["candidate_snapshot_is_partial"] = bool(artifact.get("candidate_snapshot_is_partial"))
+    return facts
+
+
 def _load_universe_symbols_from_stock_pool() -> list[str]:
     try:
         from trad_data.stock_pool_factory import StockPoolManagerFactory

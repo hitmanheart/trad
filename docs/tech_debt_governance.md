@@ -39,6 +39,10 @@
 - 顶层 index shim 本批已按 runtime 零消费者证据删除，并由 AST 测试禁止回流。
 - 当前保留兼容薄 shim：无。
 - 当前待迁移 implementation 类 legacy 文件：无本批新增。
+- 2026-06-30 追加收口：`trading_plan_governed_default.json` 已从 `reports/**` 与 `runtime_data/**` 的可再生产物中删除；当前仓内只允许两类残留：
+  - 项目契约中的“已退役”说明；
+  - 测试中的负向护栏，确认它不再生成、不再暴露、不再被读取。
+- `trading_plan_governed_default.json` 不再属于 shim/compat surface；若后续再次出现生产代码读取或写入该文件，应直接按回归缺陷处理，不应新增兼容层。
 - 详细删除清单、消费者复核和回滚说明见完整归档的 `index shim 三分类验收快照`。
 
 ### DI 字符串 key

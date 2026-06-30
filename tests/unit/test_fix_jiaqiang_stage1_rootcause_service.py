@@ -509,3 +509,55 @@ def test_rootcause_report_exposes_latest_informative_summary_when_latest_officia
     assert "signal_homogeneity_latest_sample_without_symbols" in {
         row["id"] for row in report["insufficient_evidence"]
     }
+
+
+def test_rootcause_report_ignores_pre_epoch_formal_history(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+
+    _write_json(
+        runtime_root / "accounting" / "account_epoch.json",
+        {
+            "schema_version": 1,
+            "epoch_id": "trading_reset_20260618_125401",
+            "reset_at": "2026-06-18",
+            "initial_capital": 200000.0,
+        },
+    )
+    _write_json(
+        reports_root / "2026-06-17" / "trading_plan_default.json",
+        {
+            "diagnostics": {
+                "signal_homogeneity": {
+                    "facts_only": True,
+                    "trader_count": 4,
+                    "avg_pairwise_jaccard": 0.99,
+                    "symbol_count_by_trader": {"stable": 1, "trend": 1, "opportunistic": 1, "explorer": 1},
+                }
+            }
+        },
+    )
+    _write_json(
+        reports_root / "2026-06-18" / "trading_plan_final.json",
+        {
+            "diagnostics": {
+                "signal_homogeneity": {
+                    "facts_only": True,
+                    "trader_count": 4,
+                    "avg_pairwise_jaccard": 0.11,
+                    "symbol_count_by_trader": {"stable": 2, "trend": 2, "opportunistic": 1, "explorer": 1},
+                }
+            }
+        },
+    )
+
+    report = generate_fix_jiaqiang_stage1_rootcause_report(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        reports_root=reports_root,
+        write=False,
+    )
+
+    history_summary = report["homogeneity_section"]["signal_homogeneity_history_summary"]
+    assert history_summary["sample_count"] == 1
+    assert history_summary["latest_full_trader_sample_as_of_date"] == "2026-06-18"

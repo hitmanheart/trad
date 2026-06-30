@@ -269,6 +269,35 @@ def test_signal_generation_fails_fast_when_plan_missing(tmp_path: Path) -> None:
     assert meta.get("reason") == "missing_formal_team_plan"
 
 
+def test_signal_generation_fails_fast_when_only_baseline_exists(tmp_path: Path) -> None:
+    as_of_date = "2026-01-07"
+    plan_root = tmp_path / "reports" / "trader_plans"
+    out_dir = tmp_path / "runtime_data" / "daily_signals"
+    baseline_dir = plan_root / as_of_date
+    baseline_dir.mkdir(parents=True, exist_ok=True)
+    (baseline_dir / "trading_plan_baseline.json").write_text("{}", encoding="utf-8")
+
+    scheduler = _Scheduler()
+    task = DataUpdateTask(
+        task_id="wf1_signal_baseline_only",
+        task_type=DataUpdateTaskType.SIGNAL_GENERATION,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "workflow_id": "wf1",
+            "as_of_date": as_of_date,
+            "plan_output_root": str(plan_root),
+            "output_path": str(out_dir),
+        },
+    )
+
+    ok = scheduler._execute_signal_generation(task, trace_id="t1")
+    assert ok is False
+    assert task.error_message == "missing_formal_team_plan"
+    meta = task.metadata.get("signal_generation") or {}
+    assert meta.get("generated") is False
+    assert meta.get("reason") == "missing_formal_team_plan"
+
+
 def test_signal_generation_reads_formal_active_default_after_t_track_adjustment(tmp_path: Path) -> None:
     as_of_date = "2026-05-30"
     runtime_root = tmp_path / "runtime_data"

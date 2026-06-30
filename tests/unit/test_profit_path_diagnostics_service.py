@@ -300,6 +300,43 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     ).exists()
 
 
+def test_generate_profit_path_diagnostics_reads_final_only_formal_plan(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+    window_end = "2026-06-18"
+
+    _write_json(
+        input_root / "trading_plan_offline_eval_last.json",
+        {
+            "window_end": window_end,
+            "results": {
+                "default__20": {
+                    "candidate": {"metrics": {"success": True, "total_return": 0.01}},
+                    "baselines": {"equal_weight": {"metrics": {"total_return": 0.0}}},
+                }
+            },
+        },
+    )
+    _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end})
+    _write_json(
+        reports_root / window_end / "trading_plan_final.json",
+        {
+            "signals": [],
+            "diagnostics": {},
+        },
+    )
+
+    payload = generate_profit_path_diagnostics(
+        input_root=input_root,
+        output_root=input_root,
+        reports_root=reports_root,
+        write=False,
+    )
+
+    assert payload["status"] == "ok"
+    assert payload["source_refs"]["trading_plan_default"].endswith("/trading_plan_final.json")
+
+
 def test_profit_path_diagnostics_can_write_scene_without_global_last(tmp_path: Path) -> None:
     from zservices.preflight.profit_path_diagnostics_service import generate_profit_path_diagnostics
 

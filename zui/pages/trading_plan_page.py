@@ -35,6 +35,7 @@ from zinfra.logging import get_logger
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_FINAL_PLAN_FILE,
     describe_workflow_plan_file,
+    resolve_current_formal_team_plan_path,
     resolve_existing_formal_team_plan_path,
 )
 from zui.base import ZBasePage
@@ -1972,7 +1973,7 @@ class TradingPlanPage(ZBasePage):
 
             # 2) 尝试读取当前 latest_snapshot 对应日期的落盘计划（若已存在则直接展示）
             out_dir = self._workflow_plan_root() / inferred_as_of_date
-            plan_path = resolve_existing_formal_team_plan_path(out_dir, include_baseline=True) or (
+            plan_path = resolve_current_formal_team_plan_path(out_dir) or (
                 out_dir / FORMAL_FINAL_PLAN_FILE
             )
 

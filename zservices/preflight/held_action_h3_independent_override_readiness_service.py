@@ -15,6 +15,13 @@ from pathlib import Path
 from typing import Any
 
 from share.contracts.model_version_contracts import get_held_action_rl_feedback_policy_contract
+from zservices.trading.trading_plan_generation_shared import (
+    iter_official_historical_team_plan_paths,
+)
+from zservices.trading.trading_plan_offline_evaluation_service import (
+    _load_account_epoch,
+    _resolve_epoch_reset_day,
+)
 
 SCHEMA_VERSION = "held_action_h3_independent_override_readiness_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -728,13 +735,25 @@ def build_h3_single_signal_formal_apply_real_plan_cache_probe(
 def build_h3_single_signal_formal_apply_real_plan_cache_probe_scan(
     *,
     plan_root: str | Path = Path("reports") / "trader_plans",
+    runtime_root: Path | None = None,
     max_valid_samples: int = 5,
     min_valid_samples: int = 3,
     max_files_scanned: int = 40,
 ) -> dict[str, Any]:
     """Scan existing official plan caches with the in-memory H3 single-signal apply probe."""
     root = Path(plan_root)
-    paths = sorted(root.glob("*/trading_plan_default.json"), reverse=True)
+    min_as_of_date = (
+        _resolve_epoch_reset_day(_load_account_epoch(runtime_root=runtime_root))
+        if isinstance(runtime_root, Path)
+        else None
+    )
+    paths = sorted(
+        iter_official_historical_team_plan_paths(
+            root,
+            min_as_of_date=min_as_of_date,
+        ),
+        reverse=True,
+    )
     selected_results: list[dict[str, Any]] = []
     skipped_results: list[dict[str, Any]] = []
     scanned_file_count = 0
@@ -878,13 +897,25 @@ def _build_h3_manual_release_decision(
 def build_h3_apply_candidate_real_plan_cache_diff_scan(
     *,
     plan_root: str | Path = Path("reports") / "trader_plans",
+    runtime_root: Path | None = None,
     max_valid_samples: int = 5,
     min_valid_samples: int = 3,
     max_files_scanned: int = 40,
 ) -> dict[str, Any]:
     """Scan existing official plan caches for bounded H3 candidate scope diffs."""
     root = Path(plan_root)
-    paths = sorted(root.glob("*/trading_plan_default.json"), reverse=True)
+    min_as_of_date = (
+        _resolve_epoch_reset_day(_load_account_epoch(runtime_root=runtime_root))
+        if isinstance(runtime_root, Path)
+        else None
+    )
+    paths = sorted(
+        iter_official_historical_team_plan_paths(
+            root,
+            min_as_of_date=min_as_of_date,
+        ),
+        reverse=True,
+    )
     selected_results: list[dict[str, Any]] = []
     skipped_results: list[dict[str, Any]] = []
     scanned_file_count = 0
@@ -1924,12 +1955,14 @@ def generate_held_action_h3_independent_override_readiness(
     plan_cache_root = input_root.parent / _REPORTS_TRADER_PLANS_ROOT
     real_plan_cache_scan = build_h3_apply_candidate_real_plan_cache_diff_scan(
         plan_root=plan_cache_root,
+        runtime_root=input_root,
         max_valid_samples=5,
         min_valid_samples=3,
         max_files_scanned=40,
     )
     real_plan_apply_probe_scan = build_h3_single_signal_formal_apply_real_plan_cache_probe_scan(
         plan_root=plan_cache_root,
+        runtime_root=input_root,
         max_valid_samples=5,
         min_valid_samples=3,
         max_files_scanned=40,

@@ -28,6 +28,15 @@ from tools.optuna_research_runtime_helpers import (
     build_curriculum_alignment as _build_curriculum_alignment,
     load_trader_schedule_defaults as _load_trader_schedule_defaults,
 )
+from tools.run_optuna_research_once import (
+    _RESEARCH_COMPARE_ALIGNMENT_MODE,
+    _RESEARCH_COMPARE_FAIRNESS_WINDOW_DAYS,
+    _RESEARCH_COMPARE_PLAN_COVERAGE_REQUIRED,
+    _RESEARCH_COMPARE_REPLAY_MODE,
+    _RESEARCH_COMPARE_ROLLING_RECENT_WINDOW_DAYS,
+    _RESEARCH_COMPARE_ROLLING_WINDOW_DAYS,
+    _RESEARCH_COMPARE_WINDOW_SAMPLING,
+)
 from tools.rl_formal_batch_runner import run_trader_batches
 
 _BATCH_MANIFEST_VERSION = "optuna_research_batch_manifest_v1"
@@ -459,6 +468,9 @@ def _extract_trader_run(
         "holding_alignment_status": str(holding_alignment.get("status") or ""),
         "holding_alignment_band": str(holding_alignment.get("primary_style_band") or ""),
         "best_trial_selection_reason": str(child_summary.get("best_trial_selection_reason") or ""),
+        "best_trial_failure_breakdown": dict(child_summary.get("best_trial_failure_breakdown") or {}),
+        "compare_contract": dict(child_summary.get("compare_contract") or {}),
+        "artifact_namespace": dict(child_summary.get("artifact_namespace") or {}),
         "completed_trial_count": int(child_summary.get("completed_trial_count") or 0),
         "failed_trial_count": int(child_summary.get("failed_trial_count") or 0),
         "stdout_path": _normalize_path(stdout_path),
@@ -475,6 +487,53 @@ def _build_followup_hints() -> list[str]:
         "收益路径/回撤复核建议继续用 QuantStats 只读报告，不要把它当成正式评估主链。",
         "正式证据仍应回到 offline_eval、promotion_evidence 与统一评估入口，不要直接把 batch best params 当 adopt 结论。",
     ]
+
+
+def _build_batch_compare_contract(
+    *,
+    as_of_date: str,
+    compare_baseline_run_id: str,
+    compare_baseline_manifest_path: str,
+    compare_baseline_as_of_date: str,
+    compare_baseline_source: str,
+) -> dict[str, Any]:
+    return {
+        "alignment_mode": _RESEARCH_COMPARE_ALIGNMENT_MODE,
+        "same_window_required": True,
+        "same_account_snapshot_required": True,
+        "fairness_window_days": int(_RESEARCH_COMPARE_FAIRNESS_WINDOW_DAYS),
+        "fairness_window_sampling": _RESEARCH_COMPARE_WINDOW_SAMPLING,
+        "fairness_replay_mode": _RESEARCH_COMPARE_REPLAY_MODE,
+        "plan_coverage_ratio_required": float(_RESEARCH_COMPARE_PLAN_COVERAGE_REQUIRED),
+        "money_primary_metric": "rolling_20d_profitability_after_fee_p50",
+        "money_primary_metric_semantics": "recent_40d_rolling_20d_after_fee_p50",
+        "money_primary_recent_window_days": int(_RESEARCH_COMPARE_ROLLING_RECENT_WINDOW_DAYS),
+        "money_primary_rolling_window_days": int(_RESEARCH_COMPARE_ROLLING_WINDOW_DAYS),
+        "money_secondary_metric": "25d_total_return",
+        "money_secondary_window_days": int(_RESEARCH_COMPARE_FAIRNESS_WINDOW_DAYS),
+        "window_end": str(as_of_date or ""),
+        "compare_baseline_run_id": str(compare_baseline_run_id or ""),
+        "compare_baseline_manifest_path": str(compare_baseline_manifest_path or ""),
+        "compare_baseline_as_of_date": str(compare_baseline_as_of_date or ""),
+        "compare_baseline_source": str(compare_baseline_source or ""),
+    }
+
+
+def _build_batch_artifact_namespace(
+    *,
+    scope: str,
+    experiment_root: Path,
+    batch_id: str,
+    study_tag: str,
+    as_of_date: str,
+) -> dict[str, Any]:
+    return {
+        "scope": str(scope),
+        "experiment_root": _normalize_path(experiment_root),
+        "batch_id": str(batch_id or ""),
+        "study_tag": str(study_tag or ""),
+        "as_of_date": str(as_of_date or ""),
+    }
 
 
 def _build_batch_curriculum_alignment_by_trader(
@@ -570,6 +629,13 @@ def _build_running_batch_payload(
         window_size=int(window_size),
         schedule_mode=str(schedule_mode),
     )
+    compare_contract = _build_batch_compare_contract(
+        as_of_date=str(as_of_date or ""),
+        compare_baseline_run_id=str(compare_baseline_run_id or ""),
+        compare_baseline_manifest_path=str(compare_baseline_manifest_path or ""),
+        compare_baseline_as_of_date=str(compare_baseline_as_of_date or ""),
+        compare_baseline_source=str(compare_baseline_source or ""),
+    )
     payload = {
         "schema_version": _BATCH_MANIFEST_VERSION,
         "status": "running",
@@ -597,6 +663,7 @@ def _build_running_batch_payload(
         "window_days": int(window_days),
         "window_size": int(window_size),
         "curriculum_alignment": dict(curriculum_alignment),
+        "compare_contract": compare_contract,
         "stage1_timesteps": int(stage1_timesteps),
         "stage2_timesteps": int(stage2_timesteps),
         "eval_episodes": int(eval_episodes),
@@ -618,6 +685,13 @@ def _build_running_batch_payload(
         "write_last_pointer": bool(write_last_pointer),
         "base_runtime_root": _normalize_path(base_runtime_root),
         "data_root": _normalize_path(data_root),
+        "artifact_namespace": _build_batch_artifact_namespace(
+            scope="optuna_batch",
+            experiment_root=experiment_root,
+            batch_id=str(batch_id),
+            study_tag=str(study_tag),
+            as_of_date=str(as_of_date or ""),
+        ),
         "completed_trader_count": 0,
         "failed_trader_count": 0,
         "trader_runs": [],
@@ -626,6 +700,8 @@ def _build_running_batch_payload(
             "quality_gate_passed_count": 0,
             "best_value_by_trader": {},
             "holding_alignment_status_by_trader": {},
+            "best_trial_failure_primary_reason_counts": {},
+            "best_trial_failure_bucket_counts": {},
         },
         "batch_execution": {
             "wave_count": 0,
@@ -899,6 +975,7 @@ def run_optuna_research_batch(
         "window_size": int(window_size),
         "as_of_date": str(normalized_as_of_date),
         "curriculum_alignment": dict(running_summary.get("curriculum_alignment") or {}),
+        "compare_contract": dict(running_summary.get("compare_contract") or {}),
         "candidate_file": str(normalized_candidate_file),
         "candidate_file_by_trader": dict(normalized_candidate_file_by_trader),
         "selection_artifact_path": str(normalized_selection_artifact_path),
@@ -911,6 +988,7 @@ def run_optuna_research_batch(
         "n_trials_requested": int(n_trials),
         "completed_trader_count": 0,
         "failed_trader_count": 0,
+        "artifact_namespace": dict(running_summary.get("artifact_namespace") or {}),
         "summary_path": _normalize_path(summary_path),
         "history_path": _normalize_path(history_path),
         "last_path": _normalize_path(last_path),

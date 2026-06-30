@@ -18,6 +18,10 @@ from typing import Any
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+from tests.unit.zservices.trader_plan_export_test_helpers import (
+    apply_basic_trader_plan_export_monkeypatches,
+    build_trader_plan_export_task,
+)
 
 
 class _Scheduler:
@@ -45,29 +49,10 @@ class _Scheduler:
 
 
 def _prepare_common_monkeypatches(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "zservices.preflight.local_data_coverage_service.ensure_local_stock_daily_covers_trading_day_window",
-        lambda **kwargs: {"status": "ok", "excluded_symbols": []},
-    )
-    monkeypatch.setattr(
-        "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
-        lambda self, as_of_date: {"source": "test", "equity": 100000.0},
-    )
-    monkeypatch.setattr(
-        "zservices.preflight.paper_trading_feedback_service.generate_paper_trading_feedback_report",
-        lambda **kwargs: {"status": "ok"},
-    )
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_offline_evaluation_service.generate_paper_trading_last_report",
-        lambda **kwargs: {"status": "ok"},
-    )
-    monkeypatch.setattr(
-        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._persist_trader_plan_summary_snapshot",
-        lambda *args, **kwargs: None,
-    )
-    monkeypatch.setattr(
-        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._write_summary_csv",
-        lambda **kwargs: "reports/trader_plans/2026-05-30/summary.csv",
+    apply_basic_trader_plan_export_monkeypatches(
+        monkeypatch,
+        summary_csv_path="reports/trader_plans/2026-05-30/summary.csv",
+        paper_trading_last_result={"status": "ok"},
     )
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._refresh_held_action_score_shadow_after_plan_export",
@@ -187,13 +172,13 @@ def test_execute_trader_plan_export_downgrades_formal_active_without_manual_sign
     _install_trade_gate(monkeypatch)
 
     scheduler = _Scheduler()
-    task = DataUpdateTask(
+    task = build_trader_plan_export_task(
         task_id="plan_distribution_adjustment",
-        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        as_of_date="2026-05-30",
+        plan_output_root="reports/trader_plans",
+        accounting_health_gate_enabled=False,
         priority=TaskPriority.LOW,
-        metadata={
-            "as_of_date": "2026-05-30",
-            "plan_output_root": "reports/trader_plans",
+        extra_metadata={
             "distribution_t_track_adjustment_enabled": True,
             "distribution_t_track_usage_boundary": "formal_active",
             "distribution_t_track_refresh_trading_plan_brief": True,
@@ -277,13 +262,13 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_man
     _install_trade_gate(monkeypatch)
 
     scheduler = _Scheduler()
-    task = DataUpdateTask(
+    task = build_trader_plan_export_task(
         task_id="plan_distribution_adjustment_signed",
-        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        as_of_date="2026-05-30",
+        plan_output_root="reports/trader_plans",
+        accounting_health_gate_enabled=False,
         priority=TaskPriority.LOW,
-        metadata={
-            "as_of_date": "2026-05-30",
-            "plan_output_root": "reports/trader_plans",
+        extra_metadata={
             "distribution_t_track_adjustment_enabled": True,
             "distribution_t_track_usage_boundary": "formal_active",
             "distribution_t_track_formal_active_manual_signoff_approved": True,
@@ -353,13 +338,13 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_aut
     _install_trade_gate(monkeypatch)
 
     scheduler = _Scheduler()
-    task = DataUpdateTask(
+    task = build_trader_plan_export_task(
         task_id="plan_distribution_adjustment_auto_signed",
-        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        as_of_date="2026-05-30",
+        plan_output_root="reports/trader_plans",
+        accounting_health_gate_enabled=False,
         priority=TaskPriority.LOW,
-        metadata={
-            "as_of_date": "2026-05-30",
-            "plan_output_root": "reports/trader_plans",
+        extra_metadata={
             "distribution_t_track_adjustment_enabled": True,
             "distribution_t_track_usage_boundary": "formal_active",
             "distribution_t_track_formal_active_auto_signoff_approved": True,
@@ -424,11 +409,12 @@ def test_execute_trader_plan_export_skips_distribution_t_track_adjustment_by_def
     monkeypatch.setattr("zservices.trading.trade_gate_service.TradeGateService", _TradeGateService)
 
     scheduler = _Scheduler()
-    task = DataUpdateTask(
+    task = build_trader_plan_export_task(
         task_id="plan_distribution_adjustment_disabled",
-        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        as_of_date="2026-05-30",
+        plan_output_root="reports/trader_plans",
+        accounting_health_gate_enabled=False,
         priority=TaskPriority.LOW,
-        metadata={"as_of_date": "2026-05-30", "plan_output_root": "reports/trader_plans"},
     )
 
     ok = execute_trader_plan_export(scheduler, task, "trace-distribution-adjustment-disabled")
