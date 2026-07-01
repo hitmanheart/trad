@@ -23,7 +23,7 @@
 - 产物（SSOT）
   - 计划输出（按日）
     - 交易计划文件读法统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
-    - 这里后文若提到 `trading_plan_default.json`，默认都应理解为“official historical legacy 样本示例”；current formal canonical 主读口固定优先视为 `trading_plan_final.json`，不在本文重复定义 current formal / workflow-visible 边界
+    - 这里后文若提到 `trading_plan_default.json`，默认都应理解为 replay/research 隔离样本文件名或已退役历史物理文件事实；current formal canonical 主读口固定优先视为 `trading_plan_final.json`，不在本文重复定义 current formal / workflow-visible 边界
     - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_{stable,trend,opportunistic,explorer}.json`
   - 离线评估（周度证据）
     - `runtime_data/trading_plan_offline_eval_last.json`（+ `runtime_data/trading_plan_offline_eval_history/*`）

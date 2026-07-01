@@ -11,7 +11,7 @@
   - `workflow-visible`：工作流可见计划
   - `research-only`：研究/对照/回放计划
 - 自 `2026-06-30` 起，official current formal 已收口为 `final only`。
-- `trading_plan_default.json` 不再作为 current formal 落盘产物；若在历史样本里出现，只能按 legacy official historical readback 理解，不是第三类业务计划。
+- `trading_plan_default.json` 不再作为 current formal 落盘产物；若在历史样本里出现，只能按已退役历史物理文件事实理解，不是第三类业务计划，也不再是运行时可依赖能力。
 - `trading_plan_governed_final.json` 是当前 governed 只读对照入口。
 - `trading_plan_governed_default.json` 已退役删除，不得再作为任何运行时入口或 UI 展示入口。
 
@@ -38,12 +38,12 @@
 
 - 语义：
   - 工作流已经产出、页面和历史对照可以展示的计划。
-  - 允许在 final/default 缺失时，显示 `baseline` 作为“流程已产生可见计划”的证据。
+  - 允许在 final 缺失时，显示 `baseline` 作为“流程已产生可见计划”的证据。
 - 允许文件：
   - `trading_plan_final.json`
   - `trading_plan_baseline.json`
-- 历史兼容补充：
-  - 若旧样本目录仍包含 `trading_plan_default.json`，页面/历史对照可把它当 legacy 样本文件读取，但不得再把它解释成 current formal 当前入口。
+- 已退役历史补充：
+  - 若旧样本目录仍包含 `trading_plan_default.json`，只能说明历史上曾存在该物理文件；workflow-visible 不再读取它，旧研究结论需要通过 replay/research helper 重建。
 - 不允许文件：
   - `trading_plan_governed_default.json`
   - 任意 research-only / replay / sandbox 计划
@@ -53,7 +53,7 @@
   - 交易计划页面 workflow 历史 / 状态读板
   - 同日计划对比和流程可见性展示
 
-## 3. research-only
+## 3. replay/research
 
 - 语义：
   - 只用于研究、回放、对照、诊断，不得冒充正式 current 或 workflow-visible。
@@ -65,6 +65,8 @@
   - offline compare
   - replay evidence
   - 研究诊断
+- 当前 helper：
+  - `resolve_replay_team_plan_path(...)`
 - 禁止用途：
   - 覆盖 `reports/trader_plans/*`
   - 覆盖正式 latest/history/manifest
@@ -117,16 +119,10 @@
     - `d1d2_evidence_chain_service`
     - `rl_step_c_system_review_service` 的 smoke 只读样本解析
 
-- `official historical readback`
-  - 这些消费者读取历史目录里既有的 `reports/trader_plans/*/trading_plan_default.json`，语义是“读取既有正式历史样本”，不是“判断今天 current formal 是什么”
-  - 当前应优先走 `resolve_official_historical_team_plan_path(...)` 或 `iter_official_historical_team_plan_paths(...)` 这类历史读回 helper，不应混入 current formal helper
-  - 代表位置：
-    - `profit_path_diagnostics_service`
-    - `review_case_pack_service`
-    - `buy_path_compression_trace_service`
-    - `fix_jiaqiang_stage1_rootcause_service`
-    - `held_action_h3_independent_override_readiness_service`
-    - 若干 howto / contract 中明确按 official 历史样本举例的说明
+- 已退役：`official historical readback`
+  - `reports/trader_plans/*/trading_plan_default.json` 只保留为历史物理文件事实，不再提供 shared helper、消费者 fallback 或运行时读回能力。
+  - 原先依赖 official historical readback 的 review / rootcause / H3 / Team Gate 诊断，只能读取 current/workflow 现行样本；缺样本时应返回 missing / insufficient_history / requires_rebuild，而不是读取旧 default。
+  - 若确实需要旧研究结论，应在 replay/research 隔离根重建样本，并通过 `resolve_replay_team_plan_path(...)` 读取；不得回灌 official 根或冒充 current formal。
 
 - `research-only / replay / test lane`
   - 这些路径即使也叫 `trading_plan_default.json`，也不属于正式 current 计划语义
@@ -139,8 +135,8 @@
 - 固定治理原则
   - 看到 `trading_plan_default.json` 先判断它是在回答：
     - “今天正式 current 是什么”
-    - “某段正式历史样本长什么样”
+    - “某段隔离 replay/research 样本长什么样”
     - “某个研究/回放目录里的计划文件名是什么”
   - 只有第一类应优先改用 `resolve_current_formal_team_plan_path(...)`
-  - 第二类应优先改用 official historical readback helper
+  - 第二类只能使用 replay/research helper；official historical readback 已退役
   - 第三类默认保持隔离，不得误接正式 current 语义

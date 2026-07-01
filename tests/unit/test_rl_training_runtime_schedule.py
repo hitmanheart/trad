@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 from zservices.training.rl_training_runtime_schedule import (
     build_continue_overrides_from_candidate_reports,
     build_repeat_candidate_report_from_training_result,
@@ -37,6 +40,56 @@ def test_build_repeat_candidate_report_from_training_result_reads_compare_fields
     assert out["evidence_gate_passed"] is True
     assert out["compare_score"] == 0.42
     assert out["metrics"]["profitability_after_fee"] == 0.09
+
+
+def test_build_repeat_candidate_report_from_training_result_rehydrates_manifest_compare_fields(
+    tmp_path: Path,
+) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": "run_manifest",
+                "trader_type": "stable",
+                "stages": {"artifact": {"artifact_id": "artifact_manifest"}},
+                "metrics": {
+                    "evidence_gate": {"passed": True},
+                },
+                "metadata": {
+                    "compare_summary": {
+                        "quality_gate_passed": True,
+                        "evidence_gate_passed": True,
+                        "profitability_mean": 0.14,
+                        "profitability_after_fee": 0.11,
+                        "max_drawdown_mean": -0.07,
+                    },
+                    "promotion_decision": {
+                        "challenger_compare_score": 0.51,
+                        "decision": "promote",
+                    },
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+
+    out = build_repeat_candidate_report_from_training_result(
+        trader_type="stable",
+        result={
+            "manifest_path": str(manifest_path),
+            "success": False,
+            "error": "stale_error",
+        },
+    )
+
+    assert out["run_id"] == "run_manifest"
+    assert out["artifact_id"] == "artifact_manifest"
+    assert out["quality_gate_passed"] is True
+    assert out["evidence_gate_passed"] is True
+    assert out["compare_score"] == 0.51
+    assert out["metrics"]["profitability_after_fee"] == 0.11
 
 
 def test_merge_best_repeat_candidate_reports_prefers_higher_score() -> None:
@@ -171,3 +224,56 @@ def test_resolve_canonical_repeat_result_falls_back_to_result_when_best_missing(
 
     assert out["run_id"] == "run_primary"
     assert out["manifest_path"] == "/tmp/primary.json"
+
+
+def test_resolve_canonical_repeat_result_rehydrates_best_repeat_from_manifest(tmp_path: Path) -> None:
+    best_manifest_path = tmp_path / "best_manifest.json"
+    best_manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": "run_best",
+                "trader_type": "trend",
+                "stages": {"artifact": {"artifact_id": "artifact_best"}},
+                "metrics": {
+                    "evidence_gate": {"passed": True},
+                },
+                "metadata": {
+                    "compare_summary": {
+                        "quality_gate_passed": True,
+                        "evidence_gate_passed": True,
+                        "profitability_after_fee": 0.13,
+                    },
+                    "promotion_decision": {
+                        "decision": "promote",
+                        "challenger_compare_score": 0.63,
+                    },
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+
+    out = resolve_canonical_repeat_result(
+        batch_node={
+            "result": {"run_id": "run_primary", "manifest_path": "/tmp/primary.json"},
+            "repeat_summary": {"best_repeat_run_id": "run_best"},
+            "repeat_results": [
+                {
+                    "repeat_index": 1,
+                    "result": {
+                        "run_id": "run_best",
+                        "manifest_path": str(best_manifest_path),
+                        "success": False,
+                        "error": "stale_error",
+                    },
+                }
+            ],
+        }
+    )
+
+    assert out["run_id"] == "run_best"
+    assert out["artifact_id"] == "artifact_best"
+    assert out["promotion_decision"]["decision"] == "promote"
+    assert out["evidence_gate"]["passed"] is True

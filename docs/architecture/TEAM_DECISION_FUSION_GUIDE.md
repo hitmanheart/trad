@@ -13,7 +13,7 @@
 
 - 只作用于 **交易决策融合层**。
 - 只允许影响：
-  - 当前 canonical `trading_plan_final.json` 中的 Trader 融合权重；历史目录若仍有 `trading_plan_default.json`，只按 legacy official readback 理解
+  - 当前 canonical `trading_plan_final.json` 中的 Trader 融合权重；历史目录若仍有 `trading_plan_default.json`，只按已退役历史物理文件事实理解，不再作为运行时读回入口
 - 不允许影响：
   - 每个 Trader 的独立计划 `trading_plan_{trader}.json`
   - 选股 recommendation 规则

@@ -787,11 +787,7 @@ def date_minus_days(date_str: str, *, days: int) -> str:
 
 
 def formal_team_plan_file_candidates(*, governed: bool = False, include_baseline: bool = False) -> list[str]:
-    names = (
-        [FORMAL_GOVERNED_TEAM_PLAN_FILE]
-        if governed
-        else [FORMAL_TEAM_PLAN_FILE, FORMAL_DEFAULT_PLAN_FILE]
-    )
+    names = [FORMAL_GOVERNED_TEAM_PLAN_FILE] if governed else [FORMAL_TEAM_PLAN_FILE]
     if include_baseline and not governed:
         names.append(FORMAL_BASELINE_PLAN_FILE)
     seen: set[str] = set()
@@ -836,8 +832,8 @@ def resolve_current_formal_team_plan_path(
 
     Notes:
     - current formal is final-only.
-    - legacy `trading_plan_default.json` official samples must be read back via
-      the official-historical helper, not this current-formal helper.
+    - retired `trading_plan_default.json` official samples are no longer a
+      runtime readback capability.
     - workflow-visible plans may additionally include `trading_plan_baseline.json`,
       but baseline is not a current formal plan by itself.
     """
@@ -854,7 +850,7 @@ def resolve_workflow_visible_formal_team_plan_path(path: str | Path) -> Path | N
 
     Notes:
     - workflow-visible means the history/status view may still surface
-      `trading_plan_baseline.json` when final/default is missing, because the
+      `trading_plan_baseline.json` when final is missing, because the
       workflow has already produced a same-day or T+1 visible plan artifact.
     - this helper must not be used by formal current-plan consumers.
     """
@@ -863,6 +859,26 @@ def resolve_workflow_visible_formal_team_plan_path(path: str | Path) -> Path | N
         governed=False,
         include_baseline=True,
     )
+
+
+def resolve_replay_team_plan_path(path: str | Path) -> Path | None:
+    """Resolve replay/research plan artifacts inside isolated plan roots.
+
+    Notes:
+    - replay/research roots may still carry `trading_plan_default.json` as their
+      explicit team-plan sample;
+    - resolution order stays `final -> baseline -> default`;
+    - this helper is for isolated replay/research lanes only, never for current
+      formal consumers.
+    """
+    root = Path(str(path))
+    current = resolve_workflow_visible_formal_team_plan_path(root)
+    if current is not None:
+        return current
+    candidate = root / FORMAL_DEFAULT_PLAN_FILE
+    if candidate.exists():
+        return candidate
+    return None
 
 
 
@@ -1090,10 +1106,10 @@ def describe_workflow_plan_file(file_name: str) -> dict[str, Any]:
     if name == FORMAL_DEFAULT_PLAN_FILE:
         return {
             "file_name": name,
-            "role": "legacy_official_sample",
+            "role": "retired_default_sample",
             "sort_priority": 2,
-            "display_label": f"{name}｜历史兼容 default 样本｜legacy official readback",
-            "compat_mode": "legacy_official_sample",
+            "display_label": f"{name}｜已退役 default 样本｜不可作为运行时入口",
+            "compat_mode": "retired_legacy_sample",
         }
     if name == FORMAL_GOVERNED_FINAL_PLAN_FILE:
         return {
@@ -1652,6 +1668,7 @@ __all__ = [
     "resolve_governance_cap_factor",
     "resolve_plan_output_paths",
     "resolve_plan_generation_targets",
+    "resolve_replay_team_plan_path",
     "safe_float",
     "should_build_governed_plan_artifact",
     "snapshot_positions_symbol_count",

@@ -296,7 +296,7 @@ def _build_distribution_t_track_pre_review_cards(payloads: dict[str, dict[str, A
             "blocking_reasons": _join_text_list(review_summary.get("blocking_reasons")),
             "candidate_preview_status": str(candidate_preview.get("status") or "-"),
             "candidate_preview_adjustment_status": str(candidate_preview.get("adjustment_status") or "-"),
-            "candidate_preview_default_boundary": _yes_no(candidate_preview.get("default_kept_on_baseline")),
+            "candidate_preview_baseline_boundary": _yes_no(candidate_preview.get("baseline_kept_as_adopted_formal")),
             "candidate_preview_fact_path": str(candidate_preview.get("distribution_risk_fact_path") or ""),
             "candidate_preview_fact_snapshot_path": str(candidate_preview.get("distribution_risk_fact_snapshot_path") or ""),
             "active_preview_status": str(active_preview.get("status") or "-"),

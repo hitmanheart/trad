@@ -72,7 +72,7 @@ def test_rl_research_page_renders_distribution_pre_review_sections() -> None:
                 "formal_active_ready": False,
                 "candidate_preview_status": "ready",
                 "candidate_preview_adjustment_status": "final_generated_formal_candidate",
-                "candidate_preview_default_boundary": "default_kept_on_baseline",
+                "candidate_preview_baseline_boundary": "是",
                 "active_preview_status": "ready",
                 "active_preview_adjustment_status": "final_applied_formal",
                 "candidate_preview_fact_path": "runtime_data/research/distribution_risk_fact_last.json",

@@ -170,7 +170,7 @@ def test_generate_distribution_t_track_formal_pre_review_marks_manual_formal_can
     _write_calendar(repo_root)
     _write_dragon_tiger_snapshot(repo_root)
     _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
-    _write_json(plan_root / as_of / "trading_plan_default.json", _baseline_plan())
+    _write_json(plan_root / as_of / "trading_plan_baseline.json", _baseline_plan())
     _write_json(
         runtime_root / "research" / "distribution_phase5" / "distribution_phase5_gate_review_last.json",
         {
@@ -206,7 +206,7 @@ def test_generate_distribution_t_track_formal_pre_review_marks_manual_formal_can
     assert out["review_summary"]["formal_candidate_ready"] is True
     assert out["review_summary"]["formal_active_ready"] is False
     assert "09:00 scheduler-only formal_active 自动入口已固定接线" in out["review_summary"]["summary_line"]
-    assert out["readiness_checks"]["formal_candidate_preview"]["default_kept_on_baseline"] is True
+    assert out["readiness_checks"]["formal_candidate_preview"]["baseline_kept_as_adopted_formal"] is True
     assert out["readiness_checks"]["formal_candidate_preview"]["distribution_risk_fact_path"].endswith(
         "runtime_data/distribution_risk_fact_last.json"
     )
@@ -228,7 +228,7 @@ def test_generate_distribution_t_track_formal_pre_review_stays_research_only_whe
     _write_calendar(repo_root)
     _write_dragon_tiger_snapshot(repo_root)
     _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
-    _write_json(plan_root / as_of / "trading_plan_default.json", _baseline_plan())
+    _write_json(plan_root / as_of / "trading_plan_baseline.json", _baseline_plan())
     _write_json(
         runtime_root / "research" / "distribution_phase5" / "distribution_phase5_gate_review_last.json",
         {

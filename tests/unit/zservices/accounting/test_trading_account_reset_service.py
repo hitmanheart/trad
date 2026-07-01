@@ -23,7 +23,7 @@ def test_execute_trading_account_reset_archives_and_seeds_clean_account(
     (old_account_dir / "account_events.jsonl").write_text('{"old": true}\n', encoding="utf-8")
     old_plan_dir = Path("reports") / "trader_plans" / "2026-04-16"
     old_plan_dir.mkdir(parents=True, exist_ok=True)
-    (old_plan_dir / "trading_plan_default.json").write_text('{"old": true}\n', encoding="utf-8")
+    (old_plan_dir / "trading_plan_final.json").write_text('{"old": true}\n', encoding="utf-8")
 
     from zservices.accounting.trading_account_reset_service import execute_trading_account_reset
 
@@ -73,7 +73,7 @@ def test_execute_trading_account_reset_archives_and_seeds_clean_account(
 
     archive_root = Path(str(result["archive_root"]))
     assert (archive_root / "reset_archive_manifest.json").exists()
-    assert (archive_root / "reports" / "trader_plans" / "2026-04-16" / "trading_plan_default.json").exists()
+    assert (archive_root / "reports" / "trader_plans" / "2026-04-16" / "trading_plan_final.json").exists()
 
 
 def test_execute_trading_account_reset_keeps_replay_history_dirs_untouched(

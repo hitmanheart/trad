@@ -971,7 +971,7 @@ def generate_paper_trading_last_report(
                                 1,
                                 (
                                     f"存在日期目录但缺少 current formal team plan：{missing_file} 天。"
-                                    "canonical 主读口固定应为 trading_plan_final.json；若看到 trading_plan_default.json，只能按旧 official historical legacy 样本理解。"
+                                    "canonical 主读口固定应为 trading_plan_final.json；若看到 trading_plan_default.json，只能按已退役历史物理文件事实理解，不再作为 official 运行时读回入口。"
                                     + (f"样例: {s2}。" if s2 else "")
                                     + "建议：对这些日期重新执行 TRADER_PLAN_EXPORT 回填正式 team 计划产物（不改变真实交易语义）。"
                                 ),

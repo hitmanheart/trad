@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from datetime import date, timedelta
@@ -76,7 +77,9 @@ def _resolve_eval_symbol_map(
     return dict(fine_map_effective)
 
 
-def _read_json_dict(path: Path) -> dict[str, Any]:
+def _read_json_dict(path: Path | None) -> dict[str, Any]:
+    if not isinstance(path, Path):
+        return {}
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
@@ -162,7 +165,10 @@ def _build_formal_reference_eval_sidecar_contract(
         else {}
     )
     sidecar_dir = run_dir / "formal_reference_eval"
-    runtime_channel = f"research_formal_reference_{str(trader_type)[:12]}_{str(run_id)[:16]}"
+    run_channel_suffix = hashlib.sha256(str(run_id).encode("utf-8")).hexdigest()[:8]
+    runtime_channel = (
+        f"research_formal_reference_{str(trader_type)[:12]}_{str(run_id)[:16]}_{run_channel_suffix}"
+    )
     request_path = sidecar_dir / "formal_reference_eval_request.json"
     registry_override_path = sidecar_dir / "trader_rl_serving_registry_override.json"
     generated_plan_root_base = sidecar_dir / "generated_plans"
@@ -639,6 +645,17 @@ def _execute_formal_reference_eval_sidecar(
             "error": str(exc),
             "request_path": str(request_path.as_posix()),
         }
+    replay_status = str(replay_report.get("status") or "").strip().lower()
+    replay_reason = str(replay_report.get("reason") or "").strip()
+    if replay_status and replay_status not in {"ok", "partial_error"}:
+        return {
+            "status": "error",
+            "reason": "formal_reference_replay_not_ready",
+            "request_path": str(request_path.as_posix()),
+            "replay_report_status": str(replay_report.get("status") or ""),
+            "replay_report_reason": str(replay_reason),
+            "replay_report": replay_report,
+        }
     replay_items = (
         ((replay_report.get("results") or {}).get("offline_eval_replay") or {}).get("items")
         if isinstance((replay_report.get("results") or {}).get("offline_eval_replay"), dict)
@@ -665,6 +682,8 @@ def _execute_formal_reference_eval_sidecar(
             "reason": "formal_reference_offline_eval_missing",
             "request_path": str(request_path.as_posix()),
             "replay_report": replay_report,
+            "replay_report_status": str(replay_report.get("status") or ""),
+            "replay_report_reason": str(replay_reason),
             "offline_eval_history_path": str(offline_eval_history_path),
         }
     formal_reference_eval = {

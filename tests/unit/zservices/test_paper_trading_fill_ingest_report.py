@@ -103,7 +103,7 @@ def test_generate_paper_trading_last_report_skips_account_ledger_write_by_defaul
     )
     monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
-    monkeypatch.setattr(svc, "_plan_path_for", lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_default.json")
+    monkeypatch.setattr(svc, "_plan_path_for", lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_final.json")
     monkeypatch.setattr(
         svc,
         "_try_read_json_dict",
@@ -276,7 +276,7 @@ def test_generate_paper_trading_last_report_official_replay_ingest_uses_replay_t
     )
     monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
-    monkeypatch.setattr(svc, "_plan_path_for", lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_default.json")
+    monkeypatch.setattr(svc, "_plan_path_for", lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_final.json")
 
     def _fake_read(_p: Path) -> dict[str, object]:
         name = Path(_p).parent.name
@@ -414,7 +414,7 @@ def test_generate_paper_trading_last_report_official_replay_ingest_respects_exec
     monkeypatch.setattr(
         svc,
         "_plan_path_for",
-        lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_default.json",
+        lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_final.json",
     )
 
     def _fake_read(_p: Path) -> dict[str, object]:
@@ -550,7 +550,7 @@ def test_generate_paper_trading_last_report_skips_non_official_plan_ingest(tmp_p
     )
     monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
-    monkeypatch.setattr(svc, "_plan_path_for", lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_default.json")
+    monkeypatch.setattr(svc, "_plan_path_for", lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_final.json")
     monkeypatch.setattr(
         svc,
         "_try_read_json_dict",
@@ -619,7 +619,7 @@ def test_generate_paper_trading_last_report_cold_starts_account_when_epoch_reset
     monkeypatch.setattr(
         svc,
         "_plan_path_for",
-        lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_default.json",
+        lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_final.json",
     )
     monkeypatch.setattr(
         svc,

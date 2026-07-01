@@ -34,7 +34,7 @@ def _asset_by_key(report: dict[str, Any], key: str) -> dict[str, Any]:
 
 def _write_plan(path: Path, as_of_date: str) -> None:
     _write_json(
-        path / "reports" / "trader_plans" / as_of_date / "trading_plan_default.json",
+        path / "reports" / "trader_plans" / as_of_date / "trading_plan_final.json",
         {"window_end": as_of_date, "plan_metadata": {"as_of_date": as_of_date}},
     )
 
@@ -129,7 +129,7 @@ def test_marks_latest_plan_stale_when_selector_registry_moved_after_plan(tmp_pat
         {"current": {"version_id": "selector_v2"}},
     )
     _write_json(
-        tmp_path / "reports" / "trader_plans" / "2026-04-23" / "trading_plan_default.json",
+        tmp_path / "reports" / "trader_plans" / "2026-04-23" / "trading_plan_final.json",
         {
             "window_end": "2026-04-23",
             "plan_metadata": {
@@ -180,7 +180,7 @@ def test_post_adopt_freshness_aligned_when_plan_and_selection_match_registry(tmp
         {"current": {"version_id": "selector_v2", "updated_at": "2026-04-24T09:10:52"}},
     )
     _write_json(
-        tmp_path / "reports" / "trader_plans" / "2026-04-24" / "trading_plan_default.json",
+        tmp_path / "reports" / "trader_plans" / "2026-04-24" / "trading_plan_final.json",
         {
             "window_end": "2026-04-24",
             "plan_metadata": {

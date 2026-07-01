@@ -28,7 +28,8 @@ from zservices.trading.trade_gate_offline_compare_service import (
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_GOVERNED_TEAM_PLAN_FILE,
     FORMAL_TEAM_PLAN_FILE,
-    formal_team_plan_file_candidates,
+    resolve_replay_team_plan_path,
+    resolve_workflow_visible_formal_team_plan_path,
     resolve_current_formal_team_plan_path,
 )
 
@@ -1279,15 +1280,23 @@ def should_generate_new_offline_eval(
 def _plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
     dirname = plan_root / as_of.isoformat()
     if trader_type == "default":
-        # Offline eval still consumes the broader visible formal-plan set for replay coverage.
-        # Keep this boundary explicit until the evaluation chain is split cleanly from
-        # current-formal consumers and separately re-verified.
-        for name in formal_team_plan_file_candidates(include_baseline=True):
-            candidate = dirname / name
-            if candidate.exists():
-                return candidate
+        resolved = (
+            resolve_workflow_visible_formal_team_plan_path(dirname)
+            if _is_official_formal_plan_root(plan_root)
+            else resolve_replay_team_plan_path(dirname)
+        )
+        if resolved is not None:
+            return resolved
         return dirname / FORMAL_TEAM_PLAN_FILE
     return dirname / f"trading_plan_{trader_type}.json"
+
+
+def _is_official_formal_plan_root(plan_root: Path) -> bool:
+    normalized = Path(plan_root)
+    parts = tuple(part.lower() for part in normalized.parts)
+    if len(parts) < 2:
+        return False
+    return parts[-2:] == ("reports", "trader_plans")
 
 
 def _governed_plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:

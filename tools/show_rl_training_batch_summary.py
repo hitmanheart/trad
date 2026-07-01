@@ -230,6 +230,168 @@ def _load_optional_json(path_s: str) -> tuple[JsonDict, str]:
         return {}, str(p.as_posix())
 
 
+def _resolve_existing_path(path_s: str) -> Path | None:
+    raw = str(path_s or "").strip()
+    if not raw:
+        return None
+    candidates = [Path(raw), _host_path_from_container_path(raw)]
+    seen: set[str] = set()
+    for candidate in candidates:
+        norm = str(candidate.as_posix())
+        if norm in seen:
+            continue
+        seen.add(norm)
+        try:
+            if candidate.exists():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def _extract_offline_eval_current25_summary(*, payload: JsonDict, trader: str) -> JsonDict:
+    result_key = f"{str(trader or '').strip()}__25"
+    results = _as_dict(payload.get("results"))
+    node = _as_dict(results.get(result_key))
+    candidate = _as_dict(node.get("candidate"))
+    metrics = _as_dict(candidate.get("metrics"))
+    return {
+        "window_start": str(node.get("window_start") or payload.get("window_start") or "").strip(),
+        "window_end": str(node.get("window_end") or payload.get("window_end") or "").strip(),
+        "plan_coverage_ratio": _coerce_float(node.get("plan_coverage_ratio")),
+        "total_return": _coerce_float(metrics.get("total_return")),
+        "rolling_20d_profitability_after_fee_p50": _coerce_float(
+            candidate.get("rolling_20d_profitability_after_fee_p50")
+        ),
+        "trade_count": _coerce_float(metrics.get("trade_count")),
+        "win_rate": _coerce_float(metrics.get("win_rate")),
+        "max_drawdown": _coerce_float(metrics.get("max_drawdown")),
+    }
+
+
+def _load_current_incumbent_fair25_summary(*, trader: str, as_of_date: str) -> JsonDict:
+    suffix = str(as_of_date or "").replace("-", "").strip()
+    if not suffix:
+        return {}
+    runtime_path = Path(
+        f"runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_{suffix}.json"
+    )
+    runtime_payload = _read_json(runtime_path) if runtime_path.exists() else {}
+    report_path = _resolve_existing_path(str(runtime_payload.get("report_last_path") or ""))
+    if report_path is None:
+        report_path = Path(
+            f"runtime_data/production_aligned_replay_last__research_current_incumbents_fair25d_{suffix}.json"
+        )
+        if not report_path.exists():
+            return {}
+    try:
+        report_payload = _read_json(report_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return {}
+    replay = _as_dict(_as_dict(report_payload.get("results")).get("offline_eval_replay"))
+    items = _as_list(replay.get("items"))
+    offline_eval_history_path = ""
+    for item in reversed(items):
+        if not isinstance(item, dict):
+            continue
+        artifacts = _as_dict(item.get("artifacts"))
+        offline_eval_history_path = str(artifacts.get("history") or "").strip()
+        if offline_eval_history_path:
+            break
+    offline_eval_path = _resolve_existing_path(offline_eval_history_path)
+    if offline_eval_path is None:
+        return {}
+    try:
+        offline_eval_payload = _read_json(offline_eval_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return {}
+    summary = _extract_offline_eval_current25_summary(payload=offline_eval_payload, trader=trader)
+    summary["source_file"] = str(offline_eval_path.as_posix())
+    return summary
+
+
+def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
+    promotion = _as_dict(result_node.get("promotion_decision"))
+    challenger = _as_dict(promotion.get("challenger_compare_summary"))
+    incumbent = _as_dict(promotion.get("incumbent_compare_summary"))
+    if challenger and incumbent:
+        return {
+            "source": "promotion_decision",
+            "decision": str(promotion.get("decision") or "").strip(),
+            "reason": str(promotion.get("reason") or "").strip(),
+            "challenger": {
+                "window_start": str(_safe_get(challenger, "diagnostics_state", "window_start") or "").strip(),
+                "window_end": str(_safe_get(challenger, "diagnostics_state", "window_end") or "").strip(),
+                "plan_coverage_ratio": _coerce_float(_safe_get(challenger, "diagnostics_state", "plan_coverage_ratio")),
+                "total_return": _coerce_float(challenger.get("recent_profitability_after_fee")),
+                "rolling_20d_profitability_after_fee_p50": _coerce_float(
+                    challenger.get("rolling_20d_profitability_after_fee_p50")
+                ),
+                "trade_count": _coerce_float(_safe_get(challenger, "diagnostics_state", "trade_count")),
+            },
+            "incumbent": {
+                "window_start": str(_safe_get(incumbent, "diagnostics_state", "window_start") or "").strip(),
+                "window_end": str(_safe_get(incumbent, "diagnostics_state", "window_end") or "").strip(),
+                "plan_coverage_ratio": _coerce_float(_safe_get(incumbent, "diagnostics_state", "plan_coverage_ratio")),
+                "total_return": _coerce_float(incumbent.get("recent_profitability_after_fee")),
+                "rolling_20d_profitability_after_fee_p50": _coerce_float(
+                    incumbent.get("rolling_20d_profitability_after_fee_p50")
+                ),
+                "trade_count": _coerce_float(_safe_get(incumbent, "diagnostics_state", "trade_count")),
+            },
+        }
+    manifest_path = _resolve_existing_path(str(result_node.get("manifest_path") or ""))
+    if manifest_path is None:
+        return {}
+    request_path = manifest_path.parent / "formal_reference_eval" / "formal_reference_eval_request.json"
+    if not request_path.exists():
+        return {}
+    try:
+        request_payload = _read_json(request_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return {}
+    trader = str(request_payload.get("trader_type") or result_node.get("trader_type") or "").strip()
+    as_of_date = str(request_payload.get("as_of_date") or "").strip()
+    runtime_channel = str(request_payload.get("runtime_channel") or "").strip()
+    if not trader or not as_of_date or not runtime_channel:
+        return {}
+    report_path = Path(f"runtime_data/production_aligned_replay_last__{runtime_channel}.json")
+    if not report_path.exists():
+        return {}
+    try:
+        report_payload = _read_json(report_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return {}
+    replay = _as_dict(_as_dict(report_payload.get("results")).get("offline_eval_replay"))
+    items = _as_list(replay.get("items"))
+    offline_eval_history_path = ""
+    for item in reversed(items):
+        if not isinstance(item, dict):
+            continue
+        artifacts = _as_dict(item.get("artifacts"))
+        offline_eval_history_path = str(artifacts.get("history") or "").strip()
+        if offline_eval_history_path:
+            break
+    offline_eval_path = _resolve_existing_path(offline_eval_history_path)
+    if offline_eval_path is None:
+        return {}
+    try:
+        offline_eval_payload = _read_json(offline_eval_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return {}
+    challenger_summary = _extract_offline_eval_current25_summary(payload=offline_eval_payload, trader=trader)
+    incumbent_summary = _load_current_incumbent_fair25_summary(trader=trader, as_of_date=as_of_date)
+    if not challenger_summary or not incumbent_summary:
+        return {}
+    return {
+        "source": "formal_reference_sidecar_recomputed",
+        "decision": str(promotion.get("decision") or "").strip(),
+        "reason": str(promotion.get("reason") or "").strip(),
+        "challenger": dict(challenger_summary),
+        "incumbent": dict(incumbent_summary),
+    }
+
+
 def _fmt_budget_compact(node: object) -> str:
     if not isinstance(node, dict) or not node:
         return "-"
@@ -737,6 +899,24 @@ def main() -> int:
                     f"month_win20={_fmt_float(monthly.get('profitable_month_ratio_20d'), 4)} "
                     f"month_n20={monthly.get('sample_months_20d')}"
                 )
+            formal_current = _load_formal_current_compare_summary(result_node=result_node)
+            if formal_current:
+                challenger = _as_dict(formal_current.get("challenger"))
+                incumbent = _as_dict(formal_current.get("incumbent"))
+                print(
+                    "fair25."
+                    f"{tt} "
+                    f"src={str(formal_current.get('source') or '-')} "
+                    f"window={str(challenger.get('window_start') or '-')}"
+                    f"->{str(challenger.get('window_end') or '-')}"
+                    f" cov={_fmt_float(challenger.get('plan_coverage_ratio'), 4)} "
+                    f"challenger25={_fmt_float(challenger.get('total_return'), 6)} "
+                    f"incumbent25={_fmt_float(incumbent.get('total_return'), 6)} "
+                    f"challenger_p50={_fmt_float(challenger.get('rolling_20d_profitability_after_fee_p50'), 6)} "
+                    f"incumbent_p50={_fmt_float(incumbent.get('rolling_20d_profitability_after_fee_p50'), 6)} "
+                    f"decision={str(formal_current.get('decision') or '-') or '-'} "
+                    f"reason={str(formal_current.get('reason') or '-') or '-'}"
+                )
             continue
         optimization_summary_line = str(meta.get("optimization_summary_line") or "").strip()
         selection_reuse_summary_line = str(meta.get("selection_reuse_summary_line") or "").strip()
@@ -809,6 +989,24 @@ def main() -> int:
             f" cross_seed={str(_as_dict(p1.get('cross_seed_consistency')).get('summary_line') or '-')}"
             f" stage_fit={str(_as_dict(p1.get('market_stage_fit')).get('summary_line') or '-')}"
         )
+        formal_current = _load_formal_current_compare_summary(result_node=result_node)
+        if formal_current:
+            challenger = _as_dict(formal_current.get("challenger"))
+            incumbent = _as_dict(formal_current.get("incumbent"))
+            print(
+                "fair25."
+                f"{tt} "
+                f"src={str(formal_current.get('source') or '-')} "
+                f"window={str(challenger.get('window_start') or '-')}"
+                f"->{str(challenger.get('window_end') or '-')}"
+                f" cov={_fmt_float(challenger.get('plan_coverage_ratio'), 4)} "
+                f"challenger25={_fmt_float(challenger.get('total_return'), 6)} "
+                f"incumbent25={_fmt_float(incumbent.get('total_return'), 6)} "
+                f"challenger_p50={_fmt_float(challenger.get('rolling_20d_profitability_after_fee_p50'), 6)} "
+                f"incumbent_p50={_fmt_float(incumbent.get('rolling_20d_profitability_after_fee_p50'), 6)} "
+                f"decision={str(formal_current.get('decision') or '-') or '-'} "
+                f"reason={str(formal_current.get('reason') or '-') or '-'}"
+            )
 
     return 0
 

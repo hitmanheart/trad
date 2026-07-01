@@ -18,7 +18,7 @@ from zservices.trading.trading_plan_generation_service import (
     compute_team_signal_homogeneity,
 )
 from zservices.trading.trading_plan_generation_shared import (
-    formal_team_plan_file_candidates,
+    resolve_workflow_visible_formal_team_plan_path,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import (
     _load_account_epoch,
@@ -72,15 +72,7 @@ def _prune_history(history_dir: Path, keep: int) -> None:
             continue
 
 
-def _resolve_readonly_formal_plan_path(plan_dir: Path) -> Path | None:
-    for name in formal_team_plan_file_candidates():
-        candidate = plan_dir / name
-        if candidate.exists():
-            return candidate
-    return None
-
-
-def _iter_readonly_formal_plan_paths(
+def _iter_workflow_visible_formal_plan_paths(
     reports_root: Path,
     *,
     min_as_of_date: str | None = None,
@@ -99,7 +91,7 @@ def _iter_readonly_formal_plan_paths(
             continue
         if min_day and day < min_day:
             continue
-        resolved = _resolve_readonly_formal_plan_path(day_dir)
+        resolved = resolve_workflow_visible_formal_team_plan_path(day_dir)
         if resolved is not None:
             out.append(resolved)
     return out
@@ -158,14 +150,14 @@ def _reconstruct_signal_homogeneity_from_per_trader_plans(day_dir: Path) -> dict
 
 def _with_reconstructed_signal_homogeneity_if_needed(
     *,
-    default_plan_path: Path,
+    readonly_plan_path: Path,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
     signal_h = diag.get("signal_homogeneity") if isinstance(diag.get("signal_homogeneity"), dict) else {}
     if int((signal_h or {}).get("trader_count") or 0) >= int(len(_FORMAL_TRADER_TYPES)):
         return payload
-    reconstructed = _reconstruct_signal_homogeneity_from_per_trader_plans(default_plan_path.parent)
+    reconstructed = _reconstruct_signal_homogeneity_from_per_trader_plans(readonly_plan_path.parent)
     if not isinstance(reconstructed, dict):
         return payload
     copied = dict(payload)
@@ -193,7 +185,7 @@ def _latest_plan_with_signal_homogeneity(
     runtime_root: Path | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     candidates = sorted(
-        _iter_readonly_formal_plan_paths(
+        _iter_workflow_visible_formal_plan_paths(
             reports_root,
             min_as_of_date=_resolve_epoch_reset_day(_load_account_epoch(runtime_root=runtime_root)),
         ),
@@ -204,7 +196,7 @@ def _latest_plan_with_signal_homogeneity(
         payload = _try_read_json(path)
         if not isinstance(payload, dict):
             continue
-        payload = _with_reconstructed_signal_homogeneity_if_needed(default_plan_path=path, payload=payload)
+        payload = _with_reconstructed_signal_homogeneity_if_needed(readonly_plan_path=path, payload=payload)
         diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
         if isinstance(diag.get("signal_homogeneity"), dict):
             return payload, path.as_posix()
@@ -219,7 +211,7 @@ def _collect_signal_homogeneity_history(
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     candidates = sorted(
-        _iter_readonly_formal_plan_paths(
+        _iter_workflow_visible_formal_plan_paths(
             reports_root,
             min_as_of_date=_resolve_epoch_reset_day(_load_account_epoch(runtime_root=runtime_root)),
         ),
@@ -231,7 +223,7 @@ def _collect_signal_homogeneity_history(
         if not isinstance(payload, dict):
             continue
         diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-        payload = _with_reconstructed_signal_homogeneity_if_needed(default_plan_path=path, payload=payload)
+        payload = _with_reconstructed_signal_homogeneity_if_needed(readonly_plan_path=path, payload=payload)
         diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
         signal_h = diag.get("signal_homogeneity") if isinstance(diag.get("signal_homogeneity"), dict) else {}
         if not signal_h:

@@ -28,7 +28,8 @@ from zservices.preflight.style_fit_shadow_report_service import (
     OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
 )
 from zservices.trading.trading_plan_generation_shared import (
-    formal_team_plan_file_candidates,
+    resolve_current_formal_team_plan_path,
+    resolve_replay_team_plan_path,
 )
 
 SCHEMA_VERSION = "profit_path_diagnostics_v1"
@@ -87,11 +88,11 @@ def _extract_path(root: Path, path_text: str) -> Path:
 
 
 def _resolve_readonly_formal_plan_path(plan_dir: Path) -> Path | None:
-    for name in formal_team_plan_file_candidates():
-        candidate = plan_dir / name
-        if candidate.exists():
-            return candidate
-    return None
+    return resolve_current_formal_team_plan_path(plan_dir)
+
+
+def _resolve_replay_plan_path(plan_dir: Path) -> Path | None:
+    return resolve_replay_team_plan_path(plan_dir)
 
 
 def _load_formal_plan_readback(plan_root: Path, window_end: str) -> dict[str, Any] | None:
@@ -104,10 +105,26 @@ def _load_formal_plan_readback(plan_root: Path, window_end: str) -> dict[str, An
     return _try_read_json(plan_path)
 
 
+def _load_replay_plan_readback(plan_root: Path, window_end: str) -> dict[str, Any] | None:
+    if not window_end:
+        return None
+    plan_dir = plan_root / window_end
+    plan_path = _resolve_replay_plan_path(plan_dir)
+    if plan_path is None:
+        return None
+    return _try_read_json(plan_path)
+
+
 def _resolve_formal_plan_readback_path(plan_root: Path, window_end: str) -> Path | None:
     if not window_end:
         return None
     return _resolve_readonly_formal_plan_path(plan_root / window_end)
+
+
+def _resolve_replay_plan_readback_path(plan_root: Path, window_end: str) -> Path | None:
+    if not window_end:
+        return None
+    return _resolve_replay_plan_path(plan_root / window_end)
 
 
 def _mean(values: list[float | None]) -> float | None:
@@ -576,8 +593,8 @@ def _load_scene_inputs(
             effective_plan_root = str(results.get("effective_plan_root") or "")
             if effective_plan_root and selected_window_end:
                 resolved_plan_root = _extract_path(Path.cwd(), effective_plan_root)
-                plan = _load_formal_plan_readback(resolved_plan_root, selected_window_end)
-                plan_path = _resolve_formal_plan_readback_path(resolved_plan_root, selected_window_end)
+                plan = _load_replay_plan_readback(resolved_plan_root, selected_window_end)
+                plan_path = _resolve_replay_plan_readback_path(resolved_plan_root, selected_window_end)
             replay = results.get("offline_eval_replay") if isinstance(results.get("offline_eval_replay"), dict) else {}
             items = replay.get("items") if isinstance(replay.get("items"), list) else []
             history_path_text = ""

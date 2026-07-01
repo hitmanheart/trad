@@ -2,7 +2,7 @@
 文件路径：tools/diagnostics/build_raw_trader_plan_adapter_smoke.py
 文件名：build_raw_trader_plan_adapter_smoke.py
 文件职责：
-- 将正式历史 default 计划中的原始 trader 意图导出为 sandbox 下可回放的原始层 default 计划；
+- 将正式历史团队计划样本中的原始 trader 意图导出为 sandbox 下可回放的原始层团队计划；
 - 仅用于短窗 smoke / 隔离研究，不接正式主链、不覆盖正式产物。
 """
 

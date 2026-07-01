@@ -156,7 +156,7 @@ def test_run_raw_intent_vs_formal_long_window_compare_uses_two_round_research_ch
         else:
             root = tmp_path / "sandbox" / "round2" / "generated_plans" / "fp2"
             _write_json(
-                root / "2026-03-03" / "trading_plan_default.json",
+                root / "2026-03-03" / "trading_plan_final.json",
                 {
                     "trading_plan": {"status": "ok"},
                     "diagnostics": {
@@ -179,7 +179,7 @@ def test_run_raw_intent_vs_formal_long_window_compare_uses_two_round_research_ch
                 },
             )
             _write_json(
-                root / "2026-03-04" / "trading_plan_default.json",
+                root / "2026-03-04" / "trading_plan_final.json",
                 {
                     "trading_plan": {"status": "no_signals"},
                     "diagnostics": {
@@ -461,8 +461,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_forwards_research_trading_
             root = tmp_path / "sandbox" / "round1" / "generated_plans" / "fp1"
         else:
             root = tmp_path / "sandbox" / "round2" / "generated_plans" / "fp2"
-            _write_json(root / "2026-03-03" / "trading_plan_default.json", {"trading_plan": {"status": "ok"}})
-            _write_json(root / "2026-03-04" / "trading_plan_default.json", {"trading_plan": {"status": "ok"}})
+            _write_json(root / "2026-03-03" / "trading_plan_final.json", {"trading_plan": {"status": "ok"}})
+            _write_json(root / "2026-03-04" / "trading_plan_final.json", {"trading_plan": {"status": "ok"}})
         return {
             "status": "prepare_only",
             "results": {"effective_plan_root": str(root).replace("\\", "/")},
@@ -529,19 +529,19 @@ def test_run_raw_intent_vs_formal_long_window_compare_forwards_research_trading_
         "build_raw_trader_plan_sandbox",
         lambda **kwargs: (
             _write_json(
-                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-03" / "trading_plan_default.json",
+                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-03" / "trading_plan_final.json",
                 {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
             ),
             _write_json(
-                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-04" / "trading_plan_default.json",
+                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-04" / "trading_plan_final.json",
                 {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
             ),
             _write_json(
-                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-03" / "trading_plan_default.json",
+                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-03" / "trading_plan_final.json",
                 {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
             ),
             _write_json(
-                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-04" / "trading_plan_default.json",
+                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-04" / "trading_plan_final.json",
                 {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
             ),
             {"status": "ok", "counts": {"written": 2}},
@@ -592,9 +592,9 @@ def test_run_raw_intent_vs_formal_long_window_compare_resume_compare_only_reuses
     round2_root = tmp_path / "sandbox" / "round2" / "generated_plans" / "fp2"
     round2_snapshot_root = tmp_path / "sandbox" / "round2" / "accounting" / "account_snapshot_history"
     for root in (round1_root, round2_root):
-        _write_json(root / "2026-03-03" / "trading_plan_default.json", {"trading_plan": {"status": "ok"}})
+        _write_json(root / "2026-03-03" / "trading_plan_final.json", {"trading_plan": {"status": "ok"}})
         _write_json(
-            root / "2026-03-04" / "trading_plan_default.json",
+            root / "2026-03-04" / "trading_plan_final.json",
             {
                 "trading_plan": {"status": "ok"},
                 "diagnostics": {
@@ -669,8 +669,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_resume_compare_only_reuses
         formal_root = Path(str(kwargs.get("formal_resolved_plan_root") or ""))
         raw_root = Path(str(kwargs.get("sandbox_plan_root") or ""))
         for root in (formal_root, raw_root):
-            _write_json(root / "2026-03-03" / "trading_plan_default.json", {"signals": [{"symbol": "AAA", "target_position": 0.1}]})
-            _write_json(root / "2026-03-04" / "trading_plan_default.json", {"signals": [{"symbol": "AAA", "target_position": 0.0}]})
+            _write_json(root / "2026-03-03" / "trading_plan_final.json", {"signals": [{"symbol": "AAA", "target_position": 0.1}]})
+            _write_json(root / "2026-03-04" / "trading_plan_final.json", {"signals": [{"symbol": "AAA", "target_position": 0.0}]})
         return {"status": "ok", "counts": {"written": 2}}
 
     monkeypatch.setattr(m, "build_raw_trader_plan_sandbox", _fake_adapter)
@@ -809,11 +809,11 @@ def test_run_raw_intent_vs_formal_long_window_compare_can_reuse_frozen_raw_root(
 
     frozen_raw_root = tmp_path / "frozen_raw"
     _write_json(
-        frozen_raw_root / "2026-03-03" / "trading_plan_default.json",
+        frozen_raw_root / "2026-03-03" / "trading_plan_final.json",
         {"signals": [{"symbol": "AAA", "target_position": 0.15, "override_reason": "raw_trader_adapter_no_formal_downstream_constraints"}]},
     )
     _write_json(
-        frozen_raw_root / "2026-03-04" / "trading_plan_default.json",
+        frozen_raw_root / "2026-03-04" / "trading_plan_final.json",
         {"signals": [{"symbol": "AAA", "target_position": 0.05, "override_reason": "raw_trader_adapter_no_formal_downstream_constraints"}]},
     )
 
@@ -836,8 +836,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_can_reuse_frozen_raw_root(
             root = tmp_path / "sandbox" / "round1" / "generated_plans" / "fp1"
         else:
             root = tmp_path / "sandbox" / "round2" / "generated_plans" / "fp2"
-            _write_json(root / "2026-03-03" / "trading_plan_default.json", {"signals": [{"symbol": "AAA", "target_position": 0.2}]})
-            _write_json(root / "2026-03-04" / "trading_plan_default.json", {"signals": [{"symbol": "AAA", "target_position": 0.0}]})
+            _write_json(root / "2026-03-03" / "trading_plan_final.json", {"signals": [{"symbol": "AAA", "target_position": 0.2}]})
+            _write_json(root / "2026-03-04" / "trading_plan_final.json", {"signals": [{"symbol": "AAA", "target_position": 0.0}]})
         return {
             "status": "prepare_only",
             "results": {
@@ -937,8 +937,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_can_reuse_frozen_raw_root(
     def _fake_formal_copy(**kwargs):
         formal_copy_calls.append(dict(kwargs))
         formal_root = Path(str(kwargs.get("formal_resolved_plan_root") or ""))
-        _write_json(formal_root / "2026-03-03" / "trading_plan_default.json", {"signals": [{"symbol": "AAA", "target_position": 0.2}]})
-        _write_json(formal_root / "2026-03-04" / "trading_plan_default.json", {"signals": [{"symbol": "AAA", "target_position": 0.0}]})
+        _write_json(formal_root / "2026-03-03" / "trading_plan_final.json", {"signals": [{"symbol": "AAA", "target_position": 0.2}]})
+        _write_json(formal_root / "2026-03-04" / "trading_plan_final.json", {"signals": [{"symbol": "AAA", "target_position": 0.0}]})
         return {"status": "ok", "counts": {"formal_resolved_written": 2}}
 
     monkeypatch.setattr(m, "build_formal_resolved_plan_sandbox", _fake_formal_copy)
@@ -1038,8 +1038,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_bootstraps_frozen_incumben
             root = tmp_path / "sandbox" / "round1" / "generated_plans" / "fp1"
         else:
             root = tmp_path / "sandbox" / "round2" / "generated_plans" / "fp2"
-            _write_json(root / "2026-03-03" / "trading_plan_default.json", {"signals": [{"symbol": "AAA", "target_position": 0.2}]})
-            _write_json(root / "2026-03-04" / "trading_plan_default.json", {"signals": [{"symbol": "AAA", "target_position": 0.0}]})
+            _write_json(root / "2026-03-03" / "trading_plan_final.json", {"signals": [{"symbol": "AAA", "target_position": 0.2}]})
+            _write_json(root / "2026-03-04" / "trading_plan_final.json", {"signals": [{"symbol": "AAA", "target_position": 0.0}]})
         return {
             "status": "prepare_only",
             "results": {"effective_plan_root": str(root).replace("\\", "/")},
@@ -1168,8 +1168,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_auto_bootstraps_current_in
             root = tmp_path / "sandbox" / "round1" / "generated_plans" / "fp1"
         else:
             root = tmp_path / "sandbox" / "round2" / "generated_plans" / "fp2"
-            _write_json(root / "2026-03-03" / "trading_plan_default.json", {"signals": [{"symbol": "AAA", "target_position": 0.2}]})
-            _write_json(root / "2026-03-04" / "trading_plan_default.json", {"signals": [{"symbol": "AAA", "target_position": 0.0}]})
+            _write_json(root / "2026-03-03" / "trading_plan_final.json", {"signals": [{"symbol": "AAA", "target_position": 0.2}]})
+            _write_json(root / "2026-03-04" / "trading_plan_final.json", {"signals": [{"symbol": "AAA", "target_position": 0.0}]})
         return {
             "status": "prepare_only",
             "results": {"effective_plan_root": str(root).replace("\\", "/")},
@@ -1377,8 +1377,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_keeps_explicit_four_trader
             root = tmp_path / "sandbox" / "round1" / "generated_plans" / "fp1"
         else:
             root = tmp_path / "sandbox" / "round2" / "generated_plans" / "fp2"
-            _write_json(root / "2026-03-03" / "trading_plan_default.json", {"trading_plan": {"status": "ok"}})
-            _write_json(root / "2026-03-04" / "trading_plan_default.json", {"trading_plan": {"status": "ok"}})
+            _write_json(root / "2026-03-03" / "trading_plan_final.json", {"trading_plan": {"status": "ok"}})
+            _write_json(root / "2026-03-04" / "trading_plan_final.json", {"trading_plan": {"status": "ok"}})
         return {
             "status": "prepare_only",
             "results": {"effective_plan_root": str(root).replace("\\", "/")},
@@ -1554,11 +1554,11 @@ def test_run_raw_intent_vs_formal_long_window_compare_single_seed_mode_keeps_leg
         else:
             root = tmp_path / "sandbox" / "round2" / "generated_plans" / "fp2"
             _write_json(
-                root / "2026-03-03" / "trading_plan_default.json",
+                root / "2026-03-03" / "trading_plan_final.json",
                 {"trading_plan": {"status": "ok"}, "diagnostics": {}},
             )
             _write_json(
-                root / "2026-03-04" / "trading_plan_default.json",
+                root / "2026-03-04" / "trading_plan_final.json",
                 {"trading_plan": {"status": "ok"}, "diagnostics": {}},
             )
         return {
@@ -2261,7 +2261,7 @@ def test_prepare_only_replay_segments_merge_multi_segment_outputs(
         root = tmp_path / "segments" / f"{start_date}_{end_date}"
         for day in (start_date, end_date):
             _write_json(
-                root / day / "trading_plan_default.json",
+                root / day / "trading_plan_final.json",
                 {"trading_plan": {"status": "ok"}, "signals": [{"symbol": day, "target_position": 0.1}]},
             )
         return {
@@ -2294,9 +2294,9 @@ def test_prepare_only_replay_segments_merge_multi_segment_outputs(
     assert calls[1]["end_date"] == "2026-04-02"
     assert out["status"] == "prepare_only"
     merged_root = Path(str(out["results"]["effective_plan_root"]))
-    assert (merged_root / "2026-03-31" / "trading_plan_default.json").exists()
-    assert (merged_root / "2026-04-01" / "trading_plan_default.json").exists()
-    assert (merged_root / "2026-04-02" / "trading_plan_default.json").exists()
+    assert (merged_root / "2026-03-31" / "trading_plan_final.json").exists()
+    assert (merged_root / "2026-04-01" / "trading_plan_final.json").exists()
+    assert (merged_root / "2026-04-02" / "trading_plan_final.json").exists()
     segments = ((out.get("results") or {}).get("prepare_segments") or {}).get("segments") or []
     assert len(segments) == 2
 
@@ -2314,7 +2314,7 @@ def test_prepare_only_replay_segments_reuses_existing_completed_segments(
         / "existing_fp"
     )
     _write_json(
-        existing_root / "2026-03-31" / "trading_plan_default.json",
+        existing_root / "2026-03-31" / "trading_plan_final.json",
         {"trading_plan": {"status": "ok"}},
     )
     _write_json(
@@ -2333,7 +2333,7 @@ def test_prepare_only_replay_segments_reuses_existing_completed_segments(
         end_date = str(kwargs.get("end_date") or "")
         root = tmp_path / "segments" / f"{start_date}_{end_date}"
         for day in (start_date, end_date):
-            _write_json(root / day / "trading_plan_default.json", {"trading_plan": {"status": "ok"}})
+            _write_json(root / day / "trading_plan_final.json", {"trading_plan": {"status": "ok"}})
         return {
             "status": "prepare_only",
             "results": {"effective_plan_root": str(root).replace("\\", "/")},
@@ -2364,9 +2364,9 @@ def test_prepare_only_replay_segments_reuses_existing_completed_segments(
     assert segments[0]["reused_existing_segment"] is True
     assert segments[0]["execution_mode"] == "reused"
     merged_root = Path(str(out["results"]["effective_plan_root"]))
-    assert (merged_root / "2026-03-31" / "trading_plan_default.json").exists()
-    assert (merged_root / "2026-04-01" / "trading_plan_default.json").exists()
-    assert (merged_root / "2026-04-02" / "trading_plan_default.json").exists()
+    assert (merged_root / "2026-03-31" / "trading_plan_final.json").exists()
+    assert (merged_root / "2026-04-01" / "trading_plan_final.json").exists()
+    assert (merged_root / "2026-04-02" / "trading_plan_final.json").exists()
 
 
 def test_prepare_only_replay_segments_can_dispatch_segments_via_subprocess_helper(
@@ -2383,7 +2383,7 @@ def test_prepare_only_replay_segments_can_dispatch_segments_via_subprocess_helpe
         start_date = str(segment_kwargs.get("start_date") or "")
         end_date = str(segment_kwargs.get("end_date") or "")
         for day in (start_date, end_date):
-            _write_json(root / day / "trading_plan_default.json", {"trading_plan": {"status": "ok"}})
+            _write_json(root / day / "trading_plan_final.json", {"trading_plan": {"status": "ok"}})
         return {
             "status": "prepare_only",
             "results": {"effective_plan_root": str(root).replace("\\", "/")},
@@ -2453,7 +2453,7 @@ def test_run_raw_intent_vs_formal_long_window_compare_continue_partial_reuses_pr
 
     round1_root = tmp_path / "sandbox" / "round1" / "prepared_plans"
     for day in ("2026-03-03", "2026-03-04"):
-        _write_json(round1_root / day / "trading_plan_default.json", {"trading_plan": {"status": "ok"}})
+        _write_json(round1_root / day / "trading_plan_final.json", {"trading_plan": {"status": "ok"}})
     _write_json(
         tmp_path / "sandbox" / "round1" / "paper_trading_last.json",
         {
@@ -2520,7 +2520,7 @@ def test_run_raw_intent_vs_formal_long_window_compare_continue_partial_reuses_pr
         root = tmp_path / "sandbox" / "round2" / "prepared_plans"
         for day in ("2026-03-03", "2026-03-04"):
             _write_json(
-                root / day / "trading_plan_default.json",
+                root / day / "trading_plan_final.json",
                 {
                     "trading_plan": {"status": "ok"},
                     "diagnostics": {
@@ -2552,19 +2552,19 @@ def test_run_raw_intent_vs_formal_long_window_compare_continue_partial_reuses_pr
         "build_raw_trader_plan_sandbox",
         lambda **kwargs: (
             _write_json(
-                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-03" / "trading_plan_default.json",
+                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-03" / "trading_plan_final.json",
                 {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
             ),
             _write_json(
-                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-04" / "trading_plan_default.json",
+                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-04" / "trading_plan_final.json",
                 {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
             ),
             _write_json(
-                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-03" / "trading_plan_default.json",
+                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-03" / "trading_plan_final.json",
                 {"signals": [{"symbol": "AAA", "target_position": 0.08}]},
             ),
             _write_json(
-                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-04" / "trading_plan_default.json",
+                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-04" / "trading_plan_final.json",
                 {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
             ),
             {"status": "ok", "counts": {"written": 2}}
@@ -2600,3 +2600,4 @@ def test_run_raw_intent_vs_formal_long_window_compare_continue_partial_reuses_pr
     assert payload["inputs"]["resume_mode"] == "continue_partial"
     assert payload["research_account_bootstrap"]["status"] == "reused"
     assert payload["round2"]["snapshot_build"]["status"] == "reused"
+

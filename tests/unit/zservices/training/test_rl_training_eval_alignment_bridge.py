@@ -284,6 +284,57 @@ def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_
     assert request_payload["account_snapshot_root"] == "runtime_data/research_accounts/demo"
 
 
+def test_formal_reference_sidecar_contract_runtime_channel_is_unique_per_run_id(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    run_dir_a = runtime_dir / "training_runs" / "rl_trend_20260701_093615_44727"
+    run_dir_b = runtime_dir / "training_runs" / "rl_trend_20260701_123425_44727"
+    run_dir_a.mkdir(parents=True, exist_ok=True)
+    run_dir_b.mkdir(parents=True, exist_ok=True)
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "incumbents": {
+                    "stable": {"artifact_id": "stable_old"},
+                    "trend": {"artifact_id": "trend_old"},
+                    "opportunistic": {"artifact_id": "opp_old"},
+                    "explorer": {"artifact_id": "explorer_old"},
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    result_a = _build_formal_reference_eval_sidecar_contract(
+        run_dir=run_dir_a,
+        run_id="rl_trend_20260701_093615_44727",
+        trader_type="trend",
+        as_of_date="2026-06-26",
+        artifact_id="trend_candidate_a",
+        challenger_compare_summary={"profitability_after_fee": 0.1},
+        challenger_compare_score=0.9,
+        promotion_decision={"decision": "keep_incumbent"},
+        compatibility_signature={"observation": "v1"},
+    )
+    result_b = _build_formal_reference_eval_sidecar_contract(
+        run_dir=run_dir_b,
+        run_id="rl_trend_20260701_123425_44727",
+        trader_type="trend",
+        as_of_date="2026-06-26",
+        artifact_id="trend_candidate_b",
+        challenger_compare_summary={"profitability_after_fee": 0.11},
+        challenger_compare_score=0.91,
+        promotion_decision={"decision": "keep_incumbent"},
+        compatibility_signature={"observation": "v1"},
+    )
+
+    assert result_a["runtime_channel"] != result_b["runtime_channel"]
+
+
 def test_execute_formal_reference_eval_sidecar_returns_compare_summary(monkeypatch, tmp_path: Path) -> None:
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
@@ -394,6 +445,71 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(monkeypat
     assert compare_summary["profitability_after_fee"] == 0.12
     assert compare_summary["rolling_20d_profitability_after_fee_p50"] == 0.10
     assert compare_summary["quality_gate_passed"] is True
+
+
+def test_execute_formal_reference_eval_sidecar_surfaces_replay_failure_reason(
+    monkeypatch, tmp_path: Path
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    run_dir = runtime_dir / "training_runs" / "demo_run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    request_path = run_dir / "formal_reference_eval" / "formal_reference_eval_request.json"
+    request_path.parent.mkdir(parents=True, exist_ok=True)
+    request_path.write_text(
+        json.dumps(
+            {
+                "start_date": "2026-05-19",
+                "end_date": "2026-06-22",
+                "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
+                "horizons": [25],
+                "replay_mode": "rebuild_all_with_current_incumbents",
+                "window_sampling": "latest_only",
+                "plan_root": "reports/trader_plans",
+                "snapshot_root": "runtime_data/stock_selection_history",
+                "generated_plan_root_base": "runtime_data/generated/demo",
+                "account_snapshot_root": "runtime_data/research_accounts/demo",
+                "write_reports": True,
+                "write_last": False,
+                "write_history": True,
+                "cleanup_history": False,
+                "retention_days": 365,
+                "refresh_derived": False,
+                "dry_run": False,
+                "prepare_only": False,
+                "use_resume": True,
+                "request_source": "test",
+                "runtime_channel": "research_demo",
+                "alignment_mode": "formal-current",
+                "readonly_candidate_shadow_field": "off",
+                "trader_rl_serving_registry_override_path": "runtime_data/override.json",
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers.generate_production_aligned_replay_report",
+        lambda **_: {
+            "status": "error",
+            "reason": "no_complete_plan_days_in_range",
+            "results": {},
+        },
+    )
+
+    result = _execute_formal_reference_eval_sidecar(
+        runtime_dir=runtime_dir,
+        request_path=request_path,
+        trader_type="explorer",
+        artifact_id="explorer_candidate_artifact",
+    )
+
+    assert result["status"] == "error"
+    assert result["reason"] == "formal_reference_replay_not_ready"
+    assert result["replay_report_status"] == "error"
+    assert result["replay_report_reason"] == "no_complete_plan_days_in_range"
 
 
 def test_build_formal_reference_compare_candidate_loads_current_fair_incumbent(tmp_path: Path) -> None:

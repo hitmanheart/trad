@@ -46,8 +46,8 @@ from zservices.trading.team_gate_long_window_compare_summary.index_service impor
     utc_now_iso,
 )
 from zservices.trading.trading_plan_generation_shared import (
-    formal_team_plan_file_candidates,
     resolve_current_formal_team_plan_path,
+    resolve_workflow_visible_formal_team_plan_path,
 )
 
 logger = get_logger(__name__)
@@ -101,15 +101,7 @@ def _load_stage_progress(path: Path) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
-def _resolve_readonly_formal_plan_path(plan_dir: Path) -> Path | None:
-    for name in formal_team_plan_file_candidates():
-        candidate = plan_dir / name
-        if candidate.exists():
-            return candidate
-    return None
-
-
-def _iter_readonly_formal_plan_paths(
+def _iter_workflow_visible_formal_plan_paths(
     root: Path,
     *,
     min_as_of_date: str | None = None,
@@ -128,7 +120,7 @@ def _iter_readonly_formal_plan_paths(
             continue
         if min_day and day < min_day:
             continue
-        resolved = _resolve_readonly_formal_plan_path(day_dir)
+        resolved = resolve_workflow_visible_formal_team_plan_path(day_dir)
         if resolved is not None:
             out.append(resolved)
     return out
@@ -1407,7 +1399,7 @@ def _build_summary_only_report(
 
 def _load_latest_phase25_note(*, trader_type: str) -> dict[str, Any]:
     min_as_of_date = _load_current_formal_account_epoch_reset_at()
-    candidates = _iter_readonly_formal_plan_paths(
+    candidates = _iter_workflow_visible_formal_plan_paths(
         Path("reports") / "trader_plans",
         min_as_of_date=min_as_of_date,
     )

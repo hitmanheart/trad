@@ -139,7 +139,7 @@ def test_score_return_calibration_success_minimal(tmp_path: Path, monkeypatch: p
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
     _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01", plan_root=str(plan_root))
-    _write_default_plan(plan_root, window_end="2026-02-01")
+    _write_final_plan(plan_root, window_end="2026-02-01")
 
     # No cost to simplify assertions.
     import config.unified_config_v2 as uc
@@ -201,9 +201,9 @@ def test_score_return_calibration_as_of_date_excludes_future_windows(tmp_path: P
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
     _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01", plan_root=str(plan_root))
-    _write_default_plan(plan_root, window_end="2026-02-01")
+    _write_final_plan(plan_root, window_end="2026-02-01")
     _write_offline_eval_history_stub(hist_dir, window_end="2026-03-01", plan_root=str(plan_root))
-    _write_default_plan(plan_root, window_end="2026-03-01")
+    _write_final_plan(plan_root, window_end="2026-03-01")
 
     import config.unified_config_v2 as uc
 
@@ -252,7 +252,7 @@ def test_score_return_calibration_supports_datetime_index_df(tmp_path: Path, mon
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
     _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01", plan_root=str(plan_root))
-    _write_default_plan(plan_root, window_end="2026-02-01")
+    _write_final_plan(plan_root, window_end="2026-02-01")
 
     import config.unified_config_v2 as uc
 
@@ -304,11 +304,11 @@ def test_score_return_calibration_uses_governed_history_plan_root_only(
     )
     # Fallback exists but is empty; governed history root has the actual official-like plan.
     (fallback_root / "2026-02-01").mkdir(parents=True, exist_ok=True)
-    (fallback_root / "2026-02-01" / "trading_plan_default.json").write_text(
+    (fallback_root / "2026-02-01" / "trading_plan_final.json").write_text(
         json.dumps({"signals": []}),
         encoding="utf-8",
     )
-    _write_default_plan(reset_root, window_end="2026-02-01")
+    _write_final_plan(reset_root, window_end="2026-02-01")
 
     import config.unified_config_v2 as uc
 
@@ -455,7 +455,7 @@ def test_score_return_calibration_fail_closed_when_insufficient(tmp_path: Path, 
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
     _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01", plan_root=str(plan_root))
-    _write_default_plan(plan_root, window_end="2026-02-01")
+    _write_final_plan(plan_root, window_end="2026-02-01")
 
     import config.unified_config_v2 as uc
 
@@ -498,7 +498,7 @@ def test_score_return_calibration_paper_threshold_does_not_relax_governed(
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
     _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01", plan_root=str(plan_root))
-    _write_default_plan(plan_root, window_end="2026-02-01")
+    _write_final_plan(plan_root, window_end="2026-02-01")
 
     import config.unified_config_v2 as uc
 
@@ -548,7 +548,7 @@ def test_score_return_calibration_ready_uses_mature_horizon_not_global_total(
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
     _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01", plan_root=str(plan_root))
-    _write_default_plan(plan_root, window_end="2026-02-01")
+    _write_final_plan(plan_root, window_end="2026-02-01")
 
     import config.unified_config_v2 as uc
 
@@ -600,7 +600,7 @@ def test_score_return_calibration_excludes_policy_hold_carry_forward_without_sco
     _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01", plan_root=str(plan_root))
     d = plan_root / "2026-02-01"
     d.mkdir(parents=True, exist_ok=True)
-    (d / "trading_plan_default.json").write_text(
+    (d / "trading_plan_final.json").write_text(
         json.dumps(
             {
                 "signals": [

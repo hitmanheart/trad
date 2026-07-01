@@ -3,9 +3,9 @@
 文件名：distribution_t_track_plan_adjustment_service.py
 文件职责：
 - 为 `fix-yj-1 -> P2-T1 / P3-M1` 生成 `T轨` 盘前修订结果；
-- 读取 baseline/历史兼容计划、`distribution_risk_fact` 与龙虎榜到齐状态，生成 `final`；
+- 读取 baseline/workflow visible 计划、`distribution_risk_fact` 与龙虎榜到齐状态，生成 `final`；
 - 正式语义只保留 `baseline -> final` 两层：baseline 保留原稿，final 表示今日最终计划；
-- 历史 `default` 只允许作为兼容读取来源，不再参与正式入口切换，也不再新写 current alias。
+- 若 baseline 缺失但已有 workflow visible 正式计划，则只做一次性复制到 baseline，避免正式读法分叉。
 """
 
 from __future__ import annotations
@@ -783,7 +783,7 @@ def generate_distribution_t_track_plan_adjustment(
             "watch_list_count": int(len(watch_symbols)),
             "distribution_risk_fact_path": fact_path,
             "dragon_tiger_status": dragon_tiger,
-            "baseline_source_role": "baseline" if baseline_copy_path is None else "default_fallback_copied_to_baseline",
+            "baseline_source_role": "baseline" if baseline_copy_path is None else "workflow_visible_copied_to_baseline",
             "adopted_formal_path_switched": False,
         },
     )

@@ -88,7 +88,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-03"
     _write_json(
-        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_final.json",
         {
             "trading_plan": {"orders": [], "status": "ok", "reason": "no_signal"},
             "trade_gate": {"trade_enabled": False, "reason": "risk_blocked"},
@@ -699,7 +699,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(
 
     assert out["status"] == "ok"
     assert str(out["input_sources"]["formal_team_plan"]).endswith(
-        "reports/trader_plans/2026-03-03/trading_plan_default.json"
+        "reports/trader_plans/2026-03-03/trading_plan_final.json"
     )
     assert out["case_meta"]["source_lane"] == "paper"
     assert "market_plan_summary" in out
@@ -1122,7 +1122,7 @@ def test_review_case_pack_report_marks_missing_analysis_appendix_assets(
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-04"
     _write_json(
-        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_final.json",
         {
             "trading_plan": {"orders": [], "status": "ok", "reason": "no_signal"},
             "trade_gate": {"trade_enabled": True, "reason": ""},
@@ -1170,7 +1170,7 @@ def test_review_case_pack_report_distinguishes_risk_blocked_no_order_from_low_co
     monkeypatch.chdir(tmp_path)
     as_of = "2026-04-10"
     _write_json(
-        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_final.json",
         {
             "trading_plan": {"orders": [], "status": "no_signals", "reason": "no_trader_signals"},
             "trade_gate": {"trade_enabled": True, "reason": ""},
@@ -1206,7 +1206,7 @@ def test_review_case_pack_report_builds_focus_targets_from_formal_plan(
     monkeypatch.chdir(tmp_path)
     as_of = "2026-06-26"
     _write_json(
-        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_final.json",
         {
             "signals": [
                 {"symbol": "300054.SZ", "target_position": 0.15, "team_score": 0.9, "confidence": 0.8, "owner_trader": "trend"},

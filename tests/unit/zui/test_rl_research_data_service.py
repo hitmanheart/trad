@@ -162,7 +162,7 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
                 "formal_candidate_preview": {
                     "status": "baseline_only",
                     "adjustment_status": "baseline_only",
-                    "default_kept_on_baseline": True,
+                    "baseline_kept_as_adopted_formal": True,
                     "distribution_risk_fact_path": "runtime_data/distribution_risk_fact_history/2026-05-29__demo.json",
                     "distribution_risk_fact_snapshot_path": "runtime_data/distribution_plan_adjustment_input_snapshots/distribution_risk_fact/2026-05-30__demo.json",
                 },
@@ -524,7 +524,7 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert pre_review_cards[0]["review_status"] == "ready_for_manual_formal_candidate_review"
     assert pre_review_cards[0]["recommended_usage_boundary"] == "formal_candidate"
     assert pre_review_cards[0]["formal_candidate_ready"] is True
-    assert pre_review_cards[0]["candidate_preview_default_boundary"] == "是"
+    assert pre_review_cards[0]["candidate_preview_baseline_boundary"] == "是"
     assert pre_review_cards[0]["candidate_preview_fact_path"] == "runtime_data/distribution_risk_fact_history/2026-05-29__demo.json"
     assert pre_review_cards[0]["formal_active_scheduler_status"] == "wired_scheduler_only_formal_active"
     assert "scheduler-only formal_active 入口" in pre_review_cards[0]["formal_active_scheduler_human_read"]

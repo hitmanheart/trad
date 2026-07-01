@@ -237,13 +237,83 @@ def _read_manifest_metadata(manifest_path: str) -> dict[str, Any]:
     return dict(meta) if isinstance(meta, dict) else {}
 
 
+def _read_manifest_payload(manifest_path: str) -> dict[str, Any]:
+    raw = str(safe_str(manifest_path))
+    if not raw:
+        return {}
+    path = Path(raw)
+    if not path.exists() and raw.startswith("/app/"):
+        path = Path(raw[len("/app/") :])
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except READONLY_SCHEDULE_EXCEPTIONS:
+        return {}
+    return dict(payload) if isinstance(payload, dict) else {}
+
+
+def _rehydrate_result_from_manifest(result: dict[str, Any] | None) -> dict[str, Any]:
+    payload = dict(result) if isinstance(result, dict) else {}
+    manifest_path = str(payload.get("manifest_path") or "")
+    manifest = _read_manifest_payload(manifest_path)
+    if not manifest:
+        return payload
+    metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+    manifest_metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
+    if not str(payload.get("run_id") or "").strip():
+        payload["run_id"] = str(manifest.get("run_id") or "")
+    if not str(payload.get("trader_type") or "").strip():
+        payload["trader_type"] = str(manifest.get("trader_type") or "")
+    if not str(payload.get("artifact_id") or "").strip():
+        artifact_node = manifest.get("stages") if isinstance(manifest.get("stages"), dict) else {}
+        artifact_meta = artifact_node.get("artifact") if isinstance(artifact_node.get("artifact"), dict) else {}
+        payload["artifact_id"] = str(
+            payload.get("artifact_id")
+            or manifest.get("artifact_id")
+            or artifact_meta.get("artifact_id")
+            or ""
+        )
+    metrics = (
+        dict(payload.get("metrics") or {})
+        if isinstance(payload.get("metrics"), dict) and payload.get("metrics")
+        else dict(manifest_metrics)
+    )
+    compare_node = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
+    if not compare_node and manifest_metrics:
+        compare_node = manifest_metrics.get("compare") if isinstance(manifest_metrics.get("compare"), dict) else {}
+    challenger_summary = (
+        compare_node.get("challenger_summary") if isinstance(compare_node.get("challenger_summary"), dict) else {}
+    )
+    if not challenger_summary and isinstance(metadata.get("compare_summary"), dict):
+        compare_node = dict(compare_node)
+        compare_node["challenger_summary"] = dict(metadata.get("compare_summary") or {})
+    if not isinstance(compare_node.get("promotion_decision"), dict) and isinstance(metadata.get("promotion_decision"), dict):
+        compare_node = dict(compare_node)
+        compare_node["promotion_decision"] = dict(metadata.get("promotion_decision") or {})
+    if compare_node:
+        metrics["compare"] = dict(compare_node)
+    payload["metrics"] = metrics
+    if not isinstance(payload.get("promotion_decision"), dict) and isinstance(metadata.get("promotion_decision"), dict):
+        payload["promotion_decision"] = dict(metadata.get("promotion_decision") or {})
+    if not isinstance(payload.get("evidence_gate"), dict):
+        evidence_gate = manifest_metrics.get("evidence_gate") if isinstance(manifest_metrics, dict) else {}
+        if isinstance(evidence_gate, dict):
+            payload["evidence_gate"] = dict(evidence_gate)
+    if isinstance(metadata.get("formal_reference_eval"), dict):
+        payload["formal_reference_eval"] = dict(metadata.get("formal_reference_eval") or {})
+    if isinstance(metadata.get("evaluation_alignment_review"), dict):
+        payload["evaluation_alignment_review"] = dict(metadata.get("evaluation_alignment_review") or {})
+    return payload
+
+
 def build_repeat_candidate_report_from_training_result(
     *,
     trader_type: str,
     result: dict[str, Any] | None,
     continue_source_label: str = "repeat_previous_result",
 ) -> dict[str, Any]:
-    payload = result if isinstance(result, dict) else {}
+    payload = _rehydrate_result_from_manifest(result)
     compare_summary = _extract_compare_summary(payload)
     promotion = payload.get("promotion_decision") if isinstance(payload.get("promotion_decision"), dict) else {}
     manifest_path = str(payload.get("manifest_path") or "")
@@ -274,6 +344,7 @@ def build_repeat_candidate_report_from_training_result(
 def extract_repeat_quality_gate_passed(result: dict[str, Any] | None) -> bool | None:
     if not isinstance(result, dict):
         return None
+    result = _rehydrate_result_from_manifest(result)
     compare = (result.get("metrics") or {}).get("compare") if isinstance(result.get("metrics"), dict) else {}
     compare = compare if isinstance(compare, dict) else {}
     challenger = compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
@@ -293,6 +364,7 @@ def extract_repeat_quality_gate_passed(result: dict[str, Any] | None) -> bool | 
 def extract_repeat_evidence_gate_passed(result: dict[str, Any] | None) -> bool | None:
     if not isinstance(result, dict):
         return None
+    result = _rehydrate_result_from_manifest(result)
     evidence = result.get("evidence_gate") if isinstance(result.get("evidence_gate"), dict) else {}
     if isinstance(evidence.get("passed"), bool):
         return bool(evidence.get("passed"))
@@ -306,7 +378,7 @@ def extract_repeat_evidence_gate_passed(result: dict[str, Any] | None) -> bool |
 
 def _repeat_result_payload(item: dict[str, Any]) -> dict[str, Any]:
     result = item.get("result") if isinstance(item.get("result"), dict) else {}
-    return result if isinstance(result, dict) else {}
+    return _rehydrate_result_from_manifest(result if isinstance(result, dict) else {})
 
 
 def _build_repeat_candidate_rank(
@@ -432,10 +504,10 @@ def resolve_canonical_repeat_result(
         for item in repeat_results:
             if not isinstance(item, dict):
                 continue
-            repeat_result = item.get("result") if isinstance(item.get("result"), dict) else {}
+            repeat_result = _repeat_result_payload(item)
             if str(repeat_result.get("run_id") or "").strip() == best_repeat_run_id:
                 return dict(repeat_result)
-    return dict(result) if isinstance(result, dict) else {}
+    return _rehydrate_result_from_manifest(result if isinstance(result, dict) else {})
 
 
 def _rank_repeat_candidate_report(node: dict[str, Any]) -> tuple[int, int, int, float, float, float, float]:

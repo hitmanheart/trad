@@ -212,7 +212,7 @@ class RlResearchPage(ZBasePage):
                         f"｜**候选预览调整状态**：`{str(card.get('candidate_preview_adjustment_status') or '-')}`"
                     )
                     st.write(
-                        f"- **候选预览默认仍保 baseline**：`{str(card.get('candidate_preview_default_boundary') or '-')}`"
+                        f"- **候选预览仍保 baseline**：`{str(card.get('candidate_preview_baseline_boundary') or '-')}`"
                         f"｜**正式生效预览状态**：`{str(card.get('active_preview_status') or '-')}`"
                         f"｜**正式生效调整状态**：`{str(card.get('active_preview_adjustment_status') or '-')}`"
                     )

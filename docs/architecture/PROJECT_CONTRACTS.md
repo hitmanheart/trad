@@ -619,7 +619,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `formal_candidate` 历史证据只允许作为只读汇总资产存在：
       - 固定输出：`runtime_data/tmp/held_action_formal_candidate_evidence_last.json` 与 `runtime_data/tmp/held_action_formal_candidate_evidence_history/*.json`
       - 固定输入：`reports/trader_plans` official 历史、`runtime_data/reset_archives/trading_reset_*/reports__trader_plans`、以及"带历史账户持仓快照"的 replay/alignment 历史；其中自动 latest 默认只聚合 `official + reset_archive`，replay 仅允许在手工研究入口显式开启；禁止把缺持仓上下文的 replay 空计划当作 held 能力失败证据
-      - `reports/trader_plans` 作为 official 根时，当前正式产物固定为 `trading_plan_final.json`、`trading_plan_baseline.json` 与 4 个 per-trader `trading_plan_{stable|trend|opportunistic|explorer}.json`；历史样本里若存在 `trading_plan_default.json`，只按 legacy official readback 理解；禁止为了"放开 per-trader 样本"再复制出 4 份平行根目录。
+      - `reports/trader_plans` 作为 official 根时，当前正式产物固定为 `trading_plan_final.json`、`trading_plan_baseline.json` 与 4 个 per-trader `trading_plan_{stable|trend|opportunistic|explorer}.json`；历史样本里若存在 `trading_plan_default.json`，只表示已退役历史物理文件事实，不再是运行时可依赖 readback 能力；禁止为了"放开 per-trader 样本"再复制出 4 份平行根目录。
       - 固定刷新入口：正式 `trader_plan_export` 成功落盘计划文件后，允许 best-effort 刷新一次 evidence latest；失败只允许写 task metadata，不得阻断计划导出主链
       - 固定口径：内部逐日复用 `generate_held_action_score_report(..., evidence_mode=formal_candidate, write=False)`，只统计 `same_direction_with_formal_plan` 与 `formal_candidate_allowed`，不得新建第二套评分算法
       - 固定边界：汇总产物必须保持 `formal_use_allowed=false`，不得触发下单、不得进入正式持仓裁决、不得作为 RL 训练 label
@@ -917,8 +917,12 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - Phase B2 arbitration (contract-first, evidence-driven):
         - Contracts MUST live in `zservices/trading/contracts/*` (stable dataclasses + JSON mapping).
         - 业务计划本体 MUST 以 `trading_plan_baseline.json -> trading_plan_final.json` 两层表达。
-        - `trading_plan_final.json` MUST 作为 current formal 的 canonical 主读口；`trading_plan_default.json` 不再作为 current formal 落盘产物，只允许在既有历史样本里按 legacy official readback 理解；`default` 不是第三类业务计划，也不应再被新消费者写成外部 fallback。
-        - 读侧 helper 纪律：凡是要读取"当前正式计划"的正式消费者，只能解析 `final/default` 两层；只有工作流历史、页面对照、盘前修订 diff 这类只读工作流视图，才允许把 `baseline` 纳入“可见计划文件”解析范围。
+        - `trading_plan_final.json` MUST 作为 current formal 的 canonical 主读口；`trading_plan_default.json` 不再作为 current formal 落盘产物，只能作为已退役历史物理文件事实理解；`default` 不是第三类业务计划，也不应再被新消费者写成外部 fallback。
+        - 读侧 helper 纪律：
+          - 当前正式消费者：只允许解析 `trading_plan_final.json`
+          - 工作流可见视图：只允许解析 `trading_plan_final.json -> trading_plan_baseline.json`
+          - official historical readback：已退役删除；同目录 `final -> baseline` 都缺失时必须显式返回缺失/样本不足/需重建，不得退回既有 `trading_plan_default.json`
+          - replay / research / isolated plan_root：允许显式解析 `final -> baseline -> default`，但不得冒充 current formal
         - `trading_plan_offline_eval` 回退边界（2026-06-30 起，强约束）：
           - 优先使用交易日历窗口；若日历不可用，允许回退为 plan-day 窗口，并在产物中显式记录 `window_mode=plan_days_fallback_calendar_unavailable` 或等价原因。
           - 若请求的 `window_end` 目录不存在，但存在更早的可用计划目录，允许回退到最近可用计划日，并显式记录回退原因；不得静默报成"当前窗口正常可比"。
@@ -949,7 +953,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - 默认消费的 per-trader 计划文件（行为口径）：`trading_plan_{trader_type}.json`
       - 团队 baseline 证据文件：`trading_plan_baseline.json`
       - 团队 final 证据文件：`trading_plan_final.json`
-      - 团队正式入口文件：`trading_plan_final.json`（canonical 主读口）；历史目录里若仍有 `trading_plan_default.json`，只按 legacy 样本解释，不作为当前正式入口
+      - 团队正式入口文件：`trading_plan_final.json`（canonical 主读口）；历史目录里若仍有 `trading_plan_default.json`，只按已退役历史物理文件事实解释，不作为当前正式入口或运行时读回入口
       - governed 标记：`plan_metadata.governed=true` 且 `plan_metadata.generator_id` 标识为 `tp_v1_governed`。
     - 一致性约束（你已确认）：当同一工作流存在 `cap_factor` 治理建议时，默认消费者对全部 trader 采用一致的治理口径（缺失 per-trader governance 时回退到 default）。
 2.0 认知层只读扩展产物（正式契约，强约束）
@@ -1218,8 +1222,8 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - H3 最小缺口关闭来源固定读法（2026-04-29 更新）：关闭来源只允许复用现有 H3 readiness、Team Gate held shadow、plan 级 fixture 或 cached isolation compare、人工资金行为签出、用户手工项目备份恢复、既有 profit path / promotion evidence advisory。该计划不得被读成新增读板、长 compare、自动赚钱硬门或 H3 行为差异授权；关闭标准是"行为范围清楚、消费者范围签出、可恢复、无 H3 可归因明确新伤害"，不是"每次职责迁移都更赚钱"。
     - H3 隔离对比口径固定读法（2026-04-29 更新）：H3 小批量真实 plan cache diff scan 只证明当前候选差异落在声明范围；这不是长 compare，也不授权真钱 apply。验收只看 `held_keep / held_reduce / held_exit / held_add` owner/诊断差异是否在声明范围内，`orders / positions / target_position / action_hint` 是否保持不变或另行签出，RL feedback 是否仍禁止，compare review 是否不新增 latest/history/manifest。
     - H3 apply-candidate dry-run / fixture diff 固定读法（2026-04-29 更新）：`build_h3_apply_candidate_dry_run_fixture_diff()` 是 H3 从材料说明推进到可执行差异验证的最小函数，只比较传入的 baseline/candidate fixture，不写 runtime_data、不新增 latest/history、不改变正式计划。通过条件是候选差异只落在 `h3_apply_candidate / h3_candidate_held_action / h3_candidate_owner / h3_candidate_diagnostics` 等诊断字段，且候选动作属于 `held_keep / held_reduce / held_exit / held_add`；`orders / positions / target_position / target_pct / action_hint / signal_action / projection / seat_action_mode` 任何未签出的变化都必须 blocked。该函数通过不代表 H3 正式 apply，只代表候选职责接管差异没有越界；赚钱提升不是验收条件。`generate_held_action_h3_independent_override_readiness()` 现已在同一张 H3 readiness 卡中输出 `apply_candidate_dry_run_fixture_diff` 最小样例结果，仍复用既有 latest/history，不新增读板。
-    - H3 真实 plan cache diff 固定读法（2026-04-29 更新）：`build_h3_apply_candidate_real_plan_cache_diff()` 只读取既有 `trading_plan_default.json`，在内存中的 candidate 副本给真实持仓 signal 添加 H3 候选诊断，再复用 dry-run diff 检查保护字段；不写 runtime_data、不新增 latest/history、不改正式计划。通过只说明真实 plan cache 样本上的 H3 候选差异不越界，不代表正式 H3 apply。
-    - H3 多真实 plan cache diff 扫描固定读法（2026-04-29 更新）：`build_h3_apply_candidate_real_plan_cache_diff_scan()` 只扫描既有 `reports/trader_plans/*/trading_plan_default.json`，聚合上述单样本 diff，不写 runtime_data、不新增 latest/history/manifest、不改正式计划；默认最多取 5 个有效持仓样本、最少 3 个有效样本才可读成范围检查通过。结果只允许关闭"小批量真实 plan cache 候选差异不越界"证据，不关闭人工资金行为签出、订单/仓位字段范围签出、备份路径签出或正式 apply。
+    - H3 真实 plan cache diff 固定读法（2026-07-01 更新）：`build_h3_apply_candidate_real_plan_cache_diff()` 只接受显式传入的 current/workflow-visible 计划文件，在内存中的 candidate 副本给真实持仓 signal 添加 H3 候选诊断，再复用 dry-run diff 检查保护字段；不写 runtime_data、不新增 latest/history、不改正式计划。通过只说明真实 plan cache 样本上的 H3 候选差异不越界，不代表正式 H3 apply。
+    - H3 多真实 plan cache diff 扫描固定读法（2026-07-01 更新）：`build_h3_apply_candidate_real_plan_cache_diff_scan()` 只扫描 `reports/trader_plans/*/trading_plan_final.json` 与 `trading_plan_baseline.json`；旧 `trading_plan_default.json` 不再计入 official 样本。样本不足时必须返回不足/需重建，不得回退读取旧 default。结果只允许关闭"小批量真实 plan cache 候选差异不越界"证据，不关闭人工资金行为签出、订单/仓位字段范围签出、备份路径签出或正式 apply。
     - H3 人工资金行为签出固定读法（2026-04-29 更新）：人工确认只限 H3 未来职责承接范围为 `held_keep / held_reduce / held_exit / held_add` 主动作职责；RL reward / observation / action_space / training label / serving 默认输入不变，Money Gate 只作 advisory 和 H3 可归因明确新伤害检查。该确认不授权 H3 正式 apply，不签出 `orders / positions / target_position / action_hint` 字段变化。
     - H3 订单/仓位字段范围签出固定读法（2026-04-29 更新）：本阶段 H3 字段范围按 no-change 签出，`orders / positions / target_position / action_hint / formal_holding_decision_override` 全部不允许变化；未来若申请让 H3 改这些字段，必须另立新契约和新签出，不能复用本次 no-change 签出。
     - H3 手动备份/恢复固定读法（2026-04-29 更新）：H3 职责承接阶段的备份/恢复由项目负责人手工负责，Codex 不再把生成 backup zip 或复杂 rollback drill 作为阻塞项；该读数不得解释为自动回滚已存在、H3 已允许正式 apply 或 latest/history/manifest 可被覆盖。
@@ -1614,12 +1618,12 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - `team_value_add`：团队正式计划相对 `best_single_trader / equal_weight / equal_weight_committee(研究占位)` 的赚钱差异；`best_single_trader` 只作事后诊断参照，不得作为"团队每个窗口必须超过事后最强单 trader"的硬门槛，也不得设计成"团队每个窗口必须超过事后最强单 trader"的硬门槛。`official_offline_eval_latest` 场景下，若只看到 `team_minus_best_single_total_return<0`，只能读作 `opportunity_cost_watch`（机会成本观察，人话：提示可能错过当期强势 trader，但不判 Team Gate 失败）；只有长期弱于 baseline / equal_weight，且没有更低回撤、更低换手、更稳收益等风险补偿时，才允许单独立项 Team Gate 钱效修复。
       - `trader_style_authenticity`：4 个 trader 是否真的跑出行为差异
       - `buy_path_dilution`：`local_intended_target_position_before_position_sizing -> final_target_position -> desired_delta_position -> scheduled_target_today`
-      - `buy_path_compression_trace`（只读工具，2026-05-22 起）：允许 `tools/diagnostics/build_buy_path_compression_trace.py` 读取指定 `reports/trader_plans/<date>/trading_plan_default.json`，按单票输出 `local_intended_target_position_before_position_sizing / policy_original_target_position / final_target_position / desired_delta_position / scheduled_target_today / orders_preview`，并把结果写入 `runtime_data/test/review/buy_path_compression_trace_last.json`。它只回答"这只票在哪一层被压缩或没落成买单"，不得写正式 latest/history/manifest，不得改订单、仓位、Team Gate、PositionSizing、RebalanceScheduler 或 ExitPolicy。
+      - `buy_path_compression_trace`（只读工具，2026-07-01 更新）：允许 `tools/diagnostics/build_buy_path_compression_trace.py` 读取指定 `reports/trader_plans/<date>/` 的 current/workflow-visible 计划样本（`trading_plan_final.json -> trading_plan_baseline.json`）；缺样本时必须显式返回缺失/需重建，不得回退读取旧 `trading_plan_default.json`。它按单票输出 `local_intended_target_position_before_position_sizing / policy_original_target_position / final_target_position / desired_delta_position / scheduled_target_today / orders_preview`，并把结果写入 `runtime_data/test/review/buy_path_compression_trace_last.json`。它只回答"这只票在哪一层被压缩或没落成买单"，不得写正式 latest/history/manifest，不得改订单、仓位、Team Gate、PositionSizing、RebalanceScheduler 或 ExitPolicy。
       - `seat_capacity_pressure`：seat 是否被旧持仓与拥挤约束挤占
       - `behavior_quality_watch`：当前只是只读提醒，不得反向改正式 gate
     - 强约束：
       - 兼容 latest `runtime_data/profit_path_diagnostics_last.json` 只作为旧入口保留；正式 UI / 工具优先按场景 latest 读取
-      - 当 `scene_type=production_aligned_replay` 时，必须优先读取 replay 结果中的 `effective_plan_root/<window_end>/trading_plan_default.json` 与对应 per-trader plans；不得静默退回 `reports/trader_plans/<window_end>/*`
+      - 当 `scene_type=production_aligned_replay` 时，必须优先读取 replay 结果中的 `effective_plan_root/<window_end>/` 显式 replay 计划样本（解析顺序固定为 `trading_plan_final.json -> trading_plan_baseline.json -> trading_plan_default.json`）与对应 per-trader plans；不得静默退回 `reports/trader_plans/<window_end>/*`
       - `production_aligned_replay` 默认 `alignment_mode=historical-baseline`；只有显式请求 `alignment_mode=formal-current` 时，才允许用它来表达"按当前正式主链重放"。因此 `historical_artifacts_only` 默认可以直接读取历史真实计划证据，但若显式切到 `formal-current`，必须改走 `rebuild_missing_artifacts` 或 `rebuild_all_with_current_incumbents`，不得继续冒充 current-formal 对齐重放。
       - 当 `replay_mode=rebuild_all_with_current_incumbents` 时，计划重建必须优先复用同日历史账户快照：`runtime_data/accounting/account_snapshot_history/<date>_account_snapshot.json` 与 `runtime_data/accounting/seat_ledger_history/<date>_seat_ledger.json`；不得以 `account_config=None` 生成"空资金/空仓位"语义的伪回放。
       - `equal_weight_committee` 若没有研究对照器，只能显式写 `missing_research_comparator`
@@ -1842,7 +1846,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 账户事件（仅用于"出入金/成交回执"）：`runtime_data/accounting/account_events.jsonl`
     - `fill` 事件兼容期允许附带 `owner_trader / seat_id / policy_scope / override_reason`；若缺失则统一归入 `legacy_unassigned`，禁止 snapshot/accounting 层二次猜 owner
     - 当来源是 `paper_trading_last.json` 的纸面交易回放成交时：只允许把 `trade_history` 的事实成交回写为 `fill` 事件，禁止把候选信号/目标仓位直接写成成交
-    - 官方纸面账本只允许由 `reports/trader_plans/<date>/` 下经 `resolve_current_formal_team_plan_path(...)` 解析到的团队正式计划驱动（canonical 主读口优先视为 `trading_plan_final.json`，`default` 仅兼容）；`per-trader` 计划、`production_aligned_replay`、`team_gate_long_window_compare`、其他 compare/实验目录默认只能生成证据，不得写入官方 `account_events.jsonl`
+    - 官方纸面账本只允许由 `reports/trader_plans/<date>/` 下经 `resolve_current_formal_team_plan_path(...)` 解析到的团队正式计划驱动（canonical 主读口固定为 `trading_plan_final.json`）；`per-trader` 计划、`production_aligned_replay`、`team_gate_long_window_compare`、其他 compare/实验目录默认只能生成证据，不得写入官方 `account_events.jsonl`
     - 官方纸面回放与官方纸面账本必须共享同一执行语义：`plan_day=T` 的 `trading_plan.orders` 在 `T+1 open` 执行，并继续受正式 seat cash guard 约束。人话：正式 replay、正式账本、正式计划必须回答同一批订单，不允许一个看 signals、一个看 orders。
     - 纸面回放 `fill` 必须带明确来源身份：至少包含 `source_scope / source_plan_root / source_plan_identity / source_epoch_id`（人话：这笔纸面成交到底是哪个正式计划、哪次账户 epoch 写进去的身份证）
     - 纸面回放 `fill.event_id` 必须在同一 `source_scope + source_plan_identity + epoch_id + trader_type + trade_signature` 下稳定可复现，用于防止重复回放时重复入账；重复检测只允许按 `event_id` 去重，禁止按 snapshot 结果反推删除历史事件
@@ -1876,7 +1880,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - MarketEnv->Trader 权重校准策略（monitoring-only；可用于 shadow/apply 门控）：`runtime_data/market_env_trader_weight_policy_last.json`（+ history）
 - Team gate diagnostics（facts-only，防脑裂）
   - `trading_plan_final.json.diagnostics.team_gate`
-    - 历史目录若仍是 `trading_plan_default.json`，只按 legacy official readback 理解
+    - 历史目录若仍是 `trading_plan_default.json`，只按已退役历史物理文件事实理解，不再作为运行时读回入口
     - 语义：解释"今天为什么更听谁/听多少"（仅解释，不强制改变行为）
     - scope 约束：只影响团队正式计划的融合；不改写 `trading_plan_{trader}.json`（每个 trader 的独立计划作为原始观点/证据保留）
 - MarketEnv 权重策略模式（SSOT 配置；不允许 UI 临时发明）
@@ -2088,8 +2092,13 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 - 输出契约(最小稳定口径)
   - `trading_plan_baseline.json`: 前夜基础计划（业务基线）
   - `trading_plan_final.json`: 当日最终交易计划（业务 canonical 主读口）
-  - `trading_plan_default.json`: 不再作为 current formal 当日产物生成；若在历史目录中存在，只表示 legacy 兼容样本，不应再成为新 current formal 消费者的外部 fallback。
+  - `trading_plan_default.json`: 不再作为 current formal 当日产物生成；若在历史目录中存在，只表示已退役历史物理文件事实，不应再成为任何 official 运行时消费者的外部 fallback。
     - 状态解释补充：历史 `trading_plan_default.json` 的存在性，只回答“旧兼容样本是否曾落盘”；它不等价于“当日日工作流主任务一定成功”。页面、读板和人工核对若需要判断当日主链是否成功，必须同时读取 `data_cache/data_update_history/*trader_plan_export*.json` 的最近任务状态，并显式区分“正式计划缺失”“正式计划已存在但属后补恢复”“正式计划与主任务都正常”。
+    - 读取边界补充：
+      - `resolve_current_formal_team_plan_path(...)` 只读 `trading_plan_final.json`
+      - `resolve_workflow_visible_formal_team_plan_path(...)` 只读 `trading_plan_final.json -> trading_plan_baseline.json`
+      - official historical readback 已退役删除；不再保留独立 helper、fallback 或长期配置开关
+      - replay / research / isolated plan_root 只允许在独立 helper / 隔离场景中显式读取 `final -> baseline -> default`
   - `trading_plan_{trader}.json`: per-trader artifacts/evidence
     - `signals[*]` 可选学习字段（当前正式主读口；未放行前不得直接改变生产交易语义）
       - `local_intended_target_position_before_position_sizing`（学习层在仓位器前的理想目标仓位）

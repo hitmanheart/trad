@@ -78,7 +78,7 @@ def test_generate_buy_path_compression_trace(tmp_path: Path, json_file_writer: J
             ]
         },
     }
-    json_file_writer(day_dir / "trading_plan_default.json", payload)
+    json_file_writer(day_dir / "trading_plan_final.json", payload)
 
     out = generate_buy_path_compression_trace(
         as_of_date="2026-05-14",
@@ -137,7 +137,7 @@ def test_generate_buy_path_compression_trace_filters_symbols(
         "diagnostics": {"rebalance_scheduler": {"per_symbol": {}}},
         "trading_plan": {"orders": []},
     }
-    json_file_writer(day_dir / "trading_plan_default.json", payload)
+    json_file_writer(day_dir / "trading_plan_final.json", payload)
 
     out = generate_buy_path_compression_trace(
         as_of_date="2026-05-15",

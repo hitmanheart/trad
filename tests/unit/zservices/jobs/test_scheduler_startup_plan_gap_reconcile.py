@@ -72,7 +72,6 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
     existing_plan_dir = tmp_path / "reports" / "trader_plans" / "2026-04-03"
     existing_plan_dir.mkdir(parents=True, exist_ok=True)
     for name in [
-        "trading_plan_default.json",
         "trading_plan_final.json",
         "trading_plan_baseline.json",
         "trading_plan_stable.json",
@@ -103,7 +102,6 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
         day_dir = tmp_path / "reports" / "trader_plans" / as_of_date
         day_dir.mkdir(parents=True, exist_ok=True)
         for name in [
-            "trading_plan_default.json",
             "trading_plan_final.json",
             "trading_plan_baseline.json",
             "trading_plan_stable.json",
@@ -133,7 +131,7 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
     assert calls["offline_eval"][-1]["window_end"] == "2026-04-08"
     assert calls["profit"][-1]["scene_type"] == "official_offline_eval_latest"
     assert (tmp_path / "runtime_data" / "stock_selection_history" / "2026-04-07_stock_selection_by_trader.json").exists()
-    assert (tmp_path / "reports" / "trader_plans" / "2026-04-08" / "trading_plan_default.json").exists()
+    assert (tmp_path / "reports" / "trader_plans" / "2026-04-08" / "trading_plan_final.json").exists()
 
 
 def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
@@ -214,7 +212,7 @@ def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
         day_dir = tmp_path / "reports" / "trader_plans" / as_of_date
         day_dir.mkdir(parents=True, exist_ok=True)
         for name in [
-            "trading_plan_default.json",
+            "trading_plan_final.json",
             "trading_plan_stable.json",
             "trading_plan_trend.json",
             "trading_plan_opportunistic.json",

@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -397,7 +395,7 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
         "today_dir_path": expected_today_dir.as_posix(),
         "resolved_plan_dir_path": resolved_plan_dir.as_posix() if resolved_plan_dir is not None else "",
         "resolved_source_as_of_date": str(source_as_of_date or ""),
-        "baseline_exists": baseline_exists or (workflow_visible_exists and not baseline_exists),
+        "baseline_exists": baseline_exists or workflow_visible_exists,
         "baseline_generated_at": (
             _read_plan_generated_at_for_status(baseline_path)
             if baseline_exists
@@ -405,7 +403,13 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
             if workflow_visible_plan_path is not None
             else "未生成"
         ),
-        "baseline_source_role": "baseline" if baseline_exists else "workflow_visible_compat" if workflow_visible_exists else "missing",
+        "baseline_source_role": (
+            "baseline"
+            if baseline_exists
+            else str(describe_workflow_plan_file(workflow_visible_plan_path.name).get("role") or "missing")
+            if workflow_visible_plan_path is not None
+            else "missing"
+        ),
         "final_exists": final_exists,
         "final_generated_at": _read_plan_generated_at_for_status(final_path) if final_exists else "未生成",
         "current_formal_exists": current_formal_exists,
@@ -841,33 +845,13 @@ def _build_signal_target_map(raw_plan: dict[str, Any] | None) -> dict[str, float
     return out
 
 
-def _fingerprint_jsonable_plan(raw_plan: dict[str, Any] | None) -> str | None:
-    if not isinstance(raw_plan, dict):
-        return None
-    try:
-        return hashlib.sha1(
-            json.dumps(raw_plan, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        ).hexdigest()
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
 def _resolve_same_day_compare_baseline_plan(
     raw_by_role: dict[str, dict[str, Any]],
 ) -> tuple[dict[str, Any] | None, str]:
     baseline_plan = raw_by_role.get("baseline")
     if isinstance(baseline_plan, dict):
         return baseline_plan, "baseline"
-
-    legacy_sample_plan = raw_by_role.get("legacy_official_sample")
-    if not isinstance(legacy_sample_plan, dict):
-        return None, "missing"
-
-    final_fp = _fingerprint_jsonable_plan(raw_by_role.get("final"))
-    default_fp = _fingerprint_jsonable_plan(legacy_sample_plan)
-    if final_fp and default_fp and final_fp == default_fp:
-        return None, "default_points_to_final"
-    return legacy_sample_plan, "default_alias"
+    return None, "missing"
 
 
 def _build_computed_signal_diff_rows(
@@ -1032,13 +1016,14 @@ def _build_same_day_workflow_plan_compare_readout(
 
     baseline_plan_for_diff, baseline_source_role = _resolve_same_day_compare_baseline_plan(raw_by_role)
     final_plan = raw_by_role.get("final")
-    default_entry_plan = raw_by_role.get("legacy_official_sample")
-    compare_target_plan = final_plan if isinstance(final_plan, dict) else default_entry_plan
-    compare_target_label = "final" if isinstance(final_plan, dict) else "default"
-    computed_rows = _build_computed_signal_diff_rows(
-        baseline_plan=baseline_plan_for_diff,
-        final_plan=compare_target_plan,
-        compare_target_label=compare_target_label,
+    computed_rows = (
+        _build_computed_signal_diff_rows(
+            baseline_plan=baseline_plan_for_diff,
+            final_plan=final_plan,
+            compare_target_label="final",
+        )
+        if isinstance(final_plan, dict)
+        else []
     )
     for row in computed_rows:
         symbol = str(row.get("symbol") or "").strip()
@@ -1062,19 +1047,14 @@ def _build_same_day_workflow_plan_compare_readout(
         if role == "final":
             display_rows.append(dict(row))
             continue
-        if role == "legacy_official_sample" and not isinstance(final_plan, dict):
-            adapted = dict(row)
-            adapted["role"] = "final_default_compat"
-            adapted["display_label"] = "final（由正式入口 default 兼容读取）"
-            display_rows.append(adapted)
 
     return {
-        "available": bool(file_rows),
-        "status_reason": "",
+        "available": bool(display_rows),
+        "status_reason": "" if display_rows else "当日无 final/baseline 正式可见计划。",
         "plan_rows": display_rows,
         "diff_rows": diff_rows,
         "baseline_exists": baseline_plan_for_diff is not None,
         "baseline_source_role": baseline_source_role,
         "final_exists": isinstance(final_plan, dict),
-        "compare_target_label": compare_target_label,
+        "compare_target_label": "final",
     }

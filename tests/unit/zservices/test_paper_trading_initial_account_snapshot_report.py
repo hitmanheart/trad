@@ -645,11 +645,11 @@ def test_generate_paper_trading_last_report_lightweight_skips_heavy_diagnostics(
 
     plan_root = tmp_path / "reports" / "trader_plans"
     _write_json(
-        plan_root / "2025-01-02" / "trading_plan_default.json",
+        plan_root / "2025-01-02" / "trading_plan_final.json",
         _official_orders_payload(symbol="AAA", side="buy", quantity=100, price=10.0),
     )
     _write_json(
-        plan_root / "2025-01-03" / "trading_plan_default.json",
+        plan_root / "2025-01-03" / "trading_plan_final.json",
         {"trading_plan": {"orders": []}, "signals": [{"symbol": "AAA", "target_position": 0.0}]},
     )
 
@@ -665,7 +665,7 @@ def test_generate_paper_trading_last_report_lightweight_skips_heavy_diagnostics(
     monkeypatch.setattr(
         svc,
         "_plan_path_for",
-        lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_default.json",
+        lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_final.json",
     )
     monkeypatch.setattr(
         svc,

@@ -328,7 +328,7 @@ def test_h3_small_scope_formal_apply_fixture_contract_blocks_unexplained_or_trai
 
 
 def test_h3_apply_candidate_real_plan_cache_diff_annotates_existing_held_position(tmp_path: Path) -> None:
-    plan_path = tmp_path / "reports" / "trader_plans" / "2026-04-27" / "trading_plan_default.json"
+    plan_path = tmp_path / "reports" / "trader_plans" / "2026-04-27" / "trading_plan_final.json"
     _write_json(
         plan_path,
         {
@@ -364,7 +364,7 @@ def test_h3_apply_candidate_real_plan_cache_diff_annotates_existing_held_positio
 
 
 def test_h3_apply_candidate_real_plan_cache_diff_skips_plan_without_held_position(tmp_path: Path) -> None:
-    plan_path = tmp_path / "reports" / "trader_plans" / "2026-04-27" / "trading_plan_default.json"
+    plan_path = tmp_path / "reports" / "trader_plans" / "2026-04-27" / "trading_plan_final.json"
     _write_json(
         plan_path,
         {
@@ -390,7 +390,7 @@ def test_h3_apply_candidate_real_plan_cache_diff_skips_plan_without_held_positio
 def test_h3_single_signal_formal_apply_real_plan_cache_probe_explains_one_stable_delta(
     tmp_path: Path,
 ) -> None:
-    plan_path = tmp_path / "reports" / "trader_plans" / "2026-04-27" / "trading_plan_default.json"
+    plan_path = tmp_path / "reports" / "trader_plans" / "2026-04-27" / "trading_plan_final.json"
     _write_json(
         plan_path,
         {
@@ -457,7 +457,7 @@ def test_h3_single_signal_formal_apply_real_plan_cache_probe_scan_passes_three_v
         ("2026-04-21", "000002.SZ", 0.10, 0.20, "buy", "held_add"),
     ]:
         _write_json(
-            plan_root / day / "trading_plan_default.json",
+            plan_root / day / "trading_plan_final.json",
             {
                 "trading_plan": {"orders": []},
                 "positions": {symbol: {"qty": 100}},
@@ -519,7 +519,7 @@ def test_h3_apply_candidate_real_plan_cache_diff_scan_passes_three_valid_samples
         ("2026-04-21", "000002.SZ", 0.10, 0.20),
     ]:
         _write_json(
-            plan_root / day / "trading_plan_default.json",
+            plan_root / day / "trading_plan_final.json",
             {
                 "trading_plan": {"orders": []},
                 "positions": {symbol: {"qty": 100}},
@@ -607,7 +607,7 @@ def test_h3_apply_candidate_real_plan_cache_diff_scan_passes_three_final_only_sa
     )
 
     assert out["status"] == "passed_h3_real_plan_cache_diff_scan_scope_check"
-    assert out["available_plan_file_count"] == 4
+    assert out["available_plan_file_count"] == 3
     assert out["valid_sample_count"] == 3
     assert out["selected_plan_paths"][0].endswith("/2026-04-27/trading_plan_final.json")
     assert out["selected_h3_candidate_actions"] == ["held_exit", "held_reduce", "held_add"]
@@ -622,7 +622,7 @@ def test_h3_apply_candidate_real_plan_cache_diff_scan_blocks_when_valid_samples_
 ) -> None:
     plan_root = tmp_path / "reports" / "trader_plans"
     _write_json(
-        plan_root / "2026-04-27" / "trading_plan_default.json",
+        plan_root / "2026-04-27" / "trading_plan_final.json",
         {
             "trading_plan": {"orders": []},
             "positions": {"000725.SZ": {"qty": 100}},
@@ -734,7 +734,7 @@ def test_generate_h3_readiness_freezes_global_enable_and_keeps_four_traders(tmp_
         ("2026-04-21", "000002.SZ"),
     ]:
         _write_json(
-            plan_root / day / "trading_plan_default.json",
+            plan_root / day / "trading_plan_final.json",
             {
                 "trading_plan": {"orders": []},
                 "positions": {symbol: {"qty": 100}},

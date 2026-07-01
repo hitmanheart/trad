@@ -7,7 +7,7 @@
 - **结论小结**
   - 本规范要做的事，是把纸面账户切到一个全新的起点：总资产 `100000`、当前持仓 `0`、4 个 trader 都从空仓开始重新生成正式计划。
   - 为什么要这样做：如果历史账本已经被重复成交、来源混写或脏回放污染，继续沿用旧账户只会误判"策略是否真的能赚钱"。
-  - 做完怎么判断有没有用：`account_snapshot_last.json` 显示现金约 `100000`、`positions={}`，`seat_ledger_last.json` 无旧持仓，下一次 `default/team` 正式计划在空仓背景下重新生成。
+  - 做完怎么判断有没有用：`account_snapshot_last.json` 显示现金约 `100000`、`positions={}`，`seat_ledger_last.json` 无旧持仓，下一次 `team current formal(trading_plan_final.json)` 正式计划在空仓背景下重新生成。
 
 ## 1. 适用场景
 

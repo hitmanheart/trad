@@ -211,10 +211,11 @@ def test_startup_gap_plan_paths_include_formal_entry_and_business_plan_body() ->
     paths = DataUpdateSchedulerCoreMixin._startup_gap_plan_paths(as_of_date="2026-05-30")
     normalized = [str(path).replace("\\", "/") for path in paths]
 
-    assert normalized[0].endswith("reports/trader_plans/2026-05-30/trading_plan_default.json")
-    assert normalized[1:] == [
+    assert normalized[:2] == [
         "reports/trader_plans/2026-05-30/trading_plan_final.json",
         "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
+    ]
+    assert normalized[2:] == [
         "reports/trader_plans/2026-05-30/trading_plan_stable.json",
         "reports/trader_plans/2026-05-30/trading_plan_trend.json",
         "reports/trader_plans/2026-05-30/trading_plan_opportunistic.json",

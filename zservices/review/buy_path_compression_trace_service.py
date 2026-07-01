@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.trading.trading_plan_generation_shared import (
-    formal_team_plan_file_candidates,
+    resolve_current_formal_team_plan_path,
 )
 
 DEFAULT_INPUT_ROOT = Path("reports") / "trader_plans"
@@ -39,11 +39,7 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _resolve_readonly_formal_plan_path(plan_dir: Path) -> Path | None:
-    for name in formal_team_plan_file_candidates():
-        candidate = plan_dir / name
-        if candidate.exists():
-            return candidate
-    return None
+    return resolve_current_formal_team_plan_path(plan_dir)
 
 
 def _f(value: object) -> float | None:

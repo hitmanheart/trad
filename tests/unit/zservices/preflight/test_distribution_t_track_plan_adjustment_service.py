@@ -199,7 +199,7 @@ def test_generate_distribution_t_track_plan_adjustment_fail_closed_when_dragon_t
     plan_root = tmp_path / "reports" / "trader_plans"
     _write_calendar(repo_root)
     _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
-    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_baseline.json", _baseline_plan())
 
     out = generate_distribution_t_track_plan_adjustment(
         as_of_date="2026-05-30",
@@ -229,7 +229,7 @@ def test_generate_distribution_t_track_plan_adjustment_generates_research_final_
         rows="2026-05-29,002407.SZ,多氟多,20.0,1.0,2.0,1000000,800000,100000,900000,700000,0.7,0.9,3000000,net_sell\n",
     )
     _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
-    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_baseline.json", _baseline_plan())
 
     out = generate_distribution_t_track_plan_adjustment(
         as_of_date="2026-05-30",
@@ -268,7 +268,7 @@ def test_generate_distribution_t_track_plan_adjustment_prefers_explicit_watch_li
     _write_calendar(repo_root)
     _write_dragon_tiger_snapshot(repo_root)
     _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
-    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_baseline.json", _baseline_plan())
 
     out = generate_distribution_t_track_plan_adjustment(
         as_of_date="2026-05-30",
@@ -294,7 +294,7 @@ def test_generate_distribution_t_track_plan_adjustment_no_signals_day_stays_base
     plan_root = tmp_path / "reports" / "trader_plans"
     _write_calendar(repo_root)
     _write_dragon_tiger_snapshot(repo_root)
-    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan_no_signals())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_baseline.json", _baseline_plan_no_signals())
 
     out = generate_distribution_t_track_plan_adjustment(
         as_of_date="2026-05-30",
@@ -324,7 +324,7 @@ def test_generate_distribution_t_track_plan_adjustment_emits_no_adjustment_diagn
     baseline = _baseline_plan()
     baseline["signals"][0]["target_position"] = 0.3
     baseline["signals"][1]["target_position"] = 0.0
-    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", baseline)
+    _write_json(plan_root / "2026-05-30" / "trading_plan_baseline.json", baseline)
 
     out = generate_distribution_t_track_plan_adjustment(
         as_of_date="2026-05-30",
@@ -353,7 +353,7 @@ def test_generate_distribution_t_track_plan_adjustment_accepts_compact_dragon_ti
         rows="20260529,002407.SZ,多氟多,20.0,1.0,2.0,1000000,800000,100000,900000,700000,0.7,0.9,3000000,net_sell\n",
     )
     _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
-    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_baseline.json", _baseline_plan())
 
     out = generate_distribution_t_track_plan_adjustment(
         as_of_date="2026-05-30",
@@ -378,7 +378,7 @@ def test_generate_distribution_t_track_plan_adjustment_supports_formal_candidate
         rows="2026-05-29,002407.SZ,多氟多,20.0,1.0,2.0,1000000,800000,100000,900000,700000,0.7,0.9,3000000,net_sell\n",
     )
     _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
-    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_baseline.json", _baseline_plan())
 
     out = generate_distribution_t_track_plan_adjustment(
         as_of_date="2026-05-30",
@@ -396,8 +396,8 @@ def test_generate_distribution_t_track_plan_adjustment_supports_formal_candidate
     assert adjustment["usage_boundary"] == "formal_candidate"
     assert adjustment["adjustment_status"] == "final_generated_research_only"
     assert adjustment["adopted_formal_plan_path"].endswith("trading_plan_baseline.json")
-    default_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_default.json").read_text(encoding="utf-8"))
-    assert default_payload["signals"][1]["target_position"] == 0.3
+    baseline_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_baseline.json").read_text(encoding="utf-8"))
+    assert baseline_payload["signals"][1]["target_position"] == 0.3
 
 
 def test_generate_distribution_t_track_plan_adjustment_prefers_explicit_fact_history_path(tmp_path: Path) -> None:
@@ -415,7 +415,7 @@ def test_generate_distribution_t_track_plan_adjustment_prefers_explicit_fact_his
     explicit_fact_path = runtime_root / "distribution_risk_fact_history" / "2026-05-29__older.json"
     _write_json(explicit_fact_path, explicit_fact)
     _write_json(runtime_root / "distribution_risk_fact_last.json", latest_fact)
-    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_baseline.json", _baseline_plan())
 
     out = generate_distribution_t_track_plan_adjustment(
         as_of_date="2026-05-30",
@@ -443,7 +443,7 @@ def test_generate_distribution_t_track_plan_adjustment_formal_active_keeps_final
         rows="2026-05-29,002407.SZ,多氟多,20.0,1.0,2.0,1000000,800000,100000,900000,700000,0.7,0.9,3000000,net_sell\n",
     )
     _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
-    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_baseline.json", _baseline_plan())
 
     out = generate_distribution_t_track_plan_adjustment(
         as_of_date="2026-05-30",
@@ -462,11 +462,11 @@ def test_generate_distribution_t_track_plan_adjustment_formal_active_keeps_final
     assert adjustment["adjustment_status"] == "final_applied_formal"
     assert adjustment["adopted_formal_plan_path"].endswith("trading_plan_final.json")
     final_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_final.json").read_text(encoding="utf-8"))
-    default_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_default.json").read_text(encoding="utf-8"))
-    assert final_payload != default_payload
+    baseline_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_baseline.json").read_text(encoding="utf-8"))
+    assert final_payload != baseline_payload
     final_signals = {row["symbol"]: row for row in final_payload["signals"]}
     assert final_signals["688347.SH"]["target_position"] == 0.425
     assert final_signals["002407.SZ"]["target_position"] == 0.0
-    default_signals = {row["symbol"]: row for row in default_payload["signals"]}
-    assert default_signals["688347.SH"]["target_position"] == 0.5
-    assert default_signals["002407.SZ"]["target_position"] == 0.3
+    baseline_signals = {row["symbol"]: row for row in baseline_payload["signals"]}
+    assert baseline_signals["688347.SH"]["target_position"] == 0.5
+    assert baseline_signals["002407.SZ"]["target_position"] == 0.3

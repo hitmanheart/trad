@@ -221,7 +221,7 @@
   - 入口：`generate_paper_trading_last_report(...)`
   - 代表产物：`runtime_data/paper_trading_last.json`
   - 适用场景：观察近实时 / 近期窗口执行健康度与反馈
-  - 关键边界：不替代正式晋级证据；自 `2026-04-19` 起，只有正式 `reports/trader_plans/<date>/` 下经 `resolve_current_formal_team_plan_path(...)` 解析到的官方 team/default 计划允许把 `trade_history` 回写到 `runtime_data/accounting/account_events.jsonl`（current formal canonical 主读口固定为 `trading_plan_final.json`；`trading_plan_default.json` 若出现，只能按旧 official historical legacy 样本理解）。交易计划 current formal / workflow-visible / research-only 的文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；其他 replay/compare/per-trader 目录只生成证据，不写官方账本。
+  - 关键边界：不替代正式晋级证据；自 `2026-04-19` 起，只有正式 `reports/trader_plans/<date>/` 下经 `resolve_current_formal_team_plan_path(...)` 解析到的官方 team current formal 计划允许把 `trade_history` 回写到 `runtime_data/accounting/account_events.jsonl`（current formal canonical 主读口固定为 `trading_plan_final.json`；`trading_plan_default.json` 若出现，只表示已退役历史物理文件事实，不再是 official 运行时读回能力）。交易计划 current formal / workflow-visible / research-only 的文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；其他 replay/compare/per-trader 目录只生成证据，不写官方账本。
 
 - **RL 训练环境**
   - 入口：`zservices/training/rl_training_runtime.py`
@@ -627,7 +627,7 @@
   - `runtime_data/tmp/weekly_s1_s3_readonly_probe_last.json`（+ history；临时诊断，不替代 `trading_plan_brief_last.json` 或 weekly 正式 latest）
 - 口径边界：
   - "off vs shadow/apply"的对照应从 SSOT 报告读取，而不是手工截图/口头结论
-  - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（常见文件名可见 `trading_plan_final.json`；兼容别名 `default` 仍可能共存，见 `docs/howto/team_gate_replay.md`）
+  - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（常见文件名固定优先读 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实，见 `docs/howto/team_gate_replay.md`）
   - 正式赚钱结论只认：`offline_eval` 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
   - `weekly_s1_s3_readonly_probe` 已降级为临时诊断：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查"brief 已新但 weekly 仍旧"时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。
   - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / profitable_month_ratio_20d` 等补充指标，可以作为"更贴真钱的人话读板"参考；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。
@@ -671,7 +671,7 @@
     - 当前补充说明：`run_rl_manual_compat_training.py` 是当前规范入口；`run_rl_high_budget_training.py` 只是兼容薄壳。相关 `high_budget` 命名沿用旧文件名做兼容，不代表第二条正式训练主链。
   - 历史 UI 指标工具 `advanced_metrics_calculator` / `model_specific_metrics_calculator` 已删除；如果未来要补新指标，必须从 `PerformanceMetrics` 契约一路透传到 `offline_eval`，不能绕主链。
   - Phase 0（组合持仓落地）新增 diagnostics（facts-only；用于"是否生效/为何降级/为何分批"的可读证据）：
-    - resolved current formal team plan 的 `diagnostics.position_sizing`（canonical 常见文件为 `trading_plan_final.json`；`default` 只按兼容别名理解。仓位上限层：正式只做 `cap / shrink / fail-closed`；默认 enforce 生效；如需先观测可设为 shadow）
+    - resolved current formal team plan 的 `diagnostics.position_sizing`（canonical 常见文件为 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实。仓位上限层：正式只做 `cap / shrink / fail-closed`；默认 enforce 生效；如需先观测可设为 shadow）
       - 当前读法补充（2026-06-04）：优先看 `formal_boundary.target_owner_effective=upstream_target_position`、`formal_boundary.behavior_scope_effective=cap_shrink_fail_closed_only`；若显式请求了 `learning_intent_successor_v1` 候选读数，还应继续看到 `formal_boundary.successor_target_candidate_used_for_behavior=false`。人话：仓位层可以压上限、缩仓、证据不足时保守回退，但不再接管正式 target owner。
     - resolved current formal team plan 的 `diagnostics.rebalance_scheduler`（分批执行器：今日推进多少；默认 enforce 生效；如需先观测可设为 shadow）
       - 当前读法补充（2026-06-10）：即使显式请求 `learning_intent_successor_v1` 做隔离 compare / diagnostics，`per_symbol[*].target_position_source` 也应继续读成 `upstream_final_target_position`；历史 `upstream_final_target_position_fallback` 只作旧产物兼容。人话：调度层今天推进的是上游已治理后的安全目标，successor 在这里最多只负责 `local_urgency_before_rebalance_scheduler` 的推进速度，不再接管正式 target owner。

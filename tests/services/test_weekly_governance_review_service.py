@@ -37,7 +37,7 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
                     "team_arbitration_weight_policy_compare": {
                         "status": "ok",
                         "as_of_date": "2026-02-06",
-                        "plan_path": "reports/trader_plans/2026-02-06/trading_plan_default.json",
+                        "plan_path": "reports/trader_plans/2026-02-06/trading_plan_final.json",
                         "weights_effective": {"stable": 0.6, "trend": 0.4},
                         "weights_base": {"stable": 0.6, "trend": 0.4},
                         "weights_shadow": {"stable": 0.55, "trend": 0.45},

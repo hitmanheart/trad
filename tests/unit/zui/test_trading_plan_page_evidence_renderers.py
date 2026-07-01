@@ -172,7 +172,7 @@ def test_render_plan_evidence_shows_structure_intent_research_summary(
 
     page.render_plan_evidence(
         full_plan={
-            "_source": {"plan_path": "reports/trader_plans/2026-05-12/trading_plan_default.json"},
+            "_source": {"plan_path": "reports/trader_plans/2026-05-12/trading_plan_final.json"},
             "diagnostics": {"contract_validation": {"ok": True, "issues": []}},
             "signals": [],
             "trading_plan": {"orders": []},
@@ -275,7 +275,7 @@ def test_render_plan_evidence_keeps_exposure_cash_utilization_readout(
 
     evidence_page.render_plan_evidence(
         full_plan={
-            "_source": {"plan_path": "reports/trader_plans/2026-06-22/trading_plan_default.json"},
+            "_source": {"plan_path": "reports/trader_plans/2026-06-22/trading_plan_final.json"},
             "diagnostics": {
                 "contract_validation": {"ok": True, "issues": []},
                 "generation_limits": {

@@ -427,7 +427,7 @@ def test_build_view_plan_from_raw_plan_sets_display_date_from_next_trading_day()
         view = _build_view_plan_from_raw_plan(
             as_of_date="2026-05-28",
             raw_plan=raw_plan,
-            plan_path="reports/trader_plans/2026-05-28/trading_plan_default.json",
+            plan_path="reports/trader_plans/2026-05-28/trading_plan_final.json",
         )
 
     assert view["date"] == "2026-05-28"
@@ -720,7 +720,7 @@ def test_trading_plan_page_generate_can_submit_distribution_t_track_formal_activ
                         mock_render_plan.assert_called_once()
 
 
-def test_trading_plan_page_workflow_history_index_prioritizes_default_final_baseline(tmp_path: Path) -> None:
+def test_trading_plan_page_workflow_history_index_prioritizes_final_baseline_and_retired_sample_after_it(tmp_path: Path) -> None:
     plan_root = tmp_path / "reports" / "trader_plans" / "2026-05-30"
     plan_root.mkdir(parents=True, exist_ok=True)
     for file_name in [
@@ -749,7 +749,7 @@ def test_trading_plan_page_workflow_history_index_prioritizes_default_final_base
     ]
     assert "当前正式计划" in str(rows[0].get("display_label") or "")
     assert "前夜基础计划" in str(rows[1].get("display_label") or "")
-    assert "历史兼容" in str(rows[2].get("display_label") or "")
+    assert "已退役" in str(rows[2].get("display_label") or "")
 
 
 def test_build_same_day_plan_file_row_includes_order_count_in_history_label(tmp_path: Path) -> None:
@@ -828,7 +828,7 @@ def test_build_today_workflow_plan_status_does_not_fallback_to_previous_day(tmp_
     assert status["final_status_text"] == "今日最终计划未生成"
 
 
-def test_build_today_workflow_plan_status_treats_previous_as_of_date_as_t1_today_plan(tmp_path: Path) -> None:
+def test_build_today_workflow_plan_status_does_not_treat_previous_default_only_as_t1_today_plan(tmp_path: Path) -> None:
     source_dir = tmp_path / "reports" / "trader_plans" / "2026-06-01"
     source_dir.mkdir(parents=True, exist_ok=True)
     write_json(
@@ -848,11 +848,11 @@ def test_build_today_workflow_plan_status_treats_previous_as_of_date_as_t1_today
         )
 
     assert status["today_dir_exists"] is False
-    assert status["baseline_exists"] is True
+    assert status["baseline_exists"] is False
     assert status["current_formal_exists"] is False
     assert status["current_formal_plan_role"] == "missing"
-    assert status["resolved_source_as_of_date"] == "2026-06-01"
-    assert status["resolved_plan_dir_path"].endswith("reports/trader_plans/2026-06-01")
+    assert status["resolved_source_as_of_date"] == ""
+    assert status["resolved_plan_dir_path"] == ""
     assert "今日正式计划缺失" in status["today_formal_plan_banner_text"]
 
 
@@ -877,6 +877,7 @@ def test_build_today_workflow_plan_status_treats_previous_final_only_as_t1_today
 
     assert status["today_dir_exists"] is False
     assert status["baseline_exists"] is True
+    assert status["baseline_source_role"] == "final"
     assert status["final_exists"] is True
     assert status["current_formal_exists"] is True
     assert status["current_formal_plan_file"] == "trading_plan_final.json"
@@ -914,7 +915,7 @@ def test_build_today_workflow_plan_status_does_not_treat_stale_previous_as_of_da
     assert status["resolved_plan_dir_path"] == ""
 
 
-def test_build_today_workflow_plan_status_detects_default_still_pointing_to_baseline(tmp_path: Path) -> None:
+def test_build_today_workflow_plan_status_detects_baseline_and_final_side_by_side(tmp_path: Path) -> None:
     source_dir = tmp_path / "reports" / "trader_plans" / "2026-06-02"
     source_dir.mkdir(parents=True, exist_ok=True)
     baseline_payload = {
@@ -927,7 +928,6 @@ def test_build_today_workflow_plan_status_detects_default_still_pointing_to_base
     }
     raw_baseline = json.dumps(baseline_payload, ensure_ascii=False)
     write_text(source_dir / "trading_plan_baseline.json", raw_baseline)
-    write_text(source_dir / "trading_plan_default.json", raw_baseline)
     write_json(source_dir / "trading_plan_final.json", final_payload)
 
     status = _build_today_workflow_plan_status(
@@ -936,6 +936,7 @@ def test_build_today_workflow_plan_status_detects_default_still_pointing_to_base
     )
 
     assert status["baseline_exists"] is True
+    assert status["baseline_source_role"] == "baseline"
     assert status["final_exists"] is True
     assert status["current_formal_plan_role"] == "final"
 
@@ -1226,23 +1227,19 @@ def test_build_same_day_workflow_plan_compare_readout_builds_plan_rows_and_symbo
     assert ("新增候选", "300308.SZ") in keyed
 
 
-def test_build_same_day_workflow_plan_compare_readout_uses_default_as_formal_entry_compat(
+def test_build_same_day_workflow_plan_compare_readout_requires_baseline_or_final_visible_files(
     tmp_path: Path,
 ) -> None:
     date_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
     date_dir.mkdir(parents=True, exist_ok=True)
-    default_payload = {
-        "plan_metadata": {"generated_at": "2026-05-29T17:30:00+08:00"},
-        "signals": [{"symbol": "002407.SZ", "target_position": 0.3}],
-        "trading_plan": {"orders": [{"symbol": "002407.SZ"}], "total_value": 30000.0},
-    }
-    final_payload = {
-        "plan_metadata": {"generated_at": "2026-05-30T09:00:00+08:00"},
-        "signals": [{"symbol": "002407.SZ", "target_position": 0.0}],
-        "trading_plan": {"orders": [], "total_value": 0.0},
-    }
-    write_json(date_dir / "trading_plan_default.json", default_payload)
-    write_json(date_dir / "trading_plan_final.json", final_payload)
+    write_json(
+        date_dir / "trading_plan_default.json",
+        {
+            "plan_metadata": {"generated_at": "2026-05-29T17:30:00+08:00"},
+            "signals": [{"symbol": "002407.SZ", "target_position": 0.3}],
+            "trading_plan": {"orders": [{"symbol": "002407.SZ"}], "total_value": 30000.0},
+        },
+    )
 
     out = _build_same_day_workflow_plan_compare_readout(
         plan_root=tmp_path / "reports" / "trader_plans",
@@ -1250,15 +1247,16 @@ def test_build_same_day_workflow_plan_compare_readout_uses_default_as_formal_ent
         adjustment_payload=None,
     )
 
-    assert out["available"] is True
-    assert out["baseline_exists"] is True
-    assert out["baseline_source_role"] == "default_alias"
+    assert out["available"] is False
+    assert out["baseline_exists"] is False
+    assert out["final_exists"] is False
+    assert out["plan_rows"] == []
+    assert out["diff_rows"] == []
     assert out["compare_target_label"] == "final"
-    keyed = {(str(row["变化类型"]), str(row["symbol"])) for row in out["diff_rows"]}
-    assert ("降到0", "002407.SZ") in keyed
+    assert "final/baseline" in str(out["status_reason"] or "")
 
 
-def test_build_same_day_workflow_plan_compare_readout_marks_default_compare_when_final_missing(
+def test_build_same_day_workflow_plan_compare_readout_ignores_retired_default_when_final_missing(
     tmp_path: Path,
 ) -> None:
     date_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
@@ -1282,35 +1280,11 @@ def test_build_same_day_workflow_plan_compare_readout_marks_default_compare_when
         adjustment_payload=None,
     )
 
-    assert out["compare_target_label"] == "default"
-    assert [row["role"] for row in out["plan_rows"][:2]] == ["baseline", "final_default_compat"]
-    keyed = {(str(row["变化类型"]), str(row["symbol"])) for row in out["diff_rows"]}
-    assert ("在default里降到0", "002407.SZ") in keyed
-
-
-def test_build_same_day_workflow_plan_compare_readout_does_not_treat_default_equal_final_as_baseline(
-    tmp_path: Path,
-) -> None:
-    date_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
-    date_dir.mkdir(parents=True, exist_ok=True)
-    final_payload = {
-        "plan_metadata": {"generated_at": "2026-05-30T09:00:00+08:00"},
-        "signals": [{"symbol": "002407.SZ", "target_position": 0.0}],
-        "trading_plan": {"orders": [], "total_value": 0.0},
-    }
-    raw_final = json.dumps(final_payload, ensure_ascii=False)
-    write_text(date_dir / "trading_plan_default.json", raw_final)
-    write_text(date_dir / "trading_plan_final.json", raw_final)
-
-    out = _build_same_day_workflow_plan_compare_readout(
-        plan_root=tmp_path / "reports" / "trader_plans",
-        plan_date="2026-05-30",
-        adjustment_payload=None,
-    )
-
     assert out["available"] is True
-    assert out["baseline_exists"] is False
-    assert out["baseline_source_role"] == "default_points_to_final"
+    assert out["baseline_exists"] is True
+    assert out["baseline_source_role"] == "baseline"
+    assert out["compare_target_label"] == "final"
+    assert [row["role"] for row in out["plan_rows"]] == ["baseline"]
     assert out["diff_rows"] == []
 
 
@@ -1391,8 +1365,8 @@ def test_trading_plan_page_workflow_history_index_keeps_near_one_year_only(tmp_p
     recent_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
     old_dir.mkdir(parents=True, exist_ok=True)
     recent_dir.mkdir(parents=True, exist_ok=True)
-    write_text(old_dir / "trading_plan_default.json", "{}")
-    write_text(recent_dir / "trading_plan_default.json", "{}")
+    write_text(old_dir / "trading_plan_final.json", "{}")
+    write_text(recent_dir / "trading_plan_final.json", "{}")
 
     page = TradingPlanPage()
     page._workflow_plan_root = lambda: tmp_path / "reports" / "trader_plans"  # type: ignore[method-assign]

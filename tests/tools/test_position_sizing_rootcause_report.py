@@ -86,8 +86,8 @@ def test_generate_position_sizing_rootcause_report(tmp_path: Path, monkeypatch: 
     )
 
     # Provide minimal plans for window_end
-    _write_plan(path=tmp_path / "plans_a" / "2026-03-02" / "trading_plan_default.json", exposure_before=0.75, exposure_after=0.12)
-    _write_plan(path=tmp_path / "plans_b" / "2026-03-02" / "trading_plan_default.json", exposure_before=0.75, exposure_after=0.126)
+    _write_plan(path=tmp_path / "plans_a" / "2026-03-02" / "trading_plan_final.json", exposure_before=0.75, exposure_after=0.12)
+    _write_plan(path=tmp_path / "plans_b" / "2026-03-02" / "trading_plan_final.json", exposure_before=0.75, exposure_after=0.126)
 
     out = rc.generate_position_sizing_rootcause_report(compare_batch_last_path=str(tmp_path / "batch.json"), write=True)
     assert out.get("schema_id") == "position_sizing_rootcause_v1"

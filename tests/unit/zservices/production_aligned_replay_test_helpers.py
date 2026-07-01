@@ -13,6 +13,7 @@ from pathlib import Path
 def write_plan_file(plan_root: Path, day: str, trader_type: str) -> None:
     day_dir = plan_root / day
     day_dir.mkdir(parents=True, exist_ok=True)
+    # production_aligned_replay 使用隔离 replay 根；team default 在这里仍是有效样本，不代表 official current formal。
     name = "trading_plan_default.json" if trader_type == "default" else f"trading_plan_{trader_type}.json"
     (day_dir / name).write_text(
         json.dumps(

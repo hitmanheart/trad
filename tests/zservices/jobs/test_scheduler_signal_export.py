@@ -117,8 +117,8 @@ def _write_distribution_fact(runtime_root: Path) -> None:
 
 
 def _write_distribution_default_plan(plan_dir: Path) -> None:
-    _write_plan(plan_dir / "trading_plan_default.json", trader_type="default", as_of_date="2026-05-30")
-    plan_payload = json.loads((plan_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
+    _write_plan(plan_dir / "trading_plan_final.json", trader_type="default", as_of_date="2026-05-30")
+    plan_payload = json.loads((plan_dir / "trading_plan_final.json").read_text(encoding="utf-8"))
     plan_payload["plan_metadata"]["generated_at"] = "2026-05-29T17:30:00+08:00"
     plan_payload["trading_plan"]["orders"] = [
         {
@@ -191,7 +191,7 @@ def _write_distribution_default_plan(plan_dir: Path) -> None:
             "seat_action_mode": "active_buy",
         },
     ]
-    (plan_dir / "trading_plan_default.json").write_text(json.dumps(plan_payload, ensure_ascii=False), encoding="utf-8")
+    (plan_dir / "trading_plan_final.json").write_text(json.dumps(plan_payload, ensure_ascii=False), encoding="utf-8")
 
 
 def test_signal_generation_exports_from_trader_plans(tmp_path: Path) -> None:
@@ -200,7 +200,7 @@ def test_signal_generation_exports_from_trader_plans(tmp_path: Path) -> None:
     plan_dir = plan_root / as_of_date
     out_dir = tmp_path / "runtime_data" / "daily_signals"
 
-    _write_plan(plan_dir / "trading_plan_default.json", trader_type="default", as_of_date=as_of_date)
+    _write_plan(plan_dir / "trading_plan_final.json", trader_type="default", as_of_date=as_of_date)
     _write_plan(plan_dir / "trading_plan_stable.json", trader_type="stable", as_of_date=as_of_date)
 
     scheduler = _Scheduler()

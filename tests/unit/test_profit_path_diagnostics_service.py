@@ -184,7 +184,7 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
         },
     )
     _write_json(
-        reports_root / window_end / "trading_plan_default.json",
+        reports_root / window_end / "trading_plan_final.json",
         {
             "signals": [
                 {
@@ -382,7 +382,7 @@ def test_profit_path_diagnostics_reads_paper_execution_facts_for_buy_path(tmp_pa
     )
     _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end})
     _write_json(
-        reports_root / window_end / "trading_plan_default.json",
+        reports_root / window_end / "trading_plan_final.json",
         {
             "signals": [
                 {
@@ -522,7 +522,7 @@ def test_profit_path_dominant_layers_ignore_inconclusive_no_exposure_and_project
         },
     )
     _write_json(
-        reports_root / window_end / "trading_plan_default.json",
+        reports_root / window_end / "trading_plan_final.json",
         {
             "signals": [
                 {
@@ -624,7 +624,7 @@ def test_generate_profit_path_diagnostics_retains_only_recent_five_histories(tmp
     window_end = "2026-04-03"
     _write_json(input_root / "trading_plan_offline_eval_last.json", {"window_end": window_end, "results": {}})
     _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end})
-    _write_json(reports_root / window_end / "trading_plan_default.json", {"signals": []})
+    _write_json(reports_root / window_end / "trading_plan_final.json", {"signals": []})
     history_dir = input_root / "profit_path_diagnostics_history"
     history_dir.mkdir(parents=True, exist_ok=True)
     for idx in range(6):

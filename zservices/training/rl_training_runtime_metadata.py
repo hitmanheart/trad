@@ -379,7 +379,9 @@ def _safe_str(v: object) -> str:
         return ""
 
 
-def _read_json_dict(path: Path) -> dict[str, Any] | None:
+def _read_json_dict(path: Path | None) -> dict[str, Any] | None:
+    if not isinstance(path, Path):
+        return None
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
     except READONLY_METADATA_EXCEPTIONS:

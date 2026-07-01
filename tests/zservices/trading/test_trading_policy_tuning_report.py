@@ -11,7 +11,7 @@ from typing import Any
 def _write_plan_day(plan_root: Path, day: str, payload: dict[str, Any]) -> None:
     d = plan_root / day
     d.mkdir(parents=True, exist_ok=True)
-    (d / "trading_plan_default.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    (d / "trading_plan_final.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
 def test_generate_trading_policy_tuning_report_ok_with_mocked_backtest(tmp_path, monkeypatch) -> None:

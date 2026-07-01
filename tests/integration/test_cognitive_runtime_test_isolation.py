@@ -54,7 +54,7 @@ def test_cognitive_services_write_only_to_runtime_data_test(
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(csv_path, index=False)
     _write_json(tmp_path / "runtime_data" / "market_env_daily_facts_last.json", {"model_feature_profile": "index_core_v2", "model_feature_count": len(feature_names), "files_by_index_symbol": {"000001.SH": {"path": "runtime_data/market_env_daily_facts/demo.csv"}}})
-    _write_json(tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json", {"trading_plan": {"orders": [], "status": "ok"}, "trade_gate": {"trade_enabled": True}, "diagnostics": {"market_env": {}, "team_seat_budget": {"seats": {}}, "market_env_trader_suggestion": {"suggestions": {}}}})
+    _write_json(tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_final.json", {"trading_plan": {"orders": [], "status": "ok"}, "trade_gate": {"trade_enabled": True}, "diagnostics": {"market_env": {}, "team_seat_budget": {"seats": {}}, "market_env_trader_suggestion": {"suggestions": {}}}})
     _write_json(tmp_path / "runtime_data" / "stock_selection_history" / f"{as_of}_stock_selection_by_trader.json", {"stock_selection_by_trader": {"stable": {"selected_symbols": ["600001.SH"]}}})
     _write_json(tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json", {"window_end": as_of, "summary": "ok", "results": {}})
     _write_json(tmp_path / "runtime_data" / "promotion_evidence_last.json", {"recommendation": {"decision": "hold"}})

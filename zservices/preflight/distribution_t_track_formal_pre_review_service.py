@@ -77,7 +77,7 @@ def _build_preview_summary(payload: dict[str, Any]) -> dict[str, Any]:
         "baseline_plan_path": baseline_plan_path,
         "final_plan_path": str(adjustment.get("final_plan_path") or ""),
         "adopted_formal_plan_path": adopted_formal_plan_path,
-        "default_kept_on_baseline": bool(
+        "baseline_kept_as_adopted_formal": bool(
             baseline_plan_path
             and adopted_formal_plan_path
             and baseline_plan_path == adopted_formal_plan_path
@@ -116,8 +116,8 @@ def _build_blockers(
     candidate_status = str(candidate_preview.get("status") or "")
     if candidate_status not in {"ready", "baseline_only"}:
         blockers.append("formal_candidate_preview_not_ready")
-    if not bool(candidate_preview.get("default_kept_on_baseline")):
-        blockers.append("formal_candidate_default_boundary_not_protected")
+    if not bool(candidate_preview.get("baseline_kept_as_adopted_formal")):
+        blockers.append("formal_candidate_baseline_boundary_not_protected")
     return blockers
 
 
@@ -324,7 +324,7 @@ def generate_distribution_t_track_formal_pre_review(
         },
         "next_actions": (
             [
-                "先用人工受控入口跑一次 formal_candidate，只读核对 baseline/final diff 与 default 保持 baseline。",
+                "先用人工受控入口跑一次 formal_candidate，只读核对 baseline/final diff，并确认候选预览仍以 baseline 作为正式采用版本。",
                 "当前 09:00 自动任务已按 scheduler-only formal_active 接线，后续重点是统一 pre-review 读法与真实执行边界。",
                 "人工签出提示只作用于手动受控入口，不应被解读成 09:00 自动正式入口还未生效。",
             ]

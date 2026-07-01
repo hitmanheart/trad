@@ -260,7 +260,7 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
         },
     )
     _write_json(
-        reports_root / "2026-04-03" / "trading_plan_default.json",
+        reports_root / "2026-04-03" / "trading_plan_final.json",
         {
             "diagnostics": {
                 "signal_homogeneity": {
@@ -272,7 +272,7 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
         },
     )
     _write_json(
-        reports_root / "2026-04-02" / "trading_plan_default.json",
+        reports_root / "2026-04-02" / "trading_plan_final.json",
         {
             "diagnostics": {
                 "signal_homogeneity": {
@@ -286,7 +286,7 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
         },
     )
     _write_json(
-        reports_root / "2026-04-01" / "trading_plan_default.json",
+        reports_root / "2026-04-01" / "trading_plan_final.json",
         {
             "diagnostics": {
                 "signal_homogeneity": {
@@ -300,7 +300,7 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
         },
     )
     _write_json(
-        reports_root / "2026-03-31" / "trading_plan_default.json",
+        reports_root / "2026-03-31" / "trading_plan_final.json",
         {
             "diagnostics": {
                 "signal_homogeneity": {
@@ -379,7 +379,7 @@ def test_rootcause_report_reconstructs_latest_full_trader_signal_homogeneity(tmp
     day_dir = reports_root / "2026-04-18"
 
     _write_json(
-        day_dir / "trading_plan_default.json",
+        day_dir / "trading_plan_final.json",
         {"diagnostics": {}},
     )
     _write_json(day_dir / "trading_plan_stable.json", {"signals": [{"symbol": "AAA.SZ"}, {"symbol": "BBB.SZ"}]})
@@ -387,7 +387,7 @@ def test_rootcause_report_reconstructs_latest_full_trader_signal_homogeneity(tmp
     _write_json(day_dir / "trading_plan_opportunistic.json", {"signals": [{"symbol": "DDD.SZ"}]})
     _write_json(day_dir / "trading_plan_explorer.json", {"signals": [{"symbol": "AAA.SZ"}, {"symbol": "EEE.SZ"}]})
     _write_json(
-        reports_root / "2026-04-01" / "trading_plan_default.json",
+        reports_root / "2026-04-01" / "trading_plan_final.json",
         {
             "diagnostics": {
                 "signal_homogeneity": {
@@ -416,7 +416,7 @@ def test_rootcause_report_reconstructs_latest_full_trader_signal_homogeneity(tmp
     assert homogeneity_section["latest_signal_homogeneity_full_trader_ready"] is True
     assert homogeneity_section["latest_signal_homogeneity_informative"] is True
     assert homogeneity_section["latest_signal_homogeneity_symbol_count_total"] == 7
-    assert homogeneity_section["latest_signal_homogeneity_path"].endswith("2026-04-18/trading_plan_default.json")
+    assert homogeneity_section["latest_signal_homogeneity_path"].endswith("2026-04-18/trading_plan_final.json")
     assert homogeneity_section["latest_signal_homogeneity_source"] == "reconstructed_from_per_trader_plans"
     assert latest_signal_h["trader_count"] == 4
     assert latest_signal_h["symbol_count_by_trader"] == {
@@ -433,7 +433,7 @@ def test_rootcause_report_reconstructs_latest_full_trader_signal_homogeneity(tmp
     assert history_summary["latest_full_trader_sample"]["source"] == "reconstructed_from_per_trader_plans"
     assert latest_informative_summary["available"] is True
     assert latest_informative_summary["as_of_date"] == "2026-04-18"
-    assert latest_informative_summary["path"].endswith("2026-04-18/trading_plan_default.json")
+    assert latest_informative_summary["path"].endswith("2026-04-18/trading_plan_final.json")
     assert latest_informative_summary["source"] == "reconstructed_from_per_trader_plans"
     assert latest_informative_summary["total_symbol_count"] == 7
     assert latest_informative_summary["age_days_vs_latest_signal"] == 0
@@ -470,7 +470,7 @@ def test_rootcause_report_reconstructs_latest_full_trader_signal_homogeneity_fro
     _write_json(day_dir / "trading_plan_opportunistic.json", {"signals": [{"symbol": "DDD.SZ"}]})
     _write_json(day_dir / "trading_plan_explorer.json", {"signals": [{"symbol": "AAA.SZ"}, {"symbol": "EEE.SZ"}]})
     _write_json(
-        reports_root / "2026-04-01" / "trading_plan_default.json",
+        reports_root / "2026-04-01" / "trading_plan_final.json",
         {
             "diagnostics": {
                 "signal_homogeneity": {
@@ -513,13 +513,13 @@ def test_rootcause_report_exposes_latest_informative_summary_when_latest_officia
     latest_day = reports_root / "2026-04-18"
     informative_day = reports_root / "2026-04-17"
 
-    _write_json(latest_day / "trading_plan_default.json", {"diagnostics": {}})
+    _write_json(latest_day / "trading_plan_final.json", {"diagnostics": {}})
     _write_json(latest_day / "trading_plan_stable.json", {"signals": []})
     _write_json(latest_day / "trading_plan_trend.json", {"signals": []})
     _write_json(latest_day / "trading_plan_opportunistic.json", {"signals": []})
     _write_json(latest_day / "trading_plan_explorer.json", {"signals": []})
 
-    _write_json(informative_day / "trading_plan_default.json", {"diagnostics": {}})
+    _write_json(informative_day / "trading_plan_final.json", {"diagnostics": {}})
     _write_json(informative_day / "trading_plan_stable.json", {"signals": [{"symbol": "AAA.SZ"}]})
     _write_json(informative_day / "trading_plan_trend.json", {"signals": [{"symbol": "BBB.SZ"}]})
     _write_json(informative_day / "trading_plan_opportunistic.json", {"signals": [{"symbol": "CCC.SZ"}]})
@@ -538,12 +538,12 @@ def test_rootcause_report_exposes_latest_informative_summary_when_latest_officia
     divergence_readiness = homogeneity_section["trader_style_divergence_review_readiness"]
     history_summary = homogeneity_section["signal_homogeneity_history_summary"]
 
-    assert homogeneity_section["latest_signal_homogeneity_path"].endswith("2026-04-18/trading_plan_default.json")
+    assert homogeneity_section["latest_signal_homogeneity_path"].endswith("2026-04-18/trading_plan_final.json")
     assert homogeneity_section["latest_signal_homogeneity_informative"] is False
     assert homogeneity_section["latest_signal_homogeneity_symbol_count_total"] == 0
     assert latest_informative_summary["available"] is True
     assert latest_informative_summary["as_of_date"] == "2026-04-17"
-    assert latest_informative_summary["path"].endswith("2026-04-17/trading_plan_default.json")
+    assert latest_informative_summary["path"].endswith("2026-04-17/trading_plan_final.json")
     assert latest_informative_summary["total_symbol_count"] == 4
     assert latest_informative_summary["age_days_vs_latest_signal"] == 1
     assert divergence_facts["official_latest_full_trader_ready"] is True
@@ -570,7 +570,7 @@ def test_rootcause_report_uses_formal_team_plan_diagnostic_labels_when_history_s
     reports_root = tmp_path / "reports" / "trader_plans"
 
     _write_json(
-        reports_root / "2026-04-18" / "trading_plan_default.json",
+        reports_root / "2026-04-18" / "trading_plan_final.json",
         {
             "diagnostics": {
                 "signal_homogeneity": {
@@ -598,7 +598,7 @@ def test_rootcause_report_uses_formal_team_plan_diagnostic_labels_when_history_s
     history_summary = homogeneity_section["signal_homogeneity_history_summary"]
 
     assert homogeneity_section["latest_signal_homogeneity_source"] == "formal_team_plan_diagnostics"
-    assert history_summary["latest_full_trader_sample_path"].endswith("2026-04-18/trading_plan_default.json")
+    assert history_summary["latest_full_trader_sample_path"].endswith("2026-04-18/trading_plan_final.json")
     assert history_summary["latest_full_trader_sample"]["source"] == "formal_team_plan_diagnostics"
     assert history_summary["latest_full_trader_sample"]["source_scope"] == "official_team_plan"
 
@@ -617,7 +617,7 @@ def test_rootcause_report_ignores_pre_epoch_formal_history(tmp_path: Path) -> No
         },
     )
     _write_json(
-        reports_root / "2026-06-17" / "trading_plan_default.json",
+        reports_root / "2026-06-17" / "trading_plan_final.json",
         {
             "diagnostics": {
                 "signal_homogeneity": {

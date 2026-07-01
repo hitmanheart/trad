@@ -5745,3 +5745,170 @@ def test_show_rl_training_batch_summary_default_prefers_mainline_batch_over_evid
     out = capsys.readouterr().out
     assert "mainline-batch" in out
     assert "evidence-batch" not in out
+
+
+def test_show_rl_training_batch_summary_prints_formal_current_fair25_from_sidecar(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    manifest_dir = runtime_dir / "training_runs" / "rl_trend_repeat1"
+    sidecar_dir = manifest_dir / "formal_reference_eval"
+    sidecar_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = manifest_dir / "manifest.json"
+    manifest_path.write_text(json_dumps({"metadata": {}}), encoding="utf-8")
+
+    sidecar_request_path = sidecar_dir / "formal_reference_eval_request.json"
+    sidecar_request_path.write_text(
+        json_dumps(
+            {
+                "trader_type": "trend",
+                "as_of_date": "2026-06-26",
+                "runtime_channel": "research_formal_reference_trend_repeat1",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    replay_last_path = runtime_dir / "production_aligned_replay_last__research_formal_reference_trend_repeat1.json"
+    replay_last_path.write_text(
+        json_dumps(
+            {
+                "results": {
+                    "offline_eval_replay": {
+                        "items": [
+                            {
+                                "artifacts": {
+                                    "history": "runtime_data/trading_plan_offline_eval_history/2026-06-26_trend_repeat1_trading_plan_offline_eval.json"
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    current_runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260626.json"
+    current_runtime_path.write_text(
+        json_dumps(
+            {
+                "report_last_path": "runtime_data/production_aligned_replay_last__research_current_incumbents_fair25d_20260626.json"
+            }
+        ),
+        encoding="utf-8",
+    )
+    current_report_path = runtime_dir / "production_aligned_replay_last__research_current_incumbents_fair25d_20260626.json"
+    current_report_path.write_text(
+        json_dumps(
+            {
+                "results": {
+                    "offline_eval_replay": {
+                        "items": [
+                            {
+                                "artifacts": {
+                                    "history": "runtime_data/trading_plan_offline_eval_history/2026-06-26_current_incumbents_trading_plan_offline_eval.json"
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    offline_eval_dir = runtime_dir / "trading_plan_offline_eval_history"
+    offline_eval_dir.mkdir(parents=True, exist_ok=True)
+    (offline_eval_dir / "2026-06-26_trend_repeat1_trading_plan_offline_eval.json").write_text(
+        json_dumps(
+            {
+                "window_end": "2026-06-26",
+                "results": {
+                    "trend__25": {
+                        "window_start": "2026-05-22",
+                        "window_end": "2026-06-26",
+                        "plan_coverage_ratio": 1.0,
+                        "candidate": {
+                            "metrics": {
+                                "total_return": 0.13387788699999992,
+                                "trade_count": 80,
+                            },
+                            "rolling_20d_profitability_after_fee_p50": 0.05992304373856161,
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (offline_eval_dir / "2026-06-26_current_incumbents_trading_plan_offline_eval.json").write_text(
+        json_dumps(
+            {
+                "window_end": "2026-06-26",
+                "results": {
+                    "trend__25": {
+                        "window_start": "2026-05-22",
+                        "window_end": "2026-06-26",
+                        "plan_coverage_ratio": 1.0,
+                        "candidate": {
+                            "metrics": {
+                                "total_return": 0.06666626299999989,
+                                "trade_count": 75,
+                            },
+                            "rolling_20d_profitability_after_fee_p50": 0.10845495099999991,
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    batch_path = tmp_path / "rl_training_batch_last.json"
+    batch_path.write_text(
+        json_dumps(
+            {
+                "batch_id": "batch_formal_current_sidecar",
+                "mode": "formal",
+                "status": "finished",
+                "as_of_date": "2026-06-26",
+                "trader_types": ["trend"],
+                "results_by_trader_type": {
+                    "trend": {
+                        "result": {
+                            "run_id": "rl_trend_repeat1",
+                            "manifest_path": str(manifest_path),
+                            "metrics": {"eval": {}},
+                            "success": False,
+                            "error": "stale_error",
+                            "promotion_decision": {
+                                "decision": "keep_incumbent",
+                                "reason": "max_drawdown_compensation_requirements_not_met",
+                            },
+                        },
+                        "repeat_summary": {},
+                        "repeat_search_reuse_diagnostics": {},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(show_batch_summary_mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
+    monkeypatch.setattr(show_batch_summary_mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
+    monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
+
+    assert show_batch_summary_mod.main() == 0
+    out = capsys.readouterr().out
+
+    assert "fair25.trend src=formal_reference_sidecar_recomputed" in out
+    assert "window=2026-05-22->2026-06-26" in out
+    assert "challenger25=0.133878" in out
+    assert "incumbent25=0.066666" in out
+    assert "challenger_p50=0.059923" in out
+    assert "incumbent_p50=0.108455" in out
+    assert "decision=keep_incumbent" in out
+    assert "reason=max_drawdown_compensation_requirements_not_met" in out

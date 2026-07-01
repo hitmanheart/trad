@@ -22,6 +22,7 @@ from zservices.trading.trading_plan_generation_shared import (
     positive_min,
     resolve_current_formal_team_plan_path,
     resolve_governance_cap_factor,
+    resolve_replay_team_plan_path,
     resolve_workflow_visible_formal_team_plan_path,
     safe_float,
     should_build_governed_plan_artifact,
@@ -35,9 +36,9 @@ def test_describe_workflow_plan_file_prioritizes_formal_three_file_semantics() -
     final_desc = describe_workflow_plan_file(FORMAL_FINAL_PLAN_FILE)
     baseline_desc = describe_workflow_plan_file(FORMAL_BASELINE_PLAN_FILE)
 
-    assert default_desc["role"] == "legacy_official_sample"
+    assert default_desc["role"] == "retired_default_sample"
     assert default_desc["sort_priority"] == 2
-    assert "历史兼容" in str(default_desc["display_label"])
+    assert "已退役" in str(default_desc["display_label"])
 
     assert final_desc["role"] == "final"
     assert final_desc["sort_priority"] == 0
@@ -109,11 +110,43 @@ def test_resolve_workflow_visible_formal_team_plan_path_accepts_baseline_only(tm
     assert resolved.name == FORMAL_BASELINE_PLAN_FILE
 
 
-def test_formal_team_plan_file_candidates_keep_final_first_and_legacy_default_after_it() -> None:
-    assert formal_team_plan_file_candidates() == [FORMAL_FINAL_PLAN_FILE, FORMAL_DEFAULT_PLAN_FILE]
+def test_retired_default_only_sample_no_longer_resolves_as_workflow_visible(tmp_path: Path) -> None:
+    plan_dir = tmp_path / "2026-06-17"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / FORMAL_DEFAULT_PLAN_FILE).write_text(json.dumps({"kind": "legacy_default"}), encoding="utf-8")
+
+    resolved = resolve_workflow_visible_formal_team_plan_path(plan_dir)
+
+    assert resolved is None
+
+
+def test_workflow_visible_team_plan_path_prefers_final_over_retired_default(tmp_path: Path) -> None:
+    plan_dir = tmp_path / "2026-06-18"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / FORMAL_DEFAULT_PLAN_FILE).write_text(json.dumps({"kind": "legacy_default"}), encoding="utf-8")
+    (plan_dir / FORMAL_FINAL_PLAN_FILE).write_text(json.dumps({"kind": "final"}), encoding="utf-8")
+
+    resolved = resolve_workflow_visible_formal_team_plan_path(plan_dir)
+
+    assert resolved is not None
+    assert resolved.name == FORMAL_FINAL_PLAN_FILE
+
+
+def test_resolve_replay_team_plan_path_accepts_default_only_replay_sample(tmp_path: Path) -> None:
+    plan_dir = tmp_path / "runtime_data" / "production_aligned_replay_generated_plans" / "demo" / "2026-06-18"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / FORMAL_DEFAULT_PLAN_FILE).write_text(json.dumps({"kind": "replay_default"}), encoding="utf-8")
+
+    resolved = resolve_replay_team_plan_path(plan_dir)
+
+    assert resolved is not None
+    assert resolved.name == FORMAL_DEFAULT_PLAN_FILE
+
+
+def test_formal_team_plan_file_candidates_keep_final_only_for_current_formal_resolution() -> None:
+    assert formal_team_plan_file_candidates() == [FORMAL_FINAL_PLAN_FILE]
     assert formal_team_plan_file_candidates(include_baseline=True) == [
         FORMAL_FINAL_PLAN_FILE,
-        FORMAL_DEFAULT_PLAN_FILE,
         FORMAL_BASELINE_PLAN_FILE,
     ]
 
@@ -132,7 +165,7 @@ def test_resolve_current_formal_team_plan_path_governed_reads_governed_final_onl
     assert resolved.name == FORMAL_GOVERNED_FINAL_PLAN_FILE
 
 
-def test_legacy_default_only_sample_still_resolves_via_file_candidates(tmp_path: Path) -> None:
+def test_legacy_default_only_sample_no_longer_resolves_via_current_file_candidates(tmp_path: Path) -> None:
     legacy_dir = tmp_path / "2026-06-17"
     final_only_dir = tmp_path / "2026-06-18"
     legacy_dir.mkdir(parents=True, exist_ok=True)
@@ -150,8 +183,7 @@ def test_legacy_default_only_sample_still_resolves_via_file_candidates(tmp_path:
     legacy = _resolve(legacy_dir)
     final_only = _resolve(final_only_dir)
 
-    assert legacy is not None
-    assert legacy.name == FORMAL_DEFAULT_PLAN_FILE
+    assert legacy is None
     assert final_only is not None
     assert final_only.name == FORMAL_FINAL_PLAN_FILE
 
