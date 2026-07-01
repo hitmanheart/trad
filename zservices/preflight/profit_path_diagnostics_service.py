@@ -28,7 +28,7 @@ from zservices.preflight.style_fit_shadow_report_service import (
     OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
 )
 from zservices.trading.trading_plan_generation_shared import (
-    resolve_current_formal_team_plan_path,
+    formal_team_plan_file_candidates,
 )
 
 SCHEMA_VERSION = "profit_path_diagnostics_v1"
@@ -86,11 +86,19 @@ def _extract_path(root: Path, path_text: str) -> Path:
     return root / path
 
 
+def _resolve_readonly_formal_plan_path(plan_dir: Path) -> Path | None:
+    for name in formal_team_plan_file_candidates():
+        candidate = plan_dir / name
+        if candidate.exists():
+            return candidate
+    return None
+
+
 def _load_formal_plan_readback(plan_root: Path, window_end: str) -> dict[str, Any] | None:
     if not window_end:
         return None
     plan_dir = plan_root / window_end
-    plan_path = resolve_current_formal_team_plan_path(plan_dir)
+    plan_path = _resolve_readonly_formal_plan_path(plan_dir)
     if plan_path is None:
         return None
     return _try_read_json(plan_path)
@@ -99,7 +107,7 @@ def _load_formal_plan_readback(plan_root: Path, window_end: str) -> dict[str, An
 def _resolve_formal_plan_readback_path(plan_root: Path, window_end: str) -> Path | None:
     if not window_end:
         return None
-    return resolve_current_formal_team_plan_path(plan_root / window_end)
+    return _resolve_readonly_formal_plan_path(plan_root / window_end)
 
 
 def _mean(values: list[float | None]) -> float | None:
@@ -783,7 +791,7 @@ def generate_profit_path_diagnostics(
             "paper_trading_last": (input_root / "paper_trading_last.json").as_posix()
             if execution_facts_by_symbol
             else None,
-            "trading_plan_default": plan_path.as_posix() if isinstance(plan_path, Path) else None,
+            "formal_team_plan": plan_path.as_posix() if isinstance(plan_path, Path) else None,
         },
     }
 

@@ -790,7 +790,7 @@ def formal_team_plan_file_candidates(*, governed: bool = False, include_baseline
     names = (
         [FORMAL_GOVERNED_TEAM_PLAN_FILE]
         if governed
-        else [FORMAL_DEFAULT_PLAN_FILE, FORMAL_TEAM_PLAN_FILE]
+        else [FORMAL_TEAM_PLAN_FILE, FORMAL_DEFAULT_PLAN_FILE]
     )
     if include_baseline and not governed:
         names.append(FORMAL_BASELINE_PLAN_FILE)
@@ -803,13 +803,17 @@ def formal_team_plan_file_candidates(*, governed: bool = False, include_baseline
     return out
 
 
+def current_formal_team_plan_file_candidates(*, governed: bool = False) -> list[str]:
+    return [FORMAL_GOVERNED_TEAM_PLAN_FILE] if governed else [FORMAL_TEAM_PLAN_FILE]
+
+
 def formal_team_plan_path(path: str | Path, *, governed: bool = False) -> Path:
     root = Path(str(path))
-    name = FORMAL_GOVERNED_TEAM_PLAN_FILE if governed else FORMAL_DEFAULT_PLAN_FILE
+    name = FORMAL_GOVERNED_TEAM_PLAN_FILE if governed else FORMAL_TEAM_PLAN_FILE
     return root / name
 
 
-def resolve_existing_formal_team_plan_path(
+def _resolve_existing_formal_team_plan_path(
     path: str | Path,
     *,
     governed: bool = False,
@@ -831,16 +835,18 @@ def resolve_current_formal_team_plan_path(
     """Resolve the current formal team-plan artifact only.
 
     Notes:
-    - current formal: `trading_plan_final.json` or its `trading_plan_default.json`
-      formal entry alias.
+    - current formal is final-only.
+    - legacy `trading_plan_default.json` official samples must be read back via
+      the official-historical helper, not this current-formal helper.
     - workflow-visible plans may additionally include `trading_plan_baseline.json`,
       but baseline is not a current formal plan by itself.
     """
-    return resolve_existing_formal_team_plan_path(
-        path,
-        governed=governed,
-        include_baseline=False,
-    )
+    root = Path(str(path))
+    for name in current_formal_team_plan_file_candidates(governed=governed):
+        candidate = root / name
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def resolve_workflow_visible_formal_team_plan_path(path: str | Path) -> Path | None:
@@ -852,51 +858,12 @@ def resolve_workflow_visible_formal_team_plan_path(path: str | Path) -> Path | N
       workflow has already produced a same-day or T+1 visible plan artifact.
     - this helper must not be used by formal current-plan consumers.
     """
-    return resolve_existing_formal_team_plan_path(
+    return _resolve_existing_formal_team_plan_path(
         path,
         governed=False,
         include_baseline=True,
     )
 
-
-def iter_official_historical_team_plan_paths(
-    root: str | Path,
-    *,
-    min_as_of_date: str | None = None,
-    include_baseline: bool = False,
-) -> list[Path]:
-    """List existing official historical formal-team plans under a date-root.
-
-    Notes:
-    - This helper is for official historical readback only. It must not be used
-      as a substitute for current-formal resolution.
-    - When `min_as_of_date` is provided, only date dirs on/after that day are
-      considered. This is useful after account epoch reset, where earlier formal
-      plan history is no longer relevant to the current formal account lane.
-    """
-    base = Path(str(root))
-    if not base.exists() or not base.is_dir():
-        return []
-    out: list[Path] = []
-    min_day = str(min_as_of_date or "").strip()
-    for day_dir in sorted((p for p in base.iterdir() if p.is_dir()), key=lambda p: p.name):
-        day = str(day_dir.name or "").strip()
-        if len(day) != 10:
-            continue
-        try:
-            datetime.strptime(day, "%Y-%m-%d")
-        except ValueError:
-            continue
-        if min_day and day < min_day:
-            continue
-        resolved = resolve_existing_formal_team_plan_path(
-            day_dir,
-            governed=False,
-            include_baseline=include_baseline,
-        )
-        if resolved is not None:
-            out.append(resolved)
-    return out
 
 
 def plan_path_for(output_dir: str, trader_type: str | None) -> str:
@@ -921,7 +888,6 @@ def resolve_plan_output_paths(output_dir: str, trader_type: str | None) -> dict[
         "canonical_path": plan_path_for(output_dir, trader_type),
         "governed_path": governed_plan_path_for(output_dir, trader_type),
         "formal_baseline_path": str(Path(output_dir) / FORMAL_BASELINE_PLAN_FILE) if not trader_type else "",
-        "formal_default_entry_path": str(Path(output_dir) / FORMAL_DEFAULT_PLAN_FILE) if not trader_type else "",
     }
 
 
@@ -939,7 +905,6 @@ def build_plan_artifact_context(
         "canonical_path": str(plan_output_paths["canonical_path"]),
         "governed_path": str(plan_output_paths["governed_path"]),
         "formal_baseline_path": str(plan_output_paths["formal_baseline_path"]),
-        "formal_default_entry_path": str(plan_output_paths["formal_default_entry_path"]),
     }
 
 
@@ -988,7 +953,6 @@ def unpack_plan_artifact_runtime_context(context: dict[str, Any]) -> dict[str, A
         "canonical_path": str(context["canonical_path"]),
         "governed_path": str(context["governed_path"]),
         "formal_baseline_path": str(context["formal_baseline_path"]),
-        "formal_default_entry_path": str(context["formal_default_entry_path"]),
     }
 
 
@@ -1029,7 +993,6 @@ def write_official_plan_outputs(
     full_plan: dict[str, Any],
     canonical_path: str | Path,
     formal_baseline_path: str | Path | None,
-    formal_default_entry_path: str | Path | None,
     prefer_governed_output: bool,
     governed_full_plan: dict[str, Any] | None,
 ) -> None:
@@ -1037,8 +1000,6 @@ def write_official_plan_outputs(
     if formal_baseline_path:
         write_plan_json(formal_baseline_path, full_plan)
     write_plan_json(canonical_path, adopted_plan)
-    if formal_default_entry_path:
-        write_plan_json(formal_default_entry_path, adopted_plan)
 
 
 def write_generated_plan_artifacts(
@@ -1046,7 +1007,6 @@ def write_generated_plan_artifacts(
     full_plan: dict[str, Any],
     canonical_path: str | Path,
     formal_baseline_path: str | Path | None,
-    formal_default_entry_path: str | Path | None,
     prefer_governed_output: bool,
     governed_path: str | Path,
     governed_full_plan: dict[str, Any] | None,
@@ -1059,7 +1019,6 @@ def write_generated_plan_artifacts(
         full_plan=full_plan,
         canonical_path=canonical_path,
         formal_baseline_path=formal_baseline_path,
-        formal_default_entry_path=formal_default_entry_path,
         prefer_governed_output=bool(prefer_governed_output),
         governed_full_plan=governed_full_plan,
     )
@@ -1131,10 +1090,10 @@ def describe_workflow_plan_file(file_name: str) -> dict[str, Any]:
     if name == FORMAL_DEFAULT_PLAN_FILE:
         return {
             "file_name": name,
-            "role": "formal_default_entry",
+            "role": "legacy_official_sample",
             "sort_priority": 2,
-            "display_label": f"{name}｜正式入口（default）｜当前采用结果入口",
-            "compat_mode": "formal_entry_alias",
+            "display_label": f"{name}｜历史兼容 default 样本｜legacy official readback",
+            "compat_mode": "legacy_official_sample",
         }
     if name == FORMAL_GOVERNED_FINAL_PLAN_FILE:
         return {
@@ -1688,7 +1647,6 @@ __all__ = [
     "positive_min",
     "position_sizing_module",
     "resolve_current_formal_team_plan_path",
-    "resolve_existing_formal_team_plan_path",
     "resolve_cost_model",
     "resolve_generation_runtime_helpers",
     "resolve_governance_cap_factor",

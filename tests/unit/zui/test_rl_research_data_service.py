@@ -496,7 +496,7 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert [row["source"] for row in formal_only_rows] == [
         "runtime_data/trading_plan_offline_eval_last.json",
         "runtime_data/promotion_evidence_last.json",
-        "reports/trader_plans/YYYY-MM-DD/trading_plan_default.json",
+        "reports/trader_plans/YYYY-MM-DD/trading_plan_final.json",
     ]
 
     offline_compare_cards = out["offline_compare_cards"]

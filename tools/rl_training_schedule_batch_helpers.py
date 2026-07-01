@@ -270,6 +270,15 @@ def _resolve_batch_input_context(
         traders,
         arg_name="compare_baseline_run_id",
     )
+    for trader in list(traders or []):
+        trader_cfg = sched.get(str(trader)) if isinstance(sched.get(str(trader)), dict) else {}
+        if not isinstance(trader_cfg, dict):
+            continue
+        if str(compare_baseline_map.get(str(trader)) or "").strip():
+            continue
+        scheduled_baseline_run_id = str(trader_cfg.get("compare_baseline_run_id") or "").strip()
+        if scheduled_baseline_run_id:
+            compare_baseline_map[str(trader)] = scheduled_baseline_run_id
     training_preflight, blocked_preflight_payload = _build_training_preflight_or_blocked(
         args=args,
         sched=sched,
@@ -451,6 +460,25 @@ def _write_style_divergence_for_batch(
     write_results()
 
 
+def _select_canonical_repeat_result(
+    *,
+    repeat_results: list[dict[str, Any]],
+    repeat_summary: dict[str, Any],
+    primary_result: dict[str, Any] | None,
+) -> dict[str, Any]:
+    best_repeat_run_id = str(repeat_summary.get("best_repeat_run_id") or "").strip()
+    if best_repeat_run_id:
+        for item in repeat_results:
+            if not isinstance(item, dict):
+                continue
+            result = item.get("result") if isinstance(item.get("result"), dict) else {}
+            if str(result.get("run_id") or "").strip() == best_repeat_run_id:
+                return dict(result)
+    if isinstance(primary_result, dict):
+        return dict(primary_result)
+    return {}
+
+
 def _run_serial_trader_training_batches(
     *,
     traders: list[str],
@@ -546,15 +574,20 @@ def _run_serial_trader_training_batches(
             )
             if primary_result is None and isinstance(res, dict):
                 primary_result = dict(res)
+            repeat_summary = _summarize_training_repeat_results(
+                repeat_plan=repeat_plan,
+                repeat_results=repeat_results,
+            )
             results["results_by_trader_type"][str(tt)] = {
                 "status": "done" if len(repeat_results) >= len(repeat_plan) else "running",
                 "planned": planned,
-                "result": dict(primary_result or {}),
-                "repeat_results": list(repeat_results),
-                "repeat_summary": _summarize_training_repeat_results(
-                    repeat_plan=repeat_plan,
+                "result": _select_canonical_repeat_result(
                     repeat_results=repeat_results,
+                    repeat_summary=repeat_summary,
+                    primary_result=primary_result,
                 ),
+                "repeat_results": list(repeat_results),
+                "repeat_summary": repeat_summary,
                 "repeat_search_reuse_diagnostics": build_repeat_search_reuse_diagnostics(
                     repeat_reports=repeat_results,
                 ),

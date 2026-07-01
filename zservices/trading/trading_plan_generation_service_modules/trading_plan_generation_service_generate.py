@@ -1239,7 +1239,6 @@ def generate_trading_plan_for_date(
         canonical_path = str(plan_artifact_fields["canonical_path"])
         governed_path = str(plan_artifact_fields["governed_path"])
         formal_baseline_path = str(plan_artifact_fields["formal_baseline_path"])
-        formal_default_entry_path = str(plan_artifact_fields["formal_default_entry_path"])
 
         cap = _resolve_governance_cap_factor(governance)
         should_govern = _should_build_governed_plan_artifact(governance)
@@ -1510,7 +1509,6 @@ def generate_trading_plan_for_date(
             full_plan=full_plan,
             canonical_path=canonical_path,
             formal_baseline_path=formal_baseline_path,
-            formal_default_entry_path=formal_default_entry_path,
             prefer_governed_output=bool(prefer_governed_output),
             governed_path=governed_path,
             governed_full_plan=governed_full_plan,

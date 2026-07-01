@@ -891,16 +891,12 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
 
     plan_path = out_dir / "trading_plan_final.json"
     baseline_path = out_dir / "trading_plan_baseline.json"
-    default_entry_path = out_dir / "trading_plan_default.json"
     assert plan_path.exists()
     assert baseline_path.exists()
-    assert default_entry_path.exists()
     full_plan = json.loads(plan_path.read_text(encoding="utf-8"))
     baseline_plan = json.loads(baseline_path.read_text(encoding="utf-8"))
-    default_entry_plan = json.loads(default_entry_path.read_text(encoding="utf-8"))
     assert (full_plan.get("plan_metadata") or {}).get("trader_type") == "default"
     assert baseline_plan == full_plan
-    assert default_entry_plan == full_plan
 
     trade_gate = full_plan.get("trade_gate")
     assert isinstance(trade_gate, dict)

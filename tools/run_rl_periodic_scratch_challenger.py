@@ -38,6 +38,11 @@ _FORMAL_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _INCUMBENT_REGISTRY_PATH = Path("runtime_data/trader_rl_incumbent_registry.json")
 _DEFAULT_FINISH_SUMMARY_PATH = _REPO_ROOT / "runtime_data" / "tmp" / "challenger_finish_summary.txt"
 _DEFAULT_FINISH_LOG_PATH = _REPO_ROOT / "runtime_data" / "tmp" / "challenger_finish_watch.log"
+_FORMAL_CURRICULUM_KEYS = (
+    "window_days",
+    "recent_adaptation_window_days",
+    "current_market_window_days",
+)
 
 
 def _utc_now_iso() -> str:
@@ -715,6 +720,64 @@ def _build_explicit_compare_baseline_forbidden_payload(
     }
 
 
+def _build_curriculum_schedule_override_forbidden_payload(
+    *,
+    traders: list[str],
+    base_schedule: dict[str, Any],
+    schedule_overrides_by_trader: dict[str, dict[str, Any]],
+    algo_overrides_source: dict[str, Any],
+) -> dict[str, Any] | None:
+    forbidden: list[dict[str, Any]] = []
+    for trader in traders:
+        trader_key = str(trader)
+        base_node = base_schedule.get(trader_key) if isinstance(base_schedule.get(trader_key), dict) else {}
+        override_node = (
+            schedule_overrides_by_trader.get(trader_key)
+            if isinstance(schedule_overrides_by_trader.get(trader_key), dict)
+            else {}
+        )
+        if not isinstance(base_node, dict) or not isinstance(override_node, dict) or not override_node:
+            continue
+        conflicting_keys: list[dict[str, Any]] = []
+        for key in _FORMAL_CURRICULUM_KEYS:
+            if key not in override_node:
+                continue
+            base_value = base_node.get(key)
+            override_value = override_node.get(key)
+            if base_value == override_value:
+                continue
+            conflicting_keys.append(
+                {
+                    "key": str(key),
+                    "base_value": base_value,
+                    "override_value": override_value,
+                }
+            )
+        if conflicting_keys:
+            forbidden.append(
+                {
+                    "trader_type": trader_key,
+                    "conflicting_curriculum_overrides": conflicting_keys,
+                }
+            )
+    if not forbidden:
+        return None
+    return {
+        "status": "blocked",
+        "reason": "curriculum_schedule_override_forbidden_for_periodic_scratch_challenger",
+        "source_type": str(algo_overrides_source.get("source_type") or "unknown"),
+        "algo_overrides_json": str(algo_overrides_source.get("algo_overrides_json") or ""),
+        "research_overrides_json": str(algo_overrides_source.get("research_overrides_json") or ""),
+        "optuna_batch_summary_path": str(algo_overrides_source.get("optuna_batch_summary_path") or ""),
+        "forbidden": forbidden,
+        "note": (
+            "periodic scratch challenger 属于 formal challenger 车道；"
+            "当前必须继承 formal base schedule 的训练课程窗口，"
+            "不得通过 research overrides 把课程窗改成 long-cycle 或其他非当前正式口径。"
+        ),
+    }
+
+
 def _build_selection_artifact_preflight_payload(
     *,
     traders: list[str],
@@ -942,6 +1005,16 @@ def main() -> int:
         optuna_batch_summary_path=str(args.optuna_batch_summary_path or ""),
         traders=traders,
     )
+    curriculum_override_forbidden = _build_curriculum_schedule_override_forbidden_payload(
+        traders=traders,
+        base_schedule=base_schedule,
+        schedule_overrides_by_trader=schedule_overrides_by_trader,
+        algo_overrides_source=algo_overrides_source,
+    )
+    if isinstance(curriculum_override_forbidden, dict):
+        _write_json(report_path, curriculum_override_forbidden)
+        print(json.dumps(curriculum_override_forbidden, ensure_ascii=False, indent=2))
+        return 2
     selection_artifact_path_by_trader = _resolve_selection_artifact_path_by_trader(
         optuna_batch_summary_path=str(args.optuna_batch_summary_path or ""),
         traders=traders,

@@ -20,7 +20,6 @@ from typing import Any
 
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_shared import (
-    FORMAL_DEFAULT_PLAN_FILE,
     resolve_current_formal_team_plan_path,
 )
 
@@ -229,8 +228,15 @@ def generate_d1d2_evidence_chain_report(
 
     # --- plan artifact ---
     plan_dir = plan_root_p / str(as_of)
-    plan_path = resolve_current_formal_team_plan_path(plan_dir) or (plan_dir / FORMAL_DEFAULT_PLAN_FILE)
-    plan = _try_read_json_dict(plan_path)
+    plan_path = resolve_current_formal_team_plan_path(plan_dir)
+    if plan_path is None:
+        payload["evidence"]["current_formal_team_plan"] = {
+            "path": str((plan_dir / "trading_plan_final.json").as_posix()),
+            "missing": True,
+        }
+        plan = None
+    else:
+        plan = _try_read_json_dict(plan_path)
     if isinstance(plan, dict):
         diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
         pm = plan.get("plan_metadata") if isinstance(plan.get("plan_metadata"), dict) else {}
@@ -238,7 +244,7 @@ def generate_d1d2_evidence_chain_report(
         ue2 = diag.get("universe_exclusions") if isinstance(diag.get("universe_exclusions"), dict) else None
         eo = diag.get("executable_orders") if isinstance(diag.get("executable_orders"), dict) else {}
         summ = eo.get("summary") if isinstance(eo.get("summary"), dict) else None
-        payload["evidence"]["trading_plan_default"] = {
+        payload["evidence"]["current_formal_team_plan"] = {
             "path": str(plan_path.as_posix()),
             "plan_metadata": {
                 "as_of_date": pm.get("as_of_date"),
@@ -273,7 +279,7 @@ def generate_d1d2_evidence_chain_report(
             },
         }
     else:
-        payload["evidence"]["trading_plan_default"] = {"path": str(plan_path.as_posix()), "missing": True}
+        payload["evidence"]["current_formal_team_plan"] = {"path": str(plan_path.as_posix()), "missing": True}
 
     # --- offline eval last ---
     off = _try_read_json_dict(offline_path)

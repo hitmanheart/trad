@@ -150,3 +150,39 @@ def test_generate_buy_path_compression_trace_filters_symbols(
     rows = _as_list_of_dict(out.get("rows"))
     assert [str(row.get("symbol") or "") for row in rows] == ["BBB.SZ"]
     assert _as_dict(out.get("summary")).get("symbol_count") == 1
+
+
+def test_generate_buy_path_compression_trace_reads_final_only_historical_sample(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
+    from zservices.review.buy_path_compression_trace_service import generate_buy_path_compression_trace
+
+    plan_root = tmp_path / "plans"
+    day_dir = plan_root / "2026-06-18"
+    payload = {
+        "signals": [
+            {
+                "symbol": "AAA.SZ",
+                "owner_trader": "trend",
+                "local_intended_target_position_before_position_sizing": 0.15,
+                "policy_original_target_position": 0.10,
+                "final_target_position": 0.08,
+            }
+        ],
+        "diagnostics": {"rebalance_scheduler": {"per_symbol": {}}},
+        "trading_plan": {"orders": []},
+    }
+    json_file_writer(day_dir / "trading_plan_final.json", payload)
+
+    out = generate_buy_path_compression_trace(
+        as_of_date="2026-06-18",
+        input_root=plan_root,
+        output_root=tmp_path / "runtime_data" / "test",
+        write=False,
+    )
+
+    assert out.get("status") == "ok"
+    rows = _as_list_of_dict(out.get("rows"))
+    assert len(rows) == 1
+    assert str(rows[0].get("symbol") or "") == "AAA.SZ"

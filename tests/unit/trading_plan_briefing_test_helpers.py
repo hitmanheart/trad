@@ -69,6 +69,8 @@ def write_distribution_adjustment_fact(runtime_root: Path) -> None:
 
 
 def write_distribution_adjustment_default_plan(plan_dir: Path) -> None:
+    # Intentionally keep the pre-adjustment default alias here: this fixture
+    # seeds the formal_active adjustment path from its historical compat state.
     write_json(
         plan_dir / "trading_plan_default.json",
         {

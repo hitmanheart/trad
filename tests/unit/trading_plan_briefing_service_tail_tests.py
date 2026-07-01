@@ -30,7 +30,7 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-03"
     write_json(
-        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_final.json",
         {
             "trading_plan": {"orders": [], "total_value": 0, "status": "ok", "reason": "ready"},
             "trade_gate": {"trade_enabled": True, "decision": "allow", "reason": "ok"},
@@ -148,7 +148,7 @@ def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missi
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-03"
     write_json(
-        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_final.json",
         {
             "trading_plan": {"orders": [], "total_value": 0, "status": "ok", "reason": "ready"},
             "trade_gate": {"trade_enabled": True, "decision": "allow", "reason": "ok"},
@@ -231,10 +231,7 @@ def test_trading_plan_briefing_reads_formal_active_default_after_t_track_adjustm
 
     assert out["status"] == "ok"
     assert str(out["input_sources"]["formal_team_plan"]).endswith(
-        "reports/trader_plans/2026-05-30/trading_plan_default.json"
-    )
-    assert str(out["input_sources"]["trading_plan_default"]).endswith(
-        "reports/trader_plans/2026-05-30/trading_plan_default.json"
+        "reports/trader_plans/2026-05-30/trading_plan_final.json"
     )
     assert out["orders_summary"]["order_count"] == 1
     assert out["orders_summary"]["symbols_preview"] == ["300001.SZ"]

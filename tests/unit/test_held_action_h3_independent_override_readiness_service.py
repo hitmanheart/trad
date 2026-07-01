@@ -564,6 +564,59 @@ def test_h3_apply_candidate_real_plan_cache_diff_scan_passes_three_valid_samples
     assert out["long_compare_required"] is False
 
 
+def test_h3_apply_candidate_real_plan_cache_diff_scan_passes_three_final_only_samples(tmp_path: Path) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans"
+    for day, symbol, current, target in [
+        ("2026-04-27", "000725.SZ", 0.10, 0.0),
+        ("2026-04-23", "000001.SZ", 0.20, 0.10),
+        ("2026-04-21", "000002.SZ", 0.10, 0.20),
+    ]:
+        _write_json(
+            plan_root / day / "trading_plan_final.json",
+            {
+                "trading_plan": {"orders": []},
+                "positions": {symbol: {"qty": 100}},
+                "signals": [
+                    {
+                        "owner_trader": "stable",
+                        "symbol": symbol,
+                        "current_position": current,
+                        "target_position": target,
+                        "target_pct": target,
+                        "action_hint": "",
+                        "signal_action": "",
+                        "projection": {"next_action": "hold"},
+                        "seat_action_mode": "",
+                    }
+                ],
+            },
+        )
+    _write_json(
+        plan_root / "2026-04-20" / "trading_plan_default.json",
+        {
+            "trading_plan": {"orders": []},
+            "signals": [{"owner_trader": "stable", "symbol": "000003.SZ", "current_position": 0.0}],
+        },
+    )
+
+    out = build_h3_apply_candidate_real_plan_cache_diff_scan(
+        plan_root=plan_root,
+        max_valid_samples=5,
+        min_valid_samples=3,
+        max_files_scanned=10,
+    )
+
+    assert out["status"] == "passed_h3_real_plan_cache_diff_scan_scope_check"
+    assert out["available_plan_file_count"] == 4
+    assert out["valid_sample_count"] == 3
+    assert out["selected_plan_paths"][0].endswith("/2026-04-27/trading_plan_final.json")
+    assert out["selected_h3_candidate_actions"] == ["held_exit", "held_reduce", "held_add"]
+    assert out["protected_plan_delta_count"] == 0
+    assert out["protected_signal_delta_count"] == 0
+    assert out["blockers"] == []
+    assert out["formal_apply_allowed"] is False
+
+
 def test_h3_apply_candidate_real_plan_cache_diff_scan_blocks_when_valid_samples_insufficient(
     tmp_path: Path,
 ) -> None:

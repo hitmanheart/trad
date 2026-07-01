@@ -118,6 +118,7 @@ def main() -> int:
     from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
     from zservices.accounting.account_snapshot_service import AccountSnapshotPaths, AccountSnapshotService
     from zservices.trading import trading_plan_generation_service as gen
+    from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
     # Isolated SSOT base dir (avoid polluting runtime_data/accounting).
     # Use a unique run_id to avoid state carry-over across multiple runs.
@@ -185,8 +186,10 @@ def main() -> int:
     )
 
     # Emit a minimal summary JSON (facts-only).
-    ok_plan = _load_json(out_ok / "trading_plan_default.json")
-    loss_plan = _load_json(out_loss / "trading_plan_default.json")
+    ok_plan_path = resolve_current_formal_team_plan_path(out_ok) or (out_ok / "trading_plan_final.json")
+    loss_plan_path = resolve_current_formal_team_plan_path(out_loss) or (out_loss / "trading_plan_final.json")
+    ok_plan = _load_json(ok_plan_path)
+    loss_plan = _load_json(loss_plan_path)
 
     def _rh(doc: dict[str, Any]) -> dict[str, Any] | None:
         diag = _dict_or_empty(doc.get("diagnostics"))

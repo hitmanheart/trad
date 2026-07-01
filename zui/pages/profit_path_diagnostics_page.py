@@ -310,7 +310,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
         source_refs = dict(view.get("source_refs") or {})
         if source_refs:
             st.write(f"- **上游场景快照**：`{_text_or_dash(source_refs.get('scene_ref'))}`")
-            st.write(f"- **上游默认计划**：`{_text_or_dash(source_refs.get('trading_plan_default'))}`")
+            st.write(f"- **上游正式团队计划**：`{_text_or_dash(source_refs.get('formal_team_plan'))}`")
             promotion_ref = str(source_refs.get("promotion_evidence") or "")
             if promotion_ref:
                 st.write(f"- **上游晋级证据**：`{promotion_ref}`")

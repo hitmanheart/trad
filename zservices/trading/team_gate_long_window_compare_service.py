@@ -46,7 +46,7 @@ from zservices.trading.team_gate_long_window_compare_summary.index_service impor
     utc_now_iso,
 )
 from zservices.trading.trading_plan_generation_shared import (
-    iter_official_historical_team_plan_paths,
+    formal_team_plan_file_candidates,
     resolve_current_formal_team_plan_path,
 )
 
@@ -99,6 +99,39 @@ def _write_stage_progress(
 def _load_stage_progress(path: Path) -> dict[str, Any] | None:
     payload = _load_json(path)
     return payload if isinstance(payload, dict) else None
+
+
+def _resolve_readonly_formal_plan_path(plan_dir: Path) -> Path | None:
+    for name in formal_team_plan_file_candidates():
+        candidate = plan_dir / name
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _iter_readonly_formal_plan_paths(
+    root: Path,
+    *,
+    min_as_of_date: str | None = None,
+) -> list[Path]:
+    if not root.exists() or not root.is_dir():
+        return []
+    out: list[Path] = []
+    min_day = str(min_as_of_date or "").strip()
+    for day_dir in sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.name):
+        day = str(day_dir.name or "").strip()
+        if len(day) != 10:
+            continue
+        try:
+            date.fromisoformat(day)
+        except ValueError:
+            continue
+        if min_day and day < min_day:
+            continue
+        resolved = _resolve_readonly_formal_plan_path(day_dir)
+        if resolved is not None:
+            out.append(resolved)
+    return out
 
 
 def _is_stage_progress_reusable(
@@ -668,7 +701,9 @@ def _plan_dir(plan_root: Path, *, day: str) -> Path:
 
 def _plan_path(plan_root: Path, *, day: str, trader_type: str) -> Path:
     if str(trader_type) == "default":
-        return _plan_dir(plan_root, day=day) / "trading_plan_default.json"
+        from zservices.trading.trading_plan_generation_shared import plan_path_for
+
+        return Path(plan_path_for(_plan_dir(plan_root, day=day).as_posix(), None))
     return _plan_dir(plan_root, day=day) / f"trading_plan_{trader_type}.json"
 
 
@@ -1280,6 +1315,35 @@ def _count_existing_paths(root: Path, pattern: str) -> int:
         return 0
 
 
+def _iter_compare_team_plan_paths(root: Path) -> list[Path]:
+    if not root.exists() or not root.is_dir():
+        return []
+    out: list[Path] = []
+    for day_dir in sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.name):
+        resolved = resolve_current_formal_team_plan_path(day_dir)
+        if resolved is not None:
+            out.append(resolved)
+    return out
+
+
+def _latest_compare_team_plan_path(root: Path) -> str | None:
+    paths = _iter_compare_team_plan_paths(root)
+    if not paths:
+        return None
+    return str(paths[-1]).replace("\\", "/")
+
+
+def _count_compare_team_plan_paths(root: Path) -> int:
+    return int(len(_iter_compare_team_plan_paths(root)))
+
+
+def _compare_team_plan_map(root: Path) -> dict[str, Path]:
+    return {
+        path.parent.name: path
+        for path in _iter_compare_team_plan_paths(root)
+    }
+
+
 def _build_summary_only_report(
     *,
     exp_root: Path,
@@ -1313,8 +1377,8 @@ def _build_summary_only_report(
             "latest_progress_path": str(progress_files[-1]).replace("\\", "/") if progress_files else None,
             "latest_snapshot_path": _latest_existing_path(snapshot_dir, "*_stock_selection_by_trader.json"),
             "latest_trader_plan_path": _latest_existing_path(plan_root_traders, "*/*trading_plan_*.json"),
-            "latest_off_plan_path": _latest_existing_path(plan_root_off, "*/*trading_plan_default.json"),
-            "latest_apply_plan_path": _latest_existing_path(plan_root_apply, "*/*trading_plan_default.json"),
+            "latest_off_plan_path": _latest_compare_team_plan_path(plan_root_off),
+            "latest_apply_plan_path": _latest_compare_team_plan_path(plan_root_apply),
         },
         "results": {
             "summary_only": {
@@ -1323,8 +1387,8 @@ def _build_summary_only_report(
                 "stock_selection_snapshot_count": _count_existing_paths(snapshot_dir, "*_stock_selection_by_trader.json"),
                 "snapshot_backup_count": _count_existing_paths(backups_dir, "*.json"),
                 "trader_plan_file_count": _count_existing_paths(plan_root_traders, "*/*trading_plan_*.json"),
-                "default_plan_off_count": _count_existing_paths(plan_root_off, "*/*trading_plan_default.json"),
-                "default_plan_apply_count": _count_existing_paths(plan_root_apply, "*/*trading_plan_default.json"),
+                "default_plan_off_count": _count_compare_team_plan_paths(plan_root_off),
+                "default_plan_apply_count": _count_compare_team_plan_paths(plan_root_apply),
                 "progress_tail": progress_entries,
                 "existing_final_summary_excerpt": {
                     "status": existing_final.get("status"),
@@ -1343,7 +1407,7 @@ def _build_summary_only_report(
 
 def _load_latest_phase25_note(*, trader_type: str) -> dict[str, Any]:
     min_as_of_date = _load_current_formal_account_epoch_reset_at()
-    candidates = iter_official_historical_team_plan_paths(
+    candidates = _iter_readonly_formal_plan_paths(
         Path("reports") / "trader_plans",
         min_as_of_date=min_as_of_date,
     )
@@ -1664,12 +1728,8 @@ def _max_abs_signal_delta(
 
 
 def _summarize_team_gate_order_sensitivity(*, plan_root_off: Path, plan_root_apply: Path) -> dict[str, Any]:
-    off_paths = {
-        p.parent.name: p for p in sorted(Path(plan_root_off).glob("*/trading_plan_default.json"))
-    }
-    apply_paths = {
-        p.parent.name: p for p in sorted(Path(plan_root_apply).glob("*/trading_plan_default.json"))
-    }
+    off_paths = _compare_team_plan_map(Path(plan_root_off))
+    apply_paths = _compare_team_plan_map(Path(plan_root_apply))
     common_days = sorted(set(off_paths) & set(apply_paths))
     compared_days = 0
     invalid_days = 0

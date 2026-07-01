@@ -51,8 +51,7 @@ from zservices.preflight.held_quality_for_team_gate_shadow_service import (
 from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 from zservices.trading.trading_plan_generation_shared import (
     describe_workflow_plan_file,
-    resolve_current_formal_team_plan_path,
-    resolve_existing_formal_team_plan_path,
+    formal_team_plan_file_candidates,
 )
 
 SCHEMA_VERSION = "review_case_pack_v1"
@@ -283,6 +282,14 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return obj if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
+
+
+def _resolve_readonly_formal_plan_path(plan_dir: Path) -> Path | None:
+    for name in formal_team_plan_file_candidates():
+        candidate = plan_dir / name
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def _build_focus_targets_from_formal_plan(
@@ -727,7 +734,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
             [
                 p.name
                 for p in plan_root.iterdir()
-                if p.is_dir() and resolve_current_formal_team_plan_path(p) is not None
+                if p.is_dir() and _resolve_readonly_formal_plan_path(p) is not None
             ]
         )
         if plan_root.exists()
@@ -740,7 +747,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
 
 def _formal_plan_path(plan_root: Path, as_of_date: str) -> Path:
     plan_dir = plan_root / str(as_of_date)
-    resolved = resolve_current_formal_team_plan_path(plan_dir)
+    resolved = _resolve_readonly_formal_plan_path(plan_dir)
     return resolved if resolved is not None else plan_dir / "trading_plan_final.json"
 
 
@@ -1165,7 +1172,6 @@ def generate_review_case_pack_report(
             "formal_team_plan": plan_path.as_posix(),
             "formal_team_plan_role": str(plan_desc.get("role") or ""),
             "formal_team_plan_label": str(plan_desc.get("display_label") or ""),
-            "trading_plan_default": plan_path.as_posix(),
             "trading_plan_brief_last": (_RUNTIME_ROOT / "trading_plan_brief_last.json").as_posix() if brief else None,
             "market_env_regime_similarity_last": (_RUNTIME_ROOT / "market_env_regime_similarity_last.json").as_posix() if regime_hint else None,
             "trading_plan_offline_eval_last": (_RUNTIME_ROOT / "trading_plan_offline_eval_last.json").as_posix() if offline_eval else None,

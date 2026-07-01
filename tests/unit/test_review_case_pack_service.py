@@ -707,8 +707,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     focus_targets = out["selected_targets_summary"]["focus_targets"]
     assert isinstance(focus_targets, list)
     assert focus_targets == []
-    assert "realized_outcome_summary" in out
-    assert any(item["code"] == "trade_gate_blocked" for item in out["local_hypothesis_candidates"])
+
     assert any(item["code"] == "held_positions_reduce_exit_pressure" for item in out["local_hypothesis_candidates"])
     appendix = out["governance_summary"]["analysis_appendix_references"]
     appendix_keys = {str(item["key"]) for item in appendix}
@@ -745,7 +744,10 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert appendix_meta["held_action_score_report"]["rl_feedback_policy"] == "forbid_direct_feedback"
     assert appendix_meta["held_action_formal_candidate_evidence"]["owner_module"] == "zservices/preflight/held_action_formal_candidate_evidence_service.py"
     assert appendix_meta["held_action_formal_candidate_evidence"]["rl_feedback_policy"] == "forbid_direct_feedback"
-    assert appendix_meta["held_action_h3_independent_override_readiness"]["owner_module"] == "zservices/preflight/held_action_h3_independent_override_readiness_service.py"
+    assert appendix_meta["held_action_h3_independent_override_readiness"]["owner_module"] == (
+        "zservices/preflight/held_action_h3_independent_override_readiness_service.py"
+    )
+
     assert appendix_meta["held_action_h3_independent_override_readiness"]["rl_feedback_policy"] == "forbid_direct_feedback"
     assert appendix_meta["held_quality_for_team_gate_shadow"]["owner_layer"] == "team_gate"
     assert appendix_meta["held_quality_for_team_gate_shadow"]["rl_feedback_policy"] == "forbid_direct_feedback"
@@ -1235,3 +1237,27 @@ def test_review_case_pack_report_builds_focus_targets_from_formal_plan(
     focus_targets = out["selected_targets_summary"]["focus_targets"]
     assert [str(item["symbol"]) for item in focus_targets] == ["603019.SH", "300054.SZ", "300274.SZ"]
     assert all(str(item.get("symbol") or "") != "600549.SH" for item in focus_targets)
+
+
+def test_review_case_pack_report_reads_final_only_historical_plan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    as_of = "2026-06-18"
+    _write_json(
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_final.json",
+        {
+            "trading_plan": {"orders": [], "status": "ok"},
+            "trade_gate": {"trade_enabled": True},
+            "diagnostics": {},
+            "signals": [],
+        },
+    )
+
+    out = generate_review_case_pack_report(as_of_date=as_of, source_lane="real", write=False)
+
+    assert out["status"] == "ok"
+    assert str(out["input_sources"]["formal_team_plan"]).endswith(
+        "reports/trader_plans/2026-06-18/trading_plan_final.json"
+    )

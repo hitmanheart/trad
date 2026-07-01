@@ -141,7 +141,7 @@
   - 离线评估：`zservices/trading/trading_plan_offline_evaluation_service.py`（执行语义：`backtest/engine/real_daily_backtest.py`，T+1 open 强防 lookahead）
   - 交易计划文件读法（重要，防脑裂）
     - 运行时入口矩阵：`docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
-    - 人话：正式 current、workflow-visible、research-only 的边界统一只认这份矩阵；README 不再重复维护同一套文件读法。
+    - 人话：正式 current、workflow-visible、research-only 的边界统一只认这份矩阵；当前 `current formal` 只认 `trading_plan_final.json`，历史样本里若还看到 `trading_plan_default.json`，只能按 legacy/historical readback 理解；README 不再重复维护同一套文件读法。
   - 组合层证据（facts-only，便于"为什么敢加仓/为什么要收缩仓位"）
     - Score->Return 校准（把分数对齐到扣费后期望收益 + 不确定性）：`runtime_data/score_return_calibration_last.json`
       - Horizon 成熟口径：Bayes/Kelly 只消费已经走完、样本达标、未过期的历史 horizon；`60d` 未成熟不得硬阻断 `5d/20d` 的 shadow/paper 验证，禁止偷看未来。

@@ -145,6 +145,7 @@
     - 给当前 incumbent 一个"定期独立挑战者"。
   - 当前窗口口径：
     - 首版推荐继续复用正式主线窗口，先确保和 incumbent 主线可比。
+    - `periodic_scratch_challenger` 当前不得通过 research overrides 改写 `window_days / recent_adaptation_window_days / current_market_window_days`；formal challenger 必须继承 formal base schedule 的课程窗口，避免把 research long-cycle 课程混进正式挑战口径。
   - 当前默认训练量与训练方式：
     - `stage1_timesteps=1000000`
     - `stage2_timesteps=400000`
@@ -357,6 +358,15 @@
   - 当前产物路径：
     - `runtime_data/experiments/optuna/...`
     - `reports/research/optuna/...`
+  - 当前最小产物契约：
+    - study 级目录固定按 `runtime_data/experiments/optuna/<study_id>/` 隔离；`study_id` 必须继续带 `trader + study_tag + 时间戳`，避免不同批次研究互相污染。
+    - trial 级运行目录固定落在对应 `study_id` 目录内。
+    - batch 级目录固定按 `runtime_data/experiments/optuna_batch/<batch_id>/` 隔离；`batch_id` 必须继续作为目录名的一部分，避免不同批次研究互相污染。
+    - `optuna/` 与 `optuna_batch/` 都属于 research-only 研究根；二者都不得写入正式 `training_runs/` 冠军链。
+    - 每个 study / trial / batch 都必须继续带 `artifact_namespace`，最少说明 `scope / as_of_date / study_id 或 batch_id / trader_type 或 trial_number`。
+    - 每个 study / trial / batch 都必须继续带 `compare_contract`，把当前公平 compare 口径直接写进产物，而不是靠人回忆：至少包括 `alignment_mode=formal-current`、`fairness_window_days=25`、同账户快照要求、`plan_coverage_ratio_required=1.0`、主门 `rolling_20d_profitability_after_fee_p50`、辅门 `25d_total_return`。
+    - 每个 trial 至少要写 `failure_breakdown`；study / batch 至少要写聚合后的失败归因摘要，供 AI 直接基于现有 JSON 做“失败拆原因”分析，不再额外造一套长期 dashboard。
+    - study / batch 汇总应直接给出 dominant failure primary reason / bucket，避免后续还要人工翻每条 trial 或 child study 才知道本批次最主要的失败类型。
   - 人话：
     - 这是"研究态自动找候选训练参数"的外挂，不是正式周训，也不是新的 RL 正式训练家族。
 

@@ -1517,7 +1517,6 @@ def test_resolve_plan_output_paths_keeps_formal_and_trader_artifact_contract(tmp
         "canonical_path": (tmp_path / "trading_plan_final.json").as_posix(),
         "governed_path": (tmp_path / "trading_plan_governed_final.json").as_posix(),
         "formal_baseline_path": (tmp_path / "trading_plan_baseline.json").as_posix(),
-        "formal_default_entry_path": (tmp_path / "trading_plan_default.json").as_posix(),
     }
 
     stable_paths = gen._resolve_plan_output_paths(output_dir, "stable")
@@ -1525,7 +1524,6 @@ def test_resolve_plan_output_paths_keeps_formal_and_trader_artifact_contract(tmp
         "canonical_path": (tmp_path / "trading_plan_stable.json").as_posix(),
         "governed_path": (tmp_path / "trading_plan_governed_stable.json").as_posix(),
         "formal_baseline_path": "",
-        "formal_default_entry_path": "",
     }
     assert gen._resolve_plan_output_paths is shared.resolve_plan_output_paths
 
@@ -1550,12 +1548,10 @@ def test_build_plan_artifact_context_uses_shared_helper_and_preserves_paths(tmp_
             "canonical_path": (tmp_path / "trading_plan_final.json").as_posix(),
             "governed_path": (tmp_path / "trading_plan_governed_final.json").as_posix(),
             "formal_baseline_path": (tmp_path / "trading_plan_baseline.json").as_posix(),
-            "formal_default_entry_path": (tmp_path / "trading_plan_default.json").as_posix(),
         },
         "canonical_path": (tmp_path / "trading_plan_final.json").as_posix(),
         "governed_path": (tmp_path / "trading_plan_governed_final.json").as_posix(),
         "formal_baseline_path": (tmp_path / "trading_plan_baseline.json").as_posix(),
-        "formal_default_entry_path": (tmp_path / "trading_plan_default.json").as_posix(),
     }
 
     stable = gen._build_plan_artifact_context(
@@ -1568,7 +1564,6 @@ def test_build_plan_artifact_context_uses_shared_helper_and_preserves_paths(tmp_
     assert stable["canonical_path"] == (tmp_path / "trading_plan_stable.json").as_posix()
     assert stable["governed_path"] == (tmp_path / "trading_plan_governed_stable.json").as_posix()
     assert stable["formal_baseline_path"] == ""
-    assert stable["formal_default_entry_path"] == ""
 
 
 def test_build_plan_artifact_runtime_context_uses_shared_helper_and_preserves_metadata(tmp_path: Path) -> None:
@@ -1608,7 +1603,6 @@ def test_build_plan_artifact_runtime_context_uses_shared_helper_and_preserves_me
     assert out["canonical_path"] == (tmp_path / "trading_plan_stable.json").as_posix()
     assert out["governed_path"] == (tmp_path / "trading_plan_governed_stable.json").as_posix()
     assert out["formal_baseline_path"] == ""
-    assert out["formal_default_entry_path"] == ""
     assert out["market_env_metadata"] == {"market_env_status": "ready"}
     assert out["stock_selection_metadata"] == {"stock_selection_status": "ready"}
     assert out["rl_runtime_metadata"] == {"rl_runtime_status": "ready"}
@@ -1627,10 +1621,9 @@ def test_unpack_plan_artifact_runtime_context_uses_shared_helper_and_coerces_fie
             "market_env_metadata": {"status": "ready"},
             "stock_selection_metadata": None,
             "rl_runtime_metadata": {"version": "v1"},
-            "canonical_path": Path("reports/trader_plans/2026-06-20/trading_plan_default.json"),
+            "canonical_path": Path("reports/trader_plans/2026-06-20/trading_plan_final.json"),
             "governed_path": "reports/trader_plans/2026-06-20/trading_plan_governed.json",
             "formal_baseline_path": "",
-            "formal_default_entry_path": Path("reports/trader_plans/2026-06-20/trading_plan_default.json"),
         }
     )
 
@@ -1640,10 +1633,9 @@ def test_unpack_plan_artifact_runtime_context_uses_shared_helper_and_coerces_fie
     assert out["market_env_metadata"] == {"status": "ready"}
     assert out["stock_selection_metadata"] == {}
     assert out["rl_runtime_metadata"] == {"version": "v1"}
-    assert out["canonical_path"] == "reports/trader_plans/2026-06-20/trading_plan_default.json"
+    assert out["canonical_path"] == "reports/trader_plans/2026-06-20/trading_plan_final.json"
     assert out["governed_path"] == "reports/trader_plans/2026-06-20/trading_plan_governed.json"
     assert out["formal_baseline_path"] == ""
-    assert out["formal_default_entry_path"] == "reports/trader_plans/2026-06-20/trading_plan_default.json"
 
 
 def test_build_plan_artifact_runtime_fields_uses_shared_helper_and_matches_context_unpack(
@@ -2095,22 +2087,21 @@ def test_write_official_plan_outputs_prefers_governed_for_final_paths(tmp_path: 
 
     full_plan = {"plan_metadata": {"plan_type": "official"}, "trading_plan": {"status": "baseline"}}
     governed_plan = {"plan_metadata": {"plan_type": "governed"}, "trading_plan": {"status": "governed"}}
-    canonical_path = tmp_path / "trading_plan_default.json"
+    canonical_path = tmp_path / "trading_plan_final.json"
     baseline_path = tmp_path / "trading_plan_formal_baseline.json"
-    default_path = tmp_path / "trading_plan_formal_default.json"
+    default_path = tmp_path / "trading_plan_default.json"
 
     gen._write_official_plan_outputs(
         full_plan=full_plan,
         canonical_path=canonical_path,
         formal_baseline_path=baseline_path,
-        formal_default_entry_path=default_path,
         prefer_governed_output=True,
         governed_full_plan=governed_plan,
     )
 
     assert json.loads(baseline_path.read_text(encoding="utf-8")) == full_plan
     assert json.loads(canonical_path.read_text(encoding="utf-8")) == governed_plan
-    assert json.loads(default_path.read_text(encoding="utf-8")) == governed_plan
+    assert not default_path.exists()
     assert gen._write_official_plan_outputs is shared.write_official_plan_outputs
     assert gen._write_plan_json is shared.write_plan_json
 
@@ -2128,7 +2119,6 @@ def test_write_official_plan_outputs_keeps_full_plan_when_governed_not_preferred
         full_plan=full_plan,
         canonical_path=canonical_path,
         formal_baseline_path=None,
-        formal_default_entry_path=None,
         prefer_governed_output=False,
         governed_full_plan=governed_plan,
     )
@@ -2158,7 +2148,6 @@ def test_write_generated_plan_artifacts_preserves_write_targets(tmp_path: Path) 
         full_plan=full_plan,
         canonical_path=canonical_path,
         formal_baseline_path=baseline_path,
-        formal_default_entry_path=default_path,
         prefer_governed_output=True,
         governed_path=governed_path,
         governed_full_plan=governed_plan,
@@ -2170,7 +2159,7 @@ def test_write_generated_plan_artifacts_preserves_write_targets(tmp_path: Path) 
     assert json.loads(governed_path.read_text(encoding="utf-8")) == governed_plan
     assert json.loads(baseline_path.read_text(encoding="utf-8")) == full_plan
     assert json.loads(canonical_path.read_text(encoding="utf-8")) == governed_plan
-    assert json.loads(default_path.read_text(encoding="utf-8")) == governed_plan
+    assert not default_path.exists()
     assert json.loads(experiment_path.read_text(encoding="utf-8")) == experiment_plan
 
 

@@ -7,7 +7,7 @@
 说明：
 - 该脚本只调用调度器 handler（进程内），不会启动 APScheduler 常驻线程；
 - 会写入 reports/ 与 runtime_data/（SSOT/产物），不应被提交到 git；
-- 默认导出 4 个 trader 的计划文件 + team(default) 计划文件，便于离线评估/晋升证据链消费。
+- 默认导出 4 个 trader 的计划文件 + team/final 正式计划文件，便于离线评估/晋升证据链消费。
 - 成功补计划后，默认同步刷新 `runtime_data/trading_plan_brief_last.json`，避免计划已恢复但简报 latest 仍停留旧日期。
 """
 
@@ -114,7 +114,7 @@ def main() -> int:
         )
 
     out_dir = Path("reports") / "trader_plans" / effective_as_of_date
-    expected = ["trading_plan_default.json"] + [
+    expected = ["trading_plan_baseline.json", "trading_plan_final.json"] + [
         f"trading_plan_{tt}.json" for tt in ["stable", "trend", "opportunistic", "explorer"]
     ]
     for name in expected:

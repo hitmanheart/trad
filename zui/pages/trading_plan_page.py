@@ -36,7 +36,6 @@ from zservices.trading.trading_plan_generation_shared import (
     FORMAL_FINAL_PLAN_FILE,
     describe_workflow_plan_file,
     resolve_current_formal_team_plan_path,
-    resolve_existing_formal_team_plan_path,
 )
 from zui.base import ZBasePage
 

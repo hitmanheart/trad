@@ -132,3 +132,20 @@ def test_backfill_missing_trader_plans_does_not_rewrite_existing_no_signals(
     assert result.files_written == 0
     assert result.errors == 0
     assert json.loads(existing_path.read_text(encoding="utf-8")) == existing_payload
+
+
+def test_plan_path_for_default_accepts_final_only_current_formal(tmp_path: Path) -> None:
+    from zservices.trading import trading_plan_backfill_service as svc
+
+    plan_root = tmp_path / "reports" / "trader_plans"
+    day_dir = plan_root / "2026-01-08"
+    day_dir.mkdir(parents=True, exist_ok=True)
+    (day_dir / "trading_plan_final.json").write_text("{}", encoding="utf-8")
+
+    out = svc.plan_path_for(
+        plan_root=plan_root,
+        as_of=svc._parse_iso_date("2026-01-08"),
+        trader_type="default",
+    )
+
+    assert out.name == "trading_plan_final.json"

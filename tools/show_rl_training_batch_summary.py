@@ -28,6 +28,7 @@ from pathlib import Path
 JsonDict = dict[str, object]
 
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
+from zservices.training.rl_training_runtime_schedule import resolve_canonical_repeat_result
 
 _OFFLINE_EVAL_HISTORY_DIR = Path("runtime_data/trading_plan_offline_eval_history")
 _APPROX_WINDOW_GUIDE = "approx_windows: 5d=4-6d | 10d=8-12d | 20d=18-22d | 60d=55-65d"
@@ -680,7 +681,7 @@ def main() -> int:
     rows: list[_TraderRow] = []
     for tt in [str(x) for x in traders]:
         node = _as_dict(rb.get(tt))
-        result_payload = _as_dict(node.get("result"))
+        result_payload = _as_dict(resolve_canonical_repeat_result(batch_node=node))
         rs = _as_dict(node.get("repeat_summary"))
         sd = _as_dict(node.get("repeat_search_reuse_diagnostics"))
         rows.append(_extract_trader_row(tt, result_payload, rs, sd))
@@ -705,7 +706,7 @@ def main() -> int:
 
     for tt in [str(x) for x in traders]:
         node = _as_dict(rb.get(tt))
-        result_node = _as_dict(node.get("result"))
+        result_node = _as_dict(resolve_canonical_repeat_result(batch_node=node))
         promotion = _as_dict(result_node.get("promotion_decision"))
         compare_summary = _as_dict(promotion.get("challenger_compare_summary"))
         meta = _load_result_manifest_metadata(result_node)

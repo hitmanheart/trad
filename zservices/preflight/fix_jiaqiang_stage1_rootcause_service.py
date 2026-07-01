@@ -18,7 +18,7 @@ from zservices.trading.trading_plan_generation_service import (
     compute_team_signal_homogeneity,
 )
 from zservices.trading.trading_plan_generation_shared import (
-    iter_official_historical_team_plan_paths,
+    formal_team_plan_file_candidates,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import (
     _load_account_epoch,
@@ -70,6 +70,39 @@ def _prune_history(history_dir: Path, keep: int) -> None:
             path.unlink()
         except OSError:
             continue
+
+
+def _resolve_readonly_formal_plan_path(plan_dir: Path) -> Path | None:
+    for name in formal_team_plan_file_candidates():
+        candidate = plan_dir / name
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _iter_readonly_formal_plan_paths(
+    reports_root: Path,
+    *,
+    min_as_of_date: str | None = None,
+) -> list[Path]:
+    if not reports_root.exists() or not reports_root.is_dir():
+        return []
+    out: list[Path] = []
+    min_day = str(min_as_of_date or "").strip()
+    for day_dir in sorted((p for p in reports_root.iterdir() if p.is_dir()), key=lambda p: p.name):
+        day = str(day_dir.name or "").strip()
+        if len(day) != 10:
+            continue
+        try:
+            datetime.strptime(day, "%Y-%m-%d")
+        except ValueError:
+            continue
+        if min_day and day < min_day:
+            continue
+        resolved = _resolve_readonly_formal_plan_path(day_dir)
+        if resolved is not None:
+            out.append(resolved)
+    return out
 
 
 def _signal_map_from_plan_payload(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -160,7 +193,7 @@ def _latest_plan_with_signal_homogeneity(
     runtime_root: Path | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     candidates = sorted(
-        iter_official_historical_team_plan_paths(
+        _iter_readonly_formal_plan_paths(
             reports_root,
             min_as_of_date=_resolve_epoch_reset_day(_load_account_epoch(runtime_root=runtime_root)),
         ),
@@ -186,7 +219,7 @@ def _collect_signal_homogeneity_history(
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     candidates = sorted(
-        iter_official_historical_team_plan_paths(
+        _iter_readonly_formal_plan_paths(
             reports_root,
             min_as_of_date=_resolve_epoch_reset_day(_load_account_epoch(runtime_root=runtime_root)),
         ),
@@ -227,8 +260,8 @@ def _collect_signal_homogeneity_history(
                     else {}
                 ),
                 "total_symbol_count": _signal_symbol_count_total(signal_h),
-                "source": str(signal_h.get("source") or "trading_plan_default_diagnostics"),
-                "source_scope": str(signal_h.get("source_scope") or "default_plan_diagnostics"),
+                "source": str(signal_h.get("source") or "formal_team_plan_diagnostics"),
+                "source_scope": str(signal_h.get("source_scope") or "official_team_plan"),
                 "source_plan_paths": (
                     signal_h.get("source_plan_paths")
                     if isinstance(signal_h.get("source_plan_paths"), dict)
@@ -696,7 +729,7 @@ def _build_homogeneity_section(
     if isinstance(latest_plan, dict):
         diag = latest_plan.get("diagnostics") if isinstance(latest_plan.get("diagnostics"), dict) else {}
         signal_h = diag.get("signal_homogeneity") if isinstance(diag.get("signal_homogeneity"), dict) else {}
-    signal_source = str(signal_h.get("source") or "trading_plan_default_diagnostics") if signal_h else ""
+    signal_source = str(signal_h.get("source") or "formal_team_plan_diagnostics") if signal_h else ""
     history = list(signal_homogeneity_history or [])
     avg_jaccards = [
         float(row.get("avg_pairwise_jaccard"))

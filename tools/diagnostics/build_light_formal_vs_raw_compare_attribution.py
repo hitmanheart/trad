@@ -15,6 +15,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from zservices.trading.trading_plan_generation_shared import (
+    formal_team_plan_file_candidates,
+)
+
 EPSILON = 1e-12
 
 
@@ -47,6 +51,14 @@ def _try_float(value: object) -> float | None:
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _resolve_readonly_formal_plan_path(day_dir: Path, *, include_baseline: bool = False) -> Path | None:
+    for name in formal_team_plan_file_candidates(include_baseline=include_baseline):
+        candidate = day_dir / name
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def _quantile(sorted_values: list[int], p: float) -> int | None:
@@ -173,15 +185,9 @@ def _trading_day_gap(start_day: str, end_day: str) -> int | None:
 
 
 def _resolve_plan_file(day_dir: Path) -> Path | None:
-    preferred = (
-        "trading_plan_final.json",
-        "trading_plan_default.json",
-        "trading_plan_baseline.json",
-    )
-    for name in preferred:
-        candidate = day_dir / name
-        if candidate.exists():
-            return candidate
+    resolved = _resolve_readonly_formal_plan_path(day_dir, include_baseline=True)
+    if resolved is not None:
+        return resolved
     matches = sorted(day_dir.glob("trading_plan*.json"))
     return matches[0] if matches else None
 

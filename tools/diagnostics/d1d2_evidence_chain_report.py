@@ -12,7 +12,7 @@
 
 报告聚合的 SSOT 证据包括:
 - 选股快照: runtime_data/stock_selection_history/<as_of>_stock_selection_by_trader.json（含 universe_exclusions）
-- 交易计划: reports/trader_plans/<as_of>/trading_plan_default.json（含 diagnostics.universe_exclusions / executable_orders.summary）
+- 交易计划: reports/trader_plans/<as_of>/trading_plan_final.json（通过 current formal helper 解析；含 diagnostics.universe_exclusions / executable_orders.summary）
 - 离线评估: runtime_data/trading_plan_offline_eval_last.json（含 inputs.plan_diagnostics_window_end）
 """
 

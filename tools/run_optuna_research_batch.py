@@ -489,6 +489,67 @@ def _build_followup_hints() -> list[str]:
     ]
 
 
+def _pick_top_count_entry(counts: dict[str, int]) -> dict[str, Any]:
+    normalized: dict[str, int] = {}
+    for key, value in dict(counts or {}).items():
+        text = str(key or "").strip()
+        if not text:
+            continue
+        normalized[text] = int(value or 0)
+    if not normalized:
+        return {
+            "key": "",
+            "count": 0,
+            "share": 0.0,
+        }
+    sorted_items = sorted(normalized.items(), key=lambda item: (-int(item[1]), str(item[0])))
+    total = int(sum(max(int(value), 0) for value in normalized.values()))
+    top_key, top_count = sorted_items[0]
+    share = float(top_count / total) if total > 0 else 0.0
+    return {
+        "key": str(top_key),
+        "count": int(top_count),
+        "share": share,
+    }
+
+
+def _summarize_best_trial_failure_breakdown(trader_runs: list[dict[str, Any]]) -> dict[str, Any]:
+    primary_reason_counts: dict[str, int] = {}
+    business_bucket_counts: dict[str, int] = {}
+    by_trader: dict[str, dict[str, str]] = {}
+    for item in list(trader_runs or []):
+        trader_type = str(item.get("trader_type") or "").strip()
+        failure_breakdown = (
+            item.get("best_trial_failure_breakdown")
+            if isinstance(item.get("best_trial_failure_breakdown"), dict)
+            else {}
+        )
+        primary_reason = str(failure_breakdown.get("primary_reason") or "").strip()
+        business_bucket = str(failure_breakdown.get("business_bucket") or "").strip()
+        if trader_type:
+            by_trader[trader_type] = {
+                "primary_reason": primary_reason,
+                "business_bucket": business_bucket,
+            }
+        if primary_reason:
+            primary_reason_counts[primary_reason] = int(primary_reason_counts.get(primary_reason) or 0) + 1
+        if business_bucket:
+            business_bucket_counts[business_bucket] = int(business_bucket_counts.get(business_bucket) or 0) + 1
+    top_primary_reason = _pick_top_count_entry(primary_reason_counts)
+    top_business_bucket = _pick_top_count_entry(business_bucket_counts)
+    return {
+        "primary_reason_counts": primary_reason_counts,
+        "business_bucket_counts": business_bucket_counts,
+        "dominant_primary_reason": str(top_primary_reason.get("key") or ""),
+        "dominant_primary_reason_count": int(top_primary_reason.get("count") or 0),
+        "dominant_primary_reason_share": float(top_primary_reason.get("share") or 0.0),
+        "dominant_business_bucket": str(top_business_bucket.get("key") or ""),
+        "dominant_business_bucket_count": int(top_business_bucket.get("count") or 0),
+        "dominant_business_bucket_share": float(top_business_bucket.get("share") or 0.0),
+        "by_trader": by_trader,
+    }
+
+
 def _build_batch_compare_contract(
     *,
     as_of_date: str,
@@ -1215,6 +1276,7 @@ def run_optuna_research_batch(
         for item in trader_runs
         if str(item.get("trader_type") or "")
     }
+    best_trial_failure_breakdown_summary = _summarize_best_trial_failure_breakdown(trader_runs)
 
     status = "completed"
     if failed_runs and completed_runs:
@@ -1265,6 +1327,13 @@ def run_optuna_research_batch(
         "window_days": int(window_days),
         "window_size": int(window_size),
         "curriculum_alignment": dict(curriculum_alignment),
+        "compare_contract": _build_batch_compare_contract(
+            as_of_date=str(normalized_as_of_date),
+            compare_baseline_run_id=str(normalized_compare_baseline_run_id),
+            compare_baseline_manifest_path=str(normalized_compare_baseline_manifest_path),
+            compare_baseline_as_of_date=str(normalized_compare_baseline_as_of_date),
+            compare_baseline_source=str(normalized_compare_baseline_source),
+        ),
         "stage1_timesteps": int(stage1_timesteps),
         "stage2_timesteps": int(stage2_timesteps),
         "eval_episodes": int(eval_episodes),
@@ -1285,6 +1354,13 @@ def run_optuna_research_batch(
         "write_last_pointer": bool(write_last_pointer),
         "base_runtime_root": _normalize_path(base_runtime_root),
         "data_root": _normalize_path(data_root),
+        "artifact_namespace": _build_batch_artifact_namespace(
+            scope="optuna_batch",
+            experiment_root=experiment_root,
+            batch_id=str(batch_id),
+            study_tag=str(resolved_study_tag),
+            as_of_date=str(normalized_as_of_date),
+        ),
         "completed_trader_count": int(len(completed_runs)),
         "failed_trader_count": int(len(failed_runs)),
         "challenger_allowed": bool(challenger_allowed),
@@ -1295,7 +1371,14 @@ def run_optuna_research_batch(
             "accepted_best_trial_count": int(len(accepted_best_runs)),
             "best_value_by_trader": best_value_by_trader,
             "holding_alignment_status_by_trader": holding_status_by_trader,
+            "best_trial_failure_primary_reason_counts": dict(
+                best_trial_failure_breakdown_summary.get("primary_reason_counts") or {}
+            ),
+            "best_trial_failure_bucket_counts": dict(
+                best_trial_failure_breakdown_summary.get("business_bucket_counts") or {}
+            ),
         },
+        "best_trial_failure_breakdown_summary": best_trial_failure_breakdown_summary,
         "batch_execution": {
             "wave_count": int(batch_execution.get("wave_count") or 0),
             "waves": list(batch_execution.get("waves") or []),
@@ -1350,6 +1433,7 @@ def run_optuna_research_batch(
         "window_days": int(window_days),
         "window_size": int(window_size),
         "curriculum_alignment": dict(curriculum_alignment),
+        "compare_contract": dict(summary.get("compare_contract") or {}),
         "param_section": str(section),
         "param_section_by_trader": dict(trader_section_by_trader),
         "param_section_resolution": dict(param_section_resolution),
@@ -1369,6 +1453,9 @@ def run_optuna_research_batch(
         "completed_trader_count": int(len(completed_runs)),
         "failed_trader_count": int(len(failed_runs)),
         "challenger_allowed": bool(challenger_allowed),
+        "artifact_namespace": dict(summary.get("artifact_namespace") or {}),
+        "aggregate": dict(summary.get("aggregate") or {}),
+        "best_trial_failure_breakdown_summary": dict(summary.get("best_trial_failure_breakdown_summary") or {}),
         "summary_path": _normalize_path(summary_path),
         "history_path": _normalize_path(history_path),
         "last_path": _normalize_path(last_path),
@@ -1422,7 +1509,7 @@ def main() -> int:
     parser.add_argument(
         "--runtime-root",
         default=str((_REPO_ROOT / "runtime_data").as_posix()),
-        help="研究产物写到 runtime_data/experiments/optuna_batch",
+        help="研究产物写到 runtime_data/experiments 下的 research-only 隔离目录；当前 batch 落在 optuna_batch/<batch_id>",
     )
     parser.add_argument(
         "--data-root",

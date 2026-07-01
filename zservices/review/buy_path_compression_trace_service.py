@@ -11,6 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.trading.trading_plan_generation_shared import (
+    formal_team_plan_file_candidates,
+)
+
 DEFAULT_INPUT_ROOT = Path("reports") / "trader_plans"
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
 
@@ -32,6 +36,14 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _resolve_readonly_formal_plan_path(plan_dir: Path) -> Path | None:
+    for name in formal_team_plan_file_candidates():
+        candidate = plan_dir / name
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def _f(value: object) -> float | None:
@@ -198,7 +210,8 @@ def generate_buy_path_compression_trace(
     symbols: list[str] | None = None,
     write: bool = True,
 ) -> dict[str, Any]:
-    plan_path = Path(input_root) / str(as_of_date) / "trading_plan_default.json"
+    plan_dir = Path(input_root) / str(as_of_date)
+    plan_path = _resolve_readonly_formal_plan_path(plan_dir) or (plan_dir / "trading_plan_final.json")
     payload = _load_json_dict(plan_path)
 
     result: dict[str, Any] = {
@@ -222,7 +235,7 @@ def generate_buy_path_compression_trace(
             "symbols": [str(s) for s in (symbols or []) if str(s).strip()],
         },
         "status": "missing_plan",
-        "reason": "trading_plan_default_missing",
+        "reason": "trading_plan_current_formal_missing",
         "summary": {},
         "rows": [],
         "artifacts": {},

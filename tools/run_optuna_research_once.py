@@ -557,6 +557,30 @@ def _dedupe_reason_tags(values: list[object]) -> list[str]:
     return out
 
 
+def _pick_top_count_entry(counts: dict[str, int]) -> dict[str, Any]:
+    normalized: dict[str, int] = {}
+    for key, value in dict(counts or {}).items():
+        text = str(key or "").strip()
+        if not text:
+            continue
+        normalized[text] = int(value or 0)
+    if not normalized:
+        return {
+            "key": "",
+            "count": 0,
+            "share": 0.0,
+        }
+    sorted_items = sorted(normalized.items(), key=lambda item: (-int(item[1]), str(item[0])))
+    total = int(sum(max(int(value), 0) for value in normalized.values()))
+    top_key, top_count = sorted_items[0]
+    share = float(top_count / total) if total > 0 else 0.0
+    return {
+        "key": str(top_key),
+        "count": int(top_count),
+        "share": share,
+    }
+
+
 def _safe_ratio(numerator: object, denominator: object) -> float | None:
     num = _safe_float_or_none(numerator)
     den = _safe_float_or_none(denominator)
@@ -839,20 +863,40 @@ def _summarize_trial_failure_breakdown(trial_records: list[dict[str, Any]]) -> d
     status_counts: dict[str, int] = {}
     primary_reason_counts: dict[str, int] = {}
     business_bucket_counts: dict[str, int] = {}
+    reason_tag_counts: dict[str, int] = {}
     for record in list(trial_records or []):
         status = str(record.get("status") or "").strip() or "unknown"
         status_counts[status] = int(status_counts.get(status) or 0) + 1
         breakdown = record.get("failure_breakdown") if isinstance(record.get("failure_breakdown"), dict) else {}
         primary_reason = str(breakdown.get("primary_reason") or "").strip()
         business_bucket = str(breakdown.get("business_bucket") or "").strip()
+        reason_tags = list(breakdown.get("reason_tags") or []) if isinstance(breakdown, dict) else []
         if primary_reason:
             primary_reason_counts[primary_reason] = int(primary_reason_counts.get(primary_reason) or 0) + 1
         if business_bucket:
             business_bucket_counts[business_bucket] = int(business_bucket_counts.get(business_bucket) or 0) + 1
+        for tag in reason_tags:
+            text = str(tag or "").strip()
+            if not text:
+                continue
+            reason_tag_counts[text] = int(reason_tag_counts.get(text) or 0) + 1
+    top_primary_reason = _pick_top_count_entry(primary_reason_counts)
+    top_business_bucket = _pick_top_count_entry(business_bucket_counts)
+    top_reason_tag = _pick_top_count_entry(reason_tag_counts)
     return {
         "status_counts": status_counts,
         "primary_reason_counts": primary_reason_counts,
         "business_bucket_counts": business_bucket_counts,
+        "reason_tag_counts": reason_tag_counts,
+        "dominant_primary_reason": str(top_primary_reason.get("key") or ""),
+        "dominant_primary_reason_count": int(top_primary_reason.get("count") or 0),
+        "dominant_primary_reason_share": float(top_primary_reason.get("share") or 0.0),
+        "dominant_business_bucket": str(top_business_bucket.get("key") or ""),
+        "dominant_business_bucket_count": int(top_business_bucket.get("count") or 0),
+        "dominant_business_bucket_share": float(top_business_bucket.get("share") or 0.0),
+        "dominant_reason_tag": str(top_reason_tag.get("key") or ""),
+        "dominant_reason_tag_count": int(top_reason_tag.get("count") or 0),
+        "dominant_reason_tag_share": float(top_reason_tag.get("share") or 0.0),
     }
 
 

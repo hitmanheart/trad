@@ -2850,7 +2850,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--plan-root", default=str(DEFAULT_PLAN_ROOT), help="交易计划目录")
     parser.add_argument("--extra-plan-root", action="append", default=[], help="额外交易计划根目录，可重复传入")
     parser.add_argument("--include-reset-archives", action="store_true", help="读取 runtime_data/reset_archives/*/reports__trader_plans")
-    parser.add_argument("--recursive-extra-plan-roots", action="store_true", help="额外根目录使用递归查找 trading_plan_default.json")
+    parser.add_argument(
+        "--recursive-extra-plan-roots",
+        action="store_true",
+        help="额外根目录使用递归查找 legacy/replay official historical 计划文件",
+    )
     parser.add_argument("--evaluate-forward-returns", action="store_true", help="只读评估配对换手后买入相对卖出持有的未来收益")
     parser.add_argument("--evaluate-score-returns", action="store_true", help="只读评估 selector 分数与隔日/多日未来收益分层")
     parser.add_argument("--stock-daily-symbol-root", default=str(DEFAULT_STOCK_DAILY_SYMBOL_ROOT), help="stock_daily symbol CSV 根目录")

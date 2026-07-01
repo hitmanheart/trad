@@ -26,7 +26,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-03"
     write_json(
-        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_final.json",
         {
             "trading_plan": {
                 "orders": [{"symbol": "600001.SH", "target_position": 0.2}],
@@ -1124,7 +1124,7 @@ def test_trading_plan_briefing_input_sources_expose_governed_final_key(
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-03"
     write_json(
-        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_final.json",
         {
             "trading_plan": {
                 "orders": [{"symbol": "600001.SH", "target_position": 0.2}],
@@ -1152,3 +1152,41 @@ def test_trading_plan_briefing_input_sources_expose_governed_final_key(
         f"reports/trader_plans/{as_of}/trading_plan_governed_final.json"
     )
     assert "trading_plan_governed_default" not in out["input_sources"]
+
+
+def test_trading_plan_briefing_report_reads_current_final_only_formal_plan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    as_of = "2026-06-18"
+    write_json(
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_final.json",
+        {
+            "trading_plan": {
+                "orders": [{"symbol": "600001.SH", "target_position": 0.2}],
+                "total_value": 1000,
+                "status": "ok",
+                "reason": "ready",
+            },
+            "signals": [],
+            "trade_gate": {"trade_enabled": True, "decision": "allow", "reason": "ok"},
+            "diagnostics": {
+                "market_env": {"environment": "bull", "confidence": 0.8},
+                "trade_gate": {"trade_enabled": True},
+                "executable_orders": {"status": "ok"},
+                "team_account_exposure": {"status": "ok"},
+            },
+        },
+    )
+    write_json(
+        tmp_path / "runtime_data" / "stock_selection_history" / f"{as_of}_stock_selection_by_trader.json",
+        {"stock_selection_by_trader": {}},
+    )
+
+    out = generate_trading_plan_briefing_report(as_of_date=as_of, write=False)
+
+    assert out["status"] == "ok"
+    assert str(out["input_sources"]["formal_team_plan"]).endswith(f"reports/trader_plans/{as_of}/trading_plan_final.json")
+    assert out["input_sources"]["formal_team_plan_role"] == "final"
+    assert "当前正式计划" in str(out["input_sources"]["formal_team_plan_label"] or "")

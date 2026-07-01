@@ -60,7 +60,7 @@ def test_build_view_plan_from_raw_plan_reads_cognitive_history_for_selected_date
     out = _build_view_plan_from_raw_plan(
         as_of_date=as_of_date,
         raw_plan={"trading_plan": {"orders": []}, "diagnostics": {"market_env": {"status": "failed"}}},
-        plan_path="reports/trader_plans/2026-03-03/trading_plan_default.json",
+        plan_path="reports/trader_plans/2026-03-03/trading_plan_final.json",
     )
 
     assert out["active_experience_warnings"][0]["code"] == "low_conviction_or_no_valid_order"
@@ -83,7 +83,7 @@ def test_build_view_plan_from_raw_plan_uses_plan_metadata_generated_at(
             "trading_plan": {"orders": []},
             "diagnostics": {"market_env": {"status": "failed"}},
         },
-        plan_path="reports/trader_plans/2026-03-03/trading_plan_default.json",
+        plan_path="reports/trader_plans/2026-03-03/trading_plan_final.json",
     )
 
     assert out["generated_at"] == "2026-03-03T17:30:00+08:00"
@@ -102,7 +102,7 @@ def test_build_view_plan_from_raw_plan_marks_missing_generated_at_explicitly(
             "trading_plan": {"orders": []},
             "diagnostics": {"market_env": {"status": "failed"}},
         },
-        plan_path="reports/trader_plans/2026-03-03/trading_plan_default.json",
+        plan_path="reports/trader_plans/2026-03-03/trading_plan_final.json",
     )
 
     assert out["generated_at"] == "生成时间缺失"
@@ -205,7 +205,7 @@ def test_build_view_plan_from_raw_plan_falls_back_to_latest_snapshot_paths_when_
     out = _build_view_plan_from_raw_plan(
         as_of_date=as_of_date,
         raw_plan={"trading_plan": {"orders": []}, "diagnostics": {"market_env": {"status": "failed"}}},
-        plan_path="reports/trader_plans/2026-03-03/trading_plan_default.json",
+        plan_path="reports/trader_plans/2026-03-03/trading_plan_final.json",
     )
 
     assert out["active_experience_warnings"][0]["code"] == "latest_only"

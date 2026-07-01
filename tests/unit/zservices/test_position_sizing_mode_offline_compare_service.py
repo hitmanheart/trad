@@ -584,7 +584,7 @@ def test_position_sizing_mode_batch_prebuild_fair_replay_uses_compare_evidence(
             return _Result()
 
     def _fake_generate_plan(**kwargs):  # noqa: ANN001
-        out = tmp_path / str(kwargs["output_dir"]) / "trading_plan_default.json"
+        out = tmp_path / str(kwargs["output_dir"]) / "trading_plan_final.json"
         svc.safe_write_json(out, {"plan_metadata": {"as_of_date": kwargs["as_of_date"]}, "signals": []})
 
     def _fake_fair_replay(**kwargs):  # noqa: ANN001
@@ -646,7 +646,7 @@ def test_position_sizing_mode_batch_prebuild_fair_replay_uses_compare_evidence(
     assert len(out.get("items") or []) == 2
     assert ((out.get("items") or [])[0] or {}).get("reason_a") == "ok"
     assert ((out.get("items") or [])[0] or {}).get("universe_size_a") == 2
-    assert (tmp_path / "reports" / "position_sizing_mode_compare" / "plans_b" / "2026-03-06" / "trading_plan_default.json").exists()
+    assert (tmp_path / "reports" / "position_sizing_mode_compare" / "plans_b" / "2026-03-06" / "trading_plan_final.json").exists()
 
 
 def test_position_sizing_mode_offline_compare_skip_plan_generation_rejects_overwrite(

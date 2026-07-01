@@ -953,10 +953,10 @@ def generate_paper_trading_last_report(
                         f"计划缺失：{present_days}/{expected_days} 天有落盘计划（缺失 {missing_cnt} 天）。"
                         "为避免把指标稀释成“默认全现金”，回放在缺计划日会沿用上一交易日计划（如有）。"
                         "但缺计划本身仍是决策链路缺口：指标可能代表“沿用旧计划”而非最新计划。"
-                        "建议：确保每个交易日都生成 team plan；必要时回填缺失日期的 default 计划文件。"
+                        "建议：确保每个交易日都生成 current formal team plan；必要时回填缺失日期的正式 team 计划产物。"
                     ),
                 )
-                # If directories exist but default plan is missing, call it out explicitly (operator actionable).
+                # If directories exist but the current-formal team artifact is missing, call it out explicitly.
                 try:
                     pc2 = diag.get("plan_coverage")
                     fsd = pc2.get("fs_diagnostics") if isinstance(pc2, dict) else None
@@ -970,10 +970,10 @@ def generate_paper_trading_last_report(
                             hints.insert(
                                 1,
                                 (
-                                    f"存在日期目录但缺少 trading_plan_default.json：{missing_file} 天。"
-                                    "这通常表示旧版本只生成 per-trader 计划文件，team default 计划缺失，导致计划覆盖统计偏低。"
+                                    f"存在日期目录但缺少 current formal team plan：{missing_file} 天。"
+                                    "canonical 主读口固定应为 trading_plan_final.json；若看到 trading_plan_default.json，只能按旧 official historical legacy 样本理解。"
                                     + (f"样例: {s2}。" if s2 else "")
-                                    + "建议：对这些日期重新执行 TRADER_PLAN_EXPORT 回填 default 计划文件（不改变真实交易语义）。"
+                                    + "建议：对这些日期重新执行 TRADER_PLAN_EXPORT 回填正式 team 计划产物（不改变真实交易语义）。"
                                 ),
                             )
                 except (TypeError, ValueError, AttributeError):  # pragma: no cover

@@ -261,7 +261,7 @@ def test_team_gate_long_window_compare_default_plans_use_research_policy_gate_ov
         captured["config"] = kwargs["config"]
         out_dir = Path(kwargs["output_dir"])
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "trading_plan_default.json").write_text("{}", encoding="utf-8")
+        (out_dir / "trading_plan_final.json").write_text("{}", encoding="utf-8")
 
     monkeypatch.setattr(plan_gen, "generate_trading_plan_for_date", _fake_generate)
 
@@ -317,7 +317,7 @@ def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, mo
         lambda **kwargs: (tmp_path / "offline_eval_last.json", tmp_path / "policy_last.json"),
     )
     def _fake_default_with_order(**kwargs):
-        plan_path = Path(kwargs["plan_root_out"]) / "2026-03-06" / "trading_plan_default.json"
+        plan_path = Path(kwargs["plan_root_out"]) / "2026-03-06" / "trading_plan_final.json"
         _write_default_plan_with_order(plan_path)
         return {"status": "ok", "mode": kwargs.get("mode"), "counts": {"written": 1}}
 
@@ -426,7 +426,7 @@ def test_team_gate_long_window_compare_service_blocks_paper_replay_without_trade
         day = "2026-03-06"
         out_dir = plan_root / day
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "trading_plan_default.json").write_text(
+        (out_dir / "trading_plan_final.json").write_text(
             json.dumps(
                 {
                     "signals": [],
@@ -624,7 +624,7 @@ def test_team_gate_long_window_compare_service_skips_early_empty_policy_window(t
     monkeypatch.setattr(m, "_generate_offline_eval_and_policy", _fake_offline_eval_and_policy)
 
     def _fake_default_with_order(**kwargs):
-        plan_path = Path(kwargs["plan_root_out"]) / "2026-04-24" / "trading_plan_default.json"
+        plan_path = Path(kwargs["plan_root_out"]) / "2026-04-24" / "trading_plan_final.json"
         _write_default_plan_with_order(plan_path)
         return {"status": "ok", "mode": kwargs.get("mode"), "counts": {"written": 1}}
 
@@ -696,7 +696,7 @@ def test_team_gate_long_window_compare_order_sensitivity_detects_unchanged_order
     ]:
         plan_dir = root / day
         plan_dir.mkdir(parents=True, exist_ok=True)
-        (plan_dir / "trading_plan_default.json").write_text(
+        (plan_dir / "trading_plan_final.json").write_text(
             json.dumps(
                 {
                     "signals": [
@@ -849,7 +849,7 @@ def test_team_gate_long_window_compare_service_capability_profile_runs_apply_onl
 
     def _fake_default_with_order(**kwargs):
         default_modes.append(str(kwargs.get("mode")))
-        plan_path = Path(kwargs["plan_root_out"]) / "2026-03-06" / "trading_plan_default.json"
+        plan_path = Path(kwargs["plan_root_out"]) / "2026-03-06" / "trading_plan_final.json"
         _write_default_plan_with_order(plan_path)
         return {"status": "ok", "mode": kwargs.get("mode"), "counts": {"written": 1}}
 
@@ -1030,7 +1030,7 @@ def test_team_gate_long_window_compare_service_supports_decision_fast(tmp_path, 
         ),
         encoding="utf-8",
     )
-    (reports_dir / "trading_plan_default.json").write_text(
+    (reports_dir / "trading_plan_final.json").write_text(
         json.dumps(
             {
                 "diagnostics": {
@@ -1221,7 +1221,7 @@ def test_team_gate_long_window_compare_service_resume_reuses_completed_stage_pro
     def _fake_default(**kwargs):
         out_dir = Path(kwargs["plan_root_out"]) / "2026-03-06"
         out_dir.mkdir(parents=True, exist_ok=True)
-        _write_default_plan_with_order(out_dir / "trading_plan_default.json")
+        _write_default_plan_with_order(out_dir / "trading_plan_final.json")
         return {"status": "ok", "counts": {"written": 1}}
 
     monkeypatch.setattr(m, "_generate_default_plans_for_days", _fake_default)

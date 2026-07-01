@@ -112,9 +112,16 @@ def _summarize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _iter_window_ends(plan_root: Path, *, start_date: str, end_date: str) -> list[str]:
+    from zservices.trading.trading_plan_generation_shared import (
+        resolve_current_formal_team_plan_path,
+    )
+
     days = []
-    for path in sorted(plan_root.glob("*/trading_plan_default.json")):
-        day = path.parent.name
+    for day_dir in sorted((p for p in plan_root.iterdir() if p.is_dir()), key=lambda p: p.name):
+        path = resolve_current_formal_team_plan_path(day_dir) or (day_dir / "trading_plan_final.json")
+        if not path.exists():
+            continue
+        day = day_dir.name
         if day < str(start_date) or day > str(end_date):
             continue
         days.append(day)

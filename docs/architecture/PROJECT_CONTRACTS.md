@@ -161,8 +161,8 @@
   - `distribution_risk_fact` 当前仍只允许作为 `fix-yj-1` 的 research-only 共享契约。
   - `distribution_plan_adjustment` 当前允许 3 档边界语义：
     - `research_only`：只做 diff / history / UI 对照。
-    - `formal_candidate`：允许生成候选正式语义，但 `default` 仍保持 `baseline`。
-    - `formal_active`：仅在明确签出后，才允许 `default = final`。
+    - `formal_candidate`：允许生成候选正式语义，但不写 current formal alias。
+    - `formal_active`：仅在明确签出后，才允许 `final` 作为当日采用的正式结果；不再新写 `default`。
   - `distribution_risk_daily_snapshot` 是 `P0-M4.2` 的 research-only 上游快照，只负责把 `structure_intent` 同源 `distribution_risk_score` 抽成逐票逐日 SSOT 前置快照。
   - 这两份契约的目标是先统一 `T/S/R/D` 四轨字段名、latest/history 语义和 `NULL` 解释，避免各轨各写一套。
   - 在 `T轨` 正式签出前，`distribution_risk_fact` 不得直接改变正式交易计划、订单、仓位、scheduler 主循环、RL observation/reward/action/label/serving、模型 latest/history/manifest。
@@ -177,7 +177,7 @@
 - 关键产物和入口摘要
   - `T轨` formal pre-review：`runtime_data/research/distribution_t_track/distribution_t_track_formal_pre_review_last.json` 与 history；只允许作为 `trading_plan_brief`、`review_case_pack` 和人工审核中心的只读摘要。
   - `T轨` 受控入口：`task_request_inbox -> trader_plan_export request -> TRADER_PLAN_EXPORT handler`；只有显式 metadata 带上 `distribution_t_track_adjustment_enabled=true` 与 `distribution_t_track_usage_boundary=research_only | formal_candidate | formal_active` 时才允许触发。
-  - `T轨` 自动生产入口：`schedule_job_id=distribution_t_track_pre_open_adjustment`，固定 `09:00 mon-fri`、`plan_generation.mode=read_only`、`distribution_t_track_usage_boundary=formal_active`、`distribution_t_track_formal_active_auto_signoff_approved=true`，且不自动刷新 `trading_plan_brief / daily_signals`。
+  - `T轨` 自动生产入口：`schedule_job_id=distribution_t_track_pre_open_adjustment`，固定 `09:00 mon-fri`、`plan_generation.mode=read_only`、`distribution_t_track_usage_boundary=formal_active`、`distribution_t_track_formal_active_auto_signoff_approved=true`，且不自动刷新 `trading_plan_brief / daily_signals`；自 `2026-07-01` 起该入口不再新写 `trading_plan_default.json`，只保留 `baseline -> final`。
   - `R轨` spec/runtime/manual-run/result-readout 当前无实现入口；历史 runtime JSON 不得读成当前 training_post_eval 提示、正式 RL promotion、serving cutover 或正式 observation adopt。
   - `D轨` formal pre-review 当前无实现入口；历史 runtime JSON 不得读成当前人工审核待办、正式减仓/退出策略已接线、正式执行已放行或 held 动作已被自动覆盖。
   - `Phase 5` gate review：`runtime_data/research/distribution_phase5/distribution_phase5_gate_review_last.json` 与 history；`positive_tracks / ready_for_manual_review_tracks` 只按活跃 `T轨` 门槛计算，`S/R/D` 只作为 retired-candidate 标记，且不得解释成正式放行或人工签出完成。
@@ -619,7 +619,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `formal_candidate` 历史证据只允许作为只读汇总资产存在：
       - 固定输出：`runtime_data/tmp/held_action_formal_candidate_evidence_last.json` 与 `runtime_data/tmp/held_action_formal_candidate_evidence_history/*.json`
       - 固定输入：`reports/trader_plans` official 历史、`runtime_data/reset_archives/trading_reset_*/reports__trader_plans`、以及"带历史账户持仓快照"的 replay/alignment 历史；其中自动 latest 默认只聚合 `official + reset_archive`，replay 仅允许在手工研究入口显式开启；禁止把缺持仓上下文的 replay 空计划当作 held 能力失败证据
-      - `reports/trader_plans` 作为 official 根时，天然包含 `trading_plan_default.json` 与 4 个 per-trader `trading_plan_{stable|trend|opportunistic|explorer}.json`；禁止为了"放开 per-trader 样本"再复制出 4 份平行根目录。
+      - `reports/trader_plans` 作为 official 根时，当前正式产物固定为 `trading_plan_final.json`、`trading_plan_baseline.json` 与 4 个 per-trader `trading_plan_{stable|trend|opportunistic|explorer}.json`；历史样本里若存在 `trading_plan_default.json`，只按 legacy official readback 理解；禁止为了"放开 per-trader 样本"再复制出 4 份平行根目录。
       - 固定刷新入口：正式 `trader_plan_export` 成功落盘计划文件后，允许 best-effort 刷新一次 evidence latest；失败只允许写 task metadata，不得阻断计划导出主链
       - 固定口径：内部逐日复用 `generate_held_action_score_report(..., evidence_mode=formal_candidate, write=False)`，只统计 `same_direction_with_formal_plan` 与 `formal_candidate_allowed`，不得新建第二套评分算法
       - 固定边界：汇总产物必须保持 `formal_use_allowed=false`，不得触发下单、不得进入正式持仓裁决、不得作为 RL 训练 label
@@ -810,7 +810,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
         - 行为变更只允许通过显式 policy 字段驱动（例如 `diagnostics.trading_policy`），并且必须落盘：`version` + 参数快照 + 触发原因；禁止隐式"兜底/猜测"改变 orders。
         - `diagnostics.market_env` 可以作为 TradingPolicy 的输入证据之一；其映射必须 deterministic 且可回放，避免"中性=缺数据"的误解。
         - 自 2026-05-14 起，若正式 `position_sizing.position_cap_4_state_read` 可用，TradingPolicy 的正式风险档推导必须优先复用该四档事实；若四档事实缺失，则只允许走 `market_env_behavior_gate` 的保守回退或 `market_regime_missing_conservative_default`，不得再把 `diagnostics.market_env.risk_level` 当正式回退来源。必须在 `diagnostics.trading_policy` 落盘 `risk_level_source` 与 `market_regime_position`，避免把低置信旧字段误读成真实中风险。人话：强/普通/弱/极端弱这条正式市场强弱线，优先级要高于旧 `risk_level`，缺正式事实时宁可保守，也不再信低置信风险标签。
-        - TradingPolicy 仅允许作用于 default/team plan；各 trader 单独计划（per-trader artifacts）保持 evidence-only（避免重复换手/重复清仓）。任何非 canonical `default/team` 调用都必须 fail-closed 原样返回，不得把同一套账户层裁剪误接到 per-trader/evidence-only 计划。
+        - TradingPolicy 仅允许作用于团队正式计划；各 trader 单独计划（per-trader artifacts）保持 evidence-only（避免重复换手/重复清仓）。任何非 canonical 团队正式计划调用都必须 fail-closed 原样返回，不得把同一套账户层裁剪误接到 per-trader/evidence-only 计划。
         - `market_env` 的 `cap_factor` 仍保留为 governed artifacts 建议来源；当 TradingPolicy 启用时，风险预算以 `diagnostics.trading_policy` 的落盘参数快照为准（而非隐式推断）。
         - Phase 0/1 可观测（facts-only，强约束：禁止静默降级）
           - `diagnostics.degradation_events: list[str]`：当模块"请求 enforce"但实际未生效/回落 shadow/被跳过时，必须在此留痕。
@@ -874,7 +874,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
           - `thresholds`: `entry_delta_score`（当前只读留痕，不再正式阻断新买入）, `take_profit_ladder`（当前只读留痕，不再正式分批止盈）
           - `signals[*].policy_entry_score`（强约束，口径防脑裂）：
             - TradingPolicy 的入场阈值比较必须优先使用 `policy_entry_score`（可比较、稳定标尺；通常在 `[0,1]`）。
-            - 禁止把 `selection_score/raw_strength/team_score` 这类 **量级约 1e-3~1e-2** 的分数直接用于入场阈值比较（会导致 default/team 计划长期 `no_signals`）。
+            - 禁止把 `selection_score/raw_strength/team_score` 这类 **量级约 1e-3~1e-2** 的分数直接用于入场阈值比较（会导致团队正式计划长期 `no_signals`）。
           - `effects`: `turnover_estimated`, `gross_exposure_before/after`, `holdings_changed_symbols` 等 facts-only 汇总
       - 本地行情读取（强约束，D1/D2）
         - 回测/对照/离线评估链路禁止触发隐式下载；必须只读取本地落盘行情 SSOT（`trad_data/unified/raw/...`）。
@@ -898,7 +898,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - orders vs signals（强约束，避免 SSOT 脑裂）
         - `signals` 是意图层事实：表达选股/目标仓位/解释证据，默认用于研究回放、离线评估、compare 与 diagnostics。
         - `trading_plan.orders` 是执行层事实：表达正式主链在预算、风控、凑整、席位现金约束之后真正可执行的订单结果。
-        - `official_team_plan`（`reports/trader_plans/<date>/trading_plan_default.json`）的正式执行 SSOT 固定为 `trading_plan.orders`；正式纸面回放、正式成交入账、正式执行诊断必须优先消费 `orders`，不得再把 `signals` 直接解释成官方成交事实。
+        - `official_team_plan`（按 `resolve_current_formal_team_plan_path(reports/trader_plans/<date>)` 解析；current formal canonical 主读口固定为 `trading_plan_final.json`）的正式执行 SSOT 固定为 `trading_plan.orders`；正式纸面回放、正式成交入账、正式执行诊断必须优先消费 `orders`，不得再把 `signals` 直接解释成官方成交事实。
         - 非 official / research / compare 路径允许继续使用 `signals` 作为回放输入，但产物必须停留在 evidence-only，禁止写官方 `runtime_data/accounting/*`。
         - 可执行性证据（facts-only，便于解释"为何无订单/订单金额偏小/为何资金利用率低"）：计划生成会在 `diagnostics.executable_orders` 写入
           `missing_price_count/missing_price_preview/transaction_cost_rate/cash_before/cash_after/decision_value`
@@ -917,7 +917,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - Phase B2 arbitration (contract-first, evidence-driven):
         - Contracts MUST live in `zservices/trading/contracts/*` (stable dataclasses + JSON mapping).
         - 业务计划本体 MUST 以 `trading_plan_baseline.json -> trading_plan_final.json` 两层表达。
-        - `trading_plan_default.json` MUST 仅作为"当前正式计划入口文件"保留给主链消费者；它不是第三类业务计划。
+        - `trading_plan_final.json` MUST 作为 current formal 的 canonical 主读口；`trading_plan_default.json` 不再作为 current formal 落盘产物，只允许在既有历史样本里按 legacy official readback 理解；`default` 不是第三类业务计划，也不应再被新消费者写成外部 fallback。
         - 读侧 helper 纪律：凡是要读取"当前正式计划"的正式消费者，只能解析 `final/default` 两层；只有工作流历史、页面对照、盘前修订 diff 这类只读工作流视图，才允许把 `baseline` 纳入“可见计划文件”解析范围。
         - `trading_plan_offline_eval` 回退边界（2026-06-30 起，强约束）：
           - 优先使用交易日历窗口；若日历不可用，允许回退为 plan-day 窗口，并在产物中显式记录 `window_mode=plan_days_fallback_calendar_unavailable` 或等价原因。
@@ -949,7 +949,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - 默认消费的 per-trader 计划文件（行为口径）：`trading_plan_{trader_type}.json`
       - 团队 baseline 证据文件：`trading_plan_baseline.json`
       - 团队 final 证据文件：`trading_plan_final.json`
-      - 团队正式入口文件：`trading_plan_default.json`（只做正式入口，不作为第三类业务计划解释）
+      - 团队正式入口文件：`trading_plan_final.json`（canonical 主读口）；历史目录里若仍有 `trading_plan_default.json`，只按 legacy 样本解释，不作为当前正式入口
       - governed 标记：`plan_metadata.governed=true` 且 `plan_metadata.generator_id` 标识为 `tp_v1_governed`。
     - 一致性约束（你已确认）：当同一工作流存在 `cap_factor` 治理建议时，默认消费者对全部 trader 采用一致的治理口径（缺失 per-trader governance 时回退到 default）。
 2.0 认知层只读扩展产物（正式契约，强约束）
@@ -1065,7 +1065,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `drawdown_from_60d_high` 可保留 `[-1, 0]` 自然边界
     - `rally_from_60d_low` 必须加上限裁剪，避免历史异常低点把特征放大到数百倍，污染聚类与验证解释
   - 计划侧输入必须遵守既有口径：
-    - `trading_plan_default.json` / `trading_plan_governed_final.json` 的订单列表在 `trading_plan.orders`
+    - `trading_plan_final.json` / `trading_plan_governed_final.json` 的订单列表在 `trading_plan.orders`
     - `signals` 是并列证据字段，不得误当真实订单列表
     - 选股 trader 主数据来自 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json -> stock_selection_by_trader`
   - `trading_plan_governed_final.json` 是当前 governed 对照主文件；历史 `trading_plan_governed_default.json` 已退役并从可再生产物中删除。当前实现不得再读取、展示、依赖或暴露该 legacy 文件。
@@ -1196,7 +1196,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - Team Gate policy producer 质量契约（2026-05-01 更新）：`market_env_trader_weight_calibration_service.generate_market_env_trader_weight_policy_report()` 必须在 policy 产物输出 `quality` 区块，至少包含 `source_type=governed_safe_offline_eval_history / window_end_latest / window_count / sample_count_total / sample_count_by_environment / sample_count_by_trader / min_sample_count_by_trader / all_expected_traders_have_samples / producer_contract=market_env_trader_weight_policy_quality_v1`。人话：不是只在消费者侧"不确定就不动"，上游 producer 自己也要把样本来源、覆盖和新鲜度说清楚。
     - 风险边界口径：若 `risk_hard_limits.status=risk_capped`，仍可视为"风险边界已被 Team Gate 读到并纳入协调"，不得单独把第 4 层当前阶段完成卡打回未完成；若 seat budget 已给出 `risk_hard_limits.status=unknown` 但同时明确 `permission_mode=normal/capped_reentry*`、`allow_new_buy=true`、`global_risk_blocked=false`，只可视为"边界可读但状态需观察"，不得放行席位预算或风险硬线行为变化。真正继续冻结的，是 `formal_seat_budget_behavior_change_allowed=false` 与 `formal_risk_hard_limits_behavior_change_allowed=false`；当前默认团队权重仍停留在 `shadow` 观察口径，只有未来重新签出后才允许回到受 fail-safe 护栏约束的 apply。只有风险边界缺失、异常、权限摘要不可读、全局风险阻断或 seat budget/policy 证据本身未就绪，才阻断这张完成卡。
     - 第 4 层 RL I/O 审计固定读法（2026-05-02 修订）：Team Gate 接走的是下游团队协调职责，不是 RL 局部交易意图。正式学习意图主读口为 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders`；旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback。`market_env_trader_weight_policy / team_seat_budget / risk_hard_limits / performance_evidence_status / team_gate_loss_attribution` 不得回灌成 RL reward、observation、action_space、serving 默认输入或 training label；`held_keep / held_reduce / held_exit / held_add` 继续按 H3 owner handoff 与共享契约边界处理。
-    - 严格边界：当前默认 Team Gate 权重模式固定为 `shadow`；只有显式恢复 `apply` 且仍使用新鲜、可解释、受 clip 限制的 `market_env_trader_weight_policy` 时，才允许真的改动 default/team 权重。`formal_seat_budget_behavior_change_allowed=false` 与 `formal_risk_hard_limits_behavior_change_allowed=false` 必须保留。席位预算行为、风险硬线行为和无护栏订单/仓位变化仍需另行签出。
+    - 严格边界：当前默认 Team Gate 权重模式固定为 `shadow`；只有显式恢复 `apply` 且仍使用新鲜、可解释、受 clip 限制的 `market_env_trader_weight_policy` 时，才允许真的改动团队正式计划权重。`formal_seat_budget_behavior_change_allowed=false` 与 `formal_risk_hard_limits_behavior_change_allowed=false` 必须保留。席位预算行为、风险硬线行为和无护栏订单/仓位变化仍需另行签出。
     - 人话：这张卡证明"当前市场该更信谁、谁受席位限制、风险边界在哪里"已经有 Team Gate 承担；但当前正式默认只旁观，不自动微调团队权重，更不能顺手改席位、风控硬线或订单仓位。
   - 第 5 层当前阶段完成卡（2026-04-21，强约束）
     - 固定读板：`formal_evidence_summary.responsibility_layer_5_completion`、`trading_plan_brief_last.json.responsibility_layer_5_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_5_completion`。
@@ -1611,7 +1611,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - `runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json`
       - `runtime_data/profit_path_diagnostics_scene_last/team_gate_long_window_compare.json`
     - 固定回答 5 类只读问题：
-      - `team_value_add`：`default/team` 相对 `best_single_trader / equal_weight / equal_weight_committee(研究占位)` 的赚钱差异；`best_single_trader` 只作事后诊断参照，不得作为"团队每个窗口必须超过事后最强单 trader"的硬门槛，也不得设计成"团队每个窗口必须超过事后最强单 trader"的硬门槛。`official_offline_eval_latest` 场景下，若只看到 `team_minus_best_single_total_return<0`，只能读作 `opportunity_cost_watch`（机会成本观察，人话：提示可能错过当期强势 trader，但不判 Team Gate 失败）；只有长期弱于 baseline / equal_weight，且没有更低回撤、更低换手、更稳收益等风险补偿时，才允许单独立项 Team Gate 钱效修复。
+      - `team_value_add`：团队正式计划相对 `best_single_trader / equal_weight / equal_weight_committee(研究占位)` 的赚钱差异；`best_single_trader` 只作事后诊断参照，不得作为"团队每个窗口必须超过事后最强单 trader"的硬门槛，也不得设计成"团队每个窗口必须超过事后最强单 trader"的硬门槛。`official_offline_eval_latest` 场景下，若只看到 `team_minus_best_single_total_return<0`，只能读作 `opportunity_cost_watch`（机会成本观察，人话：提示可能错过当期强势 trader，但不判 Team Gate 失败）；只有长期弱于 baseline / equal_weight，且没有更低回撤、更低换手、更稳收益等风险补偿时，才允许单独立项 Team Gate 钱效修复。
       - `trader_style_authenticity`：4 个 trader 是否真的跑出行为差异
       - `buy_path_dilution`：`local_intended_target_position_before_position_sizing -> final_target_position -> desired_delta_position -> scheduled_target_today`
       - `buy_path_compression_trace`（只读工具，2026-05-22 起）：允许 `tools/diagnostics/build_buy_path_compression_trace.py` 读取指定 `reports/trader_plans/<date>/trading_plan_default.json`，按单票输出 `local_intended_target_position_before_position_sizing / policy_original_target_position / final_target_position / desired_delta_position / scheduled_target_today / orders_preview`，并把结果写入 `runtime_data/test/review/buy_path_compression_trace_last.json`。它只回答"这只票在哪一层被压缩或没落成买单"，不得写正式 latest/history/manifest，不得改订单、仓位、Team Gate、PositionSizing、RebalanceScheduler 或 ExitPolicy。
@@ -1842,7 +1842,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 账户事件（仅用于"出入金/成交回执"）：`runtime_data/accounting/account_events.jsonl`
     - `fill` 事件兼容期允许附带 `owner_trader / seat_id / policy_scope / override_reason`；若缺失则统一归入 `legacy_unassigned`，禁止 snapshot/accounting 层二次猜 owner
     - 当来源是 `paper_trading_last.json` 的纸面交易回放成交时：只允许把 `trade_history` 的事实成交回写为 `fill` 事件，禁止把候选信号/目标仓位直接写成成交
-    - 官方纸面账本只允许由 `reports/trader_plans/<date>/trading_plan_default.json` 这条 `default/team` 正式计划驱动；`per-trader` 计划、`production_aligned_replay`、`team_gate_long_window_compare`、其他 compare/实验目录默认只能生成证据，不得写入官方 `account_events.jsonl`
+    - 官方纸面账本只允许由 `reports/trader_plans/<date>/` 下经 `resolve_current_formal_team_plan_path(...)` 解析到的团队正式计划驱动（canonical 主读口优先视为 `trading_plan_final.json`，`default` 仅兼容）；`per-trader` 计划、`production_aligned_replay`、`team_gate_long_window_compare`、其他 compare/实验目录默认只能生成证据，不得写入官方 `account_events.jsonl`
     - 官方纸面回放与官方纸面账本必须共享同一执行语义：`plan_day=T` 的 `trading_plan.orders` 在 `T+1 open` 执行，并继续受正式 seat cash guard 约束。人话：正式 replay、正式账本、正式计划必须回答同一批订单，不允许一个看 signals、一个看 orders。
     - 纸面回放 `fill` 必须带明确来源身份：至少包含 `source_scope / source_plan_root / source_plan_identity / source_epoch_id`（人话：这笔纸面成交到底是哪个正式计划、哪次账户 epoch 写进去的身份证）
     - 纸面回放 `fill.event_id` 必须在同一 `source_scope + source_plan_identity + epoch_id + trader_type + trade_signature` 下稳定可复现，用于防止重复回放时重复入账；重复检测只允许按 `event_id` 去重，禁止按 snapshot 结果反推删除历史事件
@@ -1868,16 +1868,17 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 近端观察口径：`missing_required_tail5_total` / `datasets_missing_tail5` 只用于提示最近 5 个开市日是否有尾端缺口；除非最新应开市日也缺失，否则不得把旧尾端缺口升级为当日硬阻断。
 2.2 仲裁权重 SSOT（离线评估驱动 + carry-forward，强约束）
 - 目标（赚钱语义优先）
-  - default/team 计划的 trader 权重必须"证据驱动、可回放、可回退"，禁止把未经验证的映射表静默注入生产语义。
+  - 团队正式计划（current formal canonical 为 `trading_plan_final.json`）的 trader 权重必须"证据驱动、可回放、可回退"，禁止把未经验证的映射表静默注入生产语义。
 - 核心 SSOT
   - offline-eval（证据输入）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - 仲裁权重（输出，供计划生成读取）：`runtime_data/trading_plan_arbitration_weights_last.json`（+ history）
     - history：`runtime_data/trading_plan_arbitration_weights_history/*.json`
   - MarketEnv->Trader 权重校准策略（monitoring-only；可用于 shadow/apply 门控）：`runtime_data/market_env_trader_weight_policy_last.json`（+ history）
 - Team gate diagnostics（facts-only，防脑裂）
-  - `trading_plan_default.json.diagnostics.team_gate`
+  - `trading_plan_final.json.diagnostics.team_gate`
+    - 历史目录若仍是 `trading_plan_default.json`，只按 legacy official readback 理解
     - 语义：解释"今天为什么更听谁/听多少"（仅解释，不强制改变行为）
-    - scope 约束：只影响 default/team 的融合；不改写 `trading_plan_{trader}.json`（每个 trader 的独立计划作为原始观点/证据保留）
+    - scope 约束：只影响团队正式计划的融合；不改写 `trading_plan_{trader}.json`（每个 trader 的独立计划作为原始观点/证据保留）
 - MarketEnv 权重策略模式（SSOT 配置；不允许 UI 临时发明）
   - SSOT：`config/config.json`
     - `trading_plan_generation.max_position_size`：单票仓位上限（默认 `0.1`）
@@ -1894,7 +1895,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `trading_plan_generation.market_env_weight_policy_mode`: `off|shadow|apply`
       - `off`：不读取、不应用（仅 offline-eval 权重）
       - `shadow`：读取并落盘诊断"将如何调整"（不改变权重）
-      - `apply`：在样本量门禁 + multiplier clip 后应用（会改变 default/team 的融合权重）
+      - `apply`：在样本量门禁 + multiplier clip 后应用（会改变团队正式计划的融合权重）
     - `trading_plan_generation.market_env_weight_policy_min_samples`：环境桶样本量门禁（默认 5）
     - `trading_plan_generation.market_env_weight_policy_clip`：multiplier 上下界（默认 0.25 -> [0.75,1.25]）
     - `trading_plan_generation.market_env_weight_policy_max_window_end_lag_days`：新鲜度门禁（默认 21 天；policy 太旧则禁止 apply/不提示 apply_candidate）
@@ -1908,7 +1909,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `config/config.json::trading_plan_generation.max_orders_per_trader_cap = 15`
     - `config/config.json::trading_plan_generation.max_candidate_eval_per_trader = 60`
     - `config/config.json::trading_plan_generation.candidate_ohlcv_lookback_days = 180`
-    - `config/config.json::trading_plan_generation.market_env_weight_policy_mode = shadow`（当前只做 diagnostics/readback，不改变 default/team 融合权重；若未来恢复 `apply`，必须重新正式签出）
+    - `config/config.json::trading_plan_generation.market_env_weight_policy_mode = shadow`（当前只做 diagnostics/readback，不改变团队正式计划融合权重；若未来恢复 `apply`，必须重新正式签出）
     - `config/config.json::trading_plan_generation.enable_local_market_data_preflight = true`（当前视为生产底线护栏；缺数据宁可 fail-fast，也不生成误导性计划）
     - `config/config.json::trading_plan_generation.enable_offline_eval_weights = true`
     - `config/config.json::trading_plan_generation.offline_eval_horizon = 60`
@@ -1917,7 +1918,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 固定语义（防止把代码配置误解成"人工开关"）
     - `off|shadow|apply` 这类模式轴允许继续存在，但主要用于离线回放/测试/证据对照；不应被理解成生产运行时让人手动切换的入口。
     - Web `trade_switches` 页面只做 SSOT 只读展示，不提供写配置/改模式入口；若未来某个模式已不再需要，应通过文档+代码发布级收口，而不是继续保留人工切换心智。
-目标：在"团队最终计划（default/team plan）"的信号融合中，使用**可回放的证据**驱动权重，
+目标：在"团队最终计划（current formal team plan）"的信号融合中，使用**可回放的证据**驱动权重，
 同时避免因离线评估缺失/过旧导致的"每天权重口径漂移或回退为等权"。
 - 事实来源（SSOT）
   - 离线评估证据（输入）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
@@ -2074,7 +2075,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 - 正式入口：`zservices/governance/evolution_monitor_service.py`，SSOT 为 `runtime_data/evolution_monitor_history.json`，UI 只能只读 SSOT，不得展示 demo data 或改写交易语义。
 目标: 把 "trader -> arbitration/fusion -> risk/position -> gate -> persist" 固化为唯一的 canonical 生产入口, 并与 SSOT/evidence 绑定, 避免 UI/脚本/调度器各自拼装交易语义导致脑裂。
 - canonical 入口(强约束)
-  - `zservices/trading/trading_plan_generation_service.py` 是唯一 production 计划生成入口（主链消费者默认读取 `trading_plan_default.json` 这份正式入口文件）。
+  - `zservices/trading/trading_plan_generation_service.py` 是唯一 production 计划生成入口（主链消费者应按 `resolve_current_formal_team_plan_path(...)` 读取当前正式计划，canonical 主读口优先视为 `trading_plan_final.json`）。
   - Phase B3 的实现允许拆分到同层内部模块, 但对外入口必须保持在上述 canonical 入口（避免调度器/UI/脚本各自拼装交易语义导致脑裂）。
   - UI 只能做: 触发 canonical 入口 + 展示落盘事实; 禁止 UI 直接调用 `strategies/*` 生成 signals/plan。
   - 当前实现可拆分到 `zservices/trading/trading_plan_generation_service_modules/` 等同层内部模块；对外 canonical 入口不得改变。
@@ -2086,9 +2087,9 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - portfolio/account snapshot: 本地 SSOT(缺失时允许以 deterministic default 生成 evidence-only artifacts, 但不得静默扩大下单语义)
 - 输出契约(最小稳定口径)
   - `trading_plan_baseline.json`: 前夜基础计划（业务基线）
-  - `trading_plan_final.json`: 当日最终交易计划（业务主读口）
-  - `trading_plan_default.json`: 正式入口文件；当天无修订时 `default = final = baseline`，当天有修订时 `default = final`
-    - 状态解释补充：`trading_plan_default.json` 的存在性，只回答“当前正式计划入口文件是否已经落盘”；它不等价于“当日日工作流主任务一定成功”。页面、读板和人工核对若需要判断当日主链是否成功，必须同时读取 `data_cache/data_update_history/*trader_plan_export*.json` 的最近任务状态，并显式区分“正式计划缺失”“正式计划已存在但属后补恢复”“正式计划与主任务都正常”。
+  - `trading_plan_final.json`: 当日最终交易计划（业务 canonical 主读口）
+  - `trading_plan_default.json`: 不再作为 current formal 当日产物生成；若在历史目录中存在，只表示 legacy 兼容样本，不应再成为新 current formal 消费者的外部 fallback。
+    - 状态解释补充：历史 `trading_plan_default.json` 的存在性，只回答“旧兼容样本是否曾落盘”；它不等价于“当日日工作流主任务一定成功”。页面、读板和人工核对若需要判断当日主链是否成功，必须同时读取 `data_cache/data_update_history/*trader_plan_export*.json` 的最近任务状态，并显式区分“正式计划缺失”“正式计划已存在但属后补恢复”“正式计划与主任务都正常”。
   - `trading_plan_{trader}.json`: per-trader artifacts/evidence
     - `signals[*]` 可选学习字段（当前正式主读口；未放行前不得直接改变生产交易语义）
       - `local_intended_target_position_before_position_sizing`（学习层在仓位器前的理想目标仓位）
@@ -2157,7 +2158,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - team/default diagnostics 应额外提供 `learned_fields_team_summary`，用于聚合 `per_trader.*.learned_fields_summary` 的总览事实；建议至少汇总 `hook / learning_fields_emitted / training_evidence_ready / shadow_symbol` 的 trader 数，以及 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / training_reference` 等计数总量；若已进入 D1-V2 桶位实验，也应继续汇总 `seat_target_bucket_count_counts / bucket_experiment_label_counts / dominant_seat_target_bucket_count / dominant_bucket_experiment_label`，避免把 5/6/7/8 档实验结果混读。该字段只做汇总展示，不得反向改写 trader 或执行层语义。当前它已纳入 `TradingPlanArtifact.validate_minimal()` 的最小契约校验，避免关键读板静默脑裂。
     - Trader/seat 的"今天为什么受限、还能动多少、证据是否齐全" 统一改读 `diagnostics.team_seat_budget.seats.{trader}` 或 `trader_evidence.seat_state_snapshot_summary_by_trader.{trader}`，不得再发展历史复制读口。
     - 页面 / trader_evidence / offline_eval 的主读口统一为 `seat_state_snapshot_summary_by_trader`；不得再新增任何旧式席位反馈复制品消费者。
-    - default/team 正式下单前（2026-04-19 起写死）：若订单层要消费 `seat_state_snapshot`，则该快照必须优先基于"当前最终团队信号"现算 live `team_account_exposure + team_seat_budget` 后生成；不得继续直接复用更早阶段为 RL/team build 预置的 preview 快照。
+    - 团队正式计划正式下单前（2026-04-19 起写死）：若订单层要消费 `seat_state_snapshot`，则该快照必须优先基于"当前最终团队信号"现算 live `team_account_exposure + team_seat_budget` 后生成；不得继续直接复用更早阶段为 RL/team build 预置的 preview 快照。
     - 订单层预算口径（2026-06-10 起）：`order_builder` 只能消费 `seat_state_snapshot.seats.{seat_id}.approved_buying_power / deployable_cash` 作为买入预算约束；不得再从 signal meta 反向补预算。若 seat snapshot 缺 named seat、预算为 0 或状态不可买，正式链应阻断该买单或在上游 fail-fast，而不是用 `approved_buying_power / deployable_cash` 的信号副本兜底。
     - `plan_inputs.default.portfolio_context.seat_state_snapshot`：团队席位与 trader 主链之间的唯一正式输入命名（文档先行，强约束）。
     - 历史规则消费契约已退役出正式 per-trader 主链：`generate_signals(ohlcv, **kwargs)` 仅保留在 trader 类自身测试、训练/诊断兼容链中；正式交易计划主链只允许 `RL incumbent serving` 成功输出，或显式 `rl_error + fallback_blocked=true` 阻断，禁止借别名字段恢复旧规则回退。
@@ -2404,13 +2405,13 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - A-share long-only: `target_position >= 0` 且不得产生做空语义
   - CandidatePool is NOT an order list: 禁止把候选 symbol 列表静默等权变订单
   - Default/team plan rebalance (execution semantics): order builder must not emit sell-to-zero orders merely because a holding is absent from the new target. Holding liquidation must come from explicit upstream sell/reduce intent, such as `signal_action=sell` or `target_position=0`; explicit sell-to-zero orders may use simulated sell proceeds for subsequent buy sizing. Per-trader artifacts keep this same explicit-intent boundary to avoid duplicated liquidation.
-  - TradingPolicy explicit-exit boundary: when upstream has already given an explicit held exit target (for example `signal_action=sell` or a held symbol with `target_position=0`), TradingPolicy MUST NOT re-grow that position. On the canonical `default/team` path, current holdings are now expected to arrive as explicit upstream rows instead of relying on account-level missing-signal carry-forward.
+  - TradingPolicy explicit-exit boundary: when upstream has already given an explicit held exit target (for example `signal_action=sell` or a held symbol with `target_position=0`), TradingPolicy MUST NOT re-grow that position. On the canonical formal-team path, current holdings are now expected to arrive as explicit upstream rows instead of relying on account-level missing-signal carry-forward.
   - TradingPolicy explicit-exit owner/readout boundary: when the final sell-to-zero still exactly matches the upstream explicit exit and TradingPolicy did not add any extra account-level rewrite, keep the upstream owner/readout; do not force `policy_scope=global`, and do not fabricate a TradingPolicy `override_reason`. This also applies when the row still carries stale positive `target_position` metadata but the explicit upstream exit semantics are `signal_action=sell`. Human read: account-level logic may respect the sell, but should not抢成自己的判断.
   - TradingPolicy explicit-held-semantic owner/readout boundary: when upstream has already given an explicit non-exit held semantic for an existing holding (for example `signal_action=hold/keep/reduce` or `seat_action_mode=held_keep/held_reduce`) but does not repeat `target_position`, TradingPolicy must treat the current holding as the upstream reference target for readout purposes. Do not rewrite it into `policy_scope=global` or a TradingPolicy `override_reason` unless some real account-level constraint later changes the target. Human read: explicit hold/reduce without a repeated numeric target is still upstream owner intent, not formal re-adding the position.
   - TradingPolicy stale-readout cleanup boundary: if the current TradingPolicy pass does not actually change the final target, any leftover `policy_scope=global`, `override_reason=trading_policy_*`, or old `carry_forward_age_detail` inherited from an earlier pass must be cleared from the row. Human read: no new account-level rewrite today means the row should not keep wearing yesterday's TradingPolicy badge.
-  - TradingPolicy current-holdings completeness boundary: on the canonical `default/team` path, upstream should emit an explicit same-day row for every current holding (`hold/keep/reduce/sell` or an equivalent held row with target). TradingPolicy must not synthesize a new `policy_hold_carry_forward` owner row when upstream omitted the symbol; reviewers should treat that as an upstream completeness bug instead of a formal account-level keep decision. Human read: formal held rows now belong to upstream, not to a silent compatibility bridge in TradingPolicy.
+  - TradingPolicy current-holdings completeness boundary: on the canonical formal-team path, upstream should emit an explicit same-day row for every current holding (`hold/keep/reduce/sell` or an equivalent held row with target). TradingPolicy must not synthesize a new `policy_hold_carry_forward` owner row when upstream omitted the symbol; reviewers should treat that as an upstream completeness bug instead of a formal account-level keep decision. Human read: formal held rows now belong to upstream, not to a silent compatibility bridge in TradingPolicy.
   - TradingPolicy legacy carry-forward history boundary: historical plan files may still contain `source_traders=["policy_hold_carry_forward"]` or `override_reason=trading_policy_hold_carry_forward_without_exit_signal`. These rows remain valid only as legacy readback / offline-analysis artifacts and must not be reintroduced into newly generated canonical plans.
-  - TradingPolicy no-signals apply boundary: on the canonical `default/team` generation path, if `team_signals` is empty, the mainline must emit `status=no_signals` before calling TradingPolicy. This is an actionless no-op boundary, not an account-level forced exit or liquidation decision. Human read: no new plan action today does not mean TradingPolicy decided to clear positions.
+  - TradingPolicy no-signals apply boundary: on the canonical formal-team generation path, if `team_signals` is empty, the mainline must emit `status=no_signals` before calling TradingPolicy. This is an actionless no-op boundary, not an account-level forced exit or liquidation decision. Human read: no new plan action today does not mean TradingPolicy decided to clear positions.
   - TradingPolicy gross-exposure readout boundary: if a target is cut only because the account-level gross exposure hard cap was exceeded, `override_reason` should read `trading_policy_target_gross_exposure_cap`; do not read this as a second strategy judgment about symbol quality.
   - TradingPolicy gross-exposure apply boundary: the gross exposure hard cap must behave as a neutral limiter, not a symbol re-selector. Preserve already-signed sells/reductions first; then, if only the buy side is too large, proportionally compress buy deltas; if the post-sell base itself is still above cap, proportionally rescale that base. Do not use `policy_entry_score` ranking to decide which symbol gets cut first.
   - TradingPolicy turnover-budget readout boundary: as of `2026-06-10`, the daily buy turnover budget is diagnostics-only on the formal path. Reviewers should read `diagnostics.trading_policy.effects.turnover_buy_budget_capped_symbols` plus `diagnostics.trading_policy.budgets.turnover_buy_budget_behavior_boundary`, not a rewritten formal `override_reason`. The daily sell turnover budget may still emit `trading_policy_turnover_sell_budget_cap` when it slows ordinary non-forced reductions; reviewers should also read `diagnostics.trading_policy.budgets.turnover_sell_budget_behavior_boundary` as the current execution-boundary statement. Do not read either budget diagnostic as upstream buy/sell intent being reversed.
@@ -2440,7 +2441,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - 训练/优化/回测是"证据链路 + 产物链路"，默认不直接影响生产交易行为。
   - 任何会影响生产交易行为的变更，只允许通过 `preview -> governed_artifacts -> enforce`
     三阶段推进，并要求离线对照证据充分 + 人工 ack；禁止 UI/运行时开关自动晋升/回滚。
-    - 例外（paper lane）：允许基于周末证据任务自动落地到 `runtime_data/paper_active/`（可审计/可回滚，且不改写 git 跟踪配置）。这些产物只属于 paper / 研究态；正式 `default/team` 不得自动消费该路径。
+    - 例外（paper lane）：允许基于周末证据任务自动落地到 `runtime_data/paper_active/`（可审计/可回滚，且不改写 git 跟踪配置）。这些产物只属于 paper / 研究态；正式团队计划不得自动消费该路径。
 - 数据真实性与随机性政策（强约束）
   - 禁止：在训练/评估/回测中生成"合成行情/合成基本面/随机收益率"作为事实输入（`tests/` 里的合成
     数据仅限机制验证，不得落盘/不得被 UI 展示/不得进入训练样本与生产链路）。
@@ -2457,6 +2458,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - `tools/run_rl_training_from_schedule.py` 与 scheduler 必须共用同一 repeat 语义，正式 batch 成功后只触发 1 次 `training_post_eval`；读取 `runtime_data/tmp/` 临时 schedule 需显式 `--allow-diagnostic-schedule`。
     - preflight 只允许修正同一个 `latest_window_end` 的正式 plan 输入，不得批量刷新历史窗口或写任何 latest/history/manifest 指针。
     - batch 结果保留旧 `result` 字段，同时允许补 `repeat_results / repeat_summary / rl_training_repeats / rl_training_repeat_summary`。
+      - 当存在 repeat 结果时，`result` 必须对齐当前 batch 的 canonical repeat result，默认取 `repeat_summary.best_repeat_run_id` 对应的那条 `repeat_results[*].result`；只有缺少 best repeat 证据时，才允许回退 primary repeat。人话：batch 主读口要代表“这批里最该拿来继续判断/交接的那次结果”，不能永远卡在第 1 次 repeat。
   - RL 晋级比较口径补充（自 `2026-04-12` 起）
     - `compare_score_weights.profitability` 当前正式只读 `rolling_20d_profitability_after_fee_p50`；缺失时应明确记为缺证，不得再回退 `rolling_20d_profitability_after_fee.mean`、`profitability_after_fee` 或 `profitability_mean` 冒充当前市场收益锚；可新增 `profitability_metric_used`。
     - 正式 `optimization_context` / manifest metadata 需同时记录 `compare_baseline_run_id` 与 `compare_baseline_as_of_date`；`registry_write_gate` 只允许“challenger 的 `as_of_date` 与 baseline summary 的 `as_of_date` 一致”的比较写入正式 `incumbent registry`，否则必须阻断并留痕 `compare_baseline_as_of_date_mismatch`。
@@ -2638,7 +2640,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - paper 自动进化（周频，paper-only）
     - paper-active TradingPolicy：`runtime_data/paper_active/trading_policy_config.json`
     - 回执/闸门/原因：`runtime_data/paper_active/paper_auto_evolution_last.json`（+ history）
-    - 正式隔离约束（2026-05-22 起）：正式 `default/team` 计划默认只读取 `config/system/trading_policy_config.json`。若 paper 证据要晋升为正式参数，必须显式回写正式配置；不得依赖 `runtime_data/paper_active/trading_policy_config.json` 对正式计划做隐式切换。
+    - 正式隔离约束（2026-05-22 起）：正式团队计划默认只读取 `config/system/trading_policy_config.json`。若 paper 证据要晋升为正式参数，必须显式回写正式配置；不得依赖 `runtime_data/paper_active/trading_policy_config.json` 对正式计划做隐式切换。
   - 晋升证据：`runtime_data/promotion_evidence_last.json`（+ history），并记录人工 ack（例如 `runtime_data/promotion_ack_history.jsonl`）。
     - `profitability_gate` 当前正式语义（2026-04-23 起强约束）
       - 当前正式语义
@@ -2709,18 +2711,18 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - 训练元数据（seed/采样上限/阶段 timesteps 等）允许通过 task.metadata 透传并写入 manifest（用于可复现）。
 - MarketEnv -> 风险预算/仓位（强约束）
   - facts-only：必须写入 `trading_plan*.json` 的 `diagnostics.market_env`（本地指数 SSOT 推导，缺失则显式 `skipped/unknown`）。
-  - consumer baseline（允许的确定性行为）：default/team plan 允许使用 MarketEnv 作为 TradingPolicy 输入之一，产生"现金比例/换手预算/入场阈值"等**显式**风险预算，并写入 `diagnostics.trading_policy` 参数快照（可回放、可审计）。
+  - consumer baseline（允许的确定性行为）：团队正式计划允许使用 MarketEnv 作为 TradingPolicy 输入之一，产生"现金比例/换手预算/入场阈值"等**显式**风险预算，并写入 `diagnostics.trading_policy` 参数快照（可回放、可审计）。
     - 注意：这不是 runtime 开关；属于发布级（代码+git）行为变更，且必须可用离线对照/回测复现其收益与成本。
   - governed_artifacts：可并行输出 `trading_plan_governed_*.json`，将 MarketEnv 建议转换为 `governance.cap_factor/position_size`（证据明细必须落盘）。
   - enforce：仅在离线对照证据充分且人工 ack 后，才允许发布级切换默认消费者到 governed 口径（例如自动替换 baseline 的 policy 参数来源）。
 14. TradingPolicy StopLoss（Phase C2，强约束）
 14.1 TradingPolicy（赚钱语义基线）- StopLoss 契约
-目标：把"止损/减仓"从零散规则/孤岛代码，收敛为 default/team plan 的确定性基线，并把证据写入计划 diagnostics，便于回放/离线对照/调参。
+目标：把"止损/减仓"从零散规则/孤岛代码，收敛为团队正式计划的确定性基线，并把证据写入计划 diagnostics，便于回放/离线对照/调参。
 - 唯一 SSOT（配置，git 跟踪）
   - `config/system/trading_policy_config.json`
 - 消费入口（生产语义）
   - `zservices/trading/trading_policy_service.py::apply_trading_policy`
-  - 计划生成默认仅对 `default/team plan` 生效（避免影响 per-trader evidence 口径）。
+  - 计划生成默认仅对团队正式计划生效（避免影响 per-trader evidence 口径）。
 - StopLoss 口径（必须统一）
   - 基准价：`cost_price`（持仓加权平均成本价，来自 `account_snapshot_last.json` / plan generation account_config）
   - 触发依据：`loss_pct = (current_price - cost_price) / cost_price`

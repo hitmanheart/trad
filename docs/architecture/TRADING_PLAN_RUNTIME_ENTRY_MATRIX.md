@@ -10,7 +10,8 @@
   - `current formal`：正式当前计划
   - `workflow-visible`：工作流可见计划
   - `research-only`：研究/对照/回放计划
-- `trading_plan_default.json` 只是当前正式入口别名，不是第三类业务计划。
+- 自 `2026-06-30` 起，official current formal 已收口为 `final only`。
+- `trading_plan_default.json` 不再作为 current formal 落盘产物；若在历史样本里出现，只能按 legacy official historical readback 理解，不是第三类业务计划。
 - `trading_plan_governed_final.json` 是当前 governed 只读对照入口。
 - `trading_plan_governed_default.json` 已退役删除，不得再作为任何运行时入口或 UI 展示入口。
 
@@ -20,7 +21,6 @@
   - 当前正式计划，只回答“今天正式执行口径是什么”。
 - 允许文件：
   - `reports/trader_plans/<as_of_date>/trading_plan_final.json`
-  - `reports/trader_plans/<as_of_date>/trading_plan_default.json`
   - `reports/trader_plans/<as_of_date>/trading_plan_governed_final.json`（仅 governed 只读对照）
 - 不允许文件：
   - `trading_plan_baseline.json`
@@ -41,8 +41,9 @@
   - 允许在 final/default 缺失时，显示 `baseline` 作为“流程已产生可见计划”的证据。
 - 允许文件：
   - `trading_plan_final.json`
-  - `trading_plan_default.json`
   - `trading_plan_baseline.json`
+- 历史兼容补充：
+  - 若旧样本目录仍包含 `trading_plan_default.json`，页面/历史对照可把它当 legacy 样本文件读取，但不得再把它解释成 current formal 当前入口。
 - 不允许文件：
   - `trading_plan_governed_default.json`
   - 任意 research-only / replay / sandbox 计划
@@ -102,6 +103,7 @@
 
 - `current formal`
   - 应优先走 `resolve_current_formal_team_plan_path(...)`
+  - 新增或修订消费者时，不得再把 `trading_plan_default.json` 写成 helper 失败后的外部 fallback
   - 当前已收口的代表消费者：
     - `trading_plan_briefing_service`
     - `review_case_pack_service`
@@ -116,10 +118,12 @@
     - `rl_step_c_system_review_service` 的 smoke 只读样本解析
 
 - `official historical readback`
-  - 这些消费者读取 `reports/trader_plans/*/trading_plan_default.json`，语义是“读取既有正式历史样本”，不是“判断今天 current formal 是什么”
-  - 当前保留直读是合理的，后续若治理，也应按“历史读回 helper”单独做，不应混入 current formal helper
+  - 这些消费者读取历史目录里既有的 `reports/trader_plans/*/trading_plan_default.json`，语义是“读取既有正式历史样本”，不是“判断今天 current formal 是什么”
+  - 当前应优先走 `resolve_official_historical_team_plan_path(...)` 或 `iter_official_historical_team_plan_paths(...)` 这类历史读回 helper，不应混入 current formal helper
   - 代表位置：
     - `profit_path_diagnostics_service`
+    - `review_case_pack_service`
+    - `buy_path_compression_trace_service`
     - `fix_jiaqiang_stage1_rootcause_service`
     - `held_action_h3_independent_override_readiness_service`
     - 若干 howto / contract 中明确按 official 历史样本举例的说明
@@ -138,5 +142,5 @@
     - “某段正式历史样本长什么样”
     - “某个研究/回放目录里的计划文件名是什么”
   - 只有第一类应优先改用 `resolve_current_formal_team_plan_path(...)`
-  - 第二类若要治理，应单独抽象 official historical readback helper
+  - 第二类应优先改用 official historical readback helper
   - 第三类默认保持隔离，不得误接正式 current 语义

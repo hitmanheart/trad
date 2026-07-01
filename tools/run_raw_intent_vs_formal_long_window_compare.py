@@ -1102,7 +1102,12 @@ def _summarize_formal_generation_blockers(*, plan_root: Path, trading_days: list
     days_with_missing_plan: list[str] = []
 
     for day in trading_days:
-        plan_path = plan_root / str(day) / "trading_plan_default.json"
+        from zservices.trading.trading_plan_generation_shared import (
+            resolve_current_formal_team_plan_path,
+        )
+
+        plan_dir = plan_root / str(day)
+        plan_path = resolve_current_formal_team_plan_path(plan_dir) or (plan_dir / "trading_plan_final.json")
         if not plan_path.exists():
             days_with_missing_plan.append(str(day))
             continue

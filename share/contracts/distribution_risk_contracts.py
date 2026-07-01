@@ -101,7 +101,7 @@ class DistributionPlanAdjustmentDict(TypedDict, total=False):
     as_of_date: str
     baseline_plan_path: str
     final_plan_path: str
-    default_plan_path_after_apply: str
+    adopted_formal_plan_path: str
     adjustment_status: DistributionAdjustmentStatus
     generated_at: str
     dragon_tiger_data_ready: bool
@@ -268,7 +268,7 @@ class DistributionRiskFact:
 class DistributionPlanAdjustment:
     as_of_date: str
     baseline_plan_path: str
-    default_plan_path_after_apply: str
+    adopted_formal_plan_path: str
     adjustment_status: DistributionAdjustmentStatus
     generated_at: str
     dragon_tiger_data_ready: bool
@@ -288,7 +288,7 @@ class DistributionPlanAdjustment:
             "as_of_date": str(self.as_of_date),
             "baseline_plan_path": str(self.baseline_plan_path),
             "final_plan_path": str(self.final_plan_path),
-            "default_plan_path_after_apply": str(self.default_plan_path_after_apply),
+            "adopted_formal_plan_path": str(self.adopted_formal_plan_path),
             "adjustment_status": self.adjustment_status,
             "generated_at": str(self.generated_at),
             "dragon_tiger_data_ready": bool(self.dragon_tiger_data_ready),
@@ -309,7 +309,11 @@ class DistributionPlanAdjustment:
             as_of_date=str(data.get("as_of_date") or ""),
             baseline_plan_path=str(data.get("baseline_plan_path") or ""),
             final_plan_path=str(data.get("final_plan_path") or ""),
-            default_plan_path_after_apply=str(data.get("default_plan_path_after_apply") or ""),
+            adopted_formal_plan_path=str(
+                data.get("adopted_formal_plan_path")
+                or data.get("default_plan_path_after_apply")
+                or ""
+            ),
             adjustment_status=_coerce_adjustment_status(data.get("adjustment_status")),
             generated_at=str(data.get("generated_at") or ""),
             dragon_tiger_data_ready=bool(data.get("dragon_tiger_data_ready")),
@@ -333,8 +337,8 @@ class DistributionPlanAdjustment:
             issues.append("missing_as_of_date")
         if not str(self.baseline_plan_path or "").strip():
             issues.append("missing_baseline_plan_path")
-        if not str(self.default_plan_path_after_apply or "").strip():
-            issues.append("missing_default_plan_path_after_apply")
+        if not str(self.adopted_formal_plan_path or "").strip():
+            issues.append("missing_adopted_formal_plan_path")
         if not str(self.generated_at or "").strip():
             issues.append("missing_generated_at")
         if self.adjustment_status not in _ADJUSTMENT_STATUSES:

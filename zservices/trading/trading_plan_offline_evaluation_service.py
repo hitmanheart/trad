@@ -28,8 +28,8 @@ from zservices.trading.trade_gate_offline_compare_service import (
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_GOVERNED_TEAM_PLAN_FILE,
     FORMAL_TEAM_PLAN_FILE,
+    formal_team_plan_file_candidates,
     resolve_current_formal_team_plan_path,
-    resolve_existing_formal_team_plan_path,
 )
 
 from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_policy_tuning_support import (
@@ -1282,8 +1282,11 @@ def _plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
         # Offline eval still consumes the broader visible formal-plan set for replay coverage.
         # Keep this boundary explicit until the evaluation chain is split cleanly from
         # current-formal consumers and separately re-verified.
-        resolved = resolve_existing_formal_team_plan_path(dirname, include_baseline=True)
-        return resolved if resolved is not None else dirname / FORMAL_TEAM_PLAN_FILE
+        for name in formal_team_plan_file_candidates(include_baseline=True):
+            candidate = dirname / name
+            if candidate.exists():
+                return candidate
+        return dirname / FORMAL_TEAM_PLAN_FILE
     return dirname / f"trading_plan_{trader_type}.json"
 
 

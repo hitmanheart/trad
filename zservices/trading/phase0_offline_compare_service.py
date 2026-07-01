@@ -131,7 +131,9 @@ def _parse_args() -> argparse.Namespace:
 
 
 def _plan_path_for(plan_root: Path, *, day: str) -> Path:
-    return plan_root / str(day) / "trading_plan_default.json"
+    from zservices.trading.trading_plan_generation_shared import plan_path_for
+
+    return Path(plan_path_for((plan_root / str(day)).as_posix(), None))
 
 
 def _snapshot_path_for(snapshot_root: Path, *, day: str) -> Path:

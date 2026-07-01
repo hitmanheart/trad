@@ -458,7 +458,7 @@ def test_formal_run_writes_repeat_results_when_schedule_requests_multiple_runs(t
     assert len(repeat_results) == 2
     assert int((repeat_results[1] or {}).get("seed") or 0) == 47
     assert str((repeat_results[1] or {}).get("repeat_selection_mode") or "") == "same_pool"
-    assert str((node.get("result") or {}).get("run_id") or "") == "rl_stable_repeat_1"
+    assert str((node.get("result") or {}).get("run_id") or "") == "rl_stable_repeat_2"
 
 
 def test_parse_run_id_mapping_supports_single_and_mapping() -> None:

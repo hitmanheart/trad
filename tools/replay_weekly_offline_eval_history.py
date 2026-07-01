@@ -50,7 +50,11 @@ def _refresh_derived_reports() -> None:
 
 def _plan_path_for(*, plan_dir: Path, trader_type: str) -> Path:
     if str(trader_type) == "default":
-        return plan_dir / "trading_plan_default.json"
+        from zservices.trading.trading_plan_generation_shared import (
+            resolve_current_formal_team_plan_path,
+        )
+
+        return resolve_current_formal_team_plan_path(plan_dir) or (plan_dir / "trading_plan_final.json")
     return plan_dir / f"trading_plan_{str(trader_type)}.json"
 
 

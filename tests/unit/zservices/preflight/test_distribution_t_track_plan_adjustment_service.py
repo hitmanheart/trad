@@ -214,7 +214,7 @@ def test_generate_distribution_t_track_plan_adjustment_fail_closed_when_dragon_t
     assert out["status"] == "failed_closed_to_baseline"
     assert out["distribution_plan_adjustment"]["adjustment_status"] == "failed_closed_to_baseline"
     assert out["distribution_plan_adjustment"]["final_plan_path"] == ""
-    assert out["distribution_plan_adjustment"]["default_plan_path_after_apply"].endswith("trading_plan_baseline.json")
+    assert out["distribution_plan_adjustment"]["adopted_formal_plan_path"].endswith("trading_plan_baseline.json")
     assert not (plan_root / "2026-05-30" / "trading_plan_final.json").exists()
     assert (runtime_root / "distribution_plan_adjustment_last.json").exists()
 
@@ -242,7 +242,7 @@ def test_generate_distribution_t_track_plan_adjustment_generates_research_final_
     assert out["status"] == "ready"
     adjustment = out["distribution_plan_adjustment"]
     assert adjustment["adjustment_status"] == "final_generated_research_only"
-    assert adjustment["default_plan_path_after_apply"].endswith("trading_plan_baseline.json")
+    assert adjustment["adopted_formal_plan_path"].endswith("trading_plan_baseline.json")
     assert adjustment["final_plan_path"].endswith("trading_plan_final.json")
     fact_snapshot_path = str(((out.get("input_artifacts") or {}) if isinstance(out.get("input_artifacts"), dict) else {}).get("distribution_risk_fact_snapshot") or "")
     assert "distribution_plan_adjustment_input_snapshots/distribution_risk_fact/2026-05-30__" in fact_snapshot_path
@@ -395,7 +395,7 @@ def test_generate_distribution_t_track_plan_adjustment_supports_formal_candidate
     adjustment = out["distribution_plan_adjustment"]
     assert adjustment["usage_boundary"] == "formal_candidate"
     assert adjustment["adjustment_status"] == "final_generated_research_only"
-    assert adjustment["default_plan_path_after_apply"].endswith("trading_plan_baseline.json")
+    assert adjustment["adopted_formal_plan_path"].endswith("trading_plan_baseline.json")
     default_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_default.json").read_text(encoding="utf-8"))
     assert default_payload["signals"][1]["target_position"] == 0.3
 
@@ -433,7 +433,7 @@ def test_generate_distribution_t_track_plan_adjustment_prefers_explicit_fact_his
     assert "002407.SZ" in adjustment["blocked_symbols"]
 
 
-def test_generate_distribution_t_track_plan_adjustment_formal_active_switches_default_to_final(tmp_path: Path) -> None:
+def test_generate_distribution_t_track_plan_adjustment_formal_active_keeps_final_as_adopted_formal_plan(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     repo_root = tmp_path
     plan_root = tmp_path / "reports" / "trader_plans"
@@ -460,10 +460,13 @@ def test_generate_distribution_t_track_plan_adjustment_formal_active_switches_de
     adjustment = out["distribution_plan_adjustment"]
     assert adjustment["usage_boundary"] == "formal_active"
     assert adjustment["adjustment_status"] == "final_applied_formal"
-    assert adjustment["default_plan_path_after_apply"].endswith("trading_plan_final.json")
+    assert adjustment["adopted_formal_plan_path"].endswith("trading_plan_final.json")
     final_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_final.json").read_text(encoding="utf-8"))
     default_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_default.json").read_text(encoding="utf-8"))
-    assert final_payload == default_payload
-    final_signals = {row["symbol"]: row for row in default_payload["signals"]}
+    assert final_payload != default_payload
+    final_signals = {row["symbol"]: row for row in final_payload["signals"]}
     assert final_signals["688347.SH"]["target_position"] == 0.425
     assert final_signals["002407.SZ"]["target_position"] == 0.0
+    default_signals = {row["symbol"]: row for row in default_payload["signals"]}
+    assert default_signals["688347.SH"]["target_position"] == 0.5
+    assert default_signals["002407.SZ"]["target_position"] == 0.3

@@ -181,13 +181,13 @@
 - `distribution_risk_daily_snapshot` 只负责把 `structure_intent` 同源 `distribution_risk_score` 抽成逐票逐日 SSOT 前置快照。
 - `distribution_plan_adjustment` 只允许三档边界：`research_only`、`formal_candidate`、`formal_active`；未显式签出时默认按 `research_only` 理解。
 - 在 `T轨` 正式签出前，`distribution_risk_fact` 不得直接改变正式交易计划、订单、仓位、scheduler 主循环、RL observation/reward/action/label/serving、模型 latest/history/manifest。
-- 禁止把 `risk_score=NULL` 解释成低风险；禁止把 `research_only` 或 `formal_candidate` adjustment 结果直接写成正式 `default`；禁止四轨绕过共享契约发明第二套同义字段名。
+- 禁止把 `risk_score=NULL` 解释成低风险；禁止把 `research_only` 或 `formal_candidate` adjustment 结果直接写成正式 `default`；`formal_active` 当前也不再新写 `default` alias；禁止四轨绕过共享契约发明第二套同义字段名。
 
 ### 9.3 必须保留的入口和产物 marker
 
 - `T轨` formal pre-review：`runtime_data/research/distribution_t_track/distribution_t_track_formal_pre_review_last.json` 与 history；只允许作为 `trading_plan_brief`、`review_case_pack` 和人工审核中心的只读摘要。
 - `T轨` 受控入口：`task_request_inbox -> trader_plan_export request -> TRADER_PLAN_EXPORT handler`；只有显式 metadata 带上 `distribution_t_track_adjustment_enabled=true` 与 `distribution_t_track_usage_boundary=research_only | formal_candidate | formal_active` 时才允许触发。
-- `T轨` 自动生产入口：`schedule_job_id=distribution_t_track_pre_open_adjustment`，固定 `09:00 mon-fri`、`plan_generation.mode=read_only`、`distribution_t_track_usage_boundary=formal_active`、`distribution_t_track_formal_active_auto_signoff_approved=true`，且不自动刷新 `trading_plan_brief / daily_signals`。
+- `T轨` 自动生产入口：`schedule_job_id=distribution_t_track_pre_open_adjustment`，固定 `09:00 mon-fri`、`plan_generation.mode=read_only`、`distribution_t_track_usage_boundary=formal_active`、`distribution_t_track_formal_active_auto_signoff_approved=true`，且不自动刷新 `trading_plan_brief / daily_signals`；当前只保留 `baseline -> final`，不再新写 `trading_plan_default.json`。
 - `R轨` spec/runtime/manual-run/result-readout 实现、手动 runner 与专属测试已删除；历史 runtime JSON 只允许追溯旧实验，不得作为当前训练入口、training_post_eval 提示、serving cutover 或正式 observation adopt 依据。
 - `D轨` producer / backfill / formal pre-review 实现与专属测试已删除；历史 runtime JSON 只允许追溯旧解释实验，不得作为当前人工审核待办、正式减仓/退出策略或 held 动作覆盖依据。
 - `S轨` 当前仅保留 `optional_retired_candidate_tracks=["s_track"]` 与 archive 历史卡；不得误读成正式 selector 降权、调仓接线或当前 research producer。

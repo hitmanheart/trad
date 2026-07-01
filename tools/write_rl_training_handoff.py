@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
+from zservices.training.rl_training_runtime_schedule import resolve_canonical_repeat_result
 
 
 def _read_json(path: Path) -> dict[str, object]:
@@ -419,7 +420,7 @@ def _build_repeat_digest(trader_node: dict[str, object]) -> str:
 
 
 def _extract_trader_facts(tt: str, trader_node: dict[str, object]) -> _TraderFacts:
-    result_node = _as_dict(trader_node.get("result"))
+    result_node = _as_dict(resolve_canonical_repeat_result(batch_node=trader_node))
     run_id = str(result_node.get("run_id") or "")
     mp = str(result_node.get("manifest_path") or "")
     eg = result_node.get("evidence_gate") if isinstance(result_node.get("evidence_gate"), dict) else {}

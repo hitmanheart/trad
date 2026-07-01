@@ -16,7 +16,7 @@ from typing import Any
 
 from share.contracts.model_version_contracts import get_held_action_rl_feedback_policy_contract
 from zservices.trading.trading_plan_generation_shared import (
-    iter_official_historical_team_plan_paths,
+    formal_team_plan_file_candidates,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import (
     _load_account_epoch,
@@ -91,6 +91,39 @@ def _prune_history(history_dir: Path, keep: int) -> None:
             path.unlink()
         except OSError:
             continue
+
+
+def _resolve_readonly_formal_plan_path(plan_dir: Path) -> Path | None:
+    for name in formal_team_plan_file_candidates():
+        candidate = plan_dir / name
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _iter_readonly_formal_plan_paths(
+    root: Path,
+    *,
+    min_as_of_date: str | None = None,
+) -> list[Path]:
+    if not root.exists() or not root.is_dir():
+        return []
+    out: list[Path] = []
+    min_day = str(min_as_of_date or "").strip()
+    for day_dir in sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.name):
+        day = str(day_dir.name or "").strip()
+        if len(day) != 10:
+            continue
+        try:
+            datetime.strptime(day, "%Y-%m-%d")
+        except ValueError:
+            continue
+        if min_day and day < min_day:
+            continue
+        resolved = _resolve_readonly_formal_plan_path(day_dir)
+        if resolved is not None:
+            out.append(resolved)
+    return out
 
 
 def _resolve_repo_path(*, input_root: Path, raw_path: str | Path | None) -> Path | None:
@@ -748,7 +781,7 @@ def build_h3_single_signal_formal_apply_real_plan_cache_probe_scan(
         else None
     )
     paths = sorted(
-        iter_official_historical_team_plan_paths(
+        _iter_readonly_formal_plan_paths(
             root,
             min_as_of_date=min_as_of_date,
         ),
@@ -910,7 +943,7 @@ def build_h3_apply_candidate_real_plan_cache_diff_scan(
         else None
     )
     paths = sorted(
-        iter_official_historical_team_plan_paths(
+        _iter_readonly_formal_plan_paths(
             root,
             min_as_of_date=min_as_of_date,
         ),

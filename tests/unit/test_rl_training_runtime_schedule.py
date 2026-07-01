@@ -4,6 +4,7 @@ from zservices.training.rl_training_runtime_schedule import (
     build_repeat_search_reuse_diagnostics,
     build_repeat_search_signature,
     merge_best_repeat_candidate_reports,
+    resolve_canonical_repeat_result,
     resolve_training_repeat_selection_mode,
 )
 
@@ -139,3 +140,34 @@ def test_resolve_training_repeat_selection_mode_marks_single_repeat_same_pool_wh
     )
 
     assert out == "same_pool"
+
+
+def test_resolve_canonical_repeat_result_prefers_best_repeat_run_id() -> None:
+    out = resolve_canonical_repeat_result(
+        batch_node={
+            "result": {"run_id": "run_primary", "manifest_path": "/tmp/primary.json"},
+            "repeat_summary": {"best_repeat_run_id": "run_best"},
+            "repeat_results": [
+                {"repeat_index": 1, "result": {"run_id": "run_primary", "manifest_path": "/tmp/primary.json"}},
+                {"repeat_index": 2, "result": {"run_id": "run_best", "manifest_path": "/tmp/best.json"}},
+            ],
+        }
+    )
+
+    assert out["run_id"] == "run_best"
+    assert out["manifest_path"] == "/tmp/best.json"
+
+
+def test_resolve_canonical_repeat_result_falls_back_to_result_when_best_missing() -> None:
+    out = resolve_canonical_repeat_result(
+        batch_node={
+            "result": {"run_id": "run_primary", "manifest_path": "/tmp/primary.json"},
+            "repeat_summary": {"best_repeat_run_id": "run_missing"},
+            "repeat_results": [
+                {"repeat_index": 1, "result": {"run_id": "run_other", "manifest_path": "/tmp/other.json"}},
+            ],
+        }
+    )
+
+    assert out["run_id"] == "run_primary"
+    assert out["manifest_path"] == "/tmp/primary.json"

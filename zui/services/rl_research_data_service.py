@@ -98,8 +98,8 @@ _FORMAL_ONLY_EXCLUSIONS: tuple[dict[str, str], ...] = (
         "reason": "这是正式晋级证据，不允许在研究页混成正式结论。",
     },
     {
-        "source": "reports/trader_plans/YYYY-MM-DD/trading_plan_default.json",
-        "reason": "这是正式计划主产物，不允许作为 RL 研究页主展示来源。",
+        "source": "reports/trader_plans/YYYY-MM-DD/trading_plan_final.json",
+        "reason": "这是当前正式计划主产物；历史 default 样本也不得在 RL 研究页冒充正式主展示来源。",
     },
 )
 

@@ -16,9 +16,9 @@ import pandas as pd
 
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_BASELINE_PLAN_FILE,
-    FORMAL_DEFAULT_PLAN_FILE,
     FORMAL_FINAL_PLAN_FILE,
     describe_workflow_plan_file,
+    resolve_current_formal_team_plan_path,
     resolve_workflow_visible_formal_team_plan_path,
 )
 
@@ -132,33 +132,6 @@ def _read_plan_generated_at_for_status(path: Path) -> str:
     plan_metadata = payload.get("plan_metadata") if isinstance(payload.get("plan_metadata"), dict) else {}
     generated_at = str(plan_metadata.get("generated_at") or "").strip()
     return generated_at or "生成时间缺失"
-
-
-def _plan_file_fingerprint(path: Path) -> str | None:
-    try:
-        if not path.exists() or not path.is_file():
-            return None
-        return hashlib.sha1(path.read_bytes()).hexdigest()
-    except OSError:
-        return None
-
-
-def _resolve_default_effective_role(
-    *,
-    baseline_path: Path,
-    final_path: Path,
-    default_path: Path,
-) -> str:
-    default_fp = _plan_file_fingerprint(default_path)
-    if default_fp is None:
-        return "missing"
-    baseline_fp = _plan_file_fingerprint(baseline_path)
-    if baseline_fp is not None and default_fp == baseline_fp:
-        return "baseline"
-    final_fp = _plan_file_fingerprint(final_path)
-    if final_fp is not None and default_fp == final_fp:
-        return "final"
-    return "default"
 
 
 def _iter_workflow_plan_date_dirs(plan_root: Path) -> list[tuple[str, Path]]:
@@ -371,11 +344,7 @@ def _build_formal_plan_status_for_as_of_date(
             "today_formal_plan_banner_text": "计划日期缺失，无法判断正式计划状态。",
         }
     plan_dir = plan_root / day
-    formal_plan_path = (
-        resolve_workflow_visible_formal_team_plan_path(plan_dir)
-        if plan_dir.exists() and plan_dir.is_dir()
-        else None
-    )
+    formal_plan_path = resolve_current_formal_team_plan_path(plan_dir) if plan_dir.exists() and plan_dir.is_dir() else None
     status = _build_today_formal_plan_history_status(
         as_of_date=day,
         formal_plan_path=formal_plan_path,
@@ -396,41 +365,30 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
     status_dir = resolved_plan_dir if resolved_plan_dir is not None else (plan_root / "__missing_today_plan__")
     baseline_path = status_dir / FORMAL_BASELINE_PLAN_FILE
     final_path = status_dir / FORMAL_FINAL_PLAN_FILE
-    formal_plan_path = resolve_workflow_visible_formal_team_plan_path(status_dir)
+    workflow_visible_plan_path = resolve_workflow_visible_formal_team_plan_path(status_dir)
+    current_formal_plan_path = resolve_current_formal_team_plan_path(status_dir)
 
     baseline_exists = baseline_path.exists()
     final_exists = final_path.exists()
-    formal_exists = formal_plan_path is not None
+    workflow_visible_exists = workflow_visible_plan_path is not None
+    current_formal_exists = current_formal_plan_path is not None
     history_as_of_date = str(source_as_of_date or today_str)
     history_status = _build_today_formal_plan_history_status(
         as_of_date=history_as_of_date,
-        formal_plan_path=formal_plan_path,
+        formal_plan_path=current_formal_plan_path,
     )
-    if formal_exists and source_as_of_date and source_as_of_date != today_str:
+    if current_formal_exists and source_as_of_date and source_as_of_date != today_str:
         if str(history_status.get("today_formal_plan_banner_level") or "").strip().lower() == "success":
             history_status["today_formal_plan_banner_text"] = (
                 f"今日执行计划已存在，来源快照日为 {source_as_of_date}；"
                 "这是按 as_of_date 生成的 T+1 正式计划。"
             )
     effective_role = "missing"
-    if formal_plan_path is not None:
-        described_role = str(describe_workflow_plan_file(formal_plan_path.name).get("role") or "missing")
-        if formal_plan_path.name == FORMAL_DEFAULT_PLAN_FILE:
-            resolved_default_role = _resolve_default_effective_role(
-                baseline_path=baseline_path,
-                final_path=final_path,
-                default_path=formal_plan_path,
-            )
-            if resolved_default_role in {"baseline", "final"}:
-                effective_role = resolved_default_role
-            else:
-                effective_role = "formal_default_entry"
-        else:
-            effective_role = described_role
+    if current_formal_plan_path is not None:
+        effective_role = str(describe_workflow_plan_file(current_formal_plan_path.name).get("role") or "missing")
     effective_role_label_map = {
         "baseline": "baseline（当前正式计划与基础计划一致）",
         "final": "final（当前正式计划）",
-        "formal_default_entry": "正式入口（default，指向当前正式计划）",
         "missing": "缺失（当前正式计划入口未生成）",
     }
     return {
@@ -439,22 +397,24 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
         "today_dir_path": expected_today_dir.as_posix(),
         "resolved_plan_dir_path": resolved_plan_dir.as_posix() if resolved_plan_dir is not None else "",
         "resolved_source_as_of_date": str(source_as_of_date or ""),
-        "baseline_exists": baseline_exists or (formal_exists and not baseline_exists),
+        "baseline_exists": baseline_exists or (workflow_visible_exists and not baseline_exists),
         "baseline_generated_at": (
             _read_plan_generated_at_for_status(baseline_path)
             if baseline_exists
-            else _read_plan_generated_at_for_status(formal_plan_path)
-            if formal_plan_path is not None
+            else _read_plan_generated_at_for_status(workflow_visible_plan_path)
+            if workflow_visible_plan_path is not None
             else "未生成"
         ),
-        "baseline_source_role": "baseline" if baseline_exists else "default_alias" if formal_exists else "missing",
+        "baseline_source_role": "baseline" if baseline_exists else "workflow_visible_compat" if workflow_visible_exists else "missing",
         "final_exists": final_exists,
         "final_generated_at": _read_plan_generated_at_for_status(final_path) if final_exists else "未生成",
-        "default_exists": formal_exists,
-        "default_generated_at": _read_plan_generated_at_for_status(formal_plan_path) if formal_plan_path is not None else "未生成",
-        "current_formal_exists": formal_exists,
-        "current_formal_generated_at": _read_plan_generated_at_for_status(formal_plan_path) if formal_plan_path is not None else "未生成",
-        "current_formal_plan_file": formal_plan_path.name if formal_plan_path is not None else "",
+        "current_formal_exists": current_formal_exists,
+        "current_formal_generated_at": (
+            _read_plan_generated_at_for_status(current_formal_plan_path)
+            if current_formal_plan_path is not None
+            else "未生成"
+        ),
+        "current_formal_plan_file": current_formal_plan_path.name if current_formal_plan_path is not None else "",
         "current_formal_plan_role": effective_role,
         "current_formal_plan_role_label": effective_role_label_map.get(
             effective_role,
@@ -462,9 +422,9 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
         ),
         "baseline_status_text": (
             f"今日基础计划已生成（来源快照日 {source_as_of_date}）"
-            if (baseline_exists or formal_exists) and source_as_of_date
+            if (baseline_exists or workflow_visible_exists) and source_as_of_date
             else "今日基础计划已生成"
-            if (baseline_exists or formal_exists)
+            if (baseline_exists or workflow_visible_exists)
             else "今日基础计划未生成"
         ),
         "final_status_text": (
@@ -473,13 +433,6 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
             else "今日最终计划已生成"
             if final_exists
             else "今日最终计划未生成"
-        ),
-        "default_status_text": (
-            f"今日正式计划入口已生成（来源快照日 {source_as_of_date}）"
-            if formal_exists and source_as_of_date
-            else "今日正式计划入口已生成"
-            if formal_exists
-            else "今日正式计划入口未生成"
         ),
         **history_status,
     }
@@ -545,10 +498,13 @@ def _build_distribution_plan_adjustment_readout(
         "usage_boundary": usage_boundary,
         "baseline_plan_path": str(adjustment.get("baseline_plan_path") or plan_paths.get("baseline_plan_path") or ""),
         "final_plan_path": str(adjustment.get("final_plan_path") or plan_paths.get("final_plan_path") or ""),
-        "default_plan_path_after_apply": str(
-            adjustment.get("default_plan_path_after_apply") or plan_paths.get("default_plan_path_after_apply") or ""
+        "adopted_formal_plan_path": str(
+            adjustment.get("adopted_formal_plan_path")
+            or adjustment.get("default_plan_path_after_apply")
+            or plan_paths.get("adopted_formal_plan_path")
+            or plan_paths.get("default_plan_path_after_apply")
+            or ""
         ),
-        "default_plan_file_path": str(plan_paths.get("default_plan_file_path") or ""),
         "blocked_rows": [dict(item) for item in blocked_rows if isinstance(item, dict)][:10],
         "reduced_rows": [dict(item) for item in reduced_rows if isinstance(item, dict)][:10],
         "removed_order_symbols": [str(item) for item in removed_order_symbols if str(item).strip()][:20],
@@ -903,15 +859,15 @@ def _resolve_same_day_compare_baseline_plan(
     if isinstance(baseline_plan, dict):
         return baseline_plan, "baseline"
 
-    default_plan = raw_by_role.get("formal_default_entry")
-    if not isinstance(default_plan, dict):
+    legacy_sample_plan = raw_by_role.get("legacy_official_sample")
+    if not isinstance(legacy_sample_plan, dict):
         return None, "missing"
 
     final_fp = _fingerprint_jsonable_plan(raw_by_role.get("final"))
-    default_fp = _fingerprint_jsonable_plan(default_plan)
+    default_fp = _fingerprint_jsonable_plan(legacy_sample_plan)
     if final_fp and default_fp and final_fp == default_fp:
         return None, "default_points_to_final"
-    return default_plan, "default_alias"
+    return legacy_sample_plan, "default_alias"
 
 
 def _build_computed_signal_diff_rows(
@@ -1076,7 +1032,7 @@ def _build_same_day_workflow_plan_compare_readout(
 
     baseline_plan_for_diff, baseline_source_role = _resolve_same_day_compare_baseline_plan(raw_by_role)
     final_plan = raw_by_role.get("final")
-    default_entry_plan = raw_by_role.get("formal_default_entry")
+    default_entry_plan = raw_by_role.get("legacy_official_sample")
     compare_target_plan = final_plan if isinstance(final_plan, dict) else default_entry_plan
     compare_target_label = "final" if isinstance(final_plan, dict) else "default"
     computed_rows = _build_computed_signal_diff_rows(
@@ -1106,7 +1062,7 @@ def _build_same_day_workflow_plan_compare_readout(
         if role == "final":
             display_rows.append(dict(row))
             continue
-        if role == "formal_default_entry" and not isinstance(final_plan, dict):
+        if role == "legacy_official_sample" and not isinstance(final_plan, dict):
             adapted = dict(row)
             adapted["role"] = "final_default_compat"
             adapted["display_label"] = "final（由正式入口 default 兼容读取）"
@@ -1120,6 +1076,5 @@ def _build_same_day_workflow_plan_compare_readout(
         "baseline_exists": baseline_plan_for_diff is not None,
         "baseline_source_role": baseline_source_role,
         "final_exists": isinstance(final_plan, dict),
-        "default_exists": isinstance(default_entry_plan, dict),
         "compare_target_label": compare_target_label,
     }

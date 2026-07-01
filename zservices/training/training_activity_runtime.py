@@ -17,6 +17,7 @@ from typing import Any
 from zinfra.logging import get_logger
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zinfra.utils.process_lock import try_acquire_process_lock
+from zservices.training.rl_training_runtime_schedule import resolve_canonical_repeat_result
 
 _ACTIVE_TASKS_PATH = Path("runtime_data/tmp/active_training_tasks.json")
 _RL_BATCH_JOB_KEYS = {
@@ -84,6 +85,10 @@ def _parse_utc_timestamp(raw: object) -> datetime | None:
         return None
 
 
+def _task_activity_timestamp(item: dict[str, Any]) -> datetime | None:
+    return _parse_utc_timestamp(item.get("updated_at_utc")) or _parse_utc_timestamp(item.get("started_at_utc"))
+
+
 def _read_result_runtime_status(path_s: str) -> dict[str, Any]:
     raw = str(path_s or "").strip()
     if not raw:
@@ -124,7 +129,7 @@ def _read_batch_child_runtime_statuses(path_s: str) -> list[dict[str, Any]]:
     for node in results_by_trader.values():
         if not isinstance(node, dict):
             continue
-        result = node.get("result") if isinstance(node.get("result"), dict) else {}
+        result = resolve_canonical_repeat_result(batch_node=node)
         manifest_path = str(result.get("manifest_path") or "").strip()
         if not manifest_path:
             continue
@@ -183,6 +188,14 @@ def prune_stale_active_training_tasks(
     now = datetime.now(tz=timezone.utc)
     kept: dict[str, dict[str, Any]] = {}
     removed: list[dict[str, Any]] = []
+    running_rl_batches: list[tuple[str, dict[str, Any]]] = []
+
+    for key, node in tasks.items():
+        item = dict(node) if isinstance(node, dict) else {}
+        job_key = str(item.get("job_key") or "").strip()
+        task_status = str(item.get("status") or "").strip().lower()
+        if job_key in _RL_BATCH_JOB_KEYS and task_status == "running":
+            running_rl_batches.append((str(key), item))
 
     for key, node in tasks.items():
         item = dict(node) if isinstance(node, dict) else {}
@@ -198,6 +211,24 @@ def prune_stale_active_training_tasks(
             for node in child_statuses
         )
         remove_reason = ""
+        if not remove_reason and job_key in _RL_BATCH_JOB_KEYS and task_status == "running":
+            targets = {str(x).strip() for x in (item.get("targets") or []) if str(x).strip()}
+            current_ts = _task_activity_timestamp(item)
+            if targets and current_ts is not None:
+                for other_key, other_item in running_rl_batches:
+                    if other_key == str(key):
+                        continue
+                    if str(other_item.get("job_key") or "").strip() != job_key:
+                        continue
+                    other_targets = {str(x).strip() for x in (other_item.get("targets") or []) if str(x).strip()}
+                    if not (targets & other_targets):
+                        continue
+                    other_ts = _task_activity_timestamp(other_item)
+                    if other_ts is None:
+                        continue
+                    if other_ts > current_ts:
+                        remove_reason = "superseded_by_newer_overlapping_batch"
+                        break
 
         if task_status and task_status != "running":
             remove_reason = f"task_status_{task_status}"

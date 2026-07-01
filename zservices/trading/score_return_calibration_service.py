@@ -109,11 +109,10 @@ def _clamp01(x: float) -> float:
 def _plan_path_for(*, plan_root: Path, window_end: str, trader_type: str) -> Path:
     if str(trader_type) == "default":
         day_dir = plan_root / str(window_end)
-        if _is_official_like_plan_root(plan_root):
-            resolved = resolve_current_formal_team_plan_path(day_dir)
-            if resolved is not None:
-                return resolved
-        return day_dir / "trading_plan_default.json"
+        resolved = resolve_current_formal_team_plan_path(day_dir)
+        if resolved is not None:
+            return resolved
+        return day_dir / "trading_plan_final.json"
     return plan_root / str(window_end) / f"trading_plan_{str(trader_type)}.json"
 
 

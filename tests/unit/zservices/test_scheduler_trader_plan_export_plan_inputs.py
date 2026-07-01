@@ -2,8 +2,8 @@
 文件路径：tests/unit/zservices/test_scheduler_trader_plan_export_plan_inputs.py
 文件名：test_scheduler_trader_plan_export_plan_inputs.py
 文件职责：
-- 回归保护：TRADER_PLAN_EXPORT 在导出 trader 计划前，必须先准备 default 计划；
-- 确保 trader 计划会复用 default 的统一 seat_state_snapshot，避免预算护栏失效。
+- 回归保护：TRADER_PLAN_EXPORT 在导出 trader 计划前，必须先准备 current formal team plan；
+- 确保 trader 计划会复用 team plan 的统一 seat_state_snapshot，避免预算护栏失效。
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path: Pat
                     }
                 }
             }
-            (tmp_path / "trading_plan_default.json").write_text(
+            (tmp_path / "trading_plan_final.json").write_text(
                 json.dumps(payload, ensure_ascii=False),
                 encoding="utf-8",
             )
@@ -95,5 +95,35 @@ def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path: Pat
     seats = _as_dict(snapshot.get("seats"))
     trend_seat = _as_dict(seats.get("trend"))
     assert float(trend_seat.get("approved_buying_power") or 0.0) == 12000.0
-    assert str(tmp_path / "trading_plan_default.json") in plan_files
+    assert str(tmp_path / "trading_plan_final.json") in plan_files
     assert str(tmp_path / "trading_plan_trend.json") in plan_files
+
+
+def test_load_default_plan_inputs_payload_accepts_default_alias_when_final_missing(tmp_path: Path) -> None:
+    from zservices.jobs.data_update_scheduler import scheduler_trader_plan_export as m
+
+    payload = {
+        "plan_inputs": {
+            "default": {
+                "portfolio_context": {
+                    "seat_state_snapshot": {
+                        "as_of_date": "2026-01-30",
+                        "seats": {"stable": {"approved_buying_power": 8000.0}},
+                    }
+                }
+            }
+        }
+    }
+    (tmp_path / "trading_plan_default.json").write_text(
+        json.dumps(payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    out = m._load_default_plan_inputs_payload(str(tmp_path))
+
+    assert isinstance(out, dict)
+    portfolio_context = _as_dict(out.get("portfolio_context"))
+    snapshot = _as_dict(portfolio_context.get("seat_state_snapshot"))
+    seats = _as_dict(snapshot.get("seats"))
+    stable_seat = _as_dict(seats.get("stable"))
+    assert float(stable_seat.get("approved_buying_power") or 0.0) == 8000.0

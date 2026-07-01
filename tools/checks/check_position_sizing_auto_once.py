@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig, generate_trading_plan_for_date
+from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
 PROTECTED_OUTPUT_ROOTS: tuple[tuple[str, Path], ...] = (
     ("formal_trading_plan_root", Path("reports/trader_plans")),
@@ -134,7 +135,7 @@ def main() -> int:
         prefer_governed_output=False,
     )
 
-    plan_path = out_dir / "trading_plan_default.json"
+    plan_path = resolve_current_formal_team_plan_path(out_dir) or (out_dir / "trading_plan_final.json")
     doc = _load_json(plan_path)
     diag = _dict_or_empty(doc.get("diagnostics"))
     ps = _dict_or_empty(diag.get("position_sizing"))

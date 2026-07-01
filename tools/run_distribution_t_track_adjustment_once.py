@@ -48,7 +48,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--usage-boundary",
         choices=["research_only", "formal_candidate", "formal_active"],
         default="research_only",
-        help="本次修订边界；formal_active 才允许 default 指向 final",
+        help="本次修订边界；formal_active 才允许 final 作为采用的正式结果",
     )
     parser.add_argument(
         "--runtime-root",
@@ -231,7 +231,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"adjustment_status {str(adjustment.get('adjustment_status') or '')}")
     print(f"baseline_plan_path {str(adjustment.get('baseline_plan_path') or '')}")
     print(f"final_plan_path {str(adjustment.get('final_plan_path') or '')}")
-    print(f"default_plan_path_after_apply {str(adjustment.get('default_plan_path_after_apply') or '')}")
+    print(
+        "adopted_formal_plan_path "
+        f"{str(adjustment.get('adopted_formal_plan_path') or adjustment.get('default_plan_path_after_apply') or '')}"
+    )
 
     if bool(args.refresh_brief):
         brief = generate_trading_plan_briefing_report(

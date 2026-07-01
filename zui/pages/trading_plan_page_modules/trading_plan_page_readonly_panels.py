@@ -167,8 +167,7 @@ def render_distribution_plan_adjustment_summary(
         "相关计划文件："
         f"基础计划=`{readout.get('baseline_plan_path') or ''}`；"
         f"最终计划=`{readout.get('final_plan_path') or ''}`；"
-        f"正式入口文件(default)=`{readout.get('default_plan_file_path') or ''}`；"
-        f"修订后正式入口指向=`{readout.get('default_plan_path_after_apply') or ''}`"
+        f"修订后采用的正式计划=`{readout.get('adopted_formal_plan_path') or ''}`"
     )
 
     blocked_rows = readout.get("blocked_rows") if isinstance(readout.get("blocked_rows"), list) else []
@@ -199,7 +198,7 @@ def render_distribution_plan_adjustment_summary(
             st.markdown("#### 同日基础/修订/正式对照")
         else:
             st.markdown("#### 同日基础/正式对照")
-            st.caption("该日期未发现最终计划(final)文件，下面的差异改用正式入口文件(default)做兼容对照。")
+            st.caption("该日期未发现最终计划(final)文件，下面的差异改用历史兼容 default 样本做只读对照。")
         st.table(
             [
                 {

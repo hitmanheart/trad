@@ -77,7 +77,7 @@ def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_enqueues
 
     plan_dir = tmp_path / "reports" / "trader_plans" / "2026-01-19"
     plan_dir.mkdir(parents=True, exist_ok=True)
-    (plan_dir / "trading_plan_default.json").write_text("{}", encoding="utf-8")
+    (plan_dir / "trading_plan_final.json").write_text("{}", encoding="utf-8")
 
     snapshot_path = (
         tmp_path
@@ -111,7 +111,7 @@ def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_enqueues
     )
 
 
-def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_skips_when_default_missing(
+def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_skips_when_current_formal_missing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

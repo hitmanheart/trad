@@ -15,12 +15,12 @@ from tests.ui.pages.trading_plan_page_test_helpers import (
 )
 from zui.pages.trading_plan_page import (
     TradingPlanPage,
-    _build_same_day_plan_file_row,
     _build_distribution_plan_adjustment_readout,
     _build_distribution_t_track_formal_pre_review_readout,
     _build_executable_order_summary_rows,
     _build_final_plan_summary_rows,
     _build_opening_overview_readout,
+    _build_same_day_plan_file_row,
     _build_same_day_workflow_plan_compare_readout,
     _build_team_gate_weight_strategy_readout,
     _build_today_workflow_plan_status,
@@ -567,9 +567,9 @@ def test_trading_plan_page_generate_waits_for_current_formal_plan_instead_of_bas
 ) -> None:
     plan_root, snapshot_path = prepare_generation_case(tmp_path)
     day_dir = plan_root / "2026-01-07"
-    default_path = day_dir / "trading_plan_default.json"
-    if default_path.exists():
-        default_path.unlink()
+    final_path = day_dir / "trading_plan_final.json"
+    if final_path.exists():
+        final_path.unlink()
     (day_dir / "trading_plan_baseline.json").write_text(
         json.dumps({"trading_plan": {"status": "ok"}}, ensure_ascii=False),
         encoding="utf-8",
@@ -749,7 +749,7 @@ def test_trading_plan_page_workflow_history_index_prioritizes_default_final_base
     ]
     assert "当前正式计划" in str(rows[0].get("display_label") or "")
     assert "前夜基础计划" in str(rows[1].get("display_label") or "")
-    assert "正式入口" in str(rows[2].get("display_label") or "")
+    assert "历史兼容" in str(rows[2].get("display_label") or "")
 
 
 def test_build_same_day_plan_file_row_includes_order_count_in_history_label(tmp_path: Path) -> None:
@@ -823,7 +823,6 @@ def test_build_today_workflow_plan_status_does_not_fallback_to_previous_day(tmp_
     assert status["today_dir_exists"] is False
     assert status["baseline_exists"] is False
     assert status["final_exists"] is False
-    assert status["default_exists"] is False
     assert status["current_formal_plan_role"] == "missing"
     assert status["baseline_status_text"] == "今日基础计划未生成"
     assert status["final_status_text"] == "今日最终计划未生成"
@@ -850,9 +849,38 @@ def test_build_today_workflow_plan_status_treats_previous_as_of_date_as_t1_today
 
     assert status["today_dir_exists"] is False
     assert status["baseline_exists"] is True
-    assert status["default_exists"] is True
+    assert status["current_formal_exists"] is False
+    assert status["current_formal_plan_role"] == "missing"
+    assert status["resolved_source_as_of_date"] == "2026-06-01"
+    assert status["resolved_plan_dir_path"].endswith("reports/trader_plans/2026-06-01")
+    assert "今日正式计划缺失" in status["today_formal_plan_banner_text"]
+
+
+def test_build_today_workflow_plan_status_treats_previous_final_only_as_t1_today_plan(tmp_path: Path) -> None:
+    source_dir = tmp_path / "reports" / "trader_plans" / "2026-06-01"
+    source_dir.mkdir(parents=True, exist_ok=True)
+    write_json(
+        source_dir / "trading_plan_final.json",
+        {
+            "plan_metadata": {"generated_at": "2026-05-30T17:30:00+08:00"},
+        },
+    )
+
+    with patch(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._resolve_next_trading_day_for_display",
+        return_value="2026-06-02",
+    ):
+        status = _build_today_workflow_plan_status(
+            plan_root=tmp_path / "reports" / "trader_plans",
+            today=date(2026, 6, 2),
+        )
+
+    assert status["today_dir_exists"] is False
+    assert status["baseline_exists"] is True
+    assert status["final_exists"] is True
     assert status["current_formal_exists"] is True
-    assert status["current_formal_plan_role"] == "formal_default_entry"
+    assert status["current_formal_plan_file"] == "trading_plan_final.json"
+    assert status["current_formal_plan_role"] == "final"
     assert status["resolved_source_as_of_date"] == "2026-06-01"
     assert status["resolved_plan_dir_path"].endswith("reports/trader_plans/2026-06-01")
     assert "T+1 正式计划" in status["today_formal_plan_banner_text"]
@@ -880,7 +908,6 @@ def test_build_today_workflow_plan_status_does_not_treat_stale_previous_as_of_da
     assert status["today_dir_exists"] is False
     assert status["baseline_exists"] is False
     assert status["final_exists"] is False
-    assert status["default_exists"] is False
     assert status["current_formal_exists"] is False
     assert status["current_formal_plan_role"] == "missing"
     assert status["resolved_source_as_of_date"] == ""
@@ -910,8 +937,7 @@ def test_build_today_workflow_plan_status_detects_default_still_pointing_to_base
 
     assert status["baseline_exists"] is True
     assert status["final_exists"] is True
-    assert status["default_exists"] is True
-    assert status["current_formal_plan_role"] == "baseline"
+    assert status["current_formal_plan_role"] == "final"
 
 
 def test_build_today_workflow_plan_status_marks_recovered_after_failed_daily_workflow(
@@ -919,7 +945,7 @@ def test_build_today_workflow_plan_status_marks_recovered_after_failed_daily_wor
 ) -> None:
     plan_dir = tmp_path / "reports" / "trader_plans" / "2026-06-16"
     plan_dir.mkdir(parents=True, exist_ok=True)
-    write_json(plan_dir / "trading_plan_default.json", {"plan_metadata": {"generated_at": "2026-06-16T21:10:00+08:00"}})
+    write_json(plan_dir / "trading_plan_final.json", {"plan_metadata": {"generated_at": "2026-06-16T21:10:00+08:00"}})
     history_dir = tmp_path / "data_cache" / "data_update_history"
     history_dir.mkdir(parents=True, exist_ok=True)
     write_json(
@@ -1028,8 +1054,7 @@ def test_build_distribution_plan_adjustment_readout_extracts_diff_summary() -> N
         "plan_paths": {
             "baseline_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
             "final_plan_path": "reports/trader_plans/2026-05-30/trading_plan_final.json",
-            "default_plan_path_after_apply": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
-            "default_plan_file_path": "reports/trader_plans/2026-05-30/trading_plan_default.json",
+            "adopted_formal_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
         },
         "distribution_plan_adjustment": {
             "adjustment_status": "final_generated_research_only",
@@ -1059,7 +1084,6 @@ def test_build_distribution_plan_adjustment_readout_extracts_diff_summary() -> N
     assert out["reduced_held_count"] == 1
     assert out["removed_order_count"] == 1
     assert out["final_plan_path"].endswith("trading_plan_final.json")
-    assert out["default_plan_file_path"].endswith("trading_plan_default.json")
     assert out["snapshot_path"].endswith("2026-05-30__demo.json")
 
 

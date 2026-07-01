@@ -42,7 +42,7 @@ def test_run_distribution_t_track_adjustment_once_supports_brief_and_signal_refr
                 "adjustment_status": "final_applied_formal",
                 "baseline_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
                 "final_plan_path": "reports/trader_plans/2026-05-30/trading_plan_final.json",
-                "default_plan_path_after_apply": "reports/trader_plans/2026-05-30/trading_plan_final.json",
+                "adopted_formal_plan_path": "reports/trader_plans/2026-05-30/trading_plan_final.json",
             },
         },
     )
@@ -94,7 +94,7 @@ def test_run_distribution_t_track_adjustment_once_passes_explicit_fact_path(
                 "adjustment_status": "final_generated_research_only",
                 "baseline_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
                 "final_plan_path": "reports/trader_plans/2026-05-30/trading_plan_final.json",
-                "default_plan_path_after_apply": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
+                "adopted_formal_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
             },
         }
 
@@ -161,7 +161,7 @@ def test_run_distribution_t_track_adjustment_once_replays_from_adjustment_histor
                 "adjustment_status": "final_generated_research_only",
                 "baseline_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
                 "final_plan_path": "reports/trader_plans/2026-05-30/trading_plan_final.json",
-                "default_plan_path_after_apply": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
+                "adopted_formal_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
             },
         }
 
@@ -232,7 +232,7 @@ def test_run_distribution_t_track_adjustment_once_returns_nonzero_on_fail_closed
                 "adjustment_status": "failed_closed_to_baseline",
                 "baseline_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
                 "final_plan_path": "",
-                "default_plan_path_after_apply": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
+                "adopted_formal_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
             },
         },
     )

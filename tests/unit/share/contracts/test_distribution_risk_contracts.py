@@ -86,7 +86,7 @@ def test_distribution_plan_adjustment_round_trip_preserves_paths_and_status() ->
         as_of_date="2026-05-30",
         baseline_plan_path="reports/trader_plans/2026-05-30/trading_plan_baseline.json",
         final_plan_path="reports/trader_plans/2026-05-30/trading_plan_final.json",
-        default_plan_path_after_apply="reports/trader_plans/2026-05-30/trading_plan_default.json",
+        adopted_formal_plan_path="reports/trader_plans/2026-05-30/trading_plan_final.json",
         adjustment_status="final_generated_research_only",
         generated_at="2026-05-30T09:00:00+08:00",
         dragon_tiger_data_ready=True,
@@ -113,7 +113,7 @@ def test_distribution_plan_adjustment_validate_minimal_marks_missing_required_pa
     adjustment = DistributionPlanAdjustment(
         as_of_date="2026-05-30",
         baseline_plan_path="",
-        default_plan_path_after_apply="",
+        adopted_formal_plan_path="",
         adjustment_status="baseline_only",
         generated_at="",
         dragon_tiger_data_ready=False,
@@ -121,5 +121,5 @@ def test_distribution_plan_adjustment_validate_minimal_marks_missing_required_pa
 
     issues = adjustment.validate_minimal()
     assert "missing_baseline_plan_path" in issues
-    assert "missing_default_plan_path_after_apply" in issues
+    assert "missing_adopted_formal_plan_path" in issues
     assert "missing_generated_at" in issues

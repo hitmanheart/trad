@@ -454,6 +454,58 @@ def test_rootcause_report_reconstructs_latest_full_trader_signal_homogeneity(tmp
     }
 
 
+def test_rootcause_report_reconstructs_latest_full_trader_signal_homogeneity_from_final_only_history(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+    day_dir = reports_root / "2026-04-18"
+
+    _write_json(
+        day_dir / "trading_plan_final.json",
+        {"diagnostics": {}},
+    )
+    _write_json(day_dir / "trading_plan_stable.json", {"signals": [{"symbol": "AAA.SZ"}, {"symbol": "BBB.SZ"}]})
+    _write_json(day_dir / "trading_plan_trend.json", {"signals": [{"symbol": "BBB.SZ"}, {"symbol": "CCC.SZ"}]})
+    _write_json(day_dir / "trading_plan_opportunistic.json", {"signals": [{"symbol": "DDD.SZ"}]})
+    _write_json(day_dir / "trading_plan_explorer.json", {"signals": [{"symbol": "AAA.SZ"}, {"symbol": "EEE.SZ"}]})
+    _write_json(
+        reports_root / "2026-04-01" / "trading_plan_default.json",
+        {
+            "diagnostics": {
+                "signal_homogeneity": {
+                    "facts_only": True,
+                    "trader_count": 4,
+                    "avg_pairwise_jaccard": 0.99,
+                }
+            }
+        },
+    )
+
+    report = generate_fix_jiaqiang_stage1_rootcause_report(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        reports_root=reports_root,
+        write=False,
+    )
+
+    homogeneity_section = report["homogeneity_section"]
+    latest_informative_summary = homogeneity_section["latest_informative_signal_homogeneity_summary"]
+    history_summary = homogeneity_section["signal_homogeneity_history_summary"]
+
+    assert homogeneity_section["latest_signal_homogeneity_path"].endswith("2026-04-18/trading_plan_final.json")
+    assert homogeneity_section["latest_signal_homogeneity_source"] == "reconstructed_from_per_trader_plans"
+    assert homogeneity_section["latest_signal_homogeneity_informative"] is True
+    assert latest_informative_summary["available"] is True
+    assert latest_informative_summary["as_of_date"] == "2026-04-18"
+    assert latest_informative_summary["path"].endswith("2026-04-18/trading_plan_final.json")
+    assert latest_informative_summary["source"] == "reconstructed_from_per_trader_plans"
+    assert latest_informative_summary["total_symbol_count"] == 7
+    assert history_summary["sample_count"] == 2
+    assert history_summary["latest_full_trader_sample_as_of_date"] == "2026-04-18"
+    assert history_summary["latest_full_trader_sample"]["path"].endswith("2026-04-18/trading_plan_final.json")
+
+
 def test_rootcause_report_exposes_latest_informative_summary_when_latest_official_has_no_symbols(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     reports_root = tmp_path / "reports" / "trader_plans"
@@ -509,6 +561,46 @@ def test_rootcause_report_exposes_latest_informative_summary_when_latest_officia
     assert "signal_homogeneity_latest_sample_without_symbols" in {
         row["id"] for row in report["insufficient_evidence"]
     }
+
+
+def test_rootcause_report_uses_formal_team_plan_diagnostic_labels_when_history_source_is_missing(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+
+    _write_json(
+        reports_root / "2026-04-18" / "trading_plan_default.json",
+        {
+            "diagnostics": {
+                "signal_homogeneity": {
+                    "facts_only": True,
+                    "trader_count": 4,
+                    "symbol_count_by_trader": {
+                        "stable": 1,
+                        "trend": 1,
+                        "opportunistic": 1,
+                        "explorer": 1,
+                    },
+                }
+            }
+        },
+    )
+
+    report = generate_fix_jiaqiang_stage1_rootcause_report(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        reports_root=reports_root,
+        write=False,
+    )
+
+    homogeneity_section = report["homogeneity_section"]
+    history_summary = homogeneity_section["signal_homogeneity_history_summary"]
+
+    assert homogeneity_section["latest_signal_homogeneity_source"] == "formal_team_plan_diagnostics"
+    assert history_summary["latest_full_trader_sample_path"].endswith("2026-04-18/trading_plan_default.json")
+    assert history_summary["latest_full_trader_sample"]["source"] == "formal_team_plan_diagnostics"
+    assert history_summary["latest_full_trader_sample"]["source_scope"] == "official_team_plan"
 
 
 def test_rootcause_report_ignores_pre_epoch_formal_history(tmp_path: Path) -> None:

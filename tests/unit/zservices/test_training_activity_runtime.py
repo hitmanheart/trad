@@ -250,3 +250,52 @@ def test_list_active_training_tasks_prunes_running_batch_when_child_manifest_com
     path = Path("runtime_data/tmp/active_training_tasks.json")
     assert path.exists()
     assert '"tasks": {}' in path.read_text(encoding="utf-8")
+
+
+def test_list_active_training_tasks_prunes_older_overlapping_running_batch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "zservices.training.training_activity_runtime._are_all_rl_batch_locks_free",
+        lambda targets: False,
+    )
+    batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    older_batch_path = batch_dir / "batch_older.json"
+    newer_batch_path = batch_dir / "batch_newer.json"
+    older_batch_path.write_text('{"status":"running","results_by_trader_type":{}}\n', encoding="utf-8")
+    newer_batch_path.write_text('{"status":"running","results_by_trader_type":{}}\n', encoding="utf-8")
+
+    upsert_active_training_task(
+        job_key="rl_formal_training",
+        task_id="batch_older",
+        payload={
+            "status": "running",
+            "targets": ["trend"],
+            "started_at_utc": "2026-03-23T09:00:00Z",
+            "updated_at_utc": "2026-03-23T09:00:00Z",
+            "result_path": str(older_batch_path.as_posix()),
+        },
+    )
+    upsert_active_training_task(
+        job_key="rl_formal_training",
+        task_id="batch_newer",
+        payload={
+            "status": "running",
+            "targets": ["trend"],
+            "started_at_utc": "2026-03-23T09:05:00Z",
+            "updated_at_utc": "2026-03-23T09:05:00Z",
+            "result_path": str(newer_batch_path.as_posix()),
+        },
+    )
+
+    rows = list_active_training_tasks()
+
+    assert len(rows) == 1
+    assert rows[0]["task_id"] == "batch_newer"
+    path = Path("runtime_data/tmp/active_training_tasks.json")
+    payload = path.read_text(encoding="utf-8")
+    assert "batch_newer" in payload
+    assert "batch_older" not in payload

@@ -49,7 +49,7 @@
 ## 3) 关键 SSOT / 产物对照（你用这些文件验收“是不是已落地”）
 
 - 当日交易计划（最终 team plan 的证据）
-  - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_default.json`
+  - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_final.json`
   - 你关心的字段（示例路径）：
     - `diagnostics.arbitration_weights.weights`：各 trader 的归一化投票份额（总和=1）
     - `diagnostics.trading_policy`：TradingPolicy 的证据、参数与执行结果（facts-only）

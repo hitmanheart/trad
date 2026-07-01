@@ -334,7 +334,7 @@ def test_generate_profit_path_diagnostics_reads_final_only_formal_plan(tmp_path:
     )
 
     assert payload["status"] == "ok"
-    assert payload["source_refs"]["trading_plan_default"].endswith("/trading_plan_final.json")
+    assert payload["source_refs"]["formal_team_plan"].endswith("/trading_plan_final.json")
 
 
 def test_profit_path_diagnostics_can_write_scene_without_global_last(tmp_path: Path) -> None:
@@ -763,7 +763,7 @@ def test_generate_profit_path_diagnostics_replay_scene_prefers_replay_plan_root_
     assert payload["results"]["trader_style_authenticity"]["rows"][0]["trader_type"] == "stable"
     assert payload["results"]["seat_capacity_pressure"]["rows"][0]["projection_loss_status"] == "seat_blocking_new_candidates"
     assert payload["results"]["seat_capacity_pressure"]["aggregate"]["total_dropped_ranked_symbol_count"] == 2
-    assert payload["source_refs"]["trading_plan_default"].endswith(
+    assert payload["source_refs"]["formal_team_plan"].endswith(
         "runtime_data/production_aligned_replay_generated_plans/demo_fp/2026-04-03/trading_plan_default.json"
     )
 

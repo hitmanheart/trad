@@ -7,6 +7,7 @@ import tools.run_rl_periodic_scratch_challenger as m
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools.run_rl_periodic_scratch_challenger import (
     _build_compare_baseline_completion_payload,
+    _build_curriculum_schedule_override_forbidden_payload,
     _build_compare_baseline_mismatch_payload,
     _build_explicit_compare_baseline_forbidden_payload,
     _build_periodic_scratch_challenger_schedule,
@@ -548,6 +549,43 @@ def test_build_explicit_compare_baseline_forbidden_payload_blocks_same_day_mappi
     assert out["explicit_compare_baseline_run_id_by_trader"] == "stable=rl_stable_same_day"
 
 
+def test_build_curriculum_schedule_override_forbidden_payload_blocks_longcycle_override() -> None:
+    out = _build_curriculum_schedule_override_forbidden_payload(
+        traders=["trend"],
+        base_schedule={
+            "trend": {
+                "window_days": 80,
+                "recent_adaptation_window_days": 30,
+                "current_market_window_days": 30,
+            }
+        },
+        schedule_overrides_by_trader={
+            "trend": {
+                "window_days": 365,
+                "recent_adaptation_window_days": 120,
+                "current_market_window_days": 60,
+            }
+        },
+        algo_overrides_source={
+            "source_type": "algo_overrides_json",
+            "algo_overrides_json": "/app/runtime_data/tmp/rl_research_overrides/trend_longcycle.json",
+        },
+    )
+
+    assert isinstance(out, dict)
+    assert out["reason"] == "curriculum_schedule_override_forbidden_for_periodic_scratch_challenger"
+    assert out["source_type"] == "algo_overrides_json"
+    forbidden = out["forbidden"]
+    assert isinstance(forbidden, list)
+    assert forbidden[0]["trader_type"] == "trend"
+    conflict_keys = [row["key"] for row in forbidden[0]["conflicting_curriculum_overrides"]]
+    assert conflict_keys == [
+        "window_days",
+        "recent_adaptation_window_days",
+        "current_market_window_days",
+    ]
+
+
 def test_build_explicit_compare_baseline_forbidden_payload_allows_same_day_evidence_manifest(
     tmp_path: Path,
     monkeypatch,
@@ -891,6 +929,77 @@ def test_main_dry_run_does_not_override_last_report_pointer(tmp_path: Path, monk
     assert json.loads(last_path.read_text(encoding="utf-8")) == last_payload
     report_files = list(tmp_root.glob("*.json"))
     assert report_files
+
+
+def test_main_blocks_curriculum_schedule_override_for_periodic_challenger(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    tmp_root = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
+    last_path = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger_last.json"
+    base_schedule_path = repo_root / "config" / "training_schedule.json"
+    overrides_path = repo_root / "runtime_data" / "tmp" / "rl_research_overrides" / "trend_longcycle.json"
+    base_schedule_path.parent.mkdir(parents=True, exist_ok=True)
+    overrides_path.parent.mkdir(parents=True, exist_ok=True)
+    base_schedule_path.write_text(
+        json.dumps(
+            {
+                "trend": {
+                    "formal_repeat_runs": 2,
+                    "disable_incumbent_continue": False,
+                    "window_days": 80,
+                    "recent_adaptation_window_days": 30,
+                    "current_market_window_days": 30,
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    overrides_path.write_text(
+        json.dumps(
+            {
+                "trend": {
+                    "schedule_overrides": {
+                        "window_days": 365,
+                        "recent_adaptation_window_days": 120,
+                        "current_market_window_days": 60,
+                    }
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(m, "_TMP_ROOT", tmp_root)
+    monkeypatch.setattr(m, "_LAST_PATH", last_path)
+    monkeypatch.setattr(m, "_INCUMBENT_REGISTRY_PATH", repo_root / "runtime_data" / "trader_rl_incumbent_registry.json")
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_periodic_scratch_challenger.py",
+            "--base-schedule-path",
+            str(base_schedule_path),
+            "--trader-types",
+            "trend",
+            "--algo-overrides-json",
+            str(overrides_path),
+            "--dry-run",
+        ],
+    )
+
+    rc = m.main()
+
+    assert rc == 2
+    report_files = list(tmp_root.glob("*.json"))
+    assert len(report_files) == 1
+    payload = json.loads(report_files[0].read_text(encoding="utf-8"))
+    assert payload["reason"] == "curriculum_schedule_override_forbidden_for_periodic_scratch_challenger"
+    assert payload["forbidden"][0]["trader_type"] == "trend"
+    assert not last_path.exists()
 
 
 def test_main_real_run_updates_last_report_pointer(tmp_path: Path, monkeypatch) -> None:

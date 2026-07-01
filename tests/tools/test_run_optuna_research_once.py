@@ -191,9 +191,17 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     assert summary["study_tag"] == "rl_band"
     assert summary["best_value"] == 0.2
     assert summary["best_trial_selection_reason"] == "secondary_acceptance_preferred"
+    assert summary["as_of_date"] == "2026-06-22"
     assert summary["curriculum_alignment"]["status"] == "diverged_from_base_schedule"
     assert summary["curriculum_alignment"]["requested_window_days"] == 90
     assert summary["curriculum_alignment"]["base_window_days"] == 80
+    assert summary["compare_contract"]["alignment_mode"] == "formal-current"
+    assert summary["compare_contract"]["fairness_window_days"] == 25
+    assert summary["artifact_namespace"]["scope"] == "optuna_study"
+    assert summary["best_trial_failure_breakdown"]["status"] == "accepted"
+    assert summary["trial_failure_breakdown_summary"]["status_counts"]["completed"] == 2
+    assert summary["trial_failure_breakdown_summary"]["dominant_primary_reason"] == "accepted"
+    assert summary["trial_failure_breakdown_summary"]["reason_tag_counts"]["accepted"] == 2
     assert recorded_overrides[0]["n_epochs"] == 5
     assert "learning_rate" in recorded_overrides[0]
     assert "rl_band" in summary["study_id"]
@@ -229,13 +237,20 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     assert manifest["secondary_acceptance_mode"] == "holding_band_guard_v1"
     assert manifest["study_tag"] == "rl_band"
     assert manifest["write_last_pointer"] is True
+    assert manifest["as_of_date"] == "2026-06-22"
     assert manifest["curriculum_alignment"]["status"] == "diverged_from_base_schedule"
+    assert manifest["compare_contract"]["money_primary_metric"] == "rolling_20d_profitability_after_fee_p50"
+    assert manifest["artifact_namespace"]["scope"] == "optuna_study"
     assert "curriculum_diverged_from_base_schedule" in list(manifest["notes"] or [])
+    assert manifest["trial_failure_breakdown_summary"]["dominant_business_bucket"] == "accepted"
     assert len(trials) == 2
     assert all("training_manifest_path" in row for row in trials)
     assert trials[0]["objective_source"].endswith("rolling_20d_profitability_after_fee_p50")
     assert trials[0]["holding_alignment"]["status"] == "aligned"
     assert trials[0]["secondary_acceptance"]["accepted"] is True
+    assert trials[0]["artifact_namespace"]["scope"] == "optuna_trial"
+    assert trials[0]["compare_contract"]["money_secondary_metric"] == "25d_total_return"
+    assert trials[0]["failure_breakdown"]["business_bucket"] == "accepted"
 
 
 def test_run_optuna_research_once_writes_running_summary_during_active_study(tmp_path: Path, monkeypatch) -> None:
@@ -348,6 +363,8 @@ def test_run_optuna_research_once_writes_running_summary_during_active_study(tmp
     assert running_snapshot["n_trials_requested"] == 2
     assert running_snapshot["completed_trial_count"] >= 1
     assert isinstance(running_snapshot["best_trial"], dict)
+    assert running_snapshot["compare_contract"]["alignment_mode"] == "formal-current"
+    assert running_snapshot["artifact_namespace"]["scope"] == "optuna_study"
 
 
 def test_run_optuna_research_once_prefers_explicit_candidate_file(tmp_path: Path, monkeypatch) -> None:

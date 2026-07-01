@@ -419,6 +419,25 @@ def summarize_training_repeat_results(
     }
 
 
+def resolve_canonical_repeat_result(
+    *,
+    batch_node: dict[str, Any] | None,
+) -> dict[str, Any]:
+    node = batch_node if isinstance(batch_node, dict) else {}
+    result = node.get("result") if isinstance(node.get("result"), dict) else {}
+    repeat_summary = node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {}
+    repeat_results = node.get("repeat_results") if isinstance(node.get("repeat_results"), list) else []
+    best_repeat_run_id = str(repeat_summary.get("best_repeat_run_id") or "").strip()
+    if best_repeat_run_id:
+        for item in repeat_results:
+            if not isinstance(item, dict):
+                continue
+            repeat_result = item.get("result") if isinstance(item.get("result"), dict) else {}
+            if str(repeat_result.get("run_id") or "").strip() == best_repeat_run_id:
+                return dict(repeat_result)
+    return dict(result) if isinstance(result, dict) else {}
+
+
 def _rank_repeat_candidate_report(node: dict[str, Any]) -> tuple[int, int, int, float, float, float, float]:
     metrics = node.get("metrics") if isinstance(node.get("metrics"), dict) else {}
     compare_score = _coerce_float(node.get("compare_score"))

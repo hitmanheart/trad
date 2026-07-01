@@ -68,7 +68,12 @@ def _sum_targets(signals: dict[str, dict[str, Any]]) -> float:
 
 
 def _plan_path(root: Path, side: str, window_end: str) -> Path:
-    return root / f"plans_{side}" / window_end / "trading_plan_default.json"
+    from zservices.trading.trading_plan_generation_shared import (
+        resolve_current_formal_team_plan_path,
+    )
+
+    day_dir = root / f"plans_{side}" / window_end
+    return resolve_current_formal_team_plan_path(day_dir) or (day_dir / "trading_plan_final.json")
 
 
 def _signals_by_symbol(plan: dict[str, Any] | None) -> dict[str, dict[str, Any]]:

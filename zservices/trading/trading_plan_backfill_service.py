@@ -52,7 +52,7 @@ def plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
     day_dir = plan_root / as_of.isoformat()
     if str(trader_type) == "default":
         resolved = resolve_current_formal_team_plan_path(day_dir)
-        return resolved if resolved is not None else (day_dir / "trading_plan_default.json")
+        return resolved if resolved is not None else (day_dir / "trading_plan_final.json")
     return day_dir / f"trading_plan_{trader_type}.json"
 
 

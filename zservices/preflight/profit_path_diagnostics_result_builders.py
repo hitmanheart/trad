@@ -355,7 +355,7 @@ def _build_buy_path_dilution(
         "status": "ready" if rows else "missing",
         "headline": f"已汇总 {len(rows)} 条 symbol 的意图→仓位→执行推进链。"
         if rows
-        else "缺少 trading_plan_default 信号，暂时无法判断买入路径稀释。",
+        else "缺少正式团队计划信号，暂时无法判断买入路径稀释。",
         "aggregate": aggregate,
         "by_trader": by_trader,
         "rows": rows,

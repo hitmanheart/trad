@@ -444,7 +444,11 @@ def _refresh_distribution_t_track_adjustment_after_plan_export(
             "adjustment_status": str(adjustment.get("adjustment_status") or ""),
             "baseline_plan_path": str(adjustment.get("baseline_plan_path") or ""),
             "final_plan_path": str(adjustment.get("final_plan_path") or ""),
-            "default_plan_path_after_apply": str(adjustment.get("default_plan_path_after_apply") or ""),
+            "adopted_formal_plan_path": str(
+                adjustment.get("adopted_formal_plan_path")
+                or adjustment.get("default_plan_path_after_apply")
+                or ""
+            ),
             "adjusted_symbol_count": int(len(list(adjustment.get("adjusted_symbols") or []))),
             "blocked_symbol_count": int(len(list(adjustment.get("blocked_symbols") or []))),
         }
@@ -654,13 +658,28 @@ def _refresh_held_action_formal_candidate_evidence_after_plan_export(
 
 
 def _plan_path_for(plan_dir: str, trader_type: str | None) -> str:
-    name = f"trading_plan_{trader_type}.json" if trader_type else "trading_plan_default.json"
+    if trader_type is None:
+        from zservices.trading.trading_plan_generation_shared import plan_path_for
+
+        return str(plan_path_for(plan_dir, None))
+    name = f"trading_plan_{trader_type}.json"
     return os.path.join(plan_dir, name)
 
 
+def _resolve_current_formal_team_plan_file(plan_dir: str) -> str | None:
+    from zservices.trading.trading_plan_generation_shared import (
+        resolve_current_formal_team_plan_path,
+    )
+
+    resolved = resolve_current_formal_team_plan_path(plan_dir)
+    if resolved is None:
+        return None
+    return str(resolved)
+
+
 def _load_default_plan_inputs_payload(plan_dir: str) -> dict[str, Any] | None:
-    path = _plan_path_for(plan_dir, None)
-    if not os.path.exists(path):
+    path = _resolve_current_formal_team_plan_file(plan_dir)
+    if not path or not os.path.exists(path):
         return None
     try:
         with open(path, encoding="utf-8") as f:
@@ -790,18 +809,20 @@ def _collect_plan_files(
             for tr_type in trader_types:
                 _ensure_exists(_plan_path_for(plan_dir, tr_type))
         else:
-            _ensure_exists(_plan_path_for(plan_dir, "default"))
+            resolved_team_path = _resolve_current_formal_team_plan_file(plan_dir)
+            if resolved_team_path:
+                _ensure_exists(resolved_team_path)
         return plan_files
 
     if trader_types:
-        default_path = _plan_path_for(plan_dir, None)
-        if mode == "force_regenerate" or not os.path.exists(default_path):
+        team_plan_path = _resolve_current_formal_team_plan_file(plan_dir)
+        if mode == "force_regenerate" or not team_plan_path:
             logger.info(
-                "[%s] 先生成 default 计划，为 trader 计划复用统一 seat_state_snapshot "
-                "[mode=%s, trader_type=default, path=%s]",
+                "[%s] 先生成 team 计划，为 per-trader 计划复用统一 seat_state_snapshot "
+                "[mode=%s, trader_type=default, canonical_path=%s]",
                 trace_id,
                 mode,
-                default_path,
+                _plan_path_for(plan_dir, None),
             )
             default_plan_inputs = _build_plan_inputs_default(
                 as_of_date=as_of_date,
@@ -819,7 +840,9 @@ def _collect_plan_files(
                 plan_inputs=default_plan_inputs,
                 prefer_governed_output=bool(prefer_governed_output),
             )
-        _ensure_exists(default_path)
+            team_plan_path = _resolve_current_formal_team_plan_file(plan_dir)
+        if team_plan_path:
+            _ensure_exists(team_plan_path)
         default_plan_payload = _load_default_plan_inputs_payload(plan_dir)
 
         for tr_type in trader_types:
@@ -856,14 +879,14 @@ def _collect_plan_files(
             _ensure_exists(path)
         return plan_files
 
-    path = _plan_path_for(plan_dir, "default")
-    if mode == "force_regenerate" or not os.path.exists(path):
+    path = _resolve_current_formal_team_plan_file(plan_dir)
+    if mode == "force_regenerate" or not path:
         logger.info(
             "[%s] 调用 generate_trading_plan_for_date 生成计划 "
-            "[mode=%s, trader_type=default, path=%s]",
+            "[mode=%s, trader_type=default, canonical_path=%s]",
             trace_id,
             mode,
-            path,
+            _plan_path_for(plan_dir, None),
         )
         plan_inputs = _build_plan_inputs_default(
             as_of_date=as_of_date,
@@ -881,7 +904,9 @@ def _collect_plan_files(
             plan_inputs=plan_inputs,
             prefer_governed_output=bool(prefer_governed_output),
         )
-    _ensure_exists(path)
+        path = _resolve_current_formal_team_plan_file(plan_dir)
+    if path:
+        _ensure_exists(path)
     return plan_files
 
 
@@ -1731,9 +1756,12 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
             logger=logger,
         )
 
-        # Phase B: ensure team final plan (default) exists as the primary consumable artifact,
+        # Phase B: ensure a current-formal team plan exists as the primary consumable artifact,
         # even when per-trader plans are requested.
-        if trader_types and _plan_path_for(plan_dir, None) not in plan_files:
+        resolved_team_plan_path = _resolve_current_formal_team_plan_file(plan_dir)
+        if trader_types and (
+            not resolved_team_plan_path or resolved_team_plan_path not in plan_files
+        ):
             default_files = _collect_plan_files(
                 plan_dir=plan_dir,
                 mode=str(mode),
@@ -1949,13 +1977,12 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
             )
             plan_summary_for_gate = _build_plan_summary_for_gate(plan_files=plan_files)
             svc = TradeGateService(gate_version_id=gate_version_id)
+            resolved_team_plan_path = _resolve_current_formal_team_plan_file(plan_dir)
             decision = svc.decide(
                 as_of_date=str(as_of_date),
                 trader_type=(
                     "default"
-                    if any(
-                        os.path.basename(p) == "trading_plan_default.json" for p in plan_files
-                    )
+                    if resolved_team_plan_path and resolved_team_plan_path in plan_files
                     else str((trader_types or ["default"])[0])
                 ),
                 selected_symbols=list(selected_symbols or []),

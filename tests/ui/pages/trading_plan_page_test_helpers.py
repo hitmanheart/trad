@@ -40,7 +40,7 @@ def prepare_generation_case(tmp_path: Path) -> tuple[Path, Path]:
     snapshot_path = tmp_path / "runtime_data" / "stock_selection_history" / "2026-01-07_stock_selection_by_trader.json"
     write_text(snapshot_path, "{}")
     write_json(
-        plan_root / "2026-01-07" / "trading_plan_default.json",
+        plan_root / "2026-01-07" / "trading_plan_final.json",
         {
             "plan_metadata": {"as_of_date": "2026-01-07", "trader_type": "default"},
             "trading_plan": {"orders": [], "status": "no_signals", "reason": "test"},

@@ -16,12 +16,11 @@ from zservices.trading.trading_plan_generation_shared import (
     FORMAL_FINAL_PLAN_FILE,
     FORMAL_GOVERNED_FINAL_PLAN_FILE,
     describe_workflow_plan_file,
+    formal_team_plan_file_candidates,
     formal_team_plan_path,
     is_canonical_default_team_plan,
-    iter_official_historical_team_plan_paths,
     positive_min,
     resolve_current_formal_team_plan_path,
-    resolve_existing_formal_team_plan_path,
     resolve_governance_cap_factor,
     resolve_workflow_visible_formal_team_plan_path,
     safe_float,
@@ -36,9 +35,9 @@ def test_describe_workflow_plan_file_prioritizes_formal_three_file_semantics() -
     final_desc = describe_workflow_plan_file(FORMAL_FINAL_PLAN_FILE)
     baseline_desc = describe_workflow_plan_file(FORMAL_BASELINE_PLAN_FILE)
 
-    assert default_desc["role"] == "formal_default_entry"
+    assert default_desc["role"] == "legacy_official_sample"
     assert default_desc["sort_priority"] == 2
-    assert "正式入口" in str(default_desc["display_label"])
+    assert "历史兼容" in str(default_desc["display_label"])
 
     assert final_desc["role"] == "final"
     assert final_desc["sort_priority"] == 0
@@ -66,23 +65,33 @@ def test_describe_workflow_plan_file_keeps_governed_and_legacy_roles_distinct() 
     assert "per-trader" in str(trader_desc["display_label"])
 
 
-def test_resolve_existing_formal_team_plan_path_prefers_default_entry(tmp_path: Path) -> None:
+def test_resolve_workflow_visible_formal_team_plan_path_prefers_canonical_final(tmp_path: Path) -> None:
     plan_dir = tmp_path / "2026-06-02"
     plan_dir.mkdir(parents=True, exist_ok=True)
     (plan_dir / FORMAL_FINAL_PLAN_FILE).write_text(json.dumps({"kind": "final"}), encoding="utf-8")
     (plan_dir / FORMAL_DEFAULT_PLAN_FILE).write_text(json.dumps({"kind": "default"}), encoding="utf-8")
     (plan_dir / FORMAL_BASELINE_PLAN_FILE).write_text(json.dumps({"kind": "baseline"}), encoding="utf-8")
 
-    resolved = resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+    resolved = resolve_workflow_visible_formal_team_plan_path(plan_dir)
 
     assert resolved is not None
-    assert resolved.name == FORMAL_DEFAULT_PLAN_FILE
+    assert resolved.name == FORMAL_FINAL_PLAN_FILE
 
 
 def test_resolve_current_formal_team_plan_path_excludes_baseline_only(tmp_path: Path) -> None:
     plan_dir = tmp_path / "2026-06-03"
     plan_dir.mkdir(parents=True, exist_ok=True)
     (plan_dir / FORMAL_BASELINE_PLAN_FILE).write_text(json.dumps({"kind": "baseline"}), encoding="utf-8")
+
+    resolved = resolve_current_formal_team_plan_path(plan_dir)
+
+    assert resolved is None
+
+
+def test_resolve_current_formal_team_plan_path_ignores_legacy_default_only(tmp_path: Path) -> None:
+    plan_dir = tmp_path / "2026-06-03"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / FORMAL_DEFAULT_PLAN_FILE).write_text(json.dumps({"kind": "legacy_default"}), encoding="utf-8")
 
     resolved = resolve_current_formal_team_plan_path(plan_dir)
 
@@ -100,6 +109,15 @@ def test_resolve_workflow_visible_formal_team_plan_path_accepts_baseline_only(tm
     assert resolved.name == FORMAL_BASELINE_PLAN_FILE
 
 
+def test_formal_team_plan_file_candidates_keep_final_first_and_legacy_default_after_it() -> None:
+    assert formal_team_plan_file_candidates() == [FORMAL_FINAL_PLAN_FILE, FORMAL_DEFAULT_PLAN_FILE]
+    assert formal_team_plan_file_candidates(include_baseline=True) == [
+        FORMAL_FINAL_PLAN_FILE,
+        FORMAL_DEFAULT_PLAN_FILE,
+        FORMAL_BASELINE_PLAN_FILE,
+    ]
+
+
 def test_resolve_current_formal_team_plan_path_governed_reads_governed_final_only(tmp_path: Path) -> None:
     plan_dir = tmp_path / "2026-06-05"
     plan_dir.mkdir(parents=True, exist_ok=True)
@@ -114,24 +132,40 @@ def test_resolve_current_formal_team_plan_path_governed_reads_governed_final_onl
     assert resolved.name == FORMAL_GOVERNED_FINAL_PLAN_FILE
 
 
-def test_iter_official_historical_team_plan_paths_filters_by_epoch_and_accepts_final_only(tmp_path: Path) -> None:
-    old_dir = tmp_path / "2026-06-17"
-    new_dir = tmp_path / "2026-06-18"
-    old_dir.mkdir(parents=True, exist_ok=True)
-    new_dir.mkdir(parents=True, exist_ok=True)
-    (old_dir / FORMAL_DEFAULT_PLAN_FILE).write_text(json.dumps({"kind": "old"}), encoding="utf-8")
-    (new_dir / FORMAL_FINAL_PLAN_FILE).write_text(json.dumps({"kind": "new"}), encoding="utf-8")
+def test_legacy_default_only_sample_still_resolves_via_file_candidates(tmp_path: Path) -> None:
+    legacy_dir = tmp_path / "2026-06-17"
+    final_only_dir = tmp_path / "2026-06-18"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    final_only_dir.mkdir(parents=True, exist_ok=True)
+    (legacy_dir / FORMAL_DEFAULT_PLAN_FILE).write_text(json.dumps({"kind": "legacy_default"}), encoding="utf-8")
+    (final_only_dir / FORMAL_FINAL_PLAN_FILE).write_text(json.dumps({"kind": "final_only"}), encoding="utf-8")
 
-    resolved = iter_official_historical_team_plan_paths(tmp_path, min_as_of_date="2026-06-18")
+    def _resolve(plan_dir: Path) -> Path | None:
+        for name in formal_team_plan_file_candidates():
+            candidate = plan_dir / name
+            if candidate.exists():
+                return candidate
+        return None
 
-    assert [path.name for path in resolved] == [FORMAL_FINAL_PLAN_FILE]
-    assert resolved[0].parent.name == "2026-06-18"
+    legacy = _resolve(legacy_dir)
+    final_only = _resolve(final_only_dir)
+
+    assert legacy is not None
+    assert legacy.name == FORMAL_DEFAULT_PLAN_FILE
+    assert final_only is not None
+    assert final_only.name == FORMAL_FINAL_PLAN_FILE
 
 
 def test_formal_team_plan_path_governed_points_to_governed_final(tmp_path: Path) -> None:
     resolved = formal_team_plan_path(tmp_path, governed=True)
 
     assert resolved.name == FORMAL_GOVERNED_FINAL_PLAN_FILE
+
+
+def test_formal_team_plan_path_default_points_to_canonical_final(tmp_path: Path) -> None:
+    resolved = formal_team_plan_path(tmp_path, governed=False)
+
+    assert resolved.name == FORMAL_FINAL_PLAN_FILE
 
 
 def test_shared_numeric_helpers_keep_generate_evidence_semantics() -> None:

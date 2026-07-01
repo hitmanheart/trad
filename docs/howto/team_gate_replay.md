@@ -23,7 +23,7 @@
 - 产物（SSOT）
   - 计划输出（按日）
     - 交易计划文件读法统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
-    - 这里默认只把 `trading_plan_default.json` 当正式入口文件来引用，不在本文重复定义 current formal / workflow-visible 边界
+    - 这里后文若提到 `trading_plan_default.json`，默认都应理解为“official historical legacy 样本示例”；current formal canonical 主读口固定优先视为 `trading_plan_final.json`，不在本文重复定义 current formal / workflow-visible 边界
     - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_{stable,trend,opportunistic,explorer}.json`
   - 离线评估（周度证据）
     - `runtime_data/trading_plan_offline_eval_last.json`（+ `runtime_data/trading_plan_offline_eval_history/*`）
@@ -32,7 +32,7 @@
 
 - 关键观测字段（避免"看了但不知道看什么"）
   - default/team 正式入口的 diagnostics：
-    - `trading_plan_default.json.diagnostics.team_gate`
+    - resolved current formal team plan 的 `diagnostics.team_gate`
       - `scope=default_team_only`（只影响 default/team 融合；不改 per-trader 计划）
       - `weights_by_trader`（最终融合权重）
       - `weights_source_mode`（权重来源：disabled/carry_forward/offline_eval_applied/...）

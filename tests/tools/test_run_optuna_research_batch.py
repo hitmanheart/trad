@@ -21,6 +21,21 @@ def _child_summary(
     selection_artifact_path: str = "",
 ) -> dict:
     holding_status = "aligned" if aligned else "shorter_than_style_band"
+    failure_breakdown = (
+        {
+            "status": "accepted",
+            "primary_reason": "accepted",
+            "business_bucket": "accepted",
+            "reason_tags": ["accepted"],
+        }
+        if aligned
+        else {
+            "status": "blocked",
+            "primary_reason": "holding_alignment_shorter_than_style_band",
+            "business_bucket": "style_alignment",
+            "reason_tags": ["holding_alignment_shorter_than_style_band"],
+        }
+    )
     return {
         "status": "completed",
         "study_id": f"optuna_{trader}_demo",
@@ -44,6 +59,17 @@ def _child_summary(
                 "status": holding_status,
                 "primary_style_band": "band_20d",
             },
+        },
+        "best_trial_failure_breakdown": failure_breakdown,
+        "compare_contract": {
+            "alignment_mode": "formal-current",
+            "fairness_window_days": 25,
+            "money_primary_metric": "rolling_20d_profitability_after_fee_p50",
+        },
+        "artifact_namespace": {
+            "scope": "optuna_study",
+            "study_id": f"optuna_{trader}_demo",
+            "trader_type": trader,
         },
     }
 
@@ -144,7 +170,13 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     assert summary["aggregate"]["quality_gate_passed_count"] == 2
     assert summary["aggregate"]["best_value_by_trader"]["stable"] == 0.11
     assert summary["aggregate"]["holding_alignment_status_by_trader"]["trend"] == "shorter_than_style_band"
+    assert summary["aggregate"]["best_trial_failure_primary_reason_counts"]["accepted"] == 1
+    assert summary["aggregate"]["best_trial_failure_bucket_counts"]["style_alignment"] == 1
+    assert summary["best_trial_failure_breakdown_summary"]["dominant_primary_reason"] == "accepted"
+    assert summary["best_trial_failure_breakdown_summary"]["by_trader"]["trend"]["business_bucket"] == "style_alignment"
     assert summary["curriculum_alignment"]["status"] == "diverged_from_base_schedule"
+    assert summary["compare_contract"]["alignment_mode"] == "formal-current"
+    assert summary["artifact_namespace"]["scope"] == "optuna_batch"
     assert "rl_batch" in summary["batch_id"]
     assert len(summary["trader_runs"]) == 2
 
@@ -176,9 +208,13 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     assert persisted["aggregate"]["aligned_best_trial_count"] == 1
     assert persisted["param_section_resolution"]["status"] == "not_applicable"
     assert persisted["curriculum_alignment"]["by_trader"]["stable"]["base_window_days"] == 80
+    assert persisted["compare_contract"]["fairness_window_days"] == 25
+    assert persisted["artifact_namespace"]["scope"] == "optuna_batch"
     assert isinstance(persisted["trace_id"], str)
     assert persisted["request_fingerprint"] == persisted["inputs_fingerprint"]["sha1_12"]
     assert persisted["trader_runs"][0]["requested_child_study_tag"] == persisted["study_tag"]
+    assert persisted["trader_runs"][0]["best_trial_failure_breakdown"]["status"] in {"accepted", "blocked"}
+    assert persisted["best_trial_failure_breakdown_summary"]["dominant_business_bucket"] == "accepted"
     assert str((persisted.get("artifacts") or {}).get("algo_overrides_path") or "").endswith("algo_overrides_by_trader.json")
     assert last_payload["batch_id"] == persisted["batch_id"]
     assert last_payload["_pointer_kind"] == "latest_pointer"

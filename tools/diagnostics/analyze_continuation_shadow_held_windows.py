@@ -285,7 +285,12 @@ def _analyze_sandbox(
         if not structure_by_symbol:
             continue
         breadth = breadth_map.get(str(trade_date))
-        plan_path = round2_plan_root / trade_date / "trading_plan_default.json"
+        from zservices.trading.trading_plan_generation_shared import (
+            resolve_current_formal_team_plan_path,
+        )
+
+        plan_dir = round2_plan_root / trade_date
+        plan_path = resolve_current_formal_team_plan_path(plan_dir) or (plan_dir / "trading_plan_final.json")
         market_ctx = _load_market_ctx(plan_path) if plan_path.exists() else "unknown"
         observations.extend(
             _build_window_row(

@@ -78,7 +78,12 @@ def _summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _formal_bucket_for(plan_root: Path, window_end: str) -> str:
-    path = plan_root / str(window_end) / "trading_plan_default.json"
+    from zservices.trading.trading_plan_generation_shared import (
+        resolve_current_formal_team_plan_path,
+    )
+
+    day_dir = plan_root / str(window_end)
+    path = resolve_current_formal_team_plan_path(day_dir) or (day_dir / "trading_plan_final.json")
     if not path.exists():
         return "missing_plan"
     obj = _read_json(path)

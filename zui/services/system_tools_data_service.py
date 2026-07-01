@@ -1073,8 +1073,13 @@ def _pick_production_replay_sample_plan_path(
 ) -> Path:
     day_dir = Path(str(effective_plan_root)) / str(window_end).strip()
     trader_key = str(trader_type or "default").strip() or "default"
-    filename = "trading_plan_default.json" if trader_key == "default" else f"trading_plan_{trader_key}.json"
-    return day_dir / filename
+    if trader_key == "default":
+        from zservices.trading.trading_plan_generation_shared import (
+            resolve_current_formal_team_plan_path,
+        )
+
+        return resolve_current_formal_team_plan_path(day_dir) or (day_dir / "trading_plan_final.json")
+    return day_dir / f"trading_plan_{trader_key}.json"
 
 
 def build_production_aligned_replay_report_detail(

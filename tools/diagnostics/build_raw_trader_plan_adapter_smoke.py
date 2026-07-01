@@ -17,7 +17,7 @@ from typing import Any
 
 from zservices.trading.trading_plan_generation_shared import (
     describe_workflow_plan_file,
-    resolve_existing_formal_team_plan_path,
+    formal_team_plan_file_candidates,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import (
     _list_plan_days,
@@ -30,6 +30,14 @@ from zservices.trading.trading_plan_offline_evaluation_service import (
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _resolve_readonly_formal_plan_path(plan_dir: Path, *, include_baseline: bool = False) -> Path | None:
+    for name in formal_team_plan_file_candidates(include_baseline=include_baseline):
+        candidate = plan_dir / name
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def _to_float(value: Any) -> float | None:
@@ -193,7 +201,7 @@ def build_formal_resolved_plan_sandbox(
 
     for cur in source_days:
         src_dir = src_root / cur.isoformat()
-        src_path = resolve_existing_formal_team_plan_path(src_dir, include_baseline=True)
+        src_path = _resolve_readonly_formal_plan_path(src_dir, include_baseline=True)
         if src_path is None:
             counts["missing_source"] += 1
             continue
@@ -254,7 +262,7 @@ def build_raw_trader_plan_sandbox(
 
     for cur in source_days:
         src_dir = src_root / cur.isoformat()
-        src_path = resolve_existing_formal_team_plan_path(src_dir, include_baseline=True)
+        src_path = _resolve_readonly_formal_plan_path(src_dir, include_baseline=True)
         if src_path is None:
             counts["missing_source"] += 1
             continue

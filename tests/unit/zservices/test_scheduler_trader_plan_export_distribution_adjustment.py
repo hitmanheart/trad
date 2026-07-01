@@ -3,7 +3,7 @@
 文件名：test_scheduler_trader_plan_export_distribution_adjustment.py
 文件职责：
 - 验证 TRADER_PLAN_EXPORT 可在显式开关下触发 `distribution_t_track` 盘前修订；
-- 验证 formal_active 成功后可按既有 default 入口继续刷新 brief / signals；
+- 验证 formal_active 成功后可按 adopted formal plan 留痕继续刷新 brief / signals；
 - 验证该能力默认关闭，不会隐式改变正式主链。
 """
 
@@ -15,13 +15,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
-from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
-from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 from tests.unit.zservices.trader_plan_export_test_helpers import (
     apply_basic_trader_plan_export_monkeypatches,
     build_trader_plan_export_task,
 )
+from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+from zservices.jobs.data_update_scheduler.task_defs import TaskPriority
 
 
 class _Scheduler:
@@ -150,7 +150,7 @@ def test_execute_trader_plan_export_downgrades_formal_active_without_manual_sign
                 ),
                 "baseline_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
                 "final_plan_path": "reports/trader_plans/2026-05-30/trading_plan_final.json",
-                "default_plan_path_after_apply": (
+                "adopted_formal_plan_path": (
                     "reports/trader_plans/2026-05-30/trading_plan_final.json"
                     if usage_boundary == "formal_active"
                     else "reports/trader_plans/2026-05-30/trading_plan_baseline.json"
@@ -249,7 +249,7 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_man
                 "adjustment_status": "final_applied_formal",
                 "baseline_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
                 "final_plan_path": "reports/trader_plans/2026-05-30/trading_plan_final.json",
-                "default_plan_path_after_apply": "reports/trader_plans/2026-05-30/trading_plan_final.json",
+                "adopted_formal_plan_path": "reports/trader_plans/2026-05-30/trading_plan_final.json",
                 "adjusted_symbols": ["002407.SZ"],
                 "blocked_symbols": [],
             },
@@ -325,7 +325,7 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_aut
                 "adjustment_status": "final_applied_formal",
                 "baseline_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
                 "final_plan_path": "reports/trader_plans/2026-05-30/trading_plan_final.json",
-                "default_plan_path_after_apply": "reports/trader_plans/2026-05-30/trading_plan_final.json",
+                "adopted_formal_plan_path": "reports/trader_plans/2026-05-30/trading_plan_final.json",
                 "adjusted_symbols": ["002407.SZ"],
                 "blocked_symbols": [],
             },

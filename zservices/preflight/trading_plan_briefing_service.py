@@ -429,7 +429,6 @@ def generate_trading_plan_briefing_report(
             "formal_team_plan": formal_plan_path.as_posix(),
             "formal_team_plan_role": str(formal_plan_desc.get("role") or ""),
             "formal_team_plan_label": str(formal_plan_desc.get("display_label") or ""),
-            "trading_plan_default": formal_plan_path.as_posix(),
             "governed_team_plan": governed_plan_path.as_posix() if governed_plan_path.exists() else None,
             "governed_team_plan_role": (
                 str(governed_plan_desc.get("role") or "")

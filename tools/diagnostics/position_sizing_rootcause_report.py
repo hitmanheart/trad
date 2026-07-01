@@ -373,8 +373,14 @@ def generate_position_sizing_rootcause_report(
             item_by_we[we] = it
 
     for we in window_ends:
-        plan_a_path = plan_root_a / str(we) / "trading_plan_default.json"
-        plan_b_path = plan_root_b / str(we) / "trading_plan_default.json"
+        from zservices.trading.trading_plan_generation_shared import (
+            resolve_current_formal_team_plan_path,
+        )
+
+        plan_a_dir = plan_root_a / str(we)
+        plan_b_dir = plan_root_b / str(we)
+        plan_a_path = resolve_current_formal_team_plan_path(plan_a_dir) or (plan_a_dir / "trading_plan_final.json")
+        plan_b_path = resolve_current_formal_team_plan_path(plan_b_dir) or (plan_b_dir / "trading_plan_final.json")
         plan_a = _load_json_dict(plan_a_path)
         plan_b = _load_json_dict(plan_b_path)
         if plan_a is None or plan_b is None:

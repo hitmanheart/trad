@@ -22,7 +22,6 @@ if TYPE_CHECKING:
 from zservices.trading.trading_plan_generation_shared import (
     formal_team_plan_file_candidates,
     resolve_current_formal_team_plan_path,
-    resolve_existing_formal_team_plan_path,
 )
 
 from .context_utils import dedup_keep_order, find_completed_task_metadata

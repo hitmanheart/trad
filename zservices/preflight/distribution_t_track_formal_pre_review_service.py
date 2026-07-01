@@ -4,7 +4,7 @@
 文件职责：
 - 为 `fix-yj-1 -> P3-M1` 生成 `T轨` 的最小正式化前复核只读产物；
 - 读取 `Phase 5` 的 `T轨` 长窗结论，并只读模拟 `formal_candidate / formal_active` 两档边界；
-- 只回答"当前是否具备进入 formal_candidate 的人工复核条件"，不自动切正式 `default`。
+- 只回答"当前是否具备进入 formal_candidate 的人工复核条件"，不自动切 current formal。
 """
 
 from __future__ import annotations
@@ -63,7 +63,11 @@ def _build_preview_summary(payload: dict[str, Any]) -> dict[str, Any]:
     input_artifacts = _safe_dict(payload.get("input_artifacts"))
     reason_summary = [str(item) for item in _safe_list(adjustment.get("reason_summary")) if str(item).strip()]
     baseline_plan_path = str(adjustment.get("baseline_plan_path") or "")
-    default_plan_path_after_apply = str(adjustment.get("default_plan_path_after_apply") or "")
+    adopted_formal_plan_path = str(
+        adjustment.get("adopted_formal_plan_path")
+        or adjustment.get("default_plan_path_after_apply")
+        or ""
+    )
     return {
         "status": str(payload.get("status") or "missing"),
         "usage_boundary": str(payload.get("usage_boundary") or ""),
@@ -72,11 +76,11 @@ def _build_preview_summary(payload: dict[str, Any]) -> dict[str, Any]:
         "blocked_count": int(summary.get("blocked_count") or 0),
         "baseline_plan_path": baseline_plan_path,
         "final_plan_path": str(adjustment.get("final_plan_path") or ""),
-        "default_plan_path_after_apply": default_plan_path_after_apply,
+        "adopted_formal_plan_path": adopted_formal_plan_path,
         "default_kept_on_baseline": bool(
             baseline_plan_path
-            and default_plan_path_after_apply
-            and baseline_plan_path == default_plan_path_after_apply
+            and adopted_formal_plan_path
+            and baseline_plan_path == adopted_formal_plan_path
         ),
         "reason_summary": reason_summary,
         "distribution_risk_fact_path": str(

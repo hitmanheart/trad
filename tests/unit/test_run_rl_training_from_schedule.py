@@ -1752,6 +1752,120 @@ def test_run_serial_trader_training_batches_defaults_repeat_window_to_80_when_re
     assert call_log[0]["window_days"] == 80
 
 
+def test_run_serial_trader_training_batches_uses_best_repeat_as_canonical_result(monkeypatch) -> None:
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    run_ids = ["rl_stable_repeat_1", "rl_stable_repeat_2"]
+
+    def _fake_run_scheduled_trader_rl_training_job(**kwargs):
+        run_id = run_ids.pop(0)
+        return {
+            "success": True,
+            "run_id": run_id,
+            "trader_type": "stable",
+            "artifact_id": f"artifact_for_{run_id}",
+            "manifest_path": f"runtime_data/training_runs/{run_id}/manifest.json",
+            "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
+            "evidence_gate": {"passed": True},
+            "promotion_decision": {"decision": "keep_incumbent"},
+        }
+
+    monkeypatch.setattr(helpers, "run_scheduled_trader_rl_training_job", _fake_run_scheduled_trader_rl_training_job)
+    monkeypatch.setattr(helpers, "build_repeat_search_signature", lambda **kwargs: {"ok": True, **kwargs})
+    monkeypatch.setattr(
+        helpers,
+        "build_repeat_candidate_report_from_training_result",
+        lambda **kwargs: {"stable": {"ok": True}},
+    )
+    monkeypatch.setattr(
+        helpers,
+        "merge_best_repeat_candidate_reports",
+        lambda **kwargs: dict(kwargs.get("candidate_reports") or {}),
+    )
+    monkeypatch.setattr(
+        helpers,
+        "_build_repeat_result_entry",
+        lambda **kwargs: {
+            "repeat_index": int((kwargs.get("repeat_item") or {}).get("repeat_index") or 0),
+            "repeat_selection_mode": str((kwargs.get("repeat_item") or {}).get("repeat_selection_mode") or ""),
+            "result": dict(kwargs.get("result") or {}),
+        },
+    )
+    monkeypatch.setattr(
+        helpers,
+        "_summarize_training_repeat_results",
+        lambda **kwargs: {
+            "best_repeat_run_id": "rl_stable_repeat_2",
+            "repeat_runs_planned": len(kwargs.get("repeat_plan") or []),
+            "repeat_runs_completed": len(kwargs.get("repeat_results") or []),
+        },
+    )
+
+    results = {"results_by_trader_type": {"stable": {"status": "planned"}}}
+    trader_plan_contexts = {
+        "stable": {
+            "planned": {"trader_type": "stable"},
+            "repeat_plan": [
+                {
+                    "repeat_index": 1,
+                    "seed": 42,
+                    "repeat_selection_mode": "new_pool",
+                    "extra_metadata": {"repeat_index": 1},
+                },
+                {
+                    "repeat_index": 2,
+                    "seed": 43,
+                    "repeat_selection_mode": "same_pool",
+                    "extra_metadata": {"repeat_index": 2},
+                },
+            ],
+        }
+    }
+
+    helpers._run_serial_trader_training_batches(
+        traders=["stable"],
+        trader_plan_contexts=trader_plan_contexts,
+        args=SimpleNamespace(dry_run=False),
+        results=results,
+        write_results=lambda: None,
+        publish_active_training_task_update=None,
+    )
+
+    node = (((results.get("results_by_trader_type") or {}).get("stable")) or {})
+    assert str((node.get("result") or {}).get("run_id") or "") == "rl_stable_repeat_2"
+
+
+def test_resolve_batch_input_context_merges_schedule_compare_baseline_map(monkeypatch) -> None:
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    captured: dict[str, object] = {}
+
+    def _fake_build_training_preflight_or_blocked(**kwargs):
+        captured["compare_baseline_map"] = dict(kwargs.get("compare_baseline_map") or {})
+        return {"status": "ready"}, None
+
+    monkeypatch.setattr(helpers, "_latest_snapshot_trade_date_ymd_from_receipts", lambda **kwargs: "")
+    monkeypatch.setattr(helpers, "_ymd_to_iso", lambda ymd: None)
+    monkeypatch.setattr(helpers, "_parse_reuse_selection_mapping", lambda raw, traders: {})
+    monkeypatch.setattr(helpers, "_parse_run_id_mapping", lambda raw, traders, arg_name: {})
+    monkeypatch.setattr(helpers, "_build_training_preflight_or_blocked", _fake_build_training_preflight_or_blocked)
+
+    out = helpers._resolve_batch_input_context(
+        args=_build_args(as_of_date="2026-06-26"),
+        sched={
+            "trend": {
+                "compare_baseline_run_id": "rl_trend_20260630_143434_44086",
+            }
+        },
+        sched_path=Path("config/training_schedule.json"),
+        traders=["trend"],
+        batch_id="batch_ctx_schedule_baseline",
+    )
+
+    assert out["compare_baseline_map"] == {"trend": "rl_trend_20260630_143434_44086"}
+    assert captured["compare_baseline_map"] == {"trend": "rl_trend_20260630_143434_44086"}
+
+
 def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 

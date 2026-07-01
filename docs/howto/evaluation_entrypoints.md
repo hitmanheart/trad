@@ -221,7 +221,7 @@
   - 入口：`generate_paper_trading_last_report(...)`
   - 代表产物：`runtime_data/paper_trading_last.json`
   - 适用场景：观察近实时 / 近期窗口执行健康度与反馈
-  - 关键边界：不替代正式晋级证据；自 `2026-04-19` 起，只有正式 `reports/trader_plans/<date>/trading_plan_default.json` 这份官方入口文件允许把 `trade_history` 回写到 `runtime_data/accounting/account_events.jsonl`。交易计划 current formal / workflow-visible / research-only 的文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；其他 replay/compare/per-trader 目录只生成证据，不写官方账本。
+  - 关键边界：不替代正式晋级证据；自 `2026-04-19` 起，只有正式 `reports/trader_plans/<date>/` 下经 `resolve_current_formal_team_plan_path(...)` 解析到的官方 team/default 计划允许把 `trade_history` 回写到 `runtime_data/accounting/account_events.jsonl`（current formal canonical 主读口固定为 `trading_plan_final.json`；`trading_plan_default.json` 若出现，只能按旧 official historical legacy 样本理解）。交易计划 current formal / workflow-visible / research-only 的文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；其他 replay/compare/per-trader 目录只生成证据，不写官方账本。
 
 - **RL 训练环境**
   - 入口：`zservices/training/rl_training_runtime.py`
@@ -627,7 +627,7 @@
   - `runtime_data/tmp/weekly_s1_s3_readonly_probe_last.json`（+ history；临时诊断，不替代 `trading_plan_brief_last.json` 或 weekly 正式 latest）
 - 口径边界：
   - "off vs shadow/apply"的对照应从 SSOT 报告读取，而不是手工截图/口头结论
-  - team gate 的 diagnostics：`trading_plan_default.json.diagnostics.team_gate`（见 `docs/howto/team_gate_replay.md`）
+  - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（常见文件名可见 `trading_plan_final.json`；兼容别名 `default` 仍可能共存，见 `docs/howto/team_gate_replay.md`）
   - 正式赚钱结论只认：`offline_eval` 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
   - `weekly_s1_s3_readonly_probe` 已降级为临时诊断：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查"brief 已新但 weekly 仍旧"时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。
   - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / profitable_month_ratio_20d` 等补充指标，可以作为"更贴真钱的人话读板"参考；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。
@@ -671,24 +671,24 @@
     - 当前补充说明：`run_rl_manual_compat_training.py` 是当前规范入口；`run_rl_high_budget_training.py` 只是兼容薄壳。相关 `high_budget` 命名沿用旧文件名做兼容，不代表第二条正式训练主链。
   - 历史 UI 指标工具 `advanced_metrics_calculator` / `model_specific_metrics_calculator` 已删除；如果未来要补新指标，必须从 `PerformanceMetrics` 契约一路透传到 `offline_eval`，不能绕主链。
   - Phase 0（组合持仓落地）新增 diagnostics（facts-only；用于"是否生效/为何降级/为何分批"的可读证据）：
-    - `trading_plan_default.json.diagnostics.position_sizing`（仓位上限层：正式只做 `cap / shrink / fail-closed`；默认 enforce 生效；如需先观测可设为 shadow）
+    - resolved current formal team plan 的 `diagnostics.position_sizing`（canonical 常见文件为 `trading_plan_final.json`；`default` 只按兼容别名理解。仓位上限层：正式只做 `cap / shrink / fail-closed`；默认 enforce 生效；如需先观测可设为 shadow）
       - 当前读法补充（2026-06-04）：优先看 `formal_boundary.target_owner_effective=upstream_target_position`、`formal_boundary.behavior_scope_effective=cap_shrink_fail_closed_only`；若显式请求了 `learning_intent_successor_v1` 候选读数，还应继续看到 `formal_boundary.successor_target_candidate_used_for_behavior=false`。人话：仓位层可以压上限、缩仓、证据不足时保守回退，但不再接管正式 target owner。
-    - `trading_plan_default.json.diagnostics.rebalance_scheduler`（分批执行器：今日推进多少；默认 enforce 生效；如需先观测可设为 shadow）
+    - resolved current formal team plan 的 `diagnostics.rebalance_scheduler`（分批执行器：今日推进多少；默认 enforce 生效；如需先观测可设为 shadow）
       - 当前读法补充（2026-06-10）：即使显式请求 `learning_intent_successor_v1` 做隔离 compare / diagnostics，`per_symbol[*].target_position_source` 也应继续读成 `upstream_final_target_position`；历史 `upstream_final_target_position_fallback` 只作旧产物兼容。人话：调度层今天推进的是上游已治理后的安全目标，successor 在这里最多只负责 `local_urgency_before_rebalance_scheduler` 的推进速度，不再接管正式 target owner。
       - 来源命名补充（2026-06-08）：正式新计划里若看到 `local_intended_target_position_source / local_urgency_source / learning_intent_behavior_source = learning_intent_independent_producer_shadow_v1`，应读成"正式当前使用的本地学习意图主读口"；旧 `learning_intent_successor_v1` 主要留给历史计划兼容或隔离候选模式。人话：正式计划现在读的是独立影子生产者给出的学习意图，不是 successor 在主链里直接接管。
-    - `trading_plan_default.json.diagnostics.degradation_events`（降级事件汇总，人话：哪些能力没生效/为何；禁止悄悄降级）
-    - `trading_plan_default.json.diagnostics.trading_policy.thresholds.entry_threshold_behavior` 当前只允许作为 diagnostics/readback 预览；正式 `apply_trading_policy` 可以继续记录"按旧规则本会挡掉哪些新买入"，但不得再据此把 upstream 已给出的新开仓 `target_position` 直接清零。人话：这条入场门槛现在只旁观留痕，不再直接替正式计划卡买入。
-    - `trading_plan_default.json.diagnostics.trading_policy.thresholds.take_profit_ladder_behavior` 当前只允许作为 diagnostics/readback 预览；正式 `apply_trading_policy` 可以继续记录"按旧规则本会对哪些浮盈持仓做统一减仓"，但不得再据此改写 held winner 的正式 `target_position`。人话：这条统一止盈分批卖现在只旁观留痕，不再直接替正式计划提前卖赢家。
-    - `trading_plan_default.json.diagnostics.trading_policy.budgets.gross_exposure_cap_strategy` 当前应读成"总暴露硬上限怎么中性裁剪"，不是"账户层按分数重新挑票"。优先看 `mode=within_cap | proportional_buy_delta_compress | proportional_rescale_after_sells_base`；人话：先尊重已签字卖出/减仓，再按比例压缩买入增量；如果连卖后底座都超限，就统一比例缩仓。
-    - `trading_plan_default.json.diagnostics.trading_policy.budgets.reserve_release` 当前只允许作为 diagnostics/readback 预览；即使研究配置里还带历史 `reserve_release_extra_gross_exposure_by_risk`，正式 `apply_trading_policy` 也不得再用它抬高正式 `target_gross_exposure_after_policy_cash`。人话：最后一档现金缓冲释放现在只允许旁观留痕，不再直接替正式计划加仓。
-    - `trading_plan_default.json.diagnostics.trading_policy.budgets.exposure_entry_score_curve` 当前只允许作为 diagnostics/readback 预览；即使配置里还带历史 `exposure_entry_score_curve_by_risk`，正式 `apply_trading_policy` 也不得再用它改写 `target_position`。人话：这条高仓位买入门槛曲线现在只允许旁观留痕，不再直接卡正式买入。
+    - resolved current formal team plan 的 `diagnostics.degradation_events`（降级事件汇总，人话：哪些能力没生效/为何；禁止悄悄降级）
+    - resolved current formal team plan 的 `diagnostics.trading_policy.thresholds.entry_threshold_behavior` 当前只允许作为 diagnostics/readback 预览；正式 `apply_trading_policy` 可以继续记录"按旧规则本会挡掉哪些新买入"，但不得再据此把 upstream 已给出的新开仓 `target_position` 直接清零。人话：这条入场门槛现在只旁观留痕，不再直接替正式计划卡买入。
+    - resolved current formal team plan 的 `diagnostics.trading_policy.thresholds.take_profit_ladder_behavior` 当前只允许作为 diagnostics/readback 预览；正式 `apply_trading_policy` 可以继续记录"按旧规则本会对哪些浮盈持仓做统一减仓"，但不得再据此改写 held winner 的正式 `target_position`。人话：这条统一止盈分批卖现在只旁观留痕，不再直接替正式计划提前卖赢家。
+    - resolved current formal team plan 的 `diagnostics.trading_policy.budgets.gross_exposure_cap_strategy` 当前应读成"总暴露硬上限怎么中性裁剪"，不是"账户层按分数重新挑票"。优先看 `mode=within_cap | proportional_buy_delta_compress | proportional_rescale_after_sells_base`；人话：先尊重已签字卖出/减仓，再按比例压缩买入增量；如果连卖后底座都超限，就统一比例缩仓。
+    - resolved current formal team plan 的 `diagnostics.trading_policy.budgets.reserve_release` 当前只允许作为 diagnostics/readback 预览；即使研究配置里还带历史 `reserve_release_extra_gross_exposure_by_risk`，正式 `apply_trading_policy` 也不得再用它抬高正式 `target_gross_exposure_after_policy_cash`。人话：最后一档现金缓冲释放现在只允许旁观留痕，不再直接替正式计划加仓。
+    - resolved current formal team plan 的 `diagnostics.trading_policy.budgets.exposure_entry_score_curve` 当前只允许作为 diagnostics/readback 预览；即使配置里还带历史 `exposure_entry_score_curve_by_risk`，正式 `apply_trading_policy` 也不得再用它改写 `target_position`。人话：这条高仓位买入门槛曲线现在只允许旁观留痕，不再直接卡正式买入。
     - 离线对照（facts-only；不改生产配置）：`tools/submit_phase0_offline_compare_request.py`（经 scheduler canonical task 生成）
       - 你要看的"数字化原因"：`reason` / `reason_metrics.window_start|window_end|window_trading_days` + `metrics.delta.*`
       - 你要看的"模块是否真的触发"：`artifacts.phase0_effects_on_window_end_plan.position_sizing|rebalance_scheduler`
       - RebalanceScheduler 隔离 A/B：允许显式固定 `position_sizing_mode_off/on=market_regime_position_overlay_v1`，再只切换 `rebalance_scheduler_mode_off/on=static_urgency_v1|learning_intent_successor_v1`；其中 `static_urgency_v1` 是当前正式默认主路径，`learning_intent_successor_v1` 仅用于隔离 compare/diagnostics。2026-06-04 起，independent shadow sample 内的 trader-style profile 也只允许改 urgency，不再改 candidate target。报告同时透传 `metrics.*.turnover / fees_total / slippage_cost_abs / avg_invested_ratio`。人话：只比较"今天推进多少"的执行节奏，不把仓位上限变化混进结论，也不要把候选模式误读成当前正式默认。
       - 账户输入：默认只读正式账户快照；研究扩窗可显式传 `--account-snapshot-root` 指向隔离账户快照根。快照必须有有效资金或持仓上下文，`status=ok` 但现金/总资产/持仓全 0 的空快照不得用于生成研究计划。
   - Phase 1（卖出/减仓证据，先诊断版；不直接影响订单）：
-    - `trading_plan_default.json.diagnostics.exit_policy`（人话：把"建议卖/不卖"的数字化证据先落盘；真正影响交易前必须先做离线对照验证）
+    - resolved current formal team plan 的 `diagnostics.exit_policy`（人话：把"建议卖/不卖"的数字化证据先落盘；真正影响交易前必须先做离线对照验证）
     - 离线对照（facts-only；不改生产配置）：`tools/submit_exit_policy_offline_compare_request.py`（经 scheduler canonical task 生成）
       - 你要看的"数字化原因"：`reason` / `reason_metrics.window_start|window_end|window_trading_days` + `metrics.delta.*`
       - 你要看的"实际是否动过仓位"：`artifacts.exit_policy_effects_on_window_end_plan.exit_policy_flags_on_plan`
