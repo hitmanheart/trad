@@ -91,7 +91,8 @@
   - 当前状态：已验证强正向，已 targeted adopt 到 `opportunistic` 生产。
 - `label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5`
   - 类型：`explorer` 个性标签版本。
-  - 当前状态：已验证强正向，已 targeted adopt 到 `explorer` 生产。
+  - 当前状态：2026-07-02 paired-control 已显示强正向，但尚未 targeted adopt 到 `explorer` 正式生产；当前只能作为待采纳候选与隔离 RL fixed-pool 验证来源。
+  - 2026-07-02 运行时复核：`runtime_data/stock_selector_registry__global.json` 的 explorer current 仍指向 `label_v7_industry_neutral_structural_repair_v1_h5`。因此在正式 adopt 前，不得把强修复确认标签读作线上已生效，也不得把 explorer 当前弱表现简单归因给 RL timesteps。
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式版本读法：以 registry 的 `current` 和 metadata 为准，不以旧 manifest 文件存在状态为准。
@@ -109,7 +110,8 @@
 | `selector_opportunistic_executable_quality_breakout_v1` | `opportunistic` 可执行突破质量标签 | `rejected_do_not_adopt` | 不 adopt；不得按同标签域重复跑 |
 | `selector_opportunistic_front_row_drawdown_guard_v1` | `opportunistic` 前排回撤防守标签 | `rejected_do_not_adopt` | 不 adopt；不作为默认下一假设 |
 | `pair_20260423_selector_opportunistic_style_horizon_weighting_v1_research` | `opportunistic` 多周期风格标签权重 | `per_trader_label_version` | 已 targeted adopt 到 `opportunistic` |
-| `pair_20260423_selector_explorer_repair_horizon_confirmation_v1_priority_repair` | `explorer` 多周期修复确认标签 | `per_trader_label_version` | 已 targeted adopt 到 `explorer` |
+| `pair_20260423_selector_explorer_repair_horizon_confirmation_v1_priority_repair` | `explorer` 多周期修复确认标签 | `per_trader_label_version` | 历史记录显示可进入个性标签候选；2026-07-02 runtime current 未对齐，按待复核处理 |
+| `pair_20260702_explorer_repair_horizon_confirmation_goal` | `explorer` 多周期修复确认标签运行时补证 | `paired_control_positive_rl_fixed_pool_in_progress` | baseline 与 `explorer_label_only_delta` 已补强正向证据；当前只用隔离候选池跑 RL，不自动 adopt |
 | `pair_20260423_selector_stable_compounding_quality_floor_v1_priority_repair` | `stable` 多周期复利收益地板标签 | `per_trader_label_version` | 历史正向；当前正式 stable 已由 S7 替换 |
 | `selector_stable_compounding_consistency_v1` | `stable` 中长复利一致性标签 | `rejected_do_not_adopt` | 不 adopt；不得重复同 preset |
 | `selector_stable_drawdown_aware_compounding_quality_v2` | `stable` 回撤感知复利质量复测 | `mixed_negative_do_not_adopt` | 不 adopt |
@@ -133,7 +135,7 @@
   - `trend_minus_legacy_noise_keep_core_v1`
   - `selector_stable_return_first_compounding_v1`
   - `selector_opportunistic_style_horizon_weighting_v1`
-  - `selector_explorer_repair_horizon_confirmation_v1`
+  - `selector_explorer_repair_horizon_confirmation_v1`：2026-07-02 起已从生产覆盖列表降级为待正式 adopt 候选；若 registry current 仍为 `structural_repair_v1`，不得继续当作已线上生效。
 - 已证伪或不得默认重复的路线：
   - `FScope-S / stable_minus_crash_tail_v2`
   - `FScope-O / FScope-E` 简单删 `amplitude_mean_20d`

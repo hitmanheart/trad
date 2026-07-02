@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from zinfra.logging import get_logger
-from zservices.trading.calendar_service import get_calendar_service
+from zservices.trading.calendar_service import TradingCalendarService, get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
     apply_position_sizing_to_signals,
@@ -102,6 +102,47 @@ def try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _coerce_float(value: object) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        if isinstance(value, str | bytes | bytearray):
+            return float(value)
+        if hasattr(value, "__float__"):
+            return float(value)
+        if hasattr(value, "__index__"):
+            return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None
+
+
+def _to_float(value: object, default: float = 0.0) -> float:
+    coerced = _coerce_float(value)
+    return float(default) if coerced is None else float(coerced)
+
+
+def _to_int(value: object, default: int = 0) -> int:
+    try:
+        if isinstance(value, str | bytes | bytearray):
+            return int(value)
+        if isinstance(value, int):
+            return int(value)
+        if isinstance(value, float):
+            return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+    return int(default)
+
+
 def _dedup_keep_order(values: list[str]) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
@@ -117,16 +158,14 @@ def _dedup_keep_order(values: list[str]) -> list[str]:
 def build_compare_default_plan_inputs(*, snapshot_root: Path, day: str) -> dict[str, Any]:
     snap = _snapshot_path_for(snapshot_root, day=str(day))
     snapshot = try_read_json(snap) or {}
-    selected = [str(x) for x in (snapshot.get("selected_symbols") or []) if str(x)]
+    selected = [str(x) for x in _list_or_empty(snapshot.get("selected_symbols")) if str(x)]
     if not selected:
-        by_trader = snapshot.get("stock_selection_by_trader") if isinstance(snapshot, dict) else {}
-        if isinstance(by_trader, dict):
-            merged: list[str] = []
-            for payload in by_trader.values():
-                if not isinstance(payload, dict):
-                    continue
-                merged.extend([str(x) for x in (payload.get("selected_symbols") or []) if str(x)])
-            selected = _dedup_keep_order(merged)
+        by_trader = _dict_or_empty(snapshot.get("stock_selection_by_trader"))
+        merged: list[str] = []
+        for payload in by_trader.values():
+            payload_dict = _dict_or_empty(payload)
+            merged.extend([str(x) for x in _list_or_empty(payload_dict.get("selected_symbols")) if str(x)])
+        selected = _dedup_keep_order(merged)
 
     snapshot_paths = {
         "runtime_history": str(snap).replace("\\", "/"),
@@ -159,15 +198,9 @@ def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | No
 
 
 def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
-    try:
-        cash = float(snapshot.get("cash") or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        cash = 0.0
-    try:
-        total_value = float(snapshot.get("current_portfolio_value") or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        total_value = 0.0
-    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    cash = _to_float(snapshot.get("cash"))
+    total_value = _to_float(snapshot.get("current_portfolio_value"))
+    positions = _dict_or_empty(snapshot.get("positions"))
     has_position = False
     for row in positions.values():
         try:
@@ -184,9 +217,9 @@ def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
 
 
 def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], source: str) -> dict[str, Any]:
-    cash = float(snapshot.get("cash") or 0.0)
-    total_value = float(snapshot.get("current_portfolio_value") or 0.0)
-    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    cash = _to_float(snapshot.get("cash"))
+    total_value = _to_float(snapshot.get("current_portfolio_value"))
+    positions = _dict_or_empty(snapshot.get("positions"))
     out: dict[str, Any] = {
         "as_of_date": str(snapshot.get("as_of_date") or ""),
         "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
@@ -197,18 +230,18 @@ def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], sou
         "available_cash": float(cash),
         "positions": dict(positions),
         "risk_inputs": {
-            "current_portfolio_value": float(snapshot.get("current_portfolio_value") or 0.0),
-            "peak_portfolio_value": float(snapshot.get("peak_portfolio_value") or 0.0),
-            "day_start_portfolio_value": float(snapshot.get("day_start_portfolio_value") or 0.0),
-            "intraday_peak_portfolio_value": float(snapshot.get("intraday_peak_portfolio_value") or 0.0),
+            "current_portfolio_value": _to_float(snapshot.get("current_portfolio_value")),
+            "peak_portfolio_value": _to_float(snapshot.get("peak_portfolio_value")),
+            "day_start_portfolio_value": _to_float(snapshot.get("day_start_portfolio_value")),
+            "intraday_peak_portfolio_value": _to_float(snapshot.get("intraday_peak_portfolio_value")),
         },
     }
     if isinstance(snapshot.get("seat_ownership_summary"), dict):
-        out["seat_ownership_summary"] = dict(snapshot.get("seat_ownership_summary") or {})
+        out["seat_ownership_summary"] = _dict_or_empty(snapshot.get("seat_ownership_summary"))
     if snapshot.get("seat_ledger_path") is not None or isinstance(snapshot.get("seat_ownership_summary"), dict):
         out["seat_ledger"] = {
             "path": str(snapshot.get("seat_ledger_path") or ""),
-            "summary": dict(snapshot.get("seat_ownership_summary") or {}),
+            "summary": _dict_or_empty(snapshot.get("seat_ownership_summary")),
         }
     return out
 
@@ -297,12 +330,12 @@ def calibration_evidence_for_offline_compare() -> dict[str, Any] | None:
     src = try_read_json(Path("runtime_data/score_return_calibration_last.json"))
     if not isinstance(src, dict):
         return None
-    diag = src.get("diagnostics") if isinstance(src.get("diagnostics"), dict) else {}
+    diag = _dict_or_empty(src.get("diagnostics"))
     if not bool(diag.get("ready_for_paper_enforce")):
         return src
 
     out = copy.deepcopy(src)
-    out_diag = out.get("diagnostics") if isinstance(out.get("diagnostics"), dict) else {}
+    out_diag = _dict_or_empty(out.get("diagnostics"))
     out["diagnostics"] = out_diag
     out_diag["offline_compare_paper_evidence_bridge"] = {
         "status": "enabled",
@@ -316,8 +349,8 @@ def calibration_evidence_for_offline_compare() -> dict[str, Any] | None:
     out_diag["status"] = "success"
     out_diag["reason"] = "offline_compare_paper_evidence_bridge"
     if isinstance(diag.get("paper_samples_by_horizon"), dict):
-        out_diag["samples_by_horizon"] = dict(diag.get("paper_samples_by_horizon") or {})
-    out_diag["ready_horizons"] = list(diag.get("paper_ready_horizons") or [])
+        out_diag["samples_by_horizon"] = _dict_or_empty(diag.get("paper_samples_by_horizon"))
+    out_diag["ready_horizons"] = _list_or_empty(diag.get("paper_ready_horizons"))
     return out
 
 
@@ -396,18 +429,18 @@ def _parse_window_ends(args: argparse.Namespace) -> list[str]:
         path = Path(str(args.window_ends_file))
         if not path.exists():
             raise FileNotFoundError(f"window_ends_file_not_found:{path}")
-        seen: set[str] = set()
-        out: list[str] = []
+        seen_file: set[str] = set()
+        out_file: list[str] = []
         for line in path.read_text(encoding="utf-8").splitlines():
             s = line.strip()
             if not s or s.startswith("#"):
                 continue
             # Allow inline comment: "2026-03-02  # latest"
             token = s.split()[0].strip()
-            if token and token not in seen:
-                seen.add(token)
-                out.append(token)
-        return out
+            if token and token not in seen_file:
+                seen_file.add(token)
+                out_file.append(token)
+        return out_file
     raise RuntimeError("window_end_not_provided")
 
 
@@ -454,10 +487,11 @@ def _validate_position_sizing_mode_compare_plan_roots(*, plan_root_a: Path, plan
 
 
 def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
-    res = rep.get("results") if isinstance(rep.get("results"), dict) else {}
-    blk = res.get(trader_key) if isinstance(res.get(trader_key), dict) else {}
-    cand = blk.get("candidate") if isinstance(blk.get("candidate"), dict) else {}
-    m = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
+    res = _dict_or_empty(rep.get("results"))
+    blk = _dict_or_empty(res.get(trader_key))
+    cand = _dict_or_empty(blk.get("candidate"))
+    m = _dict_or_empty(cand.get("metrics"))
+    cost = _dict_or_empty(cand.get("execution_diagnostics")).get("cost")
     return {
         "success": bool(m.get("success")),
         "reason": m.get("reason"),
@@ -471,26 +505,25 @@ def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
         "window_start": blk.get("window_start"),
         "window_end": blk.get("window_end"),
         "plan_missing_days_count": blk.get("plan_missing_days_count"),
-        "cost": (cand.get("execution_diagnostics") or {}).get("cost") if isinstance(cand.get("execution_diagnostics"), dict) else None,
+        "cost": cost,
     }
 
 
 def _delta(a: object, b: object) -> float | None:
-    try:
-        if a is None or b is None:
-            return None
-        return float(b) - float(a)
-    except (TypeError, ValueError, OverflowError):
+    a_f = _coerce_float(a)
+    b_f = _coerce_float(b)
+    if a_f is None or b_f is None:
         return None
+    return float(b_f) - float(a_f)
 
 
 def _summarize_sizer_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
     plan = try_read_json(plan_path)
     if not isinstance(plan, dict):
         return None
-    diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
-    ps = diag.get("position_sizing") if isinstance(diag.get("position_sizing"), dict) else {}
-    per = ps.get("per_symbol") if isinstance(ps.get("per_symbol"), dict) else {}
+    diag = _dict_or_empty(plan.get("diagnostics"))
+    ps = _dict_or_empty(diag.get("position_sizing"))
+    per = _dict_or_empty(ps.get("per_symbol"))
 
     shrunk = 0
     shrink_ratios: list[float] = []
@@ -543,8 +576,11 @@ def _preflight_evidence() -> dict[str, Any]:
     post_path = Path("runtime_data/position_sizing_posterior_last.json")
     calib = try_read_json(calib_path) or {}
     post = try_read_json(post_path) or {}
-    calib_diag = calib.get("diagnostics") if isinstance(calib.get("diagnostics"), dict) else {}
-    post_diag = post.get("diagnostics") if isinstance(post.get("diagnostics"), dict) else {}
+    calib_diag = _dict_or_empty(calib.get("diagnostics"))
+    post_diag = _dict_or_empty(post.get("diagnostics"))
+    calib_inputs = _dict_or_empty(calib.get("inputs"))
+    post_governed = _dict_or_empty(post.get("governed"))
+    post_governed_diag = _dict_or_empty(post_governed.get("diagnostics"))
     return {
         "calibration": {
             "path": str(calib_path).replace("\\", "/"),
@@ -552,9 +588,9 @@ def _preflight_evidence() -> dict[str, Any]:
             "status": str(calib_diag.get("status") or "missing"),
             "reason": str(calib_diag.get("reason") or ""),
             "ready_for_governed_enforce": bool(calib_diag.get("ready_for_governed_enforce")),
-            "window_end_latest": (calib.get("inputs") or {}).get("window_end_latest") if isinstance(calib.get("inputs"), dict) else None,
-            "n_windows": int(calib_diag.get("n_windows") or 0) if isinstance(calib_diag, dict) else None,
-            "n_samples_total": int(calib_diag.get("n_samples_total") or 0) if isinstance(calib_diag, dict) else None,
+            "window_end_latest": calib_inputs.get("window_end_latest"),
+            "n_windows": _to_int(calib_diag.get("n_windows")),
+            "n_samples_total": _to_int(calib_diag.get("n_samples_total")),
         },
         "posterior": {
             "path": str(post_path).replace("\\", "/"),
@@ -562,10 +598,8 @@ def _preflight_evidence() -> dict[str, Any]:
             "status": str(post_diag.get("status") or "missing"),
             "reason": str(post_diag.get("reason") or ""),
             "ready_for_governed_enforce": bool(post_diag.get("ready_for_governed_enforce")),
-            "window_end_latest": ((post.get("governed") or {}).get("window_end_latest")) if isinstance(post.get("governed"), dict) else None,
-            "n_windows": int(((post.get("governed") or {}).get("diagnostics") or {}).get("n_windows") or 0)
-            if isinstance((post.get("governed") or {}).get("diagnostics"), dict)
-            else None,
+            "window_end_latest": post_governed.get("window_end_latest"),
+            "n_windows": _to_int(post_governed_diag.get("n_windows")),
         },
     }
 
@@ -597,8 +631,8 @@ def _is_fair_replay_plan_for_mode(plan_path: Path, *, mode: str) -> bool:
     plan = try_read_json(plan_path)
     if not isinstance(plan, dict):
         return False
-    diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
-    fair = diag.get("position_sizing_compare_fair_replay") if isinstance(diag.get("position_sizing_compare_fair_replay"), dict) else {}
+    diag = _dict_or_empty(plan.get("diagnostics"))
+    fair = _dict_or_empty(diag.get("position_sizing_compare_fair_replay"))
     if str(fair.get("status") or "") != "success":
         return False
     if str(fair.get("mode_requested") or "") != str(mode):
@@ -609,10 +643,10 @@ def _is_fair_replay_plan_for_mode(plan_path: Path, *, mode: str) -> bool:
 
 
 def baseline_signals_for_position_sizing(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    signals = plan.get("signals") if isinstance(plan.get("signals"), list) else []
-    diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
-    ps = diag.get("position_sizing") if isinstance(diag.get("position_sizing"), dict) else {}
-    per = ps.get("per_symbol") if isinstance(ps.get("per_symbol"), dict) else {}
+    signals = _list_or_empty(plan.get("signals"))
+    diag = _dict_or_empty(plan.get("diagnostics"))
+    ps = _dict_or_empty(diag.get("position_sizing"))
+    per = _dict_or_empty(ps.get("per_symbol"))
     out: dict[str, dict[str, Any]] = {}
     for row in signals:
         if not isinstance(row, dict):
@@ -621,9 +655,9 @@ def baseline_signals_for_position_sizing(plan: dict[str, Any]) -> dict[str, dict
         if not sym:
             continue
         base = None
-        prow = per.get(sym) if isinstance(per.get(sym), dict) else {}
+        prow = _dict_or_empty(per.get(sym))
         for candidate in (
-            prow.get("base_target_position") if isinstance(prow, dict) else None,
+            prow.get("base_target_position"),
             row.get("policy_original_target_position"),
             row.get("original_target_position"),
             row.get("local_intended_target_position_before_position_sizing"),
@@ -647,13 +681,13 @@ def baseline_signals_for_position_sizing(plan: dict[str, Any]) -> dict[str, dict
 
 
 def _vol_evidence_from_plan(plan: dict[str, Any]) -> dict[str, Any] | None:
-    diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
+    diag = _dict_or_empty(plan.get("diagnostics"))
     preview = diag.get("position_sizing_preview") if isinstance(diag.get("position_sizing_preview"), dict) else None
     if isinstance(preview, dict) and preview.get("annualized_volatility_by_symbol"):
         return dict(preview)
 
-    ps = diag.get("position_sizing") if isinstance(diag.get("position_sizing"), dict) else {}
-    per = ps.get("per_symbol") if isinstance(ps.get("per_symbol"), dict) else {}
+    ps = _dict_or_empty(diag.get("position_sizing"))
+    per = _dict_or_empty(ps.get("per_symbol"))
     vols: dict[str, float] = {}
     for sym, row in per.items():
         if not isinstance(row, dict):
@@ -670,13 +704,11 @@ def _vol_evidence_from_plan(plan: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _extract_shares_by_symbol_from_account_config(account_config: dict[str, Any] | None) -> dict[str, float]:
-    positions = account_config.get("positions") if isinstance(account_config, dict) else {}
+    positions = _dict_or_empty(account_config.get("positions") if isinstance(account_config, dict) else None)
     out: dict[str, float] = {}
-    if not isinstance(positions, dict):
-        return out
     for sym_raw, row_raw in positions.items():
         sym = str(sym_raw or "").strip()
-        row = row_raw if isinstance(row_raw, dict) else {}
+        row = _dict_or_empty(row_raw)
         if not sym:
             continue
         for candidate in (row.get("shares"), row.get("shares_total"), row_raw):
@@ -717,8 +749,8 @@ def _build_fair_replay_portfolio_context(
     source_plan: dict[str, Any],
     account_config: dict[str, Any] | None,
 ) -> tuple[dict[str, Any], dict[str, float]]:
-    trading_plan = source_plan.get("trading_plan") if isinstance(source_plan.get("trading_plan"), dict) else {}
-    diagnostics = source_plan.get("diagnostics") if isinstance(source_plan.get("diagnostics"), dict) else {}
+    trading_plan = _dict_or_empty(source_plan.get("trading_plan"))
+    diagnostics = _dict_or_empty(source_plan.get("diagnostics"))
 
     total_value = trading_plan.get("total_value")
     if total_value is None and isinstance(account_config, dict):
@@ -743,13 +775,12 @@ def _build_fair_replay_portfolio_context(
     shares_by_symbol = _extract_shares_by_symbol_from_account_config(account_config)
     if not shares_by_symbol:
         shares_by_symbol = _extract_shares_by_symbol_from_signals(
-            source_plan.get("signals") if isinstance(source_plan.get("signals"), list) else []
+            _list_or_empty(source_plan.get("signals"))
         )
 
     positions_detected = ""
-    port_diag = diagnostics.get("portfolio") if isinstance(diagnostics.get("portfolio"), dict) else {}
-    if isinstance(port_diag, dict):
-        positions_detected = str(port_diag.get("positions_schema_detected") or "")
+    port_diag = _dict_or_empty(diagnostics.get("portfolio"))
+    positions_detected = str(port_diag.get("positions_schema_detected") or "")
 
     positions_weight_view = {
         str(sym): 0.0 for sym, shares in shares_by_symbol.items() if str(sym).strip() and float(shares or 0.0) > 0.0
@@ -784,12 +815,13 @@ def write_fair_replay_position_sizing_plan(
     if not isinstance(src, dict):
         return
 
-    target = copy.deepcopy(src)
-    diagnostics = target.get("diagnostics") if isinstance(target.get("diagnostics"), dict) else {}
+    target: dict[str, Any] = copy.deepcopy(src)
+    diagnostics = _dict_or_empty(target.get("diagnostics"))
     target["diagnostics"] = diagnostics
-    source_diagnostics = src.get("diagnostics") if isinstance(src.get("diagnostics"), dict) else {}
+    source_diagnostics = _dict_or_empty(src.get("diagnostics"))
     signals = baseline_signals_for_position_sizing(src)
-    as_of_date = str(((target.get("plan_metadata") or {}).get("as_of_date")) or source_plan_path.parent.name)
+    plan_metadata = _dict_or_empty(target.get("plan_metadata"))
+    as_of_date = str(plan_metadata.get("as_of_date") or source_plan_path.parent.name)
 
     if signals:
         out_signals, ps_diag = apply_position_sizing_to_signals(
@@ -808,15 +840,10 @@ def write_fair_replay_position_sizing_plan(
             source_plan=src,
             account_config=account_config,
         )
-        risk_hard_limits = (
-            source_diagnostics.get("risk_hard_limits")
-            if isinstance(source_diagnostics.get("risk_hard_limits"), dict)
-            else (
-                (source_diagnostics.get("portfolio") or {}).get("risk_hard_limits")
-                if isinstance(source_diagnostics.get("portfolio"), dict)
-                else None
-            )
-        )
+        portfolio_diagnostics = _dict_or_empty(source_diagnostics.get("portfolio"))
+        risk_hard_limits = _dict_or_empty(source_diagnostics.get("risk_hard_limits"))
+        if not risk_hard_limits:
+            risk_hard_limits = _dict_or_empty(portfolio_diagnostics.get("risk_hard_limits"))
         seat_state_snapshot = None
         if isinstance(account_config, dict):
             try:
@@ -830,8 +857,8 @@ def write_fair_replay_position_sizing_plan(
                     trader_type="default",
                     account_config=account_config,
                     diagnostics={
-                        "team_account_exposure": dict(source_diagnostics.get("team_account_exposure") or {}),
-                        "team_seat_budget": dict(source_diagnostics.get("team_seat_budget") or {}),
+                        "team_account_exposure": _dict_or_empty(source_diagnostics.get("team_account_exposure")),
+                        "team_seat_budget": _dict_or_empty(source_diagnostics.get("team_seat_budget")),
                     },
                     load_json=lambda path: try_read_json(Path(str(path))) if str(path or "").strip() else None,
                 )
@@ -847,7 +874,7 @@ def write_fair_replay_position_sizing_plan(
             risk_hard_limits=dict(risk_hard_limits or {}),
             enable_rebalance=True,
         )
-        diagnostics["executable_orders"] = dict(exec_diag or {})
+        diagnostics["executable_orders"] = _dict_or_empty(exec_diag)
         fair_status = "success"
         fair_reason = "same_trader_signals_repriced_and_orders_rebuilt_by_position_sizing_mode"
     else:
@@ -880,9 +907,9 @@ def write_fair_replay_position_sizing_plan(
         "account_config_source": str((account_config or {}).get("source") or "") or None,
         "facts_only": True,
     }
-    plan = target.get("trading_plan") if isinstance(target.get("trading_plan"), dict) else {}
+    plan = _dict_or_empty(target.get("trading_plan"))
     try:
-        orders_total_value = sum(float((row or {}).get("value") or 0.0) for row in orders)
+        orders_total_value = sum(_to_float(_dict_or_empty(row).get("value")) for row in orders)
     except (TypeError, ValueError, OverflowError):
         orders_total_value = 0.0
     target["trading_plan"] = {
@@ -919,7 +946,7 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
         return None
     if str(prev.get("status") or "") != "ok":
         return None
-    fp_prev = prev.get("inputs_fingerprint") if isinstance(prev.get("inputs_fingerprint"), dict) else {}
+    fp_prev = _dict_or_empty(prev.get("inputs_fingerprint"))
     sha_prev = str(fp_prev.get("sha1_12") or "").strip()
     if sha_prev:
         if sha_prev != str(fp_sha12):
@@ -927,7 +954,7 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
     else:
         # Backward-compatible resume: older history may not have inputs_fingerprint.
         # In that case, compare core inputs fields.
-        inp = prev.get("inputs") if isinstance(prev.get("inputs"), dict) else {}
+        inp = _dict_or_empty(prev.get("inputs"))
 
         def _norm_path(x: object) -> str:
             return str(x or "").strip().replace("\\", "/")
@@ -936,10 +963,8 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
             return str(x or "").strip()
 
         def _norm_f(x: object) -> float:
-            try:
-                return float(x)
-            except (TypeError, ValueError, OverflowError):
-                return float("nan")
+            coerced = _coerce_float(x)
+            return float("nan") if coerced is None else float(coerced)
 
         same = True
         same = same and (_norm_str(inp.get("eval_horizon_trading_days")) == _norm_str(fp_obj.get("eval_horizon_trading_days")))
@@ -960,6 +985,46 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
     return prev
 
 
+def _batch_item_from_result(
+    *,
+    window_end: str,
+    status: str,
+    result: dict[str, Any],
+    duration_sec: float,
+    reason: str | None = None,
+    used_history_path: object | None = None,
+) -> dict[str, Any]:
+    reason_metrics = _dict_or_empty(result.get("reason_metrics"))
+    metrics = _dict_or_empty(result.get("metrics"))
+    metrics_a = _dict_or_empty(metrics.get("a"))
+    metrics_b = _dict_or_empty(metrics.get("b"))
+    artifacts = _dict_or_empty(result.get("artifacts"))
+    item: dict[str, Any] = {
+        "window_end": str(window_end),
+        "status": str(status),
+        "reason": str(reason if reason is not None else result.get("reason") or ""),
+        "delta_total_return": reason_metrics.get("delta_total_return"),
+        "delta_max_drawdown": reason_metrics.get("delta_max_drawdown"),
+        "delta_trade_count": reason_metrics.get("delta_trade_count"),
+        "success_a": metrics_a.get("success"),
+        "success_b": metrics_b.get("success"),
+        "reason_a": metrics_a.get("reason"),
+        "reason_b": metrics_b.get("reason"),
+        "universe_size_a": metrics_a.get("universe_size"),
+        "universe_size_b": metrics_b.get("universe_size"),
+        "plan_coverage_ratio_a": metrics_a.get("plan_coverage_ratio"),
+        "plan_coverage_ratio_b": metrics_b.get("plan_coverage_ratio"),
+        "plan_missing_days_count_a": metrics_a.get("plan_missing_days_count"),
+        "plan_missing_days_count_b": metrics_b.get("plan_missing_days_count"),
+        "duration_sec": float(duration_sec),
+    }
+    if used_history_path is not None:
+        item["used_history_path"] = used_history_path
+    if artifacts.get("out_hist_path") is not None:
+        item["out_hist_path"] = artifacts.get("out_hist_path")
+    return item
+
+
 def _utc_now_ts() -> float:
     return time.time()
 
@@ -970,7 +1035,7 @@ def run_one(
     window_end: str,
     fp_sha12: str,
     fp_obj: dict[str, Any],
-    cal_svc: object,
+    cal_svc: TradingCalendarService,
     plan_cfg: TradingPlanGenerationConfig,
     preflight: dict[str, Any],
     window_days_override: list[str] | None = None,
@@ -1110,18 +1175,20 @@ def run_one(
 
     cost_a = _plan_generation_cost_for_root(plan_root=plan_root_a, days_to_build=list(window_days))
     cost_b = _plan_generation_cost_for_root(plan_root=plan_root_b, days_to_build=list(window_days))
-    plan_generation_cost = {
+    total_planned_build_count = int(cost_a["planned_build_count"]) + int(cost_b["planned_build_count"])
+    max_plan_build_count = _to_int(getattr(args, "max_plan_build_count", 40), 40)
+    plan_generation_cost: dict[str, Any] = {
         "a": dict(cost_a),
         "b": dict(cost_b),
-        "total_planned_build_count": int(cost_a["planned_build_count"]) + int(cost_b["planned_build_count"]),
-        "max_plan_build_count": int(getattr(args, "max_plan_build_count", 40) or 40),
+        "total_planned_build_count": total_planned_build_count,
+        "max_plan_build_count": max_plan_build_count,
         "allow_long_plan_rebuild": bool(getattr(args, "allow_long_plan_rebuild", False)),
         "skip_plan_generation": bool(skip_plan_generation),
         "guard_status": "not_checked",
     }
     if not bool(skip_plan_generation):
-        max_build = int(plan_generation_cost["max_plan_build_count"])
-        total_build = int(plan_generation_cost["total_planned_build_count"])
+        max_build = _to_int(plan_generation_cost.get("max_plan_build_count"), 40)
+        total_build = _to_int(plan_generation_cost.get("total_planned_build_count"))
         if total_build > max_build and not bool(plan_generation_cost["allow_long_plan_rebuild"]):
             plan_generation_cost["guard_status"] = "blocked"
             raise RuntimeError(
@@ -1184,7 +1251,17 @@ def run_one(
         f"delta_total_return={delta_total}; delta_max_drawdown={delta_dd}; delta_trade_count={delta_trades}"
     )
 
-    out = {
+    artifacts: dict[str, Any] = {
+        "window_days_count": int(window_td),
+        "window_start": (str(window_days[0]) if window_days else None),
+        "window_end": (str(window_days[-1]) if window_days else None),
+        "mode_effects_on_window_end_plan": {
+            "a": effects_a,
+            "b": effects_b,
+        },
+        "plan_generation_cost": dict(plan_generation_cost),
+    }
+    out: dict[str, Any] = {
         "schema_version": 1,
         "run_id": str(run_id),
         "generated_at": str(generated_at),
@@ -1224,16 +1301,7 @@ def run_one(
                 "trade_count": delta_trades,
             },
         },
-        "artifacts": {
-            "window_days_count": int(window_td),
-            "window_start": (str(window_days[0]) if window_days else None),
-            "window_end": (str(window_days[-1]) if window_days else None),
-            "mode_effects_on_window_end_plan": {
-                "a": effects_a,
-                "b": effects_b,
-            },
-            "plan_generation_cost": dict(plan_generation_cost),
-        },
+        "artifacts": artifacts,
         "notes": [
             "本报告为 facts-only 离线对照：不触发下单、不改写生产配置。",
             "本工具默认固定 RebalanceScheduler=static_urgency_v1(enforce)，并禁用 ExitPolicy，避免引入隐藏变量。",
@@ -1245,8 +1313,8 @@ def run_one(
     out_hist = OUT_HIST_DIR / f"{window_end}_{run_id}_position_sizing_mode_offline_compare.json"
     safe_write_json(OUT_LAST, out)
     safe_write_json(out_hist, out)
-    out["artifacts"]["out_last_path"] = str(OUT_LAST).replace("\\", "/")
-    out["artifacts"]["out_hist_path"] = str(out_hist).replace("\\", "/")
+    artifacts["out_last_path"] = str(OUT_LAST).replace("\\", "/")
+    artifacts["out_hist_path"] = str(out_hist).replace("\\", "/")
     return out
 
 
@@ -1273,7 +1341,7 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         }
 
     fp_sha12, fp_obj = inputs_fingerprint_sha1_12(args=args)
-    off_eval_cache_key_a = {
+    off_eval_cache_key_a: dict[str, Any] | None = {
         **_build_off_eval_cache_key(
             plan_root=str(args.plan_root_a),
             mode=str(args.mode_a),
@@ -1282,7 +1350,7 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
         )
     }
-    off_eval_cache_key_b = {
+    off_eval_cache_key_b: dict[str, Any] | None = {
         **_build_off_eval_cache_key(
             plan_root=str(args.plan_root_b),
             mode=str(args.mode_b),
@@ -1449,48 +1517,16 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         if is_batch and bool(args.resume):
             prev = _maybe_resume_skip(window_end=we, fp_sha12=fp_sha12, fp_obj=fp_obj)
             if prev is not None:
+                notes = _list_or_empty(prev.get("notes"))
                 items.append(
-                    {
-                        "window_end": we,
-                        "status": "skipped",
-                        "reason": "resume_skip_existing_ok",
-                        "used_history_path": (prev.get("notes") or [""])[-1],
-                        "delta_total_return": (prev.get("reason_metrics") or {}).get("delta_total_return"),
-                        "delta_max_drawdown": (prev.get("reason_metrics") or {}).get("delta_max_drawdown"),
-                        "delta_trade_count": (prev.get("reason_metrics") or {}).get("delta_trade_count"),
-                        # 质量诊断（DataQuality）：用于解释为何有些窗口 delta_* 为 null（典型是计划覆盖不足）。
-                        "success_a": ((prev.get("metrics") or {}).get("a") or {}).get("success")
-                        if isinstance(prev.get("metrics"), dict)
-                        else None,
-                        "success_b": ((prev.get("metrics") or {}).get("b") or {}).get("success")
-                        if isinstance(prev.get("metrics"), dict)
-                        else None,
-                        "reason_a": ((prev.get("metrics") or {}).get("a") or {}).get("reason")
-                        if isinstance(prev.get("metrics"), dict)
-                        else None,
-                        "reason_b": ((prev.get("metrics") or {}).get("b") or {}).get("reason")
-                        if isinstance(prev.get("metrics"), dict)
-                        else None,
-                        "universe_size_a": ((prev.get("metrics") or {}).get("a") or {}).get("universe_size")
-                        if isinstance(prev.get("metrics"), dict)
-                        else None,
-                        "universe_size_b": ((prev.get("metrics") or {}).get("b") or {}).get("universe_size")
-                        if isinstance(prev.get("metrics"), dict)
-                        else None,
-                        "plan_coverage_ratio_a": ((prev.get("metrics") or {}).get("a") or {}).get("plan_coverage_ratio")
-                        if isinstance(prev.get("metrics"), dict)
-                        else None,
-                        "plan_coverage_ratio_b": ((prev.get("metrics") or {}).get("b") or {}).get("plan_coverage_ratio")
-                        if isinstance(prev.get("metrics"), dict)
-                        else None,
-                        "plan_missing_days_count_a": ((prev.get("metrics") or {}).get("a") or {}).get("plan_missing_days_count")
-                        if isinstance(prev.get("metrics"), dict)
-                        else None,
-                        "plan_missing_days_count_b": ((prev.get("metrics") or {}).get("b") or {}).get("plan_missing_days_count")
-                        if isinstance(prev.get("metrics"), dict)
-                        else None,
-                        "duration_sec": 0.0,
-                    }
+                    _batch_item_from_result(
+                        window_end=we,
+                        status="skipped",
+                        result=prev,
+                        duration_sec=0.0,
+                        reason="resume_skip_existing_ok",
+                        used_history_path=notes[-1] if notes else "",
+                    )
                 )
                 LOGGER.info(
                     "batch_progress %s/%s window_end=%s action=skip status=ok reason=resume_hit",
@@ -1523,7 +1559,7 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             if bool(args.print_json) and not is_batch:
                 sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
             else:
-                rm = out.get("reason_metrics") if isinstance(out.get("reason_metrics"), dict) else {}
+                rm = _dict_or_empty(out.get("reason_metrics"))
                 out_last_posix = OUT_LAST.as_posix()
                 summary_line = " ".join(
                     [
@@ -1543,27 +1579,12 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     sys.stdout.write(summary_line + "\n")
 
             items.append(
-                {
-                    "window_end": we,
-                    "status": "ok",
-                    "reason": str(out.get("reason") or ""),
-                    "delta_total_return": (out.get("reason_metrics") or {}).get("delta_total_return"),
-                    "delta_max_drawdown": (out.get("reason_metrics") or {}).get("delta_max_drawdown"),
-                    "delta_trade_count": (out.get("reason_metrics") or {}).get("delta_trade_count"),
-                    # 质量诊断（DataQuality）：用于解释“为何部分窗口 delta_* 为 null”，而不是一句笼统的“样本不足”。
-                    "success_a": ((out.get("metrics") or {}).get("a") or {}).get("success") if isinstance(out.get("metrics"), dict) else None,
-                    "success_b": ((out.get("metrics") or {}).get("b") or {}).get("success") if isinstance(out.get("metrics"), dict) else None,
-                    "reason_a": ((out.get("metrics") or {}).get("a") or {}).get("reason") if isinstance(out.get("metrics"), dict) else None,
-                    "reason_b": ((out.get("metrics") or {}).get("b") or {}).get("reason") if isinstance(out.get("metrics"), dict) else None,
-                    "universe_size_a": ((out.get("metrics") or {}).get("a") or {}).get("universe_size") if isinstance(out.get("metrics"), dict) else None,
-                    "universe_size_b": ((out.get("metrics") or {}).get("b") or {}).get("universe_size") if isinstance(out.get("metrics"), dict) else None,
-                    "plan_coverage_ratio_a": ((out.get("metrics") or {}).get("a") or {}).get("plan_coverage_ratio") if isinstance(out.get("metrics"), dict) else None,
-                    "plan_coverage_ratio_b": ((out.get("metrics") or {}).get("b") or {}).get("plan_coverage_ratio") if isinstance(out.get("metrics"), dict) else None,
-                    "plan_missing_days_count_a": ((out.get("metrics") or {}).get("a") or {}).get("plan_missing_days_count") if isinstance(out.get("metrics"), dict) else None,
-                    "plan_missing_days_count_b": ((out.get("metrics") or {}).get("b") or {}).get("plan_missing_days_count") if isinstance(out.get("metrics"), dict) else None,
-                    "duration_sec": dur,
-                    "out_hist_path": ((out.get("artifacts") or {}).get("out_hist_path") if isinstance(out.get("artifacts"), dict) else None),
-                }
+                _batch_item_from_result(
+                    window_end=we,
+                    status="ok",
+                    result=out,
+                    duration_sec=dur,
+                )
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             dur = float(_utc_now_ts() - t0)

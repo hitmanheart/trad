@@ -54,13 +54,27 @@ def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _dict_list_or_empty(value: object) -> list[dict[str, Any]]:
+    return [dict(x) for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
 def _try_float(x: object) -> float | None:
+    if x is None or x == "":
+        return None
     try:
-        if x is None:
-            return None
-        return float(x)
+        if isinstance(x, str | bytes | bytearray):
+            return float(x)
+        if hasattr(x, "__float__"):
+            return float(x)
+        if hasattr(x, "__index__"):
+            return float(x)
     except (TypeError, ValueError, OverflowError):
         return None
+    return None
 
 
 def _mean(arr: list[float]) -> float | None:
@@ -89,10 +103,8 @@ def _parse_window_ends_file(path: str) -> list[str]:
 
 
 def _pick_baseline(results: list[dict[str, Any]]) -> dict[str, Any] | None:
-    for r in results or []:
-        if not isinstance(r, dict):
-            continue
-        c = r.get("candidate") if isinstance(r.get("candidate"), dict) else {}
+    for r in results:
+        c = _dict_or_empty(r.get("candidate"))
         if (
             _try_float(c.get("cash_shift")) == 0.0
             and _try_float(c.get("turnover_scale")) == 1.0
@@ -105,10 +117,10 @@ def _pick_baseline(results: list[dict[str, Any]]) -> dict[str, Any] | None:
 def _extract_candidate_metrics(row: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(row, dict):
         return None
-    cand = row.get("candidate") if isinstance(row.get("candidate"), dict) else {}
-    mb = row.get("metrics_basic") if isinstance(row.get("metrics_basic"), dict) else {}
-    ex = row.get("execution_diagnostics") if isinstance(row.get("execution_diagnostics"), dict) else {}
-    cash = ex.get("cash_utilization") if isinstance(ex.get("cash_utilization"), dict) else {}
+    cand = _dict_or_empty(row.get("candidate"))
+    mb = _dict_or_empty(row.get("metrics_basic"))
+    ex = _dict_or_empty(row.get("execution_diagnostics"))
+    cash = _dict_or_empty(ex.get("cash_utilization"))
     return {
         "candidate": {
             "cash_shift": _try_float(cand.get("cash_shift")),
@@ -206,24 +218,24 @@ def generate_trading_policy_tuning_batch_report(
 
     from zservices.trading.trading_plan_offline_evaluation_service import TradingPolicyTuningConfig, generate_trading_policy_tuning_report
 
-    plan_root = str(args.plan_root)
+    plan_root_path = str(args.plan_root)
     hz = int(args.horizon_trading_days)
-    cash_shift_options = tuple(float(x.strip()) for x in str(args.cash_shift_options).split(",") if str(x).strip())
-    turnover_scale_options = tuple(float(x.strip()) for x in str(args.turnover_scale_options).split(",") if str(x).strip())
-    entry_delta_shift_options = tuple(float(x.strip()) for x in str(args.entry_delta_shift_options).split(",") if str(x).strip())
+    cash_shift_values = tuple(float(x.strip()) for x in str(args.cash_shift_options).split(",") if str(x).strip())
+    turnover_scale_values = tuple(float(x.strip()) for x in str(args.turnover_scale_options).split(",") if str(x).strip())
+    entry_delta_shift_values = tuple(float(x.strip()) for x in str(args.entry_delta_shift_options).split(",") if str(x).strip())
     tuning_cfg = TradingPolicyTuningConfig(
         horizon_trading_days=int(hz),
-        cash_shift_options=cash_shift_options,
-        turnover_scale_options=turnover_scale_options,
-        entry_delta_shift_options=entry_delta_shift_options,
+        cash_shift_options=cash_shift_values,
+        turnover_scale_options=turnover_scale_values,
+        entry_delta_shift_options=entry_delta_shift_values,
         max_candidates=int(max(1, int(args.max_candidates))),
     )
 
-    out_last = Path(str(args.out_last))
-    out_hist_dir = Path(str(args.out_hist_dir))
-    out_one_dir = Path(str(args.out_one_dir))
-    out_hist_dir.mkdir(parents=True, exist_ok=True)
-    out_one_dir.mkdir(parents=True, exist_ok=True)
+    out_last_path = Path(str(args.out_last))
+    out_hist_path_dir = Path(str(args.out_hist_dir))
+    out_one_path_dir = Path(str(args.out_one_dir))
+    out_hist_path_dir.mkdir(parents=True, exist_ok=True)
+    out_one_path_dir.mkdir(parents=True, exist_ok=True)
 
     batch_id = uuid.uuid4().hex[:8]
     started_at = _utc_now_iso()
@@ -241,18 +253,14 @@ def generate_trading_policy_tuning_batch_report(
             continue
 
         if bool(args.resume):
-            hits = list(out_one_dir.glob(f"{we}_*_trading_policy_tuning_one.json"))
+            hits = list(out_one_path_dir.glob(f"{we}_*_trading_policy_tuning_one.json"))
             if hits:
                 hit = hits[-1]
                 reused = _safe_read_json_dict(hit)
                 if isinstance(reused, dict) and reused.get("schema_id") == "trading_policy_tuning_one_v1":
-                    base_m = reused.get("baseline") if isinstance(reused.get("baseline"), dict) else None
-                    best_m = reused.get("best") if isinstance(reused.get("best"), dict) else None
-                    delta = (
-                        reused.get("delta_best_minus_baseline")
-                        if isinstance(reused.get("delta_best_minus_baseline"), dict)
-                        else {}
-                    )
+                    base_m = _dict_or_empty(reused.get("baseline")) or None
+                    best_m = _dict_or_empty(reused.get("best")) or None
+                    delta = _dict_or_empty(reused.get("delta_best_minus_baseline"))
                     dr = _try_float(delta.get("total_return"))
                     dd = _try_float(delta.get("max_drawdown"))
                     dc = _try_float(delta.get("avg_cash_ratio"))
@@ -303,13 +311,13 @@ def generate_trading_policy_tuning_batch_report(
 
         try:
             rep = generate_trading_policy_tuning_report(
-                plan_root=plan_root,
+                plan_root=plan_root_path,
                 horizon_trading_days=hz,
                 window_end=str(we),
                 write=False,
                 tuning=tuning_cfg,
             )
-            results = rep.get("results") if isinstance(rep.get("results"), list) else []
+            results = _dict_list_or_empty(rep.get("results"))
             best = rep.get("best") if isinstance(rep.get("best"), dict) else None
             baseline = _pick_baseline(results)
 
@@ -320,18 +328,22 @@ def generate_trading_policy_tuning_batch_report(
             dd = None
             dc = None
             if best_m and base_m:
-                br = _try_float((best_m.get("metrics_basic") or {}).get("total_return"))
-                ar = _try_float((base_m.get("metrics_basic") or {}).get("total_return"))
+                best_metrics = _dict_or_empty(best_m.get("metrics_basic"))
+                base_metrics = _dict_or_empty(base_m.get("metrics_basic"))
+                best_cash = _dict_or_empty(best_m.get("cash_utilization"))
+                base_cash = _dict_or_empty(base_m.get("cash_utilization"))
+                br = _try_float(best_metrics.get("total_return"))
+                ar = _try_float(base_metrics.get("total_return"))
                 if br is not None and ar is not None:
                     dr = float(br - ar)
 
-                bd = _try_float((best_m.get("metrics_basic") or {}).get("max_drawdown"))
-                ad = _try_float((base_m.get("metrics_basic") or {}).get("max_drawdown"))
+                bd = _try_float(best_metrics.get("max_drawdown"))
+                ad = _try_float(base_metrics.get("max_drawdown"))
                 if bd is not None and ad is not None:
                     dd = float(bd - ad)
 
-                bc = _try_float((best_m.get("cash_utilization") or {}).get("avg_cash_ratio"))
-                ac = _try_float((base_m.get("cash_utilization") or {}).get("avg_cash_ratio"))
+                bc = _try_float(best_cash.get("avg_cash_ratio"))
+                ac = _try_float(base_cash.get("avg_cash_ratio"))
                 if bc is not None and ac is not None:
                     dc = float(bc - ac)
 
@@ -340,26 +352,26 @@ def generate_trading_policy_tuning_batch_report(
                 "generated_at": _utc_now_iso(),
                 "facts_only": True,
                 "inputs": {
-                    "plan_root": plan_root,
+                    "plan_root": plan_root_path,
                     "window_end": str(we),
                     "horizon_trading_days": int(hz),
                     "tuning_grid_options": {
-                        "cash_shift_options": [float(x) for x in cash_shift_options],
-                        "turnover_scale_options": [float(x) for x in turnover_scale_options],
-                        "entry_delta_shift_options": [float(x) for x in entry_delta_shift_options],
+                        "cash_shift_options": [float(x) for x in cash_shift_values],
+                        "turnover_scale_options": [float(x) for x in turnover_scale_values],
+                        "entry_delta_shift_options": [float(x) for x in entry_delta_shift_values],
                         "max_candidates": int(max(1, int(args.max_candidates))),
                     },
                 },
                 "status": str(rep.get("status") or "ok"),
                 "tuning": {
                     "summary": rep.get("summary"),
-                    "window_start": (rep.get("inputs") or {}).get("window_start") if isinstance(rep.get("inputs"), dict) else None,
+                    "window_start": _dict_or_empty(rep.get("inputs")).get("window_start"),
                 },
                 "baseline": base_m,
                 "best": best_m,
                 "delta_best_minus_baseline": {"total_return": dr, "max_drawdown": dd, "avg_cash_ratio": dc},
             }
-            one_path = out_one_dir / f"{we}_{batch_id}_trading_policy_tuning_one.json"
+            one_path = out_one_path_dir / f"{we}_{batch_id}_trading_policy_tuning_one.json"
             _safe_write_json(one_path, one)
 
             items.append(
@@ -410,13 +422,13 @@ def generate_trading_policy_tuning_batch_report(
         "facts_only": True,
         "status": "ok" if all((x.get("status") in ("ok", "skipped")) for x in items) else "partial",
         "inputs": {
-            "plan_root": plan_root,
+            "plan_root": plan_root_path,
             "window_ends": list(window_ends),
             "horizon_trading_days": int(hz),
             "tuning_grid_options": {
-                "cash_shift_options": [float(x) for x in cash_shift_options],
-                "turnover_scale_options": [float(x) for x in turnover_scale_options],
-                "entry_delta_shift_options": [float(x) for x in entry_delta_shift_options],
+                "cash_shift_options": [float(x) for x in cash_shift_values],
+                "turnover_scale_options": [float(x) for x in turnover_scale_values],
+                "entry_delta_shift_options": [float(x) for x in entry_delta_shift_values],
                 "max_candidates": int(max(1, int(args.max_candidates))),
             },
             "resume": bool(args.resume),
@@ -443,19 +455,19 @@ def generate_trading_policy_tuning_batch_report(
     }
 
     # Always write SSOT: this is monitoring-only and expected to be consumed by humans/tools.
-    _safe_write_json(out_last, batch)
-    hist_path = out_hist_dir / f"{batch_id}_trading_policy_tuning_batch.json"
+    _safe_write_json(out_last_path, batch)
+    hist_path = out_hist_path_dir / f"{batch_id}_trading_policy_tuning_batch.json"
     _safe_write_json(hist_path, batch)
     batch["artifacts"] = {
-        "out_last": str(out_last).replace("\\", "/"),
+        "out_last": str(out_last_path).replace("\\", "/"),
         "out_hist": str(hist_path).replace("\\", "/"),
-        "out_one_dir": str(out_one_dir).replace("\\", "/"),
+        "out_one_dir": str(out_one_path_dir).replace("\\", "/"),
     }
 
     if bool(args.print_json):
         sys.stdout.write(json.dumps(batch, ensure_ascii=False, indent=2) + "\n")
     else:
-        summ = batch.get("summary") if isinstance(batch.get("summary"), dict) else {}
+        summ = _dict_or_empty(batch.get("summary"))
         sys.stdout.write(
             " ".join(
                 [
@@ -463,7 +475,7 @@ def generate_trading_policy_tuning_batch_report(
                     f"n={summ.get('n_ok')}/{summ.get('n_total')}",
                     f"mean_delta_return={summ.get('mean_delta_total_return')}",
                     f"win_rate={summ.get('win_rate_by_total_return')}",
-                    f"out_last={out_last.as_posix()}",
+                    f"out_last={out_last_path.as_posix()}",
                 ]
             )
             + "\n"

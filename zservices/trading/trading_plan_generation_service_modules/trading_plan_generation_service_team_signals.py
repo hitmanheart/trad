@@ -27,6 +27,32 @@ _RECOVERABLE_TEAM_SIGNAL_DIAGNOSTIC_EXCEPTIONS = (
 )
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _optional_dict(value: object) -> dict[str, Any] | None:
+    return dict(value) if isinstance(value, dict) else None
+
+
+def _string_or_empty(value: object) -> str:
+    return str(value or "")
+
+
+def _safe_float(value: object, default: float = 0.0) -> float:
+    if value is None:
+        return float(default)
+    if isinstance(value, (str, int, float)):
+        try:
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return float(default)
+    try:
+        return float(str(value))
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
 def _verify_module() -> ModuleType:
     return import_module(
         "zservices.trading.trading_plan_generation_service_modules."
@@ -36,57 +62,57 @@ def _verify_module() -> ModuleType:
 
 def _load_team_learned_fields_verify_summary(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = _verify_module()._load_team_learned_fields_verify_summary
-    return helper(*args, **kwargs)
+    return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _attach_phase25_observation_context(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = _verify_module()._attach_phase25_observation_context
-    return helper(*args, **kwargs)
+    return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _extract_phase25_observation_note(*args: object, **kwargs: object) -> str:
     helper = _verify_module()._extract_phase25_observation_note
-    return helper(*args, **kwargs)
+    return _string_or_empty(helper(*args, **kwargs))
 
 
 def _append_business_note(*args: object, **kwargs: object) -> str:
     helper = _verify_module()._append_business_note
-    return helper(*args, **kwargs)
+    return _string_or_empty(helper(*args, **kwargs))
 
 
 def _build_phase25_verify_business_readout(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = _verify_module()._build_phase25_verify_business_readout
-    return helper(*args, **kwargs)
+    return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _load_team_promotion_verify_summary(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = _verify_module()._load_team_promotion_verify_summary
-    return helper(*args, **kwargs)
+    return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _build_promotion_verify_readout(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = _verify_module()._build_promotion_verify_readout
-    return helper(*args, **kwargs)
+    return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _load_team_training_sufficiency_summary(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = _verify_module()._load_team_training_sufficiency_summary
-    return helper(*args, **kwargs)
+    return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _build_training_sufficiency_readout(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = _verify_module()._build_training_sufficiency_readout
-    return helper(*args, **kwargs)
+    return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _build_verify_business_readout_from_counts(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = _verify_module()._build_verify_business_readout_from_counts
-    return helper(*args, **kwargs)
+    return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _read_json_dict(*args: object, **kwargs: object) -> dict[str, Any] | None:
     helper = _verify_module()._read_json_dict
-    return helper(*args, **kwargs)
+    return _optional_dict(helper(*args, **kwargs))
 
 
 def _quantile_nearest_rank(sorted_vals: list[float], q: float) -> float | None:
@@ -213,7 +239,7 @@ def _aggregate_team_learned_fields_summary(per_trader_diag: dict[str, Any]) -> d
             continue
         tt = str(trader_type)
         item = diag if isinstance(diag, dict) else {}
-        lfs = item.get("learned_fields_summary") if isinstance(item.get("learned_fields_summary"), dict) else {}
+        lfs = _dict_or_empty(item.get("learned_fields_summary"))
         hook_present = bool(lfs.get("hook_present"))
         emitted = int(lfs.get("learning_fields_emitted_symbol_count") or 0)
         learned_tp = int(lfs.get("local_intended_target_position_before_position_sizing_count") or 0)
@@ -231,20 +257,20 @@ def _aggregate_team_learned_fields_summary(per_trader_diag: dict[str, Any]) -> d
         d1_observation_context_ready = int(lfs.get("d1_observation_context_ready_count") or 0)
         d1_preflight_success = int(lfs.get("d1_preflight_success_count") or 0)
         d1_preflight_blocked = int(lfs.get("d1_preflight_blocked_count") or 0)
-        d1_preflight_reason_counts = lfs.get("d1_preflight_reason_counts") if isinstance(lfs.get("d1_preflight_reason_counts"), dict) else {}
-        observation_schema_version_counts = lfs.get("observation_schema_version_counts") if isinstance(lfs.get("observation_schema_version_counts"), dict) else {}
-        feature_set_id_counts = lfs.get("feature_set_id_counts") if isinstance(lfs.get("feature_set_id_counts"), dict) else {}
-        shadow_observation_builder_id_counts = lfs.get("shadow_observation_builder_id_counts") if isinstance(lfs.get("shadow_observation_builder_id_counts"), dict) else {}
-        seat_target_bucket_count_counts = lfs.get("seat_target_bucket_count_counts") if isinstance(lfs.get("seat_target_bucket_count_counts"), dict) else {}
-        bucket_experiment_label_counts = lfs.get("bucket_experiment_label_counts") if isinstance(lfs.get("bucket_experiment_label_counts"), dict) else {}
-        action_space_family_counts = lfs.get("action_space_family_counts") if isinstance(lfs.get("action_space_family_counts"), dict) else {}
-        action_space_version_counts = lfs.get("action_space_version_counts") if isinstance(lfs.get("action_space_version_counts"), dict) else {}
-        action_space_projection_mode_counts = lfs.get("action_space_projection_mode_counts") if isinstance(lfs.get("action_space_projection_mode_counts"), dict) else {}
-        action_space_summary_line_counts = lfs.get("action_space_summary_line_counts") if isinstance(lfs.get("action_space_summary_line_counts"), dict) else {}
-        optimization_lane_counts = lfs.get("optimization_lane_counts") if isinstance(lfs.get("optimization_lane_counts"), dict) else {}
-        optimization_pack_id_counts = lfs.get("optimization_pack_id_counts") if isinstance(lfs.get("optimization_pack_id_counts"), dict) else {}
-        compare_baseline_run_id_counts = lfs.get("compare_baseline_run_id_counts") if isinstance(lfs.get("compare_baseline_run_id_counts"), dict) else {}
-        optimization_summary_line_counts = lfs.get("optimization_summary_line_counts") if isinstance(lfs.get("optimization_summary_line_counts"), dict) else {}
+        d1_preflight_reason_counts = _dict_or_empty(lfs.get("d1_preflight_reason_counts"))
+        observation_schema_version_counts = _dict_or_empty(lfs.get("observation_schema_version_counts"))
+        feature_set_id_counts = _dict_or_empty(lfs.get("feature_set_id_counts"))
+        shadow_observation_builder_id_counts = _dict_or_empty(lfs.get("shadow_observation_builder_id_counts"))
+        seat_target_bucket_count_counts = _dict_or_empty(lfs.get("seat_target_bucket_count_counts"))
+        bucket_experiment_label_counts = _dict_or_empty(lfs.get("bucket_experiment_label_counts"))
+        action_space_family_counts = _dict_or_empty(lfs.get("action_space_family_counts"))
+        action_space_version_counts = _dict_or_empty(lfs.get("action_space_version_counts"))
+        action_space_projection_mode_counts = _dict_or_empty(lfs.get("action_space_projection_mode_counts"))
+        action_space_summary_line_counts = _dict_or_empty(lfs.get("action_space_summary_line_counts"))
+        optimization_lane_counts = _dict_or_empty(lfs.get("optimization_lane_counts"))
+        optimization_pack_id_counts = _dict_or_empty(lfs.get("optimization_pack_id_counts"))
+        compare_baseline_run_id_counts = _dict_or_empty(lfs.get("compare_baseline_run_id_counts"))
+        optimization_summary_line_counts = _dict_or_empty(lfs.get("optimization_summary_line_counts"))
         dominant_observation_schema_version = str(lfs.get("dominant_observation_schema_version") or "").strip() or None
         dominant_feature_set_id = str(lfs.get("dominant_feature_set_id") or "").strip() or None
         dominant_shadow_observation_builder_id = str(lfs.get("dominant_shadow_observation_builder_id") or "").strip() or None
@@ -521,13 +547,13 @@ def _load_trader_c2_gate_snapshot(
     if not isinstance(payload, dict):
         return out
 
-    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
-    weekly = inputs.get("weekly_evidence_sources") if isinstance(inputs.get("weekly_evidence_sources"), dict) else {}
-    profitability_gate = inputs.get("profitability_gate") if isinstance(inputs.get("profitability_gate"), dict) else {}
-    rec = payload.get("recommendation") if isinstance(payload.get("recommendation"), dict) else {}
+    inputs = _dict_or_empty(payload.get("inputs"))
+    weekly = _dict_or_empty(inputs.get("weekly_evidence_sources"))
+    profitability_gate = _dict_or_empty(inputs.get("profitability_gate"))
+    rec = _dict_or_empty(payload.get("recommendation"))
     gate_key = f"{trader_key}_held_add_gate"
-    trader_gate = payload.get(gate_key) if isinstance(payload.get(gate_key), dict) else {}
-    if isinstance(trader_gate, dict) and trader_gate:
+    trader_gate = _dict_or_empty(payload.get(gate_key))
+    if trader_gate:
         out.update({k: v for k, v in trader_gate.items() if k not in {"facts_only", "scope"}})
 
     real_weekly = int(weekly.get("real_weekly_unique_window_ends") or 0)
@@ -622,31 +648,21 @@ def _build_trader_held_add_compare_note(compare_preview: list[dict[str, Any]] | 
             continue
         if selected is None:
             selected = row
-        try:
-            if float(row.get("delta_target_position") or 0.0) > 0.0:
-                selected = row
-                break
-        except (TypeError, ValueError, OverflowError):
-            continue
+        if _safe_float(row.get("delta_target_position")) > 0.0:
+            selected = row
+            break
     if not isinstance(selected, dict) or not selected:
         return ""
 
     def _fmt_pct(value: object) -> str:
-        try:
-            return f"{float(value) * 100.0:.1f}%"
-        except (TypeError, ValueError, OverflowError):
+        if value is None:
             return "N/A"
+        return f"{_safe_float(value) * 100.0:.1f}%"
 
     def _label_action(action: object, *, baseline_target: object, experiment_target: object) -> str:
         key = str(action or "").strip().lower()
-        try:
-            baseline_value = float(baseline_target or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            baseline_value = 0.0
-        try:
-            experiment_value = float(experiment_target or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            experiment_value = 0.0
+        baseline_value = _safe_float(baseline_target)
+        experiment_value = _safe_float(experiment_target)
         if key == "buy":
             return "保守加仓" if experiment_value > baseline_value else "买入"
         if key == "sell":
@@ -656,13 +672,12 @@ def _build_trader_held_add_compare_note(compare_preview: list[dict[str, Any]] | 
     symbol = str(selected.get("symbol") or "").strip() or "未知标的"
     baseline_target = selected.get("baseline_target_position")
     experiment_target = selected.get("experiment_target_position")
-    try:
-        delta_target = float(selected.get("delta_target_position"))
-    except (TypeError, ValueError, OverflowError):
-        try:
-            delta_target = float(experiment_target or 0.0) - float(baseline_target or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            delta_target = None
+    raw_delta_target = selected.get("delta_target_position")
+    delta_target = (
+        _safe_float(raw_delta_target)
+        if raw_delta_target is not None
+        else _safe_float(experiment_target) - _safe_float(baseline_target)
+    )
     baseline_label = _label_action(selected.get("baseline_action"), baseline_target=baseline_target, experiment_target=baseline_target)
     experiment_label = _label_action(selected.get("experiment_action"), baseline_target=baseline_target, experiment_target=experiment_target)
     delta_text = f"{float(delta_target) * 100.0:+.1f}%" if delta_target is not None else "N/A"
@@ -713,7 +728,7 @@ def _build_offline_eval_trader_verify_readout(
         note_bits.append(f"window_end={str(window_end)}")
     try:
         if plan_coverage_ratio is not None:
-            coverage_ratio = float(plan_coverage_ratio)
+            coverage_ratio = _safe_float(plan_coverage_ratio)
             note_bits.append(f"计划覆盖={coverage_ratio * 100.0:.1f}%")
     except (TypeError, ValueError, OverflowError):
         coverage_ratio = None
@@ -854,7 +869,7 @@ def _build_offline_eval_trader_verify_readout(
 
 def _extract_trader_bucket_contract_context(per_trader_diag_item: dict[str, Any] | None) -> dict[str, Any]:
     item = per_trader_diag_item if isinstance(per_trader_diag_item, dict) else {}
-    lfs = item.get("learned_fields_summary") if isinstance(item.get("learned_fields_summary"), dict) else {}
+    lfs = _dict_or_empty(item.get("learned_fields_summary"))
     bucket_count = str(lfs.get("dominant_seat_target_bucket_count") or "").strip()
     bucket_label = str(lfs.get("dominant_bucket_experiment_label") or "").strip()
     if not bucket_count and not bucket_label:
@@ -881,7 +896,7 @@ def _extract_trader_bucket_contract_context(per_trader_diag_item: dict[str, Any]
 
 def _extract_trader_action_space_context(per_trader_diag_item: dict[str, Any] | None) -> dict[str, Any]:
     item = per_trader_diag_item if isinstance(per_trader_diag_item, dict) else {}
-    lfs = item.get("learned_fields_summary") if isinstance(item.get("learned_fields_summary"), dict) else {}
+    lfs = _dict_or_empty(item.get("learned_fields_summary"))
     family = str(lfs.get("dominant_action_space_family") or "").strip() or None
     version = str(lfs.get("dominant_action_space_version") or "").strip() or None
     projection_mode = str(lfs.get("dominant_action_space_projection_mode") or "").strip() or None
@@ -900,7 +915,7 @@ def _extract_trader_action_space_context(per_trader_diag_item: dict[str, Any] | 
 
 def _extract_trader_optimization_context(per_trader_diag_item: dict[str, Any] | None) -> dict[str, Any]:
     item = per_trader_diag_item if isinstance(per_trader_diag_item, dict) else {}
-    lfs = item.get("learned_fields_summary") if isinstance(item.get("learned_fields_summary"), dict) else {}
+    lfs = _dict_or_empty(item.get("learned_fields_summary"))
     lane = str(lfs.get("dominant_optimization_lane") or "").strip() or None
     pack_id = str(lfs.get("dominant_optimization_pack_id") or "").strip() or None
     compare_baseline_run_id = str(lfs.get("dominant_compare_baseline_run_id") or "").strip() or None
@@ -994,7 +1009,7 @@ def _load_team_offline_eval_verify_summary(
             ),
         }
 
-    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    results = _dict_or_empty(payload.get("results"))
     by_trader: dict[str, Any] = {}
     success_count = 0
     beat_eq_count = 0
@@ -1004,7 +1019,7 @@ def _load_team_offline_eval_verify_summary(
 
     for tt in trader_types:
         key = f"{tt}__{preferred_horizon}"
-        item = results.get(key) if isinstance(results.get(key), dict) else None
+        item = _dict_or_empty(results.get(key))
         if not isinstance(item, dict):
             missing.append(str(tt))
             continue
@@ -1014,8 +1029,11 @@ def _load_team_offline_eval_verify_summary(
         optimization_context = _extract_trader_optimization_context(
             trader_diag_item if isinstance(trader_diag_item, dict) else {}
         )
-        cand_metrics = ((item.get("candidate") or {}).get("metrics") or {}) if isinstance(item.get("candidate"), dict) else {}
-        eq_metrics = (((item.get("baselines") or {}).get("equal_weight") or {}).get("metrics") or {}) if isinstance((item.get("baselines") or {}).get("equal_weight"), dict) else {}
+        candidate = _dict_or_empty(item.get("candidate"))
+        cand_metrics = _dict_or_empty(candidate.get("metrics"))
+        baselines = _dict_or_empty(item.get("baselines"))
+        equal_weight = _dict_or_empty(baselines.get("equal_weight"))
+        eq_metrics = _dict_or_empty(equal_weight.get("metrics"))
         cand_success = bool(cand_metrics.get("success"))
         eq_success = bool(eq_metrics.get("success"))
         cand_ret = None
@@ -1023,12 +1041,12 @@ def _load_team_offline_eval_verify_summary(
         delta_ret = None
         try:
             if cand_success:
-                cand_ret = float(cand_metrics.get("total_return"))
+                cand_ret = _safe_float(cand_metrics.get("total_return"))
         except (TypeError, ValueError, OverflowError):
             cand_ret = None
         try:
             if eq_success:
-                eq_ret = float(eq_metrics.get("total_return"))
+                eq_ret = _safe_float(eq_metrics.get("total_return"))
         except (TypeError, ValueError, OverflowError):
             eq_ret = None
         if cand_ret is not None and eq_ret is not None:
@@ -1045,15 +1063,15 @@ def _load_team_offline_eval_verify_summary(
         cand_max_drawdown = None
         try:
             if cand_success and cand_metrics.get("max_drawdown") is not None:
-                cand_max_drawdown = float(cand_metrics.get("max_drawdown"))
+                cand_max_drawdown = _safe_float(cand_metrics.get("max_drawdown"))
         except (TypeError, ValueError, OverflowError):
             cand_max_drawdown = None
         cand_turnover = None
         try:
-            cand_exec = (item.get("candidate") or {}).get("execution_diagnostics") if isinstance(item.get("candidate"), dict) else {}
-            cand_cost = cand_exec.get("cost") if isinstance(cand_exec, dict) else {}
+            cand_exec = _dict_or_empty(candidate.get("execution_diagnostics"))
+            cand_cost = _dict_or_empty(cand_exec.get("cost"))
             if isinstance(cand_cost, dict) and cand_cost.get("turnover") is not None:
-                cand_turnover = float(cand_cost.get("turnover"))
+                cand_turnover = _safe_float(cand_cost.get("turnover"))
         except (AttributeError, TypeError, ValueError, OverflowError):
             cand_turnover = None
         cand_sharpe_ratio = None
@@ -1061,20 +1079,20 @@ def _load_team_offline_eval_verify_summary(
         cand_profit_factor = None
         try:
             if cand_success and cand_metrics.get("sharpe_ratio") is not None:
-                cand_sharpe_ratio = float(cand_metrics.get("sharpe_ratio"))
+                cand_sharpe_ratio = _safe_float(cand_metrics.get("sharpe_ratio"))
         except (TypeError, ValueError, OverflowError):
             cand_sharpe_ratio = None
         try:
             if cand_success and cand_metrics.get("win_rate") is not None:
-                cand_win_rate = float(cand_metrics.get("win_rate"))
+                cand_win_rate = _safe_float(cand_metrics.get("win_rate"))
         except (TypeError, ValueError, OverflowError):
             cand_win_rate = None
         try:
             if cand_success and cand_metrics.get("profit_factor") is not None:
-                cand_profit_factor = float(cand_metrics.get("profit_factor"))
+                cand_profit_factor = _safe_float(cand_metrics.get("profit_factor"))
         except (TypeError, ValueError, OverflowError):
             cand_profit_factor = None
-        held_add_experiment = item.get("candidate_held_add_experiment") if isinstance(item.get("candidate_held_add_experiment"), dict) else {}
+        held_add_experiment = _dict_or_empty(item.get("candidate_held_add_experiment"))
         held_add_compare_preview = held_add_experiment.get("target_position_compare_preview") if isinstance(held_add_experiment.get("target_position_compare_preview"), list) else []
         trader_readout = _build_offline_eval_trader_verify_readout(
             trader_type=str(tt),
@@ -1314,7 +1332,7 @@ def _ensure_team_local_intent_for_owner_action(
 
 def _extract_trader_rl_serving_context(per_trader_diag_item: dict[str, Any] | None) -> dict[str, Any]:
     item = per_trader_diag_item if isinstance(per_trader_diag_item, dict) else {}
-    rl_summary = item.get("rl_serving_summary") if isinstance(item.get("rl_serving_summary"), dict) else {}
+    rl_summary = _dict_or_empty(item.get("rl_serving_summary"))
     decision_source = str(
         rl_summary.get("decision_source")
         or item.get("decision_source")
@@ -1356,7 +1374,7 @@ def _build_trader_rl_serving_summary(per_trader_diag: dict[str, Any]) -> dict[st
         context = _extract_trader_rl_serving_context(diag if isinstance(diag, dict) else {})
         decision_source = context.get("decision_source")
         artifact_id = context.get("rl_artifact_id")
-        signature_summary = context.get("rl_signature_summary") if isinstance(context.get("rl_signature_summary"), dict) else {}
+        signature_summary = _dict_or_empty(context.get("rl_signature_summary"))
         per_trader_decision_source[tt] = str(decision_source) if decision_source is not None else None
         per_trader_rl_artifact_id[tt] = str(artifact_id) if artifact_id is not None else None
         per_trader_signature_summary[tt] = dict(signature_summary)
@@ -1559,8 +1577,14 @@ def _build_team_signals_from_trader_models(
             "phase25_verify_summary": _load_team_phase25_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag),
         }
 
-    alloc = {}
-    alloc_diag = {"requested_target_exposure": float(target), "allocated_target_exposure": 0.0, "capped_symbols": [], "uncapped_symbols": [], "allocation_mode": "sell_only"}
+    alloc: dict[str, float] = {}
+    alloc_diag: dict[str, Any] = {
+        "requested_target_exposure": float(target),
+        "allocated_target_exposure": 0.0,
+        "capped_symbols": [],
+        "uncapped_symbols": [],
+        "allocation_mode": "sell_only",
+    }
     if total_w > 0.0:
         alloc, alloc_diag = _redistribute_target_positions(
             weights_by_symbol=dict(weights_by_symbol),
@@ -1576,7 +1600,7 @@ def _build_team_signals_from_trader_models(
         src = [t for t, _sc, _tw in items]
         score_by_trader = {t: float(sc) for t, sc, _tw in items}
         trader_weights_used = {t: float(tw) for t, _sc, tw in items}
-        conf_by_trader: dict[str, float] = {}
+        conf_by_trader = {}
         meta_list = sell_meta_by_symbol.get(str(sym)) or []
         for t, _sc, _tw in items:
             meta = next((row for row in meta_list if str(row.get("owner_trader") or "") == str(t) or str(t) in [str(x) for x in (row.get("source_traders") or [])]), {})
@@ -1623,7 +1647,7 @@ def _build_team_signals_from_trader_models(
         src = [t for t, _sc, _tw in items]
         score_by_trader = {t: float(sc) for t, sc, _tw in items}
         trader_weights_used = {t: float(tw) for t, _sc, tw in items}
-        conf_by_trader: dict[str, float] = {}
+        conf_by_trader = {}
         meta_list = reduce_meta_by_symbol.get(str(sym)) or []
         for t, _sc, _tw in items:
             meta = next((row for row in meta_list if str(row.get("owner_trader") or "") == str(t) or str(t) in [str(x) for x in (row.get("source_traders") or [])]), {})
@@ -1680,7 +1704,7 @@ def _build_team_signals_from_trader_models(
         src = [t for t, _sc, _tw in items]
         score_by_trader = {t: float(sc) for t, sc, _tw in items}
         trader_weights_used = {t: float(tw) for t, _sc, tw in items}
-        conf_by_trader: dict[str, float] = {}
+        conf_by_trader = {}
         meta_list = keep_meta_by_symbol.get(str(sym)) or []
         for t, _sc, _tw in items:
             meta = next(
@@ -1762,7 +1786,7 @@ def _build_team_signals_from_trader_models(
         # Contract: For TradingPolicy entry threshold, use a comparable score scale.
         # Team fused signals default to "max per-trader confidence" as the policy entry score.
         # (raw_strength / selection_score scale is ~1e-3~1e-2 and will be rejected by policy thresholds)
-        conf_by_trader: dict[str, float] = {}
+        conf_by_trader = {}
         for t, _sc, _tw in items:
             try:
                 meta = (per_trader_signals.get(str(t)) or {}).get(str(sym)) or {}

@@ -20,7 +20,7 @@ import statistics
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, SupportsFloat, SupportsIndex
 
 from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
 
@@ -80,9 +80,19 @@ def _try_float(v: object) -> float | None:
     try:
         if v is None:
             return None
-        return float(v)
+        if isinstance(v, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(v)
+        return None
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
 
 
 def _score_threshold_for_overlay_exposure(exposure: float) -> float:
@@ -309,7 +319,7 @@ def _learning_intent_candidate_readonly_trace_from_signal(sig: dict[str, Any]) -
             "release_allowed_now": False,
             "used_for_behavior": False,
         }
-    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    outputs = _dict_or_empty(sample.get("candidate_outputs"))
     return {
         "status": "readable_not_released",
         "consumer": "position_sizing",
@@ -334,7 +344,7 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any]) -
             "release_allowed_now": False,
             "used_for_behavior": False,
     }
-    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    outputs = _dict_or_empty(sample.get("candidate_outputs"))
     candidate_target = _try_float(outputs.get("local_intended_target_position_before_position_sizing"))
     candidate_urgency = _try_float(outputs.get("local_urgency_before_rebalance_scheduler"))
     current_target = _try_float(sig.get("local_intended_target_position_before_position_sizing"))
@@ -564,7 +574,9 @@ def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
         else {}
     )
     risk_floor_bucket = str(risk_floor.get("bucket") or "normal")
-    risk_floor_cap = float(risk_floor.get("cap") or MARKET_REGIME_DEFAULT_CAP)
+    risk_floor_cap = _try_float(risk_floor.get("cap"))
+    if risk_floor_cap is None:
+        risk_floor_cap = float(MARKET_REGIME_DEFAULT_CAP)
     bucket_4_state = str(multi_index_read.get("bucket_4_state") or "unknown")
     cap_4_state = _try_float(multi_index_read.get("cap_if_promoted"))
     position_cap_4_status = str(multi_index_read.get("status") or "degraded")
@@ -663,7 +675,7 @@ def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
         {
             "status": "success",
             "reason": str(position_cap_4_reason or risk_floor.get("reason") or "default_30pct"),
-            "cap": float(cap_4_state),
+            "cap": float(cap_4_state if cap_4_state is not None else MARKET_REGIME_DEFAULT_CAP),
             "bucket": str(bucket_4_state),
             "latest_index_date_before_asof": str(index_facts.get("latest_index_date_before_asof") or ""),
         }
@@ -726,9 +738,9 @@ def _bucket_shrink_from_expected_p10(*, expected_net_return_p10: float | None, t
 
 
 def _select_bayes_edge_horizon(*, calibration: dict[str, Any], posterior: dict[str, Any]) -> int:
-    cal_diag = calibration.get("diagnostics") if isinstance(calibration.get("diagnostics"), dict) else {}
-    post_gov = posterior.get("governed") if isinstance(posterior.get("governed"), dict) else {}
-    post_diag = post_gov.get("diagnostics") if isinstance(post_gov.get("diagnostics"), dict) else {}
+    cal_diag = _dict_or_empty(calibration.get("diagnostics"))
+    post_gov = _dict_or_empty(posterior.get("governed"))
+    post_diag = _dict_or_empty(post_gov.get("diagnostics"))
     cal_ready = {
         int(x)
         for x in (cal_diag.get("ready_horizons") or [])
@@ -877,11 +889,11 @@ def _apply_position_sizing_to_signals(
     # - policy 若过旧（age_days > max_age_days），也必须 fail-closed；
     # - policy 若未 ready_for_governed_enforce，也必须 fail-closed。
     if mode_req == "auto":
-        auto_res = diag.get("auto_mode_resolution") if isinstance(diag.get("auto_mode_resolution"), dict) else {}
+        auto_res = _dict_or_empty(diag.get("auto_mode_resolution"))
         auto_res["status"] = "resolving"
         pol = mode_policy_evidence if isinstance(mode_policy_evidence, dict) else _load_json_dict(MODE_POLICY_LAST)
         if isinstance(pol, dict):
-            dec = pol.get("decision") if isinstance(pol.get("decision"), dict) else {}
+            dec = _dict_or_empty(pol.get("decision"))
             msel = str(dec.get("mode_selected") or "").strip().lower()
             diag["inputs"]["mode_policy_status"] = str(pol.get("status") or "")
             diag["inputs"]["mode_policy_mode_selected"] = msel or None
@@ -889,13 +901,13 @@ def _apply_position_sizing_to_signals(
             auto_res["selected_mode_by_policy"] = msel or None
             auto_res["reason"] = str(dec.get("reason_human") or dec.get("reason") or "") or None
             try:
-                ready = bool((pol.get("diagnostics") or {}).get("ready_for_governed_enforce"))
+                ready = bool(_dict_or_empty(pol.get("diagnostics")).get("ready_for_governed_enforce"))
             except AttributeError:
                 ready = False
             diag["inputs"]["mode_policy_ready_for_governed_enforce"] = bool(ready)
             auto_res["policy_ready_for_governed_enforce"] = bool(ready)
             try:
-                we = str((pol.get("evidence") or {}).get("window_end_max") or "").strip()
+                we = str(_dict_or_empty(pol.get("evidence")).get("window_end_max") or "").strip()
                 if we:
                     auto_res["policy_window_end_max"] = str(we)
                     from datetime import date as _date
@@ -914,7 +926,7 @@ def _apply_position_sizing_to_signals(
                     else:
                         # Guard 2: stale vs as_of_date -> do not use it.
                         try:
-                            max_age = int(((pol.get("inputs") or {}).get("max_age_days")) or 21)
+                            max_age = int(_dict_or_empty(pol.get("inputs")).get("max_age_days") or 21)
                         except (AttributeError, TypeError, ValueError, OverflowError):
                             max_age = 21
                         if int(age) > int(max_age):
@@ -962,29 +974,29 @@ def _apply_position_sizing_to_signals(
         MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1,
     }
     if mode_req in candidate_modes and not candidate_behavior_allowed:
-        blocked_reason = "candidate_mode_blocked_formal_mainline_no_synthetic_result"
-        formal_boundary = diag.get("formal_boundary") if isinstance(diag.get("formal_boundary"), dict) else {}
+        candidate_blocked_reason = "candidate_mode_blocked_formal_mainline_no_synthetic_result"
+        formal_boundary = _dict_or_empty(diag.get("formal_boundary"))
         formal_boundary["candidate_mode_requested"] = str(mode_req)
         formal_boundary["candidate_mode_blocked"] = True
-        formal_boundary["candidate_mode_blocked_reason"] = str(blocked_reason)
+        formal_boundary["candidate_mode_blocked_reason"] = str(candidate_blocked_reason)
         formal_boundary["candidate_mode_blocked_output_policy"] = "return_original_signals"
         diag["formal_boundary"] = formal_boundary
         if mode_req in {"bayes_kelly", BAYES_KELLY_SIZING_OVERLAY_V0}:
-            bayes_gate = diag.get("bayes_gate") if isinstance(diag.get("bayes_gate"), dict) else {}
+            bayes_gate = _dict_or_empty(diag.get("bayes_gate"))
             bayes_gate["status"] = "blocked_formal_mainline_candidate"
             bayes_gate["selected_mode"] = str(mode_req)
-            bayes_gate["reason"] = str(blocked_reason)
+            bayes_gate["reason"] = str(candidate_blocked_reason)
             diag["bayes_gate"] = bayes_gate
         if mode_req0 == "auto":
-            auto_res = diag.get("auto_mode_resolution") if isinstance(diag.get("auto_mode_resolution"), dict) else {}
+            auto_res = _dict_or_empty(diag.get("auto_mode_resolution"))
             auto_res["status"] = "blocked_formal_mainline_candidate"
             auto_res["selected_mode_applied"] = None
-            auto_res["reason"] = str(blocked_reason)
+            auto_res["reason"] = str(candidate_blocked_reason)
             diag["auto_mode_resolution"] = auto_res
         diag["mode_effective"] = str(mode_req)
         diag["apply_mode_effective"] = "shadow"
         diag["status"] = "blocked"
-        diag["reason"] = str(blocked_reason)
+        diag["reason"] = str(candidate_blocked_reason)
         return dict(signals), diag
 
     if mode_req not in {
@@ -1025,7 +1037,8 @@ def _apply_position_sizing_to_signals(
         if mode_req in {MARKET_REGIME_POSITION_OVERLAY_V1, MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1}:
             market_regime = _resolve_market_regime_position_cap(str(as_of_date))
             diag["market_regime_position_overlay_v1"] = dict(market_regime)
-            cap_4_read_for_diag = dict(market_regime.get("position_cap_4_state_read") or {})
+            cap_4_state_read = _dict_or_empty(market_regime.get("position_cap_4_state_read"))
+            cap_4_read_for_diag = dict(cap_4_state_read)
             market_regime_cap_4_state_used_for_behavior = bool(
                 market_regime_uses_4_state_behavior
                 and str(cap_4_read_for_diag.get("status") or "") == "ready"
@@ -1035,7 +1048,7 @@ def _apply_position_sizing_to_signals(
             cap_4_read_for_diag["formal_default_mode"] = MARKET_REGIME_POSITION_OVERLAY_V1
             diag["position_cap_4_state_read"] = dict(cap_4_read_for_diag)
             if market_regime_candidate_mode:
-                cap_4_candidate = dict(market_regime.get("position_cap_4_state_read") or {})
+                cap_4_candidate = dict(cap_4_state_read)
                 cap_4_candidate["used_for_behavior"] = market_regime_cap_4_state_used_for_behavior
                 cap_4_candidate["candidate_mode"] = MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1
                 cap_4_candidate["claim_boundary"] = "legacy_isolated_compare_alias_same_split_only_cap_as_formal"
@@ -1050,17 +1063,12 @@ def _apply_position_sizing_to_signals(
                     "same_cap_as_formal_4state": True,
                 }
             diag["constraints"]["market_regime_cap"] = (
-                _try_float((market_regime.get("position_cap_4_state_read") or {}).get("cap_if_promoted"))
+                _try_float(cap_4_state_read.get("cap_if_promoted"))
                 if market_regime_cap_4_state_used_for_behavior
-                and isinstance(market_regime.get("position_cap_4_state_read"), dict)
                 else market_regime.get("cap")
             )
             if str(market_regime.get("status") or "") != "success":
-                cap_4_read = (
-                    dict(market_regime.get("position_cap_4_state_read") or {})
-                    if isinstance(market_regime.get("position_cap_4_state_read"), dict)
-                    else {}
-                )
+                cap_4_read = dict(cap_4_state_read)
                 diag["status"] = "degraded"
                 diag["reason"] = str(market_regime.get("reason") or "market_regime_unavailable")
                 diag["mode_effective"] = str(mode_req)
@@ -1089,9 +1097,8 @@ def _apply_position_sizing_to_signals(
                 }
                 return dict(signals), diag
             behavior_market_cap = (
-                _try_float((market_regime.get("position_cap_4_state_read") or {}).get("cap_if_promoted"))
+                _try_float(cap_4_state_read.get("cap_if_promoted"))
                 if market_regime_cap_4_state_used_for_behavior
-                and isinstance(market_regime.get("position_cap_4_state_read"), dict)
                 else _try_float(market_regime.get("cap"))
             )
             market_regime_uses_4_state_behavior = market_regime_cap_4_state_used_for_behavior
@@ -1103,13 +1110,9 @@ def _apply_position_sizing_to_signals(
                     float(behavior_market_cap),
                 )
             )
-        market_regime_4_state = (
-            dict((market_regime or {}).get("position_cap_4_state_read") or {})
-            if isinstance((market_regime or {}).get("position_cap_4_state_read"), dict)
-            else {}
-        )
+        market_regime_4_state = _dict_or_empty(_dict_or_empty(market_regime).get("position_cap_4_state_read"))
         market_regime_cap_4_state = _try_float(market_regime_4_state.get("cap_if_promoted"))
-        formal_boundary = diag.get("formal_boundary") if isinstance(diag.get("formal_boundary"), dict) else {}
+        formal_boundary = _dict_or_empty(diag.get("formal_boundary"))
         if mode_req == "learning_intent_successor_v1":
             formal_boundary["successor_target_candidate_used_for_behavior"] = False
             formal_boundary["successor_target_candidate_role"] = "diagnostic_only"
@@ -1313,12 +1316,13 @@ def _apply_position_sizing_to_signals(
         }
 
         if mode_req in {MARKET_REGIME_POSITION_OVERLAY_V1, MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1}:
-            blocked_reason = None
-            formal_boundary = diag.get("formal_boundary") if isinstance(diag.get("formal_boundary"), dict) else {}
+            market_blocked_reason: str | None = None
+            formal_boundary = _dict_or_empty(diag.get("formal_boundary"))
             if bool(formal_boundary.get("candidate_mode_blocked")):
-                blocked_reason = str(formal_boundary.get("candidate_mode_blocked_reason") or "").strip() or None
-            diag["status"] = "degraded" if blocked_reason else "success"
-            diag["reason"] = str(blocked_reason or "ok")
+                blocked_reason_raw = str(formal_boundary.get("candidate_mode_blocked_reason") or "").strip()
+                market_blocked_reason = blocked_reason_raw or None
+            diag["status"] = "degraded" if market_blocked_reason else "success"
+            diag["reason"] = str(market_blocked_reason or "ok")
             diag["mode_effective"] = str(mode_req)
             diag["apply_mode_effective"] = str(apply_req)
             diag["cap_method"] = (
@@ -1357,38 +1361,41 @@ def _apply_position_sizing_to_signals(
     bayes_family_requested = mode_req in {"bayes_kelly", BAYES_KELLY_SIZING_OVERLAY_V0}
 
     if bayes_family_requested:
-        bayes_gate = diag.get("bayes_gate") if isinstance(diag.get("bayes_gate"), dict) else {}
+        bayes_gate = _dict_or_empty(diag.get("bayes_gate"))
         bayes_gate["selected_mode"] = str(mode_req)
         bayes_gate["status"] = "checking"
         calib = calib if calib is not None else _load_json_dict(CALIB_LAST)
         post = post if post is not None else _load_json_dict(POSTERIOR_LAST)
 
-        calib_diag = (calib or {}).get("diagnostics") if isinstance((calib or {}).get("diagnostics"), dict) else {}
-        post_diag = (post or {}).get("diagnostics") if isinstance((post or {}).get("diagnostics"), dict) else {}
+        calib_data = _dict_or_empty(calib)
+        post_data = _dict_or_empty(post)
+        calib_diag = _dict_or_empty(calib_data.get("diagnostics"))
+        post_diag = _dict_or_empty(post_data.get("diagnostics"))
         diag["inputs"]["calibration_status"] = str(calib_diag.get("status") or "missing")
         diag["inputs"]["posterior_status"] = str(post_diag.get("status") or "missing")
-        cal_gate = bayes_gate.get("calibration") if isinstance(bayes_gate.get("calibration"), dict) else {}
-        post_gate = bayes_gate.get("posterior") if isinstance(bayes_gate.get("posterior"), dict) else {}
+        cal_gate = _dict_or_empty(bayes_gate.get("calibration"))
+        post_gate = _dict_or_empty(bayes_gate.get("posterior"))
         cal_gate["status"] = str(calib_diag.get("status") or "missing")
         cal_gate["reason"] = str(calib_diag.get("reason") or "") or None
-        cal_gate["n_samples_total"] = (calib_diag.get("n_samples_total") if isinstance(calib_diag, dict) else None)
-        cal_gate["samples_by_horizon"] = (
-            dict(calib_diag.get("samples_by_horizon")) if isinstance(calib_diag.get("samples_by_horizon"), dict) else None
-        )
+        cal_gate["n_samples_total"] = calib_diag.get("n_samples_total")
+        samples_by_horizon = calib_diag.get("samples_by_horizon")
+        cal_gate["samples_by_horizon"] = dict(samples_by_horizon) if isinstance(samples_by_horizon, dict) else None
         cal_gate["ready_horizons"] = list(calib_diag.get("ready_horizons") or [])
-        cal_gate["skipped"] = dict(calib_diag.get("skipped")) if isinstance(calib_diag.get("skipped"), dict) else None
+        skipped = calib_diag.get("skipped")
+        cal_gate["skipped"] = dict(skipped) if isinstance(skipped, dict) else None
         post_gate["status"] = str(post_diag.get("status") or "missing")
         post_gate["reason"] = str(post_diag.get("reason") or "") or None
         post_gate["ready_horizons"] = list(
-            ((post or {}).get("governed") or {}).get("diagnostics", {}).get("ready_horizons") or []
+            _dict_or_empty(_dict_or_empty(post_data.get("governed")).get("diagnostics")).get("ready_horizons")
+            or []
         )
         try:
-            post_gate["window_end_latest"] = str(((post or {}).get("governed") or {}).get("window_end_latest") or "") or None
+            post_gate["window_end_latest"] = str(_dict_or_empty(post_data.get("governed")).get("window_end_latest") or "") or None
         except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
             post_gate["window_end_latest"] = None
 
-        calib_ready = bool(calib_diag.get("ready_for_governed_enforce")) if isinstance(calib_diag, dict) else False
-        post_ready = bool(post_diag.get("ready_for_governed_enforce")) if isinstance(post_diag, dict) else False
+        calib_ready = bool(calib_diag.get("ready_for_governed_enforce"))
+        post_ready = bool(post_diag.get("ready_for_governed_enforce"))
         cal_gate["ready_for_governed_enforce"] = bool(calib_ready)
         post_gate["ready_for_governed_enforce"] = bool(post_ready)
 
@@ -1411,8 +1418,8 @@ def _apply_position_sizing_to_signals(
             stale_reason = None
             if asof_d is not None and isinstance(post, dict):
                 try:
-                    we = str(((post.get("governed") or {}).get("window_end_latest")) or "").strip()
-                    max_age = int(((post.get("inputs") or {}).get("max_age_days")) or 21)
+                    we = str(_dict_or_empty(post.get("governed")).get("window_end_latest") or "").strip()
+                    max_age = int(_dict_or_empty(post.get("inputs")).get("max_age_days") or 21)
                     if we:
                         we_d = datetime.strptime(we, "%Y-%m-%d").date()
                         age = int((asof_d - we_d).days)
@@ -1424,8 +1431,9 @@ def _apply_position_sizing_to_signals(
 
             if asof_d is not None and isinstance(calib, dict) and stale_reason is None:
                 try:
-                    we = str(((calib.get("inputs") or {}).get("window_end_latest")) or "").strip()
-                    max_age = int(((calib.get("inputs") or {}).get("max_age_days")) or 21)
+                    calib_inputs = _dict_or_empty(calib.get("inputs"))
+                    we = str(calib_inputs.get("window_end_latest") or "").strip()
+                    max_age = int(calib_inputs.get("max_age_days") or 21)
                     if we:
                         we_d = datetime.strptime(we, "%Y-%m-%d").date()
                         age = int((asof_d - we_d).days)
@@ -1504,15 +1512,15 @@ def _apply_position_sizing_to_signals(
         max_pos = 0.0
     max_pos = float(max(0.0, min(1.0, max_pos)))
 
-    out_signals: dict[str, dict[str, Any]] = {}
-    per_symbol_out: dict[str, Any] = {}
+    out_signals = {}
+    per_symbol_out = {}
     any_capped = False
     any_shrunk = False
 
     edge_horizon_days = int(DEFAULT_EDGE_HORIZON_DAYS)
     if bayes_family_requested and bayes_ready and isinstance(calib, dict) and isinstance(post, dict):
         edge_horizon_days = _select_bayes_edge_horizon(calibration=calib, posterior=post)
-        bayes_gate = diag.get("bayes_gate") if isinstance(diag.get("bayes_gate"), dict) else {}
+        bayes_gate = _dict_or_empty(diag.get("bayes_gate"))
         bayes_gate["selected_horizon_days"] = int(edge_horizon_days)
 
     # Calibration lookup (default trader_type; selected mature horizon).
@@ -1520,13 +1528,14 @@ def _apply_position_sizing_to_signals(
     calib_buckets_by_id: dict[str, dict[str, Any]] = {}
     if bayes_family_requested and bayes_ready and isinstance(calib, dict):
         try:
-            calib_edges = [float(x) for x in ((calib.get("inputs") or {}).get("bucket_edges") or [])]
+            calib_edges = [float(x) for x in _list_or_empty(_dict_or_empty(calib.get("inputs")).get("bucket_edges"))]
         except (TypeError, ValueError, OverflowError):
             calib_edges = []
         try:
-            d = (calib.get("results") or {}).get("default") if isinstance((calib.get("results") or {}).get("default"), dict) else {}
-            h = d.get(str(edge_horizon_days)) if isinstance(d.get(str(edge_horizon_days)), dict) else {}
-            bb = h.get("buckets") if isinstance(h.get("buckets"), list) else []
+            results = _dict_or_empty(calib.get("results"))
+            d = _dict_or_empty(results.get("default"))
+            h = _dict_or_empty(d.get(str(edge_horizon_days)))
+            bb = _list_or_empty(h.get("buckets"))
             for b in bb:
                 if not isinstance(b, dict):
                     continue
@@ -1540,13 +1549,13 @@ def _apply_position_sizing_to_signals(
     post_by_trader: dict[str, dict[str, Any]] = {}
     if bayes_family_requested and bayes_ready and isinstance(post, dict):
         try:
-            gov = post.get("governed") if isinstance(post.get("governed"), dict) else {}
-            posteriors = gov.get("posteriors") if isinstance(gov.get("posteriors"), dict) else {}
+            gov = _dict_or_empty(post.get("governed"))
+            posteriors = _dict_or_empty(gov.get("posteriors"))
             for t, t_out in posteriors.items():
                 if not isinstance(t_out, dict):
                     continue
-                h_out = t_out.get(str(edge_horizon_days)) if isinstance(t_out.get(str(edge_horizon_days)), dict) else {}
-                edge = h_out.get("edge") if isinstance(h_out.get("edge"), dict) else {}
+                h_out = _dict_or_empty(t_out.get(str(edge_horizon_days)))
+                edge = _dict_or_empty(h_out.get("edge"))
                 if edge:
                     post_by_trader[str(t)] = dict(edge)
         except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
@@ -1588,7 +1597,7 @@ def _apply_position_sizing_to_signals(
         v = vols.get(str(sym))
         cap_mult: float | None = None
         cap: float = float(max_pos)
-        reasons: list[str] = []
+        symbol_reasons: list[str] = []
         if v is not None and v > 0.0 and vol_ref is not None and vol_ref > 0.0:
             try:
                 cap_mult = float(min(1.0, float(vol_ref) / float(v)))
@@ -1597,7 +1606,7 @@ def _apply_position_sizing_to_signals(
             if cap_mult is not None:
                 cap = float(max_pos) * float(max(0.0, min(1.0, cap_mult)))
         else:
-            reasons.append("missing_volatility")
+            symbol_reasons.append("missing_volatility")
 
         bayes_edge: dict[str, Any] | None = None
         posterior_scale: float | None = None
@@ -1641,7 +1650,7 @@ def _apply_position_sizing_to_signals(
                             target_edge=float(DEFAULT_TARGET_EDGE),
                         )
                         if bucket_shrink is not None and bucket_shrink + 1e-12 < 1.0:
-                            reasons.append("shrink_by_low_bucket_p10")
+                            symbol_reasons.append("shrink_by_low_bucket_p10")
 
             # (B) per-trader posterior shrink (weighted by contribution)
             tw_raw = sig.get("trader_weights") if isinstance(sig.get("trader_weights"), dict) else {}
@@ -1651,8 +1660,8 @@ def _apply_position_sizing_to_signals(
                 ww = _try_float(w)
                 if ww is None or ww <= 0:
                     continue
-                edge = post_by_trader.get(str(t))
-                lcb = _try_float((edge or {}).get("lcb")) if isinstance(edge, dict) else None
+                trader_edge = post_by_trader.get(str(t))
+                lcb = _try_float(trader_edge.get("lcb")) if isinstance(trader_edge, dict) else None
                 if lcb is None:
                     continue
                 wsum += float(ww)
@@ -1679,18 +1688,18 @@ def _apply_position_sizing_to_signals(
             if effective_tp + 1e-12 < float(base_tp0):
                 any_shrunk = True
                 if posterior_shrink is not None and posterior_shrink + 1e-12 < 1.0:
-                    reasons.append("shrink_by_low_posterior")
+                    symbol_reasons.append("shrink_by_low_posterior")
             elif posterior_scale is not None and posterior_scale > 1.0 + 1e-12:
-                reasons.append("boost_by_high_posterior_candidate_retired")
+                symbol_reasons.append("boost_by_high_posterior_candidate_retired")
 
         elif bayes_family_requested and not bayes_ready:
             # 请求了 Bayes，但证据未就绪：按 kelly_cap_only 继续（仍可 enforce），并把原因写清楚。
-            reasons.append(str(bayes_degrade_reason or "bayes_kelly_not_ready"))
+            symbol_reasons.append(str(bayes_degrade_reason or "bayes_kelly_not_ready"))
 
         final_tp = float(min(effective_tp, cap))
         if final_tp + 1e-12 < effective_tp:
             any_capped = True
-            reasons.append("cap_by_volatility")
+            symbol_reasons.append("cap_by_volatility")
 
         overlay_decision = None
         overlay_flags: list[str] = []
@@ -1713,7 +1722,7 @@ def _apply_position_sizing_to_signals(
             final_tp = float(max(0.0, min(float(final_tp), float(overlay_target))))
             if final_tp + 1e-12 < float(overlay_target_before):
                 any_shrunk = True
-            reasons.extend([r for r in overlay_reasons if r not in reasons])
+            symbol_reasons.extend([r for r in overlay_reasons if r not in symbol_reasons])
 
         per_symbol_payload = {
             "base_target_position": float(base_tp0),
@@ -1725,7 +1734,7 @@ def _apply_position_sizing_to_signals(
             "posterior_scale": float(posterior_scale) if posterior_scale is not None else None,
             "posterior_shrink": float(posterior_shrink) if posterior_shrink is not None else None,
             "bucket_shrink": float(bucket_shrink) if bucket_shrink is not None else None,
-            "reasons": list(reasons),
+            "reasons": list(symbol_reasons),
             "strength_explanation_contract": _strength_explanation_contract_from_signal(sig),
             "learning_intent_successor_candidate_readonly_trace": (
                 _learning_intent_candidate_readonly_trace_from_signal(sig)
@@ -1761,9 +1770,9 @@ def _apply_position_sizing_to_signals(
             if mode_req == BAYES_KELLY_SIZING_OVERLAY_V0 and isinstance(diag.get("sizing_overlay_v0"), dict):
                 decisions: dict[str, int] = {}
                 for row in per_symbol_out.values():
-                    ov = row.get("sizing_overlay_v0") if isinstance(row, dict) else {}
-                    dec = str((ov or {}).get("decision") or "unknown")
-                    decisions[dec] = int(decisions.get(dec, 0)) + 1
+                    ov = _dict_or_empty(row.get("sizing_overlay_v0")) if isinstance(row, dict) else {}
+                    decision_key = str(ov.get("decision") or "unknown")
+                    decisions[decision_key] = int(decisions.get(decision_key, 0)) + 1
                 diag["sizing_overlay_v0"]["status"] = "success"
                 diag["sizing_overlay_v0"]["decision_counts"] = dict(sorted(decisions.items()))
         else:

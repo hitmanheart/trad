@@ -49,7 +49,7 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
     assert mypy["production_strict_island_count"] >= 66
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
-    assert mypy["production_true_strict_count"] == 451
+    assert mypy["production_true_strict_count"] == 466
     assert mypy["local_default_strict_module_count"] >= 3
     assert "share.contracts.*" in mypy["local_default_strict_modules"]
     assert "zservices.preflight.*" in mypy["local_default_strict_modules"]
@@ -109,8 +109,12 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
     assert "zservices/trading/stock_selector_auto_promotion_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/team_seat_budget_snapshot_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/paper_risk_management_promotion_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/trading/position_sizing_mode_offline_compare_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/trading/max_position_size_offline_compare_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/trading/trading_policy_tuning_batch_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/position_sizing_mode_policy_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/position_sizing_posterior_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/trading/promotion_evidence_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/calendar_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/candidate_generation_governance_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/candidate_generation_service.py" in mypy["production_true_strict_files"]
@@ -118,6 +122,7 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
     assert "zservices/trading/lgbm_ranker_runtime_adapters.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/market_env_trader_weight_calibration_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/exit_policy_offline_compare_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/trading/phase0_offline_compare_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/paper_auto_evolution_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/score_return_calibration_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/signal_generation_service.py" in mypy["production_true_strict_files"]
@@ -151,6 +156,8 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
     assert "zservices/trading/trading_policy_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/trade_gate_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/trade_gate_offline_compare_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/trading/team_gate_long_window_compare_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/trading/trading_plan_generation_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/trading_plan_generation_shared.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/universe_resolver.py" in mypy["production_true_strict_files"]
     assert "zservices/training/rl_training_runtime_schedule.py" in mypy["production_true_strict_files"]
@@ -195,12 +202,42 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
     )
     assert (
         "zservices/trading/trading_plan_generation_service_modules/"
+        "trading_plan_generation_service_position_sizing.py"
+        in mypy["production_true_strict_files"]
+    )
+    assert (
+        "zservices/trading/trading_plan_generation_service_modules/"
+        "trading_plan_generation_service_generate.py"
+        in mypy["production_true_strict_files"]
+    )
+    assert (
+        "zservices/trading/trading_plan_generation_service_modules/"
+        "trading_plan_generation_service_held_action_helpers.py"
+        in mypy["production_true_strict_files"]
+    )
+    assert (
+        "zservices/trading/trading_plan_generation_service_modules/"
         "trading_plan_generation_service_team_signals_verify.py"
         in mypy["production_true_strict_files"]
     )
     assert (
         "zservices/trading/trading_plan_generation_service_modules/"
+        "trading_plan_generation_service_team_diagnostics.py"
+        in mypy["production_true_strict_files"]
+    )
+    assert (
+        "zservices/trading/trading_plan_generation_service_modules/"
+        "trading_plan_generation_service_team_signals.py"
+        in mypy["production_true_strict_files"]
+    )
+    assert (
+        "zservices/trading/trading_plan_generation_service_modules/"
         "trading_plan_generation_service_trader_evidence_snapshot.py"
+        in mypy["production_true_strict_files"]
+    )
+    assert (
+        "zservices/trading/trading_plan_generation_service_modules/"
+        "trading_plan_generation_service_trader_signals_snapshot.py"
         in mypy["production_true_strict_files"]
     )
     assert (
@@ -213,9 +250,15 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
         "trading_plan_generation_service_volatility_evidence.py"
         in mypy["production_true_strict_files"]
     )
+    assert "zservices/trading/trading_plan_offline_evaluation_service.py" in mypy["production_true_strict_files"]
     assert (
         "zservices/trading/trading_plan_offline_evaluation_service_modules/"
         "trading_plan_offline_evaluation_service_policy_tuning_support.py"
+        in mypy["production_true_strict_files"]
+    )
+    assert (
+        "zservices/trading/trading_plan_offline_evaluation_service_modules/"
+        "trading_plan_offline_evaluation_service_report_generators.py"
         in mypy["production_true_strict_files"]
     )
     assert (
@@ -299,7 +342,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True
-    assert payload["mypy_production_true_strict_count"] == 451
+    assert payload["mypy_production_true_strict_count"] == 466
     assert payload["mypy_production_true_strict_in_ci"] is True
     assert payload["mutation_profile_count"] >= 4
     assert payload["logging_test_files"] > 0

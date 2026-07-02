@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from zservices.trading.trading_plan_generation_shared import effective_limits_module
@@ -20,9 +20,28 @@ _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS = (
 )
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _dict_payload_or_raise(value: object) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return dict(value)
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    if isinstance(value, Iterable):
+        return {str(key): item for key, item in dict(value).items()}
+    raise TypeError("invalid_dict_payload")
+
+
 def _risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> dict[str, Any]:
     helper = effective_limits_module()._risk_trade_permissions
-    return helper(risk_hard_limits)
+    result = helper(risk_hard_limits)
+    return _dict_or_empty(result)
 
 
 def _risk_blocks_all_order_building(risk_hard_limits: dict[str, Any] | None) -> bool:
@@ -122,7 +141,7 @@ def _attach_team_account_exposure_and_seat_budget_diagnostics(
             signals_list=list(signals_list),
             account_config=account_config,
             cfg=cfg,
-            risk_hard_limits=dict(risk_hard_limits or {}),
+            risk_hard_limits=_dict_or_empty(risk_hard_limits),
             account_exposure=dict(account_exposure_snapshot or {}),
         )
         per_trader_node = plan_diagnostics.get("per_trader")
@@ -181,9 +200,9 @@ def _build_data_freshness_symbols_source(
 ) -> dict[str, int]:
     return {
         "orders": int(len(order_symbols)),
-        "signals": int(len(list((signals or {}).keys()))),
-        "holdings": int(len(list((shares_by_symbol or {}).keys()))),
-        "candidates": int(len(list(symbols_for_orders or []))),
+        "signals": int(len(list(_dict_or_empty(signals).keys()))),
+        "holdings": int(len(list(_dict_or_empty(shares_by_symbol).keys()))),
+        "candidates": int(len(_list_or_empty(symbols_for_orders))),
         "total_deduped": int(len(fresh_symbols)),
     }
 
@@ -198,7 +217,7 @@ def _resolve_data_freshness_symbol_sets(
 ) -> dict[str, list[str]]:
     order_symbols: list[str] = []
     try:
-        orders = (trading_plan or {}).get("orders") or []
+        orders = _dict_or_empty(trading_plan).get("orders") or []
         if isinstance(orders, list):
             order_symbols = dedup_keep_order_func(
                 [str(o.get("symbol") or "") for o in orders if isinstance(o, dict) and str(o.get("symbol") or "")]
@@ -207,9 +226,9 @@ def _resolve_data_freshness_symbol_sets(
         order_symbols = []
     fresh_symbols = dedup_keep_order_func(
         [str(s) for s in (order_symbols or []) if str(s)]
-        + [str(s) for s in list((signals or {}).keys()) if str(s)]
-        + [str(s) for s in list((shares_by_symbol or {}).keys()) if str(s)]
-        + [str(s) for s in list(symbols_for_orders or []) if str(s)]
+        + [str(s) for s in list(_dict_or_empty(signals).keys()) if str(s)]
+        + [str(s) for s in list(_dict_or_empty(shares_by_symbol).keys()) if str(s)]
+        + [str(s) for s in _list_or_empty(symbols_for_orders) if str(s)]
     )
     return {
         "order_symbols": list(order_symbols),
@@ -287,7 +306,7 @@ def _attach_position_sizing_preview_diagnostic(
         if "position_sizing_preview" not in out:
             out["position_sizing_preview"] = compute_local_volatility_evidence(
                 data_manager=data_manager,
-                symbols=list((signals or {}).keys()),
+                symbols=list(_dict_or_empty(signals).keys()),
                 as_of_date=str(as_of_date),
                 lookback_days=int(lookback_days),
             )
@@ -339,7 +358,7 @@ def _build_per_trader_fail_fast_diagnostics(
             "trader": trader_diag,
         }
         if snapshot_universe_exclusions:
-            out.setdefault("universe_exclusions", dict(snapshot_universe_exclusions))
+            out.setdefault("universe_exclusions", _dict_or_empty(snapshot_universe_exclusions))
     else:
         out = {
             "reason": (
@@ -349,7 +368,7 @@ def _build_per_trader_fail_fast_diagnostics(
             )
         }
     if excluded_info:
-        out["candidate_pool_exclusions"] = dict(excluded_info)
+        out["candidate_pool_exclusions"] = _dict_or_empty(excluded_info)
     out["fail_fast"] = True
     return out
 
@@ -363,7 +382,7 @@ def _attach_candidate_pool_exclusions_diagnostic(
         return plan_diagnostics
     out = {} if plan_diagnostics is None else plan_diagnostics
     if isinstance(out, dict):
-        out["candidate_pool_exclusions"] = dict(excluded_info)
+        out["candidate_pool_exclusions"] = _dict_or_empty(excluded_info)
     return out
 
 
@@ -373,8 +392,8 @@ def _attach_trade_gate_diagnostic(
     trade_gate: object,
 ) -> object:
     if trade_gate is not None and plan_diagnostics is not None:
-        out = dict(plan_diagnostics)
-        out["trade_gate"] = dict(trade_gate)
+        out = dict(plan_diagnostics) if isinstance(plan_diagnostics, dict) else {}
+        out["trade_gate"] = _dict_or_empty(trade_gate)
         return out
     return plan_diagnostics
 
@@ -432,8 +451,8 @@ def _build_risk_recommendations_diagnostic(
     market_env_cap_factor: float,
 ) -> dict[str, Any]:
     rh = risk_hard_limits if isinstance(risk_hard_limits, dict) else None
-    ev = (rh or {}).get("evidence") if isinstance((rh or {}).get("evidence"), dict) else {}
-    th = ev.get("thresholds") if isinstance(ev.get("thresholds"), dict) else {}
+    ev = _dict_or_empty(_dict_or_empty(rh).get("evidence"))
+    th = _dict_or_empty(ev.get("thresholds"))
 
     base_thresholds = dict(th) if th else {}
     base_src = "risk_hard_limits" if th else "missing"
@@ -468,9 +487,9 @@ def _attach_generation_context_diagnostics(
 ) -> dict[str, Any]:
     try:
         out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
-        out["generation_limits"] = dict(generation_limits_diag or {})
-        out["market_env"] = dict(market_env_evidence or {})
-        out["market_env_trader_suggestion"] = dict(market_env_trader_suggestions or {})
+        out["generation_limits"] = _dict_payload_or_raise(generation_limits_diag)
+        out["market_env"] = _dict_payload_or_raise(market_env_evidence)
+        out["market_env_trader_suggestion"] = _dict_payload_or_raise(market_env_trader_suggestions)
         out["risk_recommendations"] = _build_risk_recommendations_diagnostic(
             risk_hard_limits=risk_hard_limits,
             market_env_cap_factor=float(market_env_cap_factor),
@@ -488,7 +507,9 @@ def _build_executable_orders_diagnostic(
     build_executable_orders_summary: Callable[..., Any],
 ) -> dict[str, Any]:
     try:
-        eo = dict(exec_diag or {})
+        if not isinstance(exec_diag, dict):
+            raise TypeError("invalid_exec_diag")
+        eo = dict(exec_diag)
         # Keep a stable summary bucket even when conversion is skipped/error.
         # This is facts-only and MUST NOT affect behavior.
         if isinstance(eo, dict) and "summary" not in eo:
@@ -522,8 +543,8 @@ def _attach_base_plan_diagnostics(
     if isinstance(portfolio_diag, dict) and "portfolio" not in out:
         out["portfolio"] = dict(portfolio_diag)
     if isinstance(risk_hard_limits, dict):
-        evidence = risk_hard_limits.get("evidence") if isinstance(risk_hard_limits.get("evidence"), dict) else {}
-        reentry_diag = evidence.get("reentry_governance") if isinstance(evidence.get("reentry_governance"), dict) else None
+        evidence = _dict_or_empty(risk_hard_limits.get("evidence"))
+        reentry_diag = _dict_or_empty(evidence.get("reentry_governance"))
         if isinstance(reentry_diag, dict):
             out["risk_reentry_governance"] = dict(reentry_diag)
     out["executable_orders"] = _build_executable_orders_diagnostic(
@@ -540,8 +561,10 @@ def _attach_held_action_summary_diagnostics(
     held_action_h3_formal_owner_handoff_summary: object,
 ) -> None:
     if isinstance(plan_diagnostics, dict):
-        plan_diagnostics["held_action_same_direction_assist"] = dict(held_action_same_direction_assist_summary)
-        plan_diagnostics["held_action_h3_formal_owner_handoff"] = dict(
+        plan_diagnostics["held_action_same_direction_assist"] = _dict_or_empty(
+            held_action_same_direction_assist_summary
+        )
+        plan_diagnostics["held_action_h3_formal_owner_handoff"] = _dict_or_empty(
             held_action_h3_formal_owner_handoff_summary
         )
 
@@ -704,7 +727,7 @@ def _attach_governed_artifact_facts_only_diagnostics(
         build_seat_ownership_summary_from_signals_list=build_seat_ownership_summary_from_signals_list,
     )
     try:
-        gov_plan_diagnostics["executable_orders"] = dict(gov_exec_diag or {})
+        gov_plan_diagnostics["executable_orders"] = _dict_or_empty(gov_exec_diag)
         gov_plan_diagnostics["governed"] = True
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         pass

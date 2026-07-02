@@ -9,7 +9,7 @@ from collections.abc import Callable
 from functools import cache
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from zservices.trading.trading_plan_generation_shared import (
     GenerationRuntimeHelpers,
@@ -43,6 +43,7 @@ from zservices.trading.trading_plan_generation_shared import (
     resolve_plan_generation_targets,
     resolve_plan_output_paths,
     safe_float,
+    safe_int,
     should_build_governed_plan_artifact,
     snapshot_positions_symbol_count,
     unpack_plan_artifact_runtime_context,
@@ -76,6 +77,25 @@ _HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "he
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_held_action_helpers import (
+        _attach_held_action_h3_formal_owner_handoff_to_signals,
+        _attach_held_action_same_direction_assist_to_signals,
+        _attach_held_add_experiment_runtime_diagnostics,
+        _build_held_add_experiment_diagnostics,
+        _build_held_add_experiment_full_plan,
+        _build_held_add_experiment_plan_inputs,
+        _resolve_held_add_experiment_context,
+    )
+    from zservices.trading.trading_policy_service import TradingPolicyExecutionConfig
+
+
+class _RiskManagerLike(Protocol):
+    def get_hard_risk_limits(self, risk_inputs: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class _CandidateLookbackConfigLike(Protocol):
+    candidate_ohlcv_lookback_days: object
+
 
 _held_action_helpers = import_module(
     "zservices.trading.trading_plan_generation_service_modules."
@@ -256,10 +276,10 @@ def _apply_reentry_governance_to_risk_hard_limits(
 
 
 @cache
-def _get_shared_risk_manager() -> object:
+def _get_shared_risk_manager() -> _RiskManagerLike:
     from strategies.risk.risk_manager import RiskManager
 
-    return RiskManager()
+    return cast(_RiskManagerLike, RiskManager())
 
 
 def _resolve_base_risk_hard_limits(
@@ -330,7 +350,10 @@ def _resolve_per_name_cap_from_risk_hard_limits(
     if not bool(_risk_trade_permissions(risk_hard_limits).get("allow_new_buy")):
         return None
     try:
-        per_name_cap = float(risk_hard_limits.get("effective_position_limit"))
+        effective_position_limit = risk_hard_limits.get("effective_position_limit")
+        if effective_position_limit is None:
+            return None
+        per_name_cap = float(effective_position_limit)
     except (TypeError, ValueError, OverflowError):
         return None
     return per_name_cap if per_name_cap >= 0.0 else None
@@ -338,7 +361,8 @@ def _resolve_per_name_cap_from_risk_hard_limits(
 
 def _resolve_market_regime_evidence_for_trading_policy(as_of_date: str) -> dict[str, Any] | None:
     try:
-        return _position_sizing().resolve_market_regime_position_cap_for_trading_policy(str(as_of_date))
+        evidence = _position_sizing().resolve_market_regime_position_cap_for_trading_policy(str(as_of_date))
+        return dict(evidence) if isinstance(evidence, dict) else None
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         return None
 
@@ -364,7 +388,7 @@ def _apply_trading_policy_to_canonical_default_team_signals(
 
         adjusted_signals, policy_diag = apply_trading_policy(
             as_of_date=str(as_of_date),
-            cfg=cfg_effective,
+            cfg=cast("TradingPolicyExecutionConfig", cfg_effective),
             signals=dict(signals or {}),
             market_env_evidence=dict(market_env_evidence or {}),
             market_regime_evidence=dict(_resolve_market_regime_evidence_for_trading_policy(str(as_of_date)) or {}),
@@ -440,7 +464,10 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
                     data_manager=dm_ps,
                     symbols=list((out_signals or {}).keys()),
                     as_of_date=str(as_of_date),
-                    lookback_days=int(cfg.candidate_ohlcv_lookback_days),
+                    lookback_days=safe_int(
+                        cast(_CandidateLookbackConfigLike, cfg).candidate_ohlcv_lookback_days,
+                        30,
+                    ),
                 )
                 if isinstance(out_diag, dict) and "position_sizing_preview" not in out_diag:
                     out_diag["position_sizing_preview"] = dict(vol_evidence_for_ps or {})
@@ -480,8 +507,9 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
                 )
                 or ""
             ).strip()
-            ep_horizon = int(
-                _get_runtime_trading_plan_generation_config("exit_policy.horizon_days", 5, cfg_effective) or 5
+            ep_horizon = safe_int(
+                _get_runtime_trading_plan_generation_config("exit_policy.horizon_days", 5, cfg_effective),
+                5,
             )
             ep_require_ack = bool(
                 _get_runtime_trading_plan_generation_config("exit_policy.require_ack", True, cfg_effective)
@@ -544,7 +572,7 @@ def _build_canonical_order_builder_plan_inputs(
 ) -> dict[str, Any] | None:
     if not _is_canonical_default_team_plan(trader_type):
         return plan_inputs_payload
-    return _plan_inputs_helper("_build_default_order_builder_plan_inputs_with_live_team_budget")(
+    result = _plan_inputs_helper("_build_default_order_builder_plan_inputs_with_live_team_budget")(
         plan_inputs_payload=plan_inputs_payload,
         as_of_date=str(as_of_date),
         trader_types=list(trader_types) if isinstance(trader_types, list) else None,
@@ -554,6 +582,7 @@ def _build_canonical_order_builder_plan_inputs(
         risk_hard_limits=dict(risk_hard_limits or {}),
         load_json=load_json,
     )
+    return dict(result) if isinstance(result, dict) else None
 
 
 def generate_trading_plan_for_date(
@@ -859,10 +888,11 @@ def generate_trading_plan_for_date(
                     risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
                 )
                 if _risk_blocks_all_order_building(risk_hard_limits):
+                    risk_hard_limits_dict = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
                     result = _build_trading_plan_result(
                         cfg_effective=cfg_effective,
                         status="risk_blocked",
-                        reason=f"risk_hard_limits:{risk_hard_limits.get('status')}",
+                        reason=f"risk_hard_limits:{risk_hard_limits_dict.get('status')}",
                         portfolio_total_value=portfolio.get("total_value"),
                     )
                     trading_plan = result["trading_plan"]
@@ -934,7 +964,8 @@ def generate_trading_plan_for_date(
                         exec_diag=exec_diag if isinstance(exec_diag, dict) else None,
                     )
                     if not orders:
-                        risk_status = str((risk_hard_limits or {}).get("status") or "").strip().lower()
+                        risk_hard_limits_dict = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
+                        risk_status = str(risk_hard_limits_dict.get("status") or "").strip().lower()
                         if risk_status == "risk_blocked":
                             trading_plan = _build_trading_plan_result(
                                 cfg_effective=cfg_effective,
@@ -1020,10 +1051,11 @@ def generate_trading_plan_for_date(
                     risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
                 )
                 if _risk_blocks_all_order_building(risk_hard_limits):
+                    risk_hard_limits_dict = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
                     result = _build_trading_plan_result(
                         cfg_effective=cfg_effective,
                         status="risk_blocked",
-                        reason=f"risk_hard_limits:{risk_hard_limits.get('status')}",
+                        reason=f"risk_hard_limits:{risk_hard_limits_dict.get('status')}",
                         portfolio_total_value=portfolio.get("total_value"),
                     )
                     trading_plan = result["trading_plan"]
@@ -1098,7 +1130,8 @@ def generate_trading_plan_for_date(
                             exec_diag=exec_diag if isinstance(exec_diag, dict) else None,
                         )
                     if not orders:
-                        risk_status = str((risk_hard_limits or {}).get("status") or "").strip().lower()
+                        risk_hard_limits_dict = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
+                        risk_status = str(risk_hard_limits_dict.get("status") or "").strip().lower()
                         if risk_status == "risk_blocked":
                             trading_plan = _build_trading_plan_result(
                                 cfg_effective=cfg_effective,
@@ -1416,10 +1449,11 @@ def generate_trading_plan_for_date(
                     risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
                 )
                 if _risk_blocks_all_order_building(risk_hard_limits):
+                    risk_hard_limits_dict = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
                     result = _build_trading_plan_result(
                         cfg_effective=cfg,
                         status="risk_blocked",
-                        reason=f"risk_hard_limits:{risk_hard_limits.get('status')}",
+                        reason=f"risk_hard_limits:{risk_hard_limits_dict.get('status')}",
                         portfolio_total_value=portfolio.get("total_value"),
                     )
                     gov_plan = result["trading_plan"]
@@ -1443,7 +1477,8 @@ def generate_trading_plan_for_date(
                         enable_rebalance=(tr_type is None),
                     )
                     if not gov_orders:
-                        risk_status = str((risk_hard_limits or {}).get("status") or "").strip().lower()
+                        risk_hard_limits_dict = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
+                        risk_status = str(risk_hard_limits_dict.get("status") or "").strip().lower()
                         if risk_status == "risk_blocked":
                             gov_plan = _build_trading_plan_result(
                                 cfg_effective=cfg,

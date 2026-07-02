@@ -17,12 +17,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, SupportsFloat, SupportsIndex
 
 from strategies.ai_traders.trader_runtime_support import (
     compute_named_seat_current_position_ratio,
     extract_named_seat_state,
 )
+
+if TYPE_CHECKING:  # pragma: no cover
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
 MIN_TRAINING_EVAL_EPISODES = 15
 MIN_TRAINING_EPISODE_METRICS = 1
@@ -141,9 +144,8 @@ def _build_held_learning_fields_override(
         return None
     if not isinstance(training_evidence, dict) or not bool(training_evidence.get("ready_for_learned_fields")):
         return None
-    try:
-        intended = float(intended_target_position)
-    except (TypeError, ValueError, OverflowError):
+    intended = _try_float_or_none(intended_target_position)
+    if intended is None:
         return None
     intended = float(min(1.0, max(0.0, intended)))
     current_ratio = _held_learning_fields_current_position_ratio(
@@ -244,18 +246,26 @@ def _try_float_or_none(v: object) -> float | None:
     try:
         if v is None:
             return None
-        return float(v)
+        if isinstance(v, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(v)
+        return None
     except (TypeError, ValueError, OverflowError):
         return None
 
 
 def _clamp01_or_none(v: object) -> float | None:
-    try:
-        if v is None:
-            return None
-        return float(max(0.0, min(1.0, float(v))))
-    except (TypeError, ValueError, OverflowError):
+    value = _try_float_or_none(v)
+    if value is None:
         return None
+    return float(max(0.0, min(1.0, value)))
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
 
 
 def _try_str_or_none(v: object) -> str | None:
@@ -380,7 +390,7 @@ def _summarize_action_space_identity(
 ) -> dict[str, Any]:
     raw_meta = meta if isinstance(meta, dict) else {}
     raw_diag = action_diagnostics if isinstance(action_diagnostics, dict) else {}
-    summary = raw_diag.get("action_space_summary") if isinstance(raw_diag.get("action_space_summary"), dict) else {}
+    summary = _dict_or_empty(raw_diag.get("action_space_summary"))
 
     family = _try_str_or_none(raw_meta.get("action_space_family")) or _try_str_or_none(summary.get("family"))
     version = _try_str_or_none(raw_meta.get("action_space_version")) or _try_str_or_none(summary.get("version"))
@@ -406,12 +416,10 @@ def _summarize_registry_write_gate(
 ) -> dict[str, Any]:
     raw_meta = meta if isinstance(meta, dict) else {}
     raw_metrics = metrics if isinstance(metrics, dict) else {}
-    gate = raw_meta.get("registry_write_gate") if isinstance(raw_meta.get("registry_write_gate"), dict) else {}
-    compare = raw_metrics.get("compare") if isinstance(raw_metrics.get("compare"), dict) else {}
-    promotion_decision = (
-        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
-    )
-    compare_summary = raw_meta.get("compare_summary") if isinstance(raw_meta.get("compare_summary"), dict) else {}
+    gate = _dict_or_empty(raw_meta.get("registry_write_gate"))
+    compare = _dict_or_empty(raw_metrics.get("compare"))
+    promotion_decision = _dict_or_empty(compare.get("promotion_decision"))
+    compare_summary = _dict_or_empty(raw_meta.get("compare_summary"))
     gate_found = bool(gate)
     allowed = gate.get("allowed") if gate_found else None
     status = _try_str_or_none(gate.get("status")) if gate_found else None
@@ -455,10 +463,10 @@ def _summarize_registry_write_gate(
 
 def _summarize_risk_response_diagnostics(risk_response: dict[str, Any] | None) -> dict[str, Any]:
     raw = risk_response if isinstance(risk_response, dict) else {}
-    by_signal = raw.get("by_signal") if isinstance(raw.get("by_signal"), dict) else {}
+    by_signal = _dict_or_empty(raw.get("by_signal"))
 
     def _node(signal: str) -> dict[str, Any]:
-        item = by_signal.get(signal) if isinstance(by_signal.get(signal), dict) else {}
+        item = _dict_or_empty(by_signal.get(signal))
         return {
             "seen_count": int(item.get("seen_count_total") or 0),
             "de_risk_rate": _clamp01_or_none(item.get("de_risk_rate")),
@@ -641,8 +649,8 @@ def _resolve_training_manifest_path(*, training_run_id: str | None, training_man
 
 
 def _resolve_learning_fields_shadow_path(*, manifest: dict[str, Any], manifest_path: Path) -> Path:
-    meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    hinted = str(meta.get("learned_fields_artifact_path") or "").strip() if isinstance(meta, dict) else ""
+    meta = _dict_or_empty(manifest.get("metadata"))
+    hinted = str(meta.get("learned_fields_artifact_path") or "").strip()
     p = Path(hinted) if hinted else (manifest_path.parent / "learning_fields_shadow.json")
     if not p.is_absolute():
         p = Path.cwd() / p
@@ -666,14 +674,14 @@ def _summarize_required_open_day_repair_alignment(
         "relevant_attempted_dataset_keys": [],
         "relevant_pending_dataset_keys": [],
     }
-    auto = observation_preflight.get("auto_repair_hints") if isinstance(observation_preflight, dict) else {}
-    req = auto.get("required_open_day_repair") if isinstance(auto, dict) else {}
+    auto = _dict_or_empty(observation_preflight.get("auto_repair_hints"))
+    req = _dict_or_empty(auto.get("required_open_day_repair"))
     if not isinstance(req, dict) or not bool(req.get("eligible")):
         return out
 
     target_trade_date = _try_str_or_none(req.get("target_trade_date"))
-    dataset_keys = [str(x).strip() for x in (req.get("dataset_keys") or []) if str(x).strip()]
-    source_names = [str(x).strip() for x in (req.get("source_names") or []) if str(x).strip()]
+    dataset_keys = [str(x).strip() for x in _list_or_empty(req.get("dataset_keys")) if str(x).strip()]
+    source_names = [str(x).strip() for x in _list_or_empty(req.get("source_names")) if str(x).strip()]
     out["target_trade_date"] = target_trade_date
     out["relevant_dataset_keys"] = list(dataset_keys)
     out["relevant_source_names"] = list(source_names)
@@ -687,7 +695,7 @@ def _summarize_required_open_day_repair_alignment(
     out["last_status"] = _try_str_or_none(repair_last.get("status"))
     out["last_end_day"] = _try_str_or_none(repair_last.get("end_day")) or _try_str_or_none(repair_last.get("end_date"))
     missing_end_day_keys = [
-        str(x).strip() for x in (repair_last.get("missing_required_end_day_keys") or []) if str(x).strip()
+        str(x).strip() for x in _list_or_empty(repair_last.get("missing_required_end_day_keys")) if str(x).strip()
     ]
     out["last_missing_end_day_keys"] = list(missing_end_day_keys)
 
@@ -862,63 +870,43 @@ def _summarize_training_evidence(
     if rid and str(manifest.get("run_id") or "") and str(manifest.get("run_id")) != str(rid):
         out["blocked_reasons"].append("training_run_id_mismatch")
 
-    metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-    eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
-    quality_gate = metrics.get("quality_gate") if isinstance(metrics.get("quality_gate"), dict) else {}
-    evidence_gate = metrics.get("evidence_gate") if isinstance(metrics.get("evidence_gate"), dict) else {}
-    stages = manifest.get("stages") if isinstance(manifest.get("stages"), dict) else {}
-    stage1 = stages.get("stage1") if isinstance(stages.get("stage1"), dict) else {}
-    stage2 = stages.get("stage2") if isinstance(stages.get("stage2"), dict) else {}
-    meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    observation_preflight = meta.get("observation_preflight") if isinstance(meta.get("observation_preflight"), dict) else {}
-    sector_meta = meta.get("sector_features") if isinstance(meta.get("sector_features"), dict) else {}
-    cyq_meta = meta.get("cyq_features") if isinstance(meta.get("cyq_features"), dict) else {}
-    optimization_context = meta.get("optimization_context") if isinstance(meta.get("optimization_context"), dict) else {}
+    metrics = _dict_or_empty(manifest.get("metrics"))
+    eval_metrics = _dict_or_empty(metrics.get("eval"))
+    quality_gate = _dict_or_empty(metrics.get("quality_gate"))
+    evidence_gate = _dict_or_empty(metrics.get("evidence_gate"))
+    stages = _dict_or_empty(manifest.get("stages"))
+    stage1 = _dict_or_empty(stages.get("stage1"))
+    stage2 = _dict_or_empty(stages.get("stage2"))
+    meta = _dict_or_empty(manifest.get("metadata"))
+    observation_preflight = _dict_or_empty(meta.get("observation_preflight"))
+    sector_meta = _dict_or_empty(meta.get("sector_features"))
+    cyq_meta = _dict_or_empty(meta.get("cyq_features"))
+    optimization_context = _dict_or_empty(meta.get("optimization_context"))
 
     out["quality_gate_passed"] = bool(quality_gate.get("passed")) if quality_gate else False
     quality_reasons = quality_gate.get("reasons") if isinstance(quality_gate, dict) else None
     if isinstance(quality_reasons, list):
         out["quality_gate_reasons"] = [str(x).strip() for x in quality_reasons if str(x).strip()]
     out["evidence_gate_passed"] = bool(evidence_gate.get("passed")) if evidence_gate else False
-    out["eval_episodes"] = int(eval_metrics.get("episodes") or 0) if isinstance(eval_metrics, dict) else 0
-    epm = eval_metrics.get("episode_metrics") if isinstance(eval_metrics, dict) else None
+    out["eval_episodes"] = int(eval_metrics.get("episodes") or 0)
+    epm = eval_metrics.get("episode_metrics")
     out["episode_metrics_count"] = int(len(epm)) if isinstance(epm, list) else 0
-    out["stage1_timesteps"] = int(stage1.get("timesteps") or 0) if isinstance(stage1, dict) else 0
-    out["stage2_timesteps"] = int(stage2.get("timesteps") or 0) if isinstance(stage2, dict) else 0
-    action_diagnostics = eval_metrics.get("action_diagnostics") if isinstance(eval_metrics, dict) else {}
-    bucket_usage = (
-        action_diagnostics.get("bucket_action_usage")
-        if isinstance(action_diagnostics, dict) and isinstance(action_diagnostics.get("bucket_action_usage"), dict)
-        else {}
-    )
-    risk_response_diagnostics = (
-        eval_metrics.get("risk_response_diagnostics")
-        if isinstance(eval_metrics.get("risk_response_diagnostics"), dict)
-        else {}
-    )
-    buy_execution_diagnostics = (
-        eval_metrics.get("buy_execution_diagnostics")
-        if isinstance(eval_metrics.get("buy_execution_diagnostics"), dict)
-        else {}
-    )
-    cash_reserve_diagnostics = (
-        eval_metrics.get("cash_reserve_diagnostics")
-        if isinstance(eval_metrics.get("cash_reserve_diagnostics"), dict)
-        else {}
-    )
-    sell_execution_diagnostics = (
-        eval_metrics.get("sell_execution_diagnostics")
-        if isinstance(eval_metrics.get("sell_execution_diagnostics"), dict)
-        else {}
-    )
-    out.update(_summarize_bucket_action_usage(bucket_usage if isinstance(bucket_usage, dict) else {}))
-    out.update(_summarize_bucket_contract(meta=meta, bucket_usage=bucket_usage if isinstance(bucket_usage, dict) else {}))
-    out.update(_summarize_action_space_identity(meta=meta, action_diagnostics=action_diagnostics if isinstance(action_diagnostics, dict) else {}))
-    out.update(_summarize_registry_write_gate(meta=meta, metrics=metrics if isinstance(metrics, dict) else {}))
-    out.update(_summarize_risk_response_diagnostics(risk_response_diagnostics if isinstance(risk_response_diagnostics, dict) else {}))
-    out.update(_summarize_buy_execution_diagnostics(buy_execution_diagnostics if isinstance(buy_execution_diagnostics, dict) else {}))
-    out.update(_summarize_cash_reserve_diagnostics(cash_reserve_diagnostics if isinstance(cash_reserve_diagnostics, dict) else {}))
-    out.update(_summarize_sell_execution_diagnostics(sell_execution_diagnostics if isinstance(sell_execution_diagnostics, dict) else {}))
+    out["stage1_timesteps"] = int(stage1.get("timesteps") or 0)
+    out["stage2_timesteps"] = int(stage2.get("timesteps") or 0)
+    action_diagnostics = _dict_or_empty(eval_metrics.get("action_diagnostics"))
+    bucket_usage = _dict_or_empty(action_diagnostics.get("bucket_action_usage"))
+    risk_response_diagnostics = _dict_or_empty(eval_metrics.get("risk_response_diagnostics"))
+    buy_execution_diagnostics = _dict_or_empty(eval_metrics.get("buy_execution_diagnostics"))
+    cash_reserve_diagnostics = _dict_or_empty(eval_metrics.get("cash_reserve_diagnostics"))
+    sell_execution_diagnostics = _dict_or_empty(eval_metrics.get("sell_execution_diagnostics"))
+    out.update(_summarize_bucket_action_usage(bucket_usage))
+    out.update(_summarize_bucket_contract(meta=meta, bucket_usage=bucket_usage))
+    out.update(_summarize_action_space_identity(meta=meta, action_diagnostics=action_diagnostics))
+    out.update(_summarize_registry_write_gate(meta=meta, metrics=metrics))
+    out.update(_summarize_risk_response_diagnostics(risk_response_diagnostics))
+    out.update(_summarize_buy_execution_diagnostics(buy_execution_diagnostics))
+    out.update(_summarize_cash_reserve_diagnostics(cash_reserve_diagnostics))
+    out.update(_summarize_sell_execution_diagnostics(sell_execution_diagnostics))
     out["observation_preflight_status"] = _try_str_or_none(observation_preflight.get("status"))
     out["observation_preflight_reason"] = _try_str_or_none(observation_preflight.get("reason"))
     out["latest_complete_trade_date"] = _try_str_or_none(meta.get("latest_complete_trade_date"))
@@ -958,7 +946,7 @@ def _summarize_training_evidence(
     cyq_missing_cols = observation_preflight.get("cyq_missing_columns_by_symbol")
     if isinstance(cyq_missing_cols, dict):
         out["observation_cyq_missing_columns_by_symbol"] = {
-            str(k).strip(): [str(col).strip() for col in (v or []) if str(col).strip()]
+            str(k).strip(): [str(col).strip() for col in _list_or_empty(v) if str(col).strip()]
             for k, v in cyq_missing_cols.items()
             if str(k).strip()
         }
@@ -1017,24 +1005,26 @@ def _summarize_training_evidence(
                 out["observation_auto_repair_manual_investigation_reasons"] = [
                     str(x).strip() for x in reasons if str(x).strip()
                 ]
-    repair_alignment = _summarize_required_open_day_repair_alignment(
-        observation_preflight=observation_preflight if isinstance(observation_preflight, dict) else {}
-    )
+    repair_alignment = _summarize_required_open_day_repair_alignment(observation_preflight=observation_preflight)
     out["observation_required_open_day_repair_alignment_status"] = _try_str_or_none(repair_alignment.get("status"))
     out["observation_required_open_day_repair_last_found"] = bool(repair_alignment.get("last_found"))
     out["observation_required_open_day_repair_last_status"] = _try_str_or_none(repair_alignment.get("last_status"))
     out["observation_required_open_day_repair_last_end_day"] = _try_str_or_none(repair_alignment.get("last_end_day"))
     out["observation_required_open_day_repair_relevant_dataset_keys"] = [
-        str(x).strip() for x in (repair_alignment.get("relevant_dataset_keys") or []) if str(x).strip()
+        str(x).strip() for x in _list_or_empty(repair_alignment.get("relevant_dataset_keys")) if str(x).strip()
     ]
     out["observation_required_open_day_repair_relevant_source_names"] = [
-        str(x).strip() for x in (repair_alignment.get("relevant_source_names") or []) if str(x).strip()
+        str(x).strip() for x in _list_or_empty(repair_alignment.get("relevant_source_names")) if str(x).strip()
     ]
     out["observation_required_open_day_repair_relevant_attempted_dataset_keys"] = [
-        str(x).strip() for x in (repair_alignment.get("relevant_attempted_dataset_keys") or []) if str(x).strip()
+        str(x).strip()
+        for x in _list_or_empty(repair_alignment.get("relevant_attempted_dataset_keys"))
+        if str(x).strip()
     ]
     out["observation_required_open_day_repair_relevant_pending_dataset_keys"] = [
-        str(x).strip() for x in (repair_alignment.get("relevant_pending_dataset_keys") or []) if str(x).strip()
+        str(x).strip()
+        for x in _list_or_empty(repair_alignment.get("relevant_pending_dataset_keys"))
+        if str(x).strip()
     ]
     out["observation_schema_version"] = _try_str_or_none(meta.get("observation_schema_version"))
     out["feature_set_id"] = _try_str_or_none(meta.get("feature_set_id"))
@@ -1102,9 +1092,9 @@ def _summarize_training_evidence(
     shadow_payload = _load_json_dict(shadow_path)
     if isinstance(shadow_payload, dict):
         out["shadow_artifact_found"] = True
-        by_symbol = shadow_payload.get("symbols") if isinstance(shadow_payload.get("symbols"), dict) else {}
+        by_symbol = _dict_or_empty(shadow_payload.get("symbols"))
         sym = _try_str_or_none(symbol)
-        row = by_symbol.get(sym) if isinstance(by_symbol, dict) and sym else None
+        row = by_symbol.get(sym) if sym else None
         if isinstance(row, dict):
             out["shadow_symbol_found"] = True
             out["shadow_action_name"] = str(row.get("action_name") or "") or None
@@ -1118,7 +1108,9 @@ def _summarize_training_evidence(
     else:
         out["blocked_reasons"].append("shadow_artifact_not_found")
 
-    out["blocked_reasons"] = list(dict.fromkeys([str(x) for x in (out.get("blocked_reasons") or []) if str(x)]))
+    out["blocked_reasons"] = list(
+        dict.fromkeys([str(x) for x in _list_or_empty(out.get("blocked_reasons")) if str(x)])
+    )
     out["ready_for_learned_fields"] = not bool(out["blocked_reasons"])
     cache[key] = dict(out)
     return dict(out)
@@ -1147,14 +1139,14 @@ def _build_trader_signals_from_stock_selection_snapshot(
     def _load_owned_symbol_positions() -> dict[str, dict[str, Any]]:
         if not isinstance(account_config, dict):
             return {}
-        seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
+        seat_ledger_meta = _dict_or_empty(account_config.get("seat_ledger"))
         seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip()
         if not seat_ledger_path:
             return {}
         payload = _load_json_dict(Path(seat_ledger_path))
-        seats = payload.get("seats") if isinstance(payload, dict) and isinstance(payload.get("seats"), dict) else {}
-        seat_row = seats.get(str(trader_type)) if isinstance(seats.get(str(trader_type)), dict) else {}
-        positions = seat_row.get("positions") if isinstance(seat_row.get("positions"), dict) else {}
+        seats = _dict_or_empty(_dict_or_empty(payload).get("seats"))
+        seat_row = _dict_or_empty(seats.get(str(trader_type)))
+        positions = _dict_or_empty(seat_row.get("positions"))
         out: dict[str, dict[str, Any]] = {}
         for symbol, row in positions.items():
             if not isinstance(row, dict):
@@ -1167,11 +1159,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
                 "sellable_shares": float(_try_float_or_none(row.get("sellable_shares")) or 0.0),
                 "locked_shares_today": float(_try_float_or_none(row.get("locked_shares_today")) or 0.0),
                 "avg_cost": float(_try_float_or_none(row.get("avg_cost")) or 0.0),
-                "purchase_lots": (
-                    list(row.get("purchase_lots"))
-                    if isinstance(row.get("purchase_lots"), list)
-                    else []
-                ),
+                "purchase_lots": _list_or_empty(row.get("purchase_lots")),
                 "has_position": bool(float(_try_float_or_none(row.get("shares_total")) or 0.0) > 0.0),
             }
         return out
@@ -1216,7 +1204,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
 
     def _attach_shadow_rl_serving_summary(diag: dict[str, Any]) -> dict[str, Any]:
         if isinstance(shadow_rl_serving_summary, dict) and shadow_rl_serving_summary:
-            out_diag = dict(diag or {})
+            out_diag = dict(diag)
             out_diag["rl_serving_shadow"] = dict(shadow_rl_serving_summary)
             return out_diag
         return diag
@@ -1225,8 +1213,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
     scores = _extract_scores_from_stock_selection_snapshot(snapshot, trader_type=trader_type)
 
     try:
-        by_trader = snapshot.get("stock_selection_by_trader") or {}
-        payload = by_trader.get(str(trader_type)) if isinstance(by_trader, dict) else None
+        by_trader = _dict_or_empty(snapshot.get("stock_selection_by_trader"))
+        payload = by_trader.get(str(trader_type))
         if isinstance(payload, dict):
             sc = payload.get("scores")
             if isinstance(sc, list) and sc and isinstance(sc[0], dict) and not scores:
@@ -1239,13 +1227,9 @@ def _build_trader_signals_from_stock_selection_snapshot(
     except (AttributeError, TypeError, ValueError):
         pass
 
-    default_plan_payload = plan_inputs.get("default") if isinstance(plan_inputs, dict) and isinstance(plan_inputs.get("default"), dict) else {}
-    portfolio_context = default_plan_payload.get("portfolio_context") if isinstance(default_plan_payload.get("portfolio_context"), dict) else {}
-    research_experiment_flags = (
-        default_plan_payload.get("research_experiment_flags")
-        if isinstance(default_plan_payload.get("research_experiment_flags"), dict)
-        else {}
-    )
+    default_plan_payload = _dict_or_empty(_dict_or_empty(plan_inputs).get("default"))
+    portfolio_context = _dict_or_empty(default_plan_payload.get("portfolio_context"))
+    research_experiment_flags = _dict_or_empty(default_plan_payload.get("research_experiment_flags"))
     owned_symbol_positions = _load_owned_symbol_positions()
     effective_scores, effective_score_diag = _build_effective_selection_scores(
         symbols=list(symbols),

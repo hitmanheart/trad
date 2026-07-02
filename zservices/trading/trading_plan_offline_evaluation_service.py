@@ -12,11 +12,16 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import pandas as pd
 
-from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
+from share.contracts.evaluation_contracts import (
+    EvaluationConfig,
+    EvaluationRequest,
+    EvaluationResponse,
+    EvaluationResult,
+)
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zinfra.logging import get_logger
@@ -28,10 +33,11 @@ from zservices.trading.trade_gate_offline_compare_service import (
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_GOVERNED_TEAM_PLAN_FILE,
     FORMAL_TEAM_PLAN_FILE,
+    resolve_current_formal_team_plan_path,
     resolve_replay_team_plan_path,
     resolve_workflow_visible_formal_team_plan_path,
-    resolve_current_formal_team_plan_path,
 )
+from zservices.trading.trading_policy_service import TradingPolicyExecutionConfig
 
 from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_policy_tuning_support import (
     TradingPolicyTuningConfig,
@@ -59,6 +65,25 @@ ACCOUNTING_DIR = RUNTIME_DIR / "accounting"
 ACCOUNT_EPOCH_PATH = ACCOUNTING_DIR / "account_epoch.json"
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _float_or_none(value: object) -> float | None:
+    try:
+        if value is None:
+            return None
+        if isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(value)
+        return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _run_backtest_via_unified(
     ue: UnifiedTrainingEvaluator,
     *,
@@ -77,11 +102,15 @@ def _run_backtest_via_unified(
         market_data=market_data,
     )
     resp = ue.evaluate(req)
-    if not hasattr(resp, "is_success") or not callable(resp.is_success):
-        raise TypeError("UnifiedTrainingEvaluator must return EvaluationResponse for EvaluationRequest input")
-    if not resp.is_success():
-        raise ValueError(getattr(resp.result, "error_message", "") or "unified_backtest_failed")
-    return resp.result
+    if isinstance(resp, EvaluationResponse):
+        if not resp.is_success():
+            raise ValueError(resp.result.error_message or "unified_backtest_failed")
+        return resp.result
+    if isinstance(resp, EvaluationResult):
+        if not resp.success:
+            raise ValueError(resp.error_message or "unified_backtest_failed")
+        return resp
+    raise TypeError("UnifiedTrainingEvaluator must return EvaluationResponse or EvaluationResult")
 
 
 def _extract_engine_facts(v: object) -> dict[str, Any]:
@@ -250,7 +279,7 @@ def _load_cash_events_by_date(
             day = dt.date()
             if day < sd or day > ed:
                 continue
-            payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+            payload = _dict_or_empty(ev.get("payload"))
             amt = float(payload.get("amount") or 0.0)
             if amt <= 0.0:
                 continue
@@ -362,14 +391,14 @@ def _humanize_reduce_execution_reason(*, reason_code: str | None, missing_reduce
 def _build_reduce_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
     """Extract a compact reduce execution summary from a plan artifact."""
     obj = payload if isinstance(payload, dict) else {}
-    signals = obj.get("signals") if isinstance(obj.get("signals"), list) else []
-    plan = obj.get("trading_plan") if isinstance(obj.get("trading_plan"), dict) else {}
-    orders = plan.get("orders") if isinstance(plan.get("orders"), list) else []
-    diagnostics = obj.get("diagnostics") if isinstance(obj.get("diagnostics"), dict) else {}
-    exec_diag = diagnostics.get("executable_orders") if isinstance(diagnostics.get("executable_orders"), dict) else {}
-    exec_summary = exec_diag.get("summary") if isinstance(exec_diag.get("summary"), dict) else {}
-    sched = exec_diag.get("rebalance_scheduler") if isinstance(exec_diag.get("rebalance_scheduler"), dict) else {}
-    sched_per_symbol = sched.get("per_symbol") if isinstance(sched.get("per_symbol"), dict) else {}
+    signals = _list_or_empty(obj.get("signals"))
+    plan = _dict_or_empty(obj.get("trading_plan"))
+    orders = _list_or_empty(plan.get("orders"))
+    diagnostics = _dict_or_empty(obj.get("diagnostics"))
+    exec_diag = _dict_or_empty(diagnostics.get("executable_orders"))
+    exec_summary = _dict_or_empty(exec_diag.get("summary"))
+    sched = _dict_or_empty(exec_diag.get("rebalance_scheduler"))
+    sched_per_symbol = _dict_or_empty(sched.get("per_symbol"))
 
     reduce_signals = [
         row for row in signals
@@ -385,14 +414,12 @@ def _build_reduce_summary_from_plan_payload(payload: dict[str, Any] | None) -> d
         sym = str(row.get("symbol") or "").strip()
         owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
         target_position = None
-        try:
-            if row.get("local_intended_target_position_before_position_sizing") is not None:
-                target_position = float(row.get("local_intended_target_position_before_position_sizing"))
-        except (TypeError, ValueError):
-            target_position = None
+        target_position_raw = row.get("local_intended_target_position_before_position_sizing")
+        if target_position_raw is not None:
+            target_position = _float_or_none(target_position_raw)
         if sym:
             reduce_signal_symbols.append(sym)
-            _ = sched_per_symbol.get(sym) if isinstance(sched_per_symbol.get(sym), dict) else {}
+            _ = _dict_or_empty(sched_per_symbol.get(sym))
             if target_position is not None:
                 target_positions_preview.append({"symbol": str(sym), "target_position": float(target_position)})
         if owner:
@@ -430,14 +457,14 @@ def _build_reduce_summary_from_plan_payload(payload: dict[str, Any] | None) -> d
 def _build_explicit_sell_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
     """Extract a compact explicit-sell execution summary from a plan artifact."""
     obj = payload if isinstance(payload, dict) else {}
-    signals = obj.get("signals") if isinstance(obj.get("signals"), list) else []
-    plan = obj.get("trading_plan") if isinstance(obj.get("trading_plan"), dict) else {}
-    orders = plan.get("orders") if isinstance(plan.get("orders"), list) else []
-    diagnostics = obj.get("diagnostics") if isinstance(obj.get("diagnostics"), dict) else {}
-    exec_diag = diagnostics.get("executable_orders") if isinstance(diagnostics.get("executable_orders"), dict) else {}
-    exec_summary = exec_diag.get("summary") if isinstance(exec_diag.get("summary"), dict) else {}
-    sched = exec_diag.get("rebalance_scheduler") if isinstance(exec_diag.get("rebalance_scheduler"), dict) else {}
-    sched_per_symbol = sched.get("per_symbol") if isinstance(sched.get("per_symbol"), dict) else {}
+    signals = _list_or_empty(obj.get("signals"))
+    plan = _dict_or_empty(obj.get("trading_plan"))
+    orders = _list_or_empty(plan.get("orders"))
+    diagnostics = _dict_or_empty(obj.get("diagnostics"))
+    exec_diag = _dict_or_empty(diagnostics.get("executable_orders"))
+    exec_summary = _dict_or_empty(exec_diag.get("summary"))
+    sched = _dict_or_empty(exec_diag.get("rebalance_scheduler"))
+    sched_per_symbol = _dict_or_empty(sched.get("per_symbol"))
 
     sell_signals = [
         row for row in signals
@@ -454,7 +481,7 @@ def _build_explicit_sell_summary_from_plan_payload(payload: dict[str, Any] | Non
         owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
         if sym:
             sell_signal_symbols.append(sym)
-            sched_row = sched_per_symbol.get(sym) if isinstance(sched_per_symbol.get(sym), dict) else {}
+            sched_row = _dict_or_empty(sched_per_symbol.get(sym))
             if str(sched_row.get("local_urgency_source") or "").strip() == "explicit_sell_bypass":
                 explicit_sell_bypass_count += 1
         if owner:
@@ -576,9 +603,9 @@ def _shrink_trade_gate_fact(v: object) -> dict[str, Any] | None:
 
 def _build_h3_order_attribution_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
     obj = payload if isinstance(payload, dict) else {}
-    signals = obj.get("signals") if isinstance(obj.get("signals"), list) else []
-    plan = obj.get("trading_plan") if isinstance(obj.get("trading_plan"), dict) else {}
-    orders = plan.get("orders") if isinstance(plan.get("orders"), list) else []
+    signals = _list_or_empty(obj.get("signals"))
+    plan = _dict_or_empty(obj.get("trading_plan"))
+    orders = _list_or_empty(plan.get("orders"))
     if not signals and not orders:
         return None
 
@@ -605,13 +632,14 @@ def _build_h3_order_attribution_summary_from_plan_payload(payload: dict[str, Any
         if not isinstance(order_contract, dict) and not isinstance(signal_contract, dict):
             continue
         contract = order_contract if isinstance(order_contract, dict) else signal_contract
+        contract_dict = _dict_or_empty(contract)
         attributed_orders.append(
             {
                 "symbol": sym,
                 "action": str(row.get("action") or row.get("action_type") or ""),
-                "contract_status": str(contract.get("status") or ""),
-                "contract_mode": str(contract.get("mode") or ""),
-                "contract_owner": str(contract.get("owner") or ""),
+                "contract_status": str(contract_dict.get("status") or ""),
+                "contract_mode": str(contract_dict.get("mode") or ""),
+                "contract_owner": str(contract_dict.get("owner") or ""),
             }
         )
 
@@ -631,7 +659,7 @@ def _build_h3_order_attribution_summary_from_plan_payload(payload: dict[str, Any
 
 def _build_order_change_attribution_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
     obj = payload if isinstance(payload, dict) else {}
-    diag = obj.get("diagnostics") if isinstance(obj.get("diagnostics"), dict) else {}
+    diag = _dict_or_empty(obj.get("diagnostics"))
     h3_summary = _build_h3_order_attribution_summary_from_plan_payload(payload)
     position_sizing_preview = _shrink_position_sizing_preview(diag.get("position_sizing_preview"))
     team_seat_budget_summary = _shrink_team_seat_budget(diag.get("team_seat_budget"))
@@ -723,10 +751,10 @@ def _shrink_team_account_exposure(v: object) -> dict[str, Any] | None:
     if not isinstance(v, dict) or not v:
         return None
 
-    summary = v.get("summary") if isinstance(v.get("summary"), dict) else {}
-    same_symbol = v.get("same_symbol") if isinstance(v.get("same_symbol"), dict) else {}
-    industry = v.get("industry_exposure") if isinstance(v.get("industry_exposure"), dict) else {}
-    theme = v.get("theme_exposure") if isinstance(v.get("theme_exposure"), dict) else {}
+    summary = _dict_or_empty(v.get("summary"))
+    same_symbol = _dict_or_empty(v.get("same_symbol"))
+    industry = _dict_or_empty(v.get("industry_exposure"))
+    theme = _dict_or_empty(v.get("theme_exposure"))
 
     out: dict[str, Any] = {
         "facts_only": True,
@@ -739,7 +767,7 @@ def _shrink_team_account_exposure(v: object) -> dict[str, Any] | None:
             or 0
         ),
         "same_symbol_multi_seat_preview": [
-            str(x) for x in (same_symbol.get("multi_seat_symbols") or [])[:5] if str(x)
+            str(x) for x in _list_or_empty(same_symbol.get("multi_seat_symbols"))[:5] if str(x)
         ],
         "same_symbol_shared_signal_count": int(
             summary.get("same_symbol_shared_signal_count")
@@ -747,16 +775,16 @@ def _shrink_team_account_exposure(v: object) -> dict[str, Any] | None:
             or 0
         ),
         "same_symbol_shared_signal_preview": [
-            str(x) for x in (same_symbol.get("shared_signal_symbols") or [])[:5] if str(x)
+            str(x) for x in _list_or_empty(same_symbol.get("shared_signal_symbols"))[:5] if str(x)
         ],
         "crowded_industry_count": int(
-            summary.get("crowded_industry_count") or len(industry.get("crowded") or [])
+            summary.get("crowded_industry_count") or len(_list_or_empty(industry.get("crowded")))
         ),
-        "crowded_industry_preview": [str(x) for x in (industry.get("crowded") or [])[:5] if str(x)],
+        "crowded_industry_preview": [str(x) for x in _list_or_empty(industry.get("crowded"))[:5] if str(x)],
         "crowded_theme_count": int(
-            summary.get("crowded_theme_count") or len(theme.get("crowded") or [])
+            summary.get("crowded_theme_count") or len(_list_or_empty(theme.get("crowded")))
         ),
-        "crowded_theme_preview": [str(x) for x in (theme.get("crowded") or [])[:5] if str(x)],
+        "crowded_theme_preview": [str(x) for x in _list_or_empty(theme.get("crowded"))[:5] if str(x)],
         "industry_status": str(industry.get("status") or ""),
         "theme_status": str(theme.get("status") or ""),
     }
@@ -768,12 +796,12 @@ def _shrink_team_seat_budget(v: object) -> dict[str, Any] | None:
     if not isinstance(v, dict) or not v:
         return None
 
-    seats = v.get("seats") if isinstance(v.get("seats"), dict) else {}
-    global_budget = v.get("global_budget") if isinstance(v.get("global_budget"), dict) else {}
-    perf = v.get("performance_evidence") if isinstance(v.get("performance_evidence"), dict) else {}
-    perf_by_trader = perf.get("by_trader") if isinstance(perf.get("by_trader"), dict) else {}
-    evidence_source_summary = v.get("evidence_source_summary") if isinstance(v.get("evidence_source_summary"), dict) else {}
-    change_reason_summary = v.get("change_reason_summary") if isinstance(v.get("change_reason_summary"), dict) else {}
+    seats = _dict_or_empty(v.get("seats"))
+    global_budget = _dict_or_empty(v.get("global_budget"))
+    perf = _dict_or_empty(v.get("performance_evidence"))
+    perf_by_trader = _dict_or_empty(perf.get("by_trader"))
+    evidence_source_summary = _dict_or_empty(v.get("evidence_source_summary"))
+    change_reason_summary = _dict_or_empty(v.get("change_reason_summary"))
 
     active_seats: list[str] = []
     limited_seats: list[str] = []
@@ -794,30 +822,30 @@ def _shrink_team_seat_budget(v: object) -> dict[str, Any] | None:
             frozen_seats.append(seat_name)
         else:
             limited_seats.append(seat_name)
-        for reason in row.get("constraints_applied") or []:
+        for reason in _list_or_empty(row.get("constraints_applied")):
             reason_s = str(reason or "").strip()
             if not reason_s:
                 continue
             constraint_counts[reason_s] = int(constraint_counts.get(reason_s, 0) or 0) + 1
 
-        seat_perf = row.get("performance_evidence") if isinstance(row.get("performance_evidence"), dict) else {}
+        seat_perf = _dict_or_empty(row.get("performance_evidence"))
         if not seat_perf and isinstance(perf_by_trader.get(seat_name), dict):
-            seat_perf = dict(perf_by_trader.get(seat_name) or {})
+            seat_perf = _dict_or_empty(perf_by_trader.get(seat_name))
         if str(seat_perf.get("status") or "") == "ok":
             perf_ready_seats.append(seat_name)
-        available = [int(x) for x in (seat_perf.get("available_horizons") or []) if str(x)]
+        available = [int(x) for x in _list_or_empty(seat_perf.get("available_horizons")) if str(x)]
         for h in available:
             if int(h) not in perf_horizon_union:
                 perf_horizon_union.append(int(h))
-        horizons_map = seat_perf.get("horizons") if isinstance(seat_perf.get("horizons"), dict) else {}
+        horizons_map = _dict_or_empty(seat_perf.get("horizons"))
         try:
-            d20 = ((horizons_map.get("20") or {}).get("delta_vs_equal_weight"))
+            d20 = _dict_or_empty(horizons_map.get("20")).get("delta_vs_equal_weight")
             if d20 is not None and float(d20) > 0:
                 positive_delta_20_count += 1
         except (TypeError, ValueError):
             pass
         try:
-            d60 = ((horizons_map.get("60") or {}).get("delta_vs_equal_weight"))
+            d60 = _dict_or_empty(horizons_map.get("60")).get("delta_vs_equal_weight")
             if d60 is not None and float(d60) > 0:
                 positive_delta_60_count += 1
         except (TypeError, ValueError):
@@ -825,7 +853,7 @@ def _shrink_team_seat_budget(v: object) -> dict[str, Any] | None:
 
     top_constraints = sorted(
         ({"reason": str(k), "seat_count": int(vv)} for k, vv in constraint_counts.items()),
-        key=lambda item: (-int(item.get("seat_count") or 0), str(item.get("reason") or "")),
+        key=lambda item: (-int(_float_or_none(item.get("seat_count")) or 0.0), str(item.get("reason") or "")),
     )[:5]
 
     out: dict[str, Any] = {
@@ -856,30 +884,22 @@ def _shrink_team_seat_budget(v: object) -> dict[str, Any] | None:
         "positive_delta_20_seat_count": int(positive_delta_20_count),
         "positive_delta_60_seat_count": int(positive_delta_60_count),
         "change_reason_summary": {
-            "status_reason_counts": dict(change_reason_summary.get("status_reason_counts") or {}),
-            "top_constraint_reasons": list(change_reason_summary.get("top_constraint_reasons") or [])[:5],
+            "status_reason_counts": _dict_or_empty(change_reason_summary.get("status_reason_counts")),
+            "top_constraint_reasons": _list_or_empty(change_reason_summary.get("top_constraint_reasons"))[:5],
             "legacy_unassigned_present": bool(change_reason_summary.get("legacy_unassigned_present") is True),
         },
         "evidence_source_summary": {
             "seat_ledger_status": (
-                (evidence_source_summary.get("seat_ledger") or {}).get("status")
-                if isinstance(evidence_source_summary.get("seat_ledger"), dict)
-                else None
+                _dict_or_empty(evidence_source_summary.get("seat_ledger")).get("status")
             ),
             "account_exposure_status": (
-                (evidence_source_summary.get("account_exposure") or {}).get("status")
-                if isinstance(evidence_source_summary.get("account_exposure"), dict)
-                else None
+                _dict_or_empty(evidence_source_summary.get("account_exposure")).get("status")
             ),
             "performance_evidence_status": (
-                (evidence_source_summary.get("performance_evidence") or {}).get("status")
-                if isinstance(evidence_source_summary.get("performance_evidence"), dict)
-                else None
+                _dict_or_empty(evidence_source_summary.get("performance_evidence")).get("status")
             ),
             "risk_hard_limits_status": (
-                (evidence_source_summary.get("risk_hard_limits") or {}).get("status")
-                if isinstance(evidence_source_summary.get("risk_hard_limits"), dict)
-                else None
+                _dict_or_empty(evidence_source_summary.get("risk_hard_limits")).get("status")
             ),
         },
     }
@@ -906,13 +926,14 @@ def _build_window_end_plan_diagnostics_snapshot(
             missing.append(str(tr))
             continue
 
-        md = payload.get("plan_metadata") if isinstance(payload.get("plan_metadata"), dict) else {}
-        diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+        md = _dict_or_empty(payload.get("plan_metadata"))
+        diag = _dict_or_empty(payload.get("diagnostics"))
 
         kept_diag: dict[str, Any] = {}
         # Keep a minimal set that directly explains: "why empty/under-exposed" and "what was excluded".
-        if "universe_exclusions" in diag and isinstance(diag.get("universe_exclusions"), dict):
-            kept_diag["universe_exclusions"] = dict(diag.get("universe_exclusions") or {})
+        universe_exclusions = _dict_or_empty(diag.get("universe_exclusions"))
+        if universe_exclusions:
+            kept_diag["universe_exclusions"] = dict(universe_exclusions)
         cpe = _shrink_candidate_pool_exclusions(diag.get("candidate_pool_exclusions"))
         if cpe is not None:
             kept_diag["candidate_pool_exclusions"] = cpe
@@ -938,9 +959,9 @@ def _build_window_end_plan_diagnostics_snapshot(
         order_policy_scope_summary = _build_order_policy_scope_summary_from_plan_payload(payload)
         if order_policy_scope_summary is not None:
             kept_diag["order_policy_scope_summary"] = order_policy_scope_summary
-        trader_diag = diag.get("trader") if isinstance(diag.get("trader"), dict) else {}
+        trader_diag = _dict_or_empty(diag.get("trader"))
         seat_state_action_summary = _shrink_seat_state_action_summary(
-            trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else None
+            _dict_or_empty(trader_diag.get("seat_state_action_summary"))
         )
         if seat_state_action_summary is not None:
             kept_diag["trader"] = {"seat_state_action_summary": seat_state_action_summary}
@@ -992,12 +1013,10 @@ def _build_window_end_plan_input_consistency_snapshot(
     - 只是检查“这份计划是不是当前主链产物”。
     """
     market_env_pointer_path = Path("runtime_data") / "market_env_daily_facts_last.json"
-    market_env_pointer = _try_read_json_dict(market_env_pointer_path) or {}
+    market_env_pointer = _dict_or_empty(_try_read_json_dict(market_env_pointer_path))
     selector_registry_path = Path("runtime_data") / "stock_selector_registry__global.json"
-    selector_registry = _try_read_json_dict(selector_registry_path) or {}
-    selector_current = (
-        selector_registry.get("current") if isinstance(selector_registry.get("current"), dict) else {}
-    )
+    selector_registry = _dict_or_empty(_try_read_json_dict(selector_registry_path))
+    selector_current = _dict_or_empty(selector_registry.get("current"))
 
     active_market_env_profile = str(market_env_pointer.get("model_feature_profile") or "").strip()
     active_market_env_model_version = str(market_env_pointer.get("model_version_id") or "").strip()
@@ -1023,16 +1042,10 @@ def _build_window_end_plan_input_consistency_snapshot(
             missing_metadata_traders.append(str(tr))
             continue
 
-        plan_metadata = payload.get("plan_metadata") if isinstance(payload.get("plan_metadata"), dict) else {}
-        market_env_meta = (
-            plan_metadata.get("market_env") if isinstance(plan_metadata.get("market_env"), dict) else {}
-        )
-        stock_selection_meta = (
-            plan_metadata.get("stock_selection") if isinstance(plan_metadata.get("stock_selection"), dict) else {}
-        )
-        rl_runtime_meta = (
-            plan_metadata.get("rl_runtime") if isinstance(plan_metadata.get("rl_runtime"), dict) else {}
-        )
+        plan_metadata = _dict_or_empty(payload.get("plan_metadata"))
+        market_env_meta = _dict_or_empty(plan_metadata.get("market_env"))
+        stock_selection_meta = _dict_or_empty(plan_metadata.get("stock_selection"))
+        rl_runtime_meta = _dict_or_empty(plan_metadata.get("rl_runtime"))
 
         missing_keys: list[str] = []
         mismatch_fields: list[str] = []
@@ -1047,7 +1060,7 @@ def _build_window_end_plan_input_consistency_snapshot(
             missing_keys.append("plan_metadata.market_env.model_version")
         if not str(stock_selection_meta.get("stock_selector_version_id") or "").strip():
             missing_keys.append("plan_metadata.stock_selection.stock_selector_version_id")
-        if not isinstance(rl_runtime_meta, dict) or not rl_runtime_meta:
+        if not rl_runtime_meta:
             missing_keys.append("plan_metadata.rl_runtime")
 
         plan_market_env_profile = str(market_env_meta.get("feature_profile") or "").strip()
@@ -1777,9 +1790,9 @@ def _build_execution_day_owner_snapshots(
     state: dict[str, dict[str, Any]] = {}
     out: dict[str, dict[str, dict[str, Any]]] = {}
     for day in sorted(str(k) for k in (execution_meta_by_date or {}).keys() if str(k)):
-        payload = execution_meta_by_date.get(day) if isinstance(execution_meta_by_date.get(day), dict) else {}
-        signals_rows = payload.get("signals") if isinstance(payload.get("signals"), list) else []
-        orders_rows = payload.get("orders") if isinstance(payload.get("orders"), list) else []
+        payload = _dict_or_empty(execution_meta_by_date.get(day))
+        signals_rows = _list_or_empty(payload.get("signals"))
+        orders_rows = _list_or_empty(payload.get("orders"))
         rows: list[dict[str, Any]] = []
         for row in signals_rows:
             if isinstance(row, dict):
@@ -1816,8 +1829,8 @@ def _build_execution_day_trade_fills_from_orders(
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for day in sorted(str(k) for k in (execution_meta_by_date or {}).keys() if str(k)):
-        payload = execution_meta_by_date.get(day) if isinstance(execution_meta_by_date.get(day), dict) else {}
-        orders_rows = payload.get("orders") if isinstance(payload.get("orders"), list) else []
+        payload = _dict_or_empty(execution_meta_by_date.get(day))
+        orders_rows = _list_or_empty(payload.get("orders"))
         for row in orders_rows:
             if not isinstance(row, dict):
                 continue
@@ -1888,7 +1901,7 @@ def _load_close_price_map_for_symbol(
 
     try:
         d.index = pd.to_datetime(d.index, errors="coerce").normalize()
-        d = d[~d.index.isna()]
+        d = d.loc[~pd.isna(d.index)]
     except (TypeError, ValueError, AttributeError):
         return {}
 
@@ -1903,7 +1916,8 @@ def _load_close_price_map_for_symbol(
             px = 0.0
         if px <= 0.0:
             continue
-        out[str(idx.strftime("%Y-%m-%d"))] = float(px)
+        if isinstance(idx, pd.Timestamp):
+            out[str(idx.strftime("%Y-%m-%d"))] = float(px)
     return out
 
 
@@ -1954,8 +1968,8 @@ def _build_official_order_based_paper_replay(
     window_end = str(days[-1])
 
     for day in days:
-        payload = execution_meta_by_date.get(str(day)) if isinstance(execution_meta_by_date.get(str(day)), dict) else {}
-        orders_rows = payload.get("orders") if isinstance(payload.get("orders"), list) else []
+        payload = _dict_or_empty(execution_meta_by_date.get(str(day)))
+        orders_rows = _list_or_empty(payload.get("orders"))
         for row in orders_rows:
             if not isinstance(row, dict):
                 continue
@@ -2141,7 +2155,7 @@ def _build_signal_owner_snapshots(
     state: dict[str, dict[str, Any]] = {}
     out: dict[str, dict[str, dict[str, Any]]] = {}
     for day in sorted(str(k) for k in (raw_signals_by_date or {}).keys() if str(k)):
-        rows = raw_signals_by_date.get(day) if isinstance(raw_signals_by_date.get(day), list) else []
+        rows = _list_or_empty(raw_signals_by_date.get(day))
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -2275,31 +2289,31 @@ def _append_paper_trade_fills_to_account_ledger(
     seen_occurrence: dict[str, int] = {}
     existing_official_physical_signatures: set[str] = set()
     for ev in existing_events:
-        payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
-        if str(payload.get("source_scope") or "") != "official_team_plan":
+        event_payload = _dict_or_empty(ev.get("payload"))
+        if str(event_payload.get("source_scope") or "") != "official_team_plan":
             continue
         existing_official_physical_signatures.add(
             "|".join(
                 [
-                    str(payload.get("source_scope") or ""),
-                    str(payload.get("source_epoch_id") or ""),
+                    str(event_payload.get("source_scope") or ""),
+                    str(event_payload.get("source_epoch_id") or ""),
                     str(ev.get("event_time") or ""),
-                    str(payload.get("symbol") or ""),
-                    str(payload.get("side") or ""),
-                    f"{float(payload.get('quantity') or 0.0):.8f}",
-                    f"{float(payload.get('price') or 0.0):.8f}",
-                    str(payload.get("owner_trader") or ""),
-                    str(payload.get("seat_id") or ""),
+                    str(event_payload.get("symbol") or ""),
+                    str(event_payload.get("side") or ""),
+                    f"{float(event_payload.get('quantity') or 0.0):.8f}",
+                    f"{float(event_payload.get('price') or 0.0):.8f}",
+                    str(event_payload.get("owner_trader") or ""),
+                    str(event_payload.get("seat_id") or ""),
                 ]
             )
         )
         if seat_cash_guard_enabled:
-            side = str(payload.get("side") or "").strip().lower()
-            seat_id = str(payload.get("seat_id") or payload.get("owner_trader") or "").strip()
+            side = str(event_payload.get("side") or "").strip().lower()
+            seat_id = str(event_payload.get("seat_id") or event_payload.get("owner_trader") or "").strip()
             try:
-                quantity = float(payload.get("quantity") or 0.0)
-                price = float(payload.get("price") or 0.0)
-                fees_total = float(payload.get("fees_total") or 0.0)
+                quantity = float(event_payload.get("quantity") or 0.0)
+                price = float(event_payload.get("price") or 0.0)
+                fees_total = float(event_payload.get("fees_total") or 0.0)
             except (TypeError, ValueError):
                 continue
             if not seat_id or side not in {"buy", "sell"} or quantity <= 0.0 or price <= 0.0:
@@ -2311,7 +2325,7 @@ def _append_paper_trade_fills_to_account_ledger(
             else:
                 seat_cash_by_id[seat_id] = float(current_cash + gross - fees_total)
 
-    for row in trade_history or []:
+    for row in trade_history:
         if not isinstance(row, dict):
             invalid_rows += 1
             continue
@@ -2329,11 +2343,11 @@ def _append_paper_trade_fills_to_account_ledger(
             continue
 
         trade_day = event_time[:10]
-        owner_meta = (owner_snapshots_by_date.get(trade_day) or {}).get(symbol) if isinstance(owner_snapshots_by_date.get(trade_day), dict) else None
-        owner_trader = str((owner_meta or {}).get("owner_trader") or trader_type or "legacy_unassigned")
-        seat_id = str((owner_meta or {}).get("seat_id") or owner_trader or "legacy_unassigned")
-        policy_scope = str((owner_meta or {}).get("policy_scope") or "seat").strip() or "seat"
-        override_reason = str((owner_meta or {}).get("override_reason") or "").strip()
+        owner_meta = _dict_or_empty(_dict_or_empty(owner_snapshots_by_date.get(trade_day)).get(symbol))
+        owner_trader = str(owner_meta.get("owner_trader") or trader_type or "legacy_unassigned")
+        seat_id = str(owner_meta.get("seat_id") or owner_trader or "legacy_unassigned")
+        policy_scope = str(owner_meta.get("policy_scope") or "seat").strip() or "seat"
+        override_reason = str(owner_meta.get("override_reason") or "").strip()
         official_physical_signature = "|".join(
             [
                 normalized_source_scope,
@@ -2373,11 +2387,11 @@ def _append_paper_trade_fills_to_account_ledger(
             skipped_existing += 1
             continue
 
-        fees_total = row.get("fees")
-        if fees_total is None:
-            fees_total = row.get("fee")
+        fees_total_raw = row.get("fees")
+        if fees_total_raw is None:
+            fees_total_raw = row.get("fee")
         try:
-            fees_total_float = float(fees_total or 0.0)
+            fees_total_float = float(fees_total_raw or 0.0)
         except (TypeError, ValueError):
             fees_total_float = 0.0
         if seat_cash_guard_enabled:
@@ -2398,7 +2412,7 @@ def _append_paper_trade_fills_to_account_ledger(
                         }
                     )
                 continue
-        payload: dict[str, Any] = {
+        fill_payload: dict[str, Any] = {
             "symbol": symbol,
             "side": side,
             "quantity": float(quantity),
@@ -2413,18 +2427,18 @@ def _append_paper_trade_fills_to_account_ledger(
             "source_plan_root": normalized_source_plan_root,
             "source_plan_identity": normalized_source_plan_identity,
         }
-        payload["fees_total"] = float(fees_total_float)
+        fill_payload["fees_total"] = float(fees_total_float)
         if override_reason:
-            payload["override_reason"] = override_reason
+            fill_payload["override_reason"] = override_reason
         if normalized_source_trace_id:
-            payload["source_trace_id"] = normalized_source_trace_id
+            fill_payload["source_trace_id"] = normalized_source_trace_id
 
         ledger.append_event(
             {
                 "event_id": event_id,
                 "event_time": event_time,
                 "type": "fill",
-                "payload": payload,
+                "payload": fill_payload,
             }
         )
         existing_ids.add(event_id)
@@ -2563,7 +2577,7 @@ def _filter_universe_for_calendar_alignment(
 
             try:
                 d.index = pd.to_datetime(d.index, errors="coerce").normalize()
-                d = d[~d.index.isna()]
+                d = d.loc[~pd.isna(d.index)]
             except (TypeError, ValueError, AttributeError):
                 pass
 
@@ -2762,13 +2776,10 @@ def _compute_periodic_return_summaries_from_portfolio_history(
     monthly = _summarise_period_end_values(df, period_key="_year_month")
 
     def _safe_float(v: object) -> float | None:
-        try:
-            x = float(v)
-            if x != x:  # NaN
-                return None
-            return x
-        except (TypeError, ValueError):
+        x = _float_or_none(v)
+        if x is None or x != x:  # NaN
             return None
+        return x
 
     def _safe_latest(series_df: pd.DataFrame, col: str) -> float | None:
         if series_df.empty:
@@ -3010,12 +3021,15 @@ class ReplaySignalsWithTradingPolicyStrategy:
         self._policy_cfg_override = policy_cfg_override
         self.name = name
 
-        @dataclass(frozen=True)
+        @dataclass
         class _Cfg:
             max_position_size: float
             target_gross_exposure: float
 
-        self._cfg = _Cfg(max_position_size=float(max_position_size), target_gross_exposure=float(target_gross_exposure))
+        self._cfg: TradingPolicyExecutionConfig = _Cfg(
+            max_position_size=float(max_position_size),
+            target_gross_exposure=float(target_gross_exposure),
+        )
 
     def generate_signals(
         self,
@@ -3152,6 +3166,7 @@ def generate_trading_policy_tuning_report(
 
 __all__ = [
     "EqualWeightConfig",
+    "TradingPolicyTuningConfig",
     "get_latest_plan_window_end",
     "generate_paper_trading_last_report",
     "generate_trading_plan_offline_evaluation_report",

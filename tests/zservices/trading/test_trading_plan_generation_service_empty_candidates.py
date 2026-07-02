@@ -102,7 +102,8 @@ def test_default_team_no_signals_must_not_invoke_trading_policy(
         prefer_governed_output=False,
     )
 
-    payload = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
+    assert (out_dir / "trading_plan_baseline.json").exists()
+    payload = json.loads((out_dir / "trading_plan_final.json").read_text(encoding="utf-8"))
     trading_plan = payload.get("trading_plan") or {}
     assert str(trading_plan.get("status") or "").lower() == "no_signals"
     assert "captured_no_team_signals" in str(trading_plan.get("reason") or "")

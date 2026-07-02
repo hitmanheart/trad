@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from zinfra.logging import get_logger
-from zservices.trading.calendar_service import get_calendar_service
+from zservices.trading.calendar_service import TradingCalendarService, get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
     build_trading_plan_generation_config_with_overrides,
@@ -97,6 +97,47 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return obj if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _coerce_float(value: object) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        if isinstance(value, str | bytes | bytearray):
+            return float(value)
+        if hasattr(value, "__float__"):
+            return float(value)
+        if hasattr(value, "__index__"):
+            return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None
+
+
+def _to_float(value: object, default: float = 0.0) -> float:
+    coerced = _coerce_float(value)
+    return float(default) if coerced is None else float(coerced)
+
+
+def _to_int(value: object, default: int = 0) -> int:
+    try:
+        if isinstance(value, str | bytes | bytearray):
+            return int(value)
+        if isinstance(value, int):
+            return int(value)
+        if isinstance(value, float):
+            return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+    return int(default)
 
 
 def _sha1_12(payload: dict[str, Any]) -> str:
@@ -173,17 +214,17 @@ def _parse_window_ends(args: argparse.Namespace) -> list[str]:
         path = Path(str(args.window_ends_file))
         if not path.exists():
             raise FileNotFoundError(f"window_ends_file_not_found:{path}")
-        seen: set[str] = set()
-        out: list[str] = []
+        seen_file: set[str] = set()
+        out_file: list[str] = []
         for line in path.read_text(encoding="utf-8").splitlines():
             s = line.strip()
             if not s or s.startswith("#"):
                 continue
             token = s.split()[0].strip()
-            if token and token not in seen:
-                seen.add(token)
-                out.append(token)
-        return out
+            if token and token not in seen_file:
+                seen_file.add(token)
+                out_file.append(token)
+        return out_file
     raise RuntimeError("window_end_not_provided")
 
 
@@ -237,15 +278,9 @@ def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | No
 
 
 def snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
-    try:
-        cash = float(snapshot.get("cash") or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        cash = 0.0
-    try:
-        total_value = float(snapshot.get("current_portfolio_value") or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        total_value = 0.0
-    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    cash = _to_float(snapshot.get("cash"))
+    total_value = _to_float(snapshot.get("current_portfolio_value"))
+    positions = _dict_or_empty(snapshot.get("positions"))
     has_position = False
     for row in positions.values():
         try:
@@ -262,9 +297,9 @@ def snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
 
 
 def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], source: str) -> dict[str, Any]:
-    cash = float(snapshot.get("cash") or 0.0)
-    total_value = float(snapshot.get("current_portfolio_value") or 0.0)
-    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    cash = _to_float(snapshot.get("cash"))
+    total_value = _to_float(snapshot.get("current_portfolio_value"))
+    positions = _dict_or_empty(snapshot.get("positions"))
     out: dict[str, Any] = {
         "as_of_date": str(snapshot.get("as_of_date") or ""),
         "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
@@ -275,18 +310,18 @@ def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], sou
         "available_cash": float(cash),
         "positions": dict(positions),
         "risk_inputs": {
-            "current_portfolio_value": float(snapshot.get("current_portfolio_value") or 0.0),
-            "peak_portfolio_value": float(snapshot.get("peak_portfolio_value") or 0.0),
-            "day_start_portfolio_value": float(snapshot.get("day_start_portfolio_value") or 0.0),
-            "intraday_peak_portfolio_value": float(snapshot.get("intraday_peak_portfolio_value") or 0.0),
+            "current_portfolio_value": _to_float(snapshot.get("current_portfolio_value")),
+            "peak_portfolio_value": _to_float(snapshot.get("peak_portfolio_value")),
+            "day_start_portfolio_value": _to_float(snapshot.get("day_start_portfolio_value")),
+            "intraday_peak_portfolio_value": _to_float(snapshot.get("intraday_peak_portfolio_value")),
         },
     }
     if isinstance(snapshot.get("seat_ownership_summary"), dict):
-        out["seat_ownership_summary"] = dict(snapshot.get("seat_ownership_summary") or {})
+        out["seat_ownership_summary"] = _dict_or_empty(snapshot.get("seat_ownership_summary"))
     if snapshot.get("seat_ledger_path") is not None or isinstance(snapshot.get("seat_ownership_summary"), dict):
         out["seat_ledger"] = {
             "path": str(snapshot.get("seat_ledger_path") or ""),
-            "summary": dict(snapshot.get("seat_ownership_summary") or {}),
+            "summary": _dict_or_empty(snapshot.get("seat_ownership_summary")),
         }
     return out
 
@@ -501,12 +536,13 @@ def _validate_max_position_size_compare_plan_root_prefix(*, plan_root_prefix: Pa
 
 
 def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
-    res = rep.get("results") if isinstance(rep.get("results"), dict) else {}
-    blk = res.get(trader_key) if isinstance(res.get(trader_key), dict) else {}
-    cand = blk.get("candidate") if isinstance(blk.get("candidate"), dict) else {}
-    m = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
-    cost = (cand.get("execution_diagnostics") or {}).get("cost") if isinstance(cand.get("execution_diagnostics"), dict) else None
-    turnover = (cost or {}).get("turnover") if isinstance(cost, dict) else None
+    res = _dict_or_empty(rep.get("results"))
+    blk = _dict_or_empty(res.get(trader_key))
+    cand = _dict_or_empty(blk.get("candidate"))
+    m = _dict_or_empty(cand.get("metrics"))
+    exec_diag = _dict_or_empty(cand.get("execution_diagnostics"))
+    cost = _dict_or_empty(exec_diag.get("cost"))
+    turnover = cost.get("turnover")
     return {
         "success": bool(m.get("success")),
         "total_return": m.get("total_return"),
@@ -526,23 +562,20 @@ def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
 
 
 def _delta(a: object, b: object) -> float | None:
-    try:
-        if a is None or b is None:
-            return None
-        return float(b) - float(a)
-    except (TypeError, ValueError, OverflowError):
+    a_f = _coerce_float(a)
+    b_f = _coerce_float(b)
+    if a_f is None or b_f is None:
         return None
+    return float(b_f) - float(a_f)
 
 
 def _mean(values: list[Any]) -> float | None:
     nums: list[float] = []
     for v in values:
-        try:
-            if v is None:
-                continue
-            nums.append(float(v))
-        except (TypeError, ValueError, OverflowError):
+        coerced = _coerce_float(v)
+        if coerced is None:
             continue
+        nums.append(float(coerced))
     if not nums:
         return None
     return float(sum(nums) / len(nums))
@@ -586,14 +619,14 @@ def _build_effective_sample_summary(metrics_by_position_size: dict[str, dict[str
             valid_labels.append(str(label))
         by_position_size[str(label)] = {
             "is_effective": bool(is_valid),
-            "success": bool((metrics or {}).get("success")),
-            "has_total_return": (metrics or {}).get("total_return") is not None,
-            "has_max_drawdown": (metrics or {}).get("max_drawdown") is not None,
-            "has_trade_count": (metrics or {}).get("trade_count") is not None,
-            "has_turnover": (metrics or {}).get("turnover") is not None,
-            "trade_count": (metrics or {}).get("trade_count"),
-            "plan_coverage_ratio": (metrics or {}).get("plan_coverage_ratio"),
-            "plan_missing_days_count": (metrics or {}).get("plan_missing_days_count"),
+            "success": bool(metrics.get("success")),
+            "has_total_return": metrics.get("total_return") is not None,
+            "has_max_drawdown": metrics.get("max_drawdown") is not None,
+            "has_trade_count": metrics.get("trade_count") is not None,
+            "has_turnover": metrics.get("turnover") is not None,
+            "trade_count": metrics.get("trade_count"),
+            "plan_coverage_ratio": metrics.get("plan_coverage_ratio"),
+            "plan_missing_days_count": metrics.get("plan_missing_days_count"),
         }
     return {
         "valid_position_sizes": list(valid_labels),
@@ -608,7 +641,7 @@ def _summarize_plan_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
     plan = _try_read_json(plan_path)
     if not isinstance(plan, dict):
         return None
-    signals = plan.get("signals") if isinstance(plan.get("signals"), list) else []
+    signals = _list_or_empty(plan.get("signals"))
     rows: list[dict[str, Any]] = []
     positive_count = 0
     max_target_position = 0.0
@@ -632,10 +665,10 @@ def _summarize_plan_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
                 "confidence": row.get("confidence"),
             }
         )
-    rows.sort(key=lambda x: float(x.get("target_position") or 0.0), reverse=True)
-    diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
-    pos_budget = diag.get("position_budget") if isinstance(diag.get("position_budget"), dict) else {}
-    position_sizing = diag.get("position_sizing") if isinstance(diag.get("position_sizing"), dict) else {}
+    rows.sort(key=lambda x: _to_float(x.get("target_position")), reverse=True)
+    diag = _dict_or_empty(plan.get("diagnostics"))
+    pos_budget = _dict_or_empty(diag.get("position_budget"))
+    position_sizing = _dict_or_empty(diag.get("position_sizing"))
     return {
         "window_end_day": str(plan_path.parent.name),
         "signal_count": int(len(rows)),
@@ -663,8 +696,8 @@ def _preflight_evidence() -> dict[str, Any]:
     post_path = Path("runtime_data/position_sizing_posterior_last.json")
     calib = _try_read_json(calib_path) or {}
     post = _try_read_json(post_path) or {}
-    calib_diag = calib.get("diagnostics") if isinstance(calib.get("diagnostics"), dict) else {}
-    post_diag = post.get("diagnostics") if isinstance(post.get("diagnostics"), dict) else {}
+    calib_diag = _dict_or_empty(calib.get("diagnostics"))
+    post_diag = _dict_or_empty(post.get("diagnostics"))
     return {
         "calibration": {
             "path": str(calib_path).replace("\\", "/"),
@@ -716,10 +749,7 @@ def _load_or_build_offline_eval_report(
 
 
 def normalize_plan_generation_workers(value: object) -> int:
-    try:
-        return max(1, min(8, int(value)))
-    except (TypeError, ValueError, OverflowError):
-        return 1
+    return max(1, min(8, _to_int(value, default=1)))
 
 
 def _inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
@@ -734,7 +764,7 @@ def _inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[
         "position_sizes": list(sizes),
         "position_sizing_mode_requested": str(args.position_sizing_mode_requested),
         "apply_mode": str(args.apply_mode),
-        "max_trade_fraction_per_day": float(args.max_trade_fraction_per_day),
+        "max_trade_fraction_per_day": _to_float(args.max_trade_fraction_per_day),
         "require_evidence": bool(args.require_evidence),
         "skip_plan_generation": bool(getattr(args, "skip_plan_generation", False)),
         "apply_mode_note": "facts-only compare; ExitPolicy fixed off; RebalanceScheduler fixed static_urgency_v1(enforce)",
@@ -763,13 +793,13 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
     prev_status = str(prev.get("status") or "")
     if prev_status not in {"ok", "invalid_no_effective_trades"}:
         return None
-    fp_prev = prev.get("inputs_fingerprint") if isinstance(prev.get("inputs_fingerprint"), dict) else {}
+    fp_prev = _dict_or_empty(prev.get("inputs_fingerprint"))
     sha_prev = str(fp_prev.get("sha1_12") or "").strip()
     if sha_prev:
         if sha_prev != str(fp_sha12):
             return None
     else:
-        inp = prev.get("inputs") if isinstance(prev.get("inputs"), dict) else {}
+        inp = _dict_or_empty(prev.get("inputs"))
 
         def _norm_path(x: object) -> str:
             return str(x or "").strip().replace("\\", "/")
@@ -778,10 +808,8 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
             return str(x or "").strip()
 
         def _norm_f(x: object) -> float:
-            try:
-                return float(x)
-            except (TypeError, ValueError, OverflowError):
-                return float("nan")
+            coerced = _coerce_float(x)
+            return float("nan") if coerced is None else float(coerced)
 
         same = True
         same = same and (_norm_str(inp.get("eval_horizon_trading_days")) == _norm_str(fp_obj.get("eval_horizon_trading_days")))
@@ -794,7 +822,7 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
         same = same and (_norm_f(inp.get("max_trade_fraction_per_day")) == _norm_f(fp_obj.get("max_trade_fraction_per_day")))
         same = same and (bool(inp.get("require_evidence")) == bool(fp_obj.get("require_evidence")))
         same = same and (bool(inp.get("skip_plan_generation")) == bool(fp_obj.get("skip_plan_generation")))
-        same = same and (list(inp.get("position_sizes") or []) == list(fp_obj.get("position_sizes") or []))
+        same = same and (_list_or_empty(inp.get("position_sizes")) == _list_or_empty(fp_obj.get("position_sizes")))
         if not same:
             return None
     if prev_status != "ok":
@@ -918,7 +946,7 @@ def run_one(
     window_end: str,
     fp_sha12: str,
     fp_obj: dict[str, Any],
-    cal_svc: object,
+    cal_svc: TradingCalendarService,
     preflight: dict[str, Any],
     position_sizes: list[float],
     off_eval_cache_keys: dict[str, dict[str, Any]],
@@ -927,7 +955,7 @@ def run_one(
 ) -> dict[str, Any]:
     hz = int(args.eval_horizon_trading_days)
     overwrite = bool(args.overwrite_plans)
-    max_frac = float(args.max_trade_fraction_per_day)
+    max_frac = _to_float(args.max_trade_fraction_per_day)
     plan_generation_workers = normalize_plan_generation_workers(getattr(args, "plan_generation_workers", 1))
     snapshot_root = Path(str(args.snapshot_root))
     plan_root_prefix = Path(str(args.plan_root_prefix))
@@ -1045,7 +1073,13 @@ def run_one(
 
     run_id = uuid.uuid4().hex[:8]
     generated_at = _utc_now_iso()
-    out = {
+    artifacts: dict[str, Any] = {
+        "window_days_count": int(window_td),
+        "window_start": (str(window_days[0]) if window_days else None),
+        "window_end": (str(window_days[-1]) if window_days else None),
+        "plan_effects_on_window_end_plan": dict(plan_effects_by_position_size),
+    }
+    out: dict[str, Any] = {
         "schema_version": 1,
         "run_id": str(run_id),
         "generated_at": str(generated_at),
@@ -1080,12 +1114,7 @@ def run_one(
                 "turnover_asc": [{"position_size": k, "value": v} for (k, v) in turnover_rank],
             },
         },
-        "artifacts": {
-            "window_days_count": int(window_td),
-            "window_start": (str(window_days[0]) if window_days else None),
-            "window_end": (str(window_days[-1]) if window_days else None),
-            "plan_effects_on_window_end_plan": dict(plan_effects_by_position_size),
-        },
+        "artifacts": artifacts,
         "notes": [
             "本报告为 facts-only 离线对照：不触发下单、不改写生产配置。",
             "本工具固定 ExitPolicy=off、RebalanceScheduler=static_urgency_v1(enforce)，并固定 PositionSizing mode 为显式请求值，避免把别的变量混进仓位上限对照。",
@@ -1097,21 +1126,19 @@ def run_one(
     out_hist = OUT_HIST_DIR / f"{window_end}_{run_id}_max_position_size_offline_compare.json"
     _safe_write_json(OUT_LAST, out)
     _safe_write_json(out_hist, out)
-    out["artifacts"]["out_last_path"] = str(OUT_LAST).replace("\\", "/")
-    out["artifacts"]["out_hist_path"] = str(out_hist).replace("\\", "/")
+    artifacts["out_last_path"] = str(OUT_LAST).replace("\\", "/")
+    artifacts["out_hist_path"] = str(out_hist).replace("\\", "/")
     return out
 
 
 def build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, position_sizes: list[float]) -> dict[str, Any]:
     labels = [_position_size_label(x) for x in position_sizes]
     by_position_size: dict[str, dict[str, Any]] = {}
-    effective_reports = [
-        x
-        for x in reports
-        if isinstance(x, dict)
-        and str(x.get("status") or "") == "ok"
-        and bool((x.get("reason_metrics") or {}).get("all_position_sizes_effective"))
-    ]
+    effective_reports: list[dict[str, Any]] = []
+    for report in reports:
+        reason_metrics = _dict_or_empty(report.get("reason_metrics"))
+        if str(report.get("status") or "") == "ok" and bool(reason_metrics.get("all_position_sizes_effective")):
+            effective_reports.append(report)
     for label in labels:
         samples = []
         delta_samples = []
@@ -1121,16 +1148,16 @@ def build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, p
         lowest_turnover_win_count = 0
         success_count = 0
         for report in effective_reports:
-            if not isinstance(report, dict):
-                continue
-            metrics = (((report.get("metrics") or {}).get("by_position_size") or {}).get(label) or {})
-            if not isinstance(metrics, dict):
+            metrics_root = _dict_or_empty(report.get("metrics"))
+            by_position_size_metrics = _dict_or_empty(metrics_root.get("by_position_size"))
+            metrics = _dict_or_empty(by_position_size_metrics.get(label))
+            if not metrics:
                 continue
             samples.append(metrics)
             if bool(metrics.get("success")):
                 success_count += 1
             delta_samples.append(metrics.get("delta_vs_baseline") if isinstance(metrics.get("delta_vs_baseline"), dict) else {})
-            reason_metrics = report.get("reason_metrics") if isinstance(report.get("reason_metrics"), dict) else {}
+            reason_metrics = _dict_or_empty(report.get("reason_metrics"))
             if str(reason_metrics.get("best_total_return_position_size") or "") == label:
                 best_total_return_win_count += 1
             if str(reason_metrics.get("best_sharpe_position_size") or "") == label:
@@ -1149,11 +1176,11 @@ def build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, p
             "avg_sharpe_ratio": _mean([x.get("sharpe_ratio") for x in samples]),
             "avg_trade_count": _mean([x.get("trade_count") for x in samples]),
             "avg_turnover": _mean([x.get("turnover") for x in samples]),
-            "mean_delta_total_return_vs_baseline": _mean([(x or {}).get("total_return") for x in delta_samples]),
-            "mean_delta_max_drawdown_vs_baseline": _mean([(x or {}).get("max_drawdown") for x in delta_samples]),
-            "mean_delta_sharpe_ratio_vs_baseline": _mean([(x or {}).get("sharpe_ratio") for x in delta_samples]),
-            "mean_delta_trade_count_vs_baseline": _mean([(x or {}).get("trade_count") for x in delta_samples]),
-            "mean_delta_turnover_vs_baseline": _mean([(x or {}).get("turnover") for x in delta_samples]),
+            "mean_delta_total_return_vs_baseline": _mean([_dict_or_empty(x).get("total_return") for x in delta_samples]),
+            "mean_delta_max_drawdown_vs_baseline": _mean([_dict_or_empty(x).get("max_drawdown") for x in delta_samples]),
+            "mean_delta_sharpe_ratio_vs_baseline": _mean([_dict_or_empty(x).get("sharpe_ratio") for x in delta_samples]),
+            "mean_delta_trade_count_vs_baseline": _mean([_dict_or_empty(x).get("trade_count") for x in delta_samples]),
+            "mean_delta_turnover_vs_baseline": _mean([_dict_or_empty(x).get("turnover") for x in delta_samples]),
             "best_total_return_win_count": int(best_total_return_win_count),
             "best_sharpe_win_count": int(best_sharpe_win_count),
             "lowest_max_drawdown_win_count": int(lowest_max_drawdown_win_count),
@@ -1166,7 +1193,7 @@ def build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, p
             for k, v in by_position_size.items()
             if v.get("avg_total_return") is not None
         ],
-        key=lambda x: float(x["avg_total_return"]),
+        key=lambda x: _to_float(x.get("avg_total_return")),
         reverse=True,
     )
     drawdown_rank = sorted(
@@ -1175,7 +1202,7 @@ def build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, p
             for k, v in by_position_size.items()
             if v.get("avg_max_drawdown") is not None
         ],
-        key=lambda x: float(x["avg_max_drawdown"]),
+        key=lambda x: _to_float(x.get("avg_max_drawdown")),
     )
     sharpe_rank = sorted(
         [
@@ -1183,7 +1210,7 @@ def build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, p
             for k, v in by_position_size.items()
             if v.get("avg_sharpe_ratio") is not None
         ],
-        key=lambda x: float(x["avg_sharpe_ratio"]),
+        key=lambda x: _to_float(x.get("avg_sharpe_ratio")),
         reverse=True,
     )
     return {
@@ -1326,13 +1353,14 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             prev = _maybe_resume_skip(window_end=we, fp_sha12=fp_sha12, fp_obj=fp_obj)
             if prev is not None:
                 reports_for_summary.append(prev)
-                reason_metrics = prev.get("reason_metrics") if isinstance(prev.get("reason_metrics"), dict) else {}
+                reason_metrics = _dict_or_empty(prev.get("reason_metrics"))
+                notes = _list_or_empty(prev.get("notes"))
                 items.append(
                     {
                         "window_end": we,
                         "status": "skipped",
                         "reason": "resume_skip_existing_ok",
-                        "used_history_path": (prev.get("notes") or [""])[-1],
+                        "used_history_path": notes[-1] if notes else "",
                         "best_total_return_position_size": reason_metrics.get("best_total_return_position_size"),
                         "best_sharpe_position_size": reason_metrics.get("best_sharpe_position_size"),
                         "lowest_max_drawdown_position_size": reason_metrics.get("lowest_max_drawdown_position_size"),
@@ -1371,7 +1399,7 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             if bool(args.print_json) and not is_batch:
                 sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
             else:
-                rm = out.get("reason_metrics") if isinstance(out.get("reason_metrics"), dict) else {}
+                rm = _dict_or_empty(out.get("reason_metrics"))
                 summary_line = " ".join(
                     [
                         "max_position_size_compare_done",
@@ -1394,19 +1422,21 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 else:
                     sys.stdout.write(summary_line + "\n")
 
+            out_reason_metrics = _dict_or_empty(out.get("reason_metrics"))
+            out_artifacts = _dict_or_empty(out.get("artifacts"))
             items.append(
                 {
                     "window_end": we,
                     "status": out_status,
                     "reason": str(out.get("reason") or ""),
-                    "best_total_return_position_size": (out.get("reason_metrics") or {}).get("best_total_return_position_size"),
-                    "best_sharpe_position_size": (out.get("reason_metrics") or {}).get("best_sharpe_position_size"),
-                    "lowest_max_drawdown_position_size": (out.get("reason_metrics") or {}).get("lowest_max_drawdown_position_size"),
-                    "effective_position_size_count": (out.get("reason_metrics") or {}).get("effective_position_size_count"),
-                    "required_position_size_count": (out.get("reason_metrics") or {}).get("required_position_size_count"),
-                    "all_position_sizes_effective": (out.get("reason_metrics") or {}).get("all_position_sizes_effective"),
+                    "best_total_return_position_size": out_reason_metrics.get("best_total_return_position_size"),
+                    "best_sharpe_position_size": out_reason_metrics.get("best_sharpe_position_size"),
+                    "lowest_max_drawdown_position_size": out_reason_metrics.get("lowest_max_drawdown_position_size"),
+                    "effective_position_size_count": out_reason_metrics.get("effective_position_size_count"),
+                    "required_position_size_count": out_reason_metrics.get("required_position_size_count"),
+                    "all_position_sizes_effective": out_reason_metrics.get("all_position_sizes_effective"),
                     "duration_sec": dur,
-                    "out_hist_path": ((out.get("artifacts") or {}).get("out_hist_path") if isinstance(out.get("artifacts"), dict) else None),
+                    "out_hist_path": out_artifacts.get("out_hist_path"),
                 }
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
@@ -1457,7 +1487,7 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 "require_evidence": bool(args.require_evidence),
                 "resume": bool(args.resume),
                 "continue_on_error": bool(args.continue_on_error),
-                "max_trade_fraction_per_day": float(args.max_trade_fraction_per_day),
+                "max_trade_fraction_per_day": _to_float(args.max_trade_fraction_per_day),
                 "plan_generation_workers": int(plan_generation_workers),
             },
             "summary": build_batch_summary(reports=reports_for_summary, baseline_label=baseline_label, position_sizes=position_sizes),

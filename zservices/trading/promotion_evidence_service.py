@@ -28,7 +28,7 @@ from zservices.trading.offline_eval_history_source_policy import (
     summarize_offline_eval_history_sources,
 )
 
-JsonDict = dict[str, Any]
+JsonDict = dict[Any, Any]
 
 RUNTIME_DIR = Path("runtime_data")
 OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
@@ -585,7 +585,10 @@ def _build_stock_selection_adopt_priority_reference(
     ) or "mean_cand_minus_eq_ret"
     gate_by_horizon: dict[str, Any] = {}
     for horizon_days in (20, 60):
-        payload = _dict_or_empty(gate_by_horizon_raw.get(int(horizon_days)))
+        payload_raw = gate_by_horizon_raw.get(str(horizon_days))
+        if not isinstance(payload_raw, dict):
+            payload_raw = gate_by_horizon_raw.get(horizon_days)
+        payload = _dict_or_empty(payload_raw)
         weeks = _list_or_empty(payload.get("weeks"))
         valid_weeks = [w for w in weeks if isinstance(w, dict) and w.get(gate_mean_key) is not None]
         latest = _dict_or_empty(valid_weeks[-1]) if valid_weeks else {}
@@ -1186,14 +1189,22 @@ def _summarize_held_add_compare_windows(
             "horizon_used": h_used,
             "compare_ready": bool(compare_ready),
         }
-        if compare_ready:
-            cand_ret_value = cand_ret
-            eq_ret_value = eq_ret
-            exp_ret_value = exp_ret
-            current_drawdown_value = current_drawdown
-            current_turnover_value = current_turnover
-            exp_drawdown_value = exp_drawdown
-            exp_turnover_value = exp_turnover
+        if (
+            cand_ret is not None
+            and eq_ret is not None
+            and exp_ret is not None
+            and current_drawdown is not None
+            and current_turnover is not None
+            and exp_drawdown is not None
+            and exp_turnover is not None
+        ):
+            cand_ret_value: float = cand_ret
+            eq_ret_value: float = eq_ret
+            exp_ret_value: float = exp_ret
+            current_drawdown_value: float = current_drawdown
+            current_turnover_value: float = current_turnover
+            exp_drawdown_value: float = exp_drawdown
+            exp_turnover_value: float = exp_turnover
             delta_vs_equal_weight = float(cand_ret_value - eq_ret_value)
             delta_vs_current = float(exp_ret_value - cand_ret_value)
             max_drawdown_worsen = float(abs(exp_drawdown_value) - abs(current_drawdown_value))
@@ -1269,10 +1280,10 @@ def _build_trader_held_add_gate(
     cand = _extract_metrics(item, block_key="candidate") if isinstance(item, dict) else None
     eq = _extract_eq_metrics(item) if isinstance(item, dict) else None
     diag = _extract_execution_diagnostics(item, block_key="candidate") if isinstance(item, dict) else None
-    cost = diag.get("cost") if isinstance(diag, dict) and isinstance(diag.get("cost"), dict) else {}
+    cost = _dict_or_empty(_dict_or_empty(diag).get("cost"))
     exp = _extract_metrics(item, block_key="candidate_held_add_experiment") if isinstance(item, dict) else None
     exp_diag = _extract_execution_diagnostics(item, block_key="candidate_held_add_experiment") if isinstance(item, dict) else None
-    exp_cost = exp_diag.get("cost") if isinstance(exp_diag, dict) and isinstance(exp_diag.get("cost"), dict) else {}
+    exp_cost = _dict_or_empty(_dict_or_empty(exp_diag).get("cost"))
     current_drawdown = _safe_float(cand.get("max_drawdown")) if isinstance(cand, dict) else None
     current_turnover = _safe_float(cost.get("turnover")) if isinstance(cost, dict) else None
     cand_ret = _safe_float(cand.get("total_return")) if isinstance(cand, dict) and bool(cand.get("success")) else None
@@ -1292,9 +1303,10 @@ def _build_trader_held_add_gate(
         if exp_turnover is not None and current_turnover is not None
         else None
     )
-    exec_by_trader = execution_sanity.get("by_trader") if isinstance(execution_sanity.get("by_trader"), dict) else {}
-    trader_exec_row = exec_by_trader.get(trader_key) if isinstance(exec_by_trader.get(trader_key), dict) else {}
-    trader_evidence = trader_evidence_window_end.get(trader_key) if isinstance(trader_evidence_window_end.get(trader_key), dict) else {}
+    exec_by_trader = _dict_or_empty(execution_sanity.get("by_trader"))
+    trader_exec_row = _dict_or_empty(exec_by_trader.get(trader_key))
+    trader_evidence = _dict_or_empty(trader_evidence_window_end.get(trader_key))
+    plan_summary = _dict_or_empty(trader_evidence.get("plan_summary"))
     project_compare = _summarize_held_add_compare_windows(
         reports=history_reports,
         trader_type=trader_key,
@@ -1370,7 +1382,7 @@ def _build_trader_held_add_gate(
         "required_compare_plan": f"candidate_vs_{trader_key}_held_add_experiment",
         "baseline_plan": f"current_{trader_key}_without_held_add",
         "experiment_plan": f"future_{trader_key}_with_minimal_held_add",
-        "trader_plan_status": (trader_evidence.get("plan_summary") or {}).get("status") if isinstance(trader_evidence, dict) else None,
+        "trader_plan_status": plan_summary.get("status"),
         **dict(project_compare),
     }
     if trader_key == "explorer":
@@ -1552,7 +1564,7 @@ def _compute_execution_sanity_calibration(
             if not isinstance(diag, dict):
                 continue
             diag_samples += 1
-            orders = diag.get("orders") if isinstance(diag.get("orders"), dict) else {}
+            orders = _dict_or_empty(diag.get("orders"))
             o_total = _safe_int(orders.get("total"))
             o_rejected = _safe_int(orders.get("rejected")) or 0
             o_cash_partial = _safe_int(orders.get("cash_constrained_partial_fill")) or 0
@@ -1565,8 +1577,8 @@ def _compute_execution_sanity_calibration(
                 if o_total > 0:
                     rejected_ratios.append(float(o_rejected) / float(o_total))
 
-            rejection_reasons = orders.get("rejection_reasons") if isinstance(orders.get("rejection_reasons"), dict) else {}
-            cats = _aggregate_rejection_reason_categories(rejection_reasons) if isinstance(rejection_reasons, dict) else {}
+            rejection_reasons = _dict_or_empty(orders.get("rejection_reasons"))
+            cats = _aggregate_rejection_reason_categories(rejection_reasons)
             for k, v in cats.items():
                 rejection_reason_categories_overall[k] = int(rejection_reason_categories_overall.get(k, 0)) + int(v)
 
@@ -1634,7 +1646,7 @@ def _evidence_mode_of_offline_eval_report(rep: dict[str, Any]) -> str:
     - missing/unknown is treated as "real_weekly" (default, production-like)
     """
     try:
-        inputs = rep.get("inputs") if isinstance(rep.get("inputs"), dict) else {}
+        inputs = _dict_or_empty(rep.get("inputs"))
         mode = str(inputs.get("evidence_mode") or "").strip().lower()
         return mode or "real_weekly"
     except (AttributeError, TypeError, ValueError):
@@ -1817,7 +1829,7 @@ def _compute_profitability_gate(
     failed_horizons: list[int] = []
     tail_exposure_by_horizon: dict[int, dict[str, Any]] = {}
     for h, payload in by_horizon.items():
-        weeks = payload.get("weeks")
+        weeks = _list_or_empty(payload.get("weeks"))
         if not isinstance(weeks, list) or not weeks:
             missing_horizons.append(int(h))
             continue
@@ -1826,11 +1838,7 @@ def _compute_profitability_gate(
         trader_tail_values: dict[str, list[float]] = {}
         trader_negative_weeks: dict[str, int] = {}
         for row in tail_for_diagnostics:
-            trader_map = (
-                row.get("by_trader_cand_minus_eq_ret")
-                if isinstance(row.get("by_trader_cand_minus_eq_ret"), dict)
-                else {}
-            )
+            trader_map = _dict_or_empty(row.get("by_trader_cand_minus_eq_ret"))
             for trader_type, raw_value in trader_map.items():
                 value = _safe_float(raw_value)
                 if value is None:
@@ -1953,8 +1961,8 @@ def _compute_profitability_gate(
             attribution_status = "attributable_to_candidate_vs_baseline"
             failed_tail_means: list[float] = []
             for h in failed_horizons:
-                payload = by_horizon.get(int(h)) if isinstance(by_horizon.get(int(h)), dict) else {}
-                diag = payload.get("tail_diagnostics") if isinstance(payload.get("tail_diagnostics"), dict) else {}
+                payload = _dict_or_empty(by_horizon.get(int(h)))
+                diag = _dict_or_empty(payload.get("tail_diagnostics"))
                 value = _safe_float(diag.get("tail_mean_cand_minus_eq_ret"))
                 if value is not None:
                     failed_tail_means.append(float(value))
@@ -2230,14 +2238,13 @@ def generate_promotion_evidence_report(
         mean_key="mean_cand_minus_eq_ret",
         reason_prefix="candidate",
     )
-    if isinstance(profitability_gate, dict):
-        gate_inputs = profitability_gate.get("inputs") if isinstance(profitability_gate.get("inputs"), dict) else {}
-        gate_inputs["source_policy"] = {
-            "official_like_only": True,
-            "all_reports": dict(history_source_summary_all),
-            "formal_reports_used": dict(history_source_summary_formal),
-        }
-        profitability_gate["inputs"] = gate_inputs
+    gate_inputs = _dict_or_empty(profitability_gate.get("inputs"))
+    gate_inputs["source_policy"] = {
+        "official_like_only": True,
+        "all_reports": dict(history_source_summary_all),
+        "formal_reports_used": dict(history_source_summary_formal),
+    }
+    profitability_gate["inputs"] = gate_inputs
 
     execution_sanity = _compute_execution_sanity(
         results=results,
@@ -2449,8 +2456,8 @@ def generate_promotion_evidence_report(
     recommendation["rl_registry_gate_summary"] = str(
         rl_registry_gate.get("summary_line") if isinstance(rl_registry_gate, dict) else ""
     )
-    recommendation["rl_registry_gate_blocked_traders"] = list(
-        rl_registry_gate.get("blocked_traders") if isinstance(rl_registry_gate.get("blocked_traders"), list) else []
+    recommendation["rl_registry_gate_blocked_traders"] = _list_or_empty(
+        rl_registry_gate.get("blocked_traders") if isinstance(rl_registry_gate, dict) else []
     )
     stock_selection_quality_reference = _build_stock_selection_quality_reference(
         snapshot_path=Path(str(STOCK_SELECTION_QUALITY_LAST)),

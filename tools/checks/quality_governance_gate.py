@@ -356,13 +356,17 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "zservices/trading/lgbm_ranker_runtime_adapters.py",
     "zservices/trading/market_env_behavior_gate.py",
     "zservices/trading/market_env_trader_weight_calibration_service.py",
+    "zservices/trading/max_position_size_offline_compare_service.py",
     "zservices/trading/offline_eval_history_source_policy.py",
     "zservices/trading/exit_policy_offline_compare_service.py",
+    "zservices/trading/phase0_offline_compare_service.py",
     "zservices/trading/paper_auto_evolution_service.py",
     "zservices/trading/paper_risk_management_promotion_service.py",
+    "zservices/trading/position_sizing_mode_offline_compare_service.py",
     "zservices/trading/position_sizing_posterior_service.py",
     "zservices/trading/position_sizing_mode_governance_contract.py",
     "zservices/trading/position_sizing_mode_policy_service.py",
+    "zservices/trading/promotion_evidence_service.py",
     "zservices/trading/production_aligned_replay_service.py",
     "zservices/trading/replay/__init__.py",
     "zservices/trading/replay/index_service.py",
@@ -373,12 +377,14 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "zservices/trading/stock_selector_config_registry.py",
     "zservices/trading/team_account_exposure_service.py",
     "zservices/trading/team_seat_budget_snapshot_service.py",
+    "zservices/trading/team_gate_long_window_compare_service.py",
     "zservices/trading/team_gate_long_window_compare_summary/__init__.py",
     "zservices/trading/team_gate_long_window_compare_summary/index_service.py",
     "zservices/trading/trade_gate_offline_compare_service.py",
     "zservices/trading/trading_plan_backfill_service.py",
     "zservices/trading/contracts/trading_plan_contracts.py",
     "zservices/trading/trading_policy_chain_evidence_service.py",
+    "zservices/trading/trading_policy_tuning_batch_service.py",
     "zservices/trading/trading_policy_service.py",
     "zservices/trading/trade_gate_service.py",
     "zservices/trading/trader_universe_policy.py",
@@ -387,25 +393,34 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "zservices/preflight/trading_plan_briefing_service.py",
     "zservices/preflight/trading_plan_briefing_helpers.py",
     "zservices/trading/trading_plan_generation_runtime.py",
+    "zservices/trading/trading_plan_generation_service.py",
     "zservices/trading/trading_plan_generation_shared.py",
     "zservices/trading/trading_plan_generation_service_modules/__init__.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_auto_exclusions.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_effective_limits.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_exit_policy.py",
+    "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate_plan_inputs.py",
+    "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_held_action_helpers.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_inverse_vol_governance.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_market_env.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_portfolio_snapshot.py",
+    "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py",
+    "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_diagnostics.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_rebalance_scheduler.py",
+    "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals_verify.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_evidence_snapshot.py",
+    "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_signals_snapshot.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_volatility_evidence.py",
+    "zservices/trading/trading_plan_offline_evaluation_service.py",
     "zservices/trading/trading_plan_offline_evaluation_service_modules/__init__.py",
     "zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_execution_diagnostics.py",
     "zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_policy_tuning_support.py",
+    "zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py",
     "zservices/training/__init__.py",
     "zservices/training/rl_training_runtime_broad_attach_helpers.py",
     "zservices/training/rl_training_runtime_data.py",
@@ -730,7 +745,9 @@ def _mypy_governance(repo_root: Path, ci_text: str) -> JsonObject:
         and config.getboolean(section, "ignore_errors", fallback=True) is False
     ]
     ci_mypy_command = ""
-    if MYPY_STRICT_ISLAND_COMMAND in ci_text:
+    if "mypy ." in ci_text:
+        ci_mypy_command = "mypy ."
+    elif MYPY_STRICT_ISLAND_COMMAND in ci_text:
         ci_mypy_command = MYPY_STRICT_ISLAND_COMMAND
     elif "mypy --strict ." in ci_text:
         ci_mypy_command = "mypy --strict ."
@@ -740,7 +757,9 @@ def _mypy_governance(repo_root: Path, ci_text: str) -> JsonObject:
     elif MYPY_PRODUCTION_TRUE_STRICT_COMMAND in ci_text:
         ci_production_true_strict_command = MYPY_PRODUCTION_TRUE_STRICT_COMMAND
     ci_semantics = "unknown"
-    if MYPY_STRICT_ISLAND_COMMAND in ci_text:
+    if "mypy ." in ci_text:
+        ci_semantics = "full_repo_mypy_gate"
+    elif MYPY_STRICT_ISLAND_COMMAND in ci_text:
         ci_semantics = "strict_island_gate"
     elif "not full strict type safety" in ci_text:
         ci_semantics = "migration_gate"

@@ -7,9 +7,33 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
-from zservices.trading.trading_plan_generation_shared import build_plan_metadata
+from zservices.trading.trading_plan_generation_shared import build_plan_metadata, safe_float
+
+if TYPE_CHECKING:  # pragma: no cover
+    from zservices.trading.trading_plan_generation_shared import _CostModelConfigLike
+
+_RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+_HELD_ACTION_FORMAL_CANDIDATE_EVIDENCE_LAST = (
+    Path("runtime_data") / "tmp" / "held_action_formal_candidate_evidence_last.json"
+)
+_HELD_ACTION_SAME_DIRECTION_ASSIST_APPLY_CANDIDATE_COMPARE_LAST = (
+    Path("runtime_data") / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_last.json"
+)
+_HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST = (
+    Path("runtime_data") / "tmp" / "held_action_h3_independent_override_readiness_last.json"
+)
+_PROMOTION_EVIDENCE_LAST = Path("runtime_data") / "promotion_evidence_last.json"
+_HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "held_add"}
 
 __all__ = [
     '_try_read_json_dict',
@@ -37,6 +61,14 @@ __all__ = [
     '_attach_held_add_experiment_runtime_diagnostics',
     '_build_held_add_experiment_full_plan',
 ]
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
 
 
 def configure_main_module(main_module: object) -> None:
@@ -117,8 +149,8 @@ def _load_formal_capital_action_control() -> dict[str, Any]:
             "profitability_gate_attribution_status": "unknown",
             "source_ref": _norm_path(_PROMOTION_EVIDENCE_LAST),
         }
-    rec = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
-    gate = promotion.get("profitability_gate") if isinstance(promotion.get("profitability_gate"), dict) else {}
+    rec = _dict_or_empty(promotion.get("recommendation"))
+    gate = _dict_or_empty(promotion.get("profitability_gate"))
     capital_action_blockers = [
         str(item or "")
         for item in (rec.get("capital_action_blockers") or [])
@@ -156,6 +188,9 @@ def _load_formal_capital_action_control() -> dict[str, Any]:
 
 
 def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str) -> dict[str, Any]:
+    build_held_action_same_direction_assist_apply_candidate_compare_summary: Callable[..., Any] | None
+    build_held_action_same_direction_assist_gate_summary: Callable[..., Any] | None
+    build_same_direction_assist_consumer_summary: Callable[..., Any] | None
     try:
         from zservices.preflight.formal_evidence_summary_service import (
             build_held_action_same_direction_assist_apply_candidate_compare_summary,
@@ -211,8 +246,12 @@ def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str)
         },
     }
 
-    by_trader = assist_summary.get("by_trader") if isinstance(assist_summary.get("by_trader"), dict) else {}
-    trader_row = by_trader.get(str(trader_type or "").strip()) if isinstance(by_trader.get(str(trader_type or "").strip()), dict) else {}
+    assist_summary = _dict_or_empty(assist_summary)
+    compare_summary = _dict_or_empty(compare_summary)
+    gate_summary = _dict_or_empty(gate_summary)
+    by_trader = _dict_or_empty(assist_summary.get("by_trader"))
+    trader_key = str(trader_type or "").strip()
+    trader_row = _dict_or_empty(by_trader.get(trader_key))
     eligible_traders = [
         str(item or "") for item in (assist_summary.get("eligible_traders") or []) if str(item or "").strip()
     ]
@@ -225,7 +264,7 @@ def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str)
     formal_apply_candidate_allowed = bool(gate_formal_apply_candidate_allowed)
     gate_status = str(gate_summary.get("status") or "missing")
     gate_reason = str(gate_summary.get("reason") or "")
-    gate_system_review = gate_summary.get("system_review_gate") if isinstance(gate_summary.get("system_review_gate"), dict) else {}
+    gate_system_review = _dict_or_empty(gate_summary.get("system_review_gate"))
     effective_system_review_status = (
         "passed"
         if formal_apply_candidate_allowed and gate_status == "passed"
@@ -290,6 +329,7 @@ def _attach_held_action_same_direction_assist_to_signals(
     runtime_summary = _load_held_action_same_direction_assist_runtime_summary(trader_type=str(trader_type or "default"))
     compare_summary = runtime_summary.get("compare_summary") if isinstance(runtime_summary.get("compare_summary"), dict) else {}
     gate_summary = runtime_summary.get("gate_summary") if isinstance(runtime_summary.get("gate_summary"), dict) else {}
+    gate_summary = _dict_or_empty(gate_summary)
     trader_h2_candidate = bool(runtime_summary.get("trader_h2_candidate"))
     compare_formal_apply_candidate_allowed = bool(runtime_summary.get("compare_formal_apply_candidate_allowed"))
     gate_formal_apply_candidate_allowed = bool(runtime_summary.get("gate_formal_apply_candidate_allowed"))
@@ -302,6 +342,7 @@ def _attach_held_action_same_direction_assist_to_signals(
     capital_action_control = (
         runtime_summary.get("capital_action_control") if isinstance(runtime_summary.get("capital_action_control"), dict) else {}
     )
+    capital_action_control = _dict_or_empty(capital_action_control)
 
     attached_rows: list[dict[str, Any]] = []
     held_signal_count = 0
@@ -371,8 +412,8 @@ def _attach_held_action_same_direction_assist_to_signals(
         "held_signal_count": int(held_signal_count),
         "signal_assist_attached_count": int(attached_count),
         "signal_assist_applied_count": int(applied_count),
-        "compare_status": str(compare_summary.get("status") or "missing"),
-        "source_refs": dict(runtime_summary.get("source_refs") or {}),
+        "compare_status": str(_dict_or_empty(compare_summary).get("status") or "missing"),
+        "source_refs": _dict_or_empty(runtime_summary.get("source_refs")),
     }
     return attached_rows, summary
 
@@ -462,21 +503,9 @@ def _resolve_held_add_experiment_context(
     trader_type: object,
 ) -> dict[str, Any]:
     tr_type_label = str(trader_type or "").strip()
-    default_payload = (
-        plan_inputs.get("default")
-        if isinstance(plan_inputs, dict) and isinstance(plan_inputs.get("default"), dict)
-        else {}
-    )
-    portfolio_context = (
-        default_payload.get("portfolio_context")
-        if isinstance(default_payload.get("portfolio_context"), dict)
-        else {}
-    )
-    experiment_flags = (
-        portfolio_context.get("experiment_flags")
-        if isinstance(portfolio_context.get("experiment_flags"), dict)
-        else {}
-    )
+    default_payload = _dict_or_empty(plan_inputs.get("default")) if isinstance(plan_inputs, dict) else {}
+    portfolio_context = _dict_or_empty(default_payload.get("portfolio_context"))
+    experiment_flags = _dict_or_empty(portfolio_context.get("experiment_flags"))
     held_add_experiment_flag = f"{tr_type_label}_held_add" if tr_type_label else ""
     return {
         "trader_type_label": tr_type_label,
@@ -524,9 +553,9 @@ def _build_held_add_experiment_diagnostics(
     canonical_path: str | Path,
 ) -> dict[str, Any]:
     diagnostics: dict[str, Any] = {"data_manager": {"reason": "ok"}, "trader": exp_trader_diag}
-    if excluded_info:
+    if isinstance(excluded_info, dict) and excluded_info:
         diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
-    if snapshot_universe_exclusions:
+    if isinstance(snapshot_universe_exclusions, dict) and snapshot_universe_exclusions:
         diagnostics.setdefault("universe_exclusions", dict(snapshot_universe_exclusions))
     diagnostics["fail_fast"] = True
     diagnostics["held_add_experiment"] = {
@@ -588,7 +617,7 @@ def _build_held_add_experiment_full_plan(
                 "zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline:"
                 f"{trader_type_label}_held_add_experiment_v1"
             ),
-            cfg=cfg,
+            cfg=cast("_CostModelConfigLike", cfg),
             plan_type="held_add_experiment",
             generated_at=str(generated_at),
             market_env_metadata=market_env_metadata,
@@ -617,12 +646,15 @@ def _build_held_add_experiment_full_plan(
         "diagnostics": exp_plan_diagnostics,
         "plan_inputs": exp_plan_inputs,
     }
-    held_add_experiment_full_plan = to_jsonable_func(held_add_experiment_full_plan)
+    jsonable_plan = to_jsonable_func(held_add_experiment_full_plan)
+    if isinstance(jsonable_plan, dict):
+        held_add_experiment_full_plan = dict(jsonable_plan)
     attach_contract_validation_func(held_add_experiment_full_plan)
     return held_add_experiment_full_plan
 
 
 def _load_held_action_h3_formal_owner_handoff_runtime_summary() -> dict[str, Any]:
+    build_h3_independent_override_readiness_summary: Callable[[dict[str, Any] | None], dict[str, Any]] | None
     try:
         from zservices.preflight.held_action_h3_independent_override_readiness_service import (
             build_h3_independent_override_readiness_summary,
@@ -636,16 +668,9 @@ def _load_held_action_h3_formal_owner_handoff_runtime_summary() -> dict[str, Any
         if callable(build_h3_independent_override_readiness_summary)
         else raw
     )
-    admission = (
-        readiness.get("responsibility_handoff_admission_review")
-        if isinstance(readiness.get("responsibility_handoff_admission_review"), dict)
-        else {}
-    )
-    precheck = (
-        admission.get("formal_apply_precheck_minimal_checklist")
-        if isinstance(admission.get("formal_apply_precheck_minimal_checklist"), dict)
-        else {}
-    )
+    readiness = _dict_or_empty(readiness)
+    admission = _dict_or_empty(readiness.get("responsibility_handoff_admission_review"))
+    precheck = _dict_or_empty(admission.get("formal_apply_precheck_minimal_checklist"))
     open_items = [str(item) for item in list(precheck.get("open_items") or []) if str(item).strip()]
     all_required_items_closed = bool(precheck.get("all_required_items_closed"))
     checklist_status = str(precheck.get("status") or "")
@@ -704,8 +729,11 @@ def _infer_h3_candidate_held_action(row: dict[str, Any]) -> str:
 def _infer_h3_candidate_target_position(row: dict[str, Any]) -> float | None:
     if "h3_candidate_target_position" not in row:
         return None
+    raw_value = row.get("h3_candidate_target_position")
+    if raw_value is None:
+        return None
     try:
-        value = float(row.get("h3_candidate_target_position"))
+        value = float(raw_value)
     except (TypeError, ValueError, OverflowError):
         return None
     return max(0.0, min(1.0, value))
@@ -733,10 +761,12 @@ def _candidate_held_action_from_local_intent(intent: str) -> str:
 
 
 def _try_float01(value: object) -> float | None:
-    try:
-        return max(0.0, min(1.0, float(value)))
-    except (TypeError, ValueError, OverflowError):
+    if value is None:
         return None
+    parsed = safe_float(value, float("nan"))
+    if parsed != parsed:
+        return None
+    return max(0.0, min(1.0, float(parsed)))
 
 
 def _ensure_h3_candidate_fields(row: dict[str, Any], *, held_action: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -891,10 +921,9 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                     row_out["action_hint"] = candidate_action_hint
                     row_out["target_position"] = float(candidate_target_position)
                     row_out["target_pct"] = float(candidate_target_position)
-                    row_out["projection"] = {
-                        **(row_out.get("projection") if isinstance(row_out.get("projection"), dict) else {}),
-                        "next_action": candidate_action_hint,
-                    }
+                    projection = _dict_or_empty(row_out.get("projection"))
+                    projection["next_action"] = candidate_action_hint
+                    row_out["projection"] = projection
                     formal_apply_status = (
                         "applied_held_signal_all_traders"
                         if apply_mode == "all_held_signals"

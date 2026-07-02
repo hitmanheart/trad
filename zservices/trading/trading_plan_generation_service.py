@@ -24,11 +24,16 @@ from __future__ import annotations
 import weakref
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, TypedDict
 
 import pandas as pd
 
 from zservices.trading.trading_plan_generation_runtime import TradingPlanGenerationRuntime
+from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_order_builder import (
+    ExecutableOrderRow,
+    ExecutableOrdersDiagnostics,
+    ExecutableOrdersSummary,
+)
 from zservices.trading.trading_plan_generation_shared import (
     attach_contract_validation,
     attach_snapshot_universe_exclusions_to_plan_diagnostics,
@@ -67,6 +72,31 @@ _SUPPORTED_RL_SERVING_READONLY_CANDIDATE_SHADOW_FIELDS = {
     "effective_scores_rank_based",
     "ranked_symbols",
 }
+
+
+class _TradingPlanGenerationConfigOverrides(TypedDict, total=False):
+    max_position_size: float
+    target_gross_exposure: float
+    exposure_cap: float
+    max_orders_per_trader: int
+    max_orders_per_trader_cap: int
+    max_candidate_eval_per_trader: int
+    candidate_ohlcv_lookback_days: int
+    enable_local_market_data_preflight: bool
+    local_market_data_max_insufficient_history_symbols: int
+    local_market_data_max_behind_symbols: int
+    enable_offline_eval_weights: bool
+    offline_eval_horizon: int
+    offline_eval_max_staleness_trading_days: int
+    offline_eval_carry_forward_max_staleness_trading_days: int
+    market_env_weight_policy_mode: str
+    market_env_weight_policy_path: str
+    market_env_weight_policy_min_samples: int
+    market_env_weight_policy_clip: float
+    market_env_weight_policy_max_window_end_lag_days: int
+    trader_rl_serving_registry_path: str
+    rl_serving_readonly_candidate_shadow_field: str
+    h3_formal_apply_mode: str
 
 
 @dataclass(frozen=True)
@@ -235,6 +265,8 @@ def _coerce_bool(value: object, default: bool) -> bool:
 
 def _coerce_int(value: object, default: int, *, min_value: int | None = None) -> int:
     try:
+        if value is None or not isinstance(value, (str, int, float)):
+            return int(default)
         out = int(value)
     except (TypeError, ValueError, OverflowError):
         out = int(default)
@@ -245,6 +277,8 @@ def _coerce_int(value: object, default: int, *, min_value: int | None = None) ->
 
 def _coerce_float(value: object, default: float, *, min_value: float | None = None) -> float:
     try:
+        if value is None or not isinstance(value, (str, int, float)):
+            return float(default)
         out = float(value)
     except (TypeError, ValueError, OverflowError):
         out = float(default)
@@ -383,23 +417,20 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
             "trading_plan_generation.market_env_weight_policy_min_samples",
             int(getattr(cfg, "market_env_weight_policy_min_samples", 5)),
         )
-        me_min_samples = max(0, int(raw_me_min_samples))
+        me_min_samples = _coerce_int(raw_me_min_samples, int(cfg.market_env_weight_policy_min_samples), min_value=0)
 
         raw_me_clip = get_config_value(
             "trading_plan_generation.market_env_weight_policy_clip",
             float(getattr(cfg, "market_env_weight_policy_clip", 0.25)),
         )
-        try:
-            me_clip = float(raw_me_clip)
-        except (TypeError, ValueError, OverflowError):
-            me_clip = float(getattr(cfg, "market_env_weight_policy_clip", 0.25))
+        me_clip = _coerce_float(raw_me_clip, float(cfg.market_env_weight_policy_clip))
         me_clip = float(max(0.0, min(1.0, me_clip)))
 
         raw_me_lag = get_config_value(
             "trading_plan_generation.market_env_weight_policy_max_window_end_lag_days",
             int(getattr(cfg, "market_env_weight_policy_max_window_end_lag_days", 21)),
         )
-        me_lag = max(0, int(raw_me_lag))
+        me_lag = _coerce_int(raw_me_lag, int(cfg.market_env_weight_policy_max_window_end_lag_days), min_value=0)
 
         raw_trader_rl_registry_path = get_config_value(
             "trading_plan_generation.trader_rl_serving_registry_path",
@@ -421,7 +452,7 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
         if h3_apply_mode not in {"off", "single_stable_signal", "stable_held_signals", "all_held_signals"}:
             h3_apply_mode = "off"
 
-        overrides = {
+        overrides: _TradingPlanGenerationConfigOverrides = {
             "max_position_size": _get_trading_plan_float_config(
                 get_config_value,
                 cfg,
@@ -542,7 +573,7 @@ def build_trading_plan_generation_config_with_overrides(
     return replace(base_cfg, **overrides)
 
 
-def get_unified_data_manager():  # noqa: ANN001
+def get_unified_data_manager() -> Any:
     """Return the UnifiedDataManager via the canonical SSOT entrypoint.
 
     Note: call through the module attribute so tests can patch
@@ -566,8 +597,11 @@ def normalize_iso_ymd(date_str: str) -> str | None:
         y = s[:8]
         return f"{y[:4]}-{y[4:6]}-{y[6:8]}"
     try:
-        return pd.to_datetime(s, errors="coerce").date().isoformat()
-    except (TypeError, ValueError):
+        ts = pd.to_datetime(s, errors="coerce")
+        if pd.isna(ts):
+            return None
+        return ts.date().isoformat()
+    except (TypeError, ValueError, AttributeError):
         return None
 
 
@@ -807,7 +841,7 @@ def build_order_builder_seat_state_snapshot(
     return build_snapshot(
         plan_inputs_payload=plan_inputs_payload,
         as_of_date=str(as_of_date),
-        trader_type=trader_type,
+        trader_type=str(trader_type or ""),
         account_config=account_config,
         diagnostics=diagnostics,
         load_json=load_json,
@@ -1035,7 +1069,7 @@ def build_executable_orders_from_signals(
     seat_state_snapshot: dict[str, Any] | None = None,
     risk_hard_limits: dict[str, Any] | None = None,
     enable_rebalance: bool = False,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+) -> tuple[list[ExecutableOrderRow], ExecutableOrdersDiagnostics]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/ (avoid drift)."""
     from .trading_plan_generation_service_modules.trading_plan_generation_service_order_builder import (
         _build_executable_orders_from_signals as _impl,
@@ -1053,7 +1087,7 @@ def build_executable_orders_from_signals(
     )
 
 
-def build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
+def build_executable_orders_summary(diag: dict[str, Any]) -> ExecutableOrdersSummary:
     # Thin wrapper: keep monkeypatch surface stable in this canonical module.
     from .trading_plan_generation_service_modules.trading_plan_generation_service_order_builder import (
         _build_executable_orders_summary as _impl,
@@ -1075,7 +1109,7 @@ def _as_yyyymmdd(dt: object) -> str | None:
                 return s
             return None
         if hasattr(dt, "strftime"):
-            return dt.strftime("%Y%m%d")
+            return str(dt.strftime("%Y%m%d"))
     except (TypeError, ValueError):
         return None
     return None
@@ -1090,10 +1124,10 @@ def try_extract_df_max_date_yyyymmdd(df: object) -> str | None:
             mx = idx.max()
             return _as_yyyymmdd(mx)
         # Fallback to common date columns
-        for col in ("date", "trade_date"):
-            if hasattr(df, "__contains__") and col in df:
-                s = df[col]
-                if hasattr(s, "max"):
+        if isinstance(df, pd.DataFrame):
+            for col in ("date", "trade_date"):
+                if col in df.columns:
+                    s = df[col]
                     return _as_yyyymmdd(s.max())
     except (TypeError, ValueError, AttributeError, KeyError, IndexError):
         return None

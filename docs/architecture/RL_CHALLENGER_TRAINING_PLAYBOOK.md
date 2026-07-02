@@ -119,6 +119,8 @@
 - 这 3 类 trader 的历史强冠军说明：当前总体训练主线是成立的。
 - 对已强 trader，更有效的经验不是频繁重写主线，而是优先判断有没有新 challenger 真正打赢 incumbent。
 - 对这 3 类 trader，研究重点通常不在“重新证明主线是否成立”，而在“是否出现可替换现任冠军的新 challenger”。
+- 2026-07-02 trend 复盘补充：`hold_realign` 参数带把目标推向 3-7 个持仓，但当前 25d 计划层每日信号中位约 3 个，且弱点更集中在回撤和趋势回吐，不是简单持仓数量不足。下一轮 trend 不应继续原样加大 `hold_realign` 预算，优先使用较短确认和执行可行的窄参数带，例如 `schedule_overrides_trend_hold_exec_prefix_narrow_nt54_v1`，验收看 rolling20、25d total_return、回撤和 fill 是否同步改善。
+- 2026-07-02 `narrow_nt54` 4-trial 结果补充：该参数带 4/4 `quality_gate=false`，best objective 仍为负，best rolling20 after-fee 约 `-3.08%`，best after-fee total 约 `-12.02%`，trial_003 也未扭转结论（rolling20 约 `-2.74%`，after-fee total 约 `-10.98%`）。执行 fill 并非主崩点，但实际持仓 p50 约 `2.85~3.63` 天，和 trend 的 20d 风格目标明显错位；后续不应继续给 `narrow_nt54` 原样加 trial / timesteps，优先转向 trend 候选池质量、reward 持仓语义、卖点回吐与趋势确认错位诊断。
 
 ### 5.3 explorer
 
@@ -145,6 +147,7 @@
 - 经验含义：
 - explorer 的进步通常先来自 execution / fill 友好的研究结构，而不是先来自 holding 修形。
 - 当前数据复核补充：若 explorer 的每日候选池本身 20d 中位收益偏弱，下一轮优先修候选池 / LGBM 标签语义，而不是只加 RL timesteps；默认应从宽泛 `structural_repair_v1` 收窄到 `explorer_repair_horizon_confirmation_v1` 这类强修复确认语义。
+- 2026-07-02 运行时核对补充：当前 registry explorer current 仍可读到 `structural_repair_v1`，与强修复确认目标口径不一致。paired-control 已显示 `explorer_label_only_delta` 强正向，但尚未正式 adopt；当前只能用修后候选池进入 RL challenger-first 隔离训练，不得把该 selector 结果包装成线上已生效。
 - 在 `currentcg + reused_artifact` 语义下，若把 explorer 的
   - `fine_selection_priority_ratio` 推到 `0.45+`
   - `fine_selection_min_ordered_count` 推到 `80+`
@@ -156,6 +159,7 @@
   - `objective_mode=formal_money_primary_v1`
   - `secondary_acceptance_mode=formal_quality_guard_v2_wide_v1`
   - `selection_artifact_from_candidate_order=top24top48_holdout4_currentcg_v1`
+  - `candidate_file` 优先使用修后 selector 生成的隔离 `candidate_symbols_by_trader.json`；正式 registry adopt 需要用户单独确认。
   - 当前 scratch-only 研究 runner 里，`continue_stage* / continue_lr_scale / seat_target_position_buckets` 不应继续当成 explorer challenger-first 的主动搜索维度；这些键在该研究路由里更接近元数据或 inert key，容易制造“看起来在搜，实际没生效”的假象。
   - 人话：先把票池固定成接近历史强冠军的 `24 / 48 / 4` 结构，再在这个稳定语义里判断当前窗口有没有 challenger，而不是继续在 sampled 票池里混着看。
 
