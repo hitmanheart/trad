@@ -30,6 +30,7 @@ def collect_state_symbol_views(
     get_sellable_shares_fn: Any,
     risk_manager: Any,
     resolve_symbol_risk_threshold_fn: Any,
+    resolve_risk_signal_fn: Any | None = None,
 ) -> list[dict[str, Any]]:
     cache_key = (int(current_step), bool(for_trade))
     cached = step_symbol_views_cache.get(cache_key)
@@ -53,6 +54,9 @@ def collect_state_symbol_views(
         pnl_ratio = 0.0
         stop_loss_progress_ratio = 0.0
         take_profit_progress_ratio = 0.0
+        formal_stop_loss: dict[str, Any] = {}
+        risk_pressure_semantics = ""
+        suppress_take_profit_pressure = False
         if shares > 0.0 and current_price > 0.0:
             sellable_shares = get_sellable_shares_fn(
                 symbol=str(sym),
@@ -60,11 +64,31 @@ def collect_state_symbol_views(
             )
             locked_shares = float(max(0.0, shares - sellable_shares))
         if shares > 0.0 and avg_cost > 0.0 and current_price > 0.0:
-            signal, _signal_price = risk_manager.check_stop_loss_take_profit(
-                asset_id=str(sym),
-                entry_price=float(avg_cost),
-                current_price=float(current_price),
+            resolved_signal = (
+                resolve_risk_signal_fn(
+                    symbol=str(sym),
+                    env=env,
+                    current_step=int(current_step),
+                    for_trade=bool(for_trade),
+                    avg_cost=float(avg_cost),
+                    current_price=float(current_price),
+                )
+                if callable(resolve_risk_signal_fn)
+                else None
             )
+            if isinstance(resolved_signal, dict):
+                signal = str(resolved_signal.get("signal") or "hold")
+                formal_stop_loss = dict(resolved_signal.get("formal_stop_loss") or {})
+                risk_pressure_semantics = str(resolved_signal.get("risk_pressure_semantics") or "")
+                suppress_take_profit_pressure = str(risk_pressure_semantics) == "formal_trading_policy_v1"
+            elif str(resolved_signal or "").strip():
+                signal = str(resolved_signal or "hold")
+            else:
+                signal, _signal_price = risk_manager.check_stop_loss_take_profit(
+                    asset_id=str(sym),
+                    entry_price=float(avg_cost),
+                    current_price=float(current_price),
+                )
             pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost))
             env_risk_params = dict(getattr(env, "risk_params", {}) or {})
             stop_loss_threshold = resolve_symbol_risk_threshold_fn(
@@ -73,16 +97,20 @@ def collect_state_symbol_views(
                 key="stop_loss_threshold",
                 default=0.06,
             )
-            take_profit_threshold = resolve_symbol_risk_threshold_fn(
-                symbol=str(sym),
-                env_risk_params=env_risk_params,
-                key="take_profit_threshold",
-                default=0.15,
-            )
             if stop_loss_threshold > 0.0:
                 stop_loss_progress_ratio = float(
                     max(0.0, min(2.0, max(0.0, -float(pnl_ratio)) / float(stop_loss_threshold)))
                 )
+            take_profit_threshold = (
+                0.0
+                if bool(suppress_take_profit_pressure)
+                else resolve_symbol_risk_threshold_fn(
+                    symbol=str(sym),
+                    env_risk_params=env_risk_params,
+                    key="take_profit_threshold",
+                    default=0.15,
+                )
+            )
             if take_profit_threshold > 0.0:
                 take_profit_progress_ratio = float(
                     max(0.0, min(2.0, max(0.0, float(pnl_ratio)) / float(take_profit_threshold)))
@@ -106,6 +134,8 @@ def collect_state_symbol_views(
                 "stop_loss_progress_ratio": float(stop_loss_progress_ratio),
                 "take_profit_progress_ratio": float(take_profit_progress_ratio),
                 "runtime_risk_meta": dict(runtime_risk_meta),
+                "formal_stop_loss": dict(formal_stop_loss),
+                "risk_pressure_semantics": str(risk_pressure_semantics),
             }
         )
     step_symbol_views_cache[cache_key] = (

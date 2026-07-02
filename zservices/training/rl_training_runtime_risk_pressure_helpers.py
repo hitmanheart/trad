@@ -8,6 +8,24 @@ from __future__ import annotations
 
 from typing import Any
 
+RISK_PRESSURE_SEMANTICS_LEGACY = "risk_manager_fixed_threshold_v1"
+RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY = "formal_trading_policy_v1"
+
+
+def normalize_risk_pressure_semantics(value: object) -> str:
+    text = str(value or "").strip().lower()
+    if text in {"risk_manager_fixed_threshold_v1", "legacy", "fixed_threshold", "risk_manager"}:
+        return RISK_PRESSURE_SEMANTICS_LEGACY
+    if text in {
+        "",
+        "formal_trading_policy_v1",
+        "formal_trading_policy",
+        "trading_policy",
+        "trading_policy_stop_loss",
+    }:
+        return RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY
+    return RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY
+
 
 def build_risk_pressure_summary(
     *,
@@ -20,7 +38,12 @@ def build_risk_pressure_summary(
     get_or_create_symbol_env_fn: Any,
     get_step_price_fn: Any,
     risk_manager: Any,
+    risk_pressure_semantics: str = RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY,
+    evaluate_stop_loss_signal_fn: Any | None = None,
+    get_close_series_fn: Any | None = None,
+    get_market_env_label_fn: Any | None = None,
 ) -> tuple[dict[str, Any], float]:
+    semantics = normalize_risk_pressure_semantics(risk_pressure_semantics)
     per_symbol: dict[str, Any] = {}
     stop_loss_count = 0
     take_profit_count = 0
@@ -34,11 +57,34 @@ def build_risk_pressure_summary(
         current_price = get_step_price_fn(env=env, current_step=int(current_step), for_trade=True)
         if current_price <= 0.0:
             continue
-        signal, _signal_price = risk_manager.check_stop_loss_take_profit(
-            asset_id=str(sym),
-            entry_price=float(avg_cost),
-            current_price=float(current_price),
-        )
+        formal_stop_loss: dict[str, Any] = {}
+        if semantics == RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY and callable(evaluate_stop_loss_signal_fn):
+            closes = (
+                get_close_series_fn(env=env, current_step=int(current_step), for_trade=True, lookback_days=60)
+                if callable(get_close_series_fn)
+                else None
+            )
+            formal_stop_loss = dict(
+                evaluate_stop_loss_signal_fn(
+                    symbol=str(sym),
+                    cost_price=float(avg_cost),
+                    current_price=float(current_price),
+                    market_env=(
+                        get_market_env_label_fn(env=env, current_step=int(current_step), for_trade=True)
+                        if callable(get_market_env_label_fn)
+                        else "unknown"
+                    ),
+                    closes=closes,
+                    plan_context="team",
+                )
+            )
+            signal = "stop_loss" if str(formal_stop_loss.get("signal") or "") == "stop_loss" else "hold"
+        else:
+            signal, _signal_price = risk_manager.check_stop_loss_take_profit(
+                asset_id=str(sym),
+                entry_price=float(avg_cost),
+                current_price=float(current_price),
+            )
         pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost)) if avg_cost > 0.0 else 0.0
         action_plan = dict(slot_action_plans[slot_idx] or {}) if slot_idx < len(slot_action_plans) else {}
         slot_kind = str(action_plan.get("slot_action_kind") or "hold")
@@ -77,7 +123,10 @@ def build_risk_pressure_summary(
             "target_position_ratio": float(target_position_ratio),
             "de_risk_ratio": float(de_risk_ratio),
             "response_quality": str(response_quality),
+            "risk_pressure_semantics": str(semantics),
         }
+        if formal_stop_loss:
+            per_symbol[str(sym)]["formal_stop_loss"] = dict(formal_stop_loss)
         if str(signal) == "stop_loss":
             stop_loss_count += 1
             if slot_kind == "sell":
@@ -99,6 +148,7 @@ def build_risk_pressure_summary(
             "stop_loss_count": int(stop_loss_count),
             "take_profit_count": int(take_profit_count),
             "per_symbol": dict(per_symbol),
+            "risk_pressure_semantics": str(semantics),
         },
         float(reward_adjustment),
     )

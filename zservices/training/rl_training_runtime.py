@@ -669,6 +669,7 @@ def _build_training_env_kwargs(
     turnover_penalty_coef: float = 0.0,
     invalid_action_penalty: float = 0.0,
     risk_pressure_reward_scale: float = 0.0,
+    risk_pressure_semantics: str = "",
     preferred_holding_count_min: int | None = None,
     preferred_holding_count_max: int | None = None,
     holding_count_penalty_coef: float = 0.0,
@@ -705,6 +706,7 @@ def _build_training_env_kwargs(
         turnover_penalty_coef=turnover_penalty_coef,
         invalid_action_penalty=invalid_action_penalty,
         risk_pressure_reward_scale=risk_pressure_reward_scale,
+        risk_pressure_semantics=risk_pressure_semantics,
         preferred_holding_count_min=preferred_holding_count_min,
         preferred_holding_count_max=preferred_holding_count_max,
         holding_count_penalty_coef=holding_count_penalty_coef,
@@ -768,6 +770,7 @@ def _build_training_env(
     turnover_penalty_coef: float = 0.0,
     invalid_action_penalty: float = 0.0,
     risk_pressure_reward_scale: float = 0.0,
+    risk_pressure_semantics: str = "",
     preferred_holding_count_min: int | None = None,
     preferred_holding_count_max: int | None = None,
     holding_count_penalty_coef: float = 0.0,
@@ -812,6 +815,7 @@ def _build_training_env(
         turnover_penalty_coef=turnover_penalty_coef,
         invalid_action_penalty=invalid_action_penalty,
         risk_pressure_reward_scale=risk_pressure_reward_scale,
+        risk_pressure_semantics=risk_pressure_semantics,
         preferred_holding_count_min=preferred_holding_count_min,
         preferred_holding_count_max=preferred_holding_count_max,
         holding_count_penalty_coef=holding_count_penalty_coef,
@@ -1114,6 +1118,7 @@ def run_scheduled_trader_rl_training_job(
     preferred_holding_count_max_eff = reward_state["preferred_holding_count_max_eff"]
     holding_count_penalty_coef_eff = float(reward_state["holding_count_penalty_coef_eff"])
     risk_pressure_reward_scale_eff = float(reward_state["risk_pressure_reward_scale_eff"])
+    risk_pressure_semantics_eff = str(reward_state["risk_pressure_semantics_eff"])
     state_std_eff = str(reward_state["state_std_eff"])
     reward_shaping_config_eff = dict(meta.get("reward_shaping_config") or {}) if isinstance(meta.get("reward_shaping_config"), dict) else {}
     vector_env_config = _resolve_vector_env_runtime_config(
@@ -1692,6 +1697,7 @@ def run_scheduled_trader_rl_training_job(
             turnover_penalty_coef_eff=float(turnover_penalty_coef_eff),
             invalid_action_penalty_eff=float(invalid_action_penalty_eff),
             risk_pressure_reward_scale_eff=float(risk_pressure_reward_scale_eff),
+            risk_pressure_semantics_eff=str(risk_pressure_semantics_eff),
             preferred_holding_count_min_eff=preferred_holding_count_min_eff,
             preferred_holding_count_max_eff=preferred_holding_count_max_eff,
             holding_count_penalty_coef_eff=float(holding_count_penalty_coef_eff),

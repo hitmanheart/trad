@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
+import math
 import sys
 from collections.abc import Callable
 from datetime import date, datetime
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -107,7 +108,9 @@ from zservices.training.rl_training_runtime_risk_helpers import (
     resolve_symbol_risk_threshold as _helper_resolve_symbol_risk_threshold,
 )
 from zservices.training.rl_training_runtime_risk_pressure_helpers import (
+    RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY,
     build_risk_pressure_summary as _helper_build_risk_pressure_summary,
+    normalize_risk_pressure_semantics as _helper_normalize_risk_pressure_semantics,
 )
 from zservices.training.rl_training_runtime_seat_env_support import (
     _build_bucket_action_summary_payload,
@@ -148,9 +151,31 @@ logger = get_logger(__name__)
 _A_SHARE_BUY_LOT_SIZE = 100
 
 
+def _evaluate_trading_policy_stop_loss_signal(**kwargs: Any) -> dict[str, Any]:
+    from zservices.trading.trading_policy_service import evaluate_stop_loss_signal
+
+    return dict(evaluate_stop_loss_signal(**kwargs))
+
+
+def _safe_probability_value(value: object) -> float:
+    if not isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+        return 0.0
+    try:
+        out = float(value or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    if not math.isfinite(out):
+        return 0.0
+    return float(max(0.0, min(1.0, out)))
+
+
 def _safe_float_default(value: object, default: float = 0.0) -> float:
     parsed = safe_float(value, default)
     return float(default if parsed is None else parsed)
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def _legacy_runtime_public_attr(name: str, default: Any) -> Any:
@@ -195,6 +220,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         turnover_penalty_coef: float = 0.0,
         invalid_action_penalty: float = 0.0,
         risk_pressure_reward_scale: float = 0.0,
+        risk_pressure_semantics: str = RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY,
         preferred_holding_count_min: int | None = None,
         preferred_holding_count_max: int | None = None,
         holding_count_penalty_coef: float = 0.0,
@@ -228,6 +254,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         self._turnover_penalty_coef = float(turnover_penalty_coef or 0.0)
         self._invalid_action_penalty = float(invalid_action_penalty or 0.0)
         self._risk_pressure_reward_scale = float(max(0.0, float(risk_pressure_reward_scale or 0.0)))
+        self._risk_pressure_semantics = _helper_normalize_risk_pressure_semantics(risk_pressure_semantics)
         (
             self._preferred_holding_count_min,
             self._preferred_holding_count_max,
@@ -885,6 +912,102 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             return None
 
+    def _get_close_series(
+        self,
+        *,
+        env: Any,
+        current_step: int,
+        for_trade: bool,
+        lookback_days: int,
+    ) -> list[float]:
+        env = self._prepare_symbol_env_fast_views(env)
+        offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
+        data = getattr(env, "data", None)
+        if data is None:
+            return []
+        idx = max(0, min(int(current_step) + int(offset), int(len(data.index)) - 1))
+        start = max(0, int(idx) - int(max(1, lookback_days)) + 1)
+        try:
+            close_values = getattr(env, "_seat_cached_close_values", None)
+            if isinstance(close_values, np.ndarray):
+                return [float(x or 0.0) for x in close_values[start : int(idx) + 1].tolist()]
+            return [float(x or 0.0) for x in data.iloc[start : int(idx) + 1]["close"].tolist()]
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
+            return []
+
+    def _resolve_market_env_label(
+        self,
+        *,
+        env: Any,
+        current_step: int,
+        for_trade: bool,
+    ) -> str:
+        env = self._prepare_symbol_env_fast_views(env)
+        data = getattr(env, "data", None)
+        if data is None:
+            return "unknown"
+        offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
+        idx = max(0, min(int(current_step) + int(offset), int(len(data.index)) - 1))
+        try:
+            row = data.iloc[int(idx)]
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
+            return "unknown"
+        probs = {
+            "high_volatility": _safe_probability_value(row.get("market_env_prob_high_volatility")),
+            "low_volatility": _safe_probability_value(row.get("market_env_prob_low_volatility")),
+            "trend_up": _safe_probability_value(row.get("market_env_prob_trend_up")),
+            "trend_down": _safe_probability_value(row.get("market_env_prob_trend_down")),
+            "neutral": _safe_probability_value(row.get("market_env_prob_neutral")),
+        }
+        if sum(probs.values()) <= 0.0:
+            return "unknown"
+        label, probability = max(probs.items(), key=lambda item: (float(item[1]), str(item[0])))
+        return str(label) if float(probability) > 0.0 else "unknown"
+
+    def _resolve_risk_signal(
+        self,
+        *,
+        symbol: str,
+        env: Any,
+        current_step: int,
+        for_trade: bool,
+        avg_cost: float,
+        current_price: float,
+    ) -> dict[str, Any]:
+        if str(self._risk_pressure_semantics) != "formal_trading_policy_v1":
+            signal, _ = self._risk_manager.check_stop_loss_take_profit(
+                asset_id=str(symbol),
+                entry_price=float(avg_cost),
+                current_price=float(current_price),
+            )
+            return {
+                "signal": str(signal),
+                "formal_stop_loss": {},
+                "risk_pressure_semantics": str(self._risk_pressure_semantics),
+            }
+        formal_stop_loss = _evaluate_trading_policy_stop_loss_signal(
+            symbol=str(symbol),
+            cost_price=float(avg_cost),
+            current_price=float(current_price),
+            market_env=self._resolve_market_env_label(
+                env=env,
+                current_step=int(current_step),
+                for_trade=bool(for_trade),
+            ),
+            closes=self._get_close_series(
+                env=env,
+                current_step=int(current_step),
+                for_trade=bool(for_trade),
+                lookback_days=60,
+            ),
+            plan_context="team",
+        )
+        return {
+            "signal": "stop_loss" if str(formal_stop_loss.get("signal") or "") == "stop_loss" else "hold",
+            "formal_stop_loss": dict(formal_stop_loss),
+            "risk_pressure_semantics": str(self._risk_pressure_semantics),
+        }
+
     def _get_total_portfolio_value(self, *, current_step: int, for_trade: bool) -> float:
         total = float(self._balance)
         for sym in self._active_symbols:
@@ -973,6 +1096,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             get_sellable_shares_fn=self._get_sellable_shares,
             risk_manager=self._risk_manager,
             resolve_symbol_risk_threshold_fn=self._resolve_symbol_risk_threshold,
+            resolve_risk_signal_fn=self._resolve_risk_signal,
             slot_position_context_feature_count=len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES),
         )
 
@@ -1012,6 +1136,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             get_sellable_shares_fn=self._get_sellable_shares,
             risk_manager=self._risk_manager,
             resolve_symbol_risk_threshold_fn=self._resolve_symbol_risk_threshold,
+            resolve_risk_signal_fn=self._resolve_risk_signal,
         )
 
     def _build_live_risk_pressure_summary_from_symbol_views(
@@ -1099,6 +1224,10 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             get_or_create_symbol_env_fn=self._get_or_create_symbol_env,
             get_step_price_fn=self._get_step_price,
             risk_manager=self._risk_manager,
+            risk_pressure_semantics=str(self._risk_pressure_semantics),
+            evaluate_stop_loss_signal_fn=_evaluate_trading_policy_stop_loss_signal,
+            get_close_series_fn=self._get_close_series,
+            get_market_env_label_fn=self._resolve_market_env_label,
         )
 
     def _build_sell_priority_sort_key(
@@ -1284,11 +1413,21 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
                     if trade_value <= 0.0:
                         continue
                     avg_cost = float(self._avg_costs.get(sym, 0.0) or 0.0)
-                    signal, _ = self._risk_manager.check_stop_loss_take_profit(
-                        asset_id=str(sym),
-                        entry_price=float(avg_cost),
-                        current_price=float(current_price),
-                    ) if avg_cost > 0.0 else ("hold", float(current_price))
+                    resolved_risk_signal = (
+                        self._resolve_risk_signal(
+                            symbol=str(sym),
+                            env=env,
+                            current_step=int(self._current_step),
+                            for_trade=True,
+                            avg_cost=float(avg_cost),
+                            current_price=float(current_price),
+                        )
+                        if avg_cost > 0.0
+                        else {}
+                    )
+                    signal = str(
+                        resolved_risk_signal.get("signal") if isinstance(resolved_risk_signal, dict) else "hold"
+                    ) or "hold"
                     pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost)) if avg_cost > 0.0 else 0.0
                     sell_requests.append(
                         {
@@ -1302,6 +1441,16 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
                             "sellable_shares": float(sellable_shares),
                             "current_date": pd.Timestamp(current_date) if current_date is not None else None,
                             "signal": str(signal),
+                            "risk_pressure_semantics": str(
+                                resolved_risk_signal.get("risk_pressure_semantics")
+                                if isinstance(resolved_risk_signal, dict)
+                                else ""
+                            ),
+                            "formal_stop_loss": _dict_or_empty(
+                                resolved_risk_signal.get("formal_stop_loss")
+                                if isinstance(resolved_risk_signal, dict)
+                                else {}
+                            ),
                             "pnl_ratio": float(pnl_ratio),
                             "priority_key": self._build_sell_priority_sort_key(
                                 signal=str(signal),

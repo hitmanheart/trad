@@ -948,6 +948,250 @@ def test_seat_portfolio_env_tracks_avg_cost_and_stop_loss_pressure() -> None:
     assert float(slot_context[6] or 0.0) == 0.0
 
 
+def test_seat_portfolio_env_formal_risk_pressure_uses_trading_policy_stop_loss_threshold() -> None:
+    import numpy as np
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.asarray([10.0] * 22 + [9.49] * (len(dates) - 22), dtype=float)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        risk_params_override={"max_position_size": 0.8},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        risk_pressure_reward_scale=1.0,
+        risk_pressure_semantics="formal_trading_policy_v1",
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+
+    env.step(np.asarray([4], dtype=int))
+    _obs2, _reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([4], dtype=int))
+    risk_pressure = info2.get("risk_pressure_summary") if isinstance(info2, dict) else {}
+    per_symbol = (risk_pressure or {}).get("per_symbol") if isinstance(risk_pressure, dict) else {}
+    row = (per_symbol or {}).get("000001.SZ") if isinstance(per_symbol, dict) else {}
+    formal_stop_loss = row.get("formal_stop_loss") if isinstance(row, dict) else {}
+    assert str((risk_pressure or {}).get("risk_pressure_semantics") or "") == "formal_trading_policy_v1"
+    assert str(row.get("signal") or "") == "stop_loss"
+    assert str((formal_stop_loss or {}).get("severity") or "") == "mild"
+
+
+def test_seat_portfolio_env_legacy_risk_pressure_keeps_fixed_threshold() -> None:
+    import numpy as np
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.asarray([10.0] * 22 + [9.49] * (len(dates) - 22), dtype=float)
+    df = build_env_market_frame(close=close)
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        risk_params_override={"max_position_size": 0.8},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        risk_pressure_reward_scale=1.0,
+        risk_pressure_semantics="risk_manager_fixed_threshold_v1",
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+
+    env.step(np.asarray([4], dtype=int))
+    _obs2, _reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([4], dtype=int))
+    risk_pressure = info2.get("risk_pressure_summary") if isinstance(info2, dict) else {}
+    per_symbol = (risk_pressure or {}).get("per_symbol") if isinstance(risk_pressure, dict) else {}
+    row = (per_symbol or {}).get("000001.SZ") if isinstance(per_symbol, dict) else {}
+    assert str((risk_pressure or {}).get("risk_pressure_semantics") or "") == "risk_manager_fixed_threshold_v1"
+    assert str(row.get("signal") or "") == "hold"
+
+
+def test_seat_portfolio_env_default_risk_pressure_semantics_is_formal() -> None:
+    import numpy as np
+
+    close = np.asarray([10.0] * 22 + [9.49] * 38, dtype=float)
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": build_env_market_frame(close=close)},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        risk_params_override={"max_position_size": 0.8},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        risk_pressure_reward_scale=1.0,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+
+    env.step(np.asarray([4], dtype=int))
+    _obs2, _reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([4], dtype=int))
+
+    risk_pressure = info2.get("risk_pressure_summary") if isinstance(info2, dict) else {}
+    per_symbol = (risk_pressure or {}).get("per_symbol") if isinstance(risk_pressure, dict) else {}
+    row = (per_symbol or {}).get("000001.SZ") if isinstance(per_symbol, dict) else {}
+    assert str((risk_pressure or {}).get("risk_pressure_semantics") or "") == "formal_trading_policy_v1"
+    assert str(row.get("signal") or "") == "stop_loss"
+
+
+def test_seat_portfolio_env_formal_semantics_suppresses_legacy_take_profit_pressure() -> None:
+    import numpy as np
+
+    close = np.full(60, 12.0, dtype=float)
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": build_env_market_frame(close=close)},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        risk_params_override={"max_position_size": 0.8},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        risk_pressure_reward_scale=1.0,
+        risk_pressure_semantics="formal_trading_policy_v1",
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._positions = {"000001.SZ": 100.0}
+    env._avg_costs = {"000001.SZ": 10.0}
+
+    obs = env._build_state()
+
+    seat_summary_count = 13
+    slot_context = obs[-(seat_summary_count + 7):-seat_summary_count]
+    assert float(slot_context[2] or 0.0) > 0.0
+    assert float(slot_context[3] or 0.0) == 0.0
+    assert float(slot_context[4] or 0.0) == 0.0
+    assert float(slot_context[6] or 0.0) == 0.0
+
+
+def test_seat_portfolio_env_sell_priority_uses_formal_stop_loss_semantics() -> None:
+    import numpy as np
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close_stop = np.full(len(dates), 9.49)
+    close_hold = np.full(len(dates), 9.60)
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={
+            "000001.SZ": build_env_market_frame(symbol="000001.SZ", close=close_stop),
+            "000002.SZ": build_env_market_frame(symbol="000002.SZ", close=close_hold),
+        },
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=2,
+        risk_params_override={"max_position_size": 0.8},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        risk_pressure_semantics="formal_trading_policy_v1",
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ", "000002.SZ"]})
+    env._positions = {"000001.SZ": 100.0, "000002.SZ": 100.0}
+    env._avg_costs = {"000001.SZ": 10.0, "000002.SZ": 10.0}
+    env._purchase_dates = {
+        "000001.SZ": [(pd.Timestamp("2025-01-01"), 100.0)],
+        "000002.SZ": [(pd.Timestamp("2025-01-01"), 100.0)],
+    }
+
+    _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([0, 0], dtype=int))
+
+    summary = info.get("sell_priority_summary") if isinstance(info, dict) else {}
+    sell_trades = [
+        t
+        for t in list(info.get("trades") or [])
+        if isinstance(t, dict) and str(t.get("action") or "") == "sell" and bool(t.get("executed"))
+    ]
+    assert str(sell_trades[0].get("symbol") or "") == "000001.SZ"
+    assert str(sell_trades[0].get("sell_priority_signal") or "") == "stop_loss"
+    assert list(summary.get("ordered_signals") or [])[:2] == ["stop_loss", "hold"]
+
+
+def test_seat_portfolio_env_formal_stop_loss_uses_market_env_multiplier() -> None:
+    import numpy as np
+
+    close = np.full(60, 9.49)
+    df = build_env_market_frame(symbol="000001.SZ", close=close)
+    df["market_env_prob_high_volatility"] = 0.05
+    df["market_env_prob_low_volatility"] = 0.80
+    df["market_env_prob_trend_up"] = 0.05
+    df["market_env_prob_trend_down"] = 0.05
+    df["market_env_prob_neutral"] = 0.05
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        risk_params_override={"max_position_size": 0.8},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        risk_pressure_reward_scale=1.0,
+        risk_pressure_semantics="formal_trading_policy_v1",
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._positions = {"000001.SZ": 100.0}
+    env._avg_costs = {"000001.SZ": 10.0}
+
+    _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([4], dtype=int))
+
+    risk_pressure = info.get("risk_pressure_summary") if isinstance(info, dict) else {}
+    per_symbol = (risk_pressure or {}).get("per_symbol") if isinstance(risk_pressure, dict) else {}
+    row = (per_symbol or {}).get("000001.SZ") if isinstance(per_symbol, dict) else {}
+    formal_stop_loss = row.get("formal_stop_loss") if isinstance(row, dict) else {}
+    assert str(row.get("signal") or "") == "hold"
+    assert str((formal_stop_loss or {}).get("market_env") or "") == "low_volatility"
+    assert float((formal_stop_loss or {}).get("threshold_multiplier") or 0.0) == 1.1
+    assert str((formal_stop_loss or {}).get("reason") or "") == "below_threshold"
+
+
 def test_build_latest_seat_shadow_observation_returns_runtime_risk_status() -> None:
     import numpy as np
 

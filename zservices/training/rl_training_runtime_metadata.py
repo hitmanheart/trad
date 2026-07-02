@@ -850,6 +850,13 @@ def _initialize_reward_and_state_effective_metadata(
         0.0,
         safe_float_fn(meta.get("risk_pressure_reward_scale"), risk_pressure_reward_scale_default),
     )
+    risk_pressure_semantics_raw = str(meta.get("risk_pressure_semantics") or "").strip()
+    risk_pressure_semantics_eff = (
+        "risk_manager_fixed_threshold_v1"
+        if risk_pressure_semantics_raw.lower()
+        in {"risk_manager_fixed_threshold_v1", "legacy", "fixed_threshold", "risk_manager"}
+        else "formal_trading_policy_v1"
+    )
     if preferred_holding_count_min_eff is None and preferred_holding_count_max_eff is None:
         holding_count_penalty_coef_eff = 0.0
         meta["holding_count_penalty_status"] = "inactive_missing_preferred_band"
@@ -918,6 +925,9 @@ def _initialize_reward_and_state_effective_metadata(
     meta["risk_pressure_reward_scale"] = float(risk_pressure_reward_scale_eff)
     meta["risk_pressure_reward_scale_requested"] = float(risk_pressure_reward_scale_requested)
     meta["risk_pressure_reward_scale_effective"] = float(risk_pressure_reward_scale_eff)
+    meta["risk_pressure_semantics"] = str(risk_pressure_semantics_eff)
+    meta["risk_pressure_semantics_requested"] = str(risk_pressure_semantics_raw or "formal_trading_policy_v1")
+    meta["risk_pressure_semantics_effective"] = str(risk_pressure_semantics_eff)
     meta["reward_shaping_guardrail_status"] = str(reward_shaping_guardrail_status)
     meta["reward_shaping_guardrail_reason"] = str(reward_shaping_guardrail_reason)
     meta["reward_shaping_guardrail_mode_source"] = str(reward_shaping_guardrail_source)
@@ -934,6 +944,7 @@ def _initialize_reward_and_state_effective_metadata(
         "preferred_holding_count_max": preferred_holding_count_max_eff,
         "holding_count_penalty_coef": float(holding_count_penalty_coef_eff),
         "risk_pressure_reward_scale": float(risk_pressure_reward_scale_eff),
+        "risk_pressure_semantics": str(risk_pressure_semantics_eff),
         "fee_reward_model": (
             "broker_min5_v1" if reward_mode_uses_rate_only_fee_reward_fn(reward_mode_eff) else "disabled"
         ),
@@ -953,6 +964,7 @@ def _initialize_reward_and_state_effective_metadata(
         "preferred_holding_count_max_eff": preferred_holding_count_max_eff,
         "holding_count_penalty_coef_eff": float(holding_count_penalty_coef_eff),
         "risk_pressure_reward_scale_eff": float(risk_pressure_reward_scale_eff),
+        "risk_pressure_semantics_eff": str(risk_pressure_semantics_eff),
         "state_std_eff": str(state_std_eff),
     }
 

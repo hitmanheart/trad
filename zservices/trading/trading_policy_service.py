@@ -1242,6 +1242,127 @@ def _compute_trend_evidence(
         "slope": float(slope),
         "downtrend": bool(short_ma < long_ma and slope < 0.0),
     }
+
+
+def evaluate_stop_loss_signal(
+    *,
+    symbol: str,
+    cost_price: float,
+    current_price: float,
+    market_env: str | None = None,
+    closes: list[float] | None = None,
+    plan_context: str = "team",
+    policy_config_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return a single-symbol, read-only TradingPolicy stop-loss fact."""
+    out: dict[str, Any] = {
+        "status": "skipped",
+        "signal": "hold",
+        "baseline_price": "cost_price",
+        "symbol": str(symbol),
+        "plan_context": str(plan_context or "team"),
+    }
+    try:
+        cost = _safe_float(cost_price, 0.0)
+        price = _safe_float(current_price, 0.0)
+        if cost <= 0.0 or price <= 0.0:
+            out["reason"] = "invalid_price"
+            return out
+        effective_plan_context = _canonical_formal_plan_context(_safe_str(plan_context, "team"))
+        if effective_plan_context != "team":
+            out["reason"] = "unsupported_plan_context_formal_boundary"
+            return out
+        _params, _params_diag, raw_cfg = derive_policy_params(
+            market_env_evidence={"environment": str(market_env or "unknown")},
+            policy_config_override=policy_config_override,
+        )
+        sl_raw = raw_cfg.get("stop_loss_policy") if isinstance(raw_cfg, dict) else None
+        if not isinstance(sl_raw, dict) or not bool(sl_raw.get("enabled", False)):
+            out["reason"] = "disabled"
+            return out
+        lookback_days = _safe_int(sl_raw.get("lookback_days"), 60)
+        min_bars = _safe_int(sl_raw.get("min_bars"), 20)
+        tw = _safe_dict(sl_raw.get("trend_windows"))
+        short_ma_days = _safe_int(tw.get("short_ma_days"), 5)
+        long_ma_days = _safe_int(tw.get("long_ma_days"), 20)
+        ladders_raw = sl_raw.get("severity_ladders")
+        ladders: list[dict[str, Any]] = []
+        if isinstance(ladders_raw, list):
+            for row in ladders_raw:
+                if not isinstance(row, dict):
+                    continue
+                name = _safe_str(row.get("name"), "")
+                lp = _safe_float(row.get("loss_pct"), 0.0)
+                sf = _safe_float(row.get("sell_fraction"), 0.0)
+                if not name or lp <= 0.0 or not (0.0 < sf <= 1.0):
+                    continue
+                ladders.append({"name": name, "loss_pct": float(lp), "sell_fraction": float(sf)})
+        ladders.sort(key=lambda r: float(r.get("loss_pct", 0.0)))
+        if not ladders:
+            out["reason"] = "missing_ladders"
+            return out
+        env = _safe_str(market_env, "unknown")
+        ctx = _safe_dict(sl_raw.get("thresholds_by_context"))
+        ctx2 = _safe_dict(ctx.get(str(effective_plan_context or "team")))
+        env_cfg = _safe_dict(ctx2.get(str(env)))
+        if not env_cfg:
+            env_cfg = _safe_dict(ctx2.get("default"))
+        mult = _safe_float(env_cfg.get("loss_pct_multiplier"), 1.0)
+        mult = float(max(0.5, min(2.0, mult)))
+        loss_pct = float((price - cost) / cost)
+        out.update(
+            {
+                "status": "success",
+                "loss_pct": float(loss_pct),
+                "market_env": str(env),
+                "threshold_multiplier": float(mult),
+                "lookback_days": int(lookback_days),
+            }
+        )
+        if loss_pct >= 0.0:
+            out["reason"] = "not_loss"
+            return out
+        trend = _compute_trend_evidence(
+            closes,
+            short_ma_days=short_ma_days,
+            long_ma_days=long_ma_days,
+            min_bars=min_bars,
+        )
+        severity_name = ""
+        sell_fraction = 0.0
+        abs_loss = float(-loss_pct)
+        for rule in ladders:
+            thr = float(rule.get("loss_pct", 0.0)) * float(mult)
+            if abs_loss >= thr:
+                severity_name = _safe_str(rule.get("name"), "")
+                sell_fraction = float(rule.get("sell_fraction", 0.0))
+        if not severity_name or sell_fraction <= 0.0:
+            out["reason"] = "below_threshold"
+            out["trend_evidence"] = dict(trend)
+            return out
+        if severity_name in {"medium", "severe"} and not bool(trend.get("downtrend", False)):
+            severity_name = "mild"
+            sell_fraction = 1.0 / 3.0
+            for rule in ladders:
+                if _safe_str(rule.get("name"), "") == "mild":
+                    sell_fraction = float(rule.get("sell_fraction", sell_fraction))
+                    break
+        out.update(
+            {
+                "signal": "stop_loss",
+                "reason": "triggered",
+                "severity": str(severity_name),
+                "sell_fraction": float(sell_fraction),
+                "trend_evidence": dict(trend),
+            }
+        )
+        return out
+    except TRADING_POLICY_READONLY_EXCEPTIONS as exc:
+        out["status"] = "error"
+        out["reason"] = f"stop_loss_error:{exc}"
+        return out
+
+
 def apply_trading_policy(
     *,
     as_of_date: str,

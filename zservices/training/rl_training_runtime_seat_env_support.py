@@ -280,6 +280,7 @@ def _build_live_risk_pressure_summary_from_symbol_views_payload(symbol_views: li
     per_symbol: dict[str, Any] = {}
     stop_loss_count = 0
     take_profit_count = 0
+    semantics_values: set[str] = set()
     for view in list(symbol_views or []):
         sym = str(view.get("symbol") or "")
         shares = float(view.get("shares") or 0.0)
@@ -290,6 +291,9 @@ def _build_live_risk_pressure_summary_from_symbol_views_payload(symbol_views: li
         if current_price <= 0.0:
             continue
         signal = str(view.get("signal") or "hold")
+        semantics = str(view.get("risk_pressure_semantics") or "").strip()
+        if semantics:
+            semantics_values.add(semantics)
         pnl_ratio = float(view.get("pnl_ratio") or 0.0)
         per_symbol[str(sym)] = {
             "signal": str(signal),
@@ -297,6 +301,11 @@ def _build_live_risk_pressure_summary_from_symbol_views_payload(symbol_views: li
             "current_price": float(current_price),
             "pnl_ratio": float(pnl_ratio),
         }
+        formal_stop_loss = view.get("formal_stop_loss")
+        if isinstance(formal_stop_loss, dict) and formal_stop_loss:
+            per_symbol[str(sym)]["formal_stop_loss"] = dict(formal_stop_loss)
+        if semantics:
+            per_symbol[str(sym)]["risk_pressure_semantics"] = str(semantics)
         if str(signal) == "stop_loss":
             stop_loss_count += 1
         elif str(signal) == "take_profit":
@@ -305,6 +314,9 @@ def _build_live_risk_pressure_summary_from_symbol_views_payload(symbol_views: li
         "stop_loss_count": int(stop_loss_count),
         "take_profit_count": int(take_profit_count),
         "per_symbol": dict(per_symbol),
+        "risk_pressure_semantics": (
+            str(next(iter(semantics_values))) if len(semantics_values) == 1 else ("mixed" if semantics_values else "")
+        ),
     }
 
 

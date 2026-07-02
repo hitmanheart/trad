@@ -62,6 +62,7 @@ def build_slot_position_context_features(
     get_sellable_shares_fn: Any,
     risk_manager: Any,
     resolve_symbol_risk_threshold_fn: Any,
+    resolve_risk_signal_fn: Any | None = None,
     slot_position_context_feature_count: int,
 ) -> np.ndarray:
     sym = str(symbol)
@@ -87,11 +88,30 @@ def build_slot_position_context_features(
     stop_loss_progress_ratio = 0.0
     take_profit_progress_ratio = 0.0
     if avg_cost > 0.0:
-        signal, _ = risk_manager.check_stop_loss_take_profit(
-            asset_id=str(sym),
-            entry_price=float(avg_cost),
-            current_price=float(current_price),
+        risk_pressure_semantics = ""
+        resolved_signal = (
+            resolve_risk_signal_fn(
+                symbol=str(sym),
+                env=env,
+                current_step=int(current_step),
+                for_trade=bool(for_trade),
+                avg_cost=float(avg_cost),
+                current_price=float(current_price),
+            )
+            if callable(resolve_risk_signal_fn)
+            else None
         )
+        if isinstance(resolved_signal, dict):
+            signal = str(resolved_signal.get("signal") or "hold")
+            risk_pressure_semantics = str(resolved_signal.get("risk_pressure_semantics") or "")
+        elif str(resolved_signal or "").strip():
+            signal = str(resolved_signal or "hold")
+        if not signal:
+            signal, _ = risk_manager.check_stop_loss_take_profit(
+                asset_id=str(sym),
+                entry_price=float(avg_cost),
+                current_price=float(current_price),
+            )
         env_risk_params = dict(getattr(env, "risk_params", {}) or {})
         stop_loss_threshold = resolve_symbol_risk_threshold_fn(
             symbol=str(sym),
@@ -99,11 +119,15 @@ def build_slot_position_context_features(
             key="stop_loss_threshold",
             default=0.06,
         )
-        take_profit_threshold = resolve_symbol_risk_threshold_fn(
-            symbol=str(sym),
-            env_risk_params=env_risk_params,
-            key="take_profit_threshold",
-            default=0.15,
+        take_profit_threshold = (
+            0.0
+            if str(risk_pressure_semantics) == "formal_trading_policy_v1"
+            else resolve_symbol_risk_threshold_fn(
+                symbol=str(sym),
+                env_risk_params=env_risk_params,
+                key="take_profit_threshold",
+                default=0.15,
+            )
         )
         if stop_loss_threshold > 0.0:
             stop_loss_progress_ratio = float(

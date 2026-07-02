@@ -25,7 +25,7 @@ import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex, SupportsInt
 
 import numpy as np
 import pandas as pd
@@ -96,6 +96,23 @@ def _ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, str | bytes | bytearray | SupportsInt | SupportsIndex):
+        try:
+            return int(value)
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    return 0
+
+
 def _append_history(history_path: Path, entry: dict[str, Any], max_keep: int = 200) -> None:
     history: list[dict[str, Any]]
     if history_path.exists():
@@ -145,6 +162,8 @@ def _hash_dataframe_for_training(df: pd.DataFrame) -> str:
 
 
 def _finite_float(value: object) -> float | None:
+    if not isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+        return None
     try:
         out = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -181,7 +200,8 @@ def _slice_by_window(df: pd.DataFrame, *, window_days: int, as_of_date: str | No
         return df
     end = df["date"].max()
     start = end - pd.Timedelta(days=int(window_days))
-    return df[df["date"] >= start].reset_index(drop=True)
+    sliced = df[df["date"] >= start].reset_index(drop=True)
+    return pd.DataFrame(sliced)
 
 
 def _build_feature_matrix(
@@ -367,7 +387,7 @@ def _build_direction_axis_kline_proxy_labels_for_training(
         ret_value = _finite_float(ret_short.iloc[idx]) or 0.0
         distance_value = _finite_float(distance_to_ma_short.iloc[idx]) or 0.0
         label = "neutral"
-        if all(value is not None for value in (close_value, short_value, mid_value, long_value)):
+        if close_value is not None and short_value is not None and mid_value is not None and long_value is not None:
             if short_value > mid_value > long_value and close_value >= short_value and slope_value > 0.0:
                 label = "trend_up"
             elif short_value < mid_value < long_value and close_value <= short_value and slope_value < 0.0:
@@ -1171,20 +1191,14 @@ def build_market_env_shadow_training_readout(
             "formal_consumers": [],
         }
 
-    metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    feature_contract = (
-        metadata.get("model_feature_contract")
-        if isinstance(metadata.get("model_feature_contract"), dict)
-        else {}
-    )
-    shadow_contract = (
-        metadata.get("shadow_training_contract")
-        if isinstance(metadata.get("shadow_training_contract"), dict)
-        else {}
-    )
+    if not isinstance(manifest, dict):
+        manifest = {}
+    metadata = _dict_or_empty(manifest.get("metadata"))
+    feature_contract = _dict_or_empty(metadata.get("model_feature_contract"))
+    shadow_contract = _dict_or_empty(metadata.get("shadow_training_contract"))
     model_path = Path(str(manifest.get("model_path") or ""))
     model_exists = bool(str(manifest.get("model_path") or "") and model_path.exists())
-    label_mapping = manifest.get("label_mapping") if isinstance(manifest.get("label_mapping"), dict) else {}
+    label_mapping = _dict_or_empty(manifest.get("label_mapping"))
     label_values = {str(value) for value in label_mapping.values()}
     required_labels = {
         MarketEnvironment.HIGH_VOLATILITY.value,
@@ -1201,19 +1215,15 @@ def build_market_env_shadow_training_readout(
         or ""
     )
     active_profile = str(active_context.get("model_feature_profile") or "")
-    shadow_feature_count = int(feature_contract.get("feature_count") or 0)
-    active_feature_count = int(active_context.get("model_feature_count") or 0)
+    shadow_feature_count = _int_or_zero(feature_contract.get("feature_count"))
+    active_feature_count = _int_or_zero(active_context.get("model_feature_count"))
     same_feature_profile = bool(shadow_profile and active_profile and shadow_profile == active_profile)
     same_feature_count = bool(
         shadow_feature_count > 0
         and active_feature_count > 0
         and shadow_feature_count == active_feature_count
     )
-    candidate_impl = (
-        metadata.get("candidate_implementation_readiness")
-        if isinstance(metadata.get("candidate_implementation_readiness"), dict)
-        else {}
-    )
+    candidate_impl = _dict_or_empty(metadata.get("candidate_implementation_readiness"))
     candidate_objective = str(candidate_impl.get("candidate_objective") or "").strip()
     allowed_feature_slimming_profile = bool(
         candidate_objective == "rsi_5d_change_feature_slimming_v1"
@@ -1353,11 +1363,11 @@ def build_market_env_shadow_validation_report(
             ],
         }
 
-    shadow_model = readout.get("shadow_model") if isinstance(readout.get("shadow_model"), dict) else {}
+    shadow_model = _dict_or_empty(readout.get("shadow_model"))
     model_path = str(shadow_model.get("model_path") or "")
     model_version_id = str(shadow_model.get("model_version_id") or "market_env_shadow_model")
     feature_profile = str(shadow_model.get("feature_profile") or MARKET_ENV_FEATURE_PROFILE_VERSION)
-    feature_count = int(shadow_model.get("feature_count") or 0)
+    feature_count = _int_or_zero(shadow_model.get("feature_count"))
     symbols = [str(x).strip() for x in (index_symbols or []) if str(x).strip()]
     if not symbols:
         symbols = ["000001.SH", "000300.SH", "000905.SH", "000852.SH"]
@@ -1433,18 +1443,10 @@ def build_market_env_shadow_validation_report(
         "probability_top2_margin_mean",
         "probability_flat_distribution_rate_mean",
     ]
-    formal_summary = formal_report.get("summary") if isinstance(formal_report.get("summary"), dict) else {}
-    shadow_summary = shadow_report.get("summary") if isinstance(shadow_report.get("summary"), dict) else {}
-    formal_confidence = (
-        formal_report.get("confidence_system_review")
-        if isinstance(formal_report.get("confidence_system_review"), dict)
-        else {}
-    )
-    shadow_confidence = (
-        shadow_report.get("confidence_system_review")
-        if isinstance(shadow_report.get("confidence_system_review"), dict)
-        else {}
-    )
+    formal_summary = _dict_or_empty(formal_report.get("summary"))
+    shadow_summary = _dict_or_empty(shadow_report.get("summary"))
+    formal_confidence = _dict_or_empty(formal_report.get("confidence_system_review"))
+    shadow_confidence = _dict_or_empty(shadow_report.get("confidence_system_review"))
     metric_rows: list[dict[str, Any]] = []
     for metric_id in metric_ids:
         formal_value = _coerce_optional_float(
@@ -1522,9 +1524,11 @@ def build_market_env_shadow_validation_report(
 
 
 def _coerce_optional_float(value: object) -> float | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+        return None
     try:
-        if value is None or value == "":
-            return None
         out = float(value)
         if not np.isfinite(out):
             return None
@@ -1657,7 +1661,9 @@ def _shadow_manifest_candidate_read(readout: dict[str, Any]) -> dict[str, Any]:
         payload = json.loads(Path(str(manifest_path)).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
-    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    if not isinstance(payload, dict):
+        return {}
+    metadata = _dict_or_empty(payload.get("metadata"))
     candidate = metadata.get("candidate_implementation_readiness")
     return candidate if isinstance(candidate, dict) else {}
 
@@ -1671,14 +1677,14 @@ def _build_shadow_candidate_failure_rootcause_review(
     """只读解释 shadow 候选为什么语义改善但概率/ECE 失败。"""
 
     candidate = _shadow_manifest_candidate_read(readout)
-    proxy = candidate.get("resampling_proxy") if isinstance(candidate.get("resampling_proxy"), dict) else {}
+    proxy = _dict_or_empty(candidate.get("resampling_proxy"))
     semantic_delta = _metric_delta(metric_rows, "semantic_agreement_rate_mean")
     turn_delta = _metric_delta(metric_rows, "turn_capture_rate_mean")
     low_conf_delta = _metric_delta(metric_rows, "low_confidence_rate_mean")
     ece_delta = _metric_delta(metric_rows, "confidence_ece_proxy_mean")
     top2_delta = None
     flat_delta = None
-    for row in confidence_split_diagnosis.get("confidence_mean_delta_rows") or []:
+    for row in _list_or_empty(confidence_split_diagnosis.get("confidence_mean_delta_rows")):
         if not isinstance(row, dict):
             continue
         field = str(row.get("field") or "")

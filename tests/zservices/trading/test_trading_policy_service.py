@@ -15,13 +15,29 @@ from dataclasses import dataclass
 from tests.zservices.trading.trading_policy_test_helpers import (
     setup_structure_and_breadth_snapshot,
 )
-from zservices.trading.trading_policy_service import apply_trading_policy, derive_policy_params
+from zservices.trading.trading_policy_service import apply_trading_policy, derive_policy_params, evaluate_stop_loss_signal
 
 
 @dataclass(frozen=True)
 class _Cfg:
     max_position_size: float = 0.6
     target_gross_exposure: float = 1.0
+
+
+def test_evaluate_stop_loss_signal_uses_formal_ladder_threshold() -> None:
+    out = evaluate_stop_loss_signal(
+        symbol='AAA',
+        cost_price=10.0,
+        current_price=9.49,
+        market_env='unknown',
+        closes=[10.0] * 60,
+        plan_context='team',
+    )
+
+    assert out['status'] == 'success'
+    assert out['signal'] == 'stop_loss'
+    assert out['severity'] == 'mild'
+    assert abs(float(out['sell_fraction']) - (1.0 / 3.0)) < 1e-9
 
 
 def _held_keep_signal(*, owner_trader: str = 'stable', policy_entry_score: float = 0.70) -> dict[str, object]:

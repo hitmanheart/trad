@@ -14,14 +14,19 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol, SupportsFloat, SupportsIndex, SupportsInt
 
 import numpy as np
 import pandas as pd
 
+from share.types.market_environment_types import (
+    MarketEnvironment,
+    MarketStateFeatures,
+    TrendDirection,
+    VolatilityState,
+)
 from share.validation import append_pandera_readonly_alert, validate_dataframe_contract
 from zinfra.logging import get_logger
 from zservices.market_env.model_feature_contract import MARKET_ENV_ACTIVE_FEATURE_PROFILE, get_market_env_model_feature_names
@@ -50,17 +55,17 @@ class _MarketEnvDailyFactsServiceProtocol(Protocol):
         *,
         index_data: pd.DataFrame,
         timestamp: datetime,
-    ) -> object: ...
+    ) -> MarketStateFeatures: ...
 
     def is_model_trained(self) -> bool: ...
 
-    def _predict_with_model(self, features: object) -> dict[str, object]: ...
+    def _predict_with_model(self, features: MarketStateFeatures) -> dict[str, Any]: ...
 
     def _normalize_probability_distribution(
         self,
-        probability_distribution: Mapping[object, object] | None,
-        preferred_env: object | None = None,
-    ) -> dict[object, float]: ...
+        probability_distribution: dict[Any, Any] | None,
+        preferred_env: MarketEnvironment | None = None,
+    ) -> dict[MarketEnvironment, float]: ...
 
 
 def _utc_now_iso() -> str:
@@ -69,6 +74,33 @@ def _utc_now_iso() -> str:
 
 def _ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
+
+
+def _coerce_int(value: object, default: int = 0) -> int:
+    if isinstance(value, str | bytes | bytearray | SupportsInt | SupportsIndex):
+        try:
+            return int(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+    return default
+
+
+def _coerce_float(value: object, default: float = 0.0) -> float:
+    if isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+        try:
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+    return default
+
+
+def _required_prediction_float(value: object, field_name: str) -> float:
+    if isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+        try:
+            return float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise RuntimeError(f"market_env_prediction_invalid_{field_name}") from exc
+    raise RuntimeError(f"market_env_prediction_invalid_{field_name}")
 
 
 def _resolve_pointer_path(pointer_path: str | Path | None = None) -> Path:
@@ -105,16 +137,16 @@ def _build_active_context_from_pointer_payload(pointer_payload: dict[str, object
         return {}
 
     perf = version.performance_metrics if isinstance(version.performance_metrics, dict) else {}
-    feature_names = perf.get("feature_names") if isinstance(perf.get("feature_names"), list) else []
+    raw_feature_names = perf.get("feature_names")
+    feature_names = raw_feature_names if isinstance(raw_feature_names, list) else []
     feature_profile = (
         str(payload.get("model_feature_profile") or "").strip()
         or str(perf.get("model_feature_profile") or "").strip()
         or str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
     )
-    feature_count = int(
-        payload.get("model_feature_count")
-        or len(feature_names)
-        or len(get_market_env_model_feature_names(profile=feature_profile))
+    feature_count = _coerce_int(
+        payload.get("model_feature_count"),
+        len(feature_names) or len(get_market_env_model_feature_names(profile=feature_profile)),
     )
     model_path = Path("models/registry") / "models" / f"{version_id}.pkl"
     if not model_path.exists():
@@ -344,9 +376,19 @@ def _predict_market_env_daily_fact_row(
     if not model_prediction_ready:
         raise RuntimeError("market_env_model_not_ready_for_daily_facts")
     prediction_result = market_env_service._predict_with_model(features)  # noqa: SLF001
+    raw_environment = prediction_result.get("environment")
+    if not isinstance(raw_environment, MarketEnvironment):
+        raise RuntimeError("market_env_prediction_invalid_environment")
+    raw_volatility_state = prediction_result.get("volatility_state")
+    if not isinstance(raw_volatility_state, VolatilityState):
+        raise RuntimeError("market_env_prediction_invalid_volatility_state")
+    raw_trend_direction = prediction_result.get("trend_direction")
+    if not isinstance(raw_trend_direction, TrendDirection):
+        raise RuntimeError("market_env_prediction_invalid_trend_direction")
+    raw_probability_distribution = prediction_result.get("probability_distribution")
     probability_distribution = market_env_service._normalize_probability_distribution(  # noqa: SLF001
-        prediction_result.get("probability_distribution"),
-        preferred_env=prediction_result.get("environment"),
+        raw_probability_distribution if isinstance(raw_probability_distribution, dict) else None,
+        preferred_env=raw_environment,
     )
     probability_distribution_payload = {
         str(getattr(env, "value", env)): float(prob)
@@ -355,14 +397,14 @@ def _predict_market_env_daily_fact_row(
     axis_read = build_market_env_axis_probability_read(probability_distribution_payload)
     axis_confidence = float(axis_read.get("probability_combined_confidence") or 0.0)
     state = MarketEnvJudgeOutputContract(
-        environment=prediction_result["environment"],
+        environment=raw_environment,
         confidence=axis_confidence,
         probability_distribution=probability_distribution,
-        volatility_state=prediction_result["volatility_state"],
-        trend_direction=prediction_result["trend_direction"],
-        trend_strength=float(prediction_result["trend_strength"]),
+        volatility_state=raw_volatility_state,
+        trend_direction=raw_trend_direction,
+        trend_strength=_required_prediction_float(prediction_result.get("trend_strength"), "trend_strength"),
         timestamp=timestamp,
-        processing_time_ms=float(prediction_result.get("processing_time_ms") or 0.0),
+        processing_time_ms=_coerce_float(prediction_result.get("processing_time_ms"), 0.0),
         model_version=getattr(getattr(market_env_service, "config", None), "model_version", None),
     )
     values = build_market_env_probability_observation_features(
@@ -379,7 +421,10 @@ def _predict_market_env_daily_fact_row(
         "market_env_confidence": float(state.confidence),
         "market_env_confidence_semantics": "direction_volatility_axis_combined",
         "market_env_legacy_cross_axis_confidence": float(
-            prediction_result.get("legacy_cross_axis_confidence", prediction_result["confidence"])
+            _coerce_float(
+                prediction_result.get("legacy_cross_axis_confidence", prediction_result.get("confidence")),
+                0.0,
+            )
         ),
         "market_env_direction_confidence": float(axis_read.get("probability_direction_confidence") or 0.0),
         "market_env_direction_top2_margin": float(axis_read.get("probability_direction_top2_margin") or 0.0),
@@ -468,7 +513,8 @@ def resolve_active_market_env_model_context() -> dict[str, object]:
             "tags": list(tags),
         }
     perf = current.performance_metrics if isinstance(current.performance_metrics, dict) else {}
-    feature_names = perf.get("feature_names") if isinstance(perf.get("feature_names"), list) else []
+    raw_feature_names = perf.get("feature_names")
+    feature_names = raw_feature_names if isinstance(raw_feature_names, list) else []
     feature_profile = str(perf.get("model_feature_profile") or MARKET_ENV_ACTIVE_FEATURE_PROFILE)
     model_path = Path("models/registry") / "models" / f"{current.version_id}.pkl"
     return {
@@ -543,19 +589,25 @@ def refresh_market_env_daily_facts_for_model(
     pointer_payload = _load_pointer_payload(resolved_pointer_path)
     pointer_ready = str(pointer_payload.get("status") or "").lower() == "ready"
     pointer_same_model = str(pointer_payload.get("model_version_id") or "") == str(model_version_id or "")
-    pointer_same_lookback = int(pointer_payload.get("lookback_days") or 0) == int(lookback_days)
+    pointer_same_lookback = _coerce_int(pointer_payload.get("lookback_days"), 0) == int(lookback_days)
+    raw_files_by_index_symbol_prev = pointer_payload.get("files_by_index_symbol")
     files_by_index_symbol_prev = (
-        pointer_payload.get("files_by_index_symbol")
-        if isinstance(pointer_payload.get("files_by_index_symbol"), dict)
+        raw_files_by_index_symbol_prev
+        if isinstance(raw_files_by_index_symbol_prev, dict)
         else {}
     )
+    previous_files_by_index_symbol: dict[str, object] = {
+        str(symbol): payload
+        for symbol, payload in files_by_index_symbol_prev.items()
+        if str(symbol).strip()
+    }
 
     requested_symbols = [str(x).strip() for x in (index_symbols or []) if str(x).strip()]
     preserve_previous_symbols = bool(pointer_ready and pointer_same_model and pointer_same_lookback)
-    files_by_index_symbol: dict[str, Any] = (
+    files_by_index_symbol: dict[str, object] = (
         {
             str(symbol): dict(payload)
-            for symbol, payload in files_by_index_symbol_prev.items()
+            for symbol, payload in previous_files_by_index_symbol.items()
             if str(symbol).strip() and isinstance(payload, dict)
         }
         if preserve_previous_symbols
@@ -577,12 +629,12 @@ def refresh_market_env_daily_facts_for_model(
             if not idx_df.empty and "date" in idx_df.columns
             else ""
         )
-        symbol_prev = files_by_index_symbol_prev.get(str(symbol)) if isinstance(files_by_index_symbol_prev, dict) else None
+        symbol_prev = previous_files_by_index_symbol.get(str(symbol))
         reuse_existing = bool(pointer_ready and pointer_same_model and pointer_same_lookback and isinstance(symbol_prev, dict))
         frame: pd.DataFrame
         refresh_mode = "full_rebuild"
         existing_trade_date_max = ""
-        if reuse_existing:
+        if reuse_existing and isinstance(symbol_prev, dict):
             prev_path = Path(str(symbol_prev.get("path") or ""))
             if prev_path.exists():
                 existing_frame = _load_daily_facts_csv(prev_path)
@@ -788,7 +840,7 @@ def ensure_active_market_env_daily_facts_ready(
         as_of_date=as_of_date,
         lookback_days=int(lookback_days),
         model_feature_profile=str(ctx.get("model_feature_profile") or MARKET_ENV_ACTIVE_FEATURE_PROFILE),
-        model_feature_count=int(ctx.get("model_feature_count") or 0),
+        model_feature_count=_coerce_int(ctx.get("model_feature_count"), 0),
     )
     return {
         **dict(ctx),
@@ -827,7 +879,8 @@ def load_active_market_env_daily_fact(
             "required_as_of_date": str(as_of_ts.date()),
             **dict(diag),
         }
-    row = subset.iloc[-1].to_dict()
+    raw_row = subset.iloc[-1].to_dict()
+    row: dict[str, Any] = {str(key): value for key, value in raw_row.items()}
     row["trade_date"] = str(pd.Timestamp(subset.index[-1]).date())
     return row, {
         "status": "ready",
@@ -875,9 +928,10 @@ def load_market_env_daily_facts_frame(
     if not MARKET_ENV_DAILY_FACTS_LAST_PATH.exists():
         return pd.DataFrame(), {"status": "missing_pointer"}
     try:
-        payload = json.loads(MARKET_ENV_DAILY_FACTS_LAST_PATH.read_text(encoding="utf-8"))
+        raw_payload = json.loads(MARKET_ENV_DAILY_FACTS_LAST_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         return pd.DataFrame(), {"status": "invalid_pointer", "reason": str(exc)}
+    payload = raw_payload if isinstance(raw_payload, dict) else {}
     if str(payload.get("status") or "").lower() != "ready":
         return pd.DataFrame(), {
             "status": "pointer_not_ready",
@@ -890,11 +944,12 @@ def load_market_env_daily_facts_frame(
             "expected_model_version_id": str(model_version_id or ""),
             "actual_model_version_id": str(payload.get("model_version_id") or ""),
         }
-    if int(payload.get("lookback_days") or 0) != int(lookback_days):
+    actual_lookback_days = _coerce_int(payload.get("lookback_days"), 0)
+    if actual_lookback_days != int(lookback_days):
         return pd.DataFrame(), {
             "status": "lookback_days_mismatch",
             "expected_lookback_days": int(lookback_days),
-            "actual_lookback_days": int(payload.get("lookback_days") or 0),
+            "actual_lookback_days": actual_lookback_days,
         }
     files_by_index_symbol = payload.get("files_by_index_symbol") if isinstance(payload.get("files_by_index_symbol"), dict) else {}
     symbol_payload = files_by_index_symbol.get(str(index_symbol)) if isinstance(files_by_index_symbol, dict) else None

@@ -776,7 +776,8 @@
     - 买入 / 卖出 / 持有倾向
     - 目标仓位或目标持仓比例
   - 风控层负责提供止盈止损阈值与强制减风险判断：
-    - `RiskManager.check_stop_loss_take_profit(...)`
+    - 正式止损推荐口径：`TradingPolicy.stop_loss_policy` 对应的只读单票评估，训练侧以 `risk_pressure_semantics=formal_trading_policy_v1` 留痕。
+    - 历史兼容口径：`RiskManager.check_stop_loss_take_profit(...)`，训练侧以 `risk_pressure_semantics=risk_manager_fixed_threshold_v1` 留痕；仅用于 legacy 对照或显式回滚，不得作为 RL 训练 / research 主线的缺省回退。
     - 单票或全局风控参数
   - RL 当前不会把"新的正式止盈止损阈值"当成主输出产物写回正式配置。
   - 人话：RL 主要回答"我想怎么持仓"，风控主要回答"现在是不是已经到了该保命或锁利润的线"。
@@ -784,6 +785,7 @@
 - 当前正式冲突处理：
   - 若 RL 动作与止盈止损风控信号冲突，风控层优先。
   - `risk_pressure` 只允许作为 observation + 轻量 reward shaping + facts-only 诊断证据，不得替 RL 重新生成一套正式买卖主链。
+  - 当 `risk_pressure_semantics=formal_trading_policy_v1` 时，RL 只消费 TradingPolicy 止损事实作为压力信号；不得把 TradingPolicy 的完整计划裁剪、订单、仓位发布或 latest 写盘逻辑搬进训练环境。
   - 人话：模型可以想拿住，但如果正式风控判断已经到了该降风险的时候，最终还是先降风险。
 
 - 当前不允许的做法：
