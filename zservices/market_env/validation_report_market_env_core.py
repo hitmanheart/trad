@@ -26,8 +26,11 @@ from zservices.market_env.validation_report_utils import (
 
 
 class _ValidationConfigLike(Protocol):
-    low_confidence_threshold: float
-    turn_tolerance_days: int
+    @property
+    def low_confidence_threshold(self) -> float: ...
+
+    @property
+    def turn_tolerance_days(self) -> int: ...
 
 
 def _as_dict(value: object) -> dict[str, Any]:

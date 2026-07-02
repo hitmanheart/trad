@@ -49,7 +49,7 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
     assert mypy["production_strict_island_count"] >= 66
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
-    assert mypy["production_true_strict_count"] == 466
+    assert mypy["production_true_strict_count"] == 476
     assert mypy["local_default_strict_module_count"] >= 3
     assert "share.contracts.*" in mypy["local_default_strict_modules"]
     assert "zservices.preflight.*" in mypy["local_default_strict_modules"]
@@ -79,7 +79,20 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
         "zservices/market_env/validation_report_probability_confidence_migration_helpers.py"
         in mypy["production_true_strict_files"]
     )
+    assert "zservices/market_env/market_env_rootcause_report_service.py" in mypy["production_true_strict_files"]
     assert "zservices/market_env/model_feature_contract.py" in mypy["production_true_strict_files"]
+    assert "zservices/market_env/sector_env_training_runtime.py" in mypy["production_true_strict_files"]
+    assert "zservices/market_env/validation_report_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/market_env/validation_report_low_volatility.py" in mypy["production_true_strict_files"]
+    assert "zservices/market_env/validation_report_multi_index_axis.py" in mypy["production_true_strict_files"]
+    assert (
+        "zservices/market_env/validation_report_multi_index_axis_location_helpers.py"
+        in mypy["production_true_strict_files"]
+    )
+    assert "zservices/market_env/validation_report_probability_boundary_helpers.py" in mypy["production_true_strict_files"]
+    assert "zservices/market_env/validation_report_probability_confidence.py" in mypy["production_true_strict_files"]
+    assert "zservices/market_env/validation_report_semantic.py" in mypy["production_true_strict_files"]
+    assert "zservices/market_env/validation_report_utils.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/distribution_risk_daily_snapshot_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/distribution_phase5_gate_review_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/distribution_t_track_formal_pre_review_service.py" in mypy["production_true_strict_files"]
@@ -342,7 +355,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True
-    assert payload["mypy_production_true_strict_count"] == 466
+    assert payload["mypy_production_true_strict_count"] == 476
     assert payload["mypy_production_true_strict_in_ci"] is True
     assert payload["mutation_profile_count"] >= 4
     assert payload["logging_test_files"] > 0

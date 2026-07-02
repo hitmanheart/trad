@@ -6,19 +6,23 @@
 
 from __future__ import annotations
 
+import json
 import math
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
 
+from zservices.market_env.validation_report_market_env_core import _current_env_label_series
 from zservices.market_env.validation_report_utils import (
+    _build_turn_overlap_mask,
     _distribution,
     _mean_if_present,
     _normalize_env_label,
     _parse_probability_distribution,
     _parse_probability_distribution_for_label,
     _safe_float,
+    _short_run_context_mask,
 )
 
 MARKET_ENV_PROBABILITY_LABEL_ORDER: tuple[str, ...] = (
@@ -28,6 +32,48 @@ MARKET_ENV_PROBABILITY_LABEL_ORDER: tuple[str, ...] = (
     "trend_down",
     "neutral",
 )
+
+
+class _ValidationConfigLike(Protocol):
+    @property
+    def low_confidence_threshold(self) -> float: ...
+
+    @property
+    def calibration_bin_edges(self) -> tuple[float, ...]: ...
+
+    @property
+    def calibration_gap_tolerance(self) -> float: ...
+
+    @property
+    def turn_tolerance_days(self) -> int: ...
+
+
+def _current_run_length(values: pd.Series) -> int:
+    if values.empty:
+        return 0
+    last_value = values.iloc[-1]
+    count = 0
+    for value in reversed(values.tolist()):
+        if value != last_value:
+            break
+        count += 1
+    return int(count)
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _bool_at(series: pd.Series, index: object) -> bool:
+    if index not in series.index:
+        return False
+    return bool(series.reindex([index]).iloc[0])
+
+
+def _float_at(series: pd.Series, index: object) -> float | None:
+    if index not in series.index:
+        return None
+    return _safe_float(series.reindex([index]).iloc[0])
 
 
 def _probability_top1_label(value: Any) -> str:
@@ -60,7 +106,7 @@ def _apply_boundary_confidence_calibration_proxy(
     frame: pd.DataFrame,
     *,
     target_dates: set[str],
-    config: ValidationConfig,
+    config: _ValidationConfigLike,
 ) -> int:
     if not target_dates or "trade_date" not in frame.columns or "market_env_confidence" not in frame.columns:
         return 0
@@ -69,7 +115,7 @@ def _apply_boundary_confidence_calibration_proxy(
     target_confidence = min(0.42, float(config.low_confidence_threshold) + 0.05)
     changed = 0
     for idx in frame.index[trade_dates.isin(target_dates)]:
-        current = _safe_float(confidence.loc[idx]) if idx in confidence.index else None
+        current = _float_at(confidence, idx)
         if current is None or current >= float(config.low_confidence_threshold):
             continue
         frame.at[idx, "market_env_confidence"] = float(max(current, target_confidence))
@@ -364,6 +410,25 @@ def _probability_distribution_column(frame: pd.DataFrame) -> str | None:
     return None
 
 
+def _mean_probability_distribution(frame: pd.DataFrame) -> dict[str, float] | None:
+    column = _probability_distribution_column(frame)
+    if column is None or frame.empty:
+        return None
+    sums: dict[str, float] = {}
+    count = 0
+    for value in frame[column].tolist():
+        distribution = _parse_probability_distribution_for_label(value)
+        if not distribution:
+            continue
+        count += 1
+        for label, probability in distribution.items():
+            normalized_label = _normalize_env_label(label)
+            sums[normalized_label] = float(sums.get(normalized_label, 0.0) + float(probability))
+    if count <= 0:
+        return None
+    return {label: float(value / count) for label, value in sums.items()}
+
+
 def _probability_distribution_summary(distribution: dict[str, float] | None) -> dict[str, Any]:
     if not distribution:
         return {
@@ -394,7 +459,7 @@ def _build_recent_probability_state_read(
     guard_mask: pd.Series,
     guard_summary: dict[str, Any],
     latest_confidence: float | None,
-    config: ValidationConfig,
+    config: _ValidationConfigLike,
 ) -> dict[str, Any]:
     latest_frame = merged.tail(1)
     recent_3 = merged.tail(3)
@@ -487,7 +552,7 @@ def _summarize_low_confidence(
     frame: pd.DataFrame,
     *,
     actual_turn_dates: list[pd.Timestamp],
-    config: ValidationConfig,
+    config: _ValidationConfigLike,
 ) -> dict[str, Any]:
     conf = pd.to_numeric(frame["market_env_confidence"], errors="coerce")
     mask = conf < float(config.low_confidence_threshold)
@@ -515,7 +580,7 @@ def _summarize_low_confidence(
     }
 
 
-def _build_confidence_summary(frame: pd.DataFrame, config: ValidationConfig) -> dict[str, Any]:
+def _build_confidence_summary(frame: pd.DataFrame, config: _ValidationConfigLike) -> dict[str, Any]:
     conf = pd.to_numeric(frame["market_env_confidence"], errors="coerce").dropna()
     if conf.empty:
         return {
@@ -544,7 +609,7 @@ def _build_confidence_calibration(
     frame: pd.DataFrame,
     *,
     actual_turn_dates: list[pd.Timestamp],
-    config: ValidationConfig,
+    config: _ValidationConfigLike,
 ) -> dict[str, Any]:
     conf = pd.to_numeric(frame["market_env_confidence"], errors="coerce").clip(lower=0.0, upper=1.0)
     valid_mask = conf.notna()
@@ -813,7 +878,7 @@ def _top_probability_boundary_rows(
     )
     output: list[dict[str, Any]] = []
     for _, row in grouped.iterrows():
-        item = {field: str(row[field]) for field in required}
+        item: dict[str, Any] = {field: str(row[field]) for field in required}
         item.update(
             {
                 "sample_count": int(row["sample_count"]),
@@ -905,7 +970,7 @@ def _axis_probability_margin_summary(margins: list[float]) -> dict[str, Any]:
 def _build_axis_probability_combination_review(
     frame: pd.DataFrame,
     *,
-    config: ValidationConfig,
+    config: _ValidationConfigLike,
 ) -> dict[str, Any]:
     probability_candidates = [
         "market_env_probability_distribution_json",
@@ -1049,7 +1114,7 @@ def _build_axis_probability_combination_review(
         if direction_top_label is not None and volatility_top_label is not None:
             combination = f"{direction_top_label}+{volatility_top_label}"
             combinations.append(combination)
-            if idx in low_confidence.index and bool(low_confidence.loc[idx]):
+            if _bool_at(low_confidence, idx):
                 low_confidence_combinations.append(combination)
 
         legacy_margins.append(legacy_margin)
@@ -1058,7 +1123,7 @@ def _build_axis_probability_combination_review(
                 "top_probability": legacy_top_probability,
                 "top2_margin": legacy_margin,
                 "normalized_entropy": 0.0,
-                "is_low_confidence": bool(low_confidence.loc[idx]) if idx in low_confidence.index else False,
+                "is_low_confidence": _bool_at(low_confidence, idx),
                 "is_semantic_mismatch": False,
                 "legacy_top_label": legacy_top_label,
                 "legacy_second_label": legacy_second_label,
@@ -1121,7 +1186,7 @@ def _build_axis_probability_combination_review(
 def _build_axis_probability_formal_migration_precheck(
     frame: pd.DataFrame,
     *,
-    config: ValidationConfig,
+    config: _ValidationConfigLike,
 ) -> dict[str, Any]:
     probability_candidates = [
         "market_env_probability_distribution_json",
@@ -1241,7 +1306,7 @@ def _build_axis_probability_formal_migration_precheck(
             if direction_top1 and volatility_top1
             else ""
         )
-        conf_value = _safe_float(confidence.loc[idx]) if idx in confidence.index else None
+        conf_value = _float_at(confidence, idx)
         confidence_ok = bool(conf_value is not None and conf_value >= 0.65)
         legacy_clear = bool(legacy_margin >= 0.10)
         direction_clear = bool(direction_margin is not None and direction_margin >= 0.10)
@@ -1346,7 +1411,7 @@ def _build_axis_probability_formal_migration_precheck(
 def _build_probability_distribution_shape_review(
     frame: pd.DataFrame,
     *,
-    config: ValidationConfig,
+    config: _ValidationConfigLike,
 ) -> dict[str, Any]:
     source_candidates = [
         "market_env_prediction_source",
@@ -1429,7 +1494,7 @@ def _build_probability_distribution_shape_review(
                     if source_column is not None and idx in frame.index
                     else "unknown"
                 ),
-                "is_low_confidence": bool(low_confidence.loc[idx]) if idx in low_confidence.index else False,
+                "is_low_confidence": _bool_at(low_confidence, idx),
                 "top_label": str(top_label),
                 "second_label": str(second_label),
                 "probability_top1_label": probability_top1_label,
@@ -1500,7 +1565,7 @@ def _build_confidence_system_review(
     *,
     frame: pd.DataFrame,
     actual_turn_dates: list[pd.Timestamp],
-    config: ValidationConfig,
+    config: _ValidationConfigLike,
     confidence_summary: dict[str, Any],
     confidence_calibration: dict[str, Any],
 ) -> dict[str, Any]:
@@ -1710,60 +1775,20 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
         review = payload.get("confidence_system_review")
         if not isinstance(review, dict):
             continue
-        distribution = review.get("distribution_review") if isinstance(review.get("distribution_review"), dict) else {}
-        calibration = review.get("calibration_review") if isinstance(review.get("calibration_review"), dict) else {}
-        profile = review.get("low_confidence_profile") if isinstance(review.get("low_confidence_profile"), dict) else {}
-        diagnosis = review.get("diagnosis") if isinstance(review.get("diagnosis"), dict) else {}
-        probability_shape = (
-            review.get("probability_distribution_shape_review")
-            if isinstance(review.get("probability_distribution_shape_review"), dict)
-            else {}
-        )
-        overall_shape = (
-            probability_shape.get("overall_shape")
-            if isinstance(probability_shape.get("overall_shape"), dict)
-            else {}
-        )
-        flat_boundary = (
-            probability_shape.get("flat_probability_label_boundary_review")
-            if isinstance(probability_shape.get("flat_probability_label_boundary_review"), dict)
-            else {}
-        )
-        axis_review = (
-            review.get("axis_probability_combination_review")
-            if isinstance(review.get("axis_probability_combination_review"), dict)
-            else {}
-        )
-        direction_axis = (
-            axis_review.get("direction_axis")
-            if isinstance(axis_review.get("direction_axis"), dict)
-            else {}
-        )
-        volatility_axis = (
-            axis_review.get("volatility_axis")
-            if isinstance(axis_review.get("volatility_axis"), dict)
-            else {}
-        )
-        legacy_axis = (
-            axis_review.get("legacy_cross_axis")
-            if isinstance(axis_review.get("legacy_cross_axis"), dict)
-            else {}
-        )
-        formal_precheck = (
-            review.get("axis_probability_formal_migration_precheck")
-            if isinstance(review.get("axis_probability_formal_migration_precheck"), dict)
-            else {}
-        )
-        formal_uncertainty = (
-            formal_precheck.get("uncertainty_read")
-            if isinstance(formal_precheck.get("uncertainty_read"), dict)
-            else {}
-        )
-        formal_retirement = (
-            formal_precheck.get("legacy_retirement_safety_read")
-            if isinstance(formal_precheck.get("legacy_retirement_safety_read"), dict)
-            else {}
-        )
+        distribution = _dict_or_empty(review.get("distribution_review"))
+        calibration = _dict_or_empty(review.get("calibration_review"))
+        profile = _dict_or_empty(review.get("low_confidence_profile"))
+        diagnosis = _dict_or_empty(review.get("diagnosis"))
+        probability_shape = _dict_or_empty(review.get("probability_distribution_shape_review"))
+        overall_shape = _dict_or_empty(probability_shape.get("overall_shape"))
+        flat_boundary = _dict_or_empty(probability_shape.get("flat_probability_label_boundary_review"))
+        axis_review = _dict_or_empty(review.get("axis_probability_combination_review"))
+        direction_axis = _dict_or_empty(axis_review.get("direction_axis"))
+        volatility_axis = _dict_or_empty(axis_review.get("volatility_axis"))
+        legacy_axis = _dict_or_empty(axis_review.get("legacy_cross_axis"))
+        formal_precheck = _dict_or_empty(review.get("axis_probability_formal_migration_precheck"))
+        formal_uncertainty = _dict_or_empty(formal_precheck.get("uncertainty_read"))
+        formal_retirement = _dict_or_empty(formal_precheck.get("legacy_retirement_safety_read"))
         driver = str(diagnosis.get("main_driver") or "unknown")
         driver_counts[driver] = int(driver_counts.get(driver, 0) + 1)
         probability_driver = str(probability_shape.get("compression_driver") or "unknown")
@@ -2040,6 +2065,10 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_current_run_length",
+    "_dict_or_empty",
+    "_bool_at",
+    "_float_at",
     "_probability_top1_label",
     "_serialize_probability_distribution",
     "_apply_boundary_confidence_calibration_proxy",
@@ -2048,6 +2077,7 @@ SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "_merge_low_confidence_high_position_detail",
     "_merge_low_confidence_neutral_boundary_detail",
     "_probability_distribution_column",
+    "_mean_probability_distribution",
     "_probability_distribution_summary",
     "_build_recent_probability_state_read",
     "_summarize_low_confidence",
@@ -2066,3 +2096,4 @@ SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "_build_confidence_system_review",
     "_build_multi_index_confidence_system_review",
 )
+

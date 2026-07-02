@@ -148,6 +148,7 @@
 - explorer 的进步通常先来自 execution / fill 友好的研究结构，而不是先来自 holding 修形。
 - 当前数据复核补充：若 explorer 的每日候选池本身 20d 中位收益偏弱，下一轮优先修候选池 / LGBM 标签语义，而不是只加 RL timesteps；默认应从宽泛 `structural_repair_v1` 收窄到 `explorer_repair_horizon_confirmation_v1` 这类强修复确认语义。
 - 2026-07-02 运行时核对补充：当前 registry explorer current 仍可读到 `structural_repair_v1`，与强修复确认目标口径不一致。paired-control 已显示 `explorer_label_only_delta` 强正向，但尚未正式 adopt；当前只能用修后候选池进入 RL challenger-first 隔离训练，不得把该 selector 结果包装成线上已生效。
+- 2026-07-02 fixed-pool RL 首个结果补充：使用修后 selector 候选池后，explorer trial_000 的执行摩擦明显改善（buy fill 约 `0.736`、blocked 约 `0.086`），但收益仍未转正（after-fee total 约 `-10.22%`、rolling20 after-fee 约 `-3.28%`、quality gate false）。这说明 explorer 的弱点已不再只是候选池/买不到票；下一步应在保留修后 fixed candidate pool 的前提下，继续诊断 RL reward 持仓语义、止盈止损/卖点、仓位上限与短中期确认，而不是把 selector label delta 直接 adopt 成正式解法。
 - 在 `currentcg + reused_artifact` 语义下，若把 explorer 的
   - `fine_selection_priority_ratio` 推到 `0.45+`
   - `fine_selection_min_ordered_count` 推到 `80+`

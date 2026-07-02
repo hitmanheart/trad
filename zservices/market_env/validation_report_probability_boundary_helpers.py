@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import numpy as np
@@ -17,6 +18,33 @@ from zservices.market_env.validation_report_utils import (
     _safe_float,
     _short_run_context_mask,
 )
+
+
+def _series_value(series: pd.Series, index: object) -> object:
+    if index not in series.index:
+        return None
+    return series.reindex([index]).iloc[0]
+
+
+def _series_bool(series: pd.Series, index: object) -> bool:
+    return bool(_series_value(series, index))
+
+
+def _date_text(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, np.datetime64):
+        value = str(value)
+    if isinstance(value, np.integer):
+        value = int(value)
+    if isinstance(value, np.floating):
+        value = float(value)
+    if not isinstance(value, (str, datetime, int, float)):
+        return ""
+    try:
+        return str(pd.Timestamp(value).date())
+    except (TypeError, ValueError, OverflowError):
+        return ""
 
 
 def _first_probability_columns(frame: pd.DataFrame) -> tuple[str | None, str | None]:
@@ -97,16 +125,11 @@ def _probability_boundary_rows_for_frame(
             if "semantic_proxy_environment" in frame.columns and idx in frame.index
             else "unknown"
         )
-        confidence_value = _safe_float(confidence.loc[idx]) if idx in confidence.index else None
+        confidence_value = _safe_float(_series_value(confidence, idx))
+        raw_trade_date = frame.at[idx, "trade_date"] if "trade_date" in frame.columns and idx in frame.index else None
         row: dict[str, Any] = {
             "index_symbol": str(index_symbol),
-            "trade_date": str(pd.Timestamp(frame.at[idx, "trade_date"]).date())
-            if (
-                "trade_date" in frame.columns
-                and idx in frame.index
-                and not pd.isna(frame.at[idx, "trade_date"])
-            )
-            else "",
+            "trade_date": _date_text(raw_trade_date),
             "top_label": top_label,
             "second_label": second_label,
             "boundary_pair": f"{top_label}->{second_label}",
@@ -130,10 +153,10 @@ def _probability_boundary_rows_for_frame(
                 if source_column is not None and idx in frame.index
                 else "unknown"
             ),
-            "turn_overlap": bool(turn_overlap_mask.loc[idx])
+            "turn_overlap": _series_bool(turn_overlap_mask, idx)
             if turn_overlap_mask is not None and idx in turn_overlap_mask.index
             else False,
-            "short_run_context": bool(short_run_context.loc[idx])
+            "short_run_context": _series_bool(short_run_context, idx)
             if idx in short_run_context.index
             else False,
         }
@@ -466,6 +489,9 @@ def _build_probability_flatness_confidence_small_repair_candidate(
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_series_value",
+    "_series_bool",
+    "_date_text",
     "_first_probability_columns",
     "_probability_boundary_rows_for_frame",
     "_build_probability_flatness_confidence_small_repair_candidate",

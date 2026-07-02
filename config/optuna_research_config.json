@@ -24,6 +24,8 @@
         "schedule_overrides_trend_hold_exec_confirm_v2": "schedule_overrides",
         "schedule_overrides_explorer_reconfirm_v1": "schedule_overrides",
         "schedule_overrides_explorer_challenger_first_v1": "schedule_overrides",
+        "schedule_overrides_explorer_fixed_pool_sizing_exit_v1": "schedule_overrides",
+        "schedule_overrides_explorer_fixed_pool_hold_exit_v2": "schedule_overrides",
         "schedule_overrides_stable_hold_realign_v1": "schedule_overrides",
         "schedule_overrides_trend_hold_realign_v1": "schedule_overrides",
         "schedule_overrides_opportunistic_hold_realign_v1": "schedule_overrides",
@@ -44,6 +46,38 @@
                 "preferred_holding_count_min": 6,
                 "preferred_holding_count_max": 7,
                 "holding_count_penalty_coef": 0.006,
+                "risk_pressure_reward_scale": 0.0,
+                "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
+                "fine_selection_priority_ratio": 0.3,
+                "fine_selection_min_ordered_count": 48,
+                "fine_selection_backfill_shuffle": true,
+                "max_position_size": 0.5,
+                "action_space_family": "continuous_target_position"
+            }
+        ],
+        "schedule_overrides_explorer_fixed_pool_sizing_exit_v1": [
+            {
+                "turnover_penalty_coef": 0.00035,
+                "invalid_action_penalty": 0.002,
+                "preferred_holding_count_min": 5,
+                "preferred_holding_count_max": 7,
+                "holding_count_penalty_coef": 0.008,
+                "risk_pressure_reward_scale": 0.0,
+                "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
+                "fine_selection_priority_ratio": 0.3,
+                "fine_selection_min_ordered_count": 48,
+                "fine_selection_backfill_shuffle": true,
+                "max_position_size": 0.5,
+                "action_space_family": "continuous_target_position"
+            }
+        ],
+        "schedule_overrides_explorer_fixed_pool_hold_exit_v2": [
+            {
+                "turnover_penalty_coef": 0.00018,
+                "invalid_action_penalty": 0.001,
+                "preferred_holding_count_min": 6,
+                "preferred_holding_count_max": 9,
+                "holding_count_penalty_coef": 0.004,
                 "risk_pressure_reward_scale": 0.0,
                 "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
                 "fine_selection_priority_ratio": 0.3,
@@ -1272,6 +1306,114 @@
             "max_position_size": {
                 "type": "categorical",
                 "values": [0.4, 0.5, 0.6]
+            },
+            "action_space_family": {
+                "type": "categorical",
+                "values": ["continuous_target_position"]
+            }
+        },
+        "schedule_overrides_explorer_fixed_pool_sizing_exit_v1": {
+            "turnover_penalty_coef": {
+                "type": "categorical",
+                "values": [0.00035, 0.0005]
+            },
+            "invalid_action_penalty": {
+                "type": "categorical",
+                "values": [0.002]
+            },
+            "preferred_holding_count_min": {
+                "type": "int",
+                "low": 4,
+                "high": 5,
+                "step": 1
+            },
+            "preferred_holding_count_max": {
+                "type": "int",
+                "low": 6,
+                "high": 7,
+                "step": 1
+            },
+            "holding_count_penalty_coef": {
+                "type": "categorical",
+                "values": [0.008, 0.01]
+            },
+            "risk_pressure_reward_scale": {
+                "type": "categorical",
+                "values": [0.0]
+            },
+            "fine_selection_priority_mode": {
+                "type": "categorical",
+                "values": ["candidate_order_prefix_then_seeded_backfill"]
+            },
+            "fine_selection_priority_ratio": {
+                "type": "categorical",
+                "values": [0.3]
+            },
+            "fine_selection_min_ordered_count": {
+                "type": "categorical",
+                "values": [48]
+            },
+            "fine_selection_backfill_shuffle": {
+                "type": "categorical",
+                "values": [true]
+            },
+            "max_position_size": {
+                "type": "categorical",
+                "values": [0.3, 0.4, 0.5]
+            },
+            "action_space_family": {
+                "type": "categorical",
+                "values": ["continuous_target_position"]
+            }
+        },
+        "schedule_overrides_explorer_fixed_pool_hold_exit_v2": {
+            "turnover_penalty_coef": {
+                "type": "categorical",
+                "values": [0.00018, 0.00025, 0.00035]
+            },
+            "invalid_action_penalty": {
+                "type": "categorical",
+                "values": [0.001, 0.002]
+            },
+            "preferred_holding_count_min": {
+                "type": "int",
+                "low": 5,
+                "high": 7,
+                "step": 1
+            },
+            "preferred_holding_count_max": {
+                "type": "int",
+                "low": 8,
+                "high": 10,
+                "step": 1
+            },
+            "holding_count_penalty_coef": {
+                "type": "categorical",
+                "values": [0.004, 0.006]
+            },
+            "risk_pressure_reward_scale": {
+                "type": "categorical",
+                "values": [0.0]
+            },
+            "fine_selection_priority_mode": {
+                "type": "categorical",
+                "values": ["candidate_order_prefix_then_seeded_backfill"]
+            },
+            "fine_selection_priority_ratio": {
+                "type": "categorical",
+                "values": [0.3]
+            },
+            "fine_selection_min_ordered_count": {
+                "type": "categorical",
+                "values": [48]
+            },
+            "fine_selection_backfill_shuffle": {
+                "type": "categorical",
+                "values": [true]
+            },
+            "max_position_size": {
+                "type": "categorical",
+                "values": [0.45, 0.5]
             },
             "action_space_family": {
                 "type": "categorical",

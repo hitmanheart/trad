@@ -8,25 +8,238 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 import pandas as pd
 
+from zservices.market_env.validation_report_market_env_core import (
+    _current_env_label_series,
+    _summarize_run_lengths,
+    _turn_guard_mask,
+)
+from zservices.market_env.validation_report_multi_index_axis_consensus_helpers import (
+    _build_axis_driver_breakdown,
+    _build_multi_window_axis_driver_summary,
+)
+from zservices.market_env.validation_report_probability_boundary_helpers import (
+    _probability_boundary_rows_for_frame,
+)
+from zservices.market_env.validation_report_probability_confidence import (
+    _apply_boundary_confidence_calibration_proxy,
+    _build_recent_probability_state_read,
+    _probability_distribution_column,
+    _serialize_probability_distribution,
+)
+from zservices.market_env.validation_report_semantic import (
+    _build_medium_volatility_semantic_mismatch_low_confidence_boundary_design_review,
+    _build_semantic_mismatch_fact_profile,
+    _build_transition_axis_weak_label_review,
+)
 from zservices.market_env.validation_report_utils import (
     MARKET_ENV_DAILY_FACTS_LAST_PATH,
+    _build_turn_overlap_mask,
+    _detect_actual_turn_dates,
     _distribution,
     _load_facts_frame,
     _load_pointer_payload,
     _mean_if_present,
+    _mean_metric,
+    _normalize_boundary_pair_text,
     _normalize_env_label,
     _parse_probability_distribution,
     _safe_float,
+    _safe_write_json,
+    _utc_now_iso,
 )
+
+if TYPE_CHECKING:
+    from zservices.market_env.validation_report_service import ValidationConfig
 
 INDEX_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "index" / "daily"
 MARKET_ENV_BOUNDARY_CANDIDATE_DIR_NAME = "market_env_boundary_candidate"
 MARKET_ENV_BOUNDARY_CANDIDATE_POINTER_NAME = "market_env_boundary_candidate_pointer_last.json"
+
+
+class _ValidationConfigLike(Protocol):
+    @property
+    def low_confidence_threshold(self) -> float: ...
+
+    @property
+    def calibration_bin_edges(self) -> tuple[float, ...]: ...
+
+    @property
+    def calibration_gap_tolerance(self) -> float: ...
+
+    @property
+    def candidate_lookback_trade_days(self) -> tuple[int, ...]: ...
+
+    @property
+    def candidate_min_window_samples(self) -> int: ...
+
+    @property
+    def turn_tolerance_days(self) -> int: ...
+
+    @property
+    def future_horizons(self) -> tuple[int, ...]: ...
+
+    @property
+    def trend_short_ma(self) -> int: ...
+
+    @property
+    def trend_mid_ma(self) -> int: ...
+
+    @property
+    def trend_long_ma(self) -> int: ...
+
+    @property
+    def trend_slope_days(self) -> int: ...
+
+    @property
+    def calm_return_abs_cap(self) -> float: ...
+
+
+def _default_validation_config() -> _ValidationConfigLike:
+    from zservices.market_env.validation_report_service import ValidationConfig
+
+    return ValidationConfig()
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _dict_list_or_empty(value: object) -> list[dict[str, Any]]:
+    return [dict(item) for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _float_list_bucket(bucket: dict[str, Any], key: str) -> list[float]:
+    values = bucket.get(key)
+    if isinstance(values, list):
+        return [float(value) for value in values if _safe_float(value) is not None]
+    bucket_values: list[float] = []
+    bucket[key] = bucket_values
+    return bucket_values
+
+
+def _int_list_bucket(bucket: dict[str, Any], key: str) -> list[int]:
+    values = bucket.get(key)
+    if isinstance(values, list):
+        return [int(value or 0) for value in values]
+    bucket_values: list[int] = []
+    bucket[key] = bucket_values
+    return bucket_values
+
+
+def _current_run_length(values: pd.Series) -> int:
+    if values.empty:
+        return 0
+    last_value = values.iloc[-1]
+    count = 0
+    for value in reversed(values.tolist()):
+        if value != last_value:
+            break
+        count += 1
+    return int(count)
+
+
+def _latest_value(frame: pd.DataFrame, column: str) -> object:
+    if frame.empty or column not in frame.columns:
+        return None
+    value = frame[column].iloc[-1]
+    if pd.isna(value):
+        return None
+    return value
+
+
+def _days_since_latest(dates: list[pd.Timestamp], latest: pd.Timestamp) -> int | None:
+    if not dates:
+        return None
+    past = [pd.Timestamp(item).normalize() for item in dates if pd.Timestamp(item).normalize() <= latest]
+    if not past:
+        return None
+    return int((latest - max(past)).days)
+
+
+def _build_symbol_report_for_boundary_candidate(
+    *,
+    symbol: str,
+    facts_path: Path,
+    index_path: Path,
+    pointer_payload: dict[str, Any],
+    symbol_payload: dict[str, Any],
+    config: _ValidationConfigLike,
+) -> tuple[dict[str, Any], pd.DataFrame]:
+    del symbol, index_path, pointer_payload, symbol_payload, config
+    merged = _load_facts_frame(facts_path)
+    return {"status": "facts_only_boundary_candidate_frame"}, merged
+
+
+def _four_axis_minimal_rule_matches(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    from zservices.market_env.validation_report_multi_index_axis_boundary_helpers import (
+        _four_axis_minimal_rule_matches as _impl,
+    )
+
+    return _impl(rows)
+
+
+def _four_axis_boundary_candidate_profile(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    from zservices.market_env.validation_report_multi_index_axis_boundary_helpers import (
+        _four_axis_boundary_candidate_profile as _impl,
+    )
+
+    return _impl(rows)
+
+
+def _build_minimal_four_axis_candidate_rule_draft(
+    *,
+    rows: list[dict[str, Any]],
+    required_axes_represented: bool,
+) -> dict[str, Any]:
+    from zservices.market_env.validation_report_multi_index_axis_boundary_helpers import (
+        _build_minimal_four_axis_candidate_rule_draft as _impl,
+    )
+
+    return _impl(rows=rows, required_axes_represented=required_axes_represented)
+
+
+def _build_minimal_four_axis_candidate_shadow_replay_review(
+    *,
+    rows: list[dict[str, Any]],
+    rule_draft: dict[str, Any],
+) -> dict[str, Any]:
+    from zservices.market_env.validation_report_multi_index_axis_boundary_helpers import (
+        _build_minimal_four_axis_candidate_shadow_replay_review as _impl,
+    )
+
+    return _impl(rows=rows, rule_draft=rule_draft)
+
+
+def _build_boundary_exclusion_or_split_review(
+    *,
+    rows: list[dict[str, Any]],
+    rule_draft: dict[str, Any],
+    shadow_replay: dict[str, Any],
+    medium_design_review: dict[str, Any],
+    flatness_review: dict[str, Any],
+    report_summary: dict[str, Any],
+) -> dict[str, Any]:
+    from zservices.market_env.validation_report_multi_index_axis_boundary_helpers import (
+        _build_boundary_exclusion_or_split_review as _impl,
+    )
+
+    return _impl(
+        rows=rows,
+        rule_draft=rule_draft,
+        shadow_replay=shadow_replay,
+        medium_design_review=medium_design_review,
+        flatness_review=flatness_review,
+        report_summary=report_summary,
+    )
 
 
 def _apply_downward_boundary_split_proxy(
@@ -65,7 +278,7 @@ def _narrow_downward_boundary_split_rows(rows: list[dict[str, Any]]) -> list[dic
     ]
 
 
-def _frame_numeric_mean(frame, column: str) -> float | None:
+def _frame_numeric_mean(frame: pd.DataFrame, column: str) -> float | None:
     if column not in frame.columns:
         return None
     values = pd.to_numeric(frame[column], errors="coerce").dropna()
@@ -77,16 +290,12 @@ def write_market_env_boundary_candidate_pointer_artifact(
     candidate_id: str,
     source_pointer_path: str | Path | None = None,
     output_root: str | Path = "runtime_data/tmp",
-    config: ValidationConfig | None = None,
+    config: _ValidationConfigLike | None = None,
 ) -> dict[str, Any]:
-    cfg = config or ValidationConfig()
+    cfg = config or _default_validation_config()
     source_path = Path(source_pointer_path) if source_pointer_path is not None else MARKET_ENV_DAILY_FACTS_LAST_PATH
     source_payload = _load_pointer_payload(source_path)
-    source_files = (
-        source_payload.get("files_by_index_symbol")
-        if isinstance(source_payload.get("files_by_index_symbol"), dict)
-        else {}
-    )
+    source_files = _dict_or_empty(source_payload.get("files_by_index_symbol"))
     if candidate_id not in {
         "exclude_medium_low_confidence_boundary_from_resampling",
         "split_downward_trend_boundary_before_weighting",
@@ -124,7 +333,7 @@ def write_market_env_boundary_candidate_pointer_artifact(
             continue
         raw_frame = pd.read_csv(source_csv)
         try:
-            _symbol_report, merged_frame = _build_symbol_report(
+            _symbol_report, merged_frame = _build_symbol_report_for_boundary_candidate(
                 symbol=str(symbol),
                 facts_path=source_csv,
                 index_path=INDEX_DAILY_DIR / f"{symbol}_daily.csv",
@@ -581,13 +790,13 @@ def _build_multi_index_weak_supervision_label_review(by_symbol_report: dict[str,
         review = payload.get("weak_supervision_label_candidate_review")
         if not isinstance(review, dict):
             continue
-        candidate = review.get("candidate_summary") if isinstance(review.get("candidate_summary"), dict) else {}
-        run_lengths = candidate.get("run_lengths") if isinstance(candidate.get("run_lengths"), dict) else {}
-        turning = candidate.get("turning_points") if isinstance(candidate.get("turning_points"), dict) else {}
+        candidate = _dict_or_empty(review.get("candidate_summary"))
+        run_lengths = _dict_or_empty(candidate.get("run_lengths"))
+        turning = _dict_or_empty(candidate.get("turning_points"))
         agreement = _safe_float(review.get("probability_top1_label_agreement_rate"))
         if agreement is not None:
             agreement_values.append(float(agreement))
-        top_mismatches = review.get("probability_top1_label_top_mismatches") or []
+        top_mismatches = _list_or_empty(review.get("probability_top1_label_top_mismatches"))
         for item in top_mismatches:
             if not isinstance(item, dict):
                 continue
@@ -666,14 +875,10 @@ def _build_multi_index_label_candidate_paired_review(by_symbol_report: dict[str,
             "weak_turn_guarded_smoothing_summary": review.get("weak_turn_guarded_smoothing_summary"),
         }
         by_index.append(row)
-        rootcause = (
-            review.get("weak_label_turn_miss_rootcause_review")
-            if isinstance(review.get("weak_label_turn_miss_rootcause_review"), dict)
-            else {}
-        )
-        for reason, count in (rootcause.get("rootcause_counts") or {}).items():
+        rootcause = _dict_or_empty(review.get("weak_label_turn_miss_rootcause_review"))
+        for reason, count in _dict_or_empty(rootcause.get("rootcause_counts")).items():
             rootcause_counts[str(reason)] = int(rootcause_counts.get(str(reason), 0) + int(count or 0))
-        for candidate in review.get("candidates") or []:
+        for candidate in _list_or_empty(review.get("candidates")):
             if not isinstance(candidate, dict):
                 continue
             candidate_id = str(candidate.get("candidate_id") or "")
@@ -681,8 +886,8 @@ def _build_multi_index_label_candidate_paired_review(by_symbol_report: dict[str,
                 candidate_rows.setdefault(candidate_id, []).append(candidate)
     candidate_consensus: list[dict[str, Any]] = []
     for candidate_id, rows in sorted(candidate_rows.items()):
-        run_rows = [row.get("run_lengths") if isinstance(row.get("run_lengths"), dict) else {} for row in rows]
-        turn_rows = [row.get("turning_points") if isinstance(row.get("turning_points"), dict) else {} for row in rows]
+        run_rows = [_dict_or_empty(row.get("run_lengths")) for row in rows]
+        turn_rows = [_dict_or_empty(row.get("turning_points")) for row in rows]
         candidate_consensus.append(
             {
                 "candidate_id": candidate_id,
@@ -747,23 +952,15 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
     for symbol, payload in by_symbol_report.items():
         if not isinstance(payload, dict) or str(payload.get("status") or "") != "ok":
             continue
-        state_axis = payload.get("market_state_axis_review") if isinstance(payload.get("market_state_axis_review"), dict) else {}
-        axes = state_axis.get("state_axes") if isinstance(state_axis.get("state_axes"), dict) else {}
-        transition = axes.get("transition_axis") if isinstance(axes.get("transition_axis"), dict) else {}
+        state_axis = _dict_or_empty(payload.get("market_state_axis_review"))
+        axes = _dict_or_empty(state_axis.get("state_axes"))
+        transition = _dict_or_empty(axes.get("transition_axis"))
         if not transition:
             continue
-        turning = transition.get("turning_points") if isinstance(transition.get("turning_points"), dict) else {}
-        low_conf = transition.get("low_confidence_overlap") if isinstance(transition.get("low_confidence_overlap"), dict) else {}
-        denoise_review = (
-            transition.get("denoise_policy_review")
-            if isinstance(transition.get("denoise_policy_review"), dict)
-            else {}
-        )
-        fp_profile = (
-            denoise_review.get("false_positive_profile")
-            if isinstance(denoise_review.get("false_positive_profile"), dict)
-            else {}
-        )
+        turning = _dict_or_empty(transition.get("turning_points"))
+        low_conf = _dict_or_empty(transition.get("low_confidence_overlap"))
+        denoise_review = _dict_or_empty(transition.get("denoise_policy_review"))
+        fp_profile = _dict_or_empty(denoise_review.get("false_positive_profile"))
         if fp_profile:
             false_positive_profile_rows.append(
                 {
@@ -771,11 +968,7 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
                     **fp_profile,
                 }
             )
-        low_vol_boundary = (
-            denoise_review.get("low_volatility_low_confidence_boundary_review")
-            if isinstance(denoise_review.get("low_volatility_low_confidence_boundary_review"), dict)
-            else {}
-        )
+        low_vol_boundary = _dict_or_empty(denoise_review.get("low_volatility_low_confidence_boundary_review"))
         if low_vol_boundary:
             low_vol_boundary_rows.append(
                 {
@@ -783,9 +976,9 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
                     **low_vol_boundary,
                 }
             )
-        for key, count in (transition.get("component_counts") or {}).items():
+        for key, count in _dict_or_empty(transition.get("component_counts")).items():
             component_counts[str(key)] = int(component_counts.get(str(key), 0) + int(count or 0))
-        for policy in denoise_review.get("policies") or []:
+        for policy in _list_or_empty(denoise_review.get("policies")):
             if not isinstance(policy, dict):
                 continue
             policy_id = str(policy.get("policy_id") or "")
@@ -804,29 +997,32 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
                 },
             )
             bucket["index_count"] = int(bucket.get("index_count") or 0) + 1
-            for key, target in (
+            for metric_key, bucket_key in (
                 ("transition_risk_rate", "transition_risk_rates"),
                 ("turn_capture_rate", "turn_capture_rates"),
                 ("turn_false_positive_rate", "turn_false_positive_rates"),
             ):
-                parsed = _safe_float(policy.get(key))
+                parsed = _safe_float(policy.get(metric_key))
                 if parsed is not None:
-                    bucket[target].append(float(parsed))
-            for key, target in (
+                    _float_list_bucket(bucket, bucket_key).append(float(parsed))
+            for metric_key, bucket_key in (
                 ("missed_count", "missed_counts"),
                 ("false_positive_count", "false_positive_counts"),
                 ("predicted_count", "predicted_counts"),
             ):
-                bucket[target].append(int(policy.get(key) or 0))
-        for target, value in (
-            (transition_rates, transition.get("transition_risk_rate")),
-            (capture_rates, turning.get("capture_rate")),
-            (false_positive_rates, turning.get("false_positive_rate")),
-            (low_conf_overlap_rates, low_conf.get("low_confidence_rate_within_transition")),
-        ):
-            parsed = _safe_float(value)
-            if parsed is not None:
-                target.append(float(parsed))
+                _int_list_bucket(bucket, bucket_key).append(int(policy.get(metric_key) or 0))
+        transition_rate = _safe_float(transition.get("transition_risk_rate"))
+        if transition_rate is not None:
+            transition_rates.append(float(transition_rate))
+        capture_rate = _safe_float(turning.get("capture_rate"))
+        if capture_rate is not None:
+            capture_rates.append(float(capture_rate))
+        false_positive_rate = _safe_float(turning.get("false_positive_rate"))
+        if false_positive_rate is not None:
+            false_positive_rates.append(float(false_positive_rate))
+        low_conf_overlap_rate = _safe_float(low_conf.get("low_confidence_rate_within_transition"))
+        if low_conf_overlap_rate is not None:
+            low_conf_overlap_rates.append(float(low_conf_overlap_rate))
         rows.append(
             {
                 "index_symbol": str(symbol),
@@ -847,19 +1043,23 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
                 "policy_id": policy_id,
                 "index_count": int(bucket.get("index_count") or 0),
                 "transition_risk_rate_mean": (
-                    float(np.mean(bucket["transition_risk_rates"])) if bucket["transition_risk_rates"] else None
-                ),
-                "turn_capture_rate_mean": (
-                    float(np.mean(bucket["turn_capture_rates"])) if bucket["turn_capture_rates"] else None
-                ),
-                "turn_false_positive_rate_mean": (
-                    float(np.mean(bucket["turn_false_positive_rates"]))
-                    if bucket["turn_false_positive_rates"]
+                    float(np.mean(_float_list_bucket(bucket, "transition_risk_rates")))
+                    if _float_list_bucket(bucket, "transition_risk_rates")
                     else None
                 ),
-                "missed_count_total": int(sum(bucket["missed_counts"])),
-                "false_positive_count_total": int(sum(bucket["false_positive_counts"])),
-                "predicted_count_total": int(sum(bucket["predicted_counts"])),
+                "turn_capture_rate_mean": (
+                    float(np.mean(_float_list_bucket(bucket, "turn_capture_rates")))
+                    if _float_list_bucket(bucket, "turn_capture_rates")
+                    else None
+                ),
+                "turn_false_positive_rate_mean": (
+                    float(np.mean(_float_list_bucket(bucket, "turn_false_positive_rates")))
+                    if _float_list_bucket(bucket, "turn_false_positive_rates")
+                    else None
+                ),
+                "missed_count_total": int(sum(_int_list_bucket(bucket, "missed_counts"))),
+                "false_positive_count_total": int(sum(_int_list_bucket(bucket, "false_positive_counts"))),
+                "predicted_count_total": int(sum(_int_list_bucket(bucket, "predicted_counts"))),
             }
         )
     raw_policy = next((row for row in policy_rows if row.get("policy_id") == "raw_or_v1"), {})
@@ -1037,7 +1237,7 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
     def _sum_nested_counts(key: str) -> dict[str, int]:
         totals: dict[str, int] = {}
         for row in false_positive_profile_rows:
-            values = row.get(key) if isinstance(row.get(key), dict) else {}
+            values = _dict_or_empty(row.get(key))
             for item_key, item_value in values.items():
                 totals[str(item_key)] = int(totals.get(str(item_key), 0) + int(item_value or 0))
         return dict(sorted(totals.items(), key=lambda item: (-int(item[1]), item[0])))
@@ -1060,12 +1260,7 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
         ),
         "outside_turn_window_false_positive_count_total": int(
             sum(
-                int(
-                    row.get("outside_turn_window_false_positive_count")
-                    if row.get("outside_turn_window_false_positive_count") is not None
-                    else row.get("false_positive_count")
-                    or 0
-                )
+                int(row.get("outside_turn_window_false_positive_count") or row.get("false_positive_count") or 0)
                 for row in false_positive_profile_rows
             )
         ),
@@ -1136,7 +1331,7 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
     boundary_proxy_totals: dict[str, int] = {}
     boundary_probability_top1_totals: dict[str, int] = {}
     for row in low_vol_boundary_rows:
-        for source_key, target in (
+        for source_key, target_totals in (
             ("component_counts_within_boundary", boundary_component_totals),
             ("component_combination_distribution_within_boundary", boundary_combo_totals),
             ("semantic_proxy_distribution_within_boundary", boundary_proxy_totals),
@@ -1145,9 +1340,9 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
                 boundary_probability_top1_totals,
             ),
         ):
-            values = row.get(source_key) if isinstance(row.get(source_key), dict) else {}
+            values = _dict_or_empty(row.get(source_key))
             for item_key, item_value in values.items():
-                target[str(item_key)] = int(target.get(str(item_key), 0) + int(item_value or 0))
+                target_totals[str(item_key)] = int(target_totals.get(str(item_key), 0) + int(item_value or 0))
     boundary_status = "boundary_candidate_observing" if low_vol_boundary_rows else "no_data"
     if boundary_share is not None and boundary_share >= 0.30:
         boundary_status = "boundary_likely_major_driver"
@@ -1346,12 +1541,8 @@ def _build_trend_axis_top_mismatch_window_sample_review(
     frames_by_symbol: dict[str, pd.DataFrame],
     report: dict[str, Any],
 ) -> dict[str, Any]:
-    trend_review = (
-        report.get("trend_axis_semantic_mismatch_window_review")
-        if isinstance(report.get("trend_axis_semantic_mismatch_window_review"), dict)
-        else {}
-    )
-    focus_rows = trend_review.get("window_focus_rows") if isinstance(trend_review.get("window_focus_rows"), list) else []
+    trend_review = _dict_or_empty(report.get("trend_axis_semantic_mismatch_window_review"))
+    focus_rows = _list_or_empty(trend_review.get("window_focus_rows"))
     target_pairs = {
         ("trend_down", "high_volatility"),
         ("low_volatility", "neutral"),
@@ -1380,7 +1571,12 @@ def _build_trend_axis_top_mismatch_window_sample_review(
             pair_frame = window.loc[pair_mask].copy()
             if pair_frame.empty:
                 continue
-            confidence = pd.to_numeric(pair_frame.get("market_env_confidence"), errors="coerce")
+            confidence_source = (
+                pair_frame["market_env_confidence"]
+                if "market_env_confidence" in pair_frame.columns
+                else pd.Series(np.nan, index=pair_frame.index)
+            )
+            confidence = pd.to_numeric(confidence_source, errors="coerce")
             focus_pair_rows.append(
                 {
                     "index_symbol": symbol,
@@ -1473,17 +1669,9 @@ def _build_market_env_four_axis_boundary_candidate_review(
     sector_env_validation: dict[str, Any] | None = None,
     sector_env_validation_source_path: str | None = None,
 ) -> dict[str, Any]:
-    focus = (
-        report.get("market_env_four_axis_repair_focus_review")
-        if isinstance(report.get("market_env_four_axis_repair_focus_review"), dict)
-        else {}
-    )
-    flatness = (
-        report.get("confidence_probability_flatness_calibration_review")
-        if isinstance(report.get("confidence_probability_flatness_calibration_review"), dict)
-        else {}
-    )
-    boundary_map = focus.get("boundary_pair_to_axis_map") if isinstance(focus.get("boundary_pair_to_axis_map"), list) else []
+    focus = _dict_or_empty(report.get("market_env_four_axis_repair_focus_review"))
+    flatness = _dict_or_empty(report.get("confidence_probability_flatness_calibration_review"))
+    boundary_map = _list_or_empty(focus.get("boundary_pair_to_axis_map"))
     target_pairs = {
         _normalize_boundary_pair_text(row.get("pair"))
         for row in boundary_map
@@ -1530,7 +1718,7 @@ def _build_market_env_four_axis_boundary_candidate_review(
             for row in all_rows
             if _normalize_boundary_pair_text(row.get("boundary_pair")) == pair
         ]
-        mapped = next(
+        mapped: object = next(
             (
                 row.get("mapped_axis_ids")
                 for row in boundary_map
@@ -1539,10 +1727,11 @@ def _build_market_env_four_axis_boundary_candidate_review(
             ),
             [],
         )
+        mapped_axis_ids = [str(axis) for axis in mapped] if isinstance(mapped, list) else []
         boundary_candidate_rows.append(
             {
                 "boundary_pair": pair,
-                "mapped_axis_ids": list(mapped or []),
+                "mapped_axis_ids": mapped_axis_ids,
                 "four_axis_profile": _four_axis_boundary_candidate_profile(pair_rows),
                 "candidate_action": "four_axis_readonly_boundary_sample",
             }
@@ -1571,12 +1760,8 @@ def _build_market_env_four_axis_boundary_candidate_review(
     medium_design_review = (
         _build_medium_volatility_semantic_mismatch_low_confidence_boundary_design_review(
             rows=all_rows,
-            market_breadth_confirmation=report.get("market_breadth_confirmation")
-            if isinstance(report.get("market_breadth_confirmation"), dict)
-            else {},
-            market_sector_state_framework_review=report.get("market_sector_state_framework_review")
-            if isinstance(report.get("market_sector_state_framework_review"), dict)
-            else {},
+            market_breadth_confirmation=_dict_or_empty(report.get("market_breadth_confirmation")),
+            market_sector_state_framework_review=_dict_or_empty(report.get("market_sector_state_framework_review")),
             sector_env_validation=sector_env_validation,
             sector_env_validation_source_path=sector_env_validation_source_path,
         )
@@ -1587,7 +1772,7 @@ def _build_market_env_four_axis_boundary_candidate_review(
         shadow_replay=shadow_replay,
         medium_design_review=medium_design_review,
         flatness_review=flatness,
-        report_summary=report.get("summary") if isinstance(report.get("summary"), dict) else {},
+        report_summary=_dict_or_empty(report.get("summary")),
     )
     status = "candidate_observing" if all_rows else "no_target_boundary_rows"
     return {
@@ -1750,7 +1935,7 @@ def _build_direction_axis_kline_proxy(frame: pd.DataFrame, config: ValidationCon
         slope_value = _safe_float(ma_mid_slope.iloc[idx]) or 0.0
         ret_value = _safe_float(ret_short.iloc[idx]) or 0.0
         distance_value = _safe_float(distance_to_ma_short.iloc[idx]) or 0.0
-        if all(value is not None for value in (close_value, short_value, mid_value, long_value)):
+        if close_value is not None and short_value is not None and mid_value is not None and long_value is not None:
             if short_value > mid_value > long_value and close_value >= short_value and slope_value > 0.0:
                 labels.append("trend_up")
                 continue
@@ -1776,9 +1961,9 @@ def _direction_axis_future_match_series(
     up_mask = label_values.eq("trend_up") & ret_values.notna()
     down_mask = label_values.eq("trend_down") & ret_values.notna()
     neutral_mask = label_values.eq("neutral") & ret_values.notna()
-    out.loc[up_mask] = ret_values.loc[up_mask] > float(neutral_abs_return)
-    out.loc[down_mask] = ret_values.loc[down_mask] < -float(neutral_abs_return)
-    out.loc[neutral_mask] = ret_values.loc[neutral_mask].abs() <= float(neutral_abs_return)
+    out.loc[up_mask] = (ret_values.loc[up_mask] > float(neutral_abs_return)).astype(object)
+    out.loc[down_mask] = (ret_values.loc[down_mask] < -float(neutral_abs_return)).astype(object)
+    out.loc[neutral_mask] = (ret_values.loc[neutral_mask].abs() <= float(neutral_abs_return)).astype(object)
     return out
 
 
@@ -1959,9 +2144,11 @@ def _build_direction_axis_shadow_candidate_review(
     candidate_future_20 = (
         candidate_overall.get("future_direction_match_rates_validation_only") or {}
     ).get("future_20d_direction_match_rate")
+    candidate_future_20_value = _safe_float(candidate_future_20)
+    formal_future_20_value = _safe_float(formal_future_20)
     future_20_delta = (
-        float(candidate_future_20) - float(formal_future_20)
-        if _safe_float(candidate_future_20) is not None and _safe_float(formal_future_20) is not None
+        float(candidate_future_20_value - formal_future_20_value)
+        if candidate_future_20_value is not None and formal_future_20_value is not None
         else None
     )
     candidate_state_alignment = _safe_float(candidate_overall.get("trailing_kline_direction_match_rate"))
@@ -2180,16 +2367,8 @@ def _build_confidence_improvement_feasibility_review(
     }
     future20_corr = _spearman("market_env_axis_combined_confidence", "future_20d_direction_match_validation_only")
     trailing_corr = _spearman("market_env_axis_combined_confidence", "direction_axis_trailing_match")
-    direction_shadow = (
-        report.get("direction_axis_shadow_candidate_review")
-        if isinstance(report.get("direction_axis_shadow_candidate_review"), dict)
-        else {}
-    )
-    shadow_delta = (
-        direction_shadow.get("candidate_minus_formal")
-        if isinstance(direction_shadow.get("candidate_minus_formal"), dict)
-        else {}
-    )
+    direction_shadow = _dict_or_empty(report.get("direction_axis_shadow_candidate_review"))
+    shadow_delta = _dict_or_empty(direction_shadow.get("candidate_minus_formal"))
     future20_delta = _safe_float(shadow_delta.get("future_20d_direction_match_rate_delta_validation_only"))
     can_walk_confidence_only = bool(
         gate_065_count > 0
@@ -2316,12 +2495,22 @@ def _summarize_boundary_shadow_frame(
         }
     rows: list[dict[str, Any]] = []
     for candidate_id, group in frame.groupby("shadow_candidate_id", dropna=False):
+        ret_20_source = (
+            group["future_20d_return_validation_only"]
+            if "future_20d_return_validation_only" in group.columns
+            else pd.Series(np.nan, index=group.index)
+        )
+        dd_20_source = (
+            group["future_20d_max_drawdown_validation_only"]
+            if "future_20d_max_drawdown_validation_only" in group.columns
+            else pd.Series(np.nan, index=group.index)
+        )
         ret_20 = pd.to_numeric(
-            group.get("future_20d_return_validation_only"),
+            ret_20_source,
             errors="coerce",
         ).dropna()
         dd_20 = pd.to_numeric(
-            group.get("future_20d_max_drawdown_validation_only"),
+            dd_20_source,
             errors="coerce",
         ).dropna()
         rows.append(
@@ -2371,6 +2560,21 @@ def _summarize_boundary_shadow_frame(
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_default_validation_config",
+    "_dict_or_empty",
+    "_list_or_empty",
+    "_dict_list_or_empty",
+    "_float_list_bucket",
+    "_int_list_bucket",
+    "_current_run_length",
+    "_latest_value",
+    "_days_since_latest",
+    "_build_symbol_report_for_boundary_candidate",
+    "_four_axis_minimal_rule_matches",
+    "_four_axis_boundary_candidate_profile",
+    "_build_minimal_four_axis_candidate_rule_draft",
+    "_build_minimal_four_axis_candidate_shadow_replay_review",
+    "_build_boundary_exclusion_or_split_review",
     "_apply_downward_boundary_split_proxy",
     "_narrow_downward_boundary_split_rows",
     "_frame_numeric_mean",

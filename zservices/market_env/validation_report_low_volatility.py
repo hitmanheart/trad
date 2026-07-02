@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -34,6 +34,45 @@ from zservices.market_env.validation_report_utils import (
     _summarize_future_by_label,
     _summarize_shadow_candidate_validation_window,
 )
+
+if TYPE_CHECKING:
+    from zservices.market_env.validation_report_service import ValidationConfig
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _dict_list_or_empty(value: object) -> list[dict[str, Any]]:
+    return [dict(item) for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _numeric_profile_delta(
+    *,
+    left: dict[str, Any] | None,
+    right: dict[str, Any] | None,
+    keys: tuple[str, ...],
+) -> dict[str, Any]:
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key in keys:
+        left_value = _safe_float(left.get(key))
+        right_value = _safe_float(right.get(key))
+        out[key] = {
+            "left": left_value,
+            "right": right_value,
+            "delta_left_minus_right": (
+                float(left_value - right_value)
+                if left_value is not None and right_value is not None
+                else None
+            ),
+        }
+    return out
 
 
 def _low_volatility_proxy_remap_candidate(
@@ -119,7 +158,7 @@ def _build_low_volatility_bucket_taxonomy_review(
     aligned_proxy = proxy_low_vol.reindex(working.index).astype("object")
     working["_semantic_proxy_environment"] = aligned_proxy
     working["_taxonomy_class"] = [
-        _low_volatility_bucket_taxonomy_class(row, str(aligned_proxy.loc[idx]))
+        _low_volatility_bucket_taxonomy_class(row, str(aligned_proxy.at[idx]))
         for idx, row in working.iterrows()
     ]
     taxonomy_labels = working["_taxonomy_class"].astype("object")
@@ -173,15 +212,24 @@ def _build_low_volatility_bucket_taxonomy_review(
             }
         )
     working["_calendar_year"] = pd.to_datetime(working["trade_date"], errors="coerce").dt.year.astype("Int64")
-    for (year, class_name), group in working.dropna(subset=["_calendar_year"]).groupby(
+    for group_key, group in working.dropna(subset=["_calendar_year"]).groupby(
         ["_calendar_year", "_taxonomy_class"],
         dropna=False,
     ):
+        year_key: object
+        class_key: object
+        if isinstance(group_key, tuple):
+            year_key = group_key[0]
+            class_key = group_key[1] if len(group_key) > 1 else ""
+        else:
+            year_key = group_key
+            class_key = ""
+        year_int = _safe_float(year_key)
         group_index = group.index
         row: dict[str, Any] = {
             "period_type": "calendar_year",
-            "period": str(int(year)),
-            "class_name": str(class_name),
+            "period": str(int(year_int)) if year_int is not None else str(year_key),
+            "class_name": str(class_key),
             "sample_count": int(len(group)),
             "turn_overlap_rate": float(turn_overlap.loc[group_index].mean()) if len(group_index) else None,
             "low_confidence_rate": float(low_confidence.loc[group_index].mean()) if len(group_index) else None,
@@ -580,11 +628,7 @@ def _build_low_volatility_trend_down_neutral_boundary_review(
     report: dict[str, Any],
     config: ValidationConfig,
 ) -> dict[str, Any]:
-    source_trace = (
-        report.get("source_traceability_gap_review")
-        if isinstance(report.get("source_traceability_gap_review"), dict)
-        else {}
-    )
+    source_trace = _dict_or_empty(report.get("source_traceability_gap_review"))
     source_status = str(source_trace.get("status") or "")
     all_rows: list[dict[str, Any]] = []
     by_index: list[dict[str, Any]] = []
@@ -681,18 +725,12 @@ def _build_low_volatility_trend_down_neutral_boundary_review(
 def _build_low_volatility_boundary_feature_expression_review(
     report: dict[str, Any],
 ) -> dict[str, Any]:
-    boundary = (
-        report.get("low_volatility_trend_down_neutral_boundary_review")
-        if isinstance(report.get("low_volatility_trend_down_neutral_boundary_review"), dict)
-        else {}
-    )
-    rows = boundary.get("boundary_rows") if isinstance(boundary.get("boundary_rows"), list) else []
+    boundary = _dict_or_empty(report.get("low_volatility_trend_down_neutral_boundary_review"))
+    rows = _dict_list_or_empty(boundary.get("boundary_rows"))
     profile_by_family: dict[str, dict[str, Any]] = {}
     for row in rows:
-        if not isinstance(row, dict):
-            continue
         family = str(row.get("boundary_family") or "")
-        profile = row.get("profile") if isinstance(row.get("profile"), dict) else {}
+        profile = _dict_or_empty(row.get("profile"))
         if family and profile:
             profile_by_family[family] = profile
     down = profile_by_family.get("low_volatility_vs_trend_down")
@@ -790,28 +828,18 @@ def _build_low_volatility_boundary_feature_expression_review(
 def _build_low_volatility_trend_label_boundary_repair_plan_review(
     report: dict[str, Any],
 ) -> dict[str, Any]:
-    boundary = (
-        report.get("low_volatility_trend_down_neutral_boundary_review")
-        if isinstance(report.get("low_volatility_trend_down_neutral_boundary_review"), dict)
-        else {}
-    )
-    feature = (
-        report.get("low_volatility_boundary_feature_expression_review")
-        if isinstance(report.get("low_volatility_boundary_feature_expression_review"), dict)
-        else {}
-    )
-    boundary_rows = boundary.get("boundary_rows") if isinstance(boundary.get("boundary_rows"), list) else []
+    boundary = _dict_or_empty(report.get("low_volatility_trend_down_neutral_boundary_review"))
+    feature = _dict_or_empty(report.get("low_volatility_boundary_feature_expression_review"))
+    boundary_rows = _dict_list_or_empty(boundary.get("boundary_rows"))
     profile_by_family: dict[str, dict[str, Any]] = {}
     for row in boundary_rows:
-        if not isinstance(row, dict):
-            continue
         family = str(row.get("boundary_family") or "")
-        profile = row.get("profile") if isinstance(row.get("profile"), dict) else {}
+        profile = _dict_or_empty(row.get("profile"))
         if family:
             profile_by_family[family] = profile
 
-    down_profile = profile_by_family.get("low_volatility_vs_trend_down") or {}
-    neutral_profile = profile_by_family.get("low_volatility_vs_neutral") or {}
+    down_profile = _dict_or_empty(profile_by_family.get("low_volatility_vs_trend_down"))
+    neutral_profile = _dict_or_empty(profile_by_family.get("low_volatility_vs_neutral"))
     down_count = int(down_profile.get("sample_count") or 0)
     neutral_count = int(neutral_profile.get("sample_count") or 0)
     recommended_focus = str(feature.get("recommended_expression_focus") or "")
@@ -939,11 +967,7 @@ def _build_low_volatility_downtrend_boundary_shadow_replay_review(
     report: dict[str, Any],
     config: ValidationConfig,
 ) -> dict[str, Any]:
-    plan = (
-        report.get("low_volatility_trend_label_boundary_repair_plan_review")
-        if isinstance(report.get("low_volatility_trend_label_boundary_repair_plan_review"), dict)
-        else {}
-    )
+    plan = _dict_or_empty(report.get("low_volatility_trend_label_boundary_repair_plan_review"))
     rows: list[dict[str, Any]] = []
     for symbol, frame in frames_by_symbol.items():
         for row in _probability_boundary_rows_for_frame(
@@ -999,9 +1023,10 @@ def _build_low_volatility_downtrend_boundary_shadow_replay_review(
                     )
                 )
 
-    metrics = _metrics_by_candidate_id(full_summary.get("candidate_metrics") or [])
-    down = metrics.get("downtrend_low_volatility_boundary_readonly") or {}
-    neutral = metrics.get("rebound_or_calm_neutral_low_volatility_boundary_readonly") or {}
+    candidate_metrics = _dict_list_or_empty(full_summary.get("candidate_metrics"))
+    metrics = _metrics_by_candidate_id(candidate_metrics)
+    down = _dict_or_empty(metrics.get("downtrend_low_volatility_boundary_readonly"))
+    neutral = _dict_or_empty(metrics.get("rebound_or_calm_neutral_low_volatility_boundary_readonly"))
     down_ret = _safe_float(down.get("future_20d_return_mean"))
     neutral_ret = _safe_float(neutral.get("future_20d_return_mean"))
     down_dd = _safe_float(down.get("future_20d_max_drawdown_mean"))
@@ -1035,7 +1060,7 @@ def _build_low_volatility_downtrend_boundary_shadow_replay_review(
         "classification_uses_future_data": False,
         "future_fields_usage": "validation_only_not_classification",
         "row_count_total": int(len(rows)),
-        "candidate_metrics": full_summary.get("candidate_metrics") or [],
+        "candidate_metrics": candidate_metrics,
         "calendar_year_rows": calendar_year_rows,
         "recent_window_rows": recent_window_rows,
         "delta_summary": delta_summary,
@@ -1069,18 +1094,12 @@ def _build_low_volatility_downtrend_boundary_shadow_replay_review(
 def _build_low_volatility_downtrend_annual_reversal_rootcause_review(
     report: dict[str, Any],
 ) -> dict[str, Any]:
-    replay = (
-        report.get("low_volatility_downtrend_boundary_shadow_replay_review")
-        if isinstance(report.get("low_volatility_downtrend_boundary_shadow_replay_review"), dict)
-        else {}
-    )
+    replay = _dict_or_empty(report.get("low_volatility_downtrend_boundary_shadow_replay_review"))
     source_rows: list[dict[str, Any]] = []
-    for row in replay.get("calendar_year_rows") or []:
-        if isinstance(row, dict):
-            source_rows.append({**row, "source_scope": "calendar_year"})
-    for row in replay.get("recent_window_rows") or []:
-        if isinstance(row, dict):
-            source_rows.append({**row, "source_scope": "recent_window"})
+    for row in _dict_list_or_empty(replay.get("calendar_year_rows")):
+        source_rows.append({**row, "source_scope": "calendar_year"})
+    for row in _dict_list_or_empty(replay.get("recent_window_rows")):
+        source_rows.append({**row, "source_scope": "recent_window"})
 
     target_rows: list[dict[str, Any]] = []
     rootcause_counts: dict[str, int] = {}
@@ -1163,13 +1182,15 @@ def _build_low_volatility_downtrend_annual_reversal_rootcause_review(
             }
         )
 
-    reversal_rows = [
-        row
-        for row in target_rows
-        if "downtrend_mean_return_not_worse" in (row.get("rootcauses") or [])
-        or "downtrend_sample_too_sparse" in (row.get("rootcauses") or [])
-        or "candidate_direction_reversal_against_risk_hypothesis" in (row.get("rootcauses") or [])
-    ]
+    reversal_rows = []
+    for row in target_rows:
+        rootcauses = _list_or_empty(row.get("rootcauses"))
+        if (
+            "downtrend_mean_return_not_worse" in rootcauses
+            or "downtrend_sample_too_sparse" in rootcauses
+            or "candidate_direction_reversal_against_risk_hypothesis" in rootcauses
+        ):
+            reversal_rows.append(row)
     status = "annual_reversal_rootcause_observed" if reversal_rows else "no_material_reversal"
     if not target_rows:
         status = "no_replay_period_rows"
@@ -1234,7 +1255,9 @@ def _build_multi_index_low_volatility_boundary_confidence_review(
         if not isinstance(review, dict):
             continue
         rows.append({"index_symbol": str(symbol), **review})
-        for key, value in (review.get("semantic_proxy_distribution_within_boundary") or {}).items():
+        for key, value in _dict_or_empty(
+            review.get("semantic_proxy_distribution_within_boundary")
+        ).items():
             proxy_totals[str(key)] = int(proxy_totals.get(str(key), 0) + int(value or 0))
 
     sample_total = int(sum(int(row.get("sample_count") or 0) for row in rows))
@@ -1321,14 +1344,8 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
         taxonomy = mapping.get("low_volatility_bucket_taxonomy_review")
         if not isinstance(taxonomy, dict):
             continue
-        future_by_class = (
-            taxonomy.get("future_performance_by_taxonomy_class")
-            if isinstance(taxonomy.get("future_performance_by_taxonomy_class"), dict)
-            else {}
-        )
-        for period_row in taxonomy.get("calendar_year_stability") or []:
-            if not isinstance(period_row, dict):
-                continue
+        future_by_class = _dict_or_empty(taxonomy.get("future_performance_by_taxonomy_class"))
+        for period_row in _dict_list_or_empty(taxonomy.get("calendar_year_stability")):
             class_name = str(period_row.get("class_name") or "")
             period = str(period_row.get("period") or "")
             if not class_name or not period:
@@ -1364,13 +1381,11 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
                 if parsed is not None:
                     bucket[target].append(float(parsed))
         index_classes: list[dict[str, Any]] = []
-        for item in taxonomy.get("classes") or []:
-            if not isinstance(item, dict):
-                continue
+        for item in _dict_list_or_empty(taxonomy.get("classes")):
             class_name = str(item.get("class_name") or "")
             if not class_name:
                 continue
-            perf = future_by_class.get(class_name) if isinstance(future_by_class.get(class_name), dict) else {}
+            perf = _dict_or_empty(future_by_class.get(class_name))
             bucket = class_totals.setdefault(
                 class_name,
                 {
@@ -1425,9 +1440,7 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
                     "index_symbol": str(symbol),
                     "taxonomy_version": taxonomy.get("taxonomy_version"),
                     "sample_count": taxonomy.get("sample_count"),
-                    "dominant_class": (taxonomy.get("dominant_class") or {}).get("class_name")
-                    if isinstance(taxonomy.get("dominant_class"), dict)
-                    else None,
+                    "dominant_class": _dict_or_empty(taxonomy.get("dominant_class")).get("class_name"),
                     "classes": index_classes,
                 }
             )
@@ -1707,32 +1720,12 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
 
 
 def _build_low_volatility_label_governance_review(report: dict[str, Any]) -> dict[str, Any]:
-    boundary = (
-        report.get("low_volatility_boundary_confidence_review")
-        if isinstance(report.get("low_volatility_boundary_confidence_review"), dict)
-        else {}
-    )
-    taxonomy = (
-        report.get("low_volatility_taxonomy_consensus_review")
-        if isinstance(report.get("low_volatility_taxonomy_consensus_review"), dict)
-        else {}
-    )
-    confidence = (
-        report.get("confidence_system_review")
-        if isinstance(report.get("confidence_system_review"), dict)
-        else {}
-    )
-    weak = (
-        report.get("weak_supervision_label_candidate_review")
-        if isinstance(report.get("weak_supervision_label_candidate_review"), dict)
-        else {}
-    )
-    paired = (
-        report.get("market_env_label_candidate_paired_review")
-        if isinstance(report.get("market_env_label_candidate_paired_review"), dict)
-        else {}
-    )
-    summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
+    boundary = _dict_or_empty(report.get("low_volatility_boundary_confidence_review"))
+    taxonomy = _dict_or_empty(report.get("low_volatility_taxonomy_consensus_review"))
+    confidence = _dict_or_empty(report.get("confidence_system_review"))
+    weak = _dict_or_empty(report.get("weak_supervision_label_candidate_review"))
+    paired = _dict_or_empty(report.get("market_env_label_candidate_paired_review"))
+    summary = _dict_or_empty(report.get("summary"))
     boundary_uncertain_share = _safe_float(boundary.get("boundary_uncertain_share"))
     true_low_share = _safe_float(boundary.get("true_low_volatility_share"))
     low_confidence_share = _safe_float(boundary.get("low_confidence_share"))
@@ -1858,29 +1851,11 @@ def _build_low_volatility_label_governance_review(report: dict[str, Any]) -> dic
 
 
 def _build_low_volatility_rebuild_candidate_spec_review(report: dict[str, Any]) -> dict[str, Any]:
-    boundary = (
-        report.get("low_volatility_boundary_confidence_review")
-        if isinstance(report.get("low_volatility_boundary_confidence_review"), dict)
-        else {}
-    )
-    taxonomy = (
-        report.get("low_volatility_taxonomy_consensus_review")
-        if isinstance(report.get("low_volatility_taxonomy_consensus_review"), dict)
-        else {}
-    )
-    governance = (
-        report.get("low_volatility_label_governance_review")
-        if isinstance(report.get("low_volatility_label_governance_review"), dict)
-        else {}
-    )
-    confidence = (
-        report.get("confidence_system_review")
-        if isinstance(report.get("confidence_system_review"), dict)
-        else {}
-    )
-    source_evidence = (
-        governance.get("source_evidence") if isinstance(governance.get("source_evidence"), dict) else {}
-    )
+    boundary = _dict_or_empty(report.get("low_volatility_boundary_confidence_review"))
+    taxonomy = _dict_or_empty(report.get("low_volatility_taxonomy_consensus_review"))
+    governance = _dict_or_empty(report.get("low_volatility_label_governance_review"))
+    confidence = _dict_or_empty(report.get("confidence_system_review"))
+    source_evidence = _dict_or_empty(governance.get("source_evidence"))
     boundary_uncertain_share = _safe_float(source_evidence.get("boundary_uncertain_share"))
     true_low_share = _safe_float(source_evidence.get("true_low_volatility_share"))
     low_confidence_share = _safe_float(source_evidence.get("low_confidence_share"))
@@ -2078,11 +2053,7 @@ def _build_low_volatility_shadow_candidate_daily_rows_review(
     report: dict[str, Any],
     config: ValidationConfig,
 ) -> dict[str, Any]:
-    spec = (
-        report.get("low_volatility_rebuild_candidate_spec_review")
-        if isinstance(report.get("low_volatility_rebuild_candidate_spec_review"), dict)
-        else {}
-    )
+    spec = _dict_or_empty(report.get("low_volatility_rebuild_candidate_spec_review"))
     candidate_label_version = str(
         spec.get("candidate_label_version_draft")
         or "market_env_low_volatility_rebuild_candidate_v1_readonly"
@@ -2126,19 +2097,20 @@ def _build_low_volatility_shadow_candidate_daily_rows_review(
         symbol_rows: list[dict[str, Any]] = []
         symbol_labels = pd.Series(index=working.index, dtype=object)
         for idx, row in working.loc[low_vol_mask].iterrows():
-            proxy_label = str(proxy.loc[idx])
+            proxy_label = str(proxy.at[idx])
             taxonomy_class = _low_volatility_bucket_taxonomy_class(row, proxy_label)
-            confidence_value = _safe_float(confidence.loc[idx])
+            confidence_value = _safe_float(confidence.at[idx])
             is_low_confidence = bool(
                 confidence_value is not None
                 and confidence_value < float(config.low_confidence_threshold)
             )
-            is_medium_volatility = str(volatility_state.loc[idx]) == "medium"
+            volatility_label = str(volatility_state.at[idx])
+            is_medium_volatility = volatility_label == "medium"
             is_semantic_mismatch = proxy_label != "low_volatility"
-            is_turn_overlap = bool(turn_overlap.loc[idx])
+            is_turn_overlap = bool(turn_overlap.at[idx])
             true_low = bool(
                 proxy_label == "low_volatility"
-                and str(volatility_state.loc[idx]) == "low"
+                and volatility_label == "low"
                 and not is_low_confidence
             )
             reason_codes: list[str] = []
@@ -2160,12 +2132,16 @@ def _build_low_volatility_shadow_candidate_daily_rows_review(
                 candidate_label = "low_volatility_boundary_uncertain_readonly_candidate"
                 if not reason_codes:
                     reason_codes.append("residual_low_volatility_boundary")
-            symbol_labels.loc[idx] = candidate_label
+            symbol_labels.at[idx] = candidate_label
+            trade_date_value = row.get("trade_date")
+            trade_date_text = (
+                str(pd.Timestamp(trade_date_value).date())
+                if trade_date_value is not None and not pd.isna(trade_date_value)
+                else ""
+            )
             daily_row = {
                 "index_symbol": str(symbol),
-                "trade_date": str(pd.Timestamp(row.get("trade_date")).date())
-                if not pd.isna(row.get("trade_date"))
-                else "",
+                "trade_date": trade_date_text,
                 "current_probability_top1_label": _normalize_env_label(
                     row.get("probability_top1_label")
                 ),
@@ -2174,7 +2150,7 @@ def _build_low_volatility_shadow_candidate_daily_rows_review(
                 "taxonomy_class": taxonomy_class,
                 "market_env_confidence": confidence_value,
                 "low_confidence": is_low_confidence,
-                "market_volatility_state": str(volatility_state.loc[idx]),
+                "market_volatility_state": volatility_label,
                 "market_trend_direction": str(row.get("market_trend_direction") or "unknown"),
                 "turn_overlap": is_turn_overlap,
                 "reason_codes": reason_codes,
@@ -2275,8 +2251,8 @@ def _build_low_volatility_shadow_candidate_daily_rows_review(
 def _build_low_volatility_shadow_candidate_history_validation_review(
     daily_rows_review: dict[str, Any],
 ) -> dict[str, Any]:
-    rows = daily_rows_review.get("rows") if isinstance(daily_rows_review.get("rows"), list) else []
-    frame = _shadow_candidate_rows_to_frame([row for row in rows if isinstance(row, dict)])
+    rows = _dict_list_or_empty(daily_rows_review.get("rows"))
+    frame = _shadow_candidate_rows_to_frame(rows)
     base_must_not = [
         "market_env_training_target_change",
         "rl_observation_change",
@@ -2338,10 +2314,11 @@ def _build_low_volatility_shadow_candidate_history_validation_review(
     working = frame.copy()
     working["_calendar_year"] = working["trade_date"].dt.year.astype("Int64")
     for year, group in working.dropna(subset=["_calendar_year"]).groupby("_calendar_year"):
+        year_int = _safe_float(year)
         calendar_year_rows.append(
             _summarize_shadow_candidate_validation_window(
                 frame=group,
-                window_id=str(int(year)),
+                window_id=str(int(year_int)) if year_int is not None else str(year),
                 window_type="calendar_year",
             )
         )
@@ -2356,7 +2333,7 @@ def _build_low_volatility_shadow_candidate_history_validation_review(
     ]
     full_metrics = {
         str(item.get("shadow_candidate_label")): item
-        for item in (windows[0].get("candidate_metrics") or [])
+        for item in _dict_list_or_empty(windows[0].get("candidate_metrics"))
         if isinstance(item, dict)
     }
     true_metrics = full_metrics.get("true_low_volatility_readonly_candidate", {})

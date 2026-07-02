@@ -15,7 +15,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -77,6 +77,10 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _append_history(history_dir: Path, payload: dict[str, Any], *, max_keep: int) -> str:
     history_dir.mkdir(parents=True, exist_ok=True)
     run_id = str(payload.get("run_id") or uuid.uuid4().hex[:12])
@@ -91,8 +95,8 @@ def _append_history(history_dir: Path, payload: dict[str, Any], *, max_keep: int
 
 
 def _extract_feature_profile(payload: dict[str, Any]) -> str | None:
-    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
-    contract = inputs.get("feature_contract") if isinstance(inputs.get("feature_contract"), dict) else {}
+    inputs = _dict_or_empty(payload.get("inputs"))
+    contract = _dict_or_empty(inputs.get("feature_contract"))
     profile = str(contract.get("feature_profile") or "").strip()
     return profile or None
 
@@ -126,7 +130,14 @@ def _to_float(value: object) -> float | None:
     try:
         if value is None:
             return None
-        out = float(value)
+        if isinstance(value, str):
+            out = float(value)
+        elif isinstance(value, SupportsFloat):
+            out = float(value)
+        elif isinstance(value, SupportsIndex):
+            out = float(value)
+        else:
+            return None
         if not math.isfinite(out):
             return None
         return float(out)
@@ -149,21 +160,21 @@ def _build_per_index_comparison(
     left_profile: str,
     right_profile: str,
 ) -> dict[str, Any]:
-    left_map = left_payload.get("by_index_symbol") if isinstance(left_payload.get("by_index_symbol"), dict) else {}
-    right_map = right_payload.get("by_index_symbol") if isinstance(right_payload.get("by_index_symbol"), dict) else {}
+    left_map = _dict_or_empty(left_payload.get("by_index_symbol"))
+    right_map = _dict_or_empty(right_payload.get("by_index_symbol"))
     shared_symbols = sorted(set(left_map.keys()) & set(right_map.keys()))
     out: dict[str, Any] = {}
     for symbol in shared_symbols:
-        left_item = left_map.get(symbol) if isinstance(left_map.get(symbol), dict) else {}
-        right_item = right_map.get(symbol) if isinstance(right_map.get(symbol), dict) else {}
-        left_sem = (left_item.get("semantic_proxy") or {}) if isinstance(left_item.get("semantic_proxy"), dict) else {}
-        right_sem = (right_item.get("semantic_proxy") or {}) if isinstance(right_item.get("semantic_proxy"), dict) else {}
-        left_turn = (left_item.get("turning_points") or {}) if isinstance(left_item.get("turning_points"), dict) else {}
-        right_turn = (right_item.get("turning_points") or {}) if isinstance(right_item.get("turning_points"), dict) else {}
-        left_low = (left_item.get("low_confidence") or {}) if isinstance(left_item.get("low_confidence"), dict) else {}
-        right_low = (right_item.get("low_confidence") or {}) if isinstance(right_item.get("low_confidence"), dict) else {}
-        left_stability = (left_item.get("stability") or {}) if isinstance(left_item.get("stability"), dict) else {}
-        right_stability = (right_item.get("stability") or {}) if isinstance(right_item.get("stability"), dict) else {}
+        left_item = _dict_or_empty(left_map.get(symbol))
+        right_item = _dict_or_empty(right_map.get(symbol))
+        left_sem = _dict_or_empty(left_item.get("semantic_proxy"))
+        right_sem = _dict_or_empty(right_item.get("semantic_proxy"))
+        left_turn = _dict_or_empty(left_item.get("turning_points"))
+        right_turn = _dict_or_empty(right_item.get("turning_points"))
+        left_low = _dict_or_empty(left_item.get("low_confidence"))
+        right_low = _dict_or_empty(right_item.get("low_confidence"))
+        left_stability = _dict_or_empty(left_item.get("stability"))
+        right_stability = _dict_or_empty(right_item.get("stability"))
         out[str(symbol)] = {
             "left_profile": {
                 "profile": str(left_profile),
@@ -189,7 +200,7 @@ def _build_per_index_comparison(
     semantic_better: list[str] = []
     low_conf_worse: list[str] = []
     for sym, payload in out.items():
-        delta = payload.get("delta_right_minus_left") if isinstance(payload.get("delta_right_minus_left"), dict) else {}
+        delta = _dict_or_empty(payload.get("delta_right_minus_left"))
         semantic_delta = _to_float(delta.get("semantic_agreement_rate"))
         low_conf_delta = _to_float(delta.get("low_confidence_rate"))
         if semantic_delta is not None and semantic_delta > 0.0:
@@ -208,7 +219,7 @@ def _build_per_index_comparison(
 
 
 def _aggregate_future_stats(payload: dict[str, Any]) -> dict[str, Any]:
-    by_index = payload.get("by_index_symbol") if isinstance(payload.get("by_index_symbol"), dict) else {}
+    by_index = _dict_or_empty(payload.get("by_index_symbol"))
     acc: dict[str, dict[str, float]] = {}
     counts: dict[str, int] = {}
     horizons = (5, 10, 20)
@@ -216,7 +227,7 @@ def _aggregate_future_stats(payload: dict[str, Any]) -> dict[str, Any]:
     for item in by_index.values():
         if not isinstance(item, dict):
             continue
-        future = item.get("future_performance_by_environment") if isinstance(item.get("future_performance_by_environment"), dict) else {}
+        future = _dict_or_empty(item.get("future_performance_by_environment"))
         for env, env_payload in future.items():
             if not isinstance(env_payload, dict):
                 continue
@@ -255,8 +266,8 @@ def _build_future_stratification_comparison(
     horizons = (5, 10, 20)
     compared: dict[str, Any] = {}
     for env in shared_envs:
-        left_env = left_agg.get(env) if isinstance(left_agg.get(env), dict) else {}
-        right_env = right_agg.get(env) if isinstance(right_agg.get(env), dict) else {}
+        left_env = _dict_or_empty(left_agg.get(env))
+        right_env = _dict_or_empty(right_agg.get(env))
         delta: dict[str, Any] = {}
         for horizon in horizons:
             for metric in ("return_mean", "max_drawdown_mean", "volatility_mean"):
@@ -298,13 +309,13 @@ def _load_registry_versions() -> dict[str, Any]:
 
 
 def _build_cluster_quality_entry(report_payload: dict[str, Any], registry_versions: dict[str, Any]) -> dict[str, Any]:
-    inputs = report_payload.get("inputs") if isinstance(report_payload.get("inputs"), dict) else {}
-    feature_contract = inputs.get("feature_contract") if isinstance(inputs.get("feature_contract"), dict) else {}
+    inputs = _dict_or_empty(report_payload.get("inputs"))
+    feature_contract = _dict_or_empty(inputs.get("feature_contract"))
     version_id = str(feature_contract.get("model_version_id") or inputs.get("daily_facts_model_version_id") or "").strip()
-    version_payload = registry_versions.get(version_id) if isinstance(registry_versions.get(version_id), dict) else {}
-    performance = version_payload.get("performance_metrics") if isinstance(version_payload.get("performance_metrics"), dict) else {}
-    metrics = performance.get("metrics") if isinstance(performance.get("metrics"), dict) else {}
-    cluster_stats = performance.get("cluster_stats") if isinstance(performance.get("cluster_stats"), dict) else {}
+    version_payload = _dict_or_empty(registry_versions.get(version_id))
+    performance = _dict_or_empty(version_payload.get("performance_metrics"))
+    metrics = _dict_or_empty(performance.get("metrics"))
+    cluster_stats = _dict_or_empty(performance.get("cluster_stats"))
     return {
         "version_id": version_id or None,
         "feature_profile": _extract_feature_profile(report_payload),
@@ -447,7 +458,7 @@ def _build_feature_rows_for_symbol(
         if window.empty or len(window) < 20:
             continue
         features = engineer.extract_all_features(window)
-        row = {"trade_date": pd.Timestamp(index_df["trade_date"].iloc[idx]).date().isoformat()}
+        row: dict[str, str | float] = {"trade_date": pd.Timestamp(index_df["trade_date"].iloc[idx]).date().isoformat()}
         for name in feature_names:
             row[str(name)] = float(getattr(features, str(name), 0.0) or 0.0)
         rows.append(row)
@@ -459,8 +470,8 @@ def _build_feature_ablation_comparison(
     *,
     config: RootcauseConfig,
 ) -> dict[str, Any]:
-    inputs = right_payload.get("inputs") if isinstance(right_payload.get("inputs"), dict) else {}
-    feature_contract = inputs.get("feature_contract") if isinstance(inputs.get("feature_contract"), dict) else {}
+    inputs = _dict_or_empty(right_payload.get("inputs"))
+    feature_contract = _dict_or_empty(inputs.get("feature_contract"))
     version_id = str(feature_contract.get("model_version_id") or inputs.get("daily_facts_model_version_id") or "").strip()
     model_path = str(feature_contract.get("scaler_source") or "").replace("missing:", "")
     if not version_id or not model_path or not Path(model_path).exists():
@@ -476,7 +487,7 @@ def _build_feature_ablation_comparison(
     model.load_model(str(model_path))
     lookback_days = int(inputs.get("daily_facts_lookback_days") or 120)
     validation_cfg = ValidationConfig(low_confidence_threshold=float(config.low_confidence_threshold))
-    by_index = right_payload.get("by_index_symbol") if isinstance(right_payload.get("by_index_symbol"), dict) else {}
+    by_index = _dict_or_empty(right_payload.get("by_index_symbol"))
 
     baseline_rows: list[dict[str, Any]] = []
     sanitization_reports: list[dict[str, Any]] = []
@@ -625,7 +636,7 @@ def _build_recommendations(
     feature_ablation_comparison: dict[str, Any],
 ) -> list[dict[str, Any]]:
     recommendations: list[dict[str, Any]] = []
-    summary = per_index_comparison.get("summary") if isinstance(per_index_comparison.get("summary"), dict) else {}
+    summary = _dict_or_empty(per_index_comparison.get("summary"))
     low_conf_worse = (
         summary.get("right_profile_low_confidence_worse_symbols")
         if isinstance(summary.get("right_profile_low_confidence_worse_symbols"), list)
@@ -639,7 +650,7 @@ def _build_recommendations(
                 "reason": f"当前 `V4` 在这些指数上低置信明显更差：{', '.join(map(str, low_conf_worse))}；先确认是否由特定指数拖累总体均值。",
             }
         )
-    delta = cluster_quality_comparison.get("delta_right_minus_left") if isinstance(cluster_quality_comparison.get("delta_right_minus_left"), dict) else {}
+    delta = _dict_or_empty(cluster_quality_comparison.get("delta_right_minus_left"))
     silhouette_delta = _to_float(delta.get("silhouette_score"))
     if silhouette_delta is not None and silhouette_delta < 0.0:
         recommendations.append(

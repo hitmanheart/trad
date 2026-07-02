@@ -17,6 +17,40 @@ from zservices.market_env.validation_report_utils import (
 )
 
 
+def _dict_or_empty(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _numeric_dropna(frame: pd.DataFrame, column: str) -> pd.Series:
+    if column not in frame.columns:
+        return pd.Series(dtype="float64")
+    return pd.to_numeric(frame[column], errors="coerce").dropna()
+
+
+def _safe_float_values(rows: list[dict[str, Any]], column: str) -> list[float]:
+    return [
+        value
+        for row in rows
+        if (value := _safe_float(row.get(column))) is not None
+    ]
+
+
+def _string_list(value: object) -> list[str]:
+    if not isinstance(value, (list, tuple, set)):
+        return []
+    return [str(item) for item in value]
+
+
+def _metric_gap(value: float | None, *, target: float, higher_is_better: bool) -> float | None:
+    if value is None:
+        return None
+    if higher_is_better:
+        return max(0.0, min(1.0, (float(target) - float(value)) / max(float(target), 1e-9)))
+    return max(0.0, min(1.0, float(value) / max(float(target), 1e-9)))
+
+
 def _axis_priority_level(gap_score: float | None) -> str:
     if gap_score is None:
         return "evidence_gap"
@@ -67,8 +101,8 @@ def _summarize_location_axis_bucket_frame(
             "index_symbol": index_symbol,
             "sample_count": 0,
         }
-    ret_20 = pd.to_numeric(frame.get("future_20d_return"), errors="coerce").dropna()
-    dd_20 = pd.to_numeric(frame.get("future_20d_max_drawdown"), errors="coerce").dropna()
+    ret_20 = _numeric_dropna(frame, "future_20d_return")
+    dd_20 = _numeric_dropna(frame, "future_20d_max_drawdown")
     return {
         "bucket_id": str(bucket_id),
         "index_symbol": index_symbol,
@@ -134,10 +168,10 @@ def _location_axis_target_vs_rest_row(
         }
     target = frame[frame["location_axis_bucket"] == target_bucket_id]
     rest = frame[frame["location_axis_bucket"] != target_bucket_id]
-    target_ret = pd.to_numeric(target.get("future_20d_return"), errors="coerce").dropna()
-    rest_ret = pd.to_numeric(rest.get("future_20d_return"), errors="coerce").dropna()
-    target_dd = pd.to_numeric(target.get("future_20d_max_drawdown"), errors="coerce").dropna()
-    rest_dd = pd.to_numeric(rest.get("future_20d_max_drawdown"), errors="coerce").dropna()
+    target_ret = _numeric_dropna(target, "future_20d_return")
+    rest_ret = _numeric_dropna(rest, "future_20d_return")
+    target_dd = _numeric_dropna(target, "future_20d_max_drawdown")
+    rest_dd = _numeric_dropna(rest, "future_20d_max_drawdown")
     target_ret_mean = float(target_ret.mean()) if not target_ret.empty else None
     rest_ret_mean = float(rest_ret.mean()) if not rest_ret.empty else None
     target_dd_mean = float(target_dd.mean()) if not target_dd.empty else None
@@ -356,16 +390,11 @@ def _build_location_axis_standalone_validation_review(
         if int(row.get("sample_count") or 0) >= 40
         and _safe_float(row.get("future_20d_return_validation_only_mean")) is not None
     ]
-    return_values = [
-        float(row.get("future_20d_return_validation_only_mean"))
-        for row in rows_with_return
-        if _safe_float(row.get("future_20d_return_validation_only_mean")) is not None
-    ]
-    drawdown_values = [
-        float(row.get("future_20d_max_drawdown_validation_only_mean"))
-        for row in rows_with_return
-        if _safe_float(row.get("future_20d_max_drawdown_validation_only_mean")) is not None
-    ]
+    return_values = _safe_float_values(rows_with_return, "future_20d_return_validation_only_mean")
+    drawdown_values = _safe_float_values(
+        rows_with_return,
+        "future_20d_max_drawdown_validation_only_mean",
+    )
     return_spread = (
         float(max(return_values) - min(return_values)) if len(return_values) >= 2 else None
     )
@@ -426,37 +455,12 @@ def _build_location_axis_standalone_validation_review(
 
 
 def _build_market_env_axis_accuracy_priority_review(report: dict[str, Any]) -> dict[str, Any]:
-    summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
-    transition = (
-        report.get("transition_axis_weak_label_review")
-        if isinstance(report.get("transition_axis_weak_label_review"), dict)
-        else {}
-    )
-    confidence = (
-        report.get("confidence_system_review")
-        if isinstance(report.get("confidence_system_review"), dict)
-        else {}
-    )
-    transition = (
-        report.get("transition_axis_weak_label_review")
-        if isinstance(report.get("transition_axis_weak_label_review"), dict)
-        else {}
-    )
-    axis_consensus = (
-        report.get("multi_index_axis_consensus_review")
-        if isinstance(report.get("multi_index_axis_consensus_review"), dict)
-        else {}
-    )
-    location_review = (
-        report.get("location_axis_standalone_validation_review")
-        if isinstance(report.get("location_axis_standalone_validation_review"), dict)
-        else {}
-    )
-    location_stability = (
-        location_review.get("stability_read")
-        if isinstance(location_review.get("stability_read"), dict)
-        else {}
-    )
+    summary = _dict_or_empty(report.get("summary"))
+    transition = _dict_or_empty(report.get("transition_axis_weak_label_review"))
+    confidence = _dict_or_empty(report.get("confidence_system_review"))
+    axis_consensus = _dict_or_empty(report.get("multi_index_axis_consensus_review"))
+    location_review = _dict_or_empty(report.get("location_axis_standalone_validation_review"))
+    location_stability = _dict_or_empty(location_review.get("stability_read"))
 
     semantic_agreement = _safe_float(summary.get("semantic_agreement_rate_mean"))
     turn_capture = _safe_float(summary.get("turn_capture_rate_mean"))
@@ -476,7 +480,7 @@ def _build_market_env_axis_accuracy_priority_review(report: dict[str, Any]) -> d
     location_stable_across_index = bool(location_stability.get("stable_across_index"))
     location_stable_across_year = bool(location_stability.get("stable_across_year"))
     location_blockers = (
-        list(location_stability.get("blocker_reasons") or [])
+        _string_list(location_stability.get("blocker_reasons"))
         if location_has_validation and location_stable_across_index and location_stable_across_year
         else ["by_index_and_year_location_stability_missing"]
         if location_has_validation
@@ -660,7 +664,10 @@ def _build_market_env_axis_accuracy_priority_review(report: dict[str, Any]) -> d
         str(row.get("axis_id"))
         for row in sorted(
             axis_rows,
-            key=lambda item: (-float(item.get("gap_score") or 0.0), str(item.get("axis_id") or "")),
+            key=lambda item: (
+                -(_safe_float(item.get("gap_score")) or 0.0),
+                str(item.get("axis_id") or ""),
+            ),
         )
     ]
     return {
@@ -694,6 +701,11 @@ def _build_market_env_axis_accuracy_priority_review(report: dict[str, Any]) -> d
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_dict_or_empty",
+    "_numeric_dropna",
+    "_safe_float_values",
+    "_string_list",
+    "_metric_gap",
     "_axis_priority_level",
     "_axis_readiness_from_gap",
     "_location_axis_bucket",

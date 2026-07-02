@@ -66,15 +66,19 @@ def run_scheduled_sector_env_training_job(
     }
 
     model_version_id = f"sector_env_calibration_{datetime.utcnow().strftime('%Y%m%d_%H%M%S_%f')}_{os.getpid()}"
+    created_at_utc = _utc_now_iso()
+    data_start_date = str(frame.index.min().date()) if len(frame.index) else ""
+    data_end_date = str(frame.index.max().date()) if len(frame.index) else ""
+    summary_rows = int(len(frame))
     payload = {
         "job_id": model_version_id,
         "status": "completed",
         "trigger_source": str(trigger_source),
-        "created_at_utc": _utc_now_iso(),
-        "data_start_date": str(frame.index.min().date()) if len(frame.index) else "",
-        "data_end_date": str(frame.index.max().date()) if len(frame.index) else "",
+        "created_at_utc": created_at_utc,
+        "data_start_date": data_start_date,
+        "data_end_date": data_end_date,
         "window_days": int(window_days),
-        "summary_rows": int(len(frame)),
+        "summary_rows": summary_rows,
         "calibration": calibration,
         "metadata": meta,
     }
@@ -90,7 +94,7 @@ def run_scheduled_sector_env_training_job(
             {
                 "model_version_id": model_version_id,
                 "artifact_path": str(payload_path).replace("\\", "/"),
-                "created_at_utc": payload["created_at_utc"],
+                "created_at_utc": created_at_utc,
                 "ready": True,
                 "status": "ready",
                 "reason": "",
@@ -113,10 +117,10 @@ def run_scheduled_sector_env_training_job(
     history.append(
         {
             "model_version_id": model_version_id,
-            "created_at_utc": payload["created_at_utc"],
-            "data_start_date": payload["data_start_date"],
-            "data_end_date": payload["data_end_date"],
-            "summary_rows": int(payload["summary_rows"]),
+            "created_at_utc": created_at_utc,
+            "data_start_date": data_start_date,
+            "data_end_date": data_end_date,
+            "summary_rows": summary_rows,
         }
     )
     history = history[-100:]

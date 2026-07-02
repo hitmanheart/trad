@@ -620,10 +620,8 @@ def _evaluate_turn_points(
         nearest_predicted: pd.Timestamp | None = None
         nearest_delta_days: int | None = None
         if predicted:
-            for pred_date in predicted:
-                if nearest_predicted is None:
-                    nearest_predicted = pred_date
-                    continue
+            nearest_predicted = predicted[0]
+            for pred_date in predicted[1:]:
                 if abs(pred_date - actual_date) < abs(nearest_predicted - actual_date):
                     nearest_predicted = pred_date
             nearest_delta_days = int(abs(nearest_predicted - actual_date).days)

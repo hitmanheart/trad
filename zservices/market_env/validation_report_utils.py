@@ -21,6 +21,7 @@ RUNTIME_DIR = Path("runtime_data")
 INDEX_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "index" / "daily"
 MARKET_ENV_DAILY_FACTS_LAST_PATH = Path("runtime_data") / "market_env_daily_facts_last.json"
 MARKET_BREADTH_DAILY_LAST_PATH = RUNTIME_DIR / "market_breadth_daily_last.json"
+MARKET_BREADTH_DAILY_HISTORY_DIR = RUNTIME_DIR / "market_breadth_daily_history"
 SECTOR_ENV_VALIDATION_LAST_PATH = RUNTIME_DIR / "sector_env_validation_last.json"
 _UP_ENVS = {"bull_market", "trend_up"}
 _DOWN_ENVS = {"bear_market", "trend_down"}
@@ -51,6 +52,8 @@ def _load_json(path: Path) -> dict[str, Any] | None:
 def _safe_float(value: object) -> float | None:
     try:
         if value is None:
+            return None
+        if not isinstance(value, (str, bytes, bytearray, int, float, np.integer, np.floating)):
             return None
         out = float(value)
         if not math.isfinite(out):
@@ -332,6 +335,17 @@ def _mean_probability_distribution(frame: pd.DataFrame) -> dict[str, float] | No
     return {label: float(value / count) for label, value in sums.items()}
 
 
+def _probability_distribution_column(frame: pd.DataFrame) -> str | None:
+    for column in (
+        "market_env_probability_distribution_json",
+        "market_env_probability_distribution",
+        "probability_distribution",
+    ):
+        if column in frame.columns:
+            return column
+    return None
+
+
 def _parse_probability_distribution(value: object) -> dict[str, float] | None:
     raw = value
     if isinstance(value, str):
@@ -357,8 +371,11 @@ def _parse_probability_distribution(value: object) -> dict[str, float] | None:
 
 
 def _mean_metric(rows: list[dict[str, Any]], key: str) -> float | None:
-    values = [_safe_float(row.get(key)) for row in rows]
-    values = [float(value) for value in values if value is not None]
+    values: list[float] = []
+    for row in rows:
+        value = _safe_float(row.get(key))
+        if value is not None:
+            values.append(float(value))
     return float(np.mean(values)) if values else None
 
 
@@ -370,7 +387,11 @@ def _shadow_candidate_rows_to_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame()
     frame = pd.DataFrame(rows)
-    frame["trade_date"] = pd.to_datetime(frame.get("trade_date"), errors="coerce")
+    frame["trade_date"] = (
+        pd.to_datetime(frame["trade_date"], errors="coerce")
+        if "trade_date" in frame.columns
+        else pd.NaT
+    )
     for column in (
         "future_5d_return_validation_only",
         "future_20d_return_validation_only",
@@ -387,7 +408,8 @@ def _shadow_candidate_rows_to_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
 
 
 def _candidate_metric_from_summary(summary: dict[str, Any], candidate_id: str) -> dict[str, Any]:
-    metrics = summary.get("candidate_metrics") if isinstance(summary.get("candidate_metrics"), list) else []
+    raw_metrics = summary.get("candidate_metrics")
+    metrics = raw_metrics if isinstance(raw_metrics, list) else []
     for row in metrics:
         if isinstance(row, dict) and str(row.get("shadow_candidate_id") or "") == candidate_id:
             return row
@@ -396,6 +418,12 @@ def _candidate_metric_from_summary(summary: dict[str, Any], candidate_id: str) -
 
 def _metrics_by_candidate_id(metrics_rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {str(row.get("shadow_candidate_id") or ""): row for row in metrics_rows if isinstance(row, dict)}
+
+
+def _numeric_column_or_empty(frame: pd.DataFrame, column: str) -> pd.Series:
+    if column not in frame.columns:
+        return pd.Series(dtype=float)
+    return pd.to_numeric(frame[column], errors="coerce").dropna()
 
 
 def _summarize_shadow_candidate_validation_window(
@@ -416,9 +444,9 @@ def _summarize_shadow_candidate_validation_window(
         }
     rows: list[dict[str, Any]] = []
     for label, group in frame.groupby("shadow_candidate_label", dropna=False):
-        ret_5 = pd.to_numeric(group.get("future_5d_return_validation_only"), errors="coerce").dropna()
-        ret_20 = pd.to_numeric(group.get("future_20d_return_validation_only"), errors="coerce").dropna()
-        dd_20 = pd.to_numeric(group.get("future_20d_max_drawdown_validation_only"), errors="coerce").dropna()
+        ret_5 = _numeric_column_or_empty(group, "future_5d_return_validation_only")
+        ret_20 = _numeric_column_or_empty(group, "future_20d_return_validation_only")
+        dd_20 = _numeric_column_or_empty(group, "future_20d_max_drawdown_validation_only")
         rows.append(
             {
                 "shadow_candidate_label": str(label),
