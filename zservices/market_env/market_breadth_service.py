@@ -14,7 +14,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import pandas as pd
 
@@ -63,6 +63,35 @@ def _utc_now_iso() -> str:
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _safe_float(value: object) -> float | None:
+    if value is None:
+        return None
+    if not isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if pd.isna(parsed):
+        return None
+    return parsed
+
+
+def _numeric_series(frame: pd.DataFrame, column: str) -> pd.Series:
+    if column not in frame.columns:
+        return pd.Series(dtype="float64")
+    return pd.to_numeric(frame[column], errors="coerce")
+
+
+def _date_text(value: object) -> str:
+    if value is None:
+        return ""
+    try:
+        return str(pd.Timestamp(str(value)).date())
+    except (TypeError, ValueError):
+        return ""
 
 
 def _parse_snapshot_date(path: Path) -> str | None:
@@ -194,7 +223,7 @@ def _load_market_env_direction(
         "status": "ready",
         "direction": _normalize_direction(row.get("market_trend_direction")),
         "raw_direction": str(row.get("market_trend_direction") or ""),
-        "resolved_trade_date": str(pd.Timestamp(row.get("trade_date")).date()),
+        "resolved_trade_date": _date_text(row.get("trade_date")),
         "index_symbol": str(index_symbol),
         "path": str(path).replace("\\", "/"),
     }
@@ -333,8 +362,9 @@ def generate_market_breadth_daily_report(
     frame = pd.DataFrame(rows).sort_values("source_trade_date").reset_index(drop=True)
     for window in cfg.rolling_windows:
         frame[f"breadth_{window}d_avg"] = pd.to_numeric(frame["breadth"], errors="coerce").rolling(window, min_periods=1).mean()
-    frame["breadth_3d_trend"] = pd.to_numeric(frame["breadth"], errors="coerce") - pd.to_numeric(frame.get("breadth_3d_avg"), errors="coerce")
-    frame["breadth_5d_trend"] = pd.to_numeric(frame["breadth"], errors="coerce") - pd.to_numeric(frame.get("breadth_5d_avg"), errors="coerce")
+    breadth_series = _numeric_series(frame, "breadth")
+    frame["breadth_3d_trend"] = breadth_series - _numeric_series(frame, "breadth_3d_avg")
+    frame["breadth_5d_trend"] = breadth_series - _numeric_series(frame, "breadth_5d_avg")
 
     latest = frame.iloc[-1].to_dict()
     source_path = Path(str(latest.get("source_snapshot_path")))
@@ -343,9 +373,15 @@ def generate_market_breadth_daily_report(
     status = "ready" if valid_count >= int(cfg.min_valid_symbols) else "partial"
     reason = "" if status == "ready" else "valid_symbol_count_below_minimum"
 
-    breadth_value = latest.get("breadth")
-    trend_value = latest.get("breadth_3d_trend")
-    stock_direction = _direction_from_breadth(None if pd.isna(breadth_value) else float(breadth_value))
+    breadth_value = _safe_float(latest.get("breadth"))
+    down_breadth_value = _safe_float(latest.get("down_breadth"))
+    net_breadth_value = _safe_float(latest.get("net_breadth"))
+    breadth_3d_avg_value = _safe_float(latest.get("breadth_3d_avg"))
+    breadth_5d_avg_value = _safe_float(latest.get("breadth_5d_avg"))
+    breadth_7d_avg_value = _safe_float(latest.get("breadth_7d_avg"))
+    trend_value = _safe_float(latest.get("breadth_3d_trend"))
+    breadth_5d_trend_value = _safe_float(latest.get("breadth_5d_trend"))
+    stock_direction = _direction_from_breadth(breadth_value)
     market_env_direction = _load_market_env_direction(
         pointer_path=Path(market_env_daily_facts_pointer),
         index_symbol=str(cfg.market_env_index_symbol),
@@ -359,7 +395,7 @@ def generate_market_breadth_daily_report(
         market_env_direction=market_env_direction,
         sector_breadth=sector_breadth,
         stock_direction=stock_direction,
-        stock_breadth=None if pd.isna(breadth_value) else float(breadth_value),
+        stock_breadth=breadth_value,
     )
     payload: dict[str, Any] = {
         "schema_version": MARKET_BREADTH_DAILY_SCHEMA_VERSION,
@@ -376,17 +412,17 @@ def generate_market_breadth_daily_report(
         "down_count": int(latest.get("down_count") or 0),
         "flat_count": int(latest.get("flat_count") or 0),
         "invalid_pct_chg_count": int(latest.get("invalid_pct_chg_count") or 0),
-        "breadth": None if pd.isna(breadth_value) else float(breadth_value),
-        "down_breadth": None if pd.isna(latest.get("down_breadth")) else float(latest.get("down_breadth")),
-        "net_breadth": None if pd.isna(latest.get("net_breadth")) else float(latest.get("net_breadth")),
-        "breadth_3d_avg": None if pd.isna(latest.get("breadth_3d_avg")) else float(latest.get("breadth_3d_avg")),
-        "breadth_5d_avg": None if pd.isna(latest.get("breadth_5d_avg")) else float(latest.get("breadth_5d_avg")),
-        "breadth_7d_avg": None if pd.isna(latest.get("breadth_7d_avg")) else float(latest.get("breadth_7d_avg")),
-        "breadth_3d_trend": None if pd.isna(trend_value) else float(trend_value),
-        "breadth_5d_trend": None if pd.isna(latest.get("breadth_5d_trend")) else float(latest.get("breadth_5d_trend")),
+        "breadth": breadth_value,
+        "down_breadth": down_breadth_value,
+        "net_breadth": net_breadth_value,
+        "breadth_3d_avg": breadth_3d_avg_value,
+        "breadth_5d_avg": breadth_5d_avg_value,
+        "breadth_7d_avg": breadth_7d_avg_value,
+        "breadth_3d_trend": trend_value,
+        "breadth_5d_trend": breadth_5d_trend_value,
         "health_state": _health_state(
-            breadth=None if pd.isna(breadth_value) else float(breadth_value),
-            breadth_3d_trend=None if pd.isna(trend_value) else float(trend_value),
+            breadth=breadth_value,
+            breadth_3d_trend=trend_value,
         ),
         "market_state_crosscheck": crosscheck,
         "claim_boundary": "facts_only_no_trading_behavior_change",

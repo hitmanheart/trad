@@ -86,10 +86,10 @@
   - 当前策略：`FALLBACK`
   - 当前降级值：`(False, "风险检查失败")`
   - 风险说明：同样偏保守，能避免超限开仓，但若异常过多，会让系统长期不给过，影响执行效率
-- `strategies/risk/risk_manager.py:523` `check_stop_loss_take_profit`
-  - 当前策略：`FALLBACK`
-  - 当前降级值：`("hold", 0.0)`
-  - 风险说明：异常时默认"继续持有"最需要警惕，因为它可能延后本该触发的止损或止盈
+- `strategies/risk/risk_manager.py` 历史 `check_stop_loss_take_profit`
+  - 当前策略：`RETIRED`
+  - 当前降级值：无；接口已退役删除
+  - 风险说明：旧固定阈值止盈止损不再承担业务职责；后续不得为兼容历史研究链恢复该接口
 - `strategies/risk/risk_manager.py:798` `size_positions`
   - 当前策略：`FALLBACK`
   - 当前降级值：`{}`
@@ -135,8 +135,8 @@
   - 上述 3 个高关注函数当前已按"去外层隐式 fallback、保留函数内显式降级"落地。
   - 本轮只补残余尾差：`optimize_risk_params` 遇到非法 `market_volatility` 时，也应回到当前配置快照，避免把脏输入继续带进正式风控解释。
 - `2026-07-02` RL 止盈止损语义收口：
-  - `check_stop_loss_take_profit` 固定阈值止盈止损已退役为兼容桩，仅保留签名、返回 `hold` 与当前价格，并记录退役告警。
-  - 业务原因：正式 / research 训练风险压力统一走 `TradingPolicy.stop_loss_policy` 的 `formal_trading_policy_v1` 口径；旧固定止盈会干扰赚钱质量与后续判断。
+  - `check_stop_loss_take_profit` 固定阈值止盈止损接口已退役删除，不再保留兼容桩。
+  - 业务原因：正式 / research 训练风险压力统一走 `TradingPolicy.stop_loss_policy` 的 `formal_trading_policy_v1` 口径；旧固定止盈会干扰赚钱质量与后续判断。隔离研究链历史数据可按当前口径重建，不保留旧固定止盈业务兼容。
 - `2026-04-04` 第五轮质量收紧口径：
   - `update_risk_parameters`：取消 `LOG_AND_CONTINUE`，非法参数直接报错，避免继续沿用旧阈值却没有明确信号
   - `update_trader_performance`：取消 `LOG_AND_CONTINUE`，因为真实调用方已经有外层 `try/except`，无需再在函数内隐式吞错
@@ -170,7 +170,7 @@
   - 这 3 处可以取消默认降级，原因是它们调用面集中、都属于正式风控判断，继续保留"像是真的 fallback"比直接失败更危险
   - 取消的不是"所有错误都抛异常到最外层"，而是取消"装饰器把异常偷偷变成固定默认值"；正式链路改为显式失败、显式原因，更利于保业务质量
   - 对 `optimize_risk_params / size_positions`，当前更合适的做法是"去掉外层隐式 fallback，保留函数内部显式降级"，因为这些函数仍承担计划/训练辅助职责；这样既不伪装结果，也不粗暴掐断主链
-  - `check_stop_loss_take_profit` 不再承担计划/训练辅助止盈止损职责；旧函数仅作兼容桩，避免旧固定阈值误触发业务信号
+  - `check_stop_loss_take_profit` 不再承担计划/训练辅助止盈止损职责；旧函数接口已删除，避免旧固定阈值误触发业务信号
   - 对剩余 `LOG_AND_CONTINUE`，当前更合适的做法是"把隐式吞错移到更靠外、已经有上下文的调用方"，不要在风控更新函数内部悄悄失败
   - 对外围调用方也要分层：正式计划入口不应在局部悄悄跳过风险步骤；训练 runtime 可以保留最外层保护，但必须把失败事实显式暴露出来
   - 对 runtime 内部辅助链路，当前更合适的做法是"保留一层训练保护，但把失败事实挂到 env/info 上"，避免训练数据看起来正常、实际风控状态已经失真

@@ -68,6 +68,12 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
 def _parse_probability_distribution(value: object) -> dict[str, float]:
     raw = value
     if isinstance(raw, str):
@@ -148,9 +154,9 @@ def generate_market_env_regime_similarity_report(
     out_hist_dir = output_root_path / "market_env_regime_similarity_history"
 
     pointer = _load_pointer(pointer_path)
-    files_by_symbol = pointer.get("files_by_index_symbol") if isinstance(pointer.get("files_by_index_symbol"), dict) else {}
+    files_by_symbol = _dict_or_empty(pointer.get("files_by_index_symbol"))
     chosen_symbol = _pick_index_symbol(files_by_symbol=files_by_symbol, preferred=index_symbol)
-    file_meta = files_by_symbol.get(chosen_symbol) if isinstance(files_by_symbol.get(chosen_symbol), dict) else {}
+    file_meta = _dict_or_empty(files_by_symbol.get(chosen_symbol))
     csv_path = Path(str(file_meta.get("path") or ""))
     if not csv_path.exists():
         raise FileNotFoundError(f"market_env_daily_facts_csv_missing:{csv_path}")
@@ -221,11 +227,12 @@ def generate_market_env_regime_similarity_report(
         history = history.assign(_distance=distances)
         history = history.sort_values("_distance", ascending=True).head(max(1, int(top_k)))
         for row in history.to_dict(orient="records"):
+            row_payload = _dict_or_empty(row)
             distance = float(row.get("_distance") or 0.0)
-            probability_summary = _build_probability_summary(row)
+            probability_summary = _build_probability_summary(row_payload)
             similar_days.append(
                 {
-                    "trade_date": pd.Timestamp(row["trade_date"]).date().isoformat(),
+                    "trade_date": pd.Timestamp(row_payload["trade_date"]).date().isoformat(),
                     "distance": distance,
                     "similarity_score": float(1.0 / (1.0 + max(distance, 0.0))),
                     **probability_summary,

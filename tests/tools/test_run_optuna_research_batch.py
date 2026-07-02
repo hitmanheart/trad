@@ -12,6 +12,23 @@ from pathlib import Path
 from tools import run_optuna_research_batch as m
 
 
+def test_optuna_config_registers_trend_risk_exit_repair_section() -> None:
+    payload = json.loads(Path("config/optuna_research_config.json").read_text(encoding="utf-8"))
+    section_targets = payload.get("section_targets")
+    assert isinstance(section_targets, dict)
+    assert section_targets.get("schedule_overrides_trend_risk_exit_repair_v1") == "schedule_overrides"
+
+    param_space = payload.get("param_space")
+    assert isinstance(param_space, dict)
+    section = param_space.get("schedule_overrides_trend_risk_exit_repair_v1")
+    assert isinstance(section, dict)
+    assert section["risk_pressure_reward_scale"]["values"] == [0.3]
+    assert section["preferred_holding_count_min"]["low"] == 4
+    assert section["preferred_holding_count_max"]["high"] == 6
+    assert section["turnover_penalty_coef"]["values"] == [0.00045, 0.0006]
+    assert section["fine_selection_priority_ratio"]["values"] == [0.25, 0.3]
+
+
 def _child_summary(
     *,
     trader: str,

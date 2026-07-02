@@ -649,24 +649,17 @@ def test_seat_portfolio_env_build_state_reuses_symbol_runtime_view_within_single
     env._clear_runtime_observation_caches()
 
     sellable_counter = {"count": 0}
-    risk_counter = {"count": 0}
     original_get_sellable_shares = env._get_sellable_shares
 
     def _wrapped_get_sellable_shares(*args, **kwargs):
         sellable_counter["count"] += 1
         return original_get_sellable_shares(*args, **kwargs)
 
-    def _unexpected_risk_check(*_args, **_kwargs):
-        risk_counter["count"] += 1
-        return "hold", None
-
     monkeypatch.setattr(env, "_get_sellable_shares", _wrapped_get_sellable_shares)
-    monkeypatch.setattr(env._risk_manager, "check_stop_loss_take_profit", _unexpected_risk_check)
 
     env._build_state()
 
     assert sellable_counter["count"] == 1
-    assert risk_counter["count"] == 0
 
 
 def test_seat_portfolio_env_supports_multi_asset_observation_and_actions() -> None:
@@ -1008,36 +1001,26 @@ def test_seat_portfolio_env_formal_risk_pressure_uses_trading_policy_stop_loss_t
     assert str((formal_stop_loss or {}).get("severity") or "") == "mild"
 
 
-def test_seat_portfolio_env_legacy_risk_pressure_alias_is_retired_to_formal() -> None:
+def test_seat_portfolio_env_legacy_risk_pressure_alias_is_rejected() -> None:
     import numpy as np
 
-    dates = pd.date_range("2025-01-01", periods=60, freq="D")
-    close = np.asarray([10.0] * 22 + [9.49] * (len(dates) - 22), dtype=float)
-    df = build_env_market_frame(close=close)
-
-    env = _SeatPortfolioEnv(
-        symbol_to_df={"000001.SZ": df},
-        window_size=20,
-        initial_balance=10_000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        seat_symbol_count=1,
-        risk_params_override={"max_position_size": 0.8},
-        disable_dynamic_risk_scaling=True,
-        enable_fundamental=False,
-        enable_sector_features=False,
-        enable_cyq_features=False,
-        risk_pressure_reward_scale=1.0,
-    )
-    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
-
-    env.step(np.asarray([4], dtype=int))
-    _obs2, _reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([4], dtype=int))
-    risk_pressure = info2.get("risk_pressure_summary") if isinstance(info2, dict) else {}
-    per_symbol = (risk_pressure or {}).get("per_symbol") if isinstance(risk_pressure, dict) else {}
-    row = (per_symbol or {}).get("000001.SZ") if isinstance(per_symbol, dict) else {}
-    assert str((risk_pressure or {}).get("risk_pressure_semantics") or "") == "formal_trading_policy_v1"
-    assert str(row.get("signal") or "") == "stop_loss"
+    close = np.asarray([10.0] * 60, dtype=float)
+    with pytest.raises(ValueError, match="retired risk_pressure_semantics"):
+        _SeatPortfolioEnv(
+            symbol_to_df={"000001.SZ": build_env_market_frame(close=close)},
+            window_size=20,
+            initial_balance=10_000.0,
+            trader_id="stable_rl_trainer",
+            seed=42,
+            seat_symbol_count=1,
+            risk_params_override={"max_position_size": 0.8},
+            disable_dynamic_risk_scaling=True,
+            enable_fundamental=False,
+            enable_sector_features=False,
+            enable_cyq_features=False,
+            risk_pressure_reward_scale=1.0,
+            risk_pressure_semantics="risk_manager_fixed_threshold_v1",
+        )
 
 
 def test_seat_portfolio_env_default_risk_pressure_semantics_is_formal() -> None:
@@ -1270,9 +1253,6 @@ def test_seat_portfolio_env_runtime_risk_meta_preserves_override_and_error_trace
                 }
             raise RuntimeError("risk_params_unavailable")
 
-        def check_stop_loss_take_profit(self, *_args, **_kwargs):
-            return "hold", None
-
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
     close = np.full(len(dates), 10.0)
     df = pd.DataFrame(
@@ -1341,9 +1321,6 @@ def test_seat_portfolio_env_runtime_risk_meta_fails_closed_when_thresholds_missi
     class _MissingThresholdRiskManager:
         def get_trader_risk_params(self, _trader_id: str) -> dict:
             return {"max_position_size": 0.8}
-
-        def check_stop_loss_take_profit(self, *_args, **_kwargs):
-            return "hold", None
 
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
     close = np.full(len(dates), 10.0)
@@ -1810,7 +1787,7 @@ def test_seat_portfolio_env_rewards_de_risking_under_stop_loss_pressure() -> Non
     assert float(reward2) > -1.0
 
 
-def test_seat_portfolio_env_retired_legacy_alias_prioritizes_formal_stop_loss_before_rebalance() -> None:
+def test_seat_portfolio_env_formal_stop_loss_prioritizes_before_rebalance() -> None:
     import numpy as np
 
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
@@ -1861,7 +1838,7 @@ def test_seat_portfolio_env_retired_legacy_alias_prioritizes_formal_stop_loss_be
         enable_fundamental=False,
         enable_sector_features=False,
         enable_cyq_features=False,
-        risk_pressure_semantics="risk_manager_fixed_threshold_v1",
+        risk_pressure_semantics="formal_trading_policy_v1",
     )
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ", "000002.SZ"]})
     env._positions = {"000001.SZ": 100.0, "000002.SZ": 100.0}

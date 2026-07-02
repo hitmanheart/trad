@@ -29,52 +29,10 @@ def test_optimize_risk_params_invalid_market_volatility_falls_back_to_config_sna
     assert out == {"max_position_size": 0.2, "stop_loss_threshold": 0.05}
 
 
-def test_check_stop_loss_take_profit_retired_shim_preserves_current_price() -> None:
-    rm = RiskManager(config={"stop_loss_threshold": 0.05, "take_profit_threshold": 0.1})
-    rm.asset_specific_risk["000001.SZ"] = object()
-
-    signal, signal_price = rm.check_stop_loss_take_profit(
-        asset_id="000001.SZ",
-        entry_price=10.0,
-        current_price=9.2,
-    )
-
-    assert signal == "hold"
-    assert signal_price == 9.2
-
-
-def test_check_stop_loss_take_profit_retired_shim_holds_when_threshold_config_present() -> None:
+def test_check_stop_loss_take_profit_api_is_retired() -> None:
     rm = RiskManager(config={"stop_loss_threshold": 0.05, "take_profit_threshold": 0.1})
 
-    stop_signal, stop_price = rm.check_stop_loss_take_profit(
-        asset_id="000001.SZ",
-        entry_price=10.0,
-        current_price=9.39,
-    )
-    take_signal, take_price = rm.check_stop_loss_take_profit(
-        asset_id="000001.SZ",
-        entry_price=10.0,
-        current_price=11.5,
-    )
-
-    assert stop_signal == "hold"
-    assert stop_price == 9.39
-    assert take_signal == "hold"
-    assert take_price == 11.5
-
-
-def test_check_stop_loss_take_profit_warns_retired(caplog: pytest.LogCaptureFixture) -> None:
-    rm = RiskManager(config={"stop_loss_threshold": 0.05, "take_profit_threshold": 0.1})
-
-    with caplog.at_level("WARNING"):
-        signal, _price = rm.check_stop_loss_take_profit(
-            asset_id="000001.SZ",
-            entry_price=10.0,
-            current_price=9.39,
-        )
-
-    assert signal == "hold"
-    assert "RiskManager.check_stop_loss_take_profit 已退役" in caplog.text
+    assert not hasattr(rm, "check_stop_loss_take_profit")
 
 
 def test_size_positions_falls_back_to_normalized_original_targets_when_adjustment_errors() -> None:

@@ -14,7 +14,7 @@ RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY = "formal_trading_policy_v1"
 def normalize_risk_pressure_semantics(value: object) -> str:
     text = str(value or "").strip().lower()
     if text in {"risk_manager_fixed_threshold_v1", "legacy", "fixed_threshold", "risk_manager"}:
-        return RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY
+        raise ValueError(f"retired risk_pressure_semantics is not allowed: {text}")
     if text in {
         "",
         "formal_trading_policy_v1",
@@ -23,7 +23,7 @@ def normalize_risk_pressure_semantics(value: object) -> str:
         "trading_policy_stop_loss",
     }:
         return RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY
-    return RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY
+    raise ValueError(f"unsupported risk_pressure_semantics: {text}")
 
 
 def build_risk_pressure_summary(
@@ -36,13 +36,11 @@ def build_risk_pressure_summary(
     slot_action_plans: list[dict[str, Any]],
     get_or_create_symbol_env_fn: Any,
     get_step_price_fn: Any,
-    risk_manager: Any,
     risk_pressure_semantics: str = RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY,
     evaluate_stop_loss_signal_fn: Any | None = None,
     get_close_series_fn: Any | None = None,
     get_market_env_label_fn: Any | None = None,
 ) -> tuple[dict[str, Any], float]:
-    del risk_manager  # retired compatibility parameter; old fixed-threshold signals must not be used.
     semantics = normalize_risk_pressure_semantics(risk_pressure_semantics)
     per_symbol: dict[str, Any] = {}
     stop_loss_count = 0
@@ -131,14 +129,6 @@ def build_risk_pressure_summary(
                 reward_adjustment -= 0.0012
             else:
                 reward_adjustment -= 0.0018
-        elif str(signal) == "take_profit":
-            take_profit_count += 1
-            if slot_kind == "sell":
-                reward_adjustment += float(0.0001 + 0.00035 * de_risk_ratio)
-            elif slot_kind == "hold":
-                reward_adjustment -= 0.00015
-            else:
-                reward_adjustment -= 0.00035
     return (
         {
             "stop_loss_count": int(stop_loss_count),

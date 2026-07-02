@@ -121,6 +121,7 @@
 - 对这 3 类 trader，研究重点通常不在“重新证明主线是否成立”，而在“是否出现可替换现任冠军的新 challenger”。
 - 2026-07-02 trend 复盘补充：`hold_realign` 参数带把目标推向 3-7 个持仓，但当前 25d 计划层每日信号中位约 3 个，且弱点更集中在回撤和趋势回吐，不是简单持仓数量不足。下一轮 trend 不应继续原样加大 `hold_realign` 预算，优先使用较短确认和执行可行的窄参数带，例如 `schedule_overrides_trend_hold_exec_prefix_narrow_nt54_v1`，验收看 rolling20、25d total_return、回撤和 fill 是否同步改善。
 - 2026-07-02 `narrow_nt54` 4-trial 结果补充：该参数带 4/4 `quality_gate=false`，best objective 仍为负，best rolling20 after-fee 约 `-3.08%`，best after-fee total 约 `-12.02%`，trial_003 也未扭转结论（rolling20 约 `-2.74%`，after-fee total 约 `-10.98%`）。执行 fill 并非主崩点，但实际持仓 p50 约 `2.85~3.63` 天，和 trend 的 20d 风格目标明显错位；后续不应继续给 `narrow_nt54` 原样加 trial / timesteps，优先转向 trend 候选池质量、reward 持仓语义、卖点回吐与趋势确认错位诊断。
+- 2026-07-02 `rl_trend_20260702_015644_47553` formal-current sidecar 复盘补充：训练与 sidecar 证据链可用，25d plan coverage=1.0，candidate total_return 约 `7.14%` 略高于 incumbent `6.67%`，但 rolling20_p50 从 incumbent 约 `10.85%` 降到 `8.73%`，max_drawdown 从约 `-5.27%` 恶化到 `-13.04%`，不得晋级。manifest 显示 stop_loss 压力下 de-risk rate 仅约 `41.65%`、adding-risk rate 约 `58.10%`，buy fill 约 `48.41%`，持仓 p50 约 `3.51` 天；下一轮优先使用 `schedule_overrides_trend_risk_exit_repair_v1` 做短确认，先修止损压力下加风险、买入过密和趋势持有节奏，不直接扩大 `narrow_nt54` 或原样长跑。
 
 ### 5.3 explorer
 

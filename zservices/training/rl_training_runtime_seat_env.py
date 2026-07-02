@@ -1212,7 +1212,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             slot_action_plans=slot_action_plans,
             get_or_create_symbol_env_fn=self._get_or_create_symbol_env,
             get_step_price_fn=self._get_step_price,
-            risk_manager=self._risk_manager,
             risk_pressure_semantics=str(self._risk_pressure_semantics),
             evaluate_stop_loss_signal_fn=_evaluate_trading_policy_stop_loss_signal,
             get_close_series_fn=self._get_close_series,

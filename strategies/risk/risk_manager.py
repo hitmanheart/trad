@@ -546,24 +546,6 @@ class RiskManager:
         """检查仓位限制"""
         return self._check_risk_limits(asset_id, position_size)
 
-    def check_stop_loss_take_profit(
-        self,
-        asset_id: str,
-        entry_price: float,
-        current_price: float,
-    ) -> tuple[str, float]:
-        """Retired fixed-threshold stop-loss/take-profit compatibility shim."""
-        try:
-            safe_current_price = float(current_price)
-        except (TypeError, ValueError, OverflowError):
-            safe_current_price = 0.0
-
-        self.logger.warning(
-            "RiskManager.check_stop_loss_take_profit 已退役，固定阈值止盈止损不再产生交易信号 asset_id=%s",
-            str(asset_id),
-        )
-        return "hold", safe_current_price
-
     def get_hard_risk_limits(self, market_data: dict) -> dict:
         """获取风控硬护栏限制（facts + fail-fast）。
 

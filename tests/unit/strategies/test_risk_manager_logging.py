@@ -48,7 +48,7 @@ def test_risk_manager_parameter_and_budget_logging(
     assert "设置资产 CCC 预期收益: 0.1234" in caplog.text
 
 
-def test_risk_manager_audit_portfolio_and_stop_logging(
+def test_risk_manager_audit_portfolio_logging(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     rm = RiskManager(config={"stop_loss_threshold": 0.05, "take_profit_threshold": 0.1})
@@ -66,16 +66,6 @@ def test_risk_manager_audit_portfolio_and_stop_logging(
     caplog.clear()
     assert abs(rm._update_portfolio_risk_score({"AAA": {"value": 100.0, "volatility": 0.2}}) - 0.2) < 1e-12
     assert "更新组合风险评分: 0.2000" in caplog.text
-
-    caplog.clear()
-    stop_signal, _ = rm.check_stop_loss_take_profit("AAA", entry_price=10.0, current_price=9.0)
-    assert stop_signal == "hold"
-    assert "RiskManager.check_stop_loss_take_profit 已退役" in caplog.text
-
-    caplog.clear()
-    take_signal, _ = rm.check_stop_loss_take_profit("AAA", entry_price=10.0, current_price=11.5)
-    assert take_signal == "hold"
-    assert "RiskManager.check_stop_loss_take_profit 已退役" in caplog.text
 
 
 def test_risk_manager_hard_limit_eval_and_cash_logging(
