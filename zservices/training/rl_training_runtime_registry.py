@@ -51,6 +51,10 @@ def _empty_incumbent_registry_payload() -> dict[str, Any]:
     return {"schema_version": 1, "updated_at_utc": None, "incumbents": {}}
 
 
+def _safe_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _load_incumbent_registry_payload(path: Path) -> dict[str, Any]:
     payload = read_json_dict(path)
     if isinstance(payload, dict):
@@ -213,7 +217,7 @@ def _publish_completed_incumbent_and_serving_snapshots(
         )
         try:
             registry_payload = load_incumbent_registry_fn(registry_path)
-            incumbents = registry_payload.get("incumbents") if isinstance(registry_payload.get("incumbents"), dict) else {}
+            incumbents = _safe_dict(registry_payload.get("incumbents"))
             incumbents[str(trader_type)] = build_incumbent_registry_entry_payload_fn(
                 artifact_id=str(artifact_id),
                 trader_type=str(trader_type),
@@ -237,9 +241,7 @@ def _publish_completed_incumbent_and_serving_snapshots(
         )
         try:
             bootstrap_payload = load_bootstrap_incumbent_registry_fn(bootstrap_registry_path)
-            bootstrap_incumbents = (
-                bootstrap_payload.get("incumbents") if isinstance(bootstrap_payload.get("incumbents"), dict) else {}
-            )
+            bootstrap_incumbents = _safe_dict(bootstrap_payload.get("incumbents"))
             if str(trader_type) in bootstrap_incumbents:
                 bootstrap_incumbents.pop(str(trader_type), None)
                 bootstrap_payload["incumbents"] = dict(bootstrap_incumbents)

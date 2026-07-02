@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
 
 import numpy as np
 import pandas as pd
@@ -159,6 +159,46 @@ class _SharedDatasetRequestLike(Protocol):
 
 class _EnsureStockBehaviorRangeReady(Protocol):
     def __call__(self, *, start_date: str, end_date: str) -> dict[str, Any]: ...
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _coerce_required_float(value: object, *, error_key: str) -> float:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        raise ValueError(f"invalid_lgbm_ranker_override:{error_key}")
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"invalid_lgbm_ranker_override:{error_key}") from exc
+
+
+def _coerce_required_int(value: object, *, error_key: str) -> int:
+    if not isinstance(value, (str, bytes, bytearray, SupportsInt, SupportsIndex)):
+        raise ValueError(f"invalid_lgbm_ranker_override:{error_key}")
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"invalid_lgbm_ranker_override:{error_key}") from exc
+
+
+def _array_parts_or_empty(value: object) -> dict[str, list[np.ndarray]]:
+    if isinstance(value, dict):
+        return cast(dict[str, list[np.ndarray]], value)
+    return {"train": [], "val": [], "test": []}
+
+
+def _int_list_parts_or_empty(value: object) -> dict[str, list[int]]:
+    if isinstance(value, dict):
+        return cast(dict[str, list[int]], value)
+    return {"train": [], "val": [], "test": []}
+
+
+def _str_list_parts_or_empty(value: object) -> dict[str, list[str]]:
+    if isinstance(value, dict):
+        return cast(dict[str, list[str]], value)
+    return {"train": [], "val": [], "test": []}
 
 
 from zservices.training.lgbm_training_runtime_ranker_config import (
@@ -380,7 +420,7 @@ def _extract_market_state_slice_diagnostics_by_trader(models: list[dict[str, Any
         trader_type = str(item.get("trader_type") or "").strip()
         if not trader_type:
             continue
-        future_diag = item.get("future_return_diagnostics") if isinstance(item.get("future_return_diagnostics"), dict) else {}
+        future_diag = _dict_or_empty(item.get("future_return_diagnostics"))
         trader_out: dict[str, Any] = {}
         for split, split_payload in future_diag.items():
             if not isinstance(split_payload, dict):
@@ -493,9 +533,9 @@ def _resolve_lgbm_ranker_hyperparams(raw_overrides: dict[str, Any] | None = None
         if key not in overrides:
             return
         try:
-            value = float(overrides.get(key))
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError(f"invalid_lgbm_ranker_override:{key}") from exc
+            value = _coerce_required_float(overrides.get(key), error_key=key)
+        except ValueError as exc:
+            raise exc
         if min_inclusive is not None and value < float(min_inclusive):
             raise ValueError(f"invalid_lgbm_ranker_override_range:{key}")
         if max_inclusive is not None and value > float(max_inclusive):
@@ -506,9 +546,9 @@ def _resolve_lgbm_ranker_hyperparams(raw_overrides: dict[str, Any] | None = None
         if key not in overrides:
             return
         try:
-            value = int(overrides.get(key))
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError(f"invalid_lgbm_ranker_override:{key}") from exc
+            value = _coerce_required_int(overrides.get(key), error_key=key)
+        except ValueError as exc:
+            raise exc
         if allow_negative_one and value == -1:
             normalized[key] = value
             return
@@ -551,8 +591,8 @@ def _apply_lgbm_label_spec_overrides(
         if raw_key not in raw_label_overrides:
             continue
         try:
-            value = float(raw_label_overrides.get(raw_key))
-        except (TypeError, ValueError, OverflowError):
+            value = _coerce_required_float(raw_label_overrides.get(raw_key), error_key=raw_key)
+        except ValueError:
             continue
         label_spec[target_key] = value
         normalized_label_overrides[target_key] = value
@@ -772,7 +812,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     total_started_at = time.time()
     paired_control_run_id = str(feature_scope_tracking.get("paired_control_run_id") or "").strip()
     paired_control_role = str(feature_scope_tracking.get("paired_control_role") or "").strip()
-    shared_dataset_build_reuse = {
+    shared_dataset_build_reuse: dict[str, Any] = {
         "enabled": bool(paired_control_run_id),
         "paired_control_run_id": paired_control_run_id,
         "cache_root": (
@@ -1107,7 +1147,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     shared_dataset_build_reuse["miss_group_count"] = int(len(shared_dataset_build_reuse["group_misses"]))
     shared_dataset_build_reuse["written_group_count"] = int(len(shared_dataset_build_reuse["group_writes"]))
 
-    def _train_one(*, trader_type: str, trader_index: int) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    def _train_one(*, trader_type: str, trader_index: int) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]:
         tt = str(trader_type or "").lower().strip() or "stable"
         spec = dict(trader_runtime_specs.get(tt) or {})
         cfg = spec.get("cfg")
@@ -1119,19 +1159,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         label_spec = dict(spec.get("label_spec") or {})
         ds_stats = shared_stats_by_trader.get(tt)
         shared_parts = dict(shared_parts_by_trader.get(tt) or {})
-        parts_X = shared_parts.get("parts_X") if isinstance(shared_parts.get("parts_X"), dict) else {"train": [], "val": [], "test": []}
-        parts_y = shared_parts.get("parts_y") if isinstance(shared_parts.get("parts_y"), dict) else {"train": [], "val": [], "test": []}
-        group_sizes = shared_parts.get("group_sizes") if isinstance(shared_parts.get("group_sizes"), dict) else {"train": [], "val": [], "test": []}
-        group_as_of_dates = (
-            shared_parts.get("group_as_of_dates")
-            if isinstance(shared_parts.get("group_as_of_dates"), dict)
-            else {"train": [], "val": [], "test": []}
-        )
-        future_return_parts = (
-            shared_parts.get("future_return_parts")
-            if isinstance(shared_parts.get("future_return_parts"), dict)
-            else {"train": {}, "val": {}, "test": {}}
-        )
+        parts_X = _array_parts_or_empty(shared_parts.get("parts_X"))
+        parts_y = _array_parts_or_empty(shared_parts.get("parts_y"))
+        group_sizes = _int_list_parts_or_empty(shared_parts.get("group_sizes"))
+        group_as_of_dates = _str_list_parts_or_empty(shared_parts.get("group_as_of_dates"))
+        future_return_parts = _dict_or_empty(shared_parts.get("future_return_parts"))
         if not bool((ds_stats or {}).get("success", True)):
             return (
                 {
@@ -1554,7 +1586,8 @@ def _normalise_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
 
     try:
         work.index = pd.to_datetime(work.index, errors="coerce").normalize()
-        work = work[~work.index.isna()]
+        index_mask = pd.Series(~pd.isna(work.index), index=work.index)
+        work = work.loc[index_mask]
     except (TypeError, ValueError):
         return pd.DataFrame()
 
@@ -1614,9 +1647,9 @@ def _train_supervised_baseline_models(
         return {"success": False, "error": "no_selection_samples", "models": []}
 
     try:
-        from sklearn.linear_model import Ridge
-        from sklearn.pipeline import Pipeline
-        from sklearn.preprocessing import StandardScaler
+        from sklearn.linear_model import Ridge  # type: ignore[import-untyped]
+        from sklearn.pipeline import Pipeline  # type: ignore[import-untyped]
+        from sklearn.preprocessing import StandardScaler  # type: ignore[import-untyped]
     except LGBM_RUNTIME_OPTIONAL_IMPORT_EXCEPTIONS as exc:  # pragma: no cover
         return {"success": False, "error": f"sklearn_unavailable:{exc}", "models": []}
 
@@ -1652,9 +1685,9 @@ def _train_supervised_baseline_models(
                 drop_reasons["missing_data"] = drop_reasons.get("missing_data", 0) + 1
                 continue
             feats, y = built
-            row = dict(feats)
-            row["as_of_date"] = it.as_of_date
-            row["symbol"] = it.symbol
+            row: dict[str, Any] = dict(feats)
+            row["as_of_date"] = str(it.as_of_date)
+            row["symbol"] = str(it.symbol)
             rows.append(row)
             y_list.append(float(y))
 
@@ -1896,8 +1929,8 @@ def _train_lgbm_ranker_models_from_selection_history(
                 drop_reasons["missing_label"] = drop_reasons.get("missing_label", 0) + 1
                 continue
 
-            row = dict(feats)
-            row["as_of_date"] = as_of
+            row: dict[str, Any] = dict(feats)
+            row["as_of_date"] = str(as_of)
             row["symbol"] = str(sym)
             tmp_rows.append(row)
             tmp_y_float.append(float(y))

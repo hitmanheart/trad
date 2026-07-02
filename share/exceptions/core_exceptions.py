@@ -15,6 +15,18 @@ from datetime import datetime
 from typing import Any
 
 
+def _pop_base_error_kwargs(
+    kwargs: dict[str, object],
+) -> tuple[dict[str, Any], str | None, Exception | None]:
+    context_raw = kwargs.pop("context", None)
+    error_code_raw = kwargs.pop("error_code", None)
+    cause_raw = kwargs.pop("cause", None)
+    context = dict(context_raw) if isinstance(context_raw, dict) else {}
+    error_code = str(error_code_raw) if error_code_raw is not None else None
+    cause = cause_raw if isinstance(cause_raw, Exception) else None
+    return context, error_code, cause
+
+
 class BaseError(Exception):
     """基础异常类
 
@@ -77,9 +89,9 @@ class ValidationError(BaseError):
         field_name: str | None = None,
         field_value: object = None,
         validation_rule: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if field_name:
             context["field_name"] = field_name
         # 总是添加field_value到context，即使为None
@@ -87,7 +99,7 @@ class ValidationError(BaseError):
         if validation_rule:
             context["validation_rule"] = validation_rule
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class ConfigurationError(BaseError):
@@ -101,15 +113,15 @@ class ConfigurationError(BaseError):
         message: str,
         config_key: str | None = None,
         config_value: object = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if config_key:
             context["config_key"] = config_key
         if config_value is not None:
             context["config_value"] = config_value
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class DataError(BaseError):
@@ -123,15 +135,15 @@ class DataError(BaseError):
         message: str,
         data_type: str | None = None,
         data_source: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if data_type:
             context["data_type"] = data_type
         if data_source:
             context["data_source"] = data_source
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class ServiceError(BaseError):
@@ -145,15 +157,15 @@ class ServiceError(BaseError):
         message: str,
         service_name: str | None = None,
         operation: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if service_name:
             context["service_name"] = service_name
         if operation:
             context["operation"] = operation
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class CacheError(BaseError):
@@ -167,15 +179,15 @@ class CacheError(BaseError):
         message: str,
         cache_key: str | None = None,
         cache_type: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if cache_key:
             context["cache_key"] = cache_key
         if cache_type:
             context["cache_type"] = cache_type
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class DatabaseError(BaseError):
@@ -189,15 +201,15 @@ class DatabaseError(BaseError):
         message: str,
         table_name: str | None = None,
         operation: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if table_name:
             context["table_name"] = table_name
         if operation:
             context["operation"] = operation
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class NetworkError(BaseError):
@@ -211,15 +223,15 @@ class NetworkError(BaseError):
         message: str,
         url: str | None = None,
         status_code: int | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if url:
             context["url"] = url
         if status_code:
             context["status_code"] = status_code
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class AuthenticationError(BaseError):
@@ -233,15 +245,15 @@ class AuthenticationError(BaseError):
         message: str,
         user_id: str | None = None,
         auth_method: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if user_id:
             context["user_id"] = user_id
         if auth_method:
             context["auth_method"] = auth_method
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class AuthorizationError(BaseError):
@@ -256,9 +268,9 @@ class AuthorizationError(BaseError):
         user_id: str | None = None,
         resource: str | None = None,
         action: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if user_id:
             context["user_id"] = user_id
         if resource:
@@ -266,7 +278,7 @@ class AuthorizationError(BaseError):
         if action:
             context["action"] = action
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class TimeoutError(BaseError):
@@ -280,15 +292,15 @@ class TimeoutError(BaseError):
         message: str,
         timeout_seconds: float | None = None,
         operation: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if timeout_seconds:
             context["timeout_seconds"] = timeout_seconds
         if operation:
             context["operation"] = operation
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class ResourceError(BaseError):
@@ -302,15 +314,15 @@ class ResourceError(BaseError):
         message: str,
         resource_type: str | None = None,
         resource_id: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if resource_type:
             context["resource_type"] = resource_type
         if resource_id:
             context["resource_id"] = resource_id
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class BusinessLogicError(BaseError):
@@ -325,9 +337,9 @@ class BusinessLogicError(BaseError):
         business_rule: str | None = None,
         entity_type: str | None = None,
         entity_id: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if business_rule:
             context["business_rule"] = business_rule
         if entity_type:
@@ -335,7 +347,7 @@ class BusinessLogicError(BaseError):
         if entity_id:
             context["entity_id"] = entity_id
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class StrategyError(BaseError):
@@ -350,9 +362,9 @@ class StrategyError(BaseError):
         strategy_name: str | None = None,
         operation: str | None = None,
         strategy_id: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if strategy_name:
             context["strategy_name"] = strategy_name
         if operation:
@@ -360,7 +372,7 @@ class StrategyError(BaseError):
         if strategy_id:
             context["strategy_id"] = strategy_id
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class StrategyExecutionError(StrategyError):
@@ -387,13 +399,14 @@ class StrategyRegistrationError(StrategyError):
         self,
         message: str,
         strategy_name: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if strategy_name:
             context["strategy_name"] = strategy_name
+        context.update(kwargs)
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause)
 
 
 class ServiceRegistrationError(ServiceError):
@@ -407,15 +420,16 @@ class ServiceRegistrationError(ServiceError):
         message: str,
         service_name: str | None = None,
         service_type: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if service_name:
             context["service_name"] = service_name
         if service_type:
             context["service_type"] = service_type
+        context.update(kwargs)
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause)
 
 
 class APIError(BaseError):
@@ -429,15 +443,15 @@ class APIError(BaseError):
         message: str,
         api_endpoint: str | None = None,
         status_code: int | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if api_endpoint:
             context["api_endpoint"] = api_endpoint
         if status_code:
             context["status_code"] = status_code
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class UIError(BaseError):
@@ -451,15 +465,15 @@ class UIError(BaseError):
         message: str,
         component: str | None = None,
         operation: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if component:
             context["component"] = component
         if operation:
             context["operation"] = operation
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 # 向后兼容的异常别名
@@ -478,12 +492,12 @@ class BusinessError(BaseError):
         self,
         message: str,
         business_code: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if business_code:
             context["business_code"] = business_code
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 # 持仓/风控相关异常（零依赖，可跨层使用）
@@ -501,16 +515,17 @@ class InsufficientPositionError(BusinessError):
         symbol: str | None = None,
         current_position: float | int | None = None,
         required_position: float | int | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if symbol:
             context["symbol"] = symbol
         if current_position is not None:
             context["current_position"] = current_position
         if required_position is not None:
             context["required_position"] = required_position
-        super().__init__(message, context=context, **kwargs)
+        context.update(kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause)
 
 
 # 资源未找到异常
@@ -524,12 +539,13 @@ class ResourceNotFoundError(ResourceError):
         self,
         message: str,
         resource_id: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if resource_id:
             context["resource_id"] = resource_id
-        super().__init__(message, context=context, **kwargs)
+        context.update(kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause)
 
 
 # 冲突异常
@@ -543,12 +559,12 @@ class ConflictError(BaseError):
         self,
         message: str,
         conflict_type: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if conflict_type:
             context["conflict_type"] = conflict_type
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 # 限流异常
@@ -563,14 +579,14 @@ class RateLimitError(BaseError):
         message: str,
         limit_type: str | None = None,
         retry_after: int | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if limit_type:
             context["limit_type"] = limit_type
         if retry_after:
             context["retry_after"] = retry_after
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause, **kwargs)
 
 
 class GapAnalysisException(DataError):
@@ -584,15 +600,16 @@ class GapAnalysisException(DataError):
         message: str,
         symbol: str | None = None,
         date_range: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ):
-        context = kwargs.pop("context", {})
+        context, error_code, cause = _pop_base_error_kwargs(kwargs)
         if symbol:
             context["symbol"] = symbol
         if date_range:
             context["date_range"] = date_range
+        context.update(kwargs)
 
-        super().__init__(message, context=context, **kwargs)
+        super().__init__(message, error_code=error_code, context=context, cause=cause)
 
 
 # 异常工厂函数

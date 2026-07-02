@@ -24,7 +24,12 @@ from typing import Any
 
 import pandas as pd
 
-from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
+from share.contracts.evaluation_contracts import (
+    EvaluationConfig,
+    EvaluationRequest,
+    EvaluationResponse,
+    EvaluationResult,
+)
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zinfra.logging import get_logger
@@ -77,6 +82,19 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _safe_float(value: object, default: float = 0.0) -> float:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, int, float)):
+            return float(default)
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _safe_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _write_compare_report_snapshot(
@@ -182,12 +200,14 @@ def compute_basic_metrics(results: object) -> dict[str, Any]:
                     final_value = 0.0
             return {
                 "success": True,
-                "total_return": float(d.get("total_return") or 0.0),
-                "sharpe_ratio": float(d.get("sharpe_ratio") or 0.0),
-                "volatility": float(d.get("volatility") or 0.0),
-                "max_drawdown": float(d.get("max_drawdown") or 0.0),
-                "win_rate": (float(d.get("win_rate")) if d.get("win_rate") is not None else None),
-                "profit_factor": (float(d.get("profit_factor")) if d.get("profit_factor") is not None else None),
+                "total_return": _safe_float(d.get("total_return"), 0.0),
+                "sharpe_ratio": _safe_float(d.get("sharpe_ratio"), 0.0),
+                "volatility": _safe_float(d.get("volatility"), 0.0),
+                "max_drawdown": _safe_float(d.get("max_drawdown"), 0.0),
+                "win_rate": (_safe_float(d.get("win_rate"), 0.0) if d.get("win_rate") is not None else None),
+                "profit_factor": (
+                    _safe_float(d.get("profit_factor"), 0.0) if d.get("profit_factor") is not None else None
+                ),
                 "final_value": float(final_value),
                 "trade_count": int(trade_count),
             }
@@ -560,7 +580,7 @@ def generate_trade_gate_offline_compare_report(
         window_end = days[-1].as_of_date
 
     if not days:
-        out = {
+        empty_report = {
             "run_id": uuid.uuid4().hex[:12],
             "generated_at": _utc_now_iso(),
             "gate_version_id": "gate_v1_preview",
@@ -579,10 +599,10 @@ def generate_trade_gate_offline_compare_report(
         if write:
             _write_compare_report_snapshot(
                 history_key=date.today().isoformat(),
-                run_id=str(out["run_id"]),
-                payload=out,
+                run_id=str(empty_report["run_id"]),
+                payload=empty_report,
             )
-        return out
+        return empty_report
 
     # 成本口径：优先显式参数，其次回退到统一配置 SSOT（config.backtest）。
     any_explicit_cost = bool(commission is not None or slippage is not None)
@@ -643,7 +663,7 @@ def generate_trade_gate_offline_compare_report(
         }
 
     if not chosen_days:
-        out = {
+        empty_signals_report = {
             "run_id": uuid.uuid4().hex[:12],
             "generated_at": _utc_now_iso(),
             "gate_version_id": "gate_v1_preview",
@@ -661,8 +681,12 @@ def generate_trade_gate_offline_compare_report(
             "usage_contract": _compare_usage_contract(compare_name="trade_gate_offline_compare"),
         }
         if write:
-            _write_compare_report_snapshot(history_key=str(window_end), run_id=str(out["run_id"]), payload=out)
-        return out
+            _write_compare_report_snapshot(
+                history_key=str(window_end),
+                run_id=str(empty_signals_report["run_id"]),
+                payload=empty_signals_report,
+            )
+        return empty_signals_report
 
     # Re-assign days to the chosen set (deterministic, bounded).
     days = sorted(chosen_days, key=lambda x: x.as_of_date)
@@ -704,7 +728,7 @@ def generate_trade_gate_offline_compare_report(
 
     universe_list = sorted([u for u in universe if u])
     if not universe_list:
-        out = {
+        empty_universe_report = {
             "run_id": uuid.uuid4().hex[:12],
             "generated_at": _utc_now_iso(),
             "gate_version_id": "gate_v1_preview",
@@ -721,8 +745,12 @@ def generate_trade_gate_offline_compare_report(
             "usage_contract": _compare_usage_contract(compare_name="trade_gate_offline_compare"),
         }
         if write:
-            _write_compare_report_snapshot(history_key=str(window_end), run_id=str(out["run_id"]), payload=out)
-        return out
+            _write_compare_report_snapshot(
+                history_key=str(window_end),
+                run_id=str(empty_universe_report["run_id"]),
+                payload=empty_universe_report,
+            )
+        return empty_universe_report
 
     eval_start, eval_end, eval_window_meta = _expand_eval_window_if_too_short(
         window_start=str(window_start),
@@ -806,13 +834,13 @@ def generate_trade_gate_offline_compare_report(
         out["calendar"] = {"error": str(exc)}
 
     try:
-        def _eval(signals_by_date: dict[str, list[dict[str, Any]]], *, name: str):
+        def _eval(signals_by_date: dict[str, list[dict[str, Any]]], *, name: str) -> EvaluationResult:
             req = EvaluationRequest(
                 config=cfg,
                 strategy_instance=ReplaySignalsStrategy(signals_by_date=signals_by_date, name=name),
             )
             resp = ue.evaluate(req)
-            if not hasattr(resp, "is_success") or not callable(resp.is_success):
+            if not isinstance(resp, EvaluationResponse):
                 raise TypeError("UnifiedTrainingEvaluator must return EvaluationResponse for EvaluationRequest input")
             if not resp.is_success():
                 raise ValueError(getattr(resp.result, "error_message", "") or "unified_backtest_failed")
@@ -905,16 +933,23 @@ def generate_trade_gate_offline_compare_report(
     # Backward compatible delta: use the "block" candidate as default gated comparison
     if bm.get("success") and cand_metrics["block"].get("success"):
         gm = cand_metrics["block"]
+        baseline_return = _safe_float(bm.get("total_return"), 0.0)
+        baseline_drawdown = _safe_float(bm.get("max_drawdown"), 0.0)
+        baseline_trade_count = int(_safe_float(bm.get("trade_count"), 0.0))
+        block_return = _safe_float(gm.get("total_return"), 0.0)
+        block_drawdown = _safe_float(gm.get("max_drawdown"), 0.0)
+        block_trade_count = int(_safe_float(gm.get("trade_count"), 0.0))
+        delta_return = float(block_return - baseline_return)
         out["delta"] = {
             "candidate": "block",
-            "total_return": float(gm["total_return"]) - float(bm["total_return"]),
-            "max_drawdown": float(gm["max_drawdown"]) - float(bm["max_drawdown"]),
-            "trade_count": int(gm["trade_count"]) - int(bm["trade_count"]),
+            "total_return": delta_return,
+            "max_drawdown": float(block_drawdown - baseline_drawdown),
+            "trade_count": int(block_trade_count - baseline_trade_count),
         }
         out["summary"] = (
             f"窗口 {window_start}->{window_end}, universe={len(universe_list)}; "
-            f"baseline_return={bm['total_return']:.4f}, block_return={gm['total_return']:.4f}, "
-            f"delta_return={out['delta']['total_return']:.4f}"
+            f"baseline_return={baseline_return:.4f}, block_return={block_return:.4f}, "
+            f"delta_return={delta_return:.4f}"
         )
     else:
         out["summary"] = "回测结果不足以生成指标(请检查市场数据/交易日历/信号文件)。"

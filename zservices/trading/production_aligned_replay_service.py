@@ -220,6 +220,8 @@ def _extract_research_max_orders_override(
     if not isinstance(trading_policy_override, dict) or not trading_policy_override:
         return None
     raw = trading_policy_override.get("max_orders_per_trader_override")
+    if raw is None:
+        return None
     try:
         value = int(raw)
     except (TypeError, ValueError, OverflowError):

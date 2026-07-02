@@ -17,6 +17,12 @@ from zservices.preflight.style_fit_shadow_report_service import (
     OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
 )
 
+RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
+    "selection_scores_raw",
+    "effective_scores",
+    "ranked_symbols",
+)
+
 
 def _try_read_json(path: Path) -> dict[str, Any] | None:
     try:
@@ -55,7 +61,7 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
         "fix_jiaqiang_stage1_rootcause": input_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
         "manual_review_ack": input_root / "manual_review_ack.json",
     }
-    for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS:
+    for field in RL_STEP_C_SYSTEM_REVIEW_FIELDS:
         paths[f"rl_step_c_{field}_system_review"] = (
             input_root / "tmp" / f"rl_step_c_{field}_system_review_last.json"
         )
@@ -87,7 +93,7 @@ def _load_formal_evidence_raw_inputs(paths: dict[str, Path]) -> dict[str, Any]:
     }
     raw_inputs["rl_step_c_system_reviews_by_field"] = {
         field: _try_read_json(paths[f"rl_step_c_{field}_system_review"])
-        for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
+        for field in RL_STEP_C_SYSTEM_REVIEW_FIELDS
     }
     return raw_inputs
 
@@ -113,6 +119,7 @@ def _load_formal_evidence_summary_inputs(
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH",
+    "RL_STEP_C_SYSTEM_REVIEW_FIELDS",
     "STYLE_FIT_OUT_LAST_RELATIVE_PATH",
     "_try_read_json",
     "_formal_evidence_paths",

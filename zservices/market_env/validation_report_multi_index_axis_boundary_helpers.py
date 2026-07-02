@@ -8,44 +8,62 @@ from __future__ import annotations
 
 from typing import Any
 
+import pandas as pd
+
+from zservices.market_env.validation_report_multi_index_axis import (
+    _boundary_fact_profile,
+    _frame_numeric_mean,
+)
+from zservices.market_env.validation_report_utils import (
+    _normalize_boundary_pair_text,
+    _safe_float,
+)
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _profile_metric_value(profile: dict[str, Any], metric_id: str) -> float | None:
+    if metric_id == "semantic_mismatch_rate":
+        return _safe_float(profile.get("semantic_mismatch_rate"))
+    if metric_id == "medium_volatility_boundary_share":
+        volatility = _as_dict(profile.get("market_volatility_state_distribution"))
+        sample_count = int(profile.get("sample_count") or 0)
+        return (
+            float(int(volatility.get("medium") or 0) / sample_count)
+            if sample_count > 0
+            else None
+        )
+    if metric_id == "turn_overlap_rate":
+        transition = _as_dict(profile.get("transition_axis_read"))
+        return _safe_float(transition.get("turn_overlap_rate"))
+    if metric_id == "low_confidence_rate":
+        return _safe_float(profile.get("low_confidence_rate"))
+    if metric_id == "top2_margin_mean":
+        return _safe_float(profile.get("top2_margin_mean"))
+    if metric_id == "short_state_run_rate":
+        return _safe_float(profile.get("short_run_context_rate"))
+    return None
+
 
 def _build_market_env_four_axis_repair_focus_review(report: dict[str, Any]) -> dict[str, Any]:
-    priority = (
-        report.get("market_env_axis_accuracy_priority_review")
-        if isinstance(report.get("market_env_axis_accuracy_priority_review"), dict)
-        else {}
-    )
-    flatness = (
-        report.get("confidence_probability_flatness_calibration_review")
-        if isinstance(report.get("confidence_probability_flatness_calibration_review"), dict)
-        else {}
-    )
-    trend_transition = (
-        report.get("market_env_trend_transition_mainline_review")
-        if isinstance(report.get("market_env_trend_transition_mainline_review"), dict)
-        else {}
-    )
-    transition_profile = (
-        report.get("transition_axis_miss_false_positive_profile_review")
-        if isinstance(report.get("transition_axis_miss_false_positive_profile_review"), dict)
-        else {}
-    )
-    market_sector = (
-        report.get("market_sector_state_framework_review")
-        if isinstance(report.get("market_sector_state_framework_review"), dict)
-        else {}
-    )
-    axis_rows = priority.get("axis_rows") if isinstance(priority.get("axis_rows"), list) else []
+    priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
+    flatness = _as_dict(report.get("confidence_probability_flatness_calibration_review"))
+    trend_transition = _as_dict(report.get("market_env_trend_transition_mainline_review"))
+    transition_profile = _as_dict(report.get("transition_axis_miss_false_positive_profile_review"))
+    market_sector = _as_dict(report.get("market_sector_state_framework_review"))
+    axis_rows = _as_list(priority.get("axis_rows"))
     axis_by_id = {
         str(row.get("axis_id") or ""): row
         for row in axis_rows
         if isinstance(row, dict) and str(row.get("axis_id") or "")
     }
-    flat_label_pairs = (
-        flatness.get("top_flat_label_pair_rows")
-        if isinstance(flatness.get("top_flat_label_pair_rows"), list)
-        else []
-    )
+    flat_label_pairs = _as_list(flatness.get("top_flat_label_pair_rows"))
     top_pairs = [row for row in flat_label_pairs[:3] if isinstance(row, dict)]
     focus_specs = [
         {
@@ -75,14 +93,14 @@ def _build_market_env_four_axis_repair_focus_review(report: dict[str, Any]) -> d
     ]
     focus_axis_rows: list[dict[str, Any]] = []
     for spec in focus_specs:
-        axis = axis_by_id.get(str(spec["axis_id"]), {})
+        axis = _as_dict(axis_by_id.get(str(spec["axis_id"])))
         focus_axis_rows.append(
             {
                 **spec,
                 "axis_name": axis.get("axis_name"),
                 "priority_level": axis.get("priority_level"),
                 "gap_score": axis.get("gap_score"),
-                "main_blockers": axis.get("main_blockers") or [],
+                    "main_blockers": _as_list(axis.get("main_blockers")),
                 "current_primary_metric": {
                     "metric": axis.get("primary_metric"),
                     "value": axis.get("primary_metric_value"),
@@ -122,11 +140,9 @@ def _build_market_env_four_axis_repair_focus_review(report: dict[str, Any]) -> d
         {
             "axis_id": "location_axis",
             "reason": "位置轴已有 standalone validation，当前不是概率偏平的第一主因；保持观察，不作为本轮主攻。",
-            "source_review": (
-                report.get("location_axis_standalone_validation_review", {}).get("review_version")
-                if isinstance(report.get("location_axis_standalone_validation_review"), dict)
-                else None
-            ),
+            "source_review": _as_dict(
+                report.get("location_axis_standalone_validation_review")
+            ).get("review_version"),
         }
     ]
     status = "four_axis_focus_ready" if focus_axis_rows and boundary_pair_to_axis_map else "no_data"
@@ -634,7 +650,7 @@ def _build_boundary_exclusion_or_split_review(
             "do_not_treat_semantic_agreement_improvement_as_sufficient",
         ],
     }
-    decision_specs = [
+    decision_specs: list[dict[str, Any]] = [
         {
             "rule_id": "medium_volatility_semantic_mismatch_low_confidence_boundary",
             "recommended_action": "split_before_any_weighting",
@@ -661,7 +677,7 @@ def _build_boundary_exclusion_or_split_review(
     for spec in decision_specs:
         rule_id = str(spec["rule_id"])
         matched_rows = rule_matches.get(rule_id, [])
-        rule_row = rule_rows_by_id.get(rule_id, {})
+        rule_row = _as_dict(rule_rows_by_id.get(rule_id))
         profile = _four_axis_boundary_candidate_profile(matched_rows)
         decision_rows.append(
             {
@@ -673,7 +689,7 @@ def _build_boundary_exclusion_or_split_review(
                 ),
                 "recommended_action": spec["recommended_action"],
                 "exclude_from_resampling": bool(spec["exclude_from_resampling"]),
-                "split_axis_ids": list(spec["split_axis_ids"]),
+                "split_axis_ids": _as_list(spec.get("split_axis_ids")),
                 "four_axis_profile": profile,
                 "decision_basis": [
                     "same_boundary_rows_as_market_env_four_axis_boundary_candidate_review",
@@ -825,16 +841,8 @@ def _build_boundary_exclusion_or_split_review(
         },
     ]
     sample_count_total = int(len(rows))
-    medium_read = (
-        medium_design_review.get("design_read")
-        if isinstance(medium_design_review.get("design_read"), dict)
-        else {}
-    )
-    replay_read = (
-        shadow_replay.get("shadow_replay_read")
-        if isinstance(shadow_replay.get("shadow_replay_read"), dict)
-        else {}
-    )
+    medium_read = _as_dict(medium_design_review.get("design_read"))
+    replay_read = _as_dict(shadow_replay.get("shadow_replay_read"))
     return {
         "review_version": "market_env_boundary_exclusion_or_split_review_v1",
         "status": "design_ready" if rows else "no_data",

@@ -12,7 +12,7 @@ from .field_validators import ConfigFieldValidator
 class BacktestConfigValidator:
     """回测配置验证器主控制器，协调各种验证逻辑"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化回测配置验证器"""
         self.field_validator = ConfigFieldValidator()
         self.date_validator = DateValidator()
@@ -85,7 +85,7 @@ class BacktestConfigValidator:
             错误信息列表
 
         """
-        range_rules = {
+        range_rules: dict[str, dict[str, float | int]] = {
             "initial_capital": {"min": 0},
             "commission": {"min": 0, "max": 1},
             "slippage": {"min": 0},
@@ -152,7 +152,7 @@ class BacktestConfigValidator:
             return ["risk_management 必须是字典类型"]
 
         # 验证风险管理字段
-        risk_range_rules = {
+        risk_range_rules: dict[str, dict[str, float | int]] = {
             "max_drawdown": {"min": 0, "max": 1},
             "var_limit": {"min": 0, "max": 1},
             "position_limit": {"min": 0, "max": 1},
@@ -218,7 +218,7 @@ class BacktestConfigValidator:
         """验证动量策略参数"""
         errors = []
 
-        momentum_range_rules = {
+        momentum_range_rules: dict[str, dict[str, float | int]] = {
             "lookback_period": {"min": 1, "max": 252},
             "holding_period": {"min": 1, "max": 63},
             "top_n": {"min": 1},
@@ -232,7 +232,7 @@ class BacktestConfigValidator:
         """验证均值回归策略参数"""
         errors = []
 
-        mean_reversion_range_rules = {
+        mean_reversion_range_rules: dict[str, dict[str, float | int]] = {
             "window_size": {"min": 2, "max": 252},
             "threshold": {"min": 0},
             "exit_threshold": {"min": 0},

@@ -57,6 +57,10 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
 def _shrink_dict(d: dict[str, Any], *, keys: tuple[str, ...]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for k in keys:
@@ -235,37 +239,40 @@ def generate_d1d2_evidence_chain_report(
             "missing": True,
         }
         plan = None
+        resolved_plan_path = plan_dir / "trading_plan_final.json"
     else:
-        plan = _try_read_json_dict(plan_path)
+        resolved_plan_path = plan_path
+        plan = _try_read_json_dict(resolved_plan_path)
     if isinstance(plan, dict):
-        diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
-        pm = plan.get("plan_metadata") if isinstance(plan.get("plan_metadata"), dict) else {}
-        cm = pm.get("cost_model") if isinstance(pm.get("cost_model"), dict) else None
-        ue2 = diag.get("universe_exclusions") if isinstance(diag.get("universe_exclusions"), dict) else None
-        eo = diag.get("executable_orders") if isinstance(diag.get("executable_orders"), dict) else {}
-        summ = eo.get("summary") if isinstance(eo.get("summary"), dict) else None
+        plan_path_text = str(resolved_plan_path.as_posix())
+        diag = _dict_or_empty(plan.get("diagnostics"))
+        pm = _dict_or_empty(plan.get("plan_metadata"))
+        cm = _dict_or_empty(pm.get("cost_model"))
+        ue2 = _dict_or_empty(diag.get("universe_exclusions"))
+        eo = _dict_or_empty(diag.get("executable_orders"))
+        summ = _dict_or_empty(eo.get("summary"))
         payload["evidence"]["current_formal_team_plan"] = {
-            "path": str(plan_path.as_posix()),
+            "path": plan_path_text,
             "plan_metadata": {
                 "as_of_date": pm.get("as_of_date"),
                 "trader_type": pm.get("trader_type"),
                 "cost_model": _shrink_dict(
-                    cm or {},
+                    cm,
                     keys=("model_id", "commission", "slippage", "transaction_cost_rate", "source"),
                 ),
             },
             "diagnostics": {
-                "has_universe_exclusions": bool(isinstance(ue2, dict)),
+                "has_universe_exclusions": bool(ue2),
                 "universe_exclusions": _shrink_dict(
-                    ue2 or {},
+                    ue2,
                     keys=("status", "excluded_total", "kept", "universe_size", "excluded_by_reason"),
                 ),
                 "executable_orders": {
                     "status": eo.get("status"),
                     "reason": eo.get("reason"),
-                    "has_summary": bool(isinstance(summ, dict)),
+                    "has_summary": bool(summ),
                     "summary": _shrink_dict(
-                        summ or {},
+                        summ,
                         keys=(
                             "status",
                             "reason_code",
@@ -279,19 +286,22 @@ def generate_d1d2_evidence_chain_report(
             },
         }
     else:
-        payload["evidence"]["current_formal_team_plan"] = {"path": str(plan_path.as_posix()), "missing": True}
+        payload["evidence"]["current_formal_team_plan"] = {
+            "path": str(resolved_plan_path.as_posix()),
+            "missing": True,
+        }
 
     # --- offline eval last ---
     off = _try_read_json_dict(offline_path)
     if isinstance(off, dict):
-        inputs = off.get("inputs") if isinstance(off.get("inputs"), dict) else {}
-        pd = inputs.get("plan_diagnostics_window_end") if isinstance(inputs.get("plan_diagnostics_window_end"), dict) else {}
+        inputs = _dict_or_empty(off.get("inputs"))
+        pd = _dict_or_empty(inputs.get("plan_diagnostics_window_end"))
         payload["evidence"]["offline_eval_last"] = {
             "path": str(offline_path.as_posix()),
             "window_end": off.get("window_end"),
             "has_plan_diagnostics_window_end": bool(pd),
-            "plan_root": inputs.get("plan_root") if isinstance(inputs, dict) else None,
-            "window_end_resolution": inputs.get("window_end_resolution") if isinstance(inputs, dict) else None,
+            "plan_root": inputs.get("plan_root"),
+            "window_end_resolution": inputs.get("window_end_resolution"),
         }
     else:
         payload["evidence"]["offline_eval_last"] = {"path": str(offline_path.as_posix()), "missing": True}
@@ -301,16 +311,18 @@ def generate_d1d2_evidence_chain_report(
     checks["plan_exists"] = bool(isinstance(plan, dict))
     checks["snapshot_exists"] = bool(isinstance(snap, dict))
     checks["offline_eval_exists"] = bool(isinstance(off, dict))
+    plan_checks = _dict_or_empty(plan)
+    diagnostics_checks = _dict_or_empty(plan_checks.get("diagnostics"))
     checks["plan_diag_has_universe_exclusions"] = bool(
-        isinstance(((plan or {}).get("diagnostics") or {}).get("universe_exclusions"), dict)
+        isinstance(diagnostics_checks.get("universe_exclusions"), dict)
     )
-    eo2 = (((plan or {}).get("diagnostics") or {}).get("executable_orders") or {})
+    eo2 = _dict_or_empty(diagnostics_checks.get("executable_orders"))
     checks["plan_diag_exec_has_summary"] = bool(isinstance(eo2, dict) and isinstance(eo2.get("summary"), dict))
-    pm2 = (plan or {}).get("plan_metadata") if isinstance((plan or {}).get("plan_metadata"), dict) else {}
-    cm2 = pm2.get("cost_model") if isinstance(pm2.get("cost_model"), dict) else None
+    pm2 = _dict_or_empty(plan_checks.get("plan_metadata"))
+    cm2 = _dict_or_empty(pm2.get("cost_model"))
     checks["plan_metadata_has_cost_model"] = bool(isinstance(cm2, dict))
     checks["plan_cost_model_has_transaction_cost_rate"] = bool(
-        isinstance(cm2, dict) and cm2.get("transaction_cost_rate") is not None
+        cm2.get("transaction_cost_rate") is not None
     )
     payload["checks"] = checks
 
@@ -321,7 +333,7 @@ def generate_d1d2_evidence_chain_report(
 
 def summarize_d1d2_evidence_chain_issues(report: dict[str, Any]) -> dict[str, Any]:
     """把 report['checks'] 转为"硬失败/软失败"的可执行结论（给调度器/UI 消费）。"""
-    checks = report.get("checks") if isinstance(report.get("checks"), dict) else {}
+    checks = _dict_or_empty(report.get("checks"))
     hard_missing: list[str] = []
     warnings: list[str] = []
 

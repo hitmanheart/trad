@@ -6,6 +6,7 @@
 
 import logging
 from collections import defaultdict
+from typing import Any
 
 from share.contracts.reward_function_contracts import (
     IRewardFunction,
@@ -148,7 +149,7 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
                     metadata={
                         "function_type": function.get_type().value,
                         "trader_type": context.trader_type.value,
-                        "parameters": config.parameters.copy(),
+                        "parameters": dict(config.parameters or {}),
                     },
                 )
 
@@ -175,7 +176,10 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
             return 0.0
 
         # 计算加权平均
-        total_weighted_value = sum(result.weighted_value for result in results.values())
+        total_weighted_value = sum(
+            result.weighted_value if result.weighted_value is not None else 0.0
+            for result in results.values()
+        )
         total_weight = sum(result.weight for result in results.values())
 
         if total_weight <= 0:
@@ -213,12 +217,12 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
             return True
         return False
 
-    def get_registry_stats(self) -> dict[str, any]:
+    def get_registry_stats(self) -> dict[str, Any]:
         """获取注册表统计信息"""
         total_functions = len(self._functions)
         enabled_functions = sum(1 for config in self._configs.values() if config.enabled)
 
-        trader_type_counts = {}
+        trader_type_counts: dict[str, int] = {}
         for trader_type in TraderType:
             trader_type_counts[trader_type.value] = len(self._trader_type_index[trader_type])
 
@@ -234,12 +238,16 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
         """列出所有已注册的奖励函数名称"""
         return list(self._functions.keys())
 
-    def calculate_rewards(self, data: dict) -> dict[str, RewardResult]:
+    def calculate_rewards(self, data: dict[str, Any]) -> dict[str, RewardResult]:
         """计算奖励（兼容性方法）"""
         # 将数据字典转换为RewardCalculationContext
         # 处理旧格式数据（returns, prices, volumes等直接字段）
-        performance_metrics = data.get("performance_metrics", {})
-        historical_data = data.get("historical_data", {})
+        raw_performance_metrics = data.get("performance_metrics", {})
+        performance_metrics = (
+            dict(raw_performance_metrics) if isinstance(raw_performance_metrics, dict) else {}
+        )
+        raw_historical_data = data.get("historical_data", {})
+        historical_data = dict(raw_historical_data) if isinstance(raw_historical_data, dict) else {}
 
         # 如果存在直接的returns、prices等字段，将其移到historical_data中
         if "returns" in data:
@@ -252,7 +260,8 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
             performance_metrics["risk_free_rate"] = data["risk_free_rate"]
 
         # 构建metadata
-        metadata = data.get("metadata", {})
+        raw_metadata = data.get("metadata", {})
+        metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
         if "symbol" in data:
             metadata["symbol"] = data["symbol"]
         if "period" in data:

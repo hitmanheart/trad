@@ -81,11 +81,23 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _dict_at(row: dict[str, Any], key: str) -> dict[str, Any]:
+    return _as_dict(row.get(key))
+
+
 def _try_float(v: object) -> float | None:
     try:
         if v is None:
             return None
-        return float(v)
+        return float(str(v).strip())
     except (TypeError, ValueError, OverflowError):
         return None
 
@@ -107,7 +119,7 @@ def _age_days(*, as_of_date: str, window_end_latest: str) -> int | None:
 
 def get_position_sizing_mode_policy_defaults() -> dict[str, Any]:
     contract = get_position_sizing_mode_governance_contract()
-    policy = contract.get("policy") if isinstance(contract.get("policy"), dict) else {}
+    policy = _dict_at(contract, "policy")
     return {
         "mode_a": str(policy.get("mode_a") or "kelly_cap_only"),
         "mode_b": str(policy.get("mode_b") or "bayes_kelly"),
@@ -158,9 +170,10 @@ def generate_position_sizing_mode_policy_report(
 
     p = Path(str(compare_batch_last_path))
     batch = _try_read_json(p)
+    usage_contract = batch.get("usage_contract") if isinstance(batch, dict) else None
     source_compare_usage_contract = (
-        dict(batch.get("usage_contract"))
-        if isinstance(batch, dict) and isinstance(batch.get("usage_contract"), dict)
+        dict(usage_contract)
+        if isinstance(usage_contract, dict)
         else _default_compare_usage_contract()
     )
 
@@ -228,7 +241,7 @@ def generate_position_sizing_mode_policy_report(
             _safe_write_json(hist, out)
         return out
 
-    batch_inputs = batch.get("inputs") if isinstance(batch.get("inputs"), dict) else {}
+    batch_inputs = _dict_at(batch, "inputs")
     batch_mode_a = str(batch_inputs.get("mode_a") or "").strip()
     batch_mode_b = str(batch_inputs.get("mode_b") or "").strip()
     if (batch_mode_a and batch_mode_a != mode_a_eff) or (batch_mode_b and batch_mode_b != mode_b_eff):
@@ -261,7 +274,7 @@ def generate_position_sizing_mode_policy_report(
             _safe_write_json(hist, out)
         return out
 
-    items = batch.get("items") if isinstance(batch.get("items"), list) else []
+    items = _as_list(batch.get("items"))
     out["evidence"]["n_total"] = int(len(items))
     ok_items = [x for x in items if isinstance(x, dict) and x.get("status") in ("ok", "skipped")]
     out["evidence"]["n_ok_or_skipped"] = int(len(ok_items))

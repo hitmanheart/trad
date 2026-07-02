@@ -19,12 +19,25 @@ from typing import Any
 
 
 def _try_float(v: object) -> float | None:
-    try:
-        if v is None:
-            return None
-        return float(v)
-    except (TypeError, ValueError, OverflowError):
+    if isinstance(v, bool) or v is None:
         return None
+    if isinstance(v, int | float):
+        return float(v)
+    if isinstance(v, str):
+        try:
+            return float(v)
+        except (ValueError, OverflowError):
+            return None
+    return None
+
+
+def _valid_floats(values: Iterable[object]) -> list[float]:
+    out: list[float] = []
+    for value in values:
+        parsed = _try_float(value)
+        if parsed is not None:
+            out.append(parsed)
+    return out
 
 
 def _mean(xs: list[float]) -> float | None:
@@ -50,7 +63,7 @@ def _stdev(xs: list[float]) -> float | None:
         return None
     if v < 0:
         return None
-    return float(v) ** 0.5
+    return sqrt(float(v))
 
 
 def _normal_cdf(z: float) -> float:
@@ -89,7 +102,7 @@ def compute_win_posterior(*, wins: int, losses: int, cfg: BayesPosteriorConfig) 
 
 
 def compute_edge_posterior(*, edges: Iterable[float], cfg: BayesPosteriorConfig) -> dict[str, Any]:
-    xs = [float(x) for x in edges if _try_float(x) is not None]
+    xs = _valid_floats(edges)
     n = int(len(xs))
     m = _mean(xs)
     sd = _stdev(xs)

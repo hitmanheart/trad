@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from zinfra.logging import get_logger
-from zservices.trading.calendar_service import get_calendar_service
+from zservices.trading.calendar_service import TradingCalendarService, get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
     build_trading_plan_generation_config_with_overrides,
@@ -50,6 +50,21 @@ OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 OFF_EVAL_CACHE_ROOT_ENV = "EXIT_POLICY_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT"
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "exit_policy_offline_compare_off_eval_cache"
 LOGGER = get_logger(__name__)
+
+
+def _safe_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_float(value: object) -> float | None:
+    try:
+        if value is None:
+            return None
+        if not isinstance(value, str | bytes | bytearray | int | float):
+            return None
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
@@ -149,10 +164,10 @@ def _validate_exit_policy_compare_plan_roots(*, plan_root_off: Path, plan_root_o
 
 
 def _extract_metrics(off: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
-    res = off.get("results") if isinstance(off.get("results"), dict) else {}
-    blk = res.get(trader_key) if isinstance(res.get(trader_key), dict) else {}
-    cand = blk.get("candidate") if isinstance(blk.get("candidate"), dict) else {}
-    m = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
+    res = _safe_dict(off.get("results"))
+    blk = _safe_dict(res.get(trader_key))
+    cand = _safe_dict(blk.get("candidate"))
+    m = _safe_dict(cand.get("metrics"))
     return {
         "success": bool(m.get("success")),
         "total_return": m.get("total_return"),
@@ -168,12 +183,11 @@ def _extract_metrics(off: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
 
 
 def _delta(a: object, b: object) -> float | None:
-    try:
-        if a is None or b is None:
-            return None
-        return float(b) - float(a)
-    except (TypeError, ValueError, OverflowError):
+    left = _safe_float(a)
+    right = _safe_float(b)
+    if left is None or right is None:
         return None
+    return right - left
 
 
 def _try_read_json(path: Path) -> dict[str, Any] | None:
@@ -319,38 +333,39 @@ def _parse_window_ends(args: argparse.Namespace) -> list[str]:
         raw = raw.strip().replace(",", " ")
         parts = [p.strip() for p in raw.split() if p.strip()]
         # Dedup while preserving order.
-        seen: set[str] = set()
-        out: list[str] = []
+        seen_inline: set[str] = set()
+        out_inline: list[str] = []
         for p in parts:
-            if p not in seen:
-                seen.add(p)
-                out.append(p)
-        return out
+            if p not in seen_inline:
+                seen_inline.add(p)
+                out_inline.append(p)
+        return out_inline
     if getattr(args, "window_ends_file", None):
         path = Path(str(args.window_ends_file))
         if not path.exists():
             raise FileNotFoundError(f"window_ends_file_not_found:{path}")
-        seen: set[str] = set()
-        out: list[str] = []
+        seen_file: set[str] = set()
+        out_file: list[str] = []
         for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
             s = line.strip()
             if not s or s.startswith("#"):
                 continue
             # Allow inline comment: "2026-03-02  # latest"
             token = s.split()[0].strip()
-            if token and token not in seen:
-                seen.add(token)
-                out.append(token)
-        return out
+            if token and token not in seen_file:
+                seen_file.add(token)
+                out_file.append(token)
+        return out_file
     raise RuntimeError("window_end_not_provided")
 
 
-def _resolve_window_days(*, cal_svc: object, window_end: str, hz: int) -> list[str]:
+def _resolve_window_days(*, cal_svc: TradingCalendarService, window_end: str, hz: int) -> list[str]:
     from datetime import timedelta
 
     start_guess = (date.fromisoformat(str(window_end)) - timedelta(days=400)).isoformat()
     res = cal_svc.get_trading_days(start_date=str(start_guess), end_date=str(window_end))
-    days = [str(x) for x in (res.trading_days or []) if str(x) and str(x) <= str(window_end)]
+    trading_days = res.trading_days if isinstance(res.trading_days, list) else []
+    days = [str(x) for x in trading_days if str(x) and str(x) <= str(window_end)]
     if not days:
         raise RuntimeError("calendar_empty_for_window_end")
     return days[-hz:] if len(days) > hz else list(days)
@@ -708,8 +723,10 @@ def _run_one_window_end(
     _safe_write_json(tmp, out)
     tmp.replace(OUT_LAST)
     _safe_write_json(out_hist, out)
-    out["artifacts"]["out_last"] = str(OUT_LAST).replace("\\", "/")
-    out["artifacts"]["out_hist"] = str(out_hist).replace("\\", "/")
+    artifacts = _safe_dict(out.get("artifacts"))
+    artifacts["out_last"] = str(OUT_LAST).replace("\\", "/")
+    artifacts["out_hist"] = str(out_hist).replace("\\", "/")
+    out["artifacts"] = artifacts
 
     return out
 
@@ -855,12 +872,12 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     h = _try_read_json(p)
                     if not isinstance(h, dict):
                         continue
-                    hfp = h.get("inputs_fingerprint") if isinstance(h.get("inputs_fingerprint"), dict) else {}
+                    hfp = _safe_dict(h.get("inputs_fingerprint"))
                     if str(hfp.get("sha1_12") or "") == str(fp_sha12):
                         hit = h
                         break
                 if hit is not None:
-                    rm = hit.get("reason_metrics") if isinstance(hit.get("reason_metrics"), dict) else {}
+                    rm = _safe_dict(hit.get("reason_metrics"))
                     items.append(
                         {
                             "window_end": we,
@@ -900,7 +917,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 off_eval_cache_key=dict(off_eval_cache_key),
             )
             dur = float(datetime.now(tz=timezone.utc).timestamp() - t0)
-            rm = out.get("reason_metrics") if isinstance(out.get("reason_metrics"), dict) else {}
+            rm = _safe_dict(out.get("reason_metrics"))
+            out_artifacts = _safe_dict(out.get("artifacts"))
             items.append(
                 {
                     "window_end": we,
@@ -910,7 +928,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     "delta_max_drawdown": rm.get("delta_max_drawdown"),
                     "delta_trade_count": rm.get("delta_trade_count"),
                     "duration_sec": dur,
-                    "out_hist_path": ((out.get("artifacts") or {}).get("out_hist") if isinstance(out.get("artifacts"), dict) else None),
+                    "out_hist_path": out_artifacts.get("out_hist"),
                 }
             )
             if (not is_batch) or bool(args.print_json):
@@ -961,8 +979,9 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         both_better = [tr_better[i] and dd_not_worse[i] for i in range(min(len(tr_better), len(dd_not_worse)))]
 
         win_span = (sorted(window_ends)[0], sorted(window_ends)[-1]) if window_ends else (None, None)
+        window_ends_span = {"min": win_span[0], "max": win_span[1]}
         summary = {
-            "window_ends_span": {"min": win_span[0], "max": win_span[1]},
+            "window_ends_span": dict(window_ends_span),
             "n_total": int(len(window_ends)),
             "n_ok": int(len(ok_items)),
             "n_skipped": int(len(skipped_items)),
@@ -982,7 +1001,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             "rate_both_total_return_up_and_drawdown_not_worse": _rate(both_better),
         }
         reason = (
-            f"span={summary['window_ends_span']['min']}->{summary['window_ends_span']['max']}; "
+            f"span={window_ends_span['min']}->{window_ends_span['max']}; "
             f"n={summary['n_ok_or_skipped']}/{summary['n_total']}; "
             f"mean_delta_total_return={summary['mean_delta_total_return']}; "
             f"mean_delta_max_drawdown={summary['mean_delta_max_drawdown']}; "
@@ -1044,7 +1063,7 @@ def generate_exit_policy_offline_compare_report(
     continue_on_error: bool = False,
     print_json: bool = False,
 ) -> dict[str, Any]:
-    norm_window_ends = None
+    norm_window_ends: list[str] | str | None = None
     if isinstance(window_ends, list):
         norm_window_ends = [str(x).strip() for x in window_ends if str(x).strip()]
     elif window_ends is not None and str(window_ends).strip():

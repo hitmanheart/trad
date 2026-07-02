@@ -6,6 +6,9 @@ from enum import Enum
 
 from share.types.business.data_types import DataUpdateTaskType
 
+TaskParamValue = str | bool
+TaskParams = dict[str, TaskParamValue]
+
 RESEARCH_IOFAST_TASK_METADATA: dict[str, str] = {
     "execution_lane": "research_iofast",
     "preferred_container": "scheduler_iofast",
@@ -22,13 +25,13 @@ class TaskPriority(Enum):
     LOW = "low"
 
 
-_DEFAULT_TASK_PARAMS: dict[str, dict] = {
+_DEFAULT_TASK_PARAMS: TaskParams = {
     "data_type": "stock",
     "use_full_market": True,
     "description": "更新股票数据",
 }
 
-_TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
+_TASK_TYPE_PARAMS: dict[DataUpdateTaskType, TaskParams] = {
     DataUpdateTaskType.STOCK_BASIC: {
         "data_type": "stock_basic",
         "use_full_market": False,

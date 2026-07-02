@@ -9,6 +9,11 @@ from __future__ import annotations
 import json
 import pickle
 from pathlib import Path
+from typing import Any
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _write_selector_model_bundle(tmp_path: Path, container_model_path: str, feature_cols: list[str]) -> None:
@@ -79,32 +84,34 @@ def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None
     )
 
     assert str(current.get("version_id") or "").startswith("lgbm_ranker__2026-03-24__job_001")
-    cfg = current.get("config") or {}
+    cfg = _as_dict(current.get("config"))
     assert bool(cfg.get("lgbm_ranker_enabled")) is True
-    assert (cfg.get("lgbm_ranker_model_paths") or {}).get("stable") == "/app/models/stock_selection_lgbm_ranker/stable__job_001.pkl"
-    assert (cfg.get("lgbm_ranker_model_paths") or {}).get("trend") == "/app/models/stock_selection_lgbm_ranker/trend__job_001.pkl"
-    assert "explorer" not in (cfg.get("lgbm_ranker_model_paths") or {})
+    model_paths = _as_dict(cfg.get("lgbm_ranker_model_paths"))
+    assert model_paths.get("stable") == "/app/models/stock_selection_lgbm_ranker/stable__job_001.pkl"
+    assert model_paths.get("trend") == "/app/models/stock_selection_lgbm_ranker/trend__job_001.pkl"
+    assert "explorer" not in model_paths
 
-    latest = reg.get_current("global") or {}
-    assert ((latest.get("metadata") or {}).get("design_version") or "") == "stock_selection_lgbm_fix_lgbm_2_v1"
-    assert ((latest.get("metadata") or {}).get("training_profile_id") or "") == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
-    assert ((latest.get("metadata") or {}).get("feature_set_version") or "") == "stock_selection_features_v4"
-    assert ((latest.get("metadata") or {}).get("label_family_version") or "") == "label_v7"
-    assert ((latest.get("metadata") or {}).get("feature_scope_by_trader") or {}).get("trend") == "trend_scope_v1"
-    assert ((latest.get("metadata") or {}).get("feature_scope_signature_by_trader") or {}).get("explorer") == "repair_scope_v1_sig"
-    assert ((latest.get("metadata") or {}).get("style_fit_source_mode") or "") == "supervised"
-    assert ((latest.get("metadata") or {}).get("style_fit_shadow_version_id") or "") == "supervised_shadow::selector_custom_v1"
-    assert ((latest.get("metadata") or {}).get("style_fit_shadow_label_version") or "") == "style_fit_shadow_label_trader_aligned_v1"
-    assert ((latest.get("metadata") or {}).get("style_fit_shadow_artifact_path") or "") == "runtime_data/tmp/style_fit_shadow_report_last.json"
-    assert ((latest.get("metadata") or {}).get("style_fit_shadow_trained_at") or "") == "2026-03-24T18:30:00+08:00"
-    assert ((latest.get("metadata") or {}).get("style_fit_shadow_status") or "") == "supervised_shadow_trained"
-    assert ((latest.get("metadata") or {}).get("scope_evidence_run_ids") or []) == [
+    latest = _as_dict(reg.get_current("global"))
+    latest_meta = _as_dict(latest.get("metadata"))
+    assert (latest_meta.get("design_version") or "") == "stock_selection_lgbm_fix_lgbm_2_v1"
+    assert (latest_meta.get("training_profile_id") or "") == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+    assert (latest_meta.get("feature_set_version") or "") == "stock_selection_features_v4"
+    assert (latest_meta.get("label_family_version") or "") == "label_v7"
+    assert _as_dict(latest_meta.get("feature_scope_by_trader")).get("trend") == "trend_scope_v1"
+    assert _as_dict(latest_meta.get("feature_scope_signature_by_trader")).get("explorer") == "repair_scope_v1_sig"
+    assert (latest_meta.get("style_fit_source_mode") or "") == "supervised"
+    assert (latest_meta.get("style_fit_shadow_version_id") or "") == "supervised_shadow::selector_custom_v1"
+    assert (latest_meta.get("style_fit_shadow_label_version") or "") == "style_fit_shadow_label_trader_aligned_v1"
+    assert (latest_meta.get("style_fit_shadow_artifact_path") or "") == "runtime_data/tmp/style_fit_shadow_report_last.json"
+    assert (latest_meta.get("style_fit_shadow_trained_at") or "") == "2026-03-24T18:30:00+08:00"
+    assert (latest_meta.get("style_fit_shadow_status") or "") == "supervised_shadow_trained"
+    assert (latest_meta.get("scope_evidence_run_ids") or []) == [
         "selector_quality_repair_204716",
         "selector_quality_repair_225238",
     ]
-    stable_cols = (((latest.get("metadata") or {}).get("effective_feature_cols_by_trader") or {}).get("stable") or [])
+    stable_cols = _as_dict(latest_meta.get("effective_feature_cols_by_trader")).get("stable") or []
     assert stable_cols == ["feat_stable", "feat_shared"]
-    explorer_detail = (((latest.get("metadata") or {}).get("feature_scope_details_by_trader") or {}).get("explorer") or {})
+    explorer_detail = _as_dict(_as_dict(latest_meta.get("feature_scope_details_by_trader")).get("explorer"))
     assert explorer_detail.get("scope_id") == "repair_scope_v1"
     assert explorer_detail.get("feature_scope_signature") == "repair_scope_v1_sig"
     history = reg.get_history("global")
@@ -150,7 +157,7 @@ def test_adopt_lgbm_manifest_defaults_shared_scope_when_manifest_missing_scope_f
         },
     )
 
-    meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    meta = _as_dict(current.get("metadata"))
     assert meta.get("feature_scope_by_trader") == {
         "stable": "shared_scope_all_traders",
         "trend": "shared_scope_all_traders",
@@ -169,8 +176,8 @@ def test_adopt_lgbm_manifest_defaults_shared_scope_when_manifest_missing_scope_f
     assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/tmp/style_fit_shadow_report_last.json"
     assert meta.get("style_fit_shadow_status") == "supervised_shadow_pending_refresh"
     assert str(meta.get("style_fit_shadow_refreshed_at") or "").strip()
-    assert (meta.get("effective_feature_cols_by_trader") or {}).get("stable") == ["feat_stable_default"]
-    assert ((meta.get("feature_scope_details_by_trader") or {}).get("stable") or {}).get("scope_id") == "shared_scope_all_traders"
+    assert _as_dict(meta.get("effective_feature_cols_by_trader")).get("stable") == ["feat_stable_default"]
+    assert _as_dict(_as_dict(meta.get("feature_scope_details_by_trader")).get("stable")).get("scope_id") == "shared_scope_all_traders"
 
 
 def test_targeted_lgbm_manifest_adopt_preserves_other_trader_models(tmp_path: Path) -> None:
@@ -246,11 +253,11 @@ def test_targeted_lgbm_manifest_adopt_preserves_other_trader_models(tmp_path: Pa
         target_trader_types=["opportunistic"],
     )
 
-    model_paths = (current.get("config") or {}).get("lgbm_ranker_model_paths") or {}
-    metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
-    labels = metadata.get("label_version_by_trader") or {}
-    scopes = metadata.get("feature_scope_by_trader") or {}
-    matrix = metadata.get("selector_model_matrix_by_trader") or {}
+    model_paths = _as_dict(_as_dict(current.get("config")).get("lgbm_ranker_model_paths"))
+    metadata = _as_dict(current.get("metadata"))
+    labels = _as_dict(metadata.get("label_version_by_trader"))
+    scopes = _as_dict(metadata.get("feature_scope_by_trader"))
+    matrix = _as_dict(metadata.get("selector_model_matrix_by_trader"))
 
     assert model_paths["opportunistic"] == "/models/opportunistic_new.pkl"
     assert model_paths["stable"] == "/models/stable_old.pkl"
@@ -263,13 +270,14 @@ def test_targeted_lgbm_manifest_adopt_preserves_other_trader_models(tmp_path: Pa
     assert matrix["trend"]["feature_scope_id"] == "trend_minus_legacy_noise_keep_core_v1"
     assert matrix["opportunistic"]["model_path"] == "/models/opportunistic_new.pkl"
     assert "targeted_adopt" in matrix["opportunistic"]["override_kinds"]
-    effective = metadata.get("effective_feature_cols_by_trader") or {}
+    effective = _as_dict(metadata.get("effective_feature_cols_by_trader"))
     assert effective["stable"] == ["feat_stable_old"]
     assert effective["trend"] == ["feat_trend_old"]
     assert effective["opportunistic"] == ["feat_opp_new"]
-    details = metadata.get("feature_scope_details_by_trader") or {}
-    assert (details["trend"] or {}).get("scope_id") == "trend_minus_legacy_noise_keep_core_v1"
-    assert (details["trend"] or {}).get("feature_scope_signature") == "trend_noise_sig"
+    details = _as_dict(metadata.get("feature_scope_details_by_trader"))
+    trend_details = _as_dict(details.get("trend"))
+    assert trend_details.get("scope_id") == "trend_minus_legacy_noise_keep_core_v1"
+    assert trend_details.get("feature_scope_signature") == "trend_noise_sig"
 
 
 def test_targeted_adopt_keeps_previous_valid_style_fit_shadow_metadata_when_new_manifest_only_has_placeholder(tmp_path: Path) -> None:
@@ -321,7 +329,7 @@ def test_targeted_adopt_keeps_previous_valid_style_fit_shadow_metadata_when_new_
         target_trader_types=["opportunistic"],
     )
 
-    metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    metadata = _as_dict(current.get("metadata"))
     assert metadata.get("style_fit_shadow_version_id") == "supervised_shadow::selector_old"
     assert metadata.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/prev_shadow.json"
     assert metadata.get("style_fit_shadow_status") == "stale_previous_version_kept"
@@ -361,7 +369,7 @@ def test_ensure_bootstrap_defaults_backfills_missing_style_fit_shadow_metadata_f
     reg.ensure_bootstrap_defaults(env_tag="global")
 
     current = reg.get_current("global") or {}
-    meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    meta = _as_dict(current.get("metadata"))
     assert meta.get("style_fit_source_mode") == "supervised"
     assert meta.get("style_fit_shadow_version_id") == "supervised_shadow::selector_v20260418"
     assert meta.get("style_fit_shadow_label_version") == "style_fit_shadow_label_trader_aligned_v1"
@@ -422,7 +430,7 @@ def test_ensure_bootstrap_defaults_upgrades_legacy_shadow_metadata_to_matching_s
     reg.ensure_bootstrap_defaults(env_tag="global")
 
     current = reg.get_current("global") or {}
-    meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    meta = _as_dict(current.get("metadata"))
     assert meta.get("style_fit_source_mode") == "supervised"
     assert meta.get("style_fit_shadow_version_id") == "supervised_shadow::selector_v20260418"
     assert meta.get("style_fit_shadow_label_version") == "style_fit_shadow_label_trader_aligned_v1"
@@ -431,7 +439,7 @@ def test_ensure_bootstrap_defaults_upgrades_legacy_shadow_metadata_to_matching_s
     assert meta.get("style_fit_shadow_status") == "supervised_shadow_trained"
     assert meta.get("style_fit_shadow_refreshed_at") == "2026-04-18T10:31:00+08:00"
 
-    manifest_payload = json.loads(selector_manifest.read_text(encoding="utf-8"))
+    manifest_payload = _as_dict(json.loads(selector_manifest.read_text(encoding="utf-8")))
     assert manifest_payload.get("style_fit_source_mode") == "supervised"
     assert manifest_payload.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/2026-04-18_style_fit_shadow_manifest__job123.json"
 
@@ -490,7 +498,7 @@ def test_ensure_bootstrap_defaults_recovers_previous_valid_style_fit_shadow_meta
     reg.ensure_bootstrap_defaults(env_tag="global")
 
     current = reg.get_current("global") or {}
-    meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    meta = _as_dict(current.get("metadata"))
     assert meta.get("style_fit_shadow_version_id") == "supervised_shadow::selector_prev"
     assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/prev_shadow.json"
     assert meta.get("style_fit_shadow_status") == "stale_previous_version_kept"

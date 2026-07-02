@@ -6,9 +6,18 @@
 
 from __future__ import annotations
 
-from typing import Any
+import math
+from typing import Any, Protocol
 
-from zservices.market_env.validation_report_utils import _safe_float
+import numpy as np
+import pandas as pd
+
+from zservices.market_env.validation_report_probability_boundary_helpers import _first_probability_columns
+from zservices.market_env.validation_report_utils import (
+    _normalize_env_label,
+    _parse_probability_distribution,
+    _safe_float,
+)
 
 REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURE_COUNT = 0
 REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURES: tuple[str, ...] = ()
@@ -21,64 +30,162 @@ MARKET_ENV_PROBABILITY_LABEL_ORDER: tuple[str, ...] = (
 )
 
 
+class _ValidationConfigLike(Protocol):
+    low_confidence_threshold: float
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _compute_run_lengths(values: pd.Series) -> list[int]:
+    if values.empty:
+        return []
+    runs: list[int] = []
+    last_value = object()
+    current_run = 0
+    for value in values.tolist():
+        if value == last_value:
+            current_run += 1
+            continue
+        if current_run > 0:
+            runs.append(current_run)
+        last_value = value
+        current_run = 1
+    if current_run > 0:
+        runs.append(current_run)
+    return runs
+
+
+def _summarize_run_lengths(values: pd.Series) -> dict[str, Any]:
+    runs = _compute_run_lengths(values)
+    if not runs:
+        return {
+            "run_count": 0,
+            "avg_run_length_days": None,
+            "median_run_length_days": None,
+            "short_run_le_2d_rate": None,
+            "max_run_length_days": None,
+        }
+    return {
+        "run_count": int(len(runs)),
+        "avg_run_length_days": float(np.mean(runs)),
+        "median_run_length_days": float(np.median(runs)),
+        "short_run_le_2d_rate": float(sum(1 for run in runs if run <= 2) / len(runs)),
+        "max_run_length_days": int(max(runs)),
+    }
+
+
+def _compute_flip_rate(values: pd.Series) -> float | None:
+    if len(values) <= 1:
+        return None
+    return float((values != values.shift(1)).iloc[1:].mean())
+
+
+def _label_vs_proxy_metrics(
+    *,
+    labels: pd.Series,
+    proxy: pd.Series,
+    confidence: pd.Series,
+    volatility: pd.Series,
+    low_confidence_threshold: float,
+    top2_margin: pd.Series | None = None,
+) -> dict[str, Any]:
+    aligned = pd.DataFrame(
+        {
+            "label": labels.map(_normalize_env_label),
+            "proxy": proxy.map(_normalize_env_label),
+            "confidence": pd.to_numeric(confidence, errors="coerce"),
+            "volatility": volatility.astype(str).str.lower(),
+        }
+    ).dropna(subset=["label", "proxy"])
+    if top2_margin is not None:
+        aligned["top2_margin"] = pd.to_numeric(top2_margin, errors="coerce")
+    sample_count = int(len(aligned))
+    if sample_count <= 0:
+        return {
+            "sample_count": 0,
+            "semantic_mismatch_rate": None,
+            "semantic_agreement_rate": None,
+            "low_confidence_rate": None,
+            "medium_volatility_mismatch_rate": None,
+            "short_run_le_2d_rate": None,
+            "flip_rate": None,
+            "top2_margin_mean": None,
+        }
+    mismatch = aligned["label"] != aligned["proxy"]
+    low_conf = aligned["confidence"].lt(float(low_confidence_threshold)).fillna(False)
+    medium = aligned["volatility"].eq("medium")
+    run_lengths = _summarize_run_lengths(aligned["label"])
+    return {
+        "sample_count": sample_count,
+        "semantic_mismatch_rate": float(mismatch.mean()),
+        "semantic_agreement_rate": float(1.0 - mismatch.mean()),
+        "low_confidence_rate": float(low_conf.mean()),
+        "medium_volatility_mismatch_rate": float((medium & mismatch).mean()),
+        "short_run_le_2d_rate": run_lengths.get("short_run_le_2d_rate"),
+        "flip_rate": _compute_flip_rate(aligned["label"]),
+        "top2_margin_mean": (
+            float(aligned["top2_margin"].dropna().mean())
+            if "top2_margin" in aligned.columns and not aligned["top2_margin"].dropna().empty
+            else None
+        ),
+    }
+
+
+def _metric_delta_row(
+    *,
+    metric_id: str,
+    baseline: dict[str, Any],
+    candidate: dict[str, Any],
+    prefer: str,
+    axis_id: str,
+) -> dict[str, Any]:
+    left = _safe_float(baseline.get(metric_id))
+    right = _safe_float(candidate.get(metric_id))
+    delta = float(right - left) if left is not None and right is not None else None
+    improved: bool | None
+    if delta is None:
+        improved = None
+    elif prefer == "lower":
+        improved = bool(delta < 0.0)
+    elif prefer == "higher":
+        improved = bool(delta > 0.0)
+    else:
+        improved = None
+    return {
+        "metric_id": metric_id,
+        "axis_id": axis_id,
+        "baseline_value": left,
+        "candidate_value": right,
+        "delta_candidate_minus_baseline": delta,
+        "prefer": prefer,
+        "candidate_improved": improved,
+    }
+
+
 def _build_recent_probability_state_no_write_evaluation_review(
     report: dict[str, Any],
 ) -> dict[str, Any]:
-    by_index_symbol = (
-        report.get("by_index_symbol")
-        if isinstance(report.get("by_index_symbol"), dict)
-        else {}
-    )
-    summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
-    transition = (
-        report.get("transition_axis_weak_label_review")
-        if isinstance(report.get("transition_axis_weak_label_review"), dict)
-        else {}
-    )
-    confidence = (
-        report.get("confidence_system_review")
-        if isinstance(report.get("confidence_system_review"), dict)
-        else {}
-    )
+    by_index_symbol = _as_dict(report.get("by_index_symbol"))
+    summary = _as_dict(report.get("summary"))
+    transition = _as_dict(report.get("transition_axis_weak_label_review"))
+    confidence = _as_dict(report.get("confidence_system_review"))
     index_rows: list[dict[str, Any]] = []
     for symbol, payload in by_index_symbol.items():
         if not isinstance(payload, dict) or str(payload.get("status") or "") != "ok":
             continue
-        state_axis = (
-            payload.get("market_state_axis_review")
-            if isinstance(payload.get("market_state_axis_review"), dict)
-            else {}
-        )
-        recent = (
-            state_axis.get("recent_probability_state_read")
-            if isinstance(state_axis.get("recent_probability_state_read"), dict)
-            else {}
-        )
-        persistence = (
-            recent.get("state_persistence_read")
-            if isinstance(recent.get("state_persistence_read"), dict)
-            else {}
-        )
-        turn_risk = (
-            recent.get("turn_risk_1_3d_read")
-            if isinstance(recent.get("turn_risk_1_3d_read"), dict)
-            else {}
-        )
-        uncertainty = (
-            recent.get("uncertainty_read")
-            if isinstance(recent.get("uncertainty_read"), dict)
-            else {}
-        )
-        latest_probability = (
-            recent.get("latest_probability_read")
-            if isinstance(recent.get("latest_probability_read"), dict)
-            else {}
-        )
-        trailing_3d_probability = (
-            recent.get("trailing_3d_probability_read")
-            if isinstance(recent.get("trailing_3d_probability_read"), dict)
-            else {}
-        )
+        state_axis = _as_dict(payload.get("market_state_axis_review"))
+        recent = _as_dict(state_axis.get("recent_probability_state_read"))
+        persistence = _as_dict(recent.get("state_persistence_read"))
+        turn_risk = _as_dict(recent.get("turn_risk_1_3d_read"))
+        uncertainty = _as_dict(recent.get("uncertainty_read"))
+        latest_probability = _as_dict(recent.get("latest_probability_read"))
+        trailing_3d_probability = _as_dict(recent.get("trailing_3d_probability_read"))
         index_rows.append(
             {
                 "index_symbol": str(symbol),
@@ -181,28 +288,12 @@ def _build_recent_probability_state_no_write_evaluation_review(
 
 
 def _build_market_env_input_probability_consistency_review(report: dict[str, Any]) -> dict[str, Any]:
-    inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
-    trace = (
-        report.get("source_traceability_gap_review")
-        if isinstance(report.get("source_traceability_gap_review"), dict)
-        else {}
-    )
-    confidence = (
-        report.get("confidence_system_review")
-        if isinstance(report.get("confidence_system_review"), dict)
-        else {}
-    )
-    observation = (
-        report.get("axis_observation_candidate_spec_review")
-        if isinstance(report.get("axis_observation_candidate_spec_review"), dict)
-        else {}
-    )
-    model_design = (
-        report.get("market_env_model_label_repair_design_review")
-        if isinstance(report.get("market_env_model_label_repair_design_review"), dict)
-        else {}
-    )
-    feature_contract = inputs.get("feature_contract") if isinstance(inputs.get("feature_contract"), dict) else {}
+    inputs = _as_dict(report.get("inputs"))
+    trace = _as_dict(report.get("source_traceability_gap_review"))
+    confidence = _as_dict(report.get("confidence_system_review"))
+    observation = _as_dict(report.get("axis_observation_candidate_spec_review"))
+    model_design = _as_dict(report.get("market_env_model_label_repair_design_review"))
+    feature_contract = _as_dict(inputs.get("feature_contract"))
     return {
         "review_version": "market_env_input_probability_consistency_review_v1",
         "status": "consistency_review_ready",
@@ -297,31 +388,11 @@ def _build_market_env_input_probability_consistency_review(report: dict[str, Any
 def _build_market_env_axis_probability_contract_design_review(
     report: dict[str, Any],
 ) -> dict[str, Any]:
-    consistency = (
-        report.get("market_env_input_probability_consistency_review")
-        if isinstance(report.get("market_env_input_probability_consistency_review"), dict)
-        else {}
-    )
-    priority = (
-        report.get("market_env_axis_accuracy_priority_review")
-        if isinstance(report.get("market_env_axis_accuracy_priority_review"), dict)
-        else {}
-    )
-    observation = (
-        report.get("axis_observation_candidate_spec_review")
-        if isinstance(report.get("axis_observation_candidate_spec_review"), dict)
-        else {}
-    )
-    semantic_boundary = (
-        report.get("probability_top1_label_semantic_boundary_candidate_review")
-        if isinstance(report.get("probability_top1_label_semantic_boundary_candidate_review"), dict)
-        else {}
-    )
-    downstream = (
-        consistency.get("downstream_consumption_read")
-        if isinstance(consistency.get("downstream_consumption_read"), dict)
-        else {}
-    )
+    consistency = _as_dict(report.get("market_env_input_probability_consistency_review"))
+    priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
+    observation = _as_dict(report.get("axis_observation_candidate_spec_review"))
+    semantic_boundary = _as_dict(report.get("probability_top1_label_semantic_boundary_candidate_review"))
+    downstream = _as_dict(consistency.get("downstream_consumption_read"))
     formal_features = downstream.get("formal_d1_market_env_features")
     if not isinstance(formal_features, list):
         formal_features = []
@@ -468,16 +539,8 @@ def _build_market_env_probability_observation_candidate_rows_review(
     frames_by_symbol: dict[str, pd.DataFrame],
     report: dict[str, Any],
 ) -> dict[str, Any]:
-    contract = (
-        report.get("market_env_axis_probability_contract_design_review")
-        if isinstance(report.get("market_env_axis_probability_contract_design_review"), dict)
-        else {}
-    )
-    observation_spec = (
-        report.get("axis_observation_candidate_spec_review")
-        if isinstance(report.get("axis_observation_candidate_spec_review"), dict)
-        else {}
-    )
+    contract = _as_dict(report.get("market_env_axis_probability_contract_design_review"))
+    observation_spec = _as_dict(report.get("axis_observation_candidate_spec_review"))
     sample_rows: list[dict[str, Any]] = []
     by_index: list[dict[str, Any]] = []
     total_rows = 0
@@ -516,7 +579,7 @@ def _build_market_env_probability_observation_candidate_rows_review(
                 row = {
                     "index_symbol": str(symbol),
                     "trade_date": (
-                        str(pd.Timestamp(frame.at[idx, "trade_date"]).date())
+                        str(pd.Timestamp(str(frame.at[idx, "trade_date"])).date())
                         if "trade_date" in frame.columns
                         and idx in frame.index
                         and not pd.isna(frame.at[idx, "trade_date"])
@@ -654,36 +717,12 @@ def _build_market_env_probability_observation_candidate_rows_review(
 def _build_market_env_probability_vs_label_offline_ablation_design_review(
     report: dict[str, Any],
 ) -> dict[str, Any]:
-    probability_rows = (
-        report.get("market_env_probability_observation_candidate_rows_review")
-        if isinstance(report.get("market_env_probability_observation_candidate_rows_review"), dict)
-        else {}
-    )
-    contract = (
-        report.get("market_env_axis_probability_contract_design_review")
-        if isinstance(report.get("market_env_axis_probability_contract_design_review"), dict)
-        else {}
-    )
-    method = (
-        report.get("four_weak_axis_evaluation_method_review")
-        if isinstance(report.get("four_weak_axis_evaluation_method_review"), dict)
-        else {}
-    )
-    acceptance = (
-        report.get("market_env_five_axis_acceptance_review")
-        if isinstance(report.get("market_env_five_axis_acceptance_review"), dict)
-        else {}
-    )
-    observation_spec = (
-        report.get("axis_observation_candidate_spec_review")
-        if isinstance(report.get("axis_observation_candidate_spec_review"), dict)
-        else {}
-    )
-    coverage = (
-        probability_rows.get("coverage_read")
-        if isinstance(probability_rows.get("coverage_read"), dict)
-        else {}
-    )
+    probability_rows = _as_dict(report.get("market_env_probability_observation_candidate_rows_review"))
+    contract = _as_dict(report.get("market_env_axis_probability_contract_design_review"))
+    method = _as_dict(report.get("four_weak_axis_evaluation_method_review"))
+    acceptance = _as_dict(report.get("market_env_five_axis_acceptance_review"))
+    observation_spec = _as_dict(report.get("axis_observation_candidate_spec_review"))
+    coverage = _as_dict(probability_rows.get("coverage_read"))
     probability_coverage = _safe_float(coverage.get("probability_distribution_available_rate"))
     row_count = int(coverage.get("row_count_total") or 0)
     parsed_count = int(coverage.get("parsed_probability_count") or 0)
@@ -825,13 +864,9 @@ def _build_market_env_probability_vs_label_offline_ablation_readout_review(
     *,
     frames_by_symbol: dict[str, pd.DataFrame],
     report: dict[str, Any],
-    config: ValidationConfig,
+    config: _ValidationConfigLike,
 ) -> dict[str, Any]:
-    design = (
-        report.get("market_env_probability_vs_label_offline_ablation_design_review")
-        if isinstance(report.get("market_env_probability_vs_label_offline_ablation_design_review"), dict)
-        else {}
-    )
+    design = _as_dict(report.get("market_env_probability_vs_label_offline_ablation_design_review"))
     baseline_frames: list[pd.DataFrame] = []
     candidate_frames: list[pd.DataFrame] = []
     by_index: list[dict[str, Any]] = []
@@ -1154,17 +1189,9 @@ def _build_rl_observation_probability_candidate_feature_row(
     *,
     candidate_contract: dict[str, Any],
 ) -> dict[str, Any]:
-    distribution = (
-        row.get("probability_distribution")
-        if isinstance(row.get("probability_distribution"), dict)
-        else {}
-    )
-    shape = row.get("probability_shape") if isinstance(row.get("probability_shape"), dict) else {}
-    facts = (
-        row.get("five_axis_candidate_facts")
-        if isinstance(row.get("five_axis_candidate_facts"), dict)
-        else {}
-    )
+    distribution = _as_dict(row.get("probability_distribution"))
+    shape = _as_dict(row.get("probability_shape"))
+    facts = _as_dict(row.get("five_axis_candidate_facts"))
     probability_fields = [
         str(name) for name in list(candidate_contract.get("probability_fields") or [])
     ]
@@ -1178,22 +1205,10 @@ def _build_rl_observation_probability_candidate_feature_row(
             missing_probability = True
             val = 0.0
         values[str(field_name)] = float(val)
-    confidence_axis = (
-        facts.get("confidence_stability_axis")
-        if isinstance(facts.get("confidence_stability_axis"), dict)
-        else {}
-    )
-    trend_axis = facts.get("trend_axis") if isinstance(facts.get("trend_axis"), dict) else {}
-    volatility_axis = (
-        facts.get("volatility_axis")
-        if isinstance(facts.get("volatility_axis"), dict)
-        else {}
-    )
-    location_axis = (
-        facts.get("location_axis")
-        if isinstance(facts.get("location_axis"), dict)
-        else {}
-    )
+    confidence_axis = _as_dict(facts.get("confidence_stability_axis"))
+    trend_axis = _as_dict(facts.get("trend_axis"))
+    volatility_axis = _as_dict(facts.get("volatility_axis"))
+    location_axis = _as_dict(facts.get("location_axis"))
     diagnostic_values = {
         "market_env_probability_top1": _safe_float(shape.get("top1_probability")),
         "market_env_probability_top2_margin": _safe_float(shape.get("top2_margin")),
@@ -1243,41 +1258,13 @@ def _build_rl_observation_probability_candidate_feature_row(
 def _build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
     report: dict[str, Any],
 ) -> dict[str, Any]:
-    migration = (
-        report.get("probability_market_unification_migration_audit_review")
-        if isinstance(report.get("probability_market_unification_migration_audit_review"), dict)
-        else {}
-    )
-    migration_design = (
-        migration.get("formal_consumer_migration_and_label_deletion_design")
-        if isinstance(migration.get("formal_consumer_migration_and_label_deletion_design"), dict)
-        else {}
-    )
-    precheck = (
-        migration_design.get("rl_observation_probability_schema_precheck")
-        if isinstance(migration_design.get("rl_observation_probability_schema_precheck"), dict)
-        else {}
-    )
-    candidate_contract = (
-        precheck.get("candidate_contract")
-        if isinstance(precheck.get("candidate_contract"), dict)
-        else {}
-    )
-    rollback_policy = (
-        precheck.get("rollback_policy")
-        if isinstance(precheck.get("rollback_policy"), dict)
-        else {}
-    )
-    candidate_rows = (
-        report.get("market_env_probability_observation_candidate_rows_review")
-        if isinstance(report.get("market_env_probability_observation_candidate_rows_review"), dict)
-        else {}
-    )
-    coverage = (
-        candidate_rows.get("coverage_read")
-        if isinstance(candidate_rows.get("coverage_read"), dict)
-        else {}
-    )
+    migration = _as_dict(report.get("probability_market_unification_migration_audit_review"))
+    migration_design = _as_dict(migration.get("formal_consumer_migration_and_label_deletion_design"))
+    precheck = _as_dict(migration_design.get("rl_observation_probability_schema_precheck"))
+    candidate_contract = _as_dict(precheck.get("candidate_contract"))
+    rollback_policy = _as_dict(precheck.get("rollback_policy"))
+    candidate_rows = _as_dict(report.get("market_env_probability_observation_candidate_rows_review"))
+    coverage = _as_dict(candidate_rows.get("coverage_read"))
     coverage_rate = _safe_float(coverage.get("probability_distribution_available_rate"))
     missing_rate = None if coverage_rate is None else round(max(0.0, 1.0 - coverage_rate), 6)
     probability_label_order = [
@@ -1407,40 +1394,20 @@ def _build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
 def _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review(
     report: dict[str, Any],
 ) -> dict[str, Any]:
-    design = (
-        report.get("rl_observation_probability_vs_legacy_offline_ablation_design_review")
-        if isinstance(report.get("rl_observation_probability_vs_legacy_offline_ablation_design_review"), dict)
-        else {}
-    )
-    generic_readout = (
-        report.get("market_env_probability_vs_label_offline_ablation_readout_review")
-        if isinstance(report.get("market_env_probability_vs_label_offline_ablation_readout_review"), dict)
-        else {}
-    )
-    baseline_metrics = (
-        generic_readout.get("baseline_label_metrics")
-        if isinstance(generic_readout.get("baseline_label_metrics"), dict)
-        else {}
-    )
-    candidate_metrics = (
-        generic_readout.get("candidate_probability_metrics")
-        if isinstance(generic_readout.get("candidate_probability_metrics"), dict)
-        else {}
-    )
-    comparison_metrics = (
-        design.get("comparison_metrics") if isinstance(design.get("comparison_metrics"), dict) else {}
-    )
-    generic_verdict = (
-        generic_readout.get("verdict") if isinstance(generic_readout.get("verdict"), dict) else {}
-    )
+    design = _as_dict(report.get("rl_observation_probability_vs_legacy_offline_ablation_design_review"))
+    generic_readout = _as_dict(report.get("market_env_probability_vs_label_offline_ablation_readout_review"))
+    baseline_metrics = _as_dict(generic_readout.get("baseline_label_metrics"))
+    candidate_metrics = _as_dict(generic_readout.get("candidate_probability_metrics"))
+    comparison_metrics = _as_dict(design.get("comparison_metrics"))
+    generic_verdict = _as_dict(generic_readout.get("verdict"))
     proxy_metric_delta_rows = [
         row
-        for row in list(generic_readout.get("metric_delta_rows") or [])
+        for row in _as_list(generic_readout.get("metric_delta_rows"))
         if isinstance(row, dict)
     ]
     ready_rows = [
         row
-        for row in list(generic_readout.get("by_index") or [])
+        for row in _as_list(generic_readout.get("by_index"))
         if isinstance(row, dict) and str(row.get("status") or "") == "readout_ready"
     ]
     improvement_values = [
@@ -1502,7 +1469,7 @@ def _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review(
         },
         "proxy_metric_delta_rows": proxy_metric_delta_rows,
         "by_index_readiness": {
-            "index_count": int(len(list(generic_readout.get("by_index") or []))),
+            "index_count": int(len(_as_list(generic_readout.get("by_index")))),
             "readout_ready_index_count": int(len(ready_rows)),
         },
         "verdict": {
@@ -1547,27 +1514,11 @@ def _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review(
 def _build_probability_market_unification_migration_audit_review(
     report: dict[str, Any],
 ) -> dict[str, Any]:
-    contract = (
-        report.get("market_env_axis_probability_contract_design_review")
-        if isinstance(report.get("market_env_axis_probability_contract_design_review"), dict)
-        else {}
-    )
-    candidate_rows = (
-        report.get("market_env_probability_observation_candidate_rows_review")
-        if isinstance(report.get("market_env_probability_observation_candidate_rows_review"), dict)
-        else {}
-    )
-    readout = (
-        report.get("market_env_probability_vs_label_offline_ablation_readout_review")
-        if isinstance(report.get("market_env_probability_vs_label_offline_ablation_readout_review"), dict)
-        else {}
-    )
-    coverage = (
-        candidate_rows.get("coverage_read")
-        if isinstance(candidate_rows.get("coverage_read"), dict)
-        else {}
-    )
-    verdict = readout.get("verdict") if isinstance(readout.get("verdict"), dict) else {}
+    contract = _as_dict(report.get("market_env_axis_probability_contract_design_review"))
+    candidate_rows = _as_dict(report.get("market_env_probability_observation_candidate_rows_review"))
+    readout = _as_dict(report.get("market_env_probability_vs_label_offline_ablation_readout_review"))
+    coverage = _as_dict(candidate_rows.get("coverage_read"))
+    verdict = _as_dict(readout.get("verdict"))
     formal_consumers: list[dict[str, Any]] = []
     deletion_batches = [
         {

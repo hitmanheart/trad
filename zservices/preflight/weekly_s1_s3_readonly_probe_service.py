@@ -53,6 +53,10 @@ def _path_text(path: Path) -> str:
     return str(path).replace("\\", "/")
 
 
+def _json_object(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _build_market_breadth_crosscheck(
     market_breadth: dict[str, Any] | None,
     *,
@@ -69,11 +73,7 @@ def _build_market_breadth_crosscheck(
             "forbidden_uses": list(FORBIDDEN_USES),
         }
 
-    crosscheck = (
-        market_breadth.get("market_state_crosscheck")
-        if isinstance(market_breadth.get("market_state_crosscheck"), dict)
-        else {}
-    )
+    crosscheck = _json_object(market_breadth.get("market_state_crosscheck"))
     return {
         "status": str(crosscheck.get("status") or market_breadth.get("status") or ""),
         "reason": str(market_breadth.get("reason") or ""),
@@ -109,7 +109,7 @@ def _build_weekly_current_status(weekly: dict[str, Any] | None, *, source_path: 
             "needs_full_weekly_refresh_for_formal_latest": False,
             "facts_only": True,
         }
-    results = weekly.get("results") if isinstance(weekly.get("results"), dict) else {}
+    results = _json_object(weekly.get("results"))
     has_market = isinstance(results.get("market_breadth_crosscheck"), dict)
     has_stable = isinstance(results.get("stable_env_shadow_summary"), dict)
     return {

@@ -7,6 +7,10 @@ from __future__ import annotations
 from typing import Any
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _build_trader_evidence_snapshot(
     *,
     as_of_date: str,
@@ -41,9 +45,9 @@ def _build_trader_evidence_snapshot(
         payload = row if isinstance(row, dict) else {}
         if not payload:
             return None
-        evidence = payload.get("evidence_source_summary") if isinstance(payload.get("evidence_source_summary"), dict) else {}
-        positions_summary = payload.get("positions_summary") if isinstance(payload.get("positions_summary"), dict) else {}
-        feature_snapshot = payload.get("feature_snapshot") if isinstance(payload.get("feature_snapshot"), dict) else {}
+        evidence = _dict_or_empty(payload.get("evidence_source_summary"))
+        positions_summary = _dict_or_empty(payload.get("positions_summary"))
+        feature_snapshot = _dict_or_empty(payload.get("feature_snapshot"))
         return {
             "seat_id": str(seat_id),
             "owner_trader": payload.get("owner_trader"),
@@ -79,8 +83,8 @@ def _build_trader_evidence_snapshot(
         payload = v if isinstance(v, dict) else {}
         if not payload:
             return None, {}
-        seats = payload.get("seats") if isinstance(payload.get("seats"), dict) else {}
-        source_versions = payload.get("source_versions") if isinstance(payload.get("source_versions"), dict) else {}
+        seats = _dict_or_empty(payload.get("seats"))
+        source_versions = _dict_or_empty(payload.get("source_versions"))
         summary = {
             "as_of_date": payload.get("as_of_date"),
             "facts_only": bool(payload.get("facts_only")),
@@ -113,20 +117,20 @@ def _build_trader_evidence_snapshot(
     except (KeyError, TypeError, ValueError, AttributeError):
         snapshot_path = ""
 
-    candidate_pool = payload.get("candidate_pool") if isinstance(payload, dict) else None
-    cp = candidate_pool if isinstance(candidate_pool, dict) else {}
-    portfolio_context = payload.get("portfolio_context") if isinstance(payload, dict) else None
-    portfolio_context = portfolio_context if isinstance(portfolio_context, dict) else {}
-    seat_state_snapshot = portfolio_context.get("seat_state_snapshot") if isinstance(portfolio_context.get("seat_state_snapshot"), dict) else None
+    payload_dict = _dict_or_empty(payload)
+    candidate_pool = payload_dict.get("candidate_pool")
+    cp = _dict_or_empty(candidate_pool)
+    portfolio_context = _dict_or_empty(payload_dict.get("portfolio_context"))
+    seat_state_snapshot = _dict_or_empty(portfolio_context.get("seat_state_snapshot"))
     ss_paths = cp.get("stock_selection_snapshot_paths")
     has_snapshot_paths = bool(isinstance(ss_paths, dict) and ss_paths)
     candidate_count = cp.get("count")
-    excluded_obj = cp.get("excluded_symbols") if isinstance(cp, dict) else None
+    excluded_obj = cp.get("excluded_symbols")
     excluded_count = int(len(excluded_obj)) if isinstance(excluded_obj, list) else 0
 
-    diag = diagnostics if isinstance(diagnostics, dict) else {}
-    trader_diag = diag.get("trader") if isinstance(diag.get("trader"), dict) else {}
-    dm_diag = diag.get("data_manager") if isinstance(diag.get("data_manager"), dict) else {}
+    diag = _dict_or_empty(diagnostics)
+    trader_diag = _dict_or_empty(diag.get("trader"))
+    dm_diag = _dict_or_empty(diag.get("data_manager"))
 
     reason = str(trader_diag.get("reason") or diag.get("reason") or "")
     plan_sum = build_plan_summary(trading_plan)
@@ -166,10 +170,8 @@ def _build_trader_evidence_snapshot(
                     "end_date",
                     "seat_state_action_summary",
                 ],
-            )
-            if isinstance(trader_diag, dict)
-            else {},
-            "data_manager": _pick_keys(dict(dm_diag), ["reason"]) if isinstance(dm_diag, dict) else {},
+            ),
+            "data_manager": _pick_keys(dict(dm_diag), ["reason"]),
         },
         "governance": gov,
         "source": "zservices.trading.trading_plan_generation_service",

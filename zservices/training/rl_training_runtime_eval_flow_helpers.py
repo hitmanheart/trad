@@ -15,6 +15,9 @@ from typing import Any
 
 from stable_baselines3.common.base_class import BaseAlgorithm
 
+from zservices.trading.replay.index_service import (
+    generate_production_aligned_replay_report,
+)
 from zservices.training.rl_training_runtime_eval import (
     _build_eval_diagnostics_contexts,
     _build_eval_result_payload_from_context,
@@ -58,9 +61,6 @@ from zservices.training.rl_training_runtime_promotion import (
     _apply_observation_schema_lifecycle_promotion_guard,
     _build_compare_formula_payload,
     _evaluate_promotion_decision,
-)
-from zservices.trading.production_aligned_replay_service import (
-    generate_production_aligned_replay_report,
 )
 
 
@@ -137,7 +137,8 @@ def _resolve_formal_reference_account_snapshot_root(*, runtime_dir: Path, as_of_
             continue
         seen.add(norm)
         payload = _read_json_dict(candidate)
-        request_payload = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+        request_raw = payload.get("request")
+        request_payload = request_raw if isinstance(request_raw, dict) else {}
         account_snapshot_root = str(request_payload.get("account_snapshot_root") or "").strip()
         if account_snapshot_root:
             return account_snapshot_root
@@ -332,40 +333,23 @@ def _build_formal_reference_compare_summary(
     formal_reference_eval: dict[str, Any],
 ) -> dict[str, Any]:
     result_key = f"{str(trader_type)}__25"
-    results_payload = (
-        offline_eval_payload.get("results")
-        if isinstance(offline_eval_payload.get("results"), dict)
-        else {}
-    )
+    results_raw = offline_eval_payload.get("results")
+    results_payload = results_raw if isinstance(results_raw, dict) else {}
+    direct_result_raw = offline_eval_payload.get(result_key)
+    nested_result_raw = results_payload.get(result_key)
     result_payload = (
-        offline_eval_payload.get(result_key)
-        if isinstance(offline_eval_payload.get(result_key), dict)
-        else (
-            results_payload.get(result_key)
-            if isinstance(results_payload.get(result_key), dict)
-            else {}
-        )
+        direct_result_raw
+        if isinstance(direct_result_raw, dict)
+        else nested_result_raw if isinstance(nested_result_raw, dict) else {}
     )
-    candidate_payload = (
-        result_payload.get("candidate")
-        if isinstance(result_payload.get("candidate"), dict)
-        else {}
-    )
-    candidate_metrics = (
-        candidate_payload.get("metrics")
-        if isinstance(candidate_payload.get("metrics"), dict)
-        else {}
-    )
-    execution_diag = (
-        candidate_payload.get("execution_diagnostics")
-        if isinstance(candidate_payload.get("execution_diagnostics"), dict)
-        else {}
-    )
-    cost_diag = (
-        execution_diag.get("cost")
-        if isinstance(execution_diag.get("cost"), dict)
-        else {}
-    )
+    candidate_raw = result_payload.get("candidate")
+    candidate_payload = candidate_raw if isinstance(candidate_raw, dict) else {}
+    candidate_metrics_raw = candidate_payload.get("metrics")
+    candidate_metrics = candidate_metrics_raw if isinstance(candidate_metrics_raw, dict) else {}
+    execution_diag_raw = candidate_payload.get("execution_diagnostics")
+    execution_diag = execution_diag_raw if isinstance(execution_diag_raw, dict) else {}
+    cost_diag_raw = execution_diag.get("cost")
+    cost_diag = cost_diag_raw if isinstance(cost_diag_raw, dict) else {}
     fees_total = candidate_metrics.get("fees_total")
     final_value = candidate_metrics.get("final_value")
     total_return = candidate_metrics.get("total_return")
@@ -544,17 +528,18 @@ def _build_formal_reference_compare_candidate(
     report_payload = _read_json_dict(report_path) if isinstance(report_path, Path) else {}
     if not report_payload:
         return None
-    replay_items = (
-        ((report_payload.get("results") or {}).get("offline_eval_replay") or {}).get("items")
-        if isinstance((report_payload.get("results") or {}).get("offline_eval_replay"), dict)
-        else []
-    )
+    report_results_raw = report_payload.get("results")
+    report_results = report_results_raw if isinstance(report_results_raw, dict) else {}
+    offline_eval_replay_raw = report_results.get("offline_eval_replay")
+    offline_eval_replay = offline_eval_replay_raw if isinstance(offline_eval_replay_raw, dict) else {}
+    replay_items = offline_eval_replay.get("items", [])
     offline_eval_history_path = ""
     if isinstance(replay_items, list):
         for item in reversed(replay_items):
             if not isinstance(item, dict):
                 continue
-            artifacts = item.get("artifacts") if isinstance(item.get("artifacts"), dict) else {}
+            artifacts_raw = item.get("artifacts")
+            artifacts = artifacts_raw if isinstance(artifacts_raw, dict) else {}
             offline_eval_history_path = str(artifacts.get("history") or "").strip()
             if offline_eval_history_path:
                 break
@@ -562,18 +547,17 @@ def _build_formal_reference_compare_candidate(
     if not offline_eval_payload:
         return None
     registry_payload = _read_json_dict(runtime_dir / "trader_rl_incumbent_registry.json")
-    incumbents = registry_payload.get("incumbents") if isinstance(registry_payload.get("incumbents"), dict) else {}
-    incumbent_entry = incumbents.get(str(trader_type)) if isinstance(incumbents.get(str(trader_type)), dict) else {}
+    incumbents_raw = registry_payload.get("incumbents")
+    incumbents = incumbents_raw if isinstance(incumbents_raw, dict) else {}
+    incumbent_raw = incumbents.get(str(trader_type))
+    incumbent_entry = incumbent_raw if isinstance(incumbent_raw, dict) else {}
     artifact_id = str(incumbent_entry.get("artifact_id") or "")
+    fairness_raw = report_results.get("fairness_window_qualification")
     fair_summary = _build_formal_reference_compare_summary(
         offline_eval_payload=offline_eval_payload,
         trader_type=str(trader_type),
         artifact_id=str(artifact_id),
-        fairness_window_qualification=(
-            ((report_payload.get("results") or {}).get("fairness_window_qualification"))
-            if isinstance((report_payload.get("results") or {}).get("fairness_window_qualification"), dict)
-            else {}
-        ),
+        fairness_window_qualification=fairness_raw if isinstance(fairness_raw, dict) else {},
         replay_report=report_payload,
         formal_reference_eval={
             "status": "reference_loaded",
@@ -656,26 +640,24 @@ def _execute_formal_reference_eval_sidecar(
             "replay_report_reason": str(replay_reason),
             "replay_report": replay_report,
         }
-    replay_items = (
-        ((replay_report.get("results") or {}).get("offline_eval_replay") or {}).get("items")
-        if isinstance((replay_report.get("results") or {}).get("offline_eval_replay"), dict)
-        else []
-    )
+    replay_results_raw = replay_report.get("results")
+    replay_results = replay_results_raw if isinstance(replay_results_raw, dict) else {}
+    replay_offline_eval_raw = replay_results.get("offline_eval_replay")
+    replay_offline_eval = replay_offline_eval_raw if isinstance(replay_offline_eval_raw, dict) else {}
+    replay_items = replay_offline_eval.get("items", [])
     offline_eval_history_path = ""
     if isinstance(replay_items, list):
         for item in reversed(replay_items):
             if not isinstance(item, dict):
                 continue
-            artifacts = item.get("artifacts") if isinstance(item.get("artifacts"), dict) else {}
+            artifacts_raw = item.get("artifacts")
+            artifacts = artifacts_raw if isinstance(artifacts_raw, dict) else {}
             offline_eval_history_path = str(artifacts.get("history") or "").strip()
             if offline_eval_history_path:
                 break
     offline_eval_payload = _read_json_dict(_resolve_existing_path(offline_eval_history_path))
-    fairness_window_qualification = (
-        ((replay_report.get("results") or {}).get("fairness_window_qualification"))
-        if isinstance((replay_report.get("results") or {}).get("fairness_window_qualification"), dict)
-        else {}
-    )
+    fairness_window_raw = replay_results.get("fairness_window_qualification")
+    fairness_window_qualification = fairness_window_raw if isinstance(fairness_window_raw, dict) else {}
     if not offline_eval_payload:
         return {
             "status": "error",
@@ -707,8 +689,10 @@ def _execute_formal_reference_eval_sidecar(
         replay_report=replay_report,
         formal_reference_eval=formal_reference_eval,
     )
+    result_payload_raw = offline_eval_payload.get(f"{str(trader_type)}__25")
+    result_payload = result_payload_raw if isinstance(result_payload_raw, dict) else {}
     formal_reference_eval["compare_window_end"] = str(
-        (((offline_eval_payload.get(f"{str(trader_type)}__25") or {}).get("window_end")) or offline_eval_payload.get("window_end") or "")
+        result_payload.get("window_end") or offline_eval_payload.get("window_end") or ""
     )
     return {
         **formal_reference_eval,
@@ -1284,10 +1268,9 @@ def run_post_training_eval_flow(
                 trader_type=str(tt),
                 as_of_date=str(as_of_date),
             )
+            compare_summary_raw = executed_formal_reference_eval.get("compare_summary")
             challenger_compare_summary = dict(
-                executed_formal_reference_eval.get("compare_summary")
-                if isinstance(executed_formal_reference_eval.get("compare_summary"), dict)
-                else challenger_compare_summary
+                compare_summary_raw if isinstance(compare_summary_raw, dict) else challenger_compare_summary
             )
             effective_compare_incumbent_candidate = (
                 dict(current_fair_incumbent_candidate)

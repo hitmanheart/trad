@@ -12,7 +12,7 @@ import json
 import math
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -34,6 +34,12 @@ def _read_generation_limits_override(
         return {}
     raw = policy_config_override.get("generation_limits_override")
     return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return dict(cast(dict[str, Any], value))
 
 
 def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | None, str | None]:
@@ -115,11 +121,8 @@ def _compute_effective_generation_config_for_day(
         target_cash_ratio = float(params.target_cash_ratio)
         risk_level = str(params.risk_level)
         policy_version = str(params.policy_version)
-        market_env_behavior_gate = (
-            dict(policy_diag.get("market_env_behavior_gate"))
-            if isinstance(policy_diag, dict) and isinstance(policy_diag.get("market_env_behavior_gate"), dict)
-            else {}
-        )
+        policy_diag_dict = _dict_or_empty(policy_diag)
+        market_env_behavior_gate = _dict_or_empty(policy_diag_dict.get("market_env_behavior_gate"))
     except _RECOVERABLE_POLICY_PARAM_EXCEPTIONS as exc:
         out["status"] = "partial_error"
         out["reason"] = f"policy_params_error:{exc}"
@@ -186,7 +189,7 @@ def _risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> dict[str
         }
     risk = risk_hard_limits
     status = str(risk.get("status") or "").strip().lower()
-    raw = risk.get("trade_permissions") if isinstance(risk.get("trade_permissions"), dict) else {}
+    raw = _dict_or_empty(risk.get("trade_permissions"))
     permission_mode = str(raw.get("permission_mode") or "").strip().lower()
     allow_new_buy = raw.get("allow_new_buy")
     allow_reduce_sell = raw.get("allow_reduce_sell")

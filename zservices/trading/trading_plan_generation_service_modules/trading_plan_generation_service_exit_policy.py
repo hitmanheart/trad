@@ -37,9 +37,30 @@ def _try_float(v: object) -> float | None:
     try:
         if v is None:
             return None
-        return float(v)
+        if isinstance(v, (int, float, str)):
+            return float(v)
+        return float(str(v).strip())
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _safe_int(value: object, default: int = 0) -> int:
+    try:
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, (int, float, str)):
+            return int(value)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return int(default)
 
 
 def _clamp01(x: float) -> float:
@@ -149,12 +170,12 @@ def apply_exit_policy_to_signals(
         }
         return dict(signals or {}), diag
 
-    diag0 = cal.get("diagnostics") if isinstance(cal.get("diagnostics"), dict) else {}
+    diag0 = _as_dict(cal.get("diagnostics"))
     ready = bool(diag0.get("ready_for_governed_enforce"))
     cal_status = str(diag0.get("status") or "").strip() or "unknown"
     cal_reason = str(diag0.get("reason") or "").strip()
     window_end = str(cal.get("window_end") or "").strip() or "unknown"
-    cal_inputs = cal.get("inputs") if isinstance(cal.get("inputs"), dict) else {}
+    cal_inputs = _as_dict(cal.get("inputs"))
     # Evidence span: explicit fields preferred; otherwise derive from window_ends_used.
     cal_window_start = str(cal_inputs.get("window_start") or "").strip() or None
     if not cal_window_start:
@@ -217,14 +238,11 @@ def apply_exit_policy_to_signals(
 
     # Resolve horizon block.
     hz = str(int(horizon_days))
-    results = cal.get("results") if isinstance(cal.get("results"), dict) else {}
-    dflt = results.get("default") if isinstance(results.get("default"), dict) else {}
-    blk = dflt.get(hz) if isinstance(dflt.get(hz), dict) else {}
-    edges = (
-        blk.get("bucket_edges")
-        if isinstance(blk.get("bucket_edges"), list)
-        else ((cal.get("inputs") or {}) if isinstance(cal.get("inputs"), dict) else {}).get("bucket_edges")
-    )
+    results = _as_dict(cal.get("results"))
+    dflt = _as_dict(results.get("default"))
+    blk = _as_dict(dflt.get(hz))
+    raw_edges = blk.get("bucket_edges")
+    edges = raw_edges if isinstance(raw_edges, list) else cal_inputs.get("bucket_edges")
     edges2: list[float] = []
     if isinstance(edges, list):
         for x in edges:
@@ -234,15 +252,15 @@ def apply_exit_policy_to_signals(
     if len(edges2) < 2:
         edges2 = [0.0, 1.0]
 
-    overall = blk.get("overall") if isinstance(blk.get("overall"), dict) else {}
-    overall_n = int(overall.get("n_samples") or 0) if isinstance(overall, dict) else 0
+    overall = _as_dict(blk.get("overall"))
+    overall_n = _safe_int(overall.get("n_samples"), 0)
     if req not in {"off", "disabled", "false", "0"} and ready and overall_n <= 0:
         # 典型原因：horizon exit_day 落在未来（不能偷看未来），因此该 horizon 暂无 realized 样本。
         effective = "shadow"
         status = "shadow"
         reason = "no_horizon_samples_yet"
 
-    buckets = blk.get("buckets") if isinstance(blk.get("buckets"), list) else []
+    buckets = _as_list(blk.get("buckets"))
     by_bucket: dict[str, dict[str, Any]] = {}
     for b in buckets:
         if not isinstance(b, dict):
@@ -251,8 +269,8 @@ def apply_exit_policy_to_signals(
         if bid:
             by_bucket[bid] = dict(b)
 
-    stale = cal.get("stale_policy") if isinstance(cal.get("stale_policy"), dict) else {}
-    min_bucket_samples_exit = int(stale.get("min_samples_per_bucket") or MIN_BUCKET_SAMPLES_FALLBACK)
+    stale = _as_dict(cal.get("stale_policy"))
+    min_bucket_samples_exit = _safe_int(stale.get("min_samples_per_bucket"), MIN_BUCKET_SAMPLES_FALLBACK)
     # Stop-loss guard discipline:
     # - "exit" requires stronger evidence (more samples).
     # - "reduce" is allowed with fewer samples, but ONLY when tail risk is already severe (p10 <= EXIT_P10_THRESHOLD).
@@ -288,10 +306,10 @@ def apply_exit_policy_to_signals(
             continue
         bid, lo, hi = binfo
         b = by_bucket.get(str(bid)) or {}
-        n = int(b.get("n_samples") or 0) if isinstance(b, dict) else 0
+        n = _safe_int(b.get("n_samples"), 0)
 
-        mean = _try_float(b.get("expected_net_return_mean") if isinstance(b, dict) else None)
-        p10 = _try_float(b.get("expected_net_return_p10") if isinstance(b, dict) else None)
+        mean = _try_float(b.get("expected_net_return_mean"))
+        p10 = _try_float(b.get("expected_net_return_p10"))
 
         action = "keep"
         action_reason = "default_keep"
@@ -346,10 +364,10 @@ def apply_exit_policy_to_signals(
             "n_samples_bucket": int(n),
             "expected_net_return_mean": mean,
             "expected_net_return_p10": p10,
-            "expected_net_return_p50": b.get("expected_net_return_p50") if isinstance(b, dict) else None,
-            "expected_net_return_p90": b.get("expected_net_return_p90") if isinstance(b, dict) else None,
-            "uncertainty_std": b.get("uncertainty_std") if isinstance(b, dict) else None,
-            "uncertainty_se": b.get("uncertainty_se") if isinstance(b, dict) else None,
+            "expected_net_return_p50": b.get("expected_net_return_p50"),
+            "expected_net_return_p90": b.get("expected_net_return_p90"),
+            "uncertainty_std": b.get("uncertainty_std"),
+            "uncertainty_se": b.get("uncertainty_se"),
             "action_recommendation": str(action),
             "action_reason": str(action_reason),
             "thresholds": {

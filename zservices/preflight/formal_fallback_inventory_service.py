@@ -125,6 +125,10 @@ def _safe_read_json(path: Path) -> object:
         return None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _is_excluded(path: Path) -> bool:
     return any(part in _EXCLUDE_DIR_NAMES for part in path.parts)
 
@@ -215,12 +219,8 @@ def _scan_plan_runtime(*, repo_root: Path, evidence: dict[str, list[dict[str, An
             continue
         summary["plan_files_scanned"] = int(summary["plan_files_scanned"]) + 1
         rel = path.relative_to(repo_root).as_posix()
-        diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-        executable = (
-            diagnostics.get("executable_orders")
-            if isinstance(diagnostics.get("executable_orders"), dict)
-            else {}
-        )
+        diagnostics = _as_dict(payload.get("diagnostics"))
+        executable = _as_dict(diagnostics.get("executable_orders"))
         fallback_count = int(executable.get("seat_budget_signal_fallback_count") or 0)
         if fallback_count > 0:
             _append(
@@ -245,11 +245,7 @@ def _scan_plan_runtime(*, repo_root: Path, evidence: dict[str, list[dict[str, An
                     "count": int(constraint_count),
                 },
             )
-        rebalance = (
-            executable.get("rebalance_scheduler")
-            if isinstance(executable.get("rebalance_scheduler"), dict)
-            else {}
-        )
+        rebalance = _as_dict(executable.get("rebalance_scheduler"))
         if rebalance.get("candidate_mode_safe_fallback") or "fallback" in str(rebalance.get("reason") or ""):
             _append(
                 evidence,
@@ -261,16 +257,8 @@ def _scan_plan_runtime(*, repo_root: Path, evidence: dict[str, list[dict[str, An
                     "candidate_mode_safe_fallback": rebalance.get("candidate_mode_safe_fallback"),
                 },
             )
-        position_sizing = (
-            diagnostics.get("position_sizing_preview")
-            if isinstance(diagnostics.get("position_sizing_preview"), dict)
-            else {}
-        )
-        formal_boundary = (
-            position_sizing.get("formal_boundary")
-            if isinstance(position_sizing.get("formal_boundary"), dict)
-            else {}
-        )
+        position_sizing = _as_dict(diagnostics.get("position_sizing_preview"))
+        formal_boundary = _as_dict(position_sizing.get("formal_boundary"))
         if formal_boundary.get("candidate_mode_safe_fallback"):
             _append(
                 evidence,
@@ -291,18 +279,10 @@ def _scan_runtime_files(*, repo_root: Path, evidence: dict[str, list[dict[str, A
     runtime_summary: dict[str, Any] = {}
     stock_selection = _safe_read_json(repo_root / "runtime_data" / "stock_selection_by_trader.json")
     if isinstance(stock_selection, dict):
-        by_trader = (
-            stock_selection.get("stock_selection_by_trader")
-            if isinstance(stock_selection.get("stock_selection_by_trader"), dict)
-            else {}
-        )
+        by_trader = _as_dict(stock_selection.get("stock_selection_by_trader"))
         for trader, row in by_trader.items():
-            diagnostics = row.get("diagnostics") if isinstance(row, dict) and isinstance(row.get("diagnostics"), dict) else {}
-            stock_basic = (
-                diagnostics.get("stock_basic_snapshot")
-                if isinstance(diagnostics.get("stock_basic_snapshot"), dict)
-                else {}
-            )
+            diagnostics = _as_dict(_as_dict(row).get("diagnostics"))
+            stock_basic = _as_dict(diagnostics.get("stock_basic_snapshot"))
             if bool(stock_basic.get("fallback_used")):
                 _append(
                     evidence,
@@ -359,9 +339,9 @@ def _scan_runtime_files(*, repo_root: Path, evidence: dict[str, list[dict[str, A
 
 def _collect_registry_degraded_read_refs(registry: dict[str, Any]) -> list[str]:
     refs: list[str] = []
-    incumbents = registry.get("incumbents") if isinstance(registry.get("incumbents"), dict) else {}
+    incumbents = _as_dict(registry.get("incumbents"))
     for trader, payload in incumbents.items():
-        summary = payload.get("summary") if isinstance(payload, dict) and isinstance(payload.get("summary"), dict) else {}
+        summary = _as_dict(_as_dict(payload).get("summary"))
         for key, value in summary.items():
             if not str(key).endswith("_source"):
                 continue

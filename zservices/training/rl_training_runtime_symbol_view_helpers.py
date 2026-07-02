@@ -13,6 +13,19 @@ import numpy as np
 import pandas as pd
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_float(value: object) -> float:
+    try:
+        if not isinstance(value, (str, bytes, int, float)):
+            return 0.0
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+
+
 class _SeatSymbolRuntimeView:
     """Seat-native per-symbol view used by _SeatPortfolioEnv."""
 
@@ -68,11 +81,13 @@ class _SeatSymbolRuntimeView:
             return None
         try:
             if trade_date is not None:
-                return self.fundamental_analyzer.comprehensive_analysis(
+                result = self.fundamental_analyzer.comprehensive_analysis(
                     self.symbol,
                     pd.Timestamp(trade_date).strftime("%Y-%m-%d"),
                 )
-            return self.fundamental_analyzer.comprehensive_analysis(self.symbol)
+            else:
+                result = self.fundamental_analyzer.comprehensive_analysis(self.symbol)
+            return result if isinstance(result, dict) else None
         except self._diagnostic_exceptions as exc:
             self._logger.warning("Seat symbol fundamental analyzer read failed: %s", exc)
             return None
@@ -97,23 +112,14 @@ class _SeatSymbolRuntimeView:
 
         analysis = self._get_fundamental_analysis_for_trade_date(trade_date)
         if analysis and isinstance(analysis, dict):
-            raw_daily_basic = (
-                analysis.get("raw_daily_basic")
-                if isinstance(analysis.get("raw_daily_basic"), dict)
-                else {}
-            )
+            raw_daily_basic = _as_dict(analysis.get("raw_daily_basic"))
+            comprehensive_score = analysis.get("comprehensive_score", analysis.get("overall_score", 0.0))
             features = np.asarray(
                 [
-                    float(raw_daily_basic.get("pe") or 0.0),
-                    float(raw_daily_basic.get("pb") or 0.0),
-                    float(raw_daily_basic.get("ps") or 0.0),
-                    float(
-                        analysis.get(
-                            "comprehensive_score",
-                            analysis.get("overall_score", 0.0),
-                        )
-                        or 0.0
-                    ),
+                    _safe_float(raw_daily_basic.get("pe")),
+                    _safe_float(raw_daily_basic.get("pb")),
+                    _safe_float(raw_daily_basic.get("ps")),
+                    _safe_float(comprehensive_score),
                 ],
                 dtype=float,
             )

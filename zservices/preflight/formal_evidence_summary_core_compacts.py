@@ -6,11 +6,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
+
+from zservices.preflight.formal_evidence_summary_profit import _build_profitability_gate_compact
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _as_float(value: Any) -> float | None:
+    return float(value) if _is_number(value) else None
 
 
 def _extract_metrics_compact(raw: Any) -> dict[str, Any]:
@@ -43,13 +58,15 @@ def _extract_metrics_compact(raw: Any) -> dict[str, Any]:
 
 def _extract_delta_summary(*, left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    left_metrics = left.get("metrics") if isinstance(left.get("metrics"), dict) else {}
-    right_metrics = right.get("metrics") if isinstance(right.get("metrics"), dict) else {}
+    left_metrics = _as_dict(left.get("metrics"))
+    right_metrics = _as_dict(right.get("metrics"))
     for key, name in (("total_return", "delta_total_return"), ("sharpe_ratio", "delta_sharpe_ratio")):
         left_value = left_metrics.get(key)
         right_value = right_metrics.get(key)
-        if _is_number(left_value) and _is_number(right_value):
-            out[name] = float(left_value) - float(right_value)
+        left_float = _as_float(left_value)
+        right_float = _as_float(right_value)
+        if left_float is not None and right_float is not None:
+            out[name] = left_float - right_float
     return out
 
 
@@ -69,12 +86,8 @@ def _copy_numeric_fields(
 
 
 def _extract_trader_final_score(record: dict[str, Any], trader_type: str) -> dict[str, Any]:
-    final_score_layer = (
-        record.get("final_score_layer")
-        if isinstance(record.get("final_score_layer"), dict)
-        else {}
-    )
-    rows = final_score_layer.get("by_trader") if isinstance(final_score_layer.get("by_trader"), list) else []
+    final_score_layer = _as_dict(record.get("final_score_layer"))
+    rows = _as_list(final_score_layer.get("by_trader"))
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -94,8 +107,10 @@ def _extract_trader_final_score(record: dict[str, Any], trader_type: str) -> dic
 def _score_delta(candidate_score: dict[str, Any], baseline_score: dict[str, Any], key: str) -> float | None:
     candidate_value = candidate_score.get(key)
     baseline_value = baseline_score.get(key)
-    if _is_number(candidate_value) and _is_number(baseline_value):
-        return float(candidate_value) - float(baseline_value)
+    candidate_float = _as_float(candidate_value)
+    baseline_float = _as_float(baseline_value)
+    if candidate_float is not None and baseline_float is not None:
+        return candidate_float - baseline_float
     return None
 
 
@@ -120,11 +135,11 @@ def _build_offline_eval_compact(raw: Any) -> dict[str, Any] | None:
     by_trader: dict[str, Any] = {}
     for trader_type, horizon_map in sorted(grouped.items()):
         selected_horizon = next((item for item in preferred_horizons if item in horizon_map), max(horizon_map))
-        row = horizon_map.get(selected_horizon) or {}
-        baselines = row.get("baselines") if isinstance(row.get("baselines"), dict) else {}
-        candidate = row.get("candidate") if isinstance(row.get("candidate"), dict) else {}
-        equal_weight = baselines.get("equal_weight") if isinstance(baselines.get("equal_weight"), dict) else {}
-        governed = row.get("candidate_governed") if isinstance(row.get("candidate_governed"), dict) else {}
+        row = _as_dict(horizon_map.get(selected_horizon))
+        baselines = _as_dict(row.get("baselines"))
+        candidate = _as_dict(row.get("candidate"))
+        equal_weight = _as_dict(baselines.get("equal_weight"))
+        governed = _as_dict(row.get("candidate_governed"))
         compact_row: dict[str, Any] = {
             "horizon_used": selected_horizon,
             "window_start": str(row.get("window_start") or ""),
@@ -165,7 +180,7 @@ def _build_execution_by_trader_compact(raw: Any) -> dict[str, Any]:
     for trader_type, item in raw.items():
         if not isinstance(item, dict):
             continue
-        orders = item.get("orders") if isinstance(item.get("orders"), dict) else {}
+        orders = _as_dict(item.get("orders"))
         compact: dict[str, Any] = {
             "status": str(item.get("status") or ""),
             "reason": str(item.get("reason") or ""),
@@ -209,7 +224,7 @@ def _build_promotion_evidence_compact_row(item: dict[str, Any]) -> dict[str, Any
 
 
 def _build_execution_sanity_compact(execution_sanity: dict[str, Any]) -> dict[str, Any]:
-    execution_summary = execution_sanity.get("summary") if isinstance(execution_sanity.get("summary"), dict) else {}
+    execution_summary = _as_dict(execution_sanity.get("summary"))
     execution_by_trader = _build_execution_by_trader_compact(
         execution_sanity.get("by_trader") if isinstance(execution_sanity.get("by_trader"), dict) else {}
     )
@@ -234,16 +249,16 @@ def _build_execution_sanity_compact(execution_sanity: dict[str, Any]) -> dict[st
 def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    recommendation = raw.get("recommendation") if isinstance(raw.get("recommendation"), dict) else {}
-    profitability_gate = raw.get("profitability_gate") if isinstance(raw.get("profitability_gate"), dict) else {}
-    execution_sanity = raw.get("execution_sanity") if isinstance(raw.get("execution_sanity"), dict) else {}
-    rows = raw.get("rows") if isinstance(raw.get("rows"), list) else []
+    recommendation = _as_dict(raw.get("recommendation"))
+    profitability_gate = _as_dict(raw.get("profitability_gate"))
+    execution_sanity = _as_dict(raw.get("execution_sanity"))
+    rows = _as_list(raw.get("rows"))
     compact_rows: list[dict[str, Any]] = []
     for item in rows:
         if not isinstance(item, dict):
             continue
         compact_rows.append(_build_promotion_evidence_compact_row(item))
-    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    summary = _as_dict(raw.get("summary"))
     summary_compact: dict[str, Any] = {}
     _copy_numeric_fields(
         summary_compact,
@@ -303,13 +318,10 @@ def _build_stock_selection_quality_compact(raw: Any) -> dict[str, Any] | None:
 
 
 def _build_stock_selection_quality_compact_row(item: dict[str, Any]) -> dict[str, Any]:
-    rank_ic_by_horizon = item.get("rank_ic_by_horizon") if isinstance(item.get("rank_ic_by_horizon"), dict) else {}
+    rank_ic_by_horizon = _as_dict(item.get("rank_ic_by_horizon"))
+    horizon_rows = {horizon: _as_dict(rank_ic_by_horizon.get(horizon)) for horizon in ("5d", "10d", "20d", "60d")}
     return {
-        horizon: (
-            (rank_ic_by_horizon.get(horizon) or {}).get("rank_ic_mean")
-            if isinstance(rank_ic_by_horizon.get(horizon), dict)
-            else None
-        )
+        horizon: horizon_rows[horizon].get("rank_ic_mean")
         for horizon in ("5d", "10d", "20d", "60d")
     }
 
@@ -329,7 +341,7 @@ def _build_style_fit_shadow_compact_row(item: dict[str, Any]) -> dict[str, Any]:
 def _build_style_fit_shadow_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    summary = _as_dict(raw.get("summary"))
     compact_by_trader = _build_compact_by_trader(
         raw.get("per_trader"),
         _build_style_fit_shadow_compact_row,
@@ -357,7 +369,10 @@ def _build_style_fit_shadow_compact(raw: Any) -> dict[str, Any] | None:
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_as_dict",
+    "_as_list",
     "_is_number",
+    "_as_float",
     "_extract_metrics_compact",
     "_extract_delta_summary",
     "_copy_numeric_fields",

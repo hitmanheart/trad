@@ -8,34 +8,24 @@ from __future__ import annotations
 
 from typing import Any
 
+from zservices.market_env.validation_report_utils import _safe_float
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
 
 def _build_market_env_five_axis_acceptance_review(report: dict[str, Any]) -> dict[str, Any]:
-    priority = (
-        report.get("market_env_axis_accuracy_priority_review")
-        if isinstance(report.get("market_env_axis_accuracy_priority_review"), dict)
-        else {}
-    )
-    trend_transition = (
-        report.get("market_env_trend_transition_mainline_review")
-        if isinstance(report.get("market_env_trend_transition_mainline_review"), dict)
-        else {}
-    )
-    confidence_funnel = (
-        report.get("confidence_stability_axis_funnel_review")
-        if isinstance(report.get("confidence_stability_axis_funnel_review"), dict)
-        else {}
-    )
-    location_review = (
-        report.get("location_axis_standalone_validation_review")
-        if isinstance(report.get("location_axis_standalone_validation_review"), dict)
-        else {}
-    )
-    market_sector = (
-        report.get("market_sector_state_framework_review")
-        if isinstance(report.get("market_sector_state_framework_review"), dict)
-        else {}
-    )
-    axis_rows = priority.get("axis_rows") if isinstance(priority.get("axis_rows"), list) else []
+    priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
+    trend_transition = _as_dict(report.get("market_env_trend_transition_mainline_review"))
+    confidence_funnel = _as_dict(report.get("confidence_stability_axis_funnel_review"))
+    location_review = _as_dict(report.get("location_axis_standalone_validation_review"))
+    market_sector = _as_dict(report.get("market_sector_state_framework_review"))
+    axis_rows = _as_list(priority.get("axis_rows"))
     axis_by_id = {
         str(row.get("axis_id") or ""): row
         for row in axis_rows
@@ -81,9 +71,13 @@ def _build_market_env_five_axis_acceptance_review(report: dict[str, Any]) -> dic
     acceptance_rows: list[dict[str, Any]] = []
     blocker_counts: dict[str, int] = {}
     for axis_id, axis_name, human_read in axis_order:
-        source = axis_by_id.get(axis_id, {})
+        source = _as_dict(axis_by_id.get(axis_id))
         readiness = str(source.get("rl_candidate_readiness") or "research_only_evidence_gap")
-        blockers = [str(item) for item in source.get("main_blockers") or [] if str(item or "")]
+        blockers = [
+            str(item)
+            for item in _as_list(source.get("main_blockers"))
+            if str(item or "")
+        ]
         for blocker in blockers:
             blocker_counts[blocker] = blocker_counts.get(blocker, 0) + 1
         has_validation = bool(source.get("has_kline_validation"))
@@ -151,11 +145,7 @@ def _build_market_env_five_axis_acceptance_review(report: dict[str, Any]) -> dic
         status = "research_only_missing_axis_validation"
     else:
         status = "research_only_needs_axis_accuracy_repair"
-    sector_crosscheck = (
-        market_sector.get("sector_breadth_crosscheck")
-        if isinstance(market_sector.get("sector_breadth_crosscheck"), dict)
-        else {}
-    )
+    sector_crosscheck = _as_dict(market_sector.get("sector_breadth_crosscheck"))
     return {
         "review_version": "market_env_five_axis_acceptance_review_v1",
         "status": status,
@@ -226,42 +216,26 @@ def _build_market_env_five_axis_acceptance_review(report: dict[str, Any]) -> dic
 
 
 def _build_four_weak_axis_evaluation_method_review(report: dict[str, Any]) -> dict[str, Any]:
-    priority = (
-        report.get("market_env_axis_accuracy_priority_review")
-        if isinstance(report.get("market_env_axis_accuracy_priority_review"), dict)
-        else {}
-    )
-    acceptance = (
-        report.get("market_env_five_axis_acceptance_review")
-        if isinstance(report.get("market_env_five_axis_acceptance_review"), dict)
-        else {}
-    )
-    flatness = (
-        report.get("confidence_probability_flatness_calibration_review")
-        if isinstance(report.get("confidence_probability_flatness_calibration_review"), dict)
-        else {}
-    )
-    transition_profile = (
-        report.get("transition_axis_miss_false_positive_profile_review")
-        if isinstance(report.get("transition_axis_miss_false_positive_profile_review"), dict)
-        else {}
-    )
-    boundary = (
-        report.get("market_env_four_axis_boundary_candidate_review")
-        if isinstance(report.get("market_env_four_axis_boundary_candidate_review"), dict)
-        else {}
-    )
+    priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
+    acceptance = _as_dict(report.get("market_env_five_axis_acceptance_review"))
+    flatness = _as_dict(report.get("confidence_probability_flatness_calibration_review"))
+    transition_profile = _as_dict(report.get("transition_axis_miss_false_positive_profile_review"))
+    boundary = _as_dict(report.get("market_env_four_axis_boundary_candidate_review"))
     axis_rows = {
         str(row.get("axis_id") or ""): row
-        for row in (priority.get("axis_rows") or [])
+        for row in _as_list(priority.get("axis_rows"))
         if isinstance(row, dict)
     }
+    trend_axis = _as_dict(axis_rows.get("trend_axis"))
+    volatility_axis = _as_dict(axis_rows.get("volatility_axis"))
+    transition_axis = _as_dict(axis_rows.get("transition_axis"))
+    confidence_stability_axis = _as_dict(axis_rows.get("confidence_stability_axis"))
     method_rows = [
         {
             "axis_id": "trend_axis",
             "evaluation_method": "semantic_proxy_and_window_mismatch",
-            "current_metric": (axis_rows.get("trend_axis") or {}).get("primary_metric"),
-            "current_value": (axis_rows.get("trend_axis") or {}).get("primary_metric_value"),
+            "current_metric": trend_axis.get("primary_metric"),
+            "current_value": trend_axis.get("primary_metric_value"),
             "method_reasonableness": "directionally_reasonable_but_proxy_weak",
             "main_risk": "K线语义代理不是绝对真值，可能把震荡反弹或横盘误读成趋势错配。",
             "recommended_review": "保留趋势轴评价，但需要按窗口/指数分层确认代理稳定性。",
@@ -269,8 +243,8 @@ def _build_four_weak_axis_evaluation_method_review(report: dict[str, Any]) -> di
         {
             "axis_id": "volatility_axis",
             "evaluation_method": "low_volatility_absorption_and_medium_boundary_share",
-            "current_metric": (axis_rows.get("volatility_axis") or {}).get("primary_metric"),
-            "current_value": (axis_rows.get("volatility_axis") or {}).get("primary_metric_value"),
+            "current_metric": volatility_axis.get("primary_metric"),
+            "current_value": volatility_axis.get("primary_metric_value"),
             "method_reasonableness": "reasonable_for_boundary_detection_not_final_truth",
             "main_risk": "low_volatility 当前更像宽口径吸收桶，不能把 mismatch 全部读作模型错误。",
             "recommended_review": "波动轴应从单标签 market_environment 中拆得更独立。",
@@ -278,8 +252,8 @@ def _build_four_weak_axis_evaluation_method_review(report: dict[str, Any]) -> di
         {
             "axis_id": "transition_axis",
             "evaluation_method": "turn_capture_false_positive_profile",
-            "current_metric": (axis_rows.get("transition_axis") or {}).get("primary_metric"),
-            "current_value": (axis_rows.get("transition_axis") or {}).get("primary_metric_value"),
+            "current_metric": transition_axis.get("primary_metric"),
+            "current_value": transition_axis.get("primary_metric_value"),
             "method_reasonableness": "reasonable_but_threshold_sensitive",
             "main_risk": "转折定义和容忍窗口会明显影响漏报/误报，不能用单一赚钱结果反推。",
             "recommended_review": "转折轴继续用漏报/误报画像，但要单独复核转折定义窗口。",
@@ -288,8 +262,8 @@ def _build_four_weak_axis_evaluation_method_review(report: dict[str, Any]) -> di
         {
             "axis_id": "confidence_stability_axis",
             "evaluation_method": "low_confidence_top2_margin_flat_rate_ece_short_run",
-            "current_metric": (axis_rows.get("confidence_stability_axis") or {}).get("primary_metric"),
-            "current_value": (axis_rows.get("confidence_stability_axis") or {}).get("primary_metric_value"),
+            "current_metric": confidence_stability_axis.get("primary_metric"),
+            "current_value": confidence_stability_axis.get("primary_metric_value"),
             "method_reasonableness": "reasonable_if_uncertainty_is_not_treated_as_error",
             "main_risk": "低置信可能是模型诚实表达边界不确定，不一定是错误；flat rate/ECE 才能判断概率是否有害。",
             "recommended_review": "把低置信拆成合理不确定、概率压平、标签边界混合三类再处理。",
@@ -341,44 +315,29 @@ def _build_four_weak_axis_evaluation_method_review(report: dict[str, Any]) -> di
 
 
 def _build_market_env_trend_transition_mainline_review(report: dict[str, Any]) -> dict[str, Any]:
-    summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
-    priority = (
-        report.get("market_env_axis_accuracy_priority_review")
-        if isinstance(report.get("market_env_axis_accuracy_priority_review"), dict)
-        else {}
-    )
-    transition = (
-        report.get("transition_axis_weak_label_review")
-        if isinstance(report.get("transition_axis_weak_label_review"), dict)
-        else {}
-    )
-    framework = (
-        report.get("market_sector_state_framework_review")
-        if isinstance(report.get("market_sector_state_framework_review"), dict)
-        else {}
-    )
-    consensus = (
-        report.get("multi_index_axis_consensus_review")
-        if isinstance(report.get("multi_index_axis_consensus_review"), dict)
-        else {}
-    )
+    summary = _as_dict(report.get("summary"))
+    priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
+    transition = _as_dict(report.get("transition_axis_weak_label_review"))
+    framework = _as_dict(report.get("market_sector_state_framework_review"))
+    consensus = _as_dict(report.get("multi_index_axis_consensus_review"))
     axis_rows_by_id = {
         str(row.get("axis_id") or ""): row
-        for row in (priority.get("axis_rows") or [])
+        for row in _as_list(priority.get("axis_rows"))
         if isinstance(row, dict)
     }
     semantic_agreement = _safe_float(summary.get("semantic_agreement_rate_mean"))
     turn_capture = _safe_float(summary.get("turn_capture_rate_mean"))
     turn_false_positive = _safe_float(transition.get("turn_false_positive_rate_mean"))
     transition_risk = _safe_float(transition.get("transition_risk_rate_mean"))
-    trend_axis = axis_rows_by_id.get("trend_axis") or {}
-    transition_axis = axis_rows_by_id.get("transition_axis") or {}
+    trend_axis = _as_dict(axis_rows_by_id.get("trend_axis"))
+    transition_axis = _as_dict(axis_rows_by_id.get("transition_axis"))
     trend_ready = bool(semantic_agreement is not None and semantic_agreement >= 0.50)
     transition_ready = bool(
         turn_capture is not None
         and turn_capture >= 0.30
         and (turn_false_positive is None or turn_false_positive <= 0.60)
     )
+    denoise_policy_review = _as_dict(transition.get("denoise_policy_review"))
     focus_rows = [
         {
             "axis_id": "trend_axis",
@@ -408,26 +367,14 @@ def _build_market_env_trend_transition_mainline_review(report: dict[str, Any]) -
             "supporting_metrics": {
                 "turn_false_positive_rate_mean": turn_false_positive,
                 "transition_risk_rate_mean": transition_risk,
-                "recommended_readonly_policy": (
-                    (transition.get("denoise_policy_review") or {}).get("recommended_readonly_policy")
-                    if isinstance(transition.get("denoise_policy_review"), dict)
-                    else None
-                ),
+                "recommended_readonly_policy": denoise_policy_review.get("recommended_readonly_policy"),
             },
             "recommended_probe": "missed_turn_and_false_positive_profile_by_index",
             "human_read": "转折轴不准时，系统会在该防守或换挡时慢半拍；先看漏报和误报，不直接接交易开关。",
         },
     ]
-    sector_crosscheck = (
-        framework.get("sector_breadth_crosscheck")
-        if isinstance(framework.get("sector_breadth_crosscheck"), dict)
-        else {}
-    )
-    market_state_axes = (
-        framework.get("market_state_axes_by_index")
-        if isinstance(framework.get("market_state_axes_by_index"), list)
-        else []
-    )
+    sector_crosscheck = _as_dict(framework.get("sector_breadth_crosscheck"))
+    market_state_axes = _as_list(framework.get("market_state_axes_by_index"))
     status = "mainline_focus_ready"
     if trend_ready and transition_ready:
         status = "candidate_input_watchlist_only"
@@ -486,6 +433,8 @@ def _build_market_env_trend_transition_mainline_review(report: dict[str, Any]) -
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_as_dict",
+    "_as_list",
     "_build_market_env_five_axis_acceptance_review",
     "_build_four_weak_axis_evaluation_method_review",
     "_build_market_env_trend_transition_mainline_review",

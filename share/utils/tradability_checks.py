@@ -19,6 +19,8 @@ _EPS = 1e-8
 
 def _safe_float(v: object) -> float | None:
     try:
+        if not isinstance(v, (str, bytes, int, float)):
+            return None
         x = float(v)
     except (TypeError, ValueError, OverflowError):
         return None

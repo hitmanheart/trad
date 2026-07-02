@@ -4,7 +4,7 @@ from .base import BaseIndicator
 
 
 class Momentum(BaseIndicator):
-    def __init__(self, period: int = 10, **kwargs):
+    def __init__(self, period: int = 10, **kwargs: object) -> None:
         super().__init__(**kwargs)
         self.period = period
 

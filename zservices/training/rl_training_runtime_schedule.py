@@ -18,6 +18,25 @@ from share.utils.runtime_parse_utils import normalize_trader_type, safe_int, saf
 READONLY_SCHEDULE_EXCEPTIONS = (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError)
 
 
+def _safe_int_value(value: object, default: int = 0) -> int:
+    parsed = safe_int(value, default)
+    return int(default if parsed is None else parsed)
+
+
+def _dict_at(row: object, key: str) -> dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    value = row.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _list_at(row: object, key: str) -> list[Any]:
+    if not isinstance(row, dict):
+        return []
+    value = row.get(key)
+    return value if isinstance(value, list) else []
+
+
 def normalize_training_schedule_mode(raw: object) -> str:
     mode = str(safe_str(raw)).lower()
     if mode == "regression":
@@ -31,14 +50,14 @@ def resolve_training_repeat_runs(*, metadata: dict[str, Any] | None, mode: str |
     meta = metadata if isinstance(metadata, dict) else {}
     normalized_mode = normalize_training_schedule_mode(mode or meta.get("schedule_mode") or meta.get("mode"))
     mode_key = f"{normalized_mode}_repeat_runs"
-    fallback = int(safe_int(meta.get("repeat_runs"), 1))
-    value = int(safe_int(meta.get(mode_key), fallback))
+    fallback = _safe_int_value(meta.get("repeat_runs"), 1)
+    value = _safe_int_value(meta.get(mode_key), fallback)
     return max(1, min(16, int(value)))
 
 
 def resolve_training_repeat_seed_stride(metadata: dict[str, Any] | None) -> int:
     meta = metadata if isinstance(metadata, dict) else {}
-    value = int(safe_int(meta.get("repeat_seed_stride"), 1))
+    value = _safe_int_value(meta.get("repeat_seed_stride"), 1)
     return max(1, min(100_000, int(value)))
 
 
@@ -69,9 +88,10 @@ def resolve_training_repeat_selection_mode(
 ) -> str:
     meta = metadata if isinstance(metadata, dict) else {}
     normalized_mode = normalize_training_schedule_mode(mode or meta.get("schedule_mode") or meta.get("mode"))
-    if int(safe_int(repeat_index, 1)) <= 1 and _has_explicit_same_pool_reuse_metadata(meta, normalized_mode):
+    normalized_repeat_index = _safe_int_value(repeat_index, 1)
+    if normalized_repeat_index <= 1 and _has_explicit_same_pool_reuse_metadata(meta, normalized_mode):
         return "same_pool"
-    if int(safe_int(repeat_index, 1)) <= 1:
+    if normalized_repeat_index <= 1:
         return "new_pool"
     mode_key = f"{normalized_mode}_repeat_selection_mode"
     raw = meta.get(mode_key)
@@ -197,24 +217,20 @@ def _coerce_float(v: object) -> float | None:
     try:
         if v is None:
             return None
-        return float(v)
+        return float(str(v).strip())
     except (TypeError, ValueError, OverflowError):
         return None
 
 
 def _extract_compare_summary(result: dict[str, Any] | None) -> dict[str, Any]:
     payload = result if isinstance(result, dict) else {}
-    metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
-    compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
-    challenger = compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
+    metrics = _dict_at(payload, "metrics")
+    compare = _dict_at(metrics, "compare")
+    challenger = _dict_at(compare, "challenger_summary")
     if challenger:
         return dict(challenger)
-    promotion = payload.get("promotion_decision") if isinstance(payload.get("promotion_decision"), dict) else {}
-    fallback = (
-        promotion.get("challenger_compare_summary")
-        if isinstance(promotion.get("challenger_compare_summary"), dict)
-        else {}
-    )
+    promotion = _dict_at(payload, "promotion_decision")
+    fallback = _dict_at(promotion, "challenger_compare_summary")
     return dict(fallback)
 
 
@@ -259,51 +275,46 @@ def _rehydrate_result_from_manifest(result: dict[str, Any] | None) -> dict[str, 
     manifest = _read_manifest_payload(manifest_path)
     if not manifest:
         return payload
-    metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    manifest_metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
+    metadata = _dict_at(manifest, "metadata")
+    manifest_metrics = _dict_at(manifest, "metrics")
     if not str(payload.get("run_id") or "").strip():
         payload["run_id"] = str(manifest.get("run_id") or "")
     if not str(payload.get("trader_type") or "").strip():
         payload["trader_type"] = str(manifest.get("trader_type") or "")
     if not str(payload.get("artifact_id") or "").strip():
-        artifact_node = manifest.get("stages") if isinstance(manifest.get("stages"), dict) else {}
-        artifact_meta = artifact_node.get("artifact") if isinstance(artifact_node.get("artifact"), dict) else {}
+        artifact_node = _dict_at(manifest, "stages")
+        artifact_meta = _dict_at(artifact_node, "artifact")
         payload["artifact_id"] = str(
             payload.get("artifact_id")
             or manifest.get("artifact_id")
             or artifact_meta.get("artifact_id")
             or ""
         )
-    metrics = (
-        dict(payload.get("metrics") or {})
-        if isinstance(payload.get("metrics"), dict) and payload.get("metrics")
-        else dict(manifest_metrics)
-    )
-    compare_node = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
+    payload_metrics = _dict_at(payload, "metrics")
+    metrics = dict(payload_metrics) if payload_metrics else dict(manifest_metrics)
+    compare_node = _dict_at(metrics, "compare")
     if not compare_node and manifest_metrics:
-        compare_node = manifest_metrics.get("compare") if isinstance(manifest_metrics.get("compare"), dict) else {}
-    challenger_summary = (
-        compare_node.get("challenger_summary") if isinstance(compare_node.get("challenger_summary"), dict) else {}
-    )
+        compare_node = _dict_at(manifest_metrics, "compare")
+    challenger_summary = _dict_at(compare_node, "challenger_summary")
     if not challenger_summary and isinstance(metadata.get("compare_summary"), dict):
         compare_node = dict(compare_node)
-        compare_node["challenger_summary"] = dict(metadata.get("compare_summary") or {})
+        compare_node["challenger_summary"] = _dict_at(metadata, "compare_summary")
     if not isinstance(compare_node.get("promotion_decision"), dict) and isinstance(metadata.get("promotion_decision"), dict):
         compare_node = dict(compare_node)
-        compare_node["promotion_decision"] = dict(metadata.get("promotion_decision") or {})
+        compare_node["promotion_decision"] = _dict_at(metadata, "promotion_decision")
     if compare_node:
         metrics["compare"] = dict(compare_node)
     payload["metrics"] = metrics
     if not isinstance(payload.get("promotion_decision"), dict) and isinstance(metadata.get("promotion_decision"), dict):
-        payload["promotion_decision"] = dict(metadata.get("promotion_decision") or {})
+        payload["promotion_decision"] = _dict_at(metadata, "promotion_decision")
     if not isinstance(payload.get("evidence_gate"), dict):
-        evidence_gate = manifest_metrics.get("evidence_gate") if isinstance(manifest_metrics, dict) else {}
+        evidence_gate = _dict_at(manifest_metrics, "evidence_gate")
         if isinstance(evidence_gate, dict):
             payload["evidence_gate"] = dict(evidence_gate)
     if isinstance(metadata.get("formal_reference_eval"), dict):
-        payload["formal_reference_eval"] = dict(metadata.get("formal_reference_eval") or {})
+        payload["formal_reference_eval"] = _dict_at(metadata, "formal_reference_eval")
     if isinstance(metadata.get("evaluation_alignment_review"), dict):
-        payload["evaluation_alignment_review"] = dict(metadata.get("evaluation_alignment_review") or {})
+        payload["evaluation_alignment_review"] = _dict_at(metadata, "evaluation_alignment_review")
     return payload
 
 
@@ -315,7 +326,7 @@ def build_repeat_candidate_report_from_training_result(
 ) -> dict[str, Any]:
     payload = _rehydrate_result_from_manifest(result)
     compare_summary = _extract_compare_summary(payload)
-    promotion = payload.get("promotion_decision") if isinstance(payload.get("promotion_decision"), dict) else {}
+    promotion = _dict_at(payload, "promotion_decision")
     manifest_path = str(payload.get("manifest_path") or "")
     manifest_meta = _read_manifest_metadata(manifest_path)
     return {
@@ -345,17 +356,12 @@ def extract_repeat_quality_gate_passed(result: dict[str, Any] | None) -> bool | 
     if not isinstance(result, dict):
         return None
     result = _rehydrate_result_from_manifest(result)
-    compare = (result.get("metrics") or {}).get("compare") if isinstance(result.get("metrics"), dict) else {}
-    compare = compare if isinstance(compare, dict) else {}
-    challenger = compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
+    compare = _dict_at(_dict_at(result, "metrics"), "compare")
+    challenger = _dict_at(compare, "challenger_summary")
     if isinstance(challenger.get("quality_gate_passed"), bool):
         return bool(challenger.get("quality_gate_passed"))
-    promotion = result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}
-    promotion_challenger = (
-        promotion.get("challenger_compare_summary")
-        if isinstance(promotion.get("challenger_compare_summary"), dict)
-        else {}
-    )
+    promotion = _dict_at(result, "promotion_decision")
+    promotion_challenger = _dict_at(promotion, "challenger_compare_summary")
     if isinstance(promotion_challenger.get("quality_gate_passed"), bool):
         return bool(promotion_challenger.get("quality_gate_passed"))
     return None
@@ -365,19 +371,18 @@ def extract_repeat_evidence_gate_passed(result: dict[str, Any] | None) -> bool |
     if not isinstance(result, dict):
         return None
     result = _rehydrate_result_from_manifest(result)
-    evidence = result.get("evidence_gate") if isinstance(result.get("evidence_gate"), dict) else {}
+    evidence = _dict_at(result, "evidence_gate")
     if isinstance(evidence.get("passed"), bool):
         return bool(evidence.get("passed"))
-    compare = (result.get("metrics") or {}).get("compare") if isinstance(result.get("metrics"), dict) else {}
-    compare = compare if isinstance(compare, dict) else {}
-    challenger = compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
+    compare = _dict_at(_dict_at(result, "metrics"), "compare")
+    challenger = _dict_at(compare, "challenger_summary")
     if isinstance(challenger.get("evidence_gate_passed"), bool):
         return bool(challenger.get("evidence_gate_passed"))
     return None
 
 
 def _repeat_result_payload(item: dict[str, Any]) -> dict[str, Any]:
-    result = item.get("result") if isinstance(item.get("result"), dict) else {}
+    result = _dict_at(item, "result")
     return _rehydrate_result_from_manifest(result if isinstance(result, dict) else {})
 
 
@@ -391,7 +396,7 @@ def _build_repeat_candidate_rank(
         trader_type=str(result.get("trader_type") or ""),
         result=result,
     )
-    metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
+    metrics = _dict_at(candidate, "metrics")
     compare_score = candidate.get("compare_score")
     profitability_after_fee = metrics.get("profitability_after_fee")
     profitability = metrics.get("profitability_mean")
@@ -449,7 +454,7 @@ def summarize_training_repeat_results(
             quality_count += 1
         if extract_repeat_evidence_gate_passed(result) is True:
             evidence_count += 1
-        promotion = result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}
+        promotion = _dict_at(result, "promotion_decision")
         if str(promotion.get("decision") or "") == "promote":
             promoted_count += 1
         run_id = str(safe_str(result.get("run_id")))
@@ -474,9 +479,9 @@ def summarize_training_repeat_results(
         "repeat_group_id": str(first_plan.get("repeat_group_id") or ""),
         "base_seed": int(first_plan.get("seed") or 0) if first_plan else None,
         "primary_repeat_index": int(primary.get("repeat_index") or (1 if results else primary_repeat_index)),
-        "primary_run_id": str((primary.get("result") or {}).get("run_id") or "") if primary else "",
+        "primary_run_id": str(_dict_at(primary, "result").get("run_id") or "") if primary else "",
         "primary_repeat_selection_mode": normalize_repeat_selection_mode(primary.get("repeat_selection_mode")),
-        "latest_run_id": str((latest.get("result") or {}).get("run_id") or "") if latest else "",
+        "latest_run_id": str(_dict_at(latest, "result").get("run_id") or "") if latest else "",
         "latest_repeat_index": int(latest.get("repeat_index") or 0) if latest else 0,
         "latest_repeat_selection_mode": normalize_repeat_selection_mode(latest.get("repeat_selection_mode")),
         "best_repeat_index": int(best_repeat_index),
@@ -496,9 +501,9 @@ def resolve_canonical_repeat_result(
     batch_node: dict[str, Any] | None,
 ) -> dict[str, Any]:
     node = batch_node if isinstance(batch_node, dict) else {}
-    result = node.get("result") if isinstance(node.get("result"), dict) else {}
-    repeat_summary = node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {}
-    repeat_results = node.get("repeat_results") if isinstance(node.get("repeat_results"), list) else []
+    result = _dict_at(node, "result")
+    repeat_summary = _dict_at(node, "repeat_summary")
+    repeat_results = _list_at(node, "repeat_results")
     best_repeat_run_id = str(repeat_summary.get("best_repeat_run_id") or "").strip()
     if best_repeat_run_id:
         for item in repeat_results:
@@ -511,7 +516,7 @@ def resolve_canonical_repeat_result(
 
 
 def _rank_repeat_candidate_report(node: dict[str, Any]) -> tuple[int, int, int, float, float, float, float]:
-    metrics = node.get("metrics") if isinstance(node.get("metrics"), dict) else {}
+    metrics = _dict_at(node, "metrics")
     compare_score = _coerce_float(node.get("compare_score"))
     profitability_after_fee = _coerce_float(metrics.get("profitability_after_fee"))
     profitability = _coerce_float(metrics.get("profitability_mean"))
@@ -626,9 +631,9 @@ def build_repeat_search_reuse_diagnostics(
     duplicate_signatures: list[dict[str, Any]] = []
     same_seed_groups: dict[str, list[int]] = {}
     for node in repeat_reports:
-        signature = node.get("search_signature") if isinstance(node.get("search_signature"), dict) else {}
-        repeat_index = int(node.get("repeat_index") or 0)
-        repeat_seed = int(signature.get("repeat_seed") or node.get("seed") or 0)
+        signature = _dict_at(node, "search_signature")
+        repeat_index = _safe_int_value(node.get("repeat_index"), 0)
+        repeat_seed = _safe_int_value(signature.get("repeat_seed") or node.get("seed"), 0)
         same_seed_groups.setdefault(str(repeat_seed), []).append(repeat_index)
         signature_key = str(signature.get("signature_key") or "")
         if not signature_key:
@@ -641,7 +646,7 @@ def build_repeat_search_reuse_diagnostics(
                     "first_seen_repeat_index": int(previous),
                     "repeated_repeat_index": int(repeat_index),
                     "repeat_seed": int(repeat_seed),
-                    "continue_override_artifacts": dict(signature.get("continue_override_artifacts") or {}),
+                    "continue_override_artifacts": _dict_at(signature, "continue_override_artifacts"),
                 }
             )
         else:

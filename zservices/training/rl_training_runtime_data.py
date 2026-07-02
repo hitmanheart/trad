@@ -15,7 +15,7 @@ import os
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -47,11 +47,16 @@ READONLY_TRAINING_DATA_EXCEPTIONS = (
 
 
 def _safe_int(v: object, default: int) -> int:
-    return int(safe_int(v, default))
+    parsed = safe_int(v, default)
+    return int(default if parsed is None else parsed)
 
 
 def _safe_str(v: object) -> str:
     return str(safe_str(v))
+
+
+def _safe_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _read_json_dict(path: Path) -> dict[str, Any] | None:
@@ -306,7 +311,10 @@ def _normalize_window_ready_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame | None:
             out.index = pd.to_datetime(out.index, errors="coerce")
         except (TypeError, ValueError):
             return None
-    out = out[~out.index.isna()].sort_index()
+    if not isinstance(out.index, pd.DatetimeIndex):
+        return None
+    valid_index_mask = np.asarray(pd.notna(out.index), dtype=bool)
+    out = out.loc[valid_index_mask].sort_index()
     if out.empty:
         return None
     for col in ("open", "high", "low", "close", "volume"):
@@ -515,22 +523,21 @@ def _load_candidate_snapshot_facts(
 ) -> dict[str, Any]:
     path = Path(explicit_path) if explicit_path is not None else (runtime_dir / "candidate_symbols_by_trader.json")
     payload = _read_json_dict(path) or {}
-    request = payload.get("request") if isinstance(payload.get("request"), dict) else {}
-    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-    by_trader = payload.get("candidate_symbols_by_trader") if isinstance(payload.get("candidate_symbols_by_trader"), dict) else {}
-    per_trader_diag = diagnostics.get("per_trader") if isinstance(diagnostics.get("per_trader"), dict) else {}
+    request = _safe_dict(payload.get("request"))
+    diagnostics = _safe_dict(payload.get("diagnostics"))
+    by_trader = _safe_dict(payload.get("candidate_symbols_by_trader"))
+    per_trader_diag = _safe_dict(diagnostics.get("per_trader"))
 
     candidate_generation_version_id = _safe_str(payload.get("candidate_generation_version_id"))
     if not candidate_generation_version_id:
-        candidate_generation_version_id = _safe_str(
-            (diagnostics.get("config") or {}).get("config_version_id") if isinstance(diagnostics, dict) else ""
-        )
-    if not candidate_generation_version_id and isinstance(per_trader_diag, dict):
+        config_payload = _safe_dict(diagnostics.get("config"))
+        candidate_generation_version_id = _safe_str(config_payload.get("config_version_id"))
+    if not candidate_generation_version_id:
         versions: set[str] = set()
         for trader_diag in per_trader_diag.values():
             if not isinstance(trader_diag, dict):
                 continue
-            effective = trader_diag.get("effective_config") if isinstance(trader_diag.get("effective_config"), dict) else {}
+            effective = _safe_dict(trader_diag.get("effective_config"))
             version = _safe_str(effective.get("config_version_id"))
             if version:
                 versions.add(version)
@@ -818,7 +825,7 @@ def _load_ohlcv_df(
             )
         except READONLY_TRAINING_DATA_EXCEPTIONS:
             pass
-    return df
+    return cast(pd.DataFrame, df)
 
 
 def _load_ohlcv_df_via_session_cache(
@@ -964,7 +971,7 @@ def _build_session_ohlcv_window_loader(
     meta["session_ohlcv_cache"] = session_ohlcv_cache_stats
 
     def _load_symbol_window_with_session_cache(sym: str) -> pd.DataFrame | None:
-        session_ohlcv_cache_stats["requested_symbols"] = int(session_ohlcv_cache_stats["requested_symbols"]) + 1
+        session_ohlcv_cache_stats["requested_symbols"] = _safe_int(session_ohlcv_cache_stats["requested_symbols"], 0) + 1
         key = _build_ohlcv_session_cache_key(
             data_root=data_root,
             symbol=str(sym),
@@ -973,9 +980,9 @@ def _build_session_ohlcv_window_loader(
             min_rows_required=int(min_rows_required),
         )
         if key in session_ohlcv_cache:
-            session_ohlcv_cache_stats["hits"] = int(session_ohlcv_cache_stats["hits"]) + 1
+            session_ohlcv_cache_stats["hits"] = _safe_int(session_ohlcv_cache_stats["hits"], 0) + 1
         else:
-            session_ohlcv_cache_stats["misses"] = int(session_ohlcv_cache_stats["misses"]) + 1
+            session_ohlcv_cache_stats["misses"] = _safe_int(session_ohlcv_cache_stats["misses"], 0) + 1
         df = _load_ohlcv_df_via_session_cache(
             session_cache=session_ohlcv_cache,
             data_root=data_root,

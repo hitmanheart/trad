@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -11,6 +12,7 @@ from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
     generate_trading_plan_for_date,
 )
+from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
 
 def _write_stock_selection_snapshot(
@@ -18,7 +20,7 @@ def _write_stock_selection_snapshot(
     path: Path,
     by_trader: dict[str, tuple[list[str], list[float]]],
 ) -> None:
-    snapshot = {"stock_selection_by_trader": {}}
+    snapshot: dict[str, Any] = {"stock_selection_by_trader": {}}
     for trader_type, (symbols, scores) in by_trader.items():
         snapshot["stock_selection_by_trader"][trader_type] = {
             "selected_symbols": list(symbols),
@@ -26,6 +28,14 @@ def _write_stock_selection_snapshot(
         }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _read_current_formal_team_plan(out_dir: Path) -> dict[str, Any]:
+    plan_path = resolve_current_formal_team_plan_path(out_dir)
+    assert plan_path is not None
+    assert plan_path.name == "trading_plan_final.json"
+    payload = json.loads(plan_path.read_text(encoding="utf-8"))
+    return cast(dict[str, Any], payload)
 
 
 def test_team_plan_does_not_auto_use_paper_active_trading_policy_override(
@@ -54,7 +64,13 @@ def test_team_plan_does_not_auto_use_paper_active_trading_policy_override(
     import zservices.trading.trading_plan_generation_service as tpg
 
     class _DummyDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False):
+        def get_stock_data(
+            self,
+            symbol: str,
+            start_date: str,
+            end_date: str,
+            with_indicators: bool = False,
+        ) -> Any:
             _ = (symbol, start_date, end_date, with_indicators)
             n = 80
             close = pd.Series(range(1, n + 1), dtype="float64")
@@ -134,7 +150,7 @@ def test_team_plan_does_not_auto_use_paper_active_trading_policy_override(
         prefer_governed_output=False,
     )
 
-    full_plan = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
+    full_plan = _read_current_formal_team_plan(out_dir)
     diag = full_plan.get("diagnostics") or {}
     tp = diag.get("trading_policy") or {}
     assert str(tp.get("policy_version") or "") == expected_policy_version
@@ -166,7 +182,13 @@ def test_team_plan_uses_explicit_trading_policy_override(
     import zservices.trading.trading_plan_generation_service as tpg
 
     class _DummyDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False):
+        def get_stock_data(
+            self,
+            symbol: str,
+            start_date: str,
+            end_date: str,
+            with_indicators: bool = False,
+        ) -> Any:
             _ = (symbol, start_date, end_date, with_indicators)
             n = 80
             close = pd.Series(range(1, n + 1), dtype="float64")
@@ -243,7 +265,7 @@ def test_team_plan_uses_explicit_trading_policy_override(
         policy_config_override_source="runtime_data/paper_active/trading_policy_config.json",
     )
 
-    full_plan = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
+    full_plan = _read_current_formal_team_plan(out_dir)
     diag = full_plan.get("diagnostics") or {}
     tp = diag.get("trading_policy") or {}
     assert str(tp.get("policy_version") or "") == "tp_policy_override_test"
@@ -269,7 +291,13 @@ def test_default_team_live_budget_uses_post_policy_signals_and_surfaces_mainline
     )
 
     class _DummyDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False):
+        def get_stock_data(
+            self,
+            symbol: str,
+            start_date: str,
+            end_date: str,
+            with_indicators: bool = False,
+        ) -> Any:
             _ = (symbol, start_date, end_date, with_indicators)
             n = 80
             close = pd.Series(range(1, n + 1), dtype="float64")
@@ -310,7 +338,7 @@ def test_default_team_live_budget_uses_post_policy_signals_and_surfaces_mainline
         },
     )
 
-    def _fake_apply_trading_policy(**kwargs):  # noqa: ANN001
+    def _fake_apply_trading_policy(**kwargs: Any) -> tuple[dict[str, Any], dict[str, Any]]:
         signals = dict(kwargs.get("signals") or {})
         row = dict(signals.get("AAPL") or {})
         row["target_position"] = 0.03
@@ -321,7 +349,7 @@ def test_default_team_live_budget_uses_post_policy_signals_and_surfaces_mainline
 
     original_live_budget_builder = plan_inputs_mod._build_default_order_builder_plan_inputs_with_live_team_budget
 
-    def _capture_live_budget_builder(**kwargs):  # noqa: ANN001
+    def _capture_live_budget_builder(**kwargs: Any) -> dict[str, Any] | None:
         captured["signals"] = dict(kwargs.get("signals") or {})
         return original_live_budget_builder(**kwargs)
 
@@ -367,7 +395,7 @@ def test_default_team_live_budget_uses_post_policy_signals_and_surfaces_mainline
 
     assert abs(float(((captured.get("signals") or {}).get("AAPL") or {}).get("target_position") or 0.0) - 0.03) < 1e-9
 
-    full_plan = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
+    full_plan = _read_current_formal_team_plan(out_dir)
     diag = full_plan.get("diagnostics") or {}
     pipeline = diag.get("mainline_behavior_pipeline") or {}
     execution = diag.get("execution_constraint_layer") or {}

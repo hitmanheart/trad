@@ -8,7 +8,7 @@ import logging
 import sys
 import time
 from collections.abc import Callable
-from typing import ParamSpec, TypeVar, cast
+from typing import ParamSpec, TypeVar, cast, overload
 
 from ..exceptions import TimeoutError as RetryError
 
@@ -270,7 +270,9 @@ class DecoratorUtils:
 
         return wrapper
 
-    def _generate_cache_key(self, func: Callable, *args, **kwargs) -> str:
+    def _generate_cache_key(
+        self, func: Callable[..., object], *args: object, **kwargs: object
+    ) -> str:
         """生成缓存键
 
         Args:
@@ -303,8 +305,8 @@ def retry(
     max_attempts: int = 3,
     delay: float = 1.0,
     backoff: float = 2.0,
-    exceptions: type[Exception] | tuple = Exception,
-) -> Callable:
+    exceptions: type[Exception] | tuple[type[Exception], ...] = Exception,
+) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
     """全局重试装饰器
 
     Args:
@@ -320,8 +322,10 @@ def retry(
 
 
 def cache_result(
-    max_size: int = 1000, ttl: float | None = None, key_func: Callable | None = None
-) -> Callable:
+    max_size: int = 1000,
+    ttl: float | None = None,
+    key_func: Callable[..., str] | None = None,
+) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
     """全局缓存结果装饰器
 
     Args:
@@ -335,7 +339,19 @@ def cache_result(
     return _default_decorator_utils.cache_result(max_size, ttl, key_func)
 
 
-def timeit(func: Callable | str | None = None, log_level: str = "DEBUG") -> Callable:
+@overload
+def timeit(func: Callable[_P, _R], log_level: str = "DEBUG") -> Callable[_P, _R]: ...
+
+
+@overload
+def timeit(
+    func: str | None = None, log_level: str = "DEBUG"
+) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]: ...
+
+
+def timeit(
+    func: Callable[_P, _R] | str | None = None, log_level: str = "DEBUG"
+) -> Callable[_P, _R] | Callable[[Callable[_P, _R]], Callable[_P, _R]]:
     """全局性能计时装饰器
 
     兼容两种用法：
@@ -350,9 +366,9 @@ def timeit(func: Callable | str | None = None, log_level: str = "DEBUG") -> Call
         log_level = func
         func = None
 
-    def decorator(target: Callable) -> Callable:
+    def decorator(target: Callable[_P, _R]) -> Callable[_P, _R]:
         @functools.wraps(target)
-        def wrapper(*args, **kwargs):
+        def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             start_time = time.time()
             try:
                 return target(*args, **kwargs)
@@ -377,7 +393,7 @@ def timeit(func: Callable | str | None = None, log_level: str = "DEBUG") -> Call
 
 def log_call(
     log_args: bool = False, log_result: bool = False, log_level: str = "DEBUG"
-) -> Callable:
+) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
     """全局日志记录装饰器
 
     Args:
@@ -391,7 +407,9 @@ def log_call(
     return _default_decorator_utils.log_call(log_args, log_result, log_level)
 
 
-def validate_input(validator_func: Callable, error_message: str = "输入验证失败") -> Callable:
+def validate_input(
+    validator_func: Callable[_P, bool], error_message: str = "输入验证失败"
+) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
     """全局输入验证装饰器
 
     Args:
@@ -404,7 +422,7 @@ def validate_input(validator_func: Callable, error_message: str = "输入验证�
     return _default_decorator_utils.validate_input(validator_func, error_message)
 
 
-def singleton(cls: type) -> type:
+def singleton(cls: type[_T]) -> Callable[..., _T]:
     """全局单例装饰器
 
     Args:

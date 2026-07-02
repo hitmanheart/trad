@@ -9,16 +9,56 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.formal_evidence_summary_core_compacts import (
+    _build_offline_eval_compact,
+    _build_promotion_evidence_compact,
+    _build_stock_selection_quality_compact,
+    _build_style_fit_shadow_compact,
+)
+from zservices.preflight.formal_evidence_summary_held_action import (
+    _build_held_action_formal_candidate_evidence_compact,
+    _build_held_action_score_compact,
+    build_held_action_same_direction_assist_apply_candidate_compare_summary,
+)
+from zservices.preflight.formal_evidence_summary_layers import (
+    _add_responsibility_layer_formal_summary_fields,
+)
+from zservices.preflight.formal_evidence_summary_profit import _build_profit_path_compact
+from zservices.preflight.formal_evidence_summary_step_c import (
+    _add_rl_step_c_formal_summary_fields,
+    _build_rl_step_c_system_reviews_from_raw,
+    build_upstream_selection_repair_priority_summary,
+)
+from zservices.preflight.formal_evidence_summary_team_gate import (
+    _build_position_sizing_posterior_compact,
+    _build_team_gate_context_compact,
+)
+from zservices.preflight.formal_evidence_summary_utils import (
+    _build_formal_evidence_path_status,
+    _filter_formal_evidence_summary_sections,
+    _load_formal_evidence_summary_inputs,
+)
+from zservices.preflight.held_action_h3_independent_override_readiness_service import (
+    build_h3_independent_override_readiness_summary,
+)
+from zservices.preflight.held_quality_for_team_gate_shadow_service import (
+    build_held_quality_for_team_gate_shadow_summary,
+)
+
 DEFAULT_INPUT_ROOT = Path("runtime_data")
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _build_rl_closure_readiness_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    readiness = raw.get("rl_closure_readiness") if isinstance(raw.get("rl_closure_readiness"), dict) else {}
+    readiness = _as_dict(raw.get("rl_closure_readiness"))
     if not readiness:
         return None
-    current_evidence = readiness.get("current_evidence") if isinstance(readiness.get("current_evidence"), dict) else {}
+    current_evidence = _as_dict(readiness.get("current_evidence"))
     return {
         "status": str(readiness.get("status") or ""),
         "reason": str(readiness.get("reason") or ""),
@@ -115,6 +155,7 @@ def build_formal_evidence_summary(
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_as_dict",
     "_build_rl_closure_readiness_compact",
     "_build_formal_evidence_base_summary",
     "_build_formal_evidence_summary_payload",

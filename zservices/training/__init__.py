@@ -9,7 +9,7 @@ from __future__ import annotations
 __all__: list[str] = []
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> object:
     raise AttributeError(name)
 
 

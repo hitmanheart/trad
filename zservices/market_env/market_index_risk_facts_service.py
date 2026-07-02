@@ -51,11 +51,15 @@ def _date_key(value: object) -> str:
 
 
 def _safe_float(value: object) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if not isinstance(value, (str, int, float)):
+        return None
     try:
         out = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    if out != out:
+    if not math.isfinite(out):
         return None
     return float(out)
 
@@ -251,11 +255,11 @@ def _volatility_before_asof(rows: list[dict[str, Any]], *, as_of_date: str, days
 
 
 def _amount_percentile_before_asof(rows: list[dict[str, Any]], *, as_of_date: str, days: int) -> float | None:
-    amounts = [
-        _safe_float(row.get("amount"))
-        for row in _rows_before_asof(rows, as_of_date=str(as_of_date))
-        if _safe_float(row.get("amount")) is not None
-    ]
+    amounts: list[float] = []
+    for row in _rows_before_asof(rows, as_of_date=str(as_of_date)):
+        amount = _safe_float(row.get("amount"))
+        if amount is not None:
+            amounts.append(float(amount))
     if len(amounts) < int(days):
         return None
     window = [float(value) for value in amounts[-int(days) :]]
@@ -266,11 +270,11 @@ def _amount_percentile_before_asof(rows: list[dict[str, Any]], *, as_of_date: st
 
 
 def _latest_amount_before_asof(rows: list[dict[str, Any]], *, as_of_date: str) -> float | None:
-    amounts = [
-        _safe_float(row.get("amount"))
-        for row in _rows_before_asof(rows, as_of_date=str(as_of_date))
-        if _safe_float(row.get("amount")) is not None
-    ]
+    amounts: list[float] = []
+    for row in _rows_before_asof(rows, as_of_date=str(as_of_date)):
+        amount = _safe_float(row.get("amount"))
+        if amount is not None:
+            amounts.append(float(amount))
     if not amounts:
         return None
     return float(amounts[-1])
@@ -412,16 +416,20 @@ def _build_index_minute_30m_read(
 
 
 def _formal_compat_bucket(returns: dict[str, float | None]) -> tuple[str, float, str]:
-    if any(returns.get(f"ret_{days}d") is None for days in (3, 10, 30, 60)):
+    ret_3d = returns.get("ret_3d")
+    ret_10d = returns.get("ret_10d")
+    ret_30d = returns.get("ret_30d")
+    ret_60d = returns.get("ret_60d")
+    if ret_3d is None or ret_10d is None or ret_30d is None or ret_60d is None:
         return "unknown", float(FORMAL_DEFAULT_CAP), "insufficient_market_regime_index_history"
     if (
-        float(returns["ret_30d"]) <= float(FORMAL_EXTREME_30D_THRESHOLD)
-        or float(returns["ret_60d"]) <= float(FORMAL_EXTREME_60D_THRESHOLD)
+        float(ret_30d) <= float(FORMAL_EXTREME_30D_THRESHOLD)
+        or float(ret_60d) <= float(FORMAL_EXTREME_60D_THRESHOLD)
     ):
         return "extreme_risk", float(FORMAL_EXTREME_RISK_CAP), "ret30_or_ret60_extreme_weak"
     if (
-        float(returns["ret_3d"]) <= float(FORMAL_SHORT_3D_THRESHOLD)
-        and float(returns["ret_10d"]) <= float(FORMAL_SHORT_10D_THRESHOLD)
+        float(ret_3d) <= float(FORMAL_SHORT_3D_THRESHOLD)
+        and float(ret_10d) <= float(FORMAL_SHORT_10D_THRESHOLD)
     ):
         return "short_risk", float(FORMAL_SHORT_RISK_CAP), "ret3_nonpositive_and_ret10_weak"
     return "normal", float(FORMAL_DEFAULT_CAP), "default_30pct"

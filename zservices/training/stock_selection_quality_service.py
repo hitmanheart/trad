@@ -13,9 +13,10 @@ import json
 import math
 import pickle
 import re
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -66,12 +67,22 @@ def _encode_rank_labels_0_4(values: list[float]) -> list[int]:
 
 def _safe_float(value: object) -> float | None:
     try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return None
         x = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(x):
         return None
     return float(x)
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
 
 
 def _rank_array(values: np.ndarray) -> np.ndarray:
@@ -347,7 +358,7 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
     for payload, iso_date, idx in candidate_rows:
         latest_stock_selector_version = str(payload.get("stock_selector_version_id") or latest_stock_selector_version)
         latest_candidate_generation_version = str(payload.get("candidate_generation_version_id") or latest_candidate_generation_version)
-        scores_by_trader = payload.get("candidate_scores_by_trader") if isinstance(payload.get("candidate_scores_by_trader"), dict) else {}
+        scores_by_trader = _dict_or_empty(payload.get("candidate_scores_by_trader"))
         for trader_type, rows in scores_by_trader.items():
             if not isinstance(rows, list) or not rows:
                 continue
@@ -484,13 +495,13 @@ def _build_shared_requests_from_manifest(
     feature_cols = [str(col) for col in list(manifest.get("feature_cols") or []) if str(col)]
     if not feature_cols:
         raise ValueError("manifest_missing_feature_cols")
-    bounds = manifest.get("train_window_bounds") if isinstance(manifest.get("train_window_bounds"), dict) else {}
+    bounds = _dict_or_empty(manifest.get("train_window_bounds"))
     if not bounds:
         raise ValueError("manifest_missing_train_window_bounds")
-    models = manifest.get("models") if isinstance(manifest.get("models"), list) else []
-    label_version_by_trader = manifest.get("label_version_by_trader") if isinstance(manifest.get("label_version_by_trader"), dict) else {}
-    label_family_by_trader = manifest.get("label_family_by_trader") if isinstance(manifest.get("label_family_by_trader"), dict) else {}
-    horizon_days_by_trader = manifest.get("horizon_days_by_trader") if isinstance(manifest.get("horizon_days_by_trader"), dict) else {}
+    models = _list_or_empty(manifest.get("models"))
+    label_version_by_trader = _dict_or_empty(manifest.get("label_version_by_trader"))
+    label_family_by_trader = _dict_or_empty(manifest.get("label_family_by_trader"))
+    horizon_days_by_trader = _dict_or_empty(manifest.get("horizon_days_by_trader"))
     feature_set_version = str(manifest.get("feature_set_version") or "")
 
     requests: list[Any] = []
@@ -592,11 +603,11 @@ def build_stock_selection_quality_snapshot_from_training_manifest(
         model = bundle.get("model") if isinstance(bundle, dict) else None
         if model is None or not hasattr(model, "predict"):
             raise ValueError(f"invalid_model_bundle:{model_path.as_posix()}")
-        parts_X = shared_parts.get("parts_X") if isinstance(shared_parts.get("parts_X"), dict) else {}
+        parts_X = _dict_or_empty(shared_parts.get("parts_X"))
         score_parts: dict[str, list[np.ndarray]] = {}
         for split in include_splits:
             split_key = str(split)
-            groups = [np.asarray(group, dtype=float) for group in list(parts_X.get(split_key) or [])]
+            groups = [np.asarray(group, dtype=float) for group in _list_or_empty(parts_X.get(split_key))]
             score_parts[split_key] = [np.asarray(model.predict(group), dtype=float) for group in groups] if groups else []
         trader_payloads[str(trader_type)] = {
             "feature_cols": list(feature_cols),
@@ -728,14 +739,12 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
         if not trader_key or not isinstance(payload, dict):
             continue
         feature_cols = [str(x) for x in list(payload.get("feature_cols") or [])]
-        parts_X = payload.get("parts_X") if isinstance(payload.get("parts_X"), dict) else {}
-        group_sizes = payload.get("group_sizes") if isinstance(payload.get("group_sizes"), dict) else {}
-        group_as_of_dates = payload.get("group_as_of_dates") if isinstance(payload.get("group_as_of_dates"), dict) else {}
-        future_return_parts = payload.get("future_return_parts") if isinstance(payload.get("future_return_parts"), dict) else {}
-        future_max_drawdown_parts = (
-            payload.get("future_max_drawdown_parts") if isinstance(payload.get("future_max_drawdown_parts"), dict) else {}
-        )
-        score_parts = payload.get("score_parts") if isinstance(payload.get("score_parts"), dict) else {}
+        parts_X = _dict_or_empty(payload.get("parts_X"))
+        group_sizes = _dict_or_empty(payload.get("group_sizes"))
+        group_as_of_dates = _dict_or_empty(payload.get("group_as_of_dates"))
+        future_return_parts = _dict_or_empty(payload.get("future_return_parts"))
+        future_max_drawdown_parts = _dict_or_empty(payload.get("future_max_drawdown_parts"))
+        score_parts = _dict_or_empty(payload.get("score_parts"))
 
         included_group_sizes: list[int] = []
         included_dates: list[str] = []
@@ -754,18 +763,12 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
 
         for split in chosen_splits:
             split_key = str(split)
-            split_dates = [str(x) for x in list(group_as_of_dates.get(split_key) or [])]
-            split_sizes = [int(x) for x in list(group_sizes.get(split_key) or [])]
-            split_X_groups = list(parts_X.get(split_key) or [])
-            split_score_groups = list(score_parts.get(split_key) or [])
-            split_future_parts = (
-                future_return_parts.get(split_key) if isinstance(future_return_parts.get(split_key), dict) else {}
-            )
-            split_future_max_drawdown_parts = (
-                future_max_drawdown_parts.get(split_key)
-                if isinstance(future_max_drawdown_parts.get(split_key), dict)
-                else {}
-            )
+            split_dates = [str(x) for x in _list_or_empty(group_as_of_dates.get(split_key))]
+            split_sizes = [int(x) for x in _list_or_empty(group_sizes.get(split_key))]
+            split_X_groups = _list_or_empty(parts_X.get(split_key))
+            split_score_groups = _list_or_empty(score_parts.get(split_key))
+            split_future_parts = _dict_or_empty(future_return_parts.get(split_key))
+            split_future_max_drawdown_parts = _dict_or_empty(future_max_drawdown_parts.get(split_key))
             group_count = min(len(split_dates), len(split_sizes), len(split_X_groups), len(split_score_groups))
             for group_index in range(group_count):
                 emit_date = str(split_dates[group_index] or "")
@@ -780,7 +783,7 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
                 all_dates.append(emit_date)
                 for horizon in _CANONICAL_HORIZONS:
                     horizon_key = f"{int(horizon)}d"
-                    split_horizon_groups = list(split_future_parts.get(horizon_key) or [])
+                    split_horizon_groups = _list_or_empty(split_future_parts.get(horizon_key))
                     if group_index >= len(split_horizon_groups):
                         continue
                     future_group = np.asarray(split_horizon_groups[group_index], dtype=float)
@@ -798,7 +801,7 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
                     topk_returns = _calc_topk_returns(scores=score_group, future_returns=future_group, topk=int(topk))
                     if topk_returns.size > 0:
                         topk_returns_by_horizon[int(horizon)].extend(float(x) for x in topk_returns.tolist())
-                    split_dd_groups = list(split_future_max_drawdown_parts.get(horizon_key) or [])
+                    split_dd_groups = _list_or_empty(split_future_max_drawdown_parts.get(horizon_key))
                     if group_index < len(split_dd_groups):
                         dd_group = np.asarray(split_dd_groups[group_index], dtype=float)
                         if int(dd_group.size) == int(score_group.size):
@@ -931,7 +934,7 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
     return snapshot
 
 
-def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

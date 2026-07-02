@@ -58,17 +58,42 @@ def _prune_history(history_dir: Path, keep: int) -> None:
             continue
 
 
+def _safe_dict(value: object) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    return {}
+
+
+def _safe_list(value: object) -> list[object]:
+    if isinstance(value, list):
+        return value
+    return []
+
+
+def _safe_float(value: object) -> float | None:
+    try:
+        if value is None:
+            return None
+        if isinstance(value, str) and value == "":
+            return None
+        if not isinstance(value, (str, bytes, int, float)):
+            return None
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _score_rows_from_structure(payload: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
-    raw = payload if isinstance(payload, dict) else {}
-    results = raw.get("results") if isinstance(raw.get("results"), dict) else {}
-    acceptance = results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
-    score_rows = acceptance.get("score_rows") if isinstance(acceptance.get("score_rows"), dict) else {}
-    return {str(k): dict(v) for k, v in score_rows.items() if isinstance(v, dict)}
+    raw = _safe_dict(payload)
+    results = _safe_dict(raw.get("results"))
+    acceptance = _safe_dict(results.get("score_acceptance_read"))
+    score_rows = _safe_dict(acceptance.get("score_rows"))
+    return {str(key): dict(value) for key, value in score_rows.items() if isinstance(value, dict)}
 
 
 def _current_candidate_readout(style_fit: dict[str, Any] | None) -> dict[str, Any]:
-    raw = style_fit if isinstance(style_fit, dict) else {}
-    per_trader = raw.get("per_trader") if isinstance(raw.get("per_trader"), dict) else {}
+    raw = _safe_dict(style_fit)
+    per_trader = _safe_dict(raw.get("per_trader"))
     total_counts = {key: 0 for key in READOUT_LABELS}
     trader_rows: list[dict[str, Any]] = []
     for trader, row in per_trader.items():
@@ -79,7 +104,7 @@ def _current_candidate_readout(style_fit: dict[str, Any] | None) -> dict[str, An
         clean_counts = {key: int(counts.get(key) or 0) for key in READOUT_LABELS}
         for key, value in clean_counts.items():
             total_counts[key] += int(value)
-        top_candidates = row.get("top_candidates") if isinstance(row.get("top_candidates"), list) else []
+        top_candidates = _safe_list(row.get("top_candidates"))
         trader_rows.append(
             {
                 "trader_type": str(trader),
@@ -100,20 +125,12 @@ def _current_candidate_readout(style_fit: dict[str, Any] | None) -> dict[str, An
 
 
 def _score_value(row: dict[str, Any], key: str) -> float | None:
-    value = row.get(key)
-    try:
-        return float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
+    return _safe_float(row.get(key))
 
 
 def _score_recommendation(score_rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    pullback = score_rows.get("pullback_quality") if isinstance(score_rows.get("pullback_quality"), dict) else {}
-    distribution = (
-        score_rows.get("distribution_risk_score")
-        if isinstance(score_rows.get("distribution_risk_score"), dict)
-        else {}
-    )
+    pullback = _safe_dict(score_rows.get("pullback_quality"))
+    distribution = _safe_dict(score_rows.get("distribution_risk_score"))
     pullback_conf = _score_value(pullback, "path_stat_confidence")
     distribution_conf = _score_value(distribution, "path_stat_confidence")
     pullback_spread = _score_value(pullback, "high_minus_low_return_diff")

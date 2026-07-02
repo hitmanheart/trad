@@ -219,13 +219,14 @@ def build_holding_style_summary_from_symbol_views(
     seat_symbol_count: int,
     build_payload_fn: Any,
 ) -> dict[str, Any]:
-    return build_payload_fn(
+    result = build_payload_fn(
         symbol_views=symbol_views,
         preferred_holding_count_min=preferred_holding_count_min,
         preferred_holding_count_max=preferred_holding_count_max,
         holding_count_penalty_coef=float(holding_count_penalty_coef),
         seat_symbol_count=int(seat_symbol_count),
     )
+    return dict(result) if isinstance(result, dict) else {}
 
 
 def build_live_risk_pressure_summary(
@@ -235,9 +236,10 @@ def build_live_risk_pressure_summary(
     collect_state_symbol_views_fn: Any,
     build_live_risk_pressure_summary_from_symbol_views_fn: Any,
 ) -> dict[str, Any]:
-    return build_live_risk_pressure_summary_from_symbol_views_fn(
+    result = build_live_risk_pressure_summary_from_symbol_views_fn(
         collect_state_symbol_views_fn(
             current_step=int(current_step),
             for_trade=bool(for_trade),
         )
     )
+    return dict(result) if isinstance(result, dict) else {}

@@ -76,7 +76,7 @@ def run_training_flow(
     preferred_holding_count_min_eff: Any,
     preferred_holding_count_max_eff: Any,
     holding_count_penalty_coef_eff: float,
-    seat_target_position_buckets_eff: list[int],
+    seat_target_position_buckets_eff: list[float],
     state_std_eff: str,
     reward_shaping_config_eff: dict[str, Any],
     fine_selection_policy: dict[str, Any],

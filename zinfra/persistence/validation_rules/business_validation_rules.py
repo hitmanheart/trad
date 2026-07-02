@@ -6,11 +6,8 @@
 from typing import Any
 
 from share.interfaces.i_unified_data_validation_service import ValidationRule
+from share.types import ValidationIssue, ValidationSeverity
 from share.types.validation_types import ValidationResult
-from zinfra.persistence.data_validation_framework import (
-    ValidationIssue,
-    ValidationSeverity,
-)
 
 
 class PriceConsistencyRule(ValidationRule):
@@ -18,7 +15,7 @@ class PriceConsistencyRule(ValidationRule):
 
     def validate(self, data: dict[str, Any]) -> ValidationResult:
         """验证价格数据的一致性"""
-        issues = []
+        issues: list[ValidationIssue] = []
 
         # 检查开盘价、最高价、最低价、收盘价的逻辑关系
         if all(key in data for key in ["open", "high", "low", "close"]):
@@ -62,7 +59,7 @@ class VolumeValidationRule(ValidationRule):
 
     def validate(self, data: dict[str, Any]) -> ValidationResult:
         """验证成交量数据"""
-        issues = []
+        issues: list[ValidationIssue] = []
 
         if "volume" in data:
             volume = data["volume"]

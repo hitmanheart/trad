@@ -142,7 +142,8 @@ def collect_strategy_snapshot(
 ) -> dict[str, Any]:
     strategy_snapshot: dict[str, Any] = {"active": [], "pending": []}
     try:
-        from strategies.strategy_registry import StrategyStatus, get_registry
+        from share.types.business_types import StrategyStatus
+        from strategies.strategy_registry import get_registry
 
         reg = get_registry()
         active = reg.list_strategies(status=StrategyStatus.ACTIVE)

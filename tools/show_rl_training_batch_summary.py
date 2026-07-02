@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import replace
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -392,6 +393,46 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
     }
 
 
+def _load_live_running_run_id_for_batch_trader(*, batch_id: str, trader: str, as_of_date: str) -> str:
+    batch_key = str(batch_id or "").strip()
+    trader_key = str(trader or "").strip()
+    as_of_date_key = str(as_of_date or "").strip()
+    if not batch_key or not trader_key:
+        return ""
+    progress_dir = Path("runtime_data/tmp/rl_training_progress")
+    if not progress_dir.exists():
+        return ""
+    expected_trace_id = f"manual_rl_batch_{batch_key}"
+    candidates = sorted(
+        progress_dir.glob(f"rl_{trader_key}_*.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    for progress_path in candidates[:20]:
+        try:
+            progress_payload = _read_json(progress_path)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            continue
+        if str(progress_payload.get("status") or "").strip().lower() != "running":
+            continue
+        if as_of_date_key and str(progress_payload.get("as_of_date") or "").strip() != as_of_date_key:
+            continue
+        manifest_path = _resolve_existing_path(str(progress_payload.get("manifest_path") or ""))
+        if manifest_path is None:
+            continue
+        try:
+            manifest_payload = _read_json(manifest_path)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            continue
+        metadata = _as_dict(manifest_payload.get("metadata"))
+        if str(metadata.get("trace_id") or "").strip() != expected_trace_id:
+            continue
+        run_id = str(progress_payload.get("run_id") or manifest_payload.get("run_id") or "").strip()
+        if run_id:
+            return run_id
+    return ""
+
+
 def _fmt_budget_compact(node: object) -> str:
     if not isinstance(node, dict) or not node:
         return "-"
@@ -647,8 +688,10 @@ def _extract_trader_row(
     result_node: JsonDict,
     repeat_summary: JsonDict,
     repeat_search_diag: JsonDict,
+    *,
+    run_id_override: str = "",
 ) -> _TraderRow:
-    run_id = str(result_node.get("run_id") or "")
+    run_id = str(run_id_override or result_node.get("run_id") or "")
     qg = result_node.get("quality_gate_passed")
     if qg is None:
         qg = _load_quality_gate_from_progress(run_id)
@@ -846,7 +889,14 @@ def main() -> int:
         result_payload = _as_dict(resolve_canonical_repeat_result(batch_node=node))
         rs = _as_dict(node.get("repeat_summary"))
         sd = _as_dict(node.get("repeat_search_reuse_diagnostics"))
-        rows.append(_extract_trader_row(tt, result_payload, rs, sd))
+        live_run_id = ""
+        if str(status).strip().lower() == "running":
+            live_run_id = _load_live_running_run_id_for_batch_trader(
+                batch_id=batch_id,
+                trader=tt,
+                as_of_date=as_of_date,
+            )
+        rows.append(_extract_trader_row(tt, result_payload, rs, sd, run_id_override=live_run_id))
 
     # Simple table (ASCII, stable).
     header = (

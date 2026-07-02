@@ -422,16 +422,10 @@ def _extract_as_of_date(payload: dict[str, Any] | None) -> str:
 def _extract_case_pack_appendix_refs(review_case_pack: dict[str, Any] | None) -> list[dict[str, Any]]:
     if not isinstance(review_case_pack, dict):
         return []
-    governance_summary = (
-        review_case_pack.get("governance_summary")
-        if isinstance(review_case_pack.get("governance_summary"), dict)
-        else {}
-    )
-    refs = (
-        governance_summary.get("analysis_appendix_references")
-        if isinstance(governance_summary.get("analysis_appendix_references"), list)
-        else []
-    )
+    governance_summary_raw = review_case_pack.get("governance_summary")
+    governance_summary = dict(governance_summary_raw) if isinstance(governance_summary_raw, dict) else {}
+    refs_raw = governance_summary.get("analysis_appendix_references")
+    refs = list(refs_raw) if isinstance(refs_raw, list) else []
     out: list[dict[str, Any]] = []
     for item in refs:
         if not isinstance(item, dict):

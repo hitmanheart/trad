@@ -84,6 +84,32 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _safe_dict(raw: object) -> dict[str, Any]:
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _safe_list(raw: object) -> list[object]:
+    return list(raw) if isinstance(raw, list) else []
+
+
+def _safe_float(raw: object, default: float = 0.0) -> float:
+    if not isinstance(raw, (str, bytes, bytearray, int, float)):
+        return default
+    try:
+        return float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _safe_int(raw: object, default: int = 0) -> int:
+    if not isinstance(raw, (str, bytes, bytearray, int, float)):
+        return default
+    try:
+        return int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def _prune_history(history_dir: Path, keep: int) -> None:
     rows = sorted(history_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
     for path in rows[int(max(0, keep)) :]:
@@ -133,11 +159,7 @@ def _resolve_repo_path(*, input_root: Path, raw_path: str | Path | None) -> Path
 
 
 def _load_shadow_manifest(*, input_root: Path, training_summary: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    meta = (
-        training_summary.get("resolved_shadow_metadata")
-        if isinstance(training_summary.get("resolved_shadow_metadata"), dict)
-        else {}
-    )
+    meta = _safe_dict(training_summary.get("resolved_shadow_metadata"))
     raw_path = (
         str(meta.get("held_action_shadow_artifact_path") or "").strip()
         or str(training_summary.get("artifact_manifest_path") or "").strip()
@@ -152,7 +174,7 @@ def _dict_str_map(raw: object) -> dict[str, Any]:
 
 
 def _list_str(raw: object) -> list[str]:
-    return [str(item) for item in list(raw or []) if str(item).strip()]
+    return [str(item) for item in _safe_list(raw) if str(item).strip()]
 
 
 def _json_equal(left: object, right: object) -> bool:
@@ -165,15 +187,15 @@ def _extract_plan_signals(plan: dict[str, Any]) -> list[dict[str, Any]]:
     raw = plan.get("signals")
     if isinstance(raw, list):
         return [row for row in raw if isinstance(row, dict)]
-    trading_plan = plan.get("trading_plan") if isinstance(plan.get("trading_plan"), dict) else {}
+    trading_plan = _safe_dict(plan.get("trading_plan"))
     raw = trading_plan.get("signals")
-    return [row for row in list(raw or []) if isinstance(row, dict)]
+    return [row for row in _safe_list(raw) if isinstance(row, dict)]
 
 
 def _extract_plan_field(plan: dict[str, Any], field: str) -> object:
     if field in plan:
         return plan.get(field)
-    trading_plan = plan.get("trading_plan") if isinstance(plan.get("trading_plan"), dict) else {}
+    trading_plan = _safe_dict(plan.get("trading_plan"))
     return trading_plan.get(field)
 
 
@@ -190,13 +212,13 @@ def _extract_h3_candidate_action(row: dict[str, Any]) -> str:
     direct = str(row.get("h3_candidate_held_action") or "").strip()
     if direct:
         return direct
-    candidate = row.get("h3_apply_candidate") if isinstance(row.get("h3_apply_candidate"), dict) else {}
+    candidate = _safe_dict(row.get("h3_apply_candidate"))
     return str(candidate.get("held_action") or candidate.get("seat_action_mode") or "").strip()
 
 
 def _infer_held_action_from_positions(row: dict[str, Any]) -> str:
-    current = float(row.get("current_position") or 0.0)
-    target = float(row.get("target_position") or 0.0)
+    current = _safe_float(row.get("current_position"))
+    target = _safe_float(row.get("target_position"))
     if current <= 0:
         return ""
     if target <= 1e-12:
@@ -398,12 +420,8 @@ def build_h3_small_scope_formal_apply_fixture_contract(
             )
             continue
 
-        apply_contract = (
-            after.get("h3_formal_apply_contract")
-            if isinstance(after.get("h3_formal_apply_contract"), dict)
-            else {}
-        )
-        explained_fields = set(str(item) for item in list(apply_contract.get("explained_signal_fields") or []))
+        apply_contract = _safe_dict(after.get("h3_formal_apply_contract"))
+        explained_fields = set(str(item) for item in _safe_list(apply_contract.get("explained_signal_fields")))
         candidate_action = str(
             apply_contract.get("candidate_held_action") or _extract_h3_candidate_action(after)
         ).strip()
@@ -693,7 +711,7 @@ def build_h3_single_signal_formal_apply_real_plan_cache_probe(
         row["target_position"] = float(next_target)
         row["target_pct"] = float(next_target)
         row["projection"] = {
-            **(row.get("projection") if isinstance(row.get("projection"), dict) else {}),
+            **_safe_dict(row.get("projection")),
             "next_action": action_hint,
         }
         row["h3_formal_apply_contract"] = {
@@ -1033,7 +1051,7 @@ def _feature_scope(feature_cols_by_trader: dict[str, list[str]]) -> tuple[list[s
 
 
 def _promotion_capital_blocker(promotion: dict[str, Any]) -> str:
-    recommendation = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
+    recommendation = _safe_dict(promotion.get("recommendation"))
     if (
         str(recommendation.get("decision") or "") == "propose_pause_and_investigate"
         and str(recommendation.get("reason") or "") != "profitability_gate_failed"
@@ -1162,23 +1180,20 @@ def _build_minimal_responsibility_handoff_static_contract(payload: dict[str, Any
 
 
 def _build_minimal_responsibility_handoff_card_gap_audit(payload: dict[str, Any]) -> dict[str, Any]:
-    static_contract = (
-        payload.get("minimal_responsibility_handoff_static_contract")
-        if isinstance(payload.get("minimal_responsibility_handoff_static_contract"), dict)
-        else _build_minimal_responsibility_handoff_static_contract(payload)
-    )
-    evidence_refs = payload.get("evidence_refs") if isinstance(payload.get("evidence_refs"), dict) else {}
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
-    consumer_boundaries = (
-        payload.get("consumer_boundaries") if isinstance(payload.get("consumer_boundaries"), dict) else {}
-    )
-    consumer_allowed = {str(item) for item in list(consumer_boundaries.get("allowed") or []) if str(item)}
+    static_contract = _safe_dict(payload.get("minimal_responsibility_handoff_static_contract"))
+    if not static_contract:
+        static_contract = _build_minimal_responsibility_handoff_static_contract(payload)
+    evidence_refs = _safe_dict(payload.get("evidence_refs"))
+    artifacts = _safe_dict(payload.get("artifacts"))
+    consumer_boundaries = _safe_dict(payload.get("consumer_boundaries"))
+    consumer_allowed = {str(item) for item in _safe_list(consumer_boundaries.get("allowed")) if str(item)}
     forbidden_override_scope = {
-        str(item) for item in list(payload.get("forbidden_override_scope") or []) if str(item)
+        str(item) for item in _safe_list(payload.get("forbidden_override_scope")) if str(item)
     }
     forbidden_rl_surfaces = {
-        str(item) for item in list(payload.get("forbidden_rl_feedback_surfaces") or []) if str(item)
+        str(item) for item in _safe_list(payload.get("forbidden_rl_feedback_surfaces")) if str(item)
     }
+    money_gate_readout = _safe_dict(static_contract.get("money_gate_readout"))
 
     checks = {
         "identity": {
@@ -1225,29 +1240,21 @@ def _build_minimal_responsibility_handoff_card_gap_audit(payload: dict[str, Any]
             "rollback_or_disable_path": bool(str(payload.get("rollback_plan") or "").strip()),
             "backup_restore_reference": bool(str(static_contract.get("backup_restore_reference") or "").strip()),
             "isolation_compare_required_before_formal_apply": "h3_compare_not_ready"
-            in {str(item) for item in list(payload.get("global_blockers") or [])},
+            in {str(item) for item in _safe_list(payload.get("global_blockers"))},
             "manual_signout_required_for_capital_behavior": bool(
                 static_contract.get("manual_signout_required_for_capital_behavior")
             ),
         },
         "money_gate_readout": {
             "advisory_status": bool(
-                str((static_contract.get("money_gate_readout") or {}).get("advisory_status") or "").strip()
-            )
-            if isinstance(static_contract.get("money_gate_readout"), dict)
-            else False,
+                str(money_gate_readout.get("advisory_status") or "").strip()
+            ),
             "clear_new_damage_check": bool(
-                str((static_contract.get("money_gate_readout") or {}).get("clear_new_damage_check") or "").strip()
-            )
-            if isinstance(static_contract.get("money_gate_readout"), dict)
-            else False,
+                str(money_gate_readout.get("clear_new_damage_check") or "").strip()
+            ),
             "must_not_block_responsibility_handoff_without_attributable_damage": bool(
-                (static_contract.get("money_gate_readout") or {}).get(
-                    "must_not_block_responsibility_handoff_without_attributable_damage"
-                )
-            )
-            if isinstance(static_contract.get("money_gate_readout"), dict)
-            else False,
+                money_gate_readout.get("must_not_block_responsibility_handoff_without_attributable_damage")
+            ),
         },
     }
     present: dict[str, list[str]] = {}
@@ -1295,11 +1302,7 @@ def _build_responsibility_handoff_admission_review(
     order_position_scope_closed = True
     user_manual_backup_restore_closed = True
     no_h3_attributable_clear_new_damage_closed = True
-    real_plan_cache_scan = (
-        payload.get("apply_candidate_real_plan_cache_diff_scan")
-        if isinstance(payload.get("apply_candidate_real_plan_cache_diff_scan"), dict)
-        else {}
-    )
+    real_plan_cache_scan = _safe_dict(payload.get("apply_candidate_real_plan_cache_diff_scan"))
     h3_scope_diff_closed = (
         str(real_plan_cache_scan.get("status") or "") == "passed_h3_real_plan_cache_diff_scan_scope_check"
         and int(real_plan_cache_scan.get("valid_sample_count") or 0) >= int(real_plan_cache_scan.get("min_valid_samples") or 3)
@@ -1604,7 +1607,7 @@ def _build_responsibility_handoff_admission_review(
             "h3_formal_apply_allowed",
         ],
     }
-    closure_source_plan = {
+    closure_source_plan: dict[str, Any] = {
         "status": "source_paths_declared_no_new_readboard_or_long_compare",
         "plan_scope": "close_existing_h3_formal_apply_precheck_items_only",
         "current_flow_steps": [
@@ -1668,6 +1671,7 @@ def _build_responsibility_handoff_admission_review(
             },
         },
     }
+    closure_source_items = _safe_dict(closure_source_plan.get("items"))
     closed_item_names = []
     if h3_scope_diff_closed:
         closed_item_names.append("h3_isolation_compare_for_declared_behavior_delta_scope")
@@ -1710,8 +1714,8 @@ def _build_responsibility_handoff_admission_review(
                 "current_status": "closed_by_real_plan_cache_diff_scan" if h3_scope_diff_closed else "open",
                 "profit_improvement_required": False,
                 "h3_isolation_compare_scope_review": dict(h3_isolation_compare_scope_review),
-                "closure_source": dict(
-                    closure_source_plan["items"]["h3_isolation_compare_for_declared_behavior_delta_scope"]
+                "closure_source": _safe_dict(
+                    closure_source_items.get("h3_isolation_compare_for_declared_behavior_delta_scope")
                 ),
             },
             {
@@ -1724,7 +1728,7 @@ def _build_responsibility_handoff_admission_review(
                 ),
                 "profit_improvement_required": False,
                 "manual_capital_behavior_signout_review": dict(manual_capital_behavior_signout_review),
-                "closure_source": dict(closure_source_plan["items"]["manual_capital_behavior_signout"]),
+                "closure_source": _safe_dict(closure_source_items.get("manual_capital_behavior_signout")),
             },
             {
                 "item": "orders_positions_target_position_action_hint_scope_signed_out",
@@ -1736,8 +1740,8 @@ def _build_responsibility_handoff_admission_review(
                 ),
                 "profit_improvement_required": False,
                 "order_position_scope_signout_review": dict(order_position_scope_signout_review),
-                "closure_source": dict(
-                    closure_source_plan["items"]["orders_positions_target_position_action_hint_scope_signed_out"]
+                "closure_source": _safe_dict(
+                    closure_source_items.get("orders_positions_target_position_action_hint_scope_signed_out")
                 ),
             },
             {
@@ -1750,8 +1754,8 @@ def _build_responsibility_handoff_admission_review(
                 ),
                 "profit_improvement_required": False,
                 "backup_restore_signout_review": dict(backup_restore_signout_review),
-                "closure_source": dict(
-                    closure_source_plan["items"]["disable_or_manual_backup_restore_path_confirmed"]
+                "closure_source": _safe_dict(
+                    closure_source_items.get("disable_or_manual_backup_restore_path_confirmed")
                 ),
             },
             {
@@ -1764,7 +1768,7 @@ def _build_responsibility_handoff_admission_review(
                 ),
                 "profit_improvement_required": False,
                 "no_h3_attributable_clear_new_damage_review": dict(no_h3_attributable_clear_new_damage_review),
-                "closure_source": dict(closure_source_plan["items"]["no_h3_attributable_clear_new_damage"]),
+                "closure_source": _safe_dict(closure_source_items.get("no_h3_attributable_clear_new_damage")),
             },
         ],
         "closure_source_plan": dict(closure_source_plan),
@@ -1836,10 +1840,10 @@ def _build_responsibility_handoff_admission_review(
 
 def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) -> dict[str, Any]:
     payload = raw if isinstance(raw, dict) else {}
-    by_trader_raw = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    by_trader_raw = _safe_dict(payload.get("by_trader"))
     by_trader: dict[str, Any] = {}
     for trader in TRADERS:
-        item = by_trader_raw.get(trader) if isinstance(by_trader_raw.get(trader), dict) else {}
+        item = _safe_dict(by_trader_raw.get(trader))
         by_trader[trader] = {
             "h3_candidate": bool(item.get("h3_candidate")),
             "readiness_status": str(item.get("readiness_status") or "missing"),
@@ -1852,7 +1856,7 @@ def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) 
                 str(reason) for reason in list(item.get("readiness_block_reasons") or []) if str(reason)
             ],
         }
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    summary = _safe_dict(payload.get("summary"))
     static_contract = _build_minimal_responsibility_handoff_static_contract(payload)
     gap_audit = _build_minimal_responsibility_handoff_card_gap_audit(
         {**payload, "minimal_responsibility_handoff_static_contract": dict(static_contract)}
@@ -1875,27 +1879,17 @@ def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) 
         "shared_feature_count": len(list(payload.get("shared_feature_cols") or [])),
         "feature_scope_mode": str(payload.get("feature_scope_mode") or ""),
         "by_trader": by_trader,
-        "artifacts": dict(payload.get("artifacts") or {}) if isinstance(payload.get("artifacts"), dict) else {},
-        "apply_candidate_real_plan_cache_diff_scan": (
-            dict(payload.get("apply_candidate_real_plan_cache_diff_scan"))
-            if isinstance(payload.get("apply_candidate_real_plan_cache_diff_scan"), dict)
-            else {}
+        "artifacts": _safe_dict(payload.get("artifacts")),
+        "apply_candidate_real_plan_cache_diff_scan": _safe_dict(
+            payload.get("apply_candidate_real_plan_cache_diff_scan")
         ),
-        "single_signal_formal_apply_real_plan_cache_probe": (
-            dict(payload.get("single_signal_formal_apply_real_plan_cache_probe"))
-            if isinstance(payload.get("single_signal_formal_apply_real_plan_cache_probe"), dict)
-            else {}
+        "single_signal_formal_apply_real_plan_cache_probe": _safe_dict(
+            payload.get("single_signal_formal_apply_real_plan_cache_probe")
         ),
-        "single_signal_formal_apply_real_plan_cache_probe_scan": (
-            dict(payload.get("single_signal_formal_apply_real_plan_cache_probe_scan"))
-            if isinstance(payload.get("single_signal_formal_apply_real_plan_cache_probe_scan"), dict)
-            else {}
+        "single_signal_formal_apply_real_plan_cache_probe_scan": _safe_dict(
+            payload.get("single_signal_formal_apply_real_plan_cache_probe_scan")
         ),
-        "manual_release_decision": (
-            dict(payload.get("manual_release_decision"))
-            if isinstance(payload.get("manual_release_decision"), dict)
-            else {}
-        ),
+        "manual_release_decision": _safe_dict(payload.get("manual_release_decision")),
         "minimal_responsibility_handoff_static_contract": dict(static_contract),
         "minimal_responsibility_handoff_card_gap_audit": dict(gap_audit),
         "responsibility_handoff_admission_review": _build_responsibility_handoff_admission_review(
@@ -1914,15 +1908,17 @@ def generate_held_action_h3_independent_override_readiness(
     history_keep: int = DEFAULT_HISTORY_KEEP,
 ) -> dict[str, Any]:
     generated_at = _utc_now_iso()
-    held_evidence = _try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json") or {}
-    training_summary = _try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_shadow_training_last.json") or {}
-    promotion = _try_read_json(input_root / "promotion_evidence_last.json") or {}
-    profit_path = _try_read_json(input_root / "profit_path_diagnostics_last.json") or {}
+    held_evidence = _safe_dict(
+        _try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json")
+    )
+    training_summary = _safe_dict(_try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_shadow_training_last.json"))
+    promotion = _safe_dict(_try_read_json(input_root / "promotion_evidence_last.json"))
+    profit_path = _safe_dict(_try_read_json(input_root / "profit_path_diagnostics_last.json"))
     manifest, manifest_path = _load_shadow_manifest(input_root=input_root, training_summary=training_summary)
 
     h2_candidate_by_trader = _dict_str_map(held_evidence.get("h2_candidate_by_trader"))
     h2_reason_by_trader = _dict_str_map(held_evidence.get("formal_disabled_with_reason_by_trader"))
-    sample_stats = training_summary.get("sample_stats") if isinstance(training_summary.get("sample_stats"), dict) else {}
+    sample_stats = _safe_dict(training_summary.get("sample_stats"))
     sample_count_by_trader = _dict_str_map(
         manifest.get("sample_count_by_trader")
         if isinstance(manifest.get("sample_count_by_trader"), dict)
@@ -1933,7 +1929,7 @@ def generate_held_action_h3_independent_override_readiness(
         if isinstance(manifest.get("model_readiness_by_trader"), dict)
         else training_summary.get("model_readiness_by_trader")
     )
-    raw_features = manifest.get("feature_cols_by_trader") if isinstance(manifest.get("feature_cols_by_trader"), dict) else {}
+    raw_features = _safe_dict(manifest.get("feature_cols_by_trader"))
     feature_cols_by_trader = {
         trader: _list_str(raw_features.get(trader))
         for trader in TRADERS

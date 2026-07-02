@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 class CCI(BaseIndicator):
     """Commodity Channel Index (CCI) Indicator."""
 
-    def __init__(self, period: int = 14, **kwargs):
+    def __init__(self, period: int = 14, **kwargs: object) -> None:
         """Initializes the CCI indicator.
 
         Args:

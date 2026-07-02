@@ -101,10 +101,33 @@ def _iso_to_ymd(value: str) -> str:
 
 def _safe_float(value: object, default: float = float("nan")) -> float:
     try:
+        if value is None:
+            return default
+        if isinstance(value, str) and value == "":
+            return default
+        if not isinstance(value, (str, bytes, int, float)):
+            return default
         out = float(value)
     except (TypeError, ValueError):
         return default
     return out if math.isfinite(out) else default
+
+
+def _safe_optional_float(value: object) -> float | None:
+    out = _safe_float(value)
+    return out if math.isfinite(out) else None
+
+
+def _safe_dict(value: object) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    return {}
+
+
+def _safe_list(value: object) -> list[object]:
+    if isinstance(value, list):
+        return value
+    return []
 
 
 def _mean(values: list[float]) -> float | None:
@@ -826,14 +849,14 @@ def _structure_symbol_readout_map(rows: list[dict[str, Any]]) -> dict[str, dict[
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
             continue
-        structure_scores = row.get("structure_scores") if isinstance(row.get("structure_scores"), dict) else {}
+        structure_scores = _safe_dict(row.get("structure_scores"))
         out[symbol] = {
             "trade_date": row.get("trade_date"),
             "sample_scope": row.get("sample_scope"),
-            "trader_hits": list(row.get("trader_hits") or []),
+            "trader_hits": _safe_list(row.get("trader_hits")),
             "structure_label": row.get("structure_label"),
-            "risk_flags": list(row.get("risk_flags") or []),
-            "context_tags": list(row.get("context_tags") or []),
+            "risk_flags": _safe_list(row.get("risk_flags")),
+            "context_tags": _safe_list(row.get("context_tags")),
             "label_confidence": row.get("label_confidence"),
             "score_confidence": row.get("score_confidence"),
             "structure_scores": dict(structure_scores),
@@ -842,7 +865,7 @@ def _structure_symbol_readout_map(rows: list[dict[str, Any]]) -> dict[str, dict[
             "row_status": row.get("row_status"),
             "coverage_ratio": row.get("coverage_ratio"),
             "coverage_ratio_bucket": row.get("coverage_ratio_bucket"),
-            "missing_required_features": list(row.get("missing_required_features") or []),
+            "missing_required_features": _safe_list(row.get("missing_required_features")),
             "freshness_days": row.get("freshness_days"),
         }
     return out
@@ -860,14 +883,12 @@ def _build_phase1c_manifest(
     out_hist_dir: Path,
     out_manifest_last: Path,
 ) -> dict[str, Any]:
-    results = report.get("results") if isinstance(report.get("results"), dict) else {}
-    windows = results.get("windows") if isinstance(results.get("windows"), list) else []
+    results = _safe_dict(report.get("results"))
+    windows = _safe_list(results.get("windows"))
     ready_windows = [w for w in windows if isinstance(w, dict) and w.get("status") == "ready"]
     trade_dates = sorted(str(w.get("trade_date") or "") for w in ready_windows if str(w.get("trade_date") or ""))
-    score_acceptance = (
-        results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
-    )
-    acceptance = results.get("acceptance_read") if isinstance(results.get("acceptance_read"), dict) else {}
+    score_acceptance = _safe_dict(results.get("score_acceptance_read"))
+    acceptance = _safe_dict(results.get("acceptance_read"))
     missing_required_features: list[str] = []
     if not snapshot_root.exists():
         missing_required_features.append("snapshot_root_missing")
@@ -1243,27 +1264,31 @@ def _score_acceptance_read(windows: list[dict[str, Any]], *, horizons: list[int]
         direction_ok_windows = 0
         measured_windows = 0
         for window in windows:
-            core = (window.get("score_bucket_stats_core") or {}).get(score_name) or {}
-            high = ((core.get("high") or {}).get("forward") or {}).get(hkey) or {}
-            low = ((core.get("very_low") or {}).get("forward") or {}).get(hkey) or {}
+            core = _safe_dict(_safe_dict(window.get("score_bucket_stats_core")).get(score_name))
+            high = _safe_dict(_safe_dict(_safe_dict(core.get("high")).get("forward")).get(hkey))
+            low = _safe_dict(_safe_dict(_safe_dict(core.get("very_low")).get("forward")).get(hkey))
             hn = int(high.get("sample_count") or 0)
             ln = int(low.get("sample_count") or 0)
-            if hn > 0 and high.get("avg_return") is not None:
-                high_returns.extend([float(high.get("avg_return"))] * hn)
+            high_return = _safe_optional_float(high.get("avg_return"))
+            low_return = _safe_optional_float(low.get("avg_return"))
+            high_drawdown = _safe_optional_float(high.get("avg_max_drawdown"))
+            low_drawdown = _safe_optional_float(low.get("avg_max_drawdown"))
+            if hn > 0 and high_return is not None:
+                high_returns.extend([high_return] * hn)
                 high_count += hn
-            if ln > 0 and low.get("avg_return") is not None:
-                low_returns.extend([float(low.get("avg_return"))] * ln)
+            if ln > 0 and low_return is not None:
+                low_returns.extend([low_return] * ln)
                 low_count += ln
-            if hn > 0 and high.get("avg_max_drawdown") is not None:
-                high_drawdowns.extend([float(high.get("avg_max_drawdown"))] * hn)
-            if ln > 0 and low.get("avg_max_drawdown") is not None:
-                low_drawdowns.extend([float(low.get("avg_max_drawdown"))] * ln)
-            if hn > 0 and ln > 0 and high.get("avg_return") is not None and low.get("avg_return") is not None:
+            if hn > 0 and high_drawdown is not None:
+                high_drawdowns.extend([high_drawdown] * hn)
+            if ln > 0 and low_drawdown is not None:
+                low_drawdowns.extend([low_drawdown] * ln)
+            if hn > 0 and ln > 0 and high_return is not None and low_return is not None:
                 measured_windows += 1
                 score_is_risk = score_name.endswith("_risk_score")
-                high_ret = float(high.get("avg_return"))
-                low_ret = float(low.get("avg_return"))
-                if (score_is_risk and high_ret <= low_ret) or ((not score_is_risk) and high_ret >= low_ret):
+                if (score_is_risk and high_return <= low_return) or (
+                    (not score_is_risk) and high_return >= low_return
+                ):
                     direction_ok_windows += 1
         high_ret_mean = _mean(high_returns)
         low_ret_mean = _mean(low_returns)
@@ -1336,24 +1361,22 @@ def _build_report_quality_summary(
     for window in windows:
         if not isinstance(window, dict):
             continue
-        for item in list(window.get("missing_required_features") or []):
+        missing_features = _safe_list(window.get("missing_required_features"))
+        for item in missing_features:
             text = str(item or "").strip()
             if text and text not in window_missing_features:
                 window_missing_features.append(text)
-        if list(window.get("missing_required_features") or []):
+        if missing_features:
             degraded_window_count += 1
-        for row in list(window.get("sample_rows_preview") or []):
+        for row in _safe_list(window.get("sample_rows_preview")):
             if not isinstance(row, dict):
                 continue
             row_total_count += 1
             if str(row.get("row_status") or "") == "degraded":
                 row_degraded_count += 1
-            try:
-                val = float(row.get("coverage_ratio"))
-                if math.isfinite(val):
-                    row_coverage_values.append(val)
-            except (TypeError, ValueError):
-                continue
+            val = _safe_optional_float(row.get("coverage_ratio"))
+            if val is not None:
+                row_coverage_values.append(val)
     report_coverage_ratio = _pct(window_count_ready, window_count_requested)
     avg_row_coverage_ratio = _mean(row_coverage_values)
     row_degraded_ratio = _pct(row_degraded_count, row_total_count) if row_total_count > 0 else 0.0
@@ -1380,11 +1403,9 @@ def build_structure_intent_refresh_summary(raw: object) -> dict[str, Any]:
             "status": "missing_structure_intent_report",
             "formal_use_allowed": False,
         }
-    results = raw.get("results") if isinstance(raw.get("results"), dict) else {}
-    score_acceptance = (
-        results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
-    )
-    artifacts = raw.get("artifacts") if isinstance(raw.get("artifacts"), dict) else {}
+    results = _safe_dict(raw.get("results"))
+    score_acceptance = _safe_dict(results.get("score_acceptance_read"))
+    artifacts = _safe_dict(raw.get("artifacts"))
     return {
         "status": str(raw.get("status") or ""),
         "mode": str(raw.get("mode") or ""),

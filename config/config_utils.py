@@ -94,7 +94,7 @@ def load_env() -> dict[str, Any]:
             "stock_pool_config_path",
             "config/stock_pool_config.json",
         )
-        env_config["STOCK_POOL_CONFIG_PATH"] = stock_pool_config_path
+        env_config["STOCK_POOL_CONFIG_PATH"] = str(stock_pool_config_path)
 
         return env_config
 
@@ -173,7 +173,7 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
             raise
 
     # 验证配置
-    validator = ConfigValidator()
+    validator: ConfigValidator = ConfigValidator()
     is_valid, errors = validator.validate_all_configs(config)
     if not is_valid:
         for error in errors:

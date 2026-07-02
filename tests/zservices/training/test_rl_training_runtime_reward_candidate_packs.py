@@ -249,6 +249,46 @@ def test_apply_reward_candidate_pack_overrides_for_explorer_v1_1() -> None:
     }
 
 
+def test_apply_reward_candidate_pack_overrides_for_explorer_v1_2() -> None:
+    meta = {
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "explorer_reward_regression_v1_2",
+    }
+
+    out = _apply_reward_candidate_pack_overrides(meta=meta, trader_type="explorer")
+
+    assert out["status"] == "applied"
+    assert out["pack_id"] == "explorer_reward_regression_v1_2"
+    algo = meta.get("algo_overrides")
+    assert isinstance(algo, dict)
+    assert algo["ent_coef"] == 0.024
+    assert algo["gamma"] == 0.992
+    reward_cfg = meta.get("reward_shaping_config")
+    assert isinstance(reward_cfg, dict)
+    assert reward_cfg["pack_id"] == "explorer_reward_regression_v1_2"
+    assert reward_cfg["lane"] == "reward_candidate"
+    assert reward_cfg["target_trader"] == "explorer"
+    assert reward_cfg["pack_style"] == "strong_repair_confirmation"
+    assert reward_cfg["multi_horizon_return_weights"] == {
+        "h5": 0.05,
+        "h10": 0.35,
+        "h20": 0.50,
+        "h60": 0.10,
+    }
+    assert reward_cfg["retrace_penalty_coef"] == 0.24
+    assert reward_cfg["extension_gate"] == {
+        "min_unrealized_pnl_ratio": 0.06,
+        "min_take_profit_progress_ratio": 0.45,
+        "max_retrace_from_peak_ratio": 0.22,
+        "bonus": 0.007,
+    }
+    assert reward_cfg["false_repair_penalty"] == {
+        "min_peak_pnl_ratio": 0.05,
+        "min_drawdown_from_peak_ratio": 0.05,
+        "penalty": 0.018,
+    }
+
+
 def test_apply_reward_candidate_pack_overrides_explorer_v1_1_respects_target_trader() -> None:
     meta = {
         "optimization_lane": "reward_candidate",

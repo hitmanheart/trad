@@ -64,6 +64,20 @@ def _load_index(path: Path) -> dict[str, Any]:
     return payload
 
 
+def _load_trader_rows(index_payload: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    traders_raw = index_payload.get("traders")
+    if not isinstance(traders_raw, dict):
+        return {}
+    trader_rows: dict[str, list[dict[str, Any]]] = {}
+    for trader_type, rows_raw in traders_raw.items():
+        if not isinstance(rows_raw, list):
+            continue
+        rows = [dict(row) for row in rows_raw if isinstance(row, dict)]
+        if rows:
+            trader_rows[str(trader_type)] = rows
+    return trader_rows
+
+
 def _resolve_registry_paths(runtime_dir: Path) -> tuple[Path, Path]:
     return (
         runtime_dir / "trader_rl_incumbent_registry.json",
@@ -235,9 +249,8 @@ def sync_rl_serving_model_snapshots_for_trader(
     resolved_git_root = Path(git_root) if git_root is not None else (runtime_dir.parent / "serving_model_snapshots" / "rl_trader")
 
     local_index = _load_index(resolved_local_root / _INDEX_FILE)
-    trader_rows = local_index.get("traders") if isinstance(local_index.get("traders"), dict) else {}
-    existing_rows = list(trader_rows.get(trader_key) or []) if isinstance(trader_rows.get(trader_key), list) else []
-    existing_rows = [dict(row) for row in existing_rows if isinstance(row, dict)]
+    trader_rows = _load_trader_rows(local_index)
+    existing_rows = list(trader_rows.get(trader_key, []))
     stale_rows = [row for row in existing_rows if not _row_looks_live(row, runtime_dir=runtime_dir)]
     for row in stale_rows:
         _remove_snapshot_entry_files(row)
@@ -246,8 +259,8 @@ def sync_rl_serving_model_snapshots_for_trader(
     candidate = _extract_candidate_from_registries(trader_type=trader_key, runtime_dir=runtime_dir)
     if candidate is None:
         trader_rows[str(trader_key)] = list(existing_rows[: max(int(keep_last_n), 1)])
-        _persist_index(root=resolved_local_root, trader_rows=dict(trader_rows))
-        _persist_index(root=resolved_git_root, trader_rows=dict(trader_rows))
+        _persist_index(root=resolved_local_root, trader_rows=trader_rows)
+        _persist_index(root=resolved_git_root, trader_rows=trader_rows)
         return {"status": "noop", "reason": "no_serving_candidate", "trader_type": trader_key}
 
     artifact_id = str(candidate.get("artifact_id") or "").strip()
@@ -279,8 +292,8 @@ def sync_rl_serving_model_snapshots_for_trader(
         _remove_snapshot_entry_files(row)
 
     trader_rows[str(trader_key)] = list(kept_rows)
-    _persist_index(root=resolved_local_root, trader_rows=dict(trader_rows))
-    _persist_index(root=resolved_git_root, trader_rows=dict(trader_rows))
+    _persist_index(root=resolved_local_root, trader_rows=trader_rows)
+    _persist_index(root=resolved_git_root, trader_rows=trader_rows)
     return {
         "status": "success",
         "trader_type": trader_key,

@@ -66,6 +66,23 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _safe_dict(raw: object) -> dict[str, Any]:
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _safe_list(raw: object) -> list[object]:
+    return list(raw) if isinstance(raw, list) else []
+
+
+def _safe_float(raw: object) -> float | None:
+    if not isinstance(raw, (str, bytes, bytearray, int, float)):
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _load_market_breadth_daily_snapshot(*, window_end: str) -> tuple[dict[str, Any] | None, str | None]:
     if str(window_end or "").strip():
         hist_dir = RUNTIME_DIR / "market_breadth_daily_history"
@@ -101,11 +118,7 @@ def _build_market_breadth_crosscheck_summary(
             "usage_boundary": "weekly_governance_review_readonly_display_only",
         }
 
-    crosscheck = (
-        market_breadth.get("market_state_crosscheck")
-        if isinstance(market_breadth.get("market_state_crosscheck"), dict)
-        else {}
-    )
+    crosscheck = _safe_dict(market_breadth.get("market_state_crosscheck"))
     return {
         "status": str(crosscheck.get("status") or market_breadth.get("status") or ""),
         "reason": str(market_breadth.get("reason") or ""),
@@ -184,7 +197,7 @@ def _roll_position_sizing_window_ends_file(*, current_window_end: str, window_en
 
 def _refresh_position_sizing_mode_compare_for_weekly_review(*, current_window_end: str) -> dict[str, Any]:
     contract = get_position_sizing_mode_governance_contract()
-    compare_cfg = contract.get("compare") if isinstance(contract.get("compare"), dict) else {}
+    compare_cfg = _safe_dict(contract.get("compare"))
     window_ends_file = Path(str(compare_cfg.get("window_ends_file") or "runtime_data/window_ends_position_sizing_52.txt"))
     roll = _roll_position_sizing_window_ends_file(
         current_window_end=str(current_window_end or "").strip(),
@@ -235,9 +248,10 @@ def _build_position_sizing_auto_review_summary(
     policy_summary: dict[str, Any] | None,
     previous_policy: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    pol = policy_summary if isinstance(policy_summary, dict) else {}
-    prev = previous_policy if isinstance(previous_policy, dict) else {}
-    prev_dec = prev.get("decision") if isinstance(prev.get("decision"), dict) else {}
+    pol = _safe_dict(policy_summary)
+    refresh = _safe_dict(refresh_summary)
+    prev = _safe_dict(previous_policy)
+    prev_dec = _safe_dict(prev.get("decision"))
     prev_mode = str(prev_dec.get("mode_selected") or "").strip() or None
     new_mode = str(pol.get("mode_selected") or "").strip() or None
     changed = bool(prev_mode != new_mode) if new_mode else False
@@ -250,8 +264,8 @@ def _build_position_sizing_auto_review_summary(
         promotion_status = "changed"
 
     return {
-        "status": str(pol.get("status") or refresh_summary.get("status") or "unknown") if isinstance(refresh_summary, dict) else str(pol.get("status") or "unknown"),
-        "compare_refresh": dict(refresh_summary or {}),
+        "status": str(pol.get("status") or refresh.get("status") or "unknown"),
+        "compare_refresh": dict(refresh),
         "policy": dict(pol),
         "promotion": {
             "changed": bool(changed),
@@ -265,10 +279,10 @@ def _build_position_sizing_auto_review_summary(
 
 def _emit_position_sizing_auto_review_alert(*, window_end: str, auto_review: dict[str, Any]) -> dict[str, Any]:
     contract = get_position_sizing_mode_governance_contract()
-    ui_cfg = contract.get("ui_notification") if isinstance(contract.get("ui_notification"), dict) else {}
+    ui_cfg = _safe_dict(contract.get("ui_notification"))
     source = str(ui_cfg.get("source") or "weekly_governance_review.position_sizing_auto_review")
-    promotion = auto_review.get("promotion") if isinstance(auto_review.get("promotion"), dict) else {}
-    policy = auto_review.get("policy") if isinstance(auto_review.get("policy"), dict) else {}
+    promotion = _safe_dict(auto_review.get("promotion"))
+    policy = _safe_dict(auto_review.get("policy"))
     to_mode = str(promotion.get("to_mode") or policy.get("mode_selected") or "").strip() or "unknown"
     changed = bool(promotion.get("changed"))
     status = str(promotion.get("status") or "unchanged")
@@ -304,17 +318,12 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
     只读本地文件，facts-only，不改生产。
     """
 
-    items = batch.get("items") if isinstance(batch.get("items"), list) else []
+    items = _safe_list(batch.get("items"))
     ok = [x for x in items if isinstance(x, dict) and x.get("status") in ("ok", "skipped")]
     err = [x for x in items if isinstance(x, dict) and x.get("status") == "error"]
 
     def _f(x: object) -> float | None:
-        try:
-            if x is None:
-                return None
-            return float(x)
-        except (TypeError, ValueError, OverflowError):
-            return None
+        return _safe_float(x)
 
     d_ret_f = [x for x in (_f(it.get("delta_total_return")) for it in ok) if x is not None]
     d_dd_f = [x for x in (_f(it.get("delta_max_drawdown")) for it in ok) if x is not None]
@@ -342,9 +351,9 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
         hist = _try_read_json(Path(p))
         if not isinstance(hist, dict):
             return None, None, None, None
-        m = hist.get("metrics") if isinstance(hist.get("metrics"), dict) else {}
-        a = m.get("a") if isinstance(m.get("a"), dict) else {}
-        b = m.get("b") if isinstance(m.get("b"), dict) else {}
+        m = _safe_dict(hist.get("metrics"))
+        a = _safe_dict(m.get("a"))
+        b = _safe_dict(m.get("b"))
         cov_a = _f(a.get("plan_coverage_ratio"))
         cov_b = _f(b.get("plan_coverage_ratio"))
         suc_a = a.get("success")
@@ -393,12 +402,11 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
         # 当 b 的回撤"更小"（更接近 0）时，delta 通常为正数，因此这里 >0 表示"回撤改善"。
         drawdown_improve_rate = float(sum(1 for x in d_dd_f if x > 0) / len(d_dd_f))
 
-    fp = batch.get("inputs_fingerprint") if isinstance(batch.get("inputs_fingerprint"), dict) else {}
-    fp_inputs = fp.get("inputs") if isinstance(fp.get("inputs"), dict) else {}
-    usage_contract = (
-        dict(batch.get("usage_contract"))
-        if isinstance(batch.get("usage_contract"), dict)
-        else {
+    fp = _safe_dict(batch.get("inputs_fingerprint"))
+    fp_inputs = _safe_dict(fp.get("inputs"))
+    usage_contract = _safe_dict(batch.get("usage_contract"))
+    if not usage_contract:
+        usage_contract = {
             "result_usage_scope": "historical_attribution_only",
             "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
             "usage_note": (
@@ -407,16 +415,12 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
             ),
             "facts_only": True,
         }
-    )
     hz = fp_inputs.get("eval_horizon_trading_days")
     mode_a = fp_inputs.get("mode_a")
     mode_b = fp_inputs.get("mode_b")
 
-    window_ends = None
-    if isinstance(batch.get("inputs"), dict):
-        window_ends = batch["inputs"].get("window_ends")
-    if not isinstance(window_ends, list):
-        window_ends = []
+    batch_inputs = _safe_dict(batch.get("inputs"))
+    window_ends = _safe_list(batch_inputs.get("window_ends"))
 
     reason_metrics = {
         "n_total": int(len(items)),
@@ -459,9 +463,9 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
         f"window_end={reason_metrics['window_end_min']}→{reason_metrics['window_end_max']}; "
         f"horizon_td={reason_metrics['eval_horizon_trading_days']}; "
         f"modes={reason_metrics['mode_a']}→{reason_metrics['mode_b']}; "
-        f"mean_delta_total_return={_pct(reason_metrics['mean_delta_total_return'])}; "
-        f"mean_delta_max_drawdown={_pct(reason_metrics['mean_delta_max_drawdown'])} (positive=drawdown_improved); "
-        f"win_rate={_pct(reason_metrics['win_rate_by_total_return'])}"
+        f"mean_delta_total_return={_pct(_safe_float(reason_metrics['mean_delta_total_return']))}; "
+        f"mean_delta_max_drawdown={_pct(_safe_float(reason_metrics['mean_delta_max_drawdown']))} (positive=drawdown_improved); "
+        f"win_rate={_pct(_safe_float(reason_metrics['win_rate_by_total_return']))}"
     )
 
     return {
@@ -483,13 +487,13 @@ def _summarize_exit_policy_offline_compare_batch(*, batch: dict[str, Any]) -> di
     只读本地文件，facts-only，不改生产。
     """
 
-    fp = batch.get("inputs_fingerprint") if isinstance(batch.get("inputs_fingerprint"), dict) else {}
-    fp_inputs = fp.get("inputs") if isinstance(fp.get("inputs"), dict) else {}
+    fp = _safe_dict(batch.get("inputs_fingerprint"))
+    fp_inputs = _safe_dict(fp.get("inputs"))
     hz = fp_inputs.get("eval_horizon_trading_days")
     ep_hz = fp_inputs.get("exit_policy_horizon_days")
 
-    summary = batch.get("summary") if isinstance(batch.get("summary"), dict) else {}
-    span = summary.get("window_ends_span") if isinstance(summary.get("window_ends_span"), dict) else {}
+    summary = _safe_dict(batch.get("summary"))
+    span = _safe_dict(summary.get("window_ends_span"))
 
     reason_metrics = {
         "eval_horizon_trading_days": hz,
@@ -533,22 +537,21 @@ def _summarize_trader_style_from_offline_eval_last(*, offline_eval_last: dict[st
     这是 Phase 2（风格互补）的最小落点：先把差异数字化，后续再谈"如何让风格更互补"。
     """
 
-    res = offline_eval_last.get("results") if isinstance(offline_eval_last.get("results"), dict) else {}
+    res = _safe_dict(offline_eval_last.get("results"))
 
     def _get_blk(trader: str, hz: int) -> dict[str, Any] | None:
         key = f"{trader}__{int(hz)}"
-        blk = res.get(key) if isinstance(res.get(key), dict) else None
-        return blk
+        return _safe_dict(res.get(key))
 
     def _get_metrics(blk: dict[str, Any] | None) -> dict[str, Any]:
         if not isinstance(blk, dict):
             return {}
-        cand = blk.get("candidate") if isinstance(blk.get("candidate"), dict) else {}
-        m = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
-        ed = cand.get("execution_diagnostics") if isinstance(cand.get("execution_diagnostics"), dict) else {}
-        cost = ed.get("cost") if isinstance(ed.get("cost"), dict) else {}
-        cash = ed.get("cash_utilization") if isinstance(ed.get("cash_utilization"), dict) else {}
-        sigw = ed.get("signals_window") if isinstance(ed.get("signals_window"), dict) else {}
+        cand = _safe_dict(blk.get("candidate"))
+        m = _safe_dict(cand.get("metrics"))
+        ed = _safe_dict(cand.get("execution_diagnostics"))
+        cost = _safe_dict(ed.get("cost"))
+        cash = _safe_dict(ed.get("cash_utilization"))
+        sigw = _safe_dict(ed.get("signals_window"))
         return {
             "success": bool(m.get("success")),
             "total_return": m.get("total_return"),
@@ -579,16 +582,14 @@ def _summarize_trader_style_from_offline_eval_last(*, offline_eval_last: dict[st
 
     # 简单数值化 reason：用 60 日窗口的 trade_count / avg_cash_ratio / avg_sum_target_position 看"激进/保守"。
     def _as_f(x: object) -> float | None:
-        try:
-            if x is None:
-                return None
-            return float(x)
-        except (TypeError, ValueError, OverflowError):
-            return None
+        return _safe_float(x)
 
-    tc60 = {tr: _as_f(by_trader.get(tr, {}).get("60", {}).get("trade_count")) for tr in traders}
-    cash60 = {tr: _as_f(by_trader.get(tr, {}).get("60", {}).get("avg_cash_ratio")) for tr in traders}
-    pos60 = {tr: _as_f(by_trader.get(tr, {}).get("60", {}).get("avg_sum_target_position")) for tr in traders}
+    tc60 = {tr: _as_f(_safe_dict(_safe_dict(by_trader.get(tr)).get("60")).get("trade_count")) for tr in traders}
+    cash60 = {tr: _as_f(_safe_dict(_safe_dict(by_trader.get(tr)).get("60")).get("avg_cash_ratio")) for tr in traders}
+    pos60 = {
+        tr: _as_f(_safe_dict(_safe_dict(by_trader.get(tr)).get("60")).get("avg_sum_target_position"))
+        for tr in traders
+    }
 
     def _rank_min(d: dict[str, float | None]) -> tuple[str, float] | None:
         xs = [(k, v) for (k, v) in d.items() if v is not None]
@@ -702,19 +703,20 @@ def generate_weekly_governance_review_report(
             p_obj = None
 
         try:
+            policy = _safe_dict(p_obj.get("policy")) if isinstance(p_obj, dict) else {}
             if (
                 mode == "shadow"
                 and isinstance(p_obj, dict)
                 and str(p_obj.get("status") or "").lower() == "ok"
-                and isinstance((p_obj.get("policy") or {}), dict)
+                and policy
             ):
-                latest_ev = p_obj.get("market_env_latest") if isinstance(p_obj.get("market_env_latest"), dict) else {}
+                latest_ev = _safe_dict(p_obj.get("market_env_latest"))
                 env = str(latest_ev.get("environment") or "").strip() or "unknown"
-                by_env = (p_obj.get("policy") or {}).get("by_environment") or {}
-                bucket = by_env.get(env) if isinstance(by_env, dict) else None
-                mult = (bucket.get("multipliers") if isinstance(bucket, dict) else None) if bucket else None
-                traders = (bucket.get("traders") if isinstance(bucket, dict) else None) if bucket else None
-                if isinstance(mult, dict) and mult:
+                by_env = _safe_dict(policy.get("by_environment"))
+                bucket = _safe_dict(by_env.get(env))
+                mult = _safe_dict(bucket.get("multipliers"))
+                traders = _safe_dict(bucket.get("traders"))
+                if mult:
                     # Candidate if at least one multiplier differs from 1.0 materially and has evidence.
                     eff = []
                     for tr, m in mult.items():
@@ -723,7 +725,7 @@ def generate_weekly_governance_review_report(
                         except (TypeError, ValueError, OverflowError):
                             continue
                         try:
-                            sc = int(((traders or {}).get(tr) or {}).get("sample_count") or 0) if isinstance(traders, dict) else 0
+                            sc = int(_safe_dict(traders.get(tr)).get("sample_count") or 0)
                         except (TypeError, ValueError, OverflowError):
                             sc = 0
                         if abs(mv - 1.0) >= 0.05 and sc >= 5:
@@ -773,11 +775,7 @@ def generate_weekly_governance_review_report(
             "facts_only": True,
         }
         out["artifacts"]["market_env_validation_last"] = str(MARKET_ENV_VALIDATION_LAST_PATH).replace("\\", "/")
-        market_env_validation_artifacts = (
-            market_env_validation.get("artifacts")
-            if isinstance(market_env_validation.get("artifacts"), dict)
-            else {}
-        )
+        market_env_validation_artifacts = _safe_dict(market_env_validation.get("artifacts"))
         if str(market_env_validation_artifacts.get("history") or "").strip():
             out["artifacts"]["market_env_validation_history"] = str(
                 market_env_validation_artifacts.get("history")
@@ -801,9 +799,7 @@ def generate_weekly_governance_review_report(
             "facts_only": True,
         }
         out["artifacts"]["sector_env_validation_last"] = str(SECTOR_ENV_VALIDATION_LAST_PATH).replace("\\", "/")
-        sector_env_validation_artifacts = (
-            sector_env_validation.get("artifacts") if isinstance(sector_env_validation.get("artifacts"), dict) else {}
-        )
+        sector_env_validation_artifacts = _safe_dict(sector_env_validation.get("artifacts"))
         if str(sector_env_validation_artifacts.get("history") or "").strip():
             out["artifacts"]["sector_env_validation_history"] = str(
                 sector_env_validation_artifacts.get("history")
@@ -968,20 +964,20 @@ def generate_weekly_governance_review_report(
             write=True,
             context={"source": "weekly_governance_review"},
         )
+        decision = _safe_dict(pol.get("decision"))
+        usage_contract = _safe_dict(pol.get("usage_contract"))
+        if not usage_contract:
+            usage_contract = {
+                "result_usage_scope": "position_sizing_mode_auto_policy_only",
+                "current_promote_guidance": "not_general_current_promote_evidence",
+                "facts_only": True,
+            }
         policy_summary = {
             "status": str(pol.get("status") or ""),
-            "mode_selected": ((pol.get("decision") or {}).get("mode_selected") if isinstance(pol.get("decision"), dict) else None),
-            "reason": ((pol.get("decision") or {}).get("reason_human") if isinstance(pol.get("decision"), dict) else None),
-            "reason_metrics": ((pol.get("decision") or {}).get("reason_metrics") if isinstance(pol.get("decision"), dict) else None),
-            "usage_contract": (
-                dict(pol.get("usage_contract"))
-                if isinstance(pol.get("usage_contract"), dict)
-                else {
-                    "result_usage_scope": "position_sizing_mode_auto_policy_only",
-                    "current_promote_guidance": "not_general_current_promote_evidence",
-                    "facts_only": True,
-                }
-            ),
+            "mode_selected": decision.get("mode_selected"),
+            "reason": decision.get("reason_human"),
+            "reason_metrics": decision.get("reason_metrics"),
+            "usage_contract": usage_contract,
             "facts_only": True,
         }
         out["results"]["position_sizing_mode_policy"] = policy_summary

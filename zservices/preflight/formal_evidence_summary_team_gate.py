@@ -9,26 +9,25 @@ from __future__ import annotations
 from typing import Any
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _build_position_sizing_posterior_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    diagnostics = raw.get("diagnostics") if isinstance(raw.get("diagnostics"), dict) else {}
-    governed = raw.get("governed") if isinstance(raw.get("governed"), dict) else {}
-    trader_credibility = (
-        governed.get("trader_credibility_summary")
-        if isinstance(governed.get("trader_credibility_summary"), dict)
-        else {}
-    )
-    regime_credibility = (
-        governed.get("regime_conditional_credibility")
-        if isinstance(governed.get("regime_conditional_credibility"), dict)
-        else {}
-    )
-    rebalance_thresholds = (
-        governed.get("rebalance_evidence_thresholds")
-        if isinstance(governed.get("rebalance_evidence_thresholds"), dict)
-        else {}
-    )
+    diagnostics = _as_dict(raw.get("diagnostics"))
+    governed = _as_dict(raw.get("governed"))
+    trader_credibility = _as_dict(governed.get("trader_credibility_summary"))
+    regime_credibility = _as_dict(governed.get("regime_conditional_credibility"))
+    rebalance_thresholds = _as_dict(governed.get("rebalance_evidence_thresholds"))
+    governed_diagnostics = _as_dict(governed.get("diagnostics"))
+    insufficient_windows = _as_list(governed_diagnostics.get("insufficient_windows"))
+    regime_by_regime = _as_dict(regime_credibility.get("by_regime"))
     return {
         "generated_at": str(raw.get("generated_at") or ""),
         "window_end_latest": str(governed.get("window_end_latest") or ""),
@@ -37,24 +36,16 @@ def _build_position_sizing_posterior_compact(raw: Any) -> dict[str, Any] | None:
         "evidence_mix": str(diagnostics.get("evidence_mix") or ""),
         "windows_used": int(diagnostics.get("windows_used") or 0),
         "traders_ready_count": int(diagnostics.get("traders_ready_count") or 0),
-        "min_windows_per_trader": (
-            int(trader_credibility.get("min_windows_per_trader") or 0)
-            if isinstance(trader_credibility, dict)
-            else 0
-        ),
+        "min_windows_per_trader": int(trader_credibility.get("min_windows_per_trader") or 0),
         "insufficient_windows_sample": [
             str(item or "")
-            for item in ((governed.get("diagnostics") or {}).get("insufficient_windows") or [])[:8]
+            for item in insufficient_windows[:8]
             if str(item or "")
-        ]
-        if isinstance(governed.get("diagnostics"), dict)
-        else [],
+        ],
         "trader_credibility_summary": trader_credibility,
         "regime_conditional_credibility": {
             "status": str(regime_credibility.get("status") or ""),
-            "regime_count": len(regime_credibility.get("by_regime") or {})
-            if isinstance(regime_credibility.get("by_regime"), dict)
-            else 0,
+            "regime_count": len(regime_by_regime),
             "policy": str(regime_credibility.get("policy") or ""),
         },
         "rebalance_evidence_thresholds": {
@@ -68,36 +59,21 @@ def _build_position_sizing_posterior_compact(raw: Any) -> dict[str, Any] | None:
 def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> dict[str, Any] | None:
     if not isinstance(policy_raw, dict) and not isinstance(seat_budget_raw, dict):
         return None
-    policy = policy_raw if isinstance(policy_raw, dict) else {}
-    seat_budget = seat_budget_raw if isinstance(seat_budget_raw, dict) else {}
-    policy_quality = policy.get("quality") if isinstance(policy.get("quality"), dict) else {}
-    latest_env = policy.get("market_env_latest") if isinstance(policy.get("market_env_latest"), dict) else {}
-    by_environment = (
-        (policy.get("policy") or {}).get("by_environment")
-        if isinstance(policy.get("policy"), dict)
-        else {}
-    )
-    seats = seat_budget.get("seats") if isinstance(seat_budget.get("seats"), dict) else {}
-    performance_evidence = (
-        seat_budget.get("performance_evidence")
-        if isinstance(seat_budget.get("performance_evidence"), dict)
-        else {}
-    )
-    evidence_sources = (
-        seat_budget.get("evidence_source_summary")
-        if isinstance(seat_budget.get("evidence_source_summary"), dict)
-        else {}
-    )
-    risk_hard_limits_summary = (
-        evidence_sources.get("risk_hard_limits")
-        if isinstance(evidence_sources.get("risk_hard_limits"), dict)
-        else {}
-    )
-    change_reasons = (
-        seat_budget.get("change_reason_summary")
-        if isinstance(seat_budget.get("change_reason_summary"), dict)
-        else {}
-    )
+    policy = _as_dict(policy_raw)
+    seat_budget = _as_dict(seat_budget_raw)
+    policy_quality = _as_dict(policy.get("quality"))
+    latest_env = _as_dict(policy.get("market_env_latest"))
+    policy_rules = _as_dict(policy.get("policy"))
+    by_environment = _as_dict(policy_rules.get("by_environment"))
+    seats = _as_dict(seat_budget.get("seats"))
+    performance_evidence = _as_dict(seat_budget.get("performance_evidence"))
+    evidence_sources = _as_dict(seat_budget.get("evidence_source_summary"))
+    risk_hard_limits_summary = _as_dict(evidence_sources.get("risk_hard_limits"))
+    change_reasons = _as_dict(seat_budget.get("change_reason_summary"))
+    sample_count_by_environment = _as_dict(policy_quality.get("sample_count_by_environment"))
+    sample_count_by_trader = _as_dict(policy_quality.get("sample_count_by_trader"))
+    policy_inputs = _as_dict(policy.get("inputs"))
+    trader_types = _as_list(policy_inputs.get("trader_types"))
     return {
         "generated_at": str(policy.get("generated_at") or seat_budget.get("generated_at") or ""),
         "policy_status": str(policy.get("status") or ""),
@@ -107,16 +83,8 @@ def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> d
         "policy_quality_window_end_latest": str(policy_quality.get("window_end_latest") or ""),
         "policy_quality_window_count": int(policy_quality.get("window_count") or 0),
         "policy_quality_sample_count_total": int(policy_quality.get("sample_count_total") or 0),
-        "policy_quality_sample_count_by_environment": (
-            dict(policy_quality.get("sample_count_by_environment"))
-            if isinstance(policy_quality.get("sample_count_by_environment"), dict)
-            else {}
-        ),
-        "policy_quality_sample_count_by_trader": (
-            dict(policy_quality.get("sample_count_by_trader"))
-            if isinstance(policy_quality.get("sample_count_by_trader"), dict)
-            else {}
-        ),
+        "policy_quality_sample_count_by_environment": dict(sample_count_by_environment),
+        "policy_quality_sample_count_by_trader": dict(sample_count_by_trader),
         "policy_quality_min_sample_count_by_trader": int(
             policy_quality.get("min_sample_count_by_trader") or 0
         ),
@@ -129,10 +97,8 @@ def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> d
         "model_version": str(latest_env.get("model_version") or ""),
         "policy_environment_count": len(by_environment) if isinstance(by_environment, dict) else 0,
         "policy_trader_types": [
-            str(item or "") for item in ((policy.get("inputs") or {}).get("trader_types") or []) if str(item or "")
-        ]
-        if isinstance(policy.get("inputs"), dict)
-        else [],
+            str(item or "") for item in trader_types if str(item or "")
+        ],
         "seat_budget_status": str(seat_budget.get("status") or ""),
         "seat_apply_mode_effective": str(seat_budget.get("apply_mode_effective") or ""),
         "seat_reason": str(seat_budget.get("reason") or ""),
@@ -154,6 +120,8 @@ def build_team_gate_context_summary(policy_raw: Any, seat_budget_raw: Any) -> di
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_as_dict",
+    "_as_list",
     "_build_position_sizing_posterior_compact",
     "_build_team_gate_context_compact",
     "build_team_gate_context_summary",

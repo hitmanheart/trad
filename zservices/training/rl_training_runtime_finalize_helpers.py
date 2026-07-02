@@ -66,7 +66,7 @@ def _finalize_completed_training_run(
     write_manifest_fn: Callable[..., Any],
     build_completed_history_entry_from_context_fn: Callable[..., dict[str, Any]],
     append_history_fn: Callable[..., Any],
-    resolve_training_finish_timing_fn: Callable[..., tuple[str, float]],
+    resolve_training_finish_timing_fn: Callable[..., tuple[str | None, int | None]],
     best_effort_write_run_receipt_fn: Callable[..., Any],
     build_run_receipt_finish_payload_fn: Callable[..., dict[str, Any]],
     build_training_progress_finish_payload_fn: Callable[..., dict[str, Any]],
@@ -321,7 +321,7 @@ def _finalize_failed_training_run(
     write_manifest_fn: Callable[..., Any],
     build_failed_history_entry_from_context_fn: Callable[..., dict[str, Any]],
     append_history_fn: Callable[..., Any],
-    resolve_training_finish_timing_fn: Callable[..., tuple[str, float]],
+    resolve_training_finish_timing_fn: Callable[..., tuple[str | None, int | None]],
     best_effort_write_run_receipt_fn: Callable[..., Any],
     build_run_receipt_exception_payload_fn: Callable[..., dict[str, Any]],
     build_training_progress_exception_payload_fn: Callable[..., dict[str, Any]],
@@ -482,7 +482,7 @@ def finalize_completed_run_from_runtime_context(
         diagnostic_exceptions=runtime_context["RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS"],
     )
     manifest = completed_publish_result["manifest"]
-    return runtime_context["_finalize_completed_training_run"](
+    result = runtime_context["_finalize_completed_training_run"](
         manifest=manifest,
         runtime_metadata=runtime_context["meta"],
         started_at_dt=runtime_context["started_at_dt"],
@@ -508,10 +508,11 @@ def finalize_completed_run_from_runtime_context(
         eval_episodes=int(runtime_context["eval_episodes"]),
         quality_passed=bool(runtime_context["quality_passed"]),
     )
+    return dict(result) if isinstance(result, dict) else {}
 
 
 def finalize_failed_run_from_runtime_context(*, runtime_context: dict[str, Any], exc: Exception) -> dict[str, Any]:
-    return runtime_context["_finalize_failed_training_run"](
+    result = runtime_context["_finalize_failed_training_run"](
         exc=exc,
         manifest=runtime_context["manifest"],
         runtime_metadata=runtime_context["meta"],
@@ -533,3 +534,4 @@ def finalize_failed_run_from_runtime_context(*, runtime_context: dict[str, Any],
         stage1_steps=int(runtime_context["stage1_steps"]),
         stage2_steps=int(runtime_context["stage2_steps"]),
     )
+    return dict(result) if isinstance(result, dict) else {}

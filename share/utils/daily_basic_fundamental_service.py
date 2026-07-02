@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -90,6 +92,8 @@ class LocalDailyBasicFundamentalService:
 
     @staticmethod
     def _normalize_trade_date(trade_date: object) -> str:
+        if not isinstance(trade_date, (str, date, datetime, int, float)):
+            return ""
         try:
             ts = pd.Timestamp(trade_date)
         except (TypeError, ValueError):
@@ -104,40 +108,37 @@ class LocalDailyBasicFundamentalService:
         symbol: str,
         row: pd.Series,
     ) -> dict[str, Any]:
-        pe = pd.to_numeric(row.get("pe"), errors="coerce")
-        pb = pd.to_numeric(row.get("pb"), errors="coerce")
-        ps = pd.to_numeric(row.get("ps"), errors="coerce")
-        dv_ttm = pd.to_numeric(row.get("dv_ttm"), errors="coerce")
+        def _numeric_row_value(key: str) -> float | None:
+            value = row.get(key)
+            if value is None:
+                return None
+            try:
+                parsed = pd.to_numeric(value, errors="coerce")
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if pd.isna(parsed):
+                return None
+            try:
+                return float(parsed)
+            except (TypeError, ValueError, OverflowError):
+                return None
+
+        pe = _numeric_row_value("pe")
+        pb = _numeric_row_value("pb")
+        ps = _numeric_row_value("ps")
+        dv_ttm = _numeric_row_value("dv_ttm")
 
         dividend_yield = None
-        try:
-            if pd.notna(dv_ttm):
-                v = float(dv_ttm)
-                if v >= 0.0:
-                    dividend_yield = v / 100.0
-        except (TypeError, ValueError, OverflowError):
-            dividend_yield = None
+        if dv_ttm is not None and dv_ttm >= 0.0:
+            dividend_yield = dv_ttm / 100.0
 
         score = 0.0
-        try:
-            if pd.notna(pe):
-                v = float(pe)
-                if v > 0.0:
-                    score += max(0.0, 30.0 - v) * 2.0
-        except (TypeError, ValueError, OverflowError):
-            pass
-        try:
-            if pd.notna(pb):
-                v = float(pb)
-                if v > 0.0:
-                    score += max(0.0, 5.0 - v) * 10.0
-        except (TypeError, ValueError, OverflowError):
-            pass
-        try:
-            if dividend_yield is not None:
-                score += min(float(dividend_yield), 0.05) / 0.05 * 10.0
-        except (TypeError, ValueError, OverflowError):
-            pass
+        if pe is not None and pe > 0.0:
+            score += max(0.0, 30.0 - pe) * 2.0
+        if pb is not None and pb > 0.0:
+            score += max(0.0, 5.0 - pb) * 10.0
+        if dividend_yield is not None:
+            score += min(dividend_yield, 0.05) / 0.05 * 10.0
         score = float(max(0.0, min(100.0, score)))
 
         if score >= 90.0:
@@ -197,9 +198,9 @@ class LocalDailyBasicFundamentalService:
                 "summary": "本地仅有 daily_basic 快照，缺少财报健康/偿债口径",
             },
             "raw_daily_basic": {
-                "pe": None if pd.isna(pe) else float(pe),
-                "pb": None if pd.isna(pb) else float(pb),
-                "ps": None if pd.isna(ps) else float(ps),
-                "dv_ttm": None if pd.isna(dv_ttm) else float(dv_ttm),
+                "pe": pe,
+                "pb": pb,
+                "ps": ps,
+                "dv_ttm": dv_ttm,
             },
         }

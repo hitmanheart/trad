@@ -133,7 +133,7 @@ def _build_learning_fields_shadow_artifact(
     seat_env_family_id: str,
     seat_continuous_action_space_family_id: str,
 ) -> dict[str, Any]:
-    return build_learning_fields_shadow_artifact_fn(
+    result = build_learning_fields_shadow_artifact_fn(
         model=model,
         symbol_to_df=symbol_to_df,
         trader_type=str(trader_type),
@@ -182,3 +182,4 @@ def _build_learning_fields_shadow_artifact(
         seat_env_family_id=seat_env_family_id,
         seat_continuous_action_space_family_id=seat_continuous_action_space_family_id,
     )
+    return dict(result) if isinstance(result, dict) else {}

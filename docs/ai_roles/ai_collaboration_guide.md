@@ -69,7 +69,6 @@
 
 - **代表模块**：
   - RL/AI Trader：`strategies/ai_traders/*`（`trader_stable` / `trader_trend` / `trader_opportunistic` / `trader_explorer` 等）；
-  - Trader 管理：`traders/trader_manager.py::TraderManager`（本身更偏系统组件，但管理的对象是核心 AI 角色）。
 - **主要职责**：
   - 将候选股（StockSelector）、环境标签（MarketEnv）与风险证据综合成**具体交易动作**（买入/卖出/持仓调整）；
   - 在训练/回测过程中，作为“智能体”，接受参数与结构更新，参与自进化流程；

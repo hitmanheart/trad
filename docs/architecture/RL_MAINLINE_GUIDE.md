@@ -11,7 +11,7 @@
 
 ## 2）当前正式主线
 - 当前正式训练大脑：只有 `trader RL`，不恢复 AutoGen 交易指挥，不新增第二个训练大脑。
-- 当前正式训练主链：`zservices/training/rl_training_runtime.py`，默认 `seat_portfolio_v1`、`continuous_target_position`，并按 trader 读取正式默认训练配方：`stable -> reward_candidate + stable_reward_regression_v2`、`trend -> reward_candidate + trend_reward_regression_v1`、`opportunistic -> reward_candidate + opportunistic_reward_regression_v2a1`、`explorer -> reward_candidate + explorer_reward_regression_v1_1`。
+- 当前正式训练主链：`zservices/training/rl_training_runtime.py`，默认 `seat_portfolio_v1`、`continuous_target_position`，并按 trader 读取正式默认训练配方：`stable -> reward_candidate + stable_reward_regression_v2`、`trend -> reward_candidate + trend_reward_regression_v1_1`、`opportunistic -> reward_candidate + opportunistic_reward_regression_v2a1`、`explorer -> reward_candidate + explorer_reward_regression_v1_2`。
 - 当前正式生产接管：第二阶段默认由 `RL incumbent basket serving` 生成 4 个 trader 的正式建议；第一阶段 learning-fields 继续优先接管已持仓调仓动作。
 - 当前正式赚钱验收链：`formal training -> plan export -> offline_eval -> promotion_evidence / phase25`。
 - 当前正式 `model_gate` 入口仍在 `zservices/training/rl_training_runtime_promotion.py`，默认 `model_gate_version=rl_model_gate_v2`；自 `2026-05-26` 起，该实现已吸收 `V3-card-1`：
@@ -99,7 +99,7 @@
 ## 5）reward 边界
 - 可优先进入候选白名单：多周期收益项、防大亏轻量代理项、真实成本代理项。
 - 明确不进 reward：固定买卖节奏、固定持有天数、目标仓位桶、分批买卖、市况阶段、选股提示/显式仓位建议、直接把整体统计值硬塞进 step reward。
-- 升级条件：正式默认主链稳定、`algo_tune` 已冻结或降级、`reward_candidate` 的 regression 纪律已接好，且学法新增价值明显变弱或大亏控制问题持续存在。当前该条件已支持把 `stable_reward_regression_v2`、`trend_reward_regression_v1`、`opportunistic_reward_regression_v2a1`、`explorer_reward_regression_v1_1` 吸收为对应 trader 的正式默认训练配方。
+- 升级条件：正式默认主链稳定、`algo_tune` 已冻结或降级、`reward_candidate` 的 regression 纪律已接好，且学法新增价值明显变弱或大亏控制问题持续存在。当前该条件已支持把 `stable_reward_regression_v2`、`trend_reward_regression_v1_1`、`opportunistic_reward_regression_v2a1`、`explorer_reward_regression_v1_2` 吸收为对应 trader 的正式默认训练配方。
 
 ## 6）当前入口与历史关系
 - 当前入口：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、本文档及相关 howto。

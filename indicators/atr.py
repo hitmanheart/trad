@@ -8,7 +8,7 @@ from .base import BaseIndicator
 class ATR(BaseIndicator):
     """Average True Range (ATR) indicator."""
 
-    def __init__(self, period: int = 14, **kwargs):
+    def __init__(self, period: int = 14, **kwargs: object) -> None:
         """Initialize the ATR indicator.
 
         Args:

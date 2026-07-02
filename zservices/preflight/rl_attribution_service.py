@@ -45,10 +45,40 @@ def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _as_float(value: object, default: float = 0.0) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    float_method = getattr(value, "__float__", None)
+    if callable(float_method):
+        try:
+            float_value = float_method()
+        except (TypeError, ValueError, OverflowError):
+            return default
+        if isinstance(float_value, float):
+            return float_value
+    index_method = getattr(value, "__index__", None)
+    if callable(index_method):
+        try:
+            index_value = index_method()
+        except (TypeError, ValueError, OverflowError):
+            return default
+        if isinstance(index_value, int):
+            return float(index_value)
+    return default
+
+
 def _normalize_score_status(value: object) -> str:
     if not _is_number(value):
         return "missing"
-    number = float(value)
+    number = _as_float(value)
     if number >= 0.20:
         return "supportive"
     if number <= -0.20:
@@ -69,24 +99,21 @@ def _root_cause_code(*, selection_status: str, execution_status: str, risk_statu
 
 
 def _build_selection_quality_summary(stock_selection_quality: dict[str, Any] | None, trader_type: str) -> dict[str, Any]:
-    payload = (
-        (stock_selection_quality.get("by_trader") or {}).get(trader_type)
-        if isinstance(stock_selection_quality, dict)
-        else {}
-    )
+    by_trader = _as_dict(_as_dict(stock_selection_quality).get("by_trader"))
+    payload = by_trader.get(trader_type)
     if not isinstance(payload, dict):
         return {
             "status": "missing",
             "headline": "缺少 ICIR / 选股质量快照，当前不能判断上游排序是否仍有信息含量。",
         }
-    horizons = payload.get("rank_ic_by_horizon") if isinstance(payload.get("rank_ic_by_horizon"), dict) else {}
+    horizons = _as_dict(payload.get("rank_ic_by_horizon"))
     selected_key = next((item for item in ("20d", "10d", "5d") if item in horizons), "")
     selected = horizons.get(selected_key) if selected_key else {}
     ic_ir = selected.get("ic_ir") if isinstance(selected, dict) else None
     rank_ic_mean = selected.get("rank_ic_mean") if isinstance(selected, dict) else None
     status = _normalize_score_status(ic_ir)
     headline = (
-        f"{selected_key} ICIR={float(ic_ir):.3f}，rank_ic={float(rank_ic_mean):.3f}"
+        f"{selected_key} ICIR={_as_float(ic_ir):.3f}，rank_ic={_as_float(rank_ic_mean):.3f}"
         if _is_number(ic_ir) and _is_number(rank_ic_mean)
         else str(payload.get("ic_decay_summary") or "缺少稳定 horizon 摘要")
     )
@@ -101,10 +128,10 @@ def _build_selection_quality_summary(stock_selection_quality: dict[str, Any] | N
 
 
 def _build_execution_quality_summary(formal_evidence_summary: dict[str, Any], trader_type: str) -> dict[str, Any]:
-    promotion = formal_evidence_summary.get("promotion_evidence") if isinstance(formal_evidence_summary.get("promotion_evidence"), dict) else {}
-    execution = promotion.get("execution_sanity") if isinstance(promotion.get("execution_sanity"), dict) else {}
-    by_trader = execution.get("by_trader") if isinstance(execution.get("by_trader"), dict) else {}
-    row = by_trader.get(trader_type) if isinstance(by_trader.get(trader_type), dict) else {}
+    promotion = _as_dict(formal_evidence_summary.get("promotion_evidence"))
+    execution = _as_dict(promotion.get("execution_sanity"))
+    by_trader = _as_dict(execution.get("by_trader"))
+    row = _as_dict(by_trader.get(trader_type))
     if not row:
         return {
             "status": "missing",
@@ -113,7 +140,7 @@ def _build_execution_quality_summary(formal_evidence_summary: dict[str, Any], tr
     rejected_ratio = row.get("rejected_ratio")
     headline = str(row.get("reason") or row.get("status") or "")
     if _is_number(rejected_ratio):
-        headline = f"{headline}，rejected_ratio={float(rejected_ratio):.3f}"
+        headline = f"{headline}，rejected_ratio={_as_float(rejected_ratio):.3f}"
     return {
         "status": str(row.get("status") or "missing"),
         "reason": str(row.get("reason") or ""),
@@ -123,13 +150,13 @@ def _build_execution_quality_summary(formal_evidence_summary: dict[str, Any], tr
 
 
 def _build_risk_control_summary(formal_evidence_summary: dict[str, Any], trader_type: str) -> dict[str, Any]:
-    promotion = formal_evidence_summary.get("promotion_evidence") if isinstance(formal_evidence_summary.get("promotion_evidence"), dict) else {}
-    recommendation = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
-    blockers = [str(item) for item in (recommendation.get("blockers") or []) if str(item or "").strip()]
+    promotion = _as_dict(formal_evidence_summary.get("promotion_evidence"))
+    recommendation = _as_dict(promotion.get("recommendation"))
+    blockers = [str(item) for item in _as_list(recommendation.get("blockers")) if str(item or "").strip()]
     row = next(
         (
             item
-            for item in (promotion.get("by_trader") or [])
+            for item in _as_list(promotion.get("by_trader"))
             if isinstance(item, dict) and str(item.get("trader_type") or "") == trader_type
         ),
         {},
@@ -138,9 +165,9 @@ def _build_risk_control_summary(formal_evidence_summary: dict[str, Any], trader_
     if blockers:
         status = "fail"
         headline = f"当前治理 blocker={','.join(blockers[:3])}"
-    elif _is_number(cand_minus_eq_ret) and float(cand_minus_eq_ret) < 0:
+    elif _is_number(cand_minus_eq_ret) and _as_float(cand_minus_eq_ret) < 0:
         status = "warn"
-        headline = f"当前 candidate_vs_equal_weight 为负，delta={float(cand_minus_eq_ret):.4f}"
+        headline = f"当前 candidate_vs_equal_weight 为负，delta={_as_float(cand_minus_eq_ret):.4f}"
     else:
         status = "mixed"
         headline = "当前未见明确风险治理 blocker，但正式赚钱证明仍不足。"
@@ -155,7 +182,7 @@ def _build_risk_control_summary(formal_evidence_summary: dict[str, Any], trader_
 def _build_regime_slice_summary(regime_slice: dict[str, Any] | None, trader_type: str) -> dict[str, Any]:
     rows = [
         row
-        for row in ((regime_slice or {}).get("slice_rows") or [])
+        for row in _as_list(_as_dict(regime_slice).get("slice_rows"))
         if isinstance(row, dict) and str(row.get("trader_type") or "") == trader_type
     ]
     if not rows:
@@ -170,15 +197,15 @@ def _build_regime_slice_summary(regime_slice: dict[str, Any] | None, trader_type
             "status": "mixed",
             "headline": "已有 regime 切片，但缺少可读 ICIR 摘要。",
         }
-    best = max(valid, key=lambda item: float(item.get("ic_ir") or 0.0))
-    worst = min(valid, key=lambda item: float(item.get("ic_ir") or 0.0))
-    spread = float(best.get("ic_ir") or 0.0) - float(worst.get("ic_ir") or 0.0)
+    best = max(valid, key=lambda item: _as_float(item.get("ic_ir")))
+    worst = min(valid, key=lambda item: _as_float(item.get("ic_ir")))
+    spread = _as_float(best.get("ic_ir")) - _as_float(worst.get("ic_ir"))
     status = "mixed" if spread >= 0.25 else "stable"
     headline = (
         f"best={best.get('slice_kind')}:{best.get('slice_value')} "
-        f"ic_ir={float(best.get('ic_ir')):.3f} | "
+        f"ic_ir={_as_float(best.get('ic_ir')):.3f} | "
         f"worst={worst.get('slice_kind')}:{worst.get('slice_value')} "
-        f"ic_ir={float(worst.get('ic_ir')):.3f}"
+        f"ic_ir={_as_float(worst.get('ic_ir')):.3f}"
     )
     return {
         "status": status,
@@ -186,21 +213,21 @@ def _build_regime_slice_summary(regime_slice: dict[str, Any] | None, trader_type
         "best_slice": {
             "slice_kind": str(best.get("slice_kind") or ""),
             "slice_value": str(best.get("slice_value") or ""),
-            "ic_ir": float(best.get("ic_ir") or 0.0),
-            "rank_ic_mean": float(best.get("rank_ic_mean") or 0.0) if _is_number(best.get("rank_ic_mean")) else None,
+            "ic_ir": _as_float(best.get("ic_ir")),
+            "rank_ic_mean": _as_float(best.get("rank_ic_mean")) if _is_number(best.get("rank_ic_mean")) else None,
         },
         "worst_slice": {
             "slice_kind": str(worst.get("slice_kind") or ""),
             "slice_value": str(worst.get("slice_value") or ""),
-            "ic_ir": float(worst.get("ic_ir") or 0.0),
-            "rank_ic_mean": float(worst.get("rank_ic_mean") or 0.0) if _is_number(worst.get("rank_ic_mean")) else None,
+            "ic_ir": _as_float(worst.get("ic_ir")),
+            "rank_ic_mean": _as_float(worst.get("rank_ic_mean")) if _is_number(worst.get("rank_ic_mean")) else None,
         },
     }
 
 
 def _build_claim_boundary(*, root_cause_code: str, formal_evidence_summary: dict[str, Any]) -> str:
-    promotion = formal_evidence_summary.get("promotion_evidence") if isinstance(formal_evidence_summary.get("promotion_evidence"), dict) else {}
-    recommendation = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
+    promotion = _as_dict(formal_evidence_summary.get("promotion_evidence"))
+    recommendation = _as_dict(promotion.get("recommendation"))
     decision = str(recommendation.get("decision") or "")
     if root_cause_code == "selection_quality_weak":
         return "当前不能宣称 RL 已证明更赚钱；更像上游候选排序本身就在减弱。"
@@ -304,12 +331,16 @@ def generate_rl_attribution(
         if not exists
     ]
 
-    as_of_date = str(
-        (review_case_pack.get("case_meta") or {}).get("as_of_date")
-        if isinstance(review_case_pack, dict) and isinstance(review_case_pack.get("case_meta"), dict)
-        else ""
-    ) or str((stock_selection_quality or {}).get("as_of_date") or "") or str((regime_slice or {}).get("as_of_date") or "")
-    window_end = str((formal_evidence_summary.get("offline_eval") or {}).get("window_end") or as_of_date or "")
+    review_case_meta = _as_dict(_as_dict(review_case_pack).get("case_meta"))
+    stock_selection_quality_payload = _as_dict(stock_selection_quality)
+    regime_slice_payload = _as_dict(regime_slice)
+    offline_eval = _as_dict(formal_evidence_summary.get("offline_eval"))
+    as_of_date = (
+        str(review_case_meta.get("as_of_date") or "")
+        or str(stock_selection_quality_payload.get("as_of_date") or "")
+        or str(regime_slice_payload.get("as_of_date") or "")
+    )
+    window_end = str(offline_eval.get("window_end") or as_of_date or "")
 
     by_trader: dict[str, Any] = {}
     for trader_type in _TRADERS:

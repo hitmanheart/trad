@@ -102,14 +102,16 @@ def _resolve_explicit_compare_baseline_candidate(
     baseline_manifest = read_json_dict(Path(baseline_manifest_path))
     if not isinstance(baseline_manifest, dict):
         return None
-    stages = baseline_manifest.get("stages") if isinstance(baseline_manifest.get("stages"), dict) else {}
-    artifact_node = stages.get("artifact") if isinstance(stages.get("artifact"), dict) else {}
-    compare = (
-        (baseline_manifest.get("metrics") or {}).get("compare")
-        if isinstance(baseline_manifest.get("metrics"), dict)
-        else {}
-    )
-    promotion = compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
+    stages_raw = baseline_manifest.get("stages")
+    stages = stages_raw if isinstance(stages_raw, dict) else {}
+    artifact_raw = stages.get("artifact")
+    artifact_node = artifact_raw if isinstance(artifact_raw, dict) else {}
+    metrics_raw = baseline_manifest.get("metrics")
+    metrics = metrics_raw if isinstance(metrics_raw, dict) else {}
+    compare_raw = metrics.get("compare")
+    compare = compare_raw if isinstance(compare_raw, dict) else {}
+    promotion_raw = compare.get("promotion_decision")
+    promotion = promotion_raw if isinstance(promotion_raw, dict) else {}
 
     if not str(hydrated.get("artifact_id") or "").strip():
         artifact_id = str(
@@ -173,6 +175,25 @@ def _resolve_forced_continue_candidate(
     )
 
 
+def _runtime_safe_float(value: object, default: float | None = None) -> float | None:
+    return _safe_float(value, 0.0 if default is None else float(default))
+
+
+def _runtime_safe_int(value: object, default: int | None = None) -> int | None:
+    return _safe_int(value, 0 if default is None else int(default))
+
+
+def _load_selection_symbols_from_artifact_for_policy(artifact_path: str, *, key: str) -> list[str]:
+    return _load_selection_symbols_from_artifact(artifact_path, key=key)
+
+
+def _compute_symbol_set_overlap_ratio_for_policy(
+    current_symbols: list[str],
+    incumbent_symbols: list[str],
+) -> float | None:
+    return _compute_symbol_set_overlap_ratio(current_symbols, incumbent_symbols)
+
+
 def _evaluate_bootstrap_incumbent_decision(
     *,
     incumbent_candidate: dict[str, Any] | None,
@@ -191,7 +212,7 @@ def _evaluate_bootstrap_incumbent_decision(
         evidence_gate=evidence_gate,
         training_mode=training_mode,
         meta=meta,
-        safe_float_fn=_safe_float,
+        safe_float_fn=_runtime_safe_float,
     )
 
 
@@ -222,15 +243,15 @@ def _resolve_shadow_reset_policy(
         incumbent_candidate=incumbent_candidate,
         current_fine_symbols=current_fine_symbols,
         meta=meta,
-        safe_int_fn=_safe_int,
-        safe_float_fn=_safe_float,
+        safe_int_fn=_runtime_safe_int,
+        safe_float_fn=_runtime_safe_float,
         clamp_unit_float_fn=_clamp_unit_float,
         filter_history_by_trader_fn=_filter_history_by_trader,
         load_history_entries_fn=_load_history_entries,
         count_recent_streak_fn=_count_recent_streak,
         read_json_dict_fn=read_json_dict,
-        load_selection_symbols_from_artifact_fn=_load_selection_symbols_from_artifact,
-        compute_symbol_set_overlap_ratio_fn=_compute_symbol_set_overlap_ratio,
+        load_selection_symbols_from_artifact_fn=_load_selection_symbols_from_artifact_for_policy,
+        compute_symbol_set_overlap_ratio_fn=_compute_symbol_set_overlap_ratio_for_policy,
     )
 
 

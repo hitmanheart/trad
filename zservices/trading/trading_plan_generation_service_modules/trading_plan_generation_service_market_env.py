@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 import pandas as pd
 
@@ -24,6 +24,37 @@ READONLY_MARKET_ENV_PLAN_EXCEPTIONS = (
     AttributeError,
     KeyError,
 )
+
+
+class _UnifiedDataManagerGetter(Protocol):
+    def __call__(self) -> Any: ...
+
+
+class _MarketEnvJudge(Protocol):
+    def judge_market_state(self, *, index_data: Any) -> Any: ...
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return dict(cast(dict[str, Any], value))
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    try:
+        if value is None or value == "":
+            return float(default)
+        if isinstance(value, (int, float, str, bytes, bytearray)):
+            return float(value)
+        float_method = getattr(value, "__float__", None)
+        if callable(float_method):
+            return float(float_method())
+        index_method = getattr(value, "__index__", None)
+        if callable(index_method):
+            return float(index_method())
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+    return float(default)
 
 
 def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
@@ -49,7 +80,7 @@ def _load_market_env_plan_metadata(*, market_env_evidence: dict[str, Any] | None
     pointer_path = Path("runtime_data") / "market_env_daily_facts_last.json"
     pointer = _try_read_json_dict(pointer_path) or {}
     evidence = dict(market_env_evidence or {})
-    cache_diag = evidence.get("cache_diag") if isinstance(evidence.get("cache_diag"), dict) else {}
+    cache_diag = _dict_or_empty(evidence.get("cache_diag"))
     feature_profile = (
         str(pointer.get("model_feature_profile") or "").strip()
         or str(cache_diag.get("feature_profile") or "").strip()
@@ -103,7 +134,7 @@ def _try_get_market_env_evidence(
     """Get MarketEnvJudge evidence using local index SSOT only (facts/evidence only)."""
     import zservices.trading.trading_plan_generation_service as svc
 
-    _get_unified_data_manager = svc.get_unified_data_manager
+    _get_unified_data_manager: _UnifiedDataManagerGetter = svc.get_unified_data_manager
     _date_minus_days = svc.date_minus_days
     _load_active_market_env_daily_fact = svc.load_active_market_env_daily_fact
     _try_extract_df_max_date_yyyymmdd = svc.try_extract_df_max_date_yyyymmdd
@@ -262,8 +293,8 @@ def _try_get_market_env_evidence(
             ServiceConfig,
         )
 
-        svc = MarketEnvJudgeService(config=ServiceConfig())
-        state = svc.judge_market_state(index_data=df)
+        judge_service = cast(_MarketEnvJudge, MarketEnvJudgeService(config=ServiceConfig()))
+        state = judge_service.judge_market_state(index_data=df)
         prob = {}
         try:
             for env, p in (state.probability_distribution or {}).items():
@@ -399,7 +430,7 @@ def _derive_market_env_trader_suggestions_from_evidence(
         out["probability_market_top1"] = str(e.get("probability_market_top1"))
     if e.get("confidence") is not None:
         try:
-            out["confidence"] = float(e.get("confidence"))
+            out["confidence"] = _float_or_default(e.get("confidence"), 0.0)
         except (TypeError, ValueError, OverflowError):
             pass
     prob_raw = e.get("probability_distribution")

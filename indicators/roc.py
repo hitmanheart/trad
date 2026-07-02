@@ -6,7 +6,7 @@ from .base import BaseIndicator
 class ROC(BaseIndicator):
     """Rate of Change (ROC) indicator."""
 
-    def __init__(self, period: int = 12, **kwargs):
+    def __init__(self, period: int = 12, **kwargs: object) -> None:
         """Initialize the ROC indicator.
 
         Args:

@@ -26,9 +26,9 @@ RECOVERABLE_CANDIDATE_GENERATION_EXCEPTIONS = (
 
 
 def _safe_float(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return None
     try:
-        if value is None:
-            return None
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return None
@@ -162,39 +162,39 @@ def generate_candidates_by_trader(
         scores: list[CandidateScoreDict] = []
         if "_policy_score" in picked.columns:
             for idx, (_, row) in enumerate(picked.iterrows(), start=1):
-                factors: dict[str, float] = {}
+                policy_factors: dict[str, float] = {}
                 for k in ("avg_amount_60d", "float_mv_billion", "volatility_20d", "return_20d"):
                     if k in picked.columns:
                         v = _safe_float(row.get(k))
                         if v is not None:
-                            factors[k] = float(v)
+                            policy_factors[k] = float(v)
                 score_val = _safe_float(row.get("_policy_score"))
-                item: CandidateScoreDict = {
+                policy_item: CandidateScoreDict = {
                     "symbol": str(row.get("symbol")),
                     "rank": int(idx),
-                    "factors": factors,
+                    "factors": policy_factors,
                     "meta": {},
                 }
                 if score_val is not None:
-                    item["score"] = float(score_val)
-                scores.append(item)
+                    policy_item["score"] = float(score_val)
+                scores.append(policy_item)
         elif "_cg_score" in picked.columns:
             for idx, (_, row) in enumerate(picked.iterrows(), start=1):
-                factors: dict[str, float] = {}
+                cg_factors: dict[str, float] = {}
                 if score_field:
                     v = _safe_float(row.get(score_field))
                     if v is not None:
-                        factors[score_field] = float(v)
+                        cg_factors[score_field] = float(v)
                 score_val = _safe_float(row.get("_cg_score"))
-                item: CandidateScoreDict = {
+                cg_item: CandidateScoreDict = {
                     "symbol": str(row.get("symbol")),
                     "rank": int(idx),
-                    "factors": factors,
+                    "factors": cg_factors,
                     "meta": {},
                 }
                 if score_val is not None:
-                    item["score"] = float(score_val)
-                scores.append(item)
+                    cg_item["score"] = float(score_val)
+                scores.append(cg_item)
         candidate_scores_by_trader[tt] = scores
 
     return CandidateGenerationResult(

@@ -71,20 +71,20 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _safe_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _safe_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
 def _build_effective_scores_review_closure_precondition(input_root: Path) -> dict[str, Any]:
     effective_scores_review_path = input_root / _RUNTIME_TMP_DIR / "rl_step_c_effective_scores_system_review_last.json"
     manual_review_ack_path = input_root / "manual_review_ack.json"
-    effective_scores_review = _try_read_json(effective_scores_review_path) or {}
-    bounded_review = (
-        effective_scores_review.get("bounded_transfer_review")
-        if isinstance(effective_scores_review.get("bounded_transfer_review"), dict)
-        else {}
-    )
-    closure_contract = (
-        bounded_review.get("manual_review_closure_contract")
-        if isinstance(bounded_review.get("manual_review_closure_contract"), dict)
-        else {}
-    )
+    effective_scores_review = _safe_dict(_try_read_json(effective_scores_review_path))
+    bounded_review = _safe_dict(effective_scores_review.get("bounded_transfer_review"))
+    closure_contract = _safe_dict(bounded_review.get("manual_review_closure_contract"))
     required_ack_meaning = (
         str(closure_contract.get("ack_meaning") or "").strip()
         or "effective_scores_bounded_transfer_review_closed_not_deletion"
@@ -96,8 +96,8 @@ def _build_effective_scores_review_closure_precondition(input_root: Path) -> dic
         and bool(bounded_review)
     )
     manual_review_item_id = rl_step_c_bounded_transfer_item_id(effective_scores_review) if review_ready else ""
-    ack_payload = _try_read_json(manual_review_ack_path) or {}
-    ack_entries = ack_payload.get("ack") if isinstance(ack_payload.get("ack"), dict) else {}
+    ack_payload = _safe_dict(_try_read_json(manual_review_ack_path))
+    ack_entries = _safe_dict(ack_payload.get("ack"))
     acked = bool(manual_review_item_id and manual_review_item_id in ack_entries)
     return {
         "status": (
@@ -148,13 +148,8 @@ def _resolve_smoke_plan_path(*, input_root: Path, field: str) -> Path | None:
 
 def _extract_shadow_summary(row: dict[str, Any] | None, field: str) -> dict[str, Any] | None:
     payload = row if isinstance(row, dict) else {}
-    top_level = payload.get("rl_step_c_shadow_summary") if isinstance(payload.get("rl_step_c_shadow_summary"), dict) else {}
-    nested = (
-        ((payload.get("rl_serving_summary") or {}).get("step_c_shadow_summary"))
-        if isinstance(payload.get("rl_serving_summary"), dict)
-        and isinstance(((payload.get("rl_serving_summary") or {}).get("step_c_shadow_summary")), dict)
-        else {}
-    )
+    top_level = _safe_dict(payload.get("rl_step_c_shadow_summary"))
+    nested = _safe_dict(_safe_dict(payload.get("rl_serving_summary")).get("step_c_shadow_summary"))
     for candidate in (top_level, nested):
         if isinstance(candidate, dict) and str(candidate.get("field_under_test") or "") == str(field):
             return dict(candidate)
@@ -186,9 +181,9 @@ def _build_local_shadow_summary(*, input_root: Path, field: str, smoke_field: st
             "artifacts": {"plan_path": None},
         }
 
-    payload = _try_read_json(plan_path) or {}
-    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-    per_trader = diagnostics.get("per_trader") if isinstance(diagnostics.get("per_trader"), dict) else {}
+    payload = _safe_dict(_try_read_json(plan_path))
+    diagnostics = _safe_dict(payload.get("diagnostics"))
+    per_trader = _safe_dict(diagnostics.get("per_trader"))
     by_trader: dict[str, Any] = {}
     for trader_type, row in per_trader.items():
         trader_name = str(trader_type or "").strip()
@@ -281,8 +276,8 @@ def _resolve_latest_rank_based_replay_report_path(input_root: Path) -> Path | No
         reverse=True,
     )
     for path in candidates:
-        payload = _try_read_json(path) or {}
-        request = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+        payload = _safe_dict(_try_read_json(path))
+        request = _safe_dict(payload.get("request"))
         if str(payload.get("readonly_candidate_shadow_field") or request.get("readonly_candidate_shadow_field") or "") != (
             "effective_scores_rank_based"
         ):
@@ -311,18 +306,18 @@ def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str
             ],
         }
 
-    report = _try_read_json(report_path) or {}
-    request = report.get("request") if isinstance(report.get("request"), dict) else {}
-    results = report.get("results") if isinstance(report.get("results"), dict) else {}
-    backfill = results.get("backfill") if isinstance(results.get("backfill"), dict) else {}
-    trading_days = results.get("trading_days") if isinstance(results.get("trading_days"), dict) else {}
+    report = _safe_dict(_try_read_json(report_path))
+    request = _safe_dict(report.get("request"))
+    results = _safe_dict(report.get("results"))
+    backfill = _safe_dict(results.get("backfill"))
+    trading_days = _safe_dict(results.get("trading_days"))
     effective_plan_root_text = str(results.get("effective_plan_root") or "").replace("\\", "/")
     effective_plan_root = input_root.parent / effective_plan_root_text
     if not effective_plan_root.exists():
         effective_plan_root = Path(effective_plan_root_text)
 
-    trader_types = [str(item) for item in (request.get("trader_types") or []) if str(item).strip()]
-    days = [str(item) for item in (trading_days.get("sample") or []) if str(item).strip()]
+    trader_types = [str(item) for item in _safe_list(request.get("trader_types")) if str(item).strip()]
+    days = [str(item) for item in _safe_list(trading_days.get("sample")) if str(item).strip()]
     by_day: dict[str, Any] = {}
     rows_total = 0
     rows_with_summary = 0
@@ -339,9 +334,9 @@ def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str
         for trader_type in trader_types:
             rows_total += 1
             plan_path = effective_plan_root / str(day) / f"trading_plan_{trader_type}.json"
-            payload = _try_read_json(plan_path) or {}
-            diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-            trader_diag = diagnostics.get("trader") if isinstance(diagnostics.get("trader"), dict) else {}
+            payload = _safe_dict(_try_read_json(plan_path))
+            diagnostics = _safe_dict(payload.get("diagnostics"))
+            trader_diag = _safe_dict(diagnostics.get("trader"))
             shadow = _extract_shadow_summary(trader_diag, "effective_scores")
             if not isinstance(shadow, dict):
                 day_rows[str(trader_type)] = {"status": "missing_shadow_summary"}
@@ -432,24 +427,21 @@ def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str
 
 
 def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
-    rootcause = _try_read_json(input_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json") or {}
-    readiness = rootcause.get("rl_closure_readiness") if isinstance(rootcause.get("rl_closure_readiness"), dict) else {}
-    current_evidence = readiness.get("current_evidence") if isinstance(readiness.get("current_evidence"), dict) else {}
-    offline_eval = _try_read_json(input_root / "trading_plan_offline_eval_last.json") or {}
-    promotion = _try_read_json(input_root / "promotion_evidence_last.json") or {}
-    profit_path = _try_read_json(input_root / "profit_path_diagnostics_last.json") or {}
-    posterior = _try_read_json(input_root / "position_sizing_posterior_last.json") or {}
+    rootcause = _safe_dict(_try_read_json(input_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json"))
+    readiness = _safe_dict(rootcause.get("rl_closure_readiness"))
+    current_evidence = _safe_dict(readiness.get("current_evidence"))
+    offline_eval = _safe_dict(_try_read_json(input_root / "trading_plan_offline_eval_last.json"))
+    promotion = _safe_dict(_try_read_json(input_root / "promotion_evidence_last.json"))
+    profit_path = _safe_dict(_try_read_json(input_root / "profit_path_diagnostics_last.json"))
+    posterior = _safe_dict(_try_read_json(input_root / "position_sizing_posterior_last.json"))
 
-    offline_results = offline_eval.get("results") if isinstance(offline_eval.get("results"), dict) else {}
-    promotion_rec = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
-    profitability_gate = promotion.get("profitability_gate") if isinstance(promotion.get("profitability_gate"), dict) else {}
-    posterior_diag = posterior.get("diagnostics") if isinstance(posterior.get("diagnostics"), dict) else {}
-    profit_results = profit_path.get("results") if isinstance(profit_path.get("results"), dict) else {}
-    loss_layer_summary = (
-        profit_results.get("loss_layer_summary")
-        if isinstance(profit_results.get("loss_layer_summary"), dict)
-        else {}
-    )
+    offline_results = _safe_dict(offline_eval.get("results"))
+    promotion_rec = _safe_dict(promotion.get("recommendation"))
+    profitability_gate = _safe_dict(promotion.get("profitability_gate"))
+    posterior_diag = _safe_dict(posterior.get("diagnostics"))
+    profit_results = _safe_dict(profit_path.get("results"))
+    loss_layer_summary = _safe_dict(profit_results.get("loss_layer_summary"))
+    profitability_gate_by_horizon = _safe_dict(profitability_gate.get("by_horizon"))
     dominant_loss_layers = [
         str(item or "")
         for item in (loss_layer_summary.get("dominant_loss_layers") or profit_path.get("dominant_loss_layers") or [])
@@ -465,12 +457,10 @@ def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
         ),
         "rl_closure_reason": str(readiness.get("reason") or ""),
         "rl_feedback_policy": str(readiness.get("rl_feedback_policy") or ""),
-        "rl_closure_current_evidence": dict(readiness.get("current_evidence") or {})
-        if isinstance(readiness.get("current_evidence"), dict)
-        else {},
+        "rl_closure_current_evidence": current_evidence,
         "rl_closure_must_hold_before_reward_project": [
             str(item or "")
-            for item in (readiness.get("must_hold_before_reward_project") or [])
+            for item in _safe_list(readiness.get("must_hold_before_reward_project"))
             if str(item or "").strip()
         ],
         "profitability_gate_reason": str(
@@ -482,9 +472,7 @@ def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
             str(item or "")
             for item in (
                 current_evidence.get("profitability_gate_core_horizons")
-                or list((profitability_gate.get("by_horizon") or {}).keys())
-                if isinstance(profitability_gate.get("by_horizon"), dict)
-                else []
+                or list(profitability_gate_by_horizon.keys())
             )
             if str(item or "").strip()
         ],
@@ -1014,13 +1002,14 @@ def _build_ranked_symbols_blocking_review(
         local_shadow.get("unexpected_difference_symbol_count_total") or 0
     )
     expected_replacement_order = "effective_scores_then_selection_scores_raw_then_symbol"
-    by_trader = local_shadow.get("by_trader") if isinstance(local_shadow.get("by_trader"), dict) else {}
-    replacement_order_matched_count = sum(
-        1
-        for row in by_trader.values()
-        if isinstance(row, dict)
-        and str(row.get("shadow_ranked_symbols_source") or "") == expected_replacement_order
-    )
+    by_trader = _safe_dict(local_shadow.get("by_trader"))
+    replacement_order_matched_count = 0
+    for row in by_trader.values():
+        if (
+            isinstance(row, dict)
+            and str(row.get("shadow_ranked_symbols_source") or "") == expected_replacement_order
+        ):
+            replacement_order_matched_count += 1
     local_shadow_ready = str(local_shadow.get("status") or "") == "ready" and traders_with_summary > 0
     projection_stable = bool(local_shadow_ready and projection_stable_count == traders_with_summary)
     no_unexpected_difference = bool(local_shadow_ready and unexpected_difference_symbol_count_total == 0)
@@ -1396,7 +1385,7 @@ def _build_decision(
     elif zero_behavior_apply_allowed:
         apply_path = "readonly_or_zero_behavior"
         apply_path_status = "ready_for_zero_behavior_cleanup"
-        path_blockers: list[str] = []
+        path_blockers = []
     elif capability_migration_ready:
         apply_path = "bounded_responsibility_transfer"
         apply_path_status = "blocked_by_system_evidence" if formal_behavior_blockers else "ready_for_bounded_transfer_review"

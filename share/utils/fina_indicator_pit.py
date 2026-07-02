@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 import pandas as pd
 
@@ -23,6 +23,16 @@ from config.path_manager import PathManager
 from share.validation import append_pandera_readonly_alert, validate_dataframe_contract
 
 logger = logging.getLogger(__name__)
+
+
+class _PathManagerLike(Protocol):
+    def get_data_dir(self, subdir: str | None = None) -> Path: ...
+
+    def get_cache_dir(self, subdir: str | None = None) -> Path: ...
+
+
+def _path_manager() -> _PathManagerLike:
+    return cast(type[_PathManagerLike], PathManager)()
 
 
 def _log_pandera_validation_result(data: pd.DataFrame, *, enabled: bool | None = None) -> None:
@@ -96,7 +106,7 @@ _FINA_PIT_KEEP_COLS: tuple[str, ...] = (
 def _get_legacy_pit_path(*, as_of_date: str, data_root: Path | None = None) -> Path:
     spec = FinaIndicatorPitSpec()
     as_of_yyyymmdd = _to_yyyymmdd(as_of_date)
-    root = data_root or PathManager().get_data_dir("raw")
+    root = data_root or _path_manager().get_data_dir("raw")
     return root / spec.pit_rel_dir / spec.pit_filename_template.format(as_of_yyyymmdd=as_of_yyyymmdd)
 
 
@@ -105,14 +115,14 @@ def get_fina_indicator_pit_path(*, as_of_date: str, data_root: Path | None = Non
     as_of_yyyymmdd = _to_yyyymmdd(as_of_date)
     if data_root is not None:
         return _get_legacy_pit_path(as_of_date=as_of_yyyymmdd, data_root=data_root)
-    cache_root = PathManager().get_cache_dir("fina_indicator_pit")
+    cache_root = _path_manager().get_cache_dir("fina_indicator_pit")
     return cache_root / spec.pit_filename_template.format(as_of_yyyymmdd=as_of_yyyymmdd)
 
 
 def load_fina_indicator_quarterly_frame(*, data_root: Path | None = None) -> pd.DataFrame:
     """一次性加载并规范化季度财务原始表，供 PIT provider / builder 复用。"""
     spec = FinaIndicatorPitSpec()
-    root = data_root or PathManager().get_data_dir("raw")
+    root = data_root or _path_manager().get_data_dir("raw")
     quarterly_dir = root / spec.quarterly_rel_dir
     files = sorted(quarterly_dir.glob(spec.quarterly_glob))
     if not files:
@@ -130,7 +140,7 @@ def load_fina_indicator_quarterly_frame(*, data_root: Path | None = None) -> pd.
     if not parts:
         return pd.DataFrame()
 
-    all_df = pd.concat(parts, ignore_index=True, copy=False)
+    all_df = pd.concat(parts, ignore_index=True)
     if all_df.empty:
         return pd.DataFrame()
 
@@ -171,7 +181,7 @@ class FinaIndicatorPitProvider:
         base = quarterly_df if isinstance(quarterly_df, pd.DataFrame) else load_fina_indicator_quarterly_frame(data_root=data_root)
         self._base = base if isinstance(base, pd.DataFrame) else pd.DataFrame()
         self._rows: list[dict[str, Any]] = (
-            self._base.to_dict(orient="records")
+            [{str(key): value for key, value in row.items()} for row in self._base.to_dict(orient="records")]
             if isinstance(self._base, pd.DataFrame) and not self._base.empty
             else []
         )
@@ -243,7 +253,7 @@ def build_fina_indicator_pit_snapshot(
     - 每个 symbol 取 end_date 最大；若 end_date 相同取 ann_date 最大（应对同一期修订/补充披露）。
     """
     as_of_yyyymmdd = _to_yyyymmdd(as_of_date)
-    root = data_root or PathManager().get_data_dir("raw")
+    root = data_root or _path_manager().get_data_dir("raw")
 
     pit_path = get_fina_indicator_pit_path(as_of_date=as_of_yyyymmdd, data_root=data_root)
     cache_candidates = [pit_path]

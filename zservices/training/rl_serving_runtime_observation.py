@@ -56,6 +56,8 @@ def _build_position_row(
     avg_cost = float(max(0.0, _safe_float(payload.get("avg_cost"), 0.0)))
     market_value = float(max(0.0, shares_total * max(0.0, float(last_price or 0.0))))
     current_position_ratio = float(market_value / total_capital_estimate) if total_capital_estimate > 0.0 else 0.0
+    purchase_lots_raw = payload.get("purchase_lots")
+    purchase_lots = list(purchase_lots_raw) if isinstance(purchase_lots_raw, list) else []
     return {
         "symbol": str(symbol),
         "shares_total": float(shares_total),
@@ -66,11 +68,7 @@ def _build_position_row(
         "market_value": float(market_value),
         "current_position_ratio": float(max(0.0, min(1.0, current_position_ratio))),
         "has_position": bool(shares_total > 0.0),
-        "purchase_lots": (
-            list(payload.get("purchase_lots"))
-            if isinstance(payload.get("purchase_lots"), list)
-            else []
-        ),
+        "purchase_lots": purchase_lots,
     }
 
 

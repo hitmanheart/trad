@@ -13,7 +13,7 @@ import json
 import pickle
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsInt
 
 import numpy as np
 
@@ -81,6 +81,23 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _safe_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _safe_int(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float, SupportsInt, bool)):
+        return 0
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _prune_history(history_dir: Path, keep: int) -> None:
     rows = sorted(history_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
     for path in rows[int(max(0, keep)) :]:
@@ -91,12 +108,10 @@ def _prune_history(history_dir: Path, keep: int) -> None:
 
 
 def _clamp01(value: object) -> float | None:
-    try:
-        if value is None:
-            return None
-        return float(max(0.0, min(1.0, float(value))))
-    except (TypeError, ValueError, OverflowError):
+    raw = _safe_float(value)
+    if raw is None:
         return None
+    return float(max(0.0, min(1.0, raw)))
 
 
 def _mean(values: list[float]) -> float | None:
@@ -106,16 +121,16 @@ def _mean(values: list[float]) -> float | None:
 
 
 def _safe_feature_value(value: object) -> float:
-    try:
-        if value is None:
-            return 0.0
-        out = float(np.nan_to_num(value, nan=0.0))
-    except (TypeError, ValueError, OverflowError):
+    raw = _safe_float(value)
+    if raw is None:
         return 0.0
+    out = float(np.nan_to_num(raw, nan=0.0))
     return out if np.isfinite(out) else 0.0
 
 
 def _safe_float(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, int, float, bool)):
+        return None
     try:
         if value is None:
             return None
@@ -138,7 +153,7 @@ def _same_sell_family_with_formal_plan(*, formal_action_hint: str, model_action_
 
 def _derive_formal_action_semantics(*, action_row: dict[str, Any]) -> dict[str, Any]:
     formal_action_hint = str(action_row.get("formal_plan_action_hint") or action_row.get("action_hint") or "").strip().lower()
-    signal_metrics = action_row.get("signal_metrics") if isinstance(action_row.get("signal_metrics"), dict) else {}
+    signal_metrics = _safe_dict(action_row.get("signal_metrics"))
     seat_action_mode = str(signal_metrics.get("seat_action_mode") or "").strip().lower()
     signal_action = str(signal_metrics.get("signal_action") or "").strip().lower()
     target_position = _safe_float(signal_metrics.get("target_position"))
@@ -207,7 +222,7 @@ def _derive_formal_action_semantics(*, action_row: dict[str, Any]) -> dict[str, 
 def _derive_formal_action_semantics_conflict(*, action_row: dict[str, Any]) -> tuple[bool, str]:
     formal_action_hint = str(action_row.get("formal_plan_action_hint") or "").strip().lower()
     model_action_hint = str(action_row.get("action_hint") or "").strip().lower()
-    semantics = action_row.get("formal_action_semantics") if isinstance(action_row.get("formal_action_semantics"), dict) else {}
+    semantics = _safe_dict(action_row.get("formal_action_semantics"))
     if formal_action_hint not in {"exit", "reduce"}:
         return False, ""
     if not bool(semantics.get("strong_semantics")):
@@ -234,7 +249,7 @@ def _apply_formal_exit_semantics_bridge(
     formal_action_hint = str(action_row.get("formal_plan_action_hint") or "").strip().lower()
     raw_action = str(raw_model_action_hint or "").strip().lower()
     raw_score = _safe_float(raw_model_score_0_1)
-    semantics = action_row.get("formal_action_semantics") if isinstance(action_row.get("formal_action_semantics"), dict) else {}
+    semantics = _safe_dict(action_row.get("formal_action_semantics"))
     thresholds = held_action_thresholds_for_trader(trader)
     raw_conflict, raw_conflict_reason = _derive_formal_action_semantics_conflict(
         action_row={**dict(action_row), "action_hint": raw_action}
@@ -343,9 +358,9 @@ def _load_supervised_shadow_models(*, input_root: Path, training_meta: dict[str,
         }
     models: dict[str, Any] = {}
     errors: dict[str, str] = {}
-    manifest_readiness = manifest.get("model_readiness_by_trader") if isinstance(manifest.get("model_readiness_by_trader"), dict) else {}
-    manifest_fallback = manifest.get("fallback_reason_by_trader") if isinstance(manifest.get("fallback_reason_by_trader"), dict) else {}
-    for item in list(manifest.get("models") or []):
+    manifest_readiness = _safe_dict(manifest.get("model_readiness_by_trader"))
+    manifest_fallback = _safe_dict(manifest.get("fallback_reason_by_trader"))
+    for item in _safe_list(manifest.get("models")):
         if not isinstance(item, dict) or not bool(item.get("success")):
             continue
         trader_type = str(item.get("trader_type") or "").strip().lower()
@@ -371,8 +386,8 @@ def _load_supervised_shadow_models(*, input_root: Path, training_meta: dict[str,
             "feature_cols": feature_cols,
             "model_path": model_path.as_posix(),
             "label_version": str(payload.get("label_version") or manifest.get("label_version") or ""),
-            "label_spec": dict(payload.get("label_spec") or {}),
-            "score_calibration": dict(payload.get("score_calibration") or {}),
+            "label_spec": _safe_dict(payload.get("label_spec")),
+            "score_calibration": _safe_dict(payload.get("score_calibration")),
         }
     return {
         "status": "ok" if models else "no_supervised_shadow_models_loaded",
@@ -395,9 +410,9 @@ def _predict_supervised_held_action_score(
     action_row: dict[str, Any],
     as_of_date: str,
 ) -> dict[str, Any] | None:
-    model_payload = dict((shadow_models.get("models") or {}).get(str(trader_type).strip().lower()) or {})
+    model_payload = _safe_dict(_safe_dict(shadow_models.get("models")).get(str(trader_type).strip().lower()))
     pipeline = model_payload.get("pipeline")
-    feature_cols = [str(col) for col in list(model_payload.get("feature_cols") or []) if str(col)]
+    feature_cols = [str(col) for col in _safe_list(model_payload.get("feature_cols")) if str(col)]
     if pipeline is None or not feature_cols:
         return None
     symbol = str(action_row.get("symbol") or "").strip()
@@ -421,11 +436,13 @@ def _predict_supervised_held_action_score(
         return None
     score_payload = normalise_shadow_score_with_calibration(
         raw_score,
-        score_calibration=dict(model_payload.get("score_calibration") or {}),
+        score_calibration=_safe_dict(model_payload.get("score_calibration")),
     )
     if not isinstance(score_payload, dict):
         return None
-    score = float(score_payload.get("score"))
+    score = _safe_float(score_payload.get("score"))
+    if score is None:
+        return None
     return {
         "score": score,
         "raw_score": float(raw_score),
@@ -435,7 +452,7 @@ def _predict_supervised_held_action_score(
         "predicted_action_hint": held_action_hint_from_score(trader_type=trader_type, score_0_1=score),
         "model_path": str(model_payload.get("model_path") or ""),
         "label_version": str(model_payload.get("label_version") or ""),
-        "label_spec": dict(model_payload.get("label_spec") or {}),
+        "label_spec": _safe_dict(model_payload.get("label_spec")),
     }
 
 
@@ -485,7 +502,7 @@ def _action_hint_for(*, reason_key: str, seat_action_mode: str) -> str:
 
 
 def _extract_snapshot_metrics(snapshot: dict[str, Any], *, signal: dict[str, Any] | None = None) -> dict[str, Any]:
-    style_metrics = snapshot.get("style_metrics") if isinstance(snapshot.get("style_metrics"), dict) else {}
+    style_metrics = _safe_dict(snapshot.get("style_metrics"))
     raw_signal = signal if isinstance(signal, dict) else {}
     out: dict[str, Any] = {}
     for key in (
@@ -520,7 +537,7 @@ def _build_action_row(
     trader_type: str,
     row_index: int,
 ) -> dict[str, Any] | None:
-    snapshot = signal.get("held_reasoning_snapshot") if isinstance(signal.get("held_reasoning_snapshot"), dict) else {}
+    snapshot = _safe_dict(signal.get("held_reasoning_snapshot"))
     seat_action_mode = str(signal.get("seat_action_mode") or "").strip()
     reasoning_key = _resolve_reasoning_key(signal=signal, snapshot=snapshot)
     if not snapshot and not seat_action_mode.startswith("held_") and "held_" not in str(signal.get("reasoning") or ""):
@@ -556,16 +573,8 @@ def _build_action_row(
         ],
         "legacy_strength_values_retained": True,
     }
-    learning_intent_sample = (
-        signal.get("learning_intent_successor_candidate_readonly_sample")
-        if isinstance(signal.get("learning_intent_successor_candidate_readonly_sample"), dict)
-        else {}
-    )
-    learning_intent_outputs = (
-        learning_intent_sample.get("candidate_outputs")
-        if isinstance(learning_intent_sample.get("candidate_outputs"), dict)
-        else {}
-    )
+    learning_intent_sample = _safe_dict(signal.get("learning_intent_successor_candidate_readonly_sample"))
+    learning_intent_outputs = _safe_dict(learning_intent_sample.get("candidate_outputs"))
     learning_intent_trace = {
         "status": "readable_not_released" if learning_intent_sample else "missing_readonly_candidate_sample",
         "consumer": "held_action_shadow_training_samples",
@@ -585,16 +594,8 @@ def _build_action_row(
         "feature_cols_or_labels_changed": False,
         "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
     }
-    independent_shadow_sample = (
-        signal.get("learning_intent_independent_producer_shadow_sample")
-        if isinstance(signal.get("learning_intent_independent_producer_shadow_sample"), dict)
-        else {}
-    )
-    independent_shadow_outputs = (
-        independent_shadow_sample.get("candidate_outputs")
-        if isinstance(independent_shadow_sample.get("candidate_outputs"), dict)
-        else {}
-    )
+    independent_shadow_sample = _safe_dict(signal.get("learning_intent_independent_producer_shadow_sample"))
+    independent_shadow_outputs = _safe_dict(independent_shadow_sample.get("candidate_outputs"))
     independent_shadow_trace = {
         "status": (
             "independent_producer_shadow_readable_not_released"
@@ -669,16 +670,15 @@ def _build_action_row(
 
 
 def _extract_summary(plan_payload: dict[str, Any]) -> dict[str, Any]:
-    diagnostics = plan_payload.get("diagnostics") if isinstance(plan_payload.get("diagnostics"), dict) else {}
-    trader_diag = diagnostics.get("trader") if isinstance(diagnostics.get("trader"), dict) else {}
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    diagnostics = _safe_dict(plan_payload.get("diagnostics"))
+    trader_diag = _safe_dict(diagnostics.get("trader"))
+    summary = _safe_dict(trader_diag.get("seat_state_action_summary"))
     if summary:
         return summary
-    trader_evidence = plan_payload.get("trader_evidence") if isinstance(plan_payload.get("trader_evidence"), dict) else {}
-    ev_diagnostics = trader_evidence.get("diagnostics") if isinstance(trader_evidence.get("diagnostics"), dict) else {}
-    ev_trader = ev_diagnostics.get("trader") if isinstance(ev_diagnostics.get("trader"), dict) else {}
-    ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
-    return ev_summary if isinstance(ev_summary, dict) else {}
+    trader_evidence = _safe_dict(plan_payload.get("trader_evidence"))
+    ev_diagnostics = _safe_dict(trader_evidence.get("diagnostics"))
+    ev_trader = _safe_dict(ev_diagnostics.get("trader"))
+    return _safe_dict(ev_trader.get("seat_state_action_summary"))
 
 
 def _build_trader_report(
@@ -695,14 +695,16 @@ def _build_trader_report(
 ) -> dict[str, Any]:
     payload = plan_payload if isinstance(plan_payload, dict) else {}
     plan_display_path = _display_report_path(plan_path, reports_root=reports_root) if plan_path is not None else ""
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    signals = _safe_list(payload.get("signals"))
     action_rows: list[dict[str, Any]] = []
     supervised_mode_active = str(shadow_models.get("status") or "").strip().lower() != "rule_shadow_only"
+    shadow_model_readiness = _safe_dict(shadow_models.get("model_readiness_by_trader"))
+    shadow_model_payloads = _safe_dict(shadow_models.get("models"))
     trader_model_readiness = str(
-        ((shadow_models.get("model_readiness_by_trader") or {}).get(trader_type))
+        shadow_model_readiness.get(trader_type)
         or (
             HELD_ACTION_MODEL_READINESS_TRAINED
-            if isinstance((shadow_models.get("models") or {}).get(trader_type), dict)
+            if isinstance(shadow_model_payloads.get(trader_type), dict)
             else (
                 HELD_ACTION_MODEL_READINESS_PENDING
                 if str(shadow_models.get("status") or "") == "ok"
@@ -714,7 +716,7 @@ def _build_trader_report(
             )
         )
     ).strip()
-    trader_fallback_reason = str(((shadow_models.get("fallback_reason_by_trader") or {}).get(trader_type)) or "").strip()
+    trader_fallback_reason = str(_safe_dict(shadow_models.get("fallback_reason_by_trader")).get(trader_type) or "").strip()
     allow_formal_candidate = str(evidence_mode or "").strip().lower() == "formal_candidate"
     for row_index, raw_signal in enumerate(signals):
         if not isinstance(raw_signal, dict):
@@ -746,20 +748,18 @@ def _build_trader_report(
                     raw_model_action_hint=str(supervised_prediction.get("predicted_action_hint") or row.get("action_hint") or ""),
                     raw_model_score_0_1=_safe_float(supervised_prediction.get("score")),
                 )
-                row["score_0_1"] = float(
-                    _safe_float(bridge_payload.get("score_0_1"))
-                    if _safe_float(bridge_payload.get("score_0_1")) is not None
-                    else float(supervised_prediction.get("score"))
-                )
+                bridged_score = _safe_float(bridge_payload.get("score_0_1"))
+                fallback_score = _safe_float(supervised_prediction.get("score")) or 0.0
+                row["score_0_1"] = float(bridged_score if bridged_score is not None else fallback_score)
                 row["action_hint"] = str(bridge_payload.get("action_hint") or supervised_prediction.get("predicted_action_hint") or row.get("action_hint") or "")
                 row["score_source"] = str(supervised_prediction.get("score_source") or HELD_ACTION_SCORE_SOURCE_SUPERVISED)
                 row["score_source_semantics"] = "supervised_shadow_model"
                 row["score_source_human_read"] = "监督 shadow 模型已命中，当前分数来自 shadow 模型读板。"
-                row["score_raw_model"] = float(supervised_prediction.get("raw_score"))
+                row["score_raw_model"] = float(_safe_float(supervised_prediction.get("raw_score")) or 0.0)
                 row["score_raw_percentile"] = supervised_prediction.get("raw_percentile")
                 row["score_calibration_mode"] = str(supervised_prediction.get("score_calibration_mode") or "")
                 row["label_version"] = str(supervised_prediction.get("label_version") or "")
-                row["label_horizons"] = dict((supervised_prediction.get("label_spec") or {}).get("label_horizons") or {})
+                row["label_horizons"] = _safe_dict(_safe_dict(supervised_prediction.get("label_spec")).get("label_horizons"))
                 row["raw_model_action_hint"] = str(bridge_payload.get("raw_model_action_hint") or "")
                 row["raw_model_score_0_1"] = bridge_payload.get("raw_model_score_0_1")
                 row["raw_model_same_sell_family_with_formal_plan"] = bridge_payload.get("raw_model_same_sell_family_with_formal_plan")
@@ -898,7 +898,7 @@ def build_held_action_score_refresh_summary(raw: object) -> dict[str, Any]:
             "status": "missing_held_action_score_report",
             "formal_use_allowed": False,
         }
-    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    summary = _safe_dict(raw.get("summary"))
     return {
         "status": str(raw.get("status") or ""),
         "as_of_date": str(raw.get("as_of_date") or ""),
@@ -909,10 +909,10 @@ def build_held_action_score_refresh_summary(raw: object) -> dict[str, Any]:
         "held_action_source_mode": str(raw.get("held_action_source_mode") or ""),
         "held_action_shadow_version_id": str(raw.get("held_action_shadow_version_id") or ""),
         "held_action_shadow_status": str(raw.get("held_action_shadow_status") or ""),
-        "held_action_shadow_loaded_trader_count": int(raw.get("held_action_shadow_loaded_trader_count") or 0),
+        "held_action_shadow_loaded_trader_count": _safe_int(raw.get("held_action_shadow_loaded_trader_count")),
         "headline": str(summary.get("headline") or ""),
-        "available_trader_count": int(summary.get("available_trader_count") or 0),
-        "held_action_count": int(summary.get("held_action_count") or 0),
+        "available_trader_count": _safe_int(summary.get("available_trader_count")),
+        "held_action_count": _safe_int(summary.get("held_action_count")),
         "latest_plan_dir": str(summary.get("latest_plan_dir") or ""),
     }
 
@@ -954,24 +954,24 @@ def generate_held_action_score_report(
         )
 
     available_trader_count = sum(1 for row in per_trader.values() if str(row.get("status") or "") == "ok")
-    held_action_count = sum(int(row.get("held_action_count") or 0) for row in per_trader.values())
+    held_action_count = sum(_safe_int(row.get("held_action_count")) for row in per_trader.values())
     strong_semantics_count = sum(
-        int(((row.get("formal_action_semantics_summary") or {}).get("strong_semantics_count")) or 0)
+        _safe_int(_safe_dict(row.get("formal_action_semantics_summary")).get("strong_semantics_count"))
         for row in per_trader.values()
         if isinstance(row, dict)
     )
     strong_conflict_count = sum(
-        int(((row.get("formal_action_semantics_summary") or {}).get("strong_conflict_count")) or 0)
+        _safe_int(_safe_dict(row.get("formal_action_semantics_summary")).get("strong_conflict_count"))
         for row in per_trader.values()
         if isinstance(row, dict)
     )
     bridge_applied_count = sum(
-        int(((row.get("formal_action_semantics_summary") or {}).get("bridge_applied_count")) or 0)
+        _safe_int(_safe_dict(row.get("formal_action_semantics_summary")).get("bridge_applied_count"))
         for row in per_trader.values()
         if isinstance(row, dict)
     )
     sell_family_mismatch_count = sum(
-        int(((row.get("formal_action_semantics_summary") or {}).get("sell_family_mismatch_count")) or 0)
+        _safe_int(_safe_dict(row.get("formal_action_semantics_summary")).get("sell_family_mismatch_count"))
         for row in per_trader.values()
         if isinstance(row, dict)
     )
@@ -985,6 +985,9 @@ def generate_held_action_score_report(
         if date_dir is not None
         else ""
     )
+    shadow_model_payloads = _safe_dict(shadow_models.get("models"))
+    model_readiness_by_trader = _safe_dict(shadow_models.get("model_readiness_by_trader"))
+    fallback_reason_by_trader = _safe_dict(shadow_models.get("fallback_reason_by_trader"))
     report = {
         "schema_version": SCHEMA_VERSION,
         "status": status,
@@ -995,7 +998,7 @@ def generate_held_action_score_report(
         "rl_visibility": "readonly_candidate",
         "held_action_source_mode": str(
             training_meta.get("held_action_source_mode")
-            or (DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED if dict(shadow_models.get("models") or {}) else DEFAULT_HELD_ACTION_SOURCE_MODE_RULE)
+            or (DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED if shadow_model_payloads else DEFAULT_HELD_ACTION_SOURCE_MODE_RULE)
         ),
         "held_action_shadow_version_id": str(training_meta.get("held_action_shadow_version_id") or ""),
         "held_action_shadow_label_version": str(training_meta.get("held_action_shadow_label_version") or ""),
@@ -1003,10 +1006,10 @@ def generate_held_action_score_report(
         "held_action_shadow_trained_at": str(training_meta.get("held_action_shadow_trained_at") or ""),
         "held_action_shadow_status": str(training_meta.get("held_action_shadow_status") or ""),
         "held_action_shadow_model_load_status": str(shadow_models.get("status") or ""),
-        "held_action_shadow_loaded_trader_count": int(len(dict(shadow_models.get("models") or {}))),
-        "held_action_shadow_model_load_errors": dict(shadow_models.get("errors") or {}),
-        "held_action_model_readiness_by_trader": dict(shadow_models.get("model_readiness_by_trader") or {}),
-        "held_action_fallback_reason_by_trader": dict(shadow_models.get("fallback_reason_by_trader") or {}),
+        "held_action_shadow_loaded_trader_count": int(len(shadow_model_payloads)),
+        "held_action_shadow_model_load_errors": _safe_dict(shadow_models.get("errors")),
+        "held_action_model_readiness_by_trader": model_readiness_by_trader,
+        "held_action_fallback_reason_by_trader": fallback_reason_by_trader,
         "producer_task_type": resolved_producer_task_type,
         "producer_trace_id": resolved_producer_trace_id,
         "summary": {
@@ -1020,11 +1023,11 @@ def generate_held_action_score_report(
             "latest_plan_dir": latest_plan_dir,
             "held_action_source_mode": str(
                 training_meta.get("held_action_source_mode")
-                or (DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED if dict(shadow_models.get("models") or {}) else DEFAULT_HELD_ACTION_SOURCE_MODE_RULE)
+                or (DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED if shadow_model_payloads else DEFAULT_HELD_ACTION_SOURCE_MODE_RULE)
             ),
             "held_action_shadow_model_load_status": str(shadow_models.get("status") or ""),
-            "held_action_shadow_loaded_trader_count": int(len(dict(shadow_models.get("models") or {}))),
-            "held_action_model_readiness_by_trader": dict(shadow_models.get("model_readiness_by_trader") or {}),
+            "held_action_shadow_loaded_trader_count": int(len(shadow_model_payloads)),
+            "held_action_model_readiness_by_trader": model_readiness_by_trader,
             "formal_action_semantics_summary": {
                 "strong_semantics_count": int(strong_semantics_count),
                 "strong_conflict_count": int(strong_conflict_count),

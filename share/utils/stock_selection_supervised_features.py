@@ -45,8 +45,9 @@ def normalise_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
             return pd.DataFrame()
 
     try:
-        work.index = pd.to_datetime(work.index, errors="coerce").normalize()
-        work = work[~work.index.isna()]
+        normalized_index = pd.DatetimeIndex(pd.to_datetime(work.index, errors="coerce")).normalize()
+        work.index = normalized_index
+        work = work[~pd.Series(normalized_index.isna(), index=work.index).to_numpy()]
     except (TypeError, ValueError, KeyError, AttributeError):
         return pd.DataFrame()
 
@@ -284,8 +285,10 @@ def build_risk_adjusted_open_to_open_return_label(
     if win.empty:
         return float(y)
 
-    highs = pd.to_numeric(win.get("high"), errors="coerce").astype(float).tolist()
-    lows = pd.to_numeric(win.get("low"), errors="coerce").astype(float).tolist()
+    if "high" not in win.columns or "low" not in win.columns:
+        return float(y)
+    highs = pd.to_numeric(win["high"], errors="coerce").astype(float).tolist()
+    lows = pd.to_numeric(win["low"], errors="coerce").astype(float).tolist()
     max_dd = calc_max_intraday_drawdown(highs=highs, lows=lows)
     if max_dd is None:
         return float(y)
@@ -302,7 +305,7 @@ DEFAULT_LGBM_RANKER_LABEL_FAMILY_BY_TRADER: dict[str, str] = {
     "stable": "quality_guard_v2",
     "trend": "trend_retention_v2",
     "opportunistic": "asymmetric_offense_v2",
-    "explorer": "structural_repair_v1",
+    "explorer": "explorer_repair_horizon_confirmation_v1",
 }
 
 MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
@@ -349,12 +352,14 @@ MULTI_HORIZON_RANKER_LABEL_DEFAULTS: dict[str, dict[str, Any]] = {
         },
     },
     "explorer_repair_horizon_confirmation_v1": {
-        "return_horizon_weights": {"5d": 0.10, "10d": 0.30, "20d": 0.35, "60d": 0.25},
-        "drawdown_penalty_weights": {"20d": 0.55, "60d": 0.45},
-        "terminal_loss_penalty_weights": {"20d": 0.60, "60d": 0.40},
+        "return_horizon_weights": {"5d": 0.05, "10d": 0.35, "20d": 0.45, "60d": 0.15},
+        "drawdown_penalty_weights": {"10d": 0.15, "20d": 0.60, "60d": 0.25},
+        "terminal_loss_penalty_weights": {"10d": 0.15, "20d": 0.65, "60d": 0.20},
         "hard_risk_guards": {
-            "20d_return_floor": -0.04,
+            "10d_return_floor": -0.02,
+            "20d_return_floor": -0.02,
             "60d_return_floor": -0.08,
+            "10d_max_drawdown_ceiling": 0.16,
             "20d_max_drawdown_ceiling": 0.18,
             "60d_max_drawdown_ceiling": 0.28,
         },

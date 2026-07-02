@@ -126,8 +126,10 @@ def ensure_market_data_ready_for_range(
                     )
                 )
             try:
-                d.index = pd.to_datetime(d.index, errors="coerce").normalize()
-                d = d[~d.index.isna()]
+                normalized_index = pd.DatetimeIndex(pd.to_datetime(d.index, errors="coerce")).normalize()
+                d.index = normalized_index
+                valid_index_mask = [not bool(pd.isna(value)) for value in normalized_index]
+                d = d.loc[valid_index_mask]
             except (TypeError, ValueError):
                 pass
 

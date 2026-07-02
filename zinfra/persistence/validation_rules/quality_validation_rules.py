@@ -6,11 +6,8 @@
 from typing import Any
 
 from share.interfaces.i_unified_data_validation_service import ValidationRule
+from share.types import ValidationIssue, ValidationSeverity
 from share.types.validation_types import ValidationResult
-from zinfra.persistence.data_validation_framework import (
-    ValidationIssue,
-    ValidationSeverity,
-)
 
 
 class DuplicateRecordRule(ValidationRule):
@@ -21,7 +18,7 @@ class DuplicateRecordRule(ValidationRule):
 
     def validate(self, data: dict[str, Any]) -> ValidationResult:
         """验证重复记录"""
-        issues = []
+        issues: list[ValidationIssue] = []
 
         # 这里简化处理，实际应该处理DataFrame或列表数据
         # 当前只是示例实现
@@ -44,7 +41,7 @@ class OutlierDetectionRule(ValidationRule):
 
     def validate(self, data: dict[str, Any]) -> ValidationResult:
         """检测异常值"""
-        issues = []
+        issues: list[ValidationIssue] = []
 
         if self.field in data:
             value = data[self.field]

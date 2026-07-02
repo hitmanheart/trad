@@ -116,9 +116,9 @@ _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
 _FORMALIZED_REWARD_CANDIDATE_PACK_IDS = {
     "stable_reward_regression_v2",
-    "trend_reward_regression_v1",
+    "trend_reward_regression_v1_1",
     "opportunistic_reward_regression_v2a1",
-    "explorer_reward_regression_v1_1",
+    "explorer_reward_regression_v1_2",
 }
 
 upsert_active_training_task = _upsert_active_training_task
@@ -645,6 +645,9 @@ _build_plan_input_consistency_missing_window_payload = (
     _rl_training_schedule_audit_helpers._build_plan_input_consistency_missing_window_payload
 )
 _build_reward_candidate_pack_summary = _rl_training_schedule_audit_helpers._build_reward_candidate_pack_summary
+_validate_selected_schedule_entries_for_mode = (
+    _rl_training_schedule_audit_helpers._validate_selected_schedule_entries_for_mode
+)
 _count_loaded_vs_missing_symbols = _rl_training_schedule_audit_helpers._count_loaded_vs_missing_symbols
 _dedupe_keep_order = _rl_training_schedule_audit_helpers._dedupe_keep_order
 _ensure_latest_trading_plan_input_consistency = (

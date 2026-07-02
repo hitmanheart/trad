@@ -115,6 +115,23 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _safe_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _safe_float(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, int, float, bool)):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _artifact_paths(input_root: Path) -> dict[str, Path]:
     return {
         "review_case_pack": input_root / _RUNTIME_REVIEW_DIR / "review_case_pack_last.json",
@@ -162,17 +179,13 @@ def _select_training_post_eval_artifact(scene_artifacts: Mapping[str, Any]) -> t
 
 
 def _batch_request_purposes(batch_obj: Mapping[str, Any] | None) -> set[str]:
-    results = (
-        batch_obj.get("results_by_trader_type")
-        if isinstance(batch_obj, Mapping) and isinstance(batch_obj.get("results_by_trader_type"), dict)
-        else {}
-    )
+    results = _safe_dict(batch_obj.get("results_by_trader_type") if isinstance(batch_obj, Mapping) else None)
     purposes: set[str] = set()
     for node in results.values():
         if not isinstance(node, dict):
             continue
-        planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
-        meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
+        planned = _safe_dict(node.get("planned"))
+        meta = _safe_dict(planned.get("meta"))
         purpose = str(meta.get("request_purpose") or "").strip().lower()
         if purpose:
             purposes.add(purpose)
@@ -269,13 +282,16 @@ def _extract_metrics_compact(raw: object) -> dict[str, Any]:
 
 def _extract_delta_summary(*, left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    left_metrics = left.get("metrics") if isinstance(left.get("metrics"), dict) else {}
-    right_metrics = right.get("metrics") if isinstance(right.get("metrics"), dict) else {}
+    left_metrics = _safe_dict(left.get("metrics"))
+    right_metrics = _safe_dict(right.get("metrics"))
     for key, name in (("total_return", "delta_total_return"), ("sharpe_ratio", "delta_sharpe_ratio")):
         left_value = left_metrics.get(key)
         right_value = right_metrics.get(key)
         if _is_number(left_value) and _is_number(right_value):
-            out[name] = float(left_value) - float(right_value)
+            left_float = _safe_float(left_value)
+            right_float = _safe_float(right_value)
+            if left_float is not None and right_float is not None:
+                out[name] = left_float - right_float
     return out
 
 
@@ -301,10 +317,10 @@ def _build_offline_eval_compact(raw: object) -> dict[str, Any] | None:
     for trader_type, horizon_map in sorted(grouped.items()):
         selected_horizon = next((item for item in preferred_horizons if item in horizon_map), max(horizon_map))
         row = horizon_map.get(selected_horizon) or {}
-        baselines = row.get("baselines") if isinstance(row.get("baselines"), dict) else {}
-        candidate = row.get("candidate") if isinstance(row.get("candidate"), dict) else {}
-        equal_weight = baselines.get("equal_weight") if isinstance(baselines.get("equal_weight"), dict) else {}
-        governed = row.get("candidate_governed") if isinstance(row.get("candidate_governed"), dict) else {}
+        baselines = _safe_dict(row.get("baselines"))
+        candidate = _safe_dict(row.get("candidate"))
+        equal_weight = _safe_dict(baselines.get("equal_weight"))
+        governed = _safe_dict(row.get("candidate_governed"))
         compact_row: dict[str, Any] = {
             "horizon_used": selected_horizon,
             "window_start": str(row.get("window_start") or ""),
@@ -341,10 +357,10 @@ def _build_offline_eval_compact(raw: object) -> dict[str, Any] | None:
 def _build_promotion_evidence_compact(raw: object) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    recommendation = raw.get("recommendation") if isinstance(raw.get("recommendation"), dict) else {}
-    profitability_gate = raw.get("profitability_gate") if isinstance(raw.get("profitability_gate"), dict) else {}
-    execution_sanity = raw.get("execution_sanity") if isinstance(raw.get("execution_sanity"), dict) else {}
-    rows = raw.get("rows") if isinstance(raw.get("rows"), list) else []
+    recommendation = _safe_dict(raw.get("recommendation"))
+    profitability_gate = _safe_dict(raw.get("profitability_gate"))
+    execution_sanity = _safe_dict(raw.get("execution_sanity"))
+    rows = _safe_list(raw.get("rows"))
     compact_rows: list[dict[str, Any]] = []
     for item in rows:
         if not isinstance(item, dict):
@@ -369,15 +385,15 @@ def _build_promotion_evidence_compact(raw: object) -> dict[str, Any] | None:
             if _is_number(value):
                 compact_row[key] = value
         compact_rows.append(compact_row)
-    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
-    execution_summary = execution_sanity.get("summary") if isinstance(execution_sanity.get("summary"), dict) else {}
+    summary = _safe_dict(raw.get("summary"))
+    execution_summary = _safe_dict(execution_sanity.get("summary"))
     return {
         "generated_at": str(raw.get("generated_at") or ""),
         "recommendation": {
             "status": str(recommendation.get("status") or ""),
             "decision": str(recommendation.get("decision") or ""),
             "reason": str(recommendation.get("reason") or ""),
-            "blockers": [str(item) for item in (recommendation.get("blockers") or []) if str(item or "").strip()],
+            "blockers": [str(item) for item in _safe_list(recommendation.get("blockers")) if str(item or "").strip()],
         },
         "profitability_gate": {
             "status": str(profitability_gate.get("status") or ""),
@@ -388,7 +404,7 @@ def _build_promotion_evidence_compact(raw: object) -> dict[str, Any] | None:
             "orders_total": execution_summary.get("orders_total") if _is_number(execution_summary.get("orders_total")) else None,
             "orders_rejected": execution_summary.get("orders_rejected") if _is_number(execution_summary.get("orders_rejected")) else None,
             "cash_constrained_partial_fill": execution_summary.get("cash_constrained_partial_fill") if _is_number(execution_summary.get("cash_constrained_partial_fill")) else None,
-            "top_rejection_reason_categories": execution_summary.get("top_rejection_reason_categories") if isinstance(execution_summary.get("top_rejection_reason_categories"), list) else [],
+            "top_rejection_reason_categories": _safe_list(execution_summary.get("top_rejection_reason_categories")),
         },
         "summary": {
             "traders_total": summary.get("traders_total") if _is_number(summary.get("traders_total")) else None,
@@ -400,7 +416,8 @@ def _build_promotion_evidence_compact(raw: object) -> dict[str, Any] | None:
 
 
 def _build_formal_evidence_summary(*, input_root: Path) -> tuple[dict[str, Any], dict[str, str | None]]:
-    return build_formal_evidence_summary(input_root=input_root)
+    summary, sources = build_formal_evidence_summary(input_root=input_root)
+    return _safe_dict(summary), {str(key): value for key, value in sources.items()}
 
 
 def _build_scene_specific_checks(review_scene: str) -> list[str]:
@@ -437,12 +454,8 @@ def _build_analysis_request(as_of_date: str, review_scene: str) -> dict[str, Any
 
 
 def _build_rootcause_order(formal_evidence_summary: dict[str, Any]) -> list[str]:
-    profit_path = (
-        formal_evidence_summary.get("profit_path")
-        if isinstance(formal_evidence_summary.get("profit_path"), dict)
-        else {}
-    )
-    aggregate = profit_path.get("aggregate") if isinstance(profit_path.get("aggregate"), dict) else {}
+    profit_path = _safe_dict(formal_evidence_summary.get("profit_path"))
+    aggregate = _safe_dict(profit_path.get("aggregate"))
     order = ["formal_evaluation"]
     for key in (
         "upstream_selection_loss",
@@ -633,7 +646,7 @@ def _load_training_history_compact(path: Path) -> dict[str, Any] | None:
             return None
         compact_rows = []
         for trader, item in sorted(latest_by_trader.items()):
-            metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+            metadata = _safe_dict(item.get("metadata"))
             compact_rows.append(
                 {
                     "trader_type": trader,
@@ -659,22 +672,14 @@ def _load_training_batch_compact(path: Path) -> dict[str, Any] | None:
     payload = _select_preferred_formal_training_batch(path.parents[1], _try_read_json(path))
     if not isinstance(payload, dict):
         return None
-    results_by_trader = (
-        payload.get("results_by_trader_type")
-        if isinstance(payload.get("results_by_trader_type"), dict)
-        else {}
-    )
-    trader_types = [str(item) for item in list(payload.get("trader_types") or []) if str(item).strip()]
+    results_by_trader = _safe_dict(payload.get("results_by_trader_type"))
+    trader_types = [str(item) for item in _safe_list(payload.get("trader_types")) if str(item).strip()]
     completed_traders = [
         str(trader)
         for trader, node in results_by_trader.items()
         if isinstance(node, dict) and str(node.get("status") or "").strip().lower() == "done"
     ]
-    cloud_review = (
-        payload.get("cloud_review_training_post_eval")
-        if isinstance(payload.get("cloud_review_training_post_eval"), dict)
-        else {}
-    )
+    cloud_review = _safe_dict(payload.get("cloud_review_training_post_eval"))
     return {
         "status": str(payload.get("status") or ""),
         "batch_id": str(payload.get("batch_id") or ""),
@@ -683,7 +688,7 @@ def _load_training_batch_compact(path: Path) -> dict[str, Any] | None:
         "finished_at_utc": str(payload.get("finished_at_utc") or ""),
         "trader_types": trader_types,
         "completed_traders": completed_traders,
-        "cloud_review_training_post_eval": dict(cloud_review),
+        "cloud_review_training_post_eval": cloud_review,
         "_report_path": str(payload.get("_report_path") or path.as_posix()),
     }
 
@@ -701,7 +706,7 @@ def _infer_review_scene(
         return "paper_trading_window"
     if producer_task_type in {"rl_high_budget_training", "rl_manual_compat_training", "training_post_eval"}:
         return "training_post_eval"
-    case_meta = review_case_pack.get("case_meta") if isinstance(review_case_pack.get("case_meta"), dict) else {}
+    case_meta = _safe_dict(review_case_pack.get("case_meta"))
     source_lane = str(case_meta.get("source_lane") or "").strip().lower()
     if source_lane == "paper" and isinstance(scene_artifacts.get("paper_trading_last"), dict):
         return "paper_trading_window"
@@ -719,7 +724,7 @@ def _build_scene_metadata(
     scene_artifacts: dict[str, Any],
 ) -> dict[str, Any]:
     defaults = _SCENE_DEFAULTS.get(review_scene) or _SCENE_DEFAULTS["governance_case"]
-    case_meta = review_case_pack.get("case_meta") if isinstance(review_case_pack.get("case_meta"), dict) else {}
+    case_meta = _safe_dict(review_case_pack.get("case_meta"))
     source_lane = str(case_meta.get("source_lane") or "").strip().lower()
     evidence_level = str(defaults.get("evidence_level") or "mixed")
     if review_scene in {"governance_case", "live_plan_case", "live_trading_window"} and source_lane in {"real", "paper", "backfill", "replay"}:
@@ -734,20 +739,21 @@ def _build_scene_metadata(
 
     if review_scene == "training_post_eval":
         training_last, training_source_key = _select_training_post_eval_artifact(scene_artifacts)
-        training_history = scene_artifacts.get("training_history_latest") if isinstance(scene_artifacts.get("training_history_latest"), dict) else {}
+        training_history = _safe_dict(scene_artifacts.get("training_history_latest"))
         window_start = str(training_last.get("started_at_utc") or "")
         window_end = str(training_last.get("finished_at_utc") or as_of_date or "")
+        scene_paths = _safe_dict(scene_artifacts.get("_paths"))
         training_source_path = str(
             training_last.get("_report_path")
-            or (scene_artifacts.get("_paths") or {}).get(training_source_key)
+            or scene_paths.get(training_source_key)
             or ""
         )
         scene_context.update(
             {
                 "training_status": str(training_last.get("status") or ""),
                 "training_tool": str(training_last.get("tool") or "run_rl_training_from_schedule"),
-                "trader_types": list(training_last.get("trader_types") or []) if isinstance(training_last.get("trader_types"), list) else [],
-                "completed_traders": list(training_last.get("completed_traders") or []),
+                "trader_types": _safe_list(training_last.get("trader_types")),
+                "completed_traders": _safe_list(training_last.get("completed_traders")),
                 "training_report_path": training_source_path,
                 "training_review_target": {
                     "source_key": training_source_key,
@@ -757,23 +763,24 @@ def _build_scene_metadata(
                 },
             }
         )
-        model_context["latest_training_by_trader"] = training_history.get("latest_by_trader") if isinstance(training_history.get("latest_by_trader"), list) else []
+        model_context["latest_training_by_trader"] = _safe_list(training_history.get("latest_by_trader"))
     elif review_scene == "paper_trading_window":
-        paper_last = scene_artifacts.get("paper_trading_last") if isinstance(scene_artifacts.get("paper_trading_last"), dict) else {}
-        pae_last = scene_artifacts.get("paper_auto_evolution_last") if isinstance(scene_artifacts.get("paper_auto_evolution_last"), dict) else {}
+        paper_last = _safe_dict(scene_artifacts.get("paper_trading_last"))
+        pae_last = _safe_dict(scene_artifacts.get("paper_auto_evolution_last"))
+        scene_paths = _safe_dict(scene_artifacts.get("_paths"))
         window_start = str(paper_last.get("window_start") or "")
         window_end = str(paper_last.get("window_end") or as_of_date or "")
         scene_context.update(
             {
                 "paper_status": str(paper_last.get("status") or ""),
                 "paper_auto_evolution_status": str(pae_last.get("status") or ""),
-                "paper_trading_path": str((scene_artifacts.get("_paths") or {}).get("paper_trading_last") or ""),
-                "paper_auto_evolution_path": str((scene_artifacts.get("_paths") or {}).get("paper_auto_evolution_last") or ""),
+                "paper_trading_path": str(scene_paths.get("paper_trading_last") or ""),
+                "paper_auto_evolution_path": str(scene_paths.get("paper_auto_evolution_last") or ""),
             }
         )
     else:
         window_start = str(as_of_date or "")
-        scene_context["case_meta_path"] = str((scene_artifacts.get("_paths") or {}).get("review_case_pack") or "")
+        scene_context["case_meta_path"] = str(_safe_dict(scene_artifacts.get("_paths")).get("review_case_pack") or "")
 
     return {
         "review_scene": review_scene,
@@ -835,13 +842,15 @@ def generate_cloud_review_payload(
         if not isinstance(loaded.get(key), dict)
     ]
 
-    review_case_pack = loaded.get("review_case_pack") if isinstance(loaded.get("review_case_pack"), dict) else {}
-    case_meta = review_case_pack.get("case_meta") if isinstance(review_case_pack.get("case_meta"), dict) else {}
+    review_case_pack = _safe_dict(loaded.get("review_case_pack"))
+    review_memory = _safe_dict(loaded.get("review_memory"))
+    strategy_quality = _safe_dict(loaded.get("strategy_quality"))
+    case_meta = _safe_dict(review_case_pack.get("case_meta"))
     as_of_date = str(
         case_meta.get("as_of_date")
         or review_case_pack.get("as_of_date")
-        or ((loaded.get("review_memory") or {}) if isinstance(loaded.get("review_memory"), dict) else {}).get("as_of_date")
-        or ((loaded.get("strategy_quality") or {}) if isinstance(loaded.get("strategy_quality"), dict) else {}).get("as_of_date")
+        or review_memory.get("as_of_date")
+        or strategy_quality.get("as_of_date")
         or ""
     )
     normalized_requested_scene = _normalize_review_scene(review_scene)

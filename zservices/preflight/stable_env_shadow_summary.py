@@ -12,9 +12,13 @@ from typing import Any
 SCHEMA_VERSION = "stable_env_shadow_summary_v1"
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _safe_float(value: object) -> float | None:
     try:
-        if value is None:
+        if not isinstance(value, (str, bytes, int, float)):
             return None
         out = float(value)
         return out if math.isfinite(out) else None
@@ -67,8 +71,8 @@ def build_stable_env_shadow_summary(
     """Combine S1 breadth and S2 resonance as a read-only S3 environment hint."""
 
     market = _normalize_market_breadth_crosscheck(market_breadth_crosscheck)
-    resonance = dict(sector_resonance_shadow or {})
-    latest = resonance.get("latest") if isinstance(resonance.get("latest"), dict) else {}
+    resonance = _as_dict(sector_resonance_shadow)
+    latest = _as_dict(resonance.get("latest"))
     resonance_score = _safe_float(latest.get("sector_heat_resonance_score"))
     market_signal = str(market.get("crosscheck_signal") or "")
     health_state = str(market.get("health_state") or "")

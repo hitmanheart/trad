@@ -27,6 +27,18 @@ OUT_LAST_NAME = "distribution_risk_daily_snapshot_last.json"
 OUT_HISTORY_DIR_NAME = "distribution_risk_daily_snapshot_history"
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _dict_at(row: dict[str, Any], key: str) -> dict[str, Any]:
+    return _as_dict(row.get(key))
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -67,8 +79,10 @@ def _normalize_iso_date(value: object) -> str:
 
 
 def _normalize_score_100(value: object) -> float | None:
+    if value is None:
+        return None
     try:
-        score = float(value)
+        score = float(str(value).strip())
     except (TypeError, ValueError, OverflowError):
         return None
     if score != score:
@@ -138,8 +152,8 @@ def _select_best_window(
                 continue
             if not bool(payload.get("research_only", True)) or bool(payload.get("formal_use_allowed", False)):
                 continue
-            results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-            windows = results.get("windows") if isinstance(results.get("windows"), list) else []
+            results = _dict_at(payload, "results")
+            windows = _as_list(results.get("windows"))
             for window in windows:
                 if not isinstance(window, dict):
                     continue
@@ -171,9 +185,7 @@ def _select_best_window(
                     continue
                 if cand_trade_date < best_trade_date:
                     continue
-                candidate_rank = (
-                    int(candidate["source_rank"]) if candidate.get("source_rank") is not None else 999
-                )
+                candidate_rank = int(str(candidate.get("source_rank") or 999))
                 best_rank = int(best["source_rank"]) if best.get("source_rank") is not None else 999
                 if candidate_rank < best_rank:
                     best = candidate
@@ -247,8 +259,8 @@ def _select_best_windows(
                 continue
             if not bool(payload.get("research_only", True)) or bool(payload.get("formal_use_allowed", False)):
                 continue
-            results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-            windows = results.get("windows") if isinstance(results.get("windows"), list) else []
+            results = _dict_at(payload, "results")
+            windows = _as_list(results.get("windows"))
             for window in windows:
                 if not isinstance(window, dict):
                     continue
@@ -281,7 +293,7 @@ def _build_symbol_snapshot(
     source_mode: str,
     row: dict[str, Any],
 ) -> dict[str, Any]:
-    scores = row.get("structure_scores") if isinstance(row.get("structure_scores"), dict) else {}
+    scores = _dict_at(row, "structure_scores")
     raw_score = scores.get("distribution_risk_score")
     normalized_score = _normalize_score_100(raw_score)
     return {
@@ -339,7 +351,7 @@ def _build_snapshot_payload(
         }
 
     source_trade_date = str(selected.get("trade_date") or "")
-    symbol_rows = selected.get("symbol_rows") if isinstance(selected.get("symbol_rows"), dict) else {}
+    symbol_rows = _dict_at(selected, "symbol_rows")
     symbol_snapshot_map = {
         str(ts_code): _build_symbol_snapshot(
             as_of_date=source_trade_date,
@@ -366,7 +378,7 @@ def _build_snapshot_payload(
         "source_selection_policy": SOURCE_SELECTION_POLICY,
         "source_report": {
             "source_mode": str(selected.get("source_mode") or ""),
-            "report_path": str(Path(selected.get("report_path"))).replace("\\", "/"),
+            "report_path": str(Path(str(selected.get("report_path") or ""))).replace("\\", "/"),
             "report_generated_at": str(selected.get("report_generated_at") or ""),
             "report_run_id": str(selected.get("report_run_id") or ""),
             "source_trade_date": source_trade_date,

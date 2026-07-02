@@ -91,6 +91,10 @@ def _extract_watch_symbols(plan_payload: dict[str, Any] | None) -> list[str]:
     return out
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
 def generate_distribution_t_track_backfill(
     *,
     runtime_root: str | Path = DEFAULT_RUNTIME_ROOT,
@@ -136,17 +140,15 @@ def generate_distribution_t_track_backfill(
             seen_previous_open_days.add(previous_open_day)
             previous_open_days.append(previous_open_day)
 
-    snapshot_batch = generate_distribution_risk_daily_snapshot_batch(
-        input_root=runtime_root_path,
-        output_root=runtime_root_path,
-        as_of_dates=previous_open_days,
-        write=write,
+    snapshot_batch = _dict_or_empty(
+        generate_distribution_risk_daily_snapshot_batch(
+            input_root=runtime_root_path,
+            output_root=runtime_root_path,
+            as_of_dates=previous_open_days,
+            write=write,
+        )
     )
-    snapshot_payloads_by_date = (
-        snapshot_batch.get("payloads_by_date")
-        if isinstance(snapshot_batch.get("payloads_by_date"), dict)
-        else {}
-    )
+    snapshot_payloads_by_date = _dict_or_empty(snapshot_batch.get("payloads_by_date"))
     run_rows: list[dict[str, Any]] = []
     processed_plan_date_count = 0
     snapshot_ready_count = 0
@@ -175,27 +177,27 @@ def generate_distribution_t_track_backfill(
             continue
 
         watch_symbols = [str(item) for item in list(row.get("watch_symbols") or []) if str(item).strip()]
-        snapshot_payload = (
-            dict(snapshot_payloads_by_date.get(previous_open_day) or {})
-            if isinstance(snapshot_payloads_by_date.get(previous_open_day), dict)
-            else {}
+        snapshot_payload = _dict_or_empty(snapshot_payloads_by_date.get(previous_open_day))
+        fact_payload = _dict_or_empty(
+            generate_distribution_risk_fact_report(
+                input_root=runtime_root_path,
+                output_root=runtime_root_path,
+                as_of_date=previous_open_day,
+                watch_list_symbols=watch_symbols,
+                include_l2_second_stage_candidate_evidence=not bool(write),
+                write=write,
+            )
         )
-        fact_payload = generate_distribution_risk_fact_report(
-            input_root=runtime_root_path,
-            output_root=runtime_root_path,
-            as_of_date=previous_open_day,
-            watch_list_symbols=watch_symbols,
-            include_l2_second_stage_candidate_evidence=not bool(write),
-            write=write,
-        )
-        adjustment_payload = generate_distribution_t_track_plan_adjustment(
-            as_of_date=plan_date,
-            runtime_root=runtime_root_path,
-            plan_root=plan_root_path,
-            repo_root=repo_root_path,
-            watch_list_symbols=watch_symbols,
-            write=write,
-            history_keep=effective_history_keep,
+        adjustment_payload = _dict_or_empty(
+            generate_distribution_t_track_plan_adjustment(
+                as_of_date=plan_date,
+                runtime_root=runtime_root_path,
+                plan_root=plan_root_path,
+                repo_root=repo_root_path,
+                watch_list_symbols=watch_symbols,
+                write=write,
+                history_keep=effective_history_keep,
+            )
         )
         processed_plan_date_count += 1
         if str(snapshot_payload.get("status") or "") == "ready":
@@ -209,6 +211,12 @@ def generate_distribution_t_track_backfill(
             baseline_only_count += 1
         elif adjustment_status == "failed_closed_to_baseline":
             failed_closed_count += 1
+        adjustment_summary = _dict_or_empty(adjustment_payload.get("summary"))
+        plan_adjustment = _dict_or_empty(adjustment_payload.get("distribution_plan_adjustment"))
+        diff_summary = _dict_or_empty(plan_adjustment.get("diff_summary"))
+        no_adjustment_diagnostics = _dict_or_empty(diff_summary.get("no_adjustment_diagnostics"))
+        reason_codes_raw = no_adjustment_diagnostics.get("reason_codes")
+        no_adjustment_reason_codes = list(reason_codes_raw) if isinstance(reason_codes_raw, list) else []
         run_rows.append(
             {
                 "plan_date": plan_date,
@@ -217,21 +225,9 @@ def generate_distribution_t_track_backfill(
                 "snapshot_status": str(snapshot_payload.get("status") or ""),
                 "fact_status": str(fact_payload.get("status") or ""),
                 "adjustment_status": adjustment_status,
-                "adjusted_count": int(((adjustment_payload.get("summary") or {}) if isinstance(adjustment_payload.get("summary"), dict) else {}).get("adjusted_count") or 0),
-                "blocked_count": int(((adjustment_payload.get("summary") or {}) if isinstance(adjustment_payload.get("summary"), dict) else {}).get("blocked_count") or 0),
-                "no_adjustment_reason_codes": list(
-                    (
-                        (
-                            (
-                                ((adjustment_payload.get("distribution_plan_adjustment") or {}))
-                                if isinstance(adjustment_payload.get("distribution_plan_adjustment"), dict)
-                                else {}
-                            ).get("diff_summary")
-                            or {}
-                        ).get("no_adjustment_diagnostics", {})
-                    ).get("reason_codes")
-                    or []
-                ),
+                "adjusted_count": int(adjustment_summary.get("adjusted_count") or 0),
+                "blocked_count": int(adjustment_summary.get("blocked_count") or 0),
+                "no_adjustment_reason_codes": no_adjustment_reason_codes,
             }
         )
 

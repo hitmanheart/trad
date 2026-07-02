@@ -65,12 +65,22 @@ def _safe_float(value: object) -> float | None:
     try:
         if value is None:
             return None
+        if isinstance(value, str) and value == "":
+            return None
+        if not isinstance(value, (str, bytes, int, float)):
+            return None
         out = float(value)
         if pd.isna(out):
             return None
         return out
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _safe_dict(value: object) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    return {}
 
 
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -161,8 +171,8 @@ def _build_status_summary(
             returns: list[float] = []
             drawdowns: list[float] = []
             for row in status_rows:
-                forward = row.get("forward") if isinstance(row.get("forward"), dict) else {}
-                one = forward.get(hkey) if isinstance(forward.get(hkey), dict) else {}
+                forward = _safe_dict(row.get("forward"))
+                one = _safe_dict(forward.get(hkey))
                 f_ret = _safe_float(one.get("future_return"))
                 f_dd = _safe_float(one.get("future_max_drawdown"))
                 if f_ret is not None and f_dd is not None:
@@ -210,8 +220,8 @@ def _build_blocking_pair_samples_preview(
             status = str(row.get("theme_structure_status") or "")
             if status not in {lhs, rhs}:
                 continue
-            forward = row.get("forward") if isinstance(row.get("forward"), dict) else {}
-            one = forward.get(horizon_key) if isinstance(forward.get(horizon_key), dict) else {}
+            forward = _safe_dict(row.get("forward"))
+            one = _safe_dict(forward.get(horizon_key))
             f_ret = _safe_float(one.get("future_return"))
             f_dd = _safe_float(one.get("future_max_drawdown"))
             if f_ret is None or f_dd is None:
@@ -332,8 +342,10 @@ def generate_theme_structure_forward_validation(
         horizon_rows: dict[str, Any] = {}
         for horizon in horizon_values:
             hkey = str(int(horizon))
-            left = (((by_status.get(lhs) or {}).get("by_horizon") or {}).get(hkey) or {})
-            right = (((by_status.get(rhs) or {}).get("by_horizon") or {}).get(hkey) or {})
+            left_by_horizon = _safe_dict(_safe_dict(by_status.get(lhs)).get("by_horizon"))
+            right_by_horizon = _safe_dict(_safe_dict(by_status.get(rhs)).get("by_horizon"))
+            left = _safe_dict(left_by_horizon.get(hkey))
+            right = _safe_dict(right_by_horizon.get(hkey))
             lhs_n = int(left.get("sample_count") or 0)
             rhs_n = int(right.get("sample_count") or 0)
             min_required = int(horizon_sample_min.get(hkey, 0))
@@ -500,6 +512,9 @@ __all__ = [
     "DEFAULT_HISTORY_KEEP",
     "DEFAULT_HORIZONS",
     "DEFAULT_INDEX_DAILY_PATH",
+    "DEFAULT_INPUT_ROOT",
+    "DEFAULT_OUTPUT_ROOT",
+    "DEFAULT_RAW_ROOT",
     "DEFAULT_STATUS_PAIRS",
     "OUT_HISTORY_DIR_RELATIVE_PATH",
     "OUT_LAST_RELATIVE_PATH",

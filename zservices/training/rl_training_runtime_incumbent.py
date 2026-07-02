@@ -82,6 +82,38 @@ _DIAGNOSTIC_FALLBACK_REQUEST_PURPOSES = {
 }
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _safe_float_or_default(safe_float_fn: _SafeFloatFn, value: object, default: float) -> float:
+    resolved = safe_float_fn(value, default)
+    return float(resolved) if resolved is not None else float(default)
+
+
+def _safe_int_or_default(safe_int_fn: _SafeIntFn, value: object, default: int) -> int:
+    resolved = safe_int_fn(value, default)
+    return int(resolved) if resolved is not None else int(default)
+
+
+def _coerce_int_or_zero(value: object) -> int:
+    if not isinstance(value, (int, float, str, bytes, bytearray)):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _coerce_float_or_none(value: object) -> float | None:
+    if not isinstance(value, (int, float, str, bytes, bytearray)):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _signature_matches(candidate: dict[str, Any], required_signature: dict[str, Any] | None) -> bool:
     if not isinstance(required_signature, dict) or not required_signature:
         return True
@@ -265,14 +297,13 @@ def _merge_missing_summary_fields(base: dict[str, Any], supplement: dict[str, An
 def _extract_candidate_summary_from_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(manifest, dict):
         return {}
-    metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-    compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
-    promotion_decision = (
-        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
-    )
+    metrics = _dict_or_empty(manifest.get("metrics"))
+    compare = _dict_or_empty(metrics.get("compare"))
+    promotion_decision = _dict_or_empty(compare.get("promotion_decision"))
+    metadata = _dict_or_empty(manifest.get("metadata"))
     for candidate in (
         promotion_decision.get("challenger_compare_summary"),
-        (manifest.get("metadata") or {}).get("compare_summary") if isinstance(manifest.get("metadata"), dict) else {},
+        metadata.get("compare_summary"),
         compare.get("challenger_summary"),
     ):
         if isinstance(candidate, dict) and candidate:
@@ -283,28 +314,17 @@ def _extract_candidate_summary_from_manifest(manifest: dict[str, Any]) -> dict[s
 def _resolve_manifest_eval_window_days(manifest: dict[str, Any]) -> int:
     if not isinstance(manifest, dict):
         return 0
-    metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-    compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
-    promotion_decision = (
-        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
-    )
-    compare_window = (
-        promotion_decision.get("compare_window") if isinstance(promotion_decision.get("compare_window"), dict) else {}
-    )
-    curriculum = (
-        compare_window.get("curriculum_window_plan")
-        if isinstance(compare_window.get("curriculum_window_plan"), dict)
-        else {}
-    )
+    metrics = _dict_or_empty(manifest.get("metrics"))
+    compare = _dict_or_empty(metrics.get("compare"))
+    promotion_decision = _dict_or_empty(compare.get("promotion_decision"))
+    compare_window = _dict_or_empty(promotion_decision.get("compare_window"))
+    curriculum = _dict_or_empty(compare_window.get("curriculum_window_plan"))
     for raw in (
         curriculum.get("long_cycle_window_days"),
         compare_window.get("window_days"),
         manifest.get("window_days"),
     ):
-        try:
-            value = int(raw)
-        except (TypeError, ValueError, OverflowError):
-            value = 0
+        value = _coerce_int_or_zero(raw)
         if value > 0:
             return value
     return 0
@@ -324,16 +344,12 @@ def _build_band_summary_from_raw_windows(summary: dict[str, Any], *, window_key:
     member_days = _resolve_band_member_days(window_key)
     if not member_days:
         return {}
-    raw_summaries = (
-        summary.get("trader_window_eval_summaries")
-        if isinstance(summary.get("trader_window_eval_summaries"), dict)
-        else {}
-    )
-    member_nodes = [
-        raw_summaries.get(f"window_{int(day)}d")
-        for day in member_days
-        if isinstance(raw_summaries.get(f"window_{int(day)}d"), dict)
-    ]
+    raw_summaries = _dict_or_empty(summary.get("trader_window_eval_summaries"))
+    member_nodes: list[dict[str, Any]] = []
+    for day in member_days:
+        node = raw_summaries.get(f"window_{int(day)}d")
+        if isinstance(node, dict):
+            member_nodes.append(dict(node))
     if not member_nodes:
         return {}
     numeric_metric_keys = (
@@ -354,11 +370,11 @@ def _build_band_summary_from_raw_windows(summary: dict[str, Any], *, window_key:
         "status": "ready",
     }
     for metric_key in numeric_metric_keys:
-        values = [
-            float(node.get(metric_key))
-            for node in member_nodes
-            if isinstance(node.get(metric_key), (int, float))
-        ]
+        values: list[float] = []
+        for node in member_nodes:
+            raw_metric = node.get(metric_key)
+            if isinstance(raw_metric, (int, float)):
+                values.append(float(raw_metric))
         if values:
             out[metric_key] = float(sum(values) / float(len(values)))
     if isinstance(out.get("profitability_after_fee"), (int, float)):
@@ -378,16 +394,8 @@ def _backfill_window_profitability_fields_from_manifest(
 ) -> dict[str, Any]:
     del manifest
     out = dict(summary or {})
-    raw_windows = (
-        out.get("trader_window_eval_summaries")
-        if isinstance(out.get("trader_window_eval_summaries"), dict)
-        else {}
-    )
-    band_windows = (
-        out.get("trader_window_band_eval_summaries")
-        if isinstance(out.get("trader_window_band_eval_summaries"), dict)
-        else {}
-    )
+    raw_windows = _dict_or_empty(out.get("trader_window_eval_summaries"))
+    band_windows = _dict_or_empty(out.get("trader_window_band_eval_summaries"))
 
     def _ensure_fee_from_mean(node: dict[str, Any], *, source_prefix: str) -> dict[str, Any]:
         patched = dict(node or {})
@@ -432,7 +440,7 @@ def _backfill_window_profitability_fields_from_manifest(
             band_windows = patched_band
 
     if not isinstance(out.get("approx_window_profitability_after_fee_20d"), (int, float)):
-        band_20d = band_windows.get("band_20d") if isinstance(band_windows.get("band_20d"), dict) else {}
+        band_20d = _dict_or_empty(band_windows.get("band_20d"))
         profitability_after_fee = band_20d.get("profitability_after_fee")
         if isinstance(profitability_after_fee, (int, float)):
             out["approx_window_profitability_after_fee_20d"] = float(profitability_after_fee)
@@ -476,9 +484,10 @@ def _hydrate_incumbent_candidate(
     )
     if merged_summary:
         merged_summary = _backfill_window_profitability_fields_from_manifest(merged_summary, manifest=manifest)
-        eval_metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-        if isinstance(eval_metrics.get("eval"), dict):
-            merged_summary = _merge_missing_summary_fields(merged_summary, dict(eval_metrics.get("eval") or {}))
+        eval_metrics = _dict_or_empty(manifest.get("metrics"))
+        eval_summary = _dict_or_empty(eval_metrics.get("eval"))
+        if eval_summary:
+            merged_summary = _merge_missing_summary_fields(merged_summary, eval_summary)
         merged_summary = _normalize_rolling_20d_profitability_after_fee_summary(summary=merged_summary)
         out["summary"] = dict(merged_summary)
     if not str(out.get("trader_type") or "").strip():
@@ -503,11 +512,12 @@ def _resolve_incumbent_candidate(
 ) -> tuple[dict[str, Any] | None, str]:
     registry_path = build_incumbent_registry_path_fn(runtime_dir)
     registry = load_incumbent_registry_fn(registry_path)
-    incumbents = registry.get("incumbents") if isinstance(registry.get("incumbents"), dict) else {}
-    current = incumbents.get(str(trader_type)) if isinstance(incumbents.get(str(trader_type)), dict) else None
+    incumbents = _dict_or_empty(registry.get("incumbents"))
+    current_raw = incumbents.get(str(trader_type))
+    current = dict(current_raw) if isinstance(current_raw, dict) else None
     registry_rejection_reason = ""
     if isinstance(current, dict):
-        signature = current.get("signature") if isinstance(current.get("signature"), dict) else {}
+        signature = _dict_or_empty(current.get("signature"))
         signature_matches = _signature_matches(signature, required_signature)
         has_artifact_id = bool(str(current.get("artifact_id") or "").strip())
         formal_eligible = _incumbent_candidate_is_formal_eligible(
@@ -569,16 +579,13 @@ def _resolve_forced_continue_candidate(
     source = safe_str_fn(meta.get("force_continue_source")) or "forced_continue_artifact"
     manifest = read_json_dict_fn(Path(manifest_path)) if manifest_path else None
     signature = meta.get("force_continue_signature") if isinstance(meta.get("force_continue_signature"), dict) else {}
+    manifest_metadata = _dict_or_empty(manifest.get("metadata")) if isinstance(manifest, dict) else {}
     if not signature and isinstance(manifest, dict):
-        signature = (
-            ((manifest.get("metadata") or {}).get("model_compatibility_signature"))
-            if isinstance((manifest.get("metadata") or {}).get("model_compatibility_signature"), dict)
-            else {}
-        )
+        signature = _dict_or_empty(manifest_metadata.get("model_compatibility_signature"))
     if signature and not _signature_matches(dict(signature), required_signature):
         return None, "forced_continue_incompatible"
-    compare_meta = (manifest.get("metadata") or {}) if isinstance(manifest, dict) else {}
-    challenger_summary = _extract_candidate_summary_from_manifest(manifest or {})
+    compare_meta = manifest_metadata
+    challenger_summary = _extract_candidate_summary_from_manifest(manifest if isinstance(manifest, dict) else {})
     compare_score = compare_meta.get("compare_score") if compare_meta.get("compare_score") is not None else None
     candidate = {
             "artifact_id": str(artifact_id),
@@ -607,16 +614,16 @@ def _evaluate_bootstrap_incumbent_decision(
     safe_float_fn: _SafeFloatFn,
 ) -> dict[str, Any]:
     _ = training_mode
-    floor_profitability = safe_float_fn(meta.get("bootstrap_min_profitability"), -0.20)
-    floor_max_drawdown = safe_float_fn(meta.get("bootstrap_min_max_drawdown"), -0.35)
+    floor_profitability = _safe_float_or_default(safe_float_fn, meta.get("bootstrap_min_profitability"), -0.20)
+    floor_max_drawdown = _safe_float_or_default(safe_float_fn, meta.get("bootstrap_min_max_drawdown"), -0.35)
     require_evidence_gate = bool(meta.get("bootstrap_require_evidence_gate", True))
     floor = {
         "min_profitability": float(floor_profitability),
         "min_max_drawdown": float(floor_max_drawdown),
         "require_evidence_gate": bool(require_evidence_gate),
     }
-    profitability_mean = safe_float_fn(challenger_summary.get("profitability_mean"), 0.0)
-    max_drawdown_mean = safe_float_fn(challenger_summary.get("max_drawdown_mean"), 0.0)
+    profitability_mean = _safe_float_or_default(safe_float_fn, challenger_summary.get("profitability_mean"), 0.0)
+    max_drawdown_mean = _safe_float_or_default(safe_float_fn, challenger_summary.get("max_drawdown_mean"), 0.0)
     evidence_passed = bool((evidence_gate or {}).get("passed"))
     summary = {
         "profitability_mean": float(profitability_mean),
@@ -660,16 +667,11 @@ def _should_replace_bootstrap_incumbent(
 ) -> bool:
     if not isinstance(existing_bootstrap_candidate, dict):
         return True
-    existing_signature = (
-        existing_bootstrap_candidate.get("signature")
-        if isinstance(existing_bootstrap_candidate.get("signature"), dict)
-        else {}
-    )
+    existing_signature = _dict_or_empty(existing_bootstrap_candidate.get("signature"))
     if not _signature_matches(existing_signature, required_signature):
         return True
-    try:
-        existing_score = float(existing_bootstrap_candidate.get("compare_score"))
-    except (TypeError, ValueError, OverflowError):
+    existing_score = _coerce_float_or_none(existing_bootstrap_candidate.get("compare_score"))
+    if existing_score is None:
         return True
     return float(challenger_compare_score) >= float(existing_score)
 
@@ -693,27 +695,43 @@ def _resolve_shadow_reset_policy(
 ) -> dict[str, Any]:
     enabled = bool(meta.get("shadow_reset_enabled", False))
     forced = bool(meta.get("force_shadow_reset_candidate", False))
-    min_spacing_runs = max(1, safe_int_fn(meta.get("shadow_reset_min_spacing_runs"), 4))
-    no_promotion_threshold = max(1, safe_int_fn(meta.get("shadow_reset_trigger_no_promotion_streak"), 4))
-    regression_threshold = max(1, safe_int_fn(meta.get("shadow_reset_trigger_regression_streak"), 2))
-    quality_fail_threshold = max(1, safe_int_fn(meta.get("shadow_reset_trigger_quality_fail_streak"), 2))
+    min_spacing_runs = max(1, _safe_int_or_default(safe_int_fn, meta.get("shadow_reset_min_spacing_runs"), 4))
+    no_promotion_threshold = max(
+        1,
+        _safe_int_or_default(safe_int_fn, meta.get("shadow_reset_trigger_no_promotion_streak"), 4),
+    )
+    regression_threshold = max(1, _safe_int_or_default(safe_int_fn, meta.get("shadow_reset_trigger_regression_streak"), 2))
+    quality_fail_threshold = max(
+        1,
+        _safe_int_or_default(safe_int_fn, meta.get("shadow_reset_trigger_quality_fail_streak"), 2),
+    )
     fine_symbol_overlap_min = clamp_unit_float_fn(meta.get("shadow_reset_trigger_fine_symbol_overlap_min"), 0.35)
 
     history = filter_history_by_trader_fn(load_history_entries_fn(history_path), trader_type)
     no_promotion_streak = count_recent_streak_fn(
         history,
-        predicate=lambda row: not bool(((row.get("metadata") or {}).get("promotion_decision") or {}).get("promoted")),
+        predicate=lambda row: not bool(
+            _dict_or_empty(_dict_or_empty(row.get("metadata")).get("promotion_decision")).get("promoted")
+        ),
     )
     quality_fail_streak = count_recent_streak_fn(
         history,
-        predicate=lambda row: not bool(((row.get("metadata") or {}).get("compare_summary") or {}).get("quality_gate_passed")),
+        predicate=lambda row: not bool(
+            _dict_or_empty(_dict_or_empty(row.get("metadata")).get("compare_summary")).get("quality_gate_passed")
+        ),
     )
     regression_streak = count_recent_streak_fn(
         history,
         predicate=lambda row: (
-            safe_float_fn((((row.get("metadata") or {}).get("promotion_decision") or {}).get("score_improvement")), 0.0)
+            _safe_float_or_default(
+                safe_float_fn,
+                _dict_or_empty(_dict_or_empty(row.get("metadata")).get("promotion_decision")).get("score_improvement"),
+                0.0,
+            )
             < 0.0
-            or str((((row.get("metadata") or {}).get("promotion_decision") or {}).get("reason")) or "").strip()
+            or str(
+                _dict_or_empty(_dict_or_empty(row.get("metadata")).get("promotion_decision")).get("reason") or ""
+            ).strip()
             in {
                 "challenger_quality_gate_failed",
                 "challenger_evidence_gate_failed",
@@ -725,18 +743,15 @@ def _resolve_shadow_reset_policy(
 
     runs_since_last_shadow = 10**9
     for idx, row in enumerate(reversed(history), start=1):
-        tmode = str(((row.get("metadata") or {}).get("training_mode")) or "").strip()
+        tmode = str(_dict_or_empty(row.get("metadata")).get("training_mode") or "").strip()
         if tmode == "shadow_reset_candidate":
             runs_since_last_shadow = int(idx - 1)
             break
 
-    incumbent_manifest_path = str((incumbent_candidate or {}).get("manifest_path") or "").strip()
+    incumbent_manifest_path = str(_dict_or_empty(incumbent_candidate).get("manifest_path") or "").strip()
     incumbent_manifest = read_json_dict_fn(Path(incumbent_manifest_path)) if incumbent_manifest_path else None
-    incumbent_selection_path = (
-        str(((incumbent_manifest or {}).get("metadata") or {}).get("selection_artifact_path") or "").strip()
-        if isinstance(incumbent_manifest, dict)
-        else ""
-    )
+    incumbent_manifest_metadata = _dict_or_empty(incumbent_manifest.get("metadata")) if isinstance(incumbent_manifest, dict) else {}
+    incumbent_selection_path = str(incumbent_manifest_metadata.get("selection_artifact_path") or "").strip()
     incumbent_fine_symbols = load_selection_symbols_from_artifact_fn(incumbent_selection_path, key="fine_symbols")
     fine_symbol_overlap_ratio = compute_symbol_set_overlap_ratio_fn(list(current_fine_symbols), list(incumbent_fine_symbols))
 

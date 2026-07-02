@@ -53,6 +53,8 @@ def _safe_float(x: object) -> float | None:
     try:
         if x is None:
             return None
+        if not isinstance(x, int | float | str):
+            return None
         return float(x)
     except (TypeError, ValueError):
         return None
@@ -62,9 +64,19 @@ def _safe_int(x: object) -> int | None:
     try:
         if x is None:
             return None
+        if not isinstance(x, int | float | str):
+            return None
         return int(x)
     except (TypeError, ValueError):
         return None
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def _try_compute_recent_plan_coverage(
@@ -188,15 +200,15 @@ def generate_paper_trading_feedback_report(
         return base
 
     paper_status = str(paper_last.get("status") or "")
-    reasons = paper_last.get("reasons") if isinstance(paper_last.get("reasons"), list) else []
+    reasons = _as_list(paper_last.get("reasons"))
     window_end = str(paper_last.get("window_end") or "").strip() or None
     window_start = str(paper_last.get("window_start") or "").strip() or None
 
-    result = paper_last.get("result") if isinstance(paper_last.get("result"), dict) else {}
-    mb = result.get("metrics_basic") if isinstance(result.get("metrics_basic"), dict) else {}
-    mp = result.get("metrics_periodic") if isinstance(result.get("metrics_periodic"), dict) else {}
+    result = _as_dict(paper_last.get("result"))
+    mb = _as_dict(result.get("metrics_basic"))
+    mp = _as_dict(result.get("metrics_periodic"))
 
-    ph = result.get("portfolio_history")
+    ph = _as_list(result.get("portfolio_history"))
     portfolio_days = int(len(ph) - 1) if isinstance(ph, list) and len(ph) >= 2 else 0
 
     plan_cov = _safe_float(paper_last.get("plan_coverage_ratio"))
@@ -204,18 +216,10 @@ def generate_paper_trading_feedback_report(
     plan_present = _safe_int(paper_last.get("plan_days_present"))
     plan_missing_cnt = _safe_int(paper_last.get("plan_missing_days_count"))
     universe_size = _safe_int(paper_last.get("universe_size"))
-    plan_root = None
-    epoch_reset_day = None
-    try:
-        inputs = paper_last.get("inputs") if isinstance(paper_last.get("inputs"), dict) else {}
-        plan_root = str(inputs.get("plan_root") or "").strip() or None
-    except (AttributeError, TypeError, ValueError):
-        plan_root = None
-    try:
-        epoch = paper_last.get("epoch") if isinstance(paper_last.get("epoch"), dict) else {}
-        epoch_reset_day = str(epoch.get("reset_day") or "").strip() or None
-    except (AttributeError, TypeError, ValueError):
-        epoch_reset_day = None
+    inputs = _as_dict(paper_last.get("inputs"))
+    plan_root = str(inputs.get("plan_root") or "").strip() or None
+    epoch = _as_dict(paper_last.get("epoch"))
+    epoch_reset_day = str(epoch.get("reset_day") or "").strip() or None
 
     gate_cfg = load_paper_feedback_gate_config()
     min_portfolio_days = int(gate_cfg.get("min_portfolio_days", 20) or 20)
@@ -226,7 +230,7 @@ def generate_paper_trading_feedback_report(
         else "paper_trading_window"
     )
 
-    mb_success = bool(mb.get("success")) if isinstance(mb, dict) else False
+    mb_success = bool(mb.get("success"))
 
     # Status mapping (facts-only, but avoid false blocking):
     # - "partial_data" is common when some symbols are dropped due to missing market data,
@@ -272,19 +276,19 @@ def generate_paper_trading_feedback_report(
 
     # Keep only a stable, small subset for governance consumption.
     base["metrics_basic"] = {
-        "success": bool(mb.get("success")) if isinstance(mb, dict) else False,
-        "reason": str(mb.get("reason") or "") if isinstance(mb, dict) else "",
-        "total_return": _safe_float(mb.get("total_return") if isinstance(mb, dict) else None),
-        "sharpe_ratio": _safe_float(mb.get("sharpe_ratio") if isinstance(mb, dict) else None),
-        "max_drawdown": _safe_float(mb.get("max_drawdown") if isinstance(mb, dict) else None),
-        "win_rate": _safe_float(mb.get("win_rate") if isinstance(mb, dict) else None),
-        "profit_factor": _safe_float(mb.get("profit_factor") if isinstance(mb, dict) else None),
-        "volatility": _safe_float(mb.get("volatility") if isinstance(mb, dict) else None),
+        "success": bool(mb.get("success")),
+        "reason": str(mb.get("reason") or ""),
+        "total_return": _safe_float(mb.get("total_return")),
+        "sharpe_ratio": _safe_float(mb.get("sharpe_ratio")),
+        "max_drawdown": _safe_float(mb.get("max_drawdown")),
+        "win_rate": _safe_float(mb.get("win_rate")),
+        "profit_factor": _safe_float(mb.get("profit_factor")),
+        "volatility": _safe_float(mb.get("volatility")),
         "portfolio_days": int(portfolio_days),
     }
 
-    weekly = mp.get("weekly") if isinstance(mp.get("weekly"), dict) else {}
-    monthly = mp.get("monthly") if isinstance(mp.get("monthly"), dict) else {}
+    weekly = _as_dict(mp.get("weekly"))
+    monthly = _as_dict(mp.get("monthly"))
     base["metrics_periodic_summary"] = {
         "weekly": {
             "latest_period_return": _safe_float(weekly.get("latest_period_return")),
@@ -305,8 +309,8 @@ def generate_paper_trading_feedback_report(
         "portfolio_days_ready": bool(portfolio_days >= min_portfolio_days),
         "blocker_source": str(blocker_source),
         "plan_coverage_ratio": plan_cov,
-        "total_return": _safe_float(base["metrics_basic"].get("total_return")),
-        "max_drawdown_abs": abs(float(base["metrics_basic"].get("max_drawdown") or 0.0)),
+        "total_return": _safe_float(_as_dict(base["metrics_basic"]).get("total_return")),
+        "max_drawdown_abs": abs(float(_as_dict(base["metrics_basic"]).get("max_drawdown") or 0.0)),
     }
 
     recent = _try_compute_recent_plan_coverage(

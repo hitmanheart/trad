@@ -5,6 +5,7 @@
 # 文件职责：验证 zinfra 接口层开放数据载荷类型收窄为 object 后保持契约清晰。
 
 import inspect
+from typing import cast
 
 from zinfra.interfaces.i_data_integrity_service import IntegrityReport
 from zinfra.interfaces.i_data_manager import IDataManager
@@ -28,4 +29,7 @@ def test_i_data_manager_validation_contract_is_explicit() -> None:
 
 
 def test_integrity_report_validation_results_uses_object_contract() -> None:
-    assert inspect.signature(IntegrityReport.validation_results.fget).return_annotation is object
+    validation_results = cast(property, IntegrityReport.validation_results)
+
+    assert validation_results.fget is not None
+    assert inspect.signature(validation_results.fget).return_annotation is object

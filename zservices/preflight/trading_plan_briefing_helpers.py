@@ -27,19 +27,19 @@ RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
 )
 
 
+def _safe_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _safe_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
 def build_upstream_selection_repair_priority_summary(rootcause: JsonDict | None) -> JsonDict:
-    quality_section = (
-        rootcause.get("quality_section")
-        if isinstance(rootcause, dict) and isinstance(rootcause.get("quality_section"), dict)
-        else {}
-    )
-    priority = (
-        quality_section.get("upstream_selection_repair_priority")
-        if isinstance(quality_section.get("upstream_selection_repair_priority"), dict)
-        else {}
-    )
+    quality_section = _safe_dict(_safe_dict(rootcause).get("quality_section"))
+    priority = _safe_dict(quality_section.get("upstream_selection_repair_priority"))
     if priority:
-        rows = priority.get("priority_rows") if isinstance(priority.get("priority_rows"), list) else []
+        rows = _safe_list(priority.get("priority_rows"))
         return {
             "status": str(priority.get("status") or "ready"),
             "summary_line": str(priority.get("summary_line") or ""),
@@ -48,7 +48,7 @@ def build_upstream_selection_repair_priority_summary(rootcause: JsonDict | None)
                 {
                     "trader_type": str(row.get("trader_type") or ""),
                     "priority_tier": str(row.get("priority_tier") or ""),
-                    "blocking_horizons": list(row.get("blocking_horizons") or []),
+                    "blocking_horizons": _safe_list(row.get("blocking_horizons")),
                     "tail_negative_signal_count": int(row.get("tail_negative_signal_count") or 0),
                     "tail_negative_weeks": int(row.get("tail_negative_weeks") or 0),
                     "avg_tail_cand_minus_eq_ret": row.get("avg_tail_cand_minus_eq_ret"),
@@ -57,11 +57,7 @@ def build_upstream_selection_repair_priority_summary(rootcause: JsonDict | None)
                     "money_first_status": str(row.get("money_first_status") or ""),
                     "reason": str(row.get("reason") or ""),
                     "next_focus": str(row.get("next_focus") or ""),
-                    "best_regime_hint": (
-                        dict(row.get("best_regime_hint") or {})
-                        if isinstance(row.get("best_regime_hint"), dict)
-                        else {}
-                    ),
+                    "best_regime_hint": _safe_dict(row.get("best_regime_hint")),
                 }
                 for row in rows[:4]
                 if isinstance(row, dict)
@@ -267,11 +263,7 @@ def build_market_breadth_crosscheck_brief(
             "no_behavior_change": True,
             "usage_boundary": "trading_plan_brief_readonly_display_only",
         }
-    crosscheck = (
-        market_breadth.get("market_state_crosscheck")
-        if isinstance(market_breadth.get("market_state_crosscheck"), dict)
-        else {}
-    )
+    crosscheck = _safe_dict(market_breadth.get("market_state_crosscheck"))
     return {
         "status": str(crosscheck.get("status") or market_breadth.get("status") or ""),
         "reason": str(market_breadth.get("reason") or ""),
@@ -323,22 +315,18 @@ def build_orders_summary(orders: list[JsonDict], trading_plan: JsonDict) -> Json
 
 
 def build_team_weights(plan_payload: JsonDict) -> JsonDict:
-    diagnostics = plan_payload.get("diagnostics") if isinstance(plan_payload.get("diagnostics"), dict) else {}
-    seat_budget = diagnostics.get("team_seat_budget") if isinstance(diagnostics.get("team_seat_budget"), dict) else {}
-    seats = seat_budget.get("seats") if isinstance(seat_budget.get("seats"), dict) else {}
-    market_suggestion = (
-        diagnostics.get("market_env_trader_suggestion")
-        if isinstance(diagnostics.get("market_env_trader_suggestion"), dict)
-        else {}
-    )
-    suggestions = market_suggestion.get("suggestions") if isinstance(market_suggestion.get("suggestions"), dict) else {}
-    team_gate = diagnostics.get("team_gate") if isinstance(diagnostics.get("team_gate"), dict) else {}
-    market_env_bias = team_gate.get("market_env_bias") if isinstance(team_gate.get("market_env_bias"), dict) else {}
-    weights_by_trader = team_gate.get("weights_by_trader") if isinstance(team_gate.get("weights_by_trader"), dict) else {}
+    diagnostics = _safe_dict(plan_payload.get("diagnostics"))
+    seat_budget = _safe_dict(diagnostics.get("team_seat_budget"))
+    seats = _safe_dict(seat_budget.get("seats"))
+    market_suggestion = _safe_dict(diagnostics.get("market_env_trader_suggestion"))
+    suggestions = _safe_dict(market_suggestion.get("suggestions"))
+    team_gate = _safe_dict(diagnostics.get("team_gate"))
+    market_env_bias = _safe_dict(team_gate.get("market_env_bias"))
+    weights_by_trader = _safe_dict(team_gate.get("weights_by_trader"))
     out: JsonDict = {}
     for trader, seat in seats.items():
-        seat_dict = seat if isinstance(seat, dict) else {}
-        sug = suggestions.get(trader) if isinstance(suggestions.get(trader), dict) else {}
+        seat_dict = _safe_dict(seat)
+        sug = _safe_dict(suggestions.get(trader))
         out[str(trader)] = {
             "nav_target_ratio": float(seat_dict.get("nav_target_ratio") or 0.0),
             "max_gross_exposure": float(seat_dict.get("max_gross_exposure") or 0.0),
@@ -393,23 +381,14 @@ def build_active_experience_warnings(review_memory: JsonDict | None) -> list[Jso
 def build_position_sizing_posterior_brief(posterior: JsonDict | None) -> JsonDict:
     if not isinstance(posterior, dict):
         return {"status": "missing"}
-    diagnostics = posterior.get("diagnostics") if isinstance(posterior.get("diagnostics"), dict) else {}
-    governed = posterior.get("governed") if isinstance(posterior.get("governed"), dict) else {}
-    trader_credibility = (
-        governed.get("trader_credibility_summary")
-        if isinstance(governed.get("trader_credibility_summary"), dict)
-        else {}
-    )
-    regime_credibility = (
-        governed.get("regime_conditional_credibility")
-        if isinstance(governed.get("regime_conditional_credibility"), dict)
-        else {}
-    )
-    rebalance_thresholds = (
-        governed.get("rebalance_evidence_thresholds")
-        if isinstance(governed.get("rebalance_evidence_thresholds"), dict)
-        else {}
-    )
+    diagnostics = _safe_dict(posterior.get("diagnostics"))
+    governed = _safe_dict(posterior.get("governed"))
+    trader_credibility = _safe_dict(governed.get("trader_credibility_summary"))
+    regime_credibility = _safe_dict(governed.get("regime_conditional_credibility"))
+    rebalance_thresholds = _safe_dict(governed.get("rebalance_evidence_thresholds"))
+    governed_diagnostics = _safe_dict(governed.get("diagnostics"))
+    insufficient_windows = _safe_list(governed_diagnostics.get("insufficient_windows"))
+    by_regime = _safe_dict(regime_credibility.get("by_regime"))
     return {
         "status": str(diagnostics.get("status") or ""),
         "reason": str(diagnostics.get("reason") or ""),
@@ -417,22 +396,16 @@ def build_position_sizing_posterior_brief(posterior: JsonDict | None) -> JsonDic
         "ready_for_governed_enforce": bool(diagnostics.get("ready_for_governed_enforce")),
         "windows_used": int(diagnostics.get("windows_used") or 0),
         "traders_ready_count": int(diagnostics.get("traders_ready_count") or 0),
-        "min_windows_per_trader": int(trader_credibility.get("min_windows_per_trader") or 0)
-        if isinstance(trader_credibility, dict)
-        else 0,
+        "min_windows_per_trader": int(trader_credibility.get("min_windows_per_trader") or 0),
         "insufficient_windows_sample": [
             str(item or "")
-            for item in ((governed.get("diagnostics") or {}).get("insufficient_windows") or [])[:8]
+            for item in insufficient_windows[:8]
             if str(item or "")
-        ]
-        if isinstance(governed.get("diagnostics"), dict)
-        else [],
+        ],
         "trader_credibility_summary": trader_credibility,
         "regime_conditional_credibility": {
             "status": str(regime_credibility.get("status") or ""),
-            "regime_count": len(regime_credibility.get("by_regime") or {})
-            if isinstance(regime_credibility.get("by_regime"), dict)
-            else 0,
+            "regime_count": len(by_regime),
             "policy": str(regime_credibility.get("policy") or ""),
         },
         "rebalance_evidence_thresholds": {
@@ -451,12 +424,10 @@ def build_structure_intent_research_summary(report: JsonDict | None) -> JsonDict
             "formal_use_allowed": False,
             "usage_boundary": "trading_plan_brief_readonly_display_only",
         }
-    results = report.get("results") if isinstance(report.get("results"), dict) else {}
-    score_acceptance = (
-        results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
-    )
-    score_rows = score_acceptance.get("score_rows") if isinstance(score_acceptance.get("score_rows"), dict) else {}
-    artifacts = report.get("artifacts") if isinstance(report.get("artifacts"), dict) else {}
+    results = _safe_dict(report.get("results"))
+    score_acceptance = _safe_dict(results.get("score_acceptance_read"))
+    score_rows = _safe_dict(score_acceptance.get("score_rows"))
+    artifacts = _safe_dict(report.get("artifacts"))
     summary_rows: dict[str, JsonDict] = {}
     for score_name in (
         "pullback_quality",
@@ -464,7 +435,7 @@ def build_structure_intent_research_summary(report: JsonDict | None) -> JsonDict
         "distribution_risk_score",
         "breakdown_risk_score",
     ):
-        row = score_rows.get(score_name) if isinstance(score_rows.get(score_name), dict) else {}
+        row = _safe_dict(score_rows.get(score_name))
         summary_rows[score_name] = {
             "high_bucket_sample_count": int(row.get("high_bucket_sample_count") or 0),
             "very_low_bucket_sample_count": int(row.get("very_low_bucket_sample_count") or 0),
@@ -482,7 +453,7 @@ def build_structure_intent_research_summary(report: JsonDict | None) -> JsonDict
         "window_count_ready": int(results.get("window_count_ready") or 0),
         "window_count_requested": int(results.get("window_count_requested") or 0),
         "coverage_ratio": report.get("coverage_ratio"),
-        "missing_required_features": list(report.get("missing_required_features") or []),
+        "missing_required_features": _safe_list(report.get("missing_required_features")),
         "quality_status": str(
             report.get("quality_status")
             or ("ready" if bool(score_acceptance.get("phase1c_allowed", False)) else "degraded")
@@ -512,12 +483,8 @@ def build_theme_structure_brief(report: JsonDict | None) -> JsonDict:
             "formal_use_allowed": False,
             "usage_boundary": "trading_plan_brief_readonly_display_only",
         }
-    preview = (
-        report.get("theme_structure_brief_preview")
-        if isinstance(report.get("theme_structure_brief_preview"), dict)
-        else {}
-    )
-    themes = list(preview.get("themes") or [])
+    preview = _safe_dict(report.get("theme_structure_brief_preview"))
+    themes = _safe_list(preview.get("themes"))
     return {
         "schema_version": str(preview.get("schema_version") or ""),
         "status": str(preview.get("status") or str(report.get("status") or "")),
@@ -534,13 +501,9 @@ def build_theme_structure_brief(report: JsonDict | None) -> JsonDict:
         "themes": themes,
         "theme_count": int(len(themes)),
         "confidence": str(preview.get("confidence") or report.get("theme_structure_confidence") or ""),
-        "evidence": dict(preview.get("evidence") or {}) if isinstance(preview.get("evidence"), dict) else {},
-        "risk_flags": [str(x) for x in list(preview.get("risk_flags") or []) if str(x or "").strip()],
-        "input_data_freshness": (
-            dict(preview.get("input_data_freshness") or {})
-            if isinstance(preview.get("input_data_freshness"), dict)
-            else {}
-        ),
+        "evidence": _safe_dict(preview.get("evidence")),
+        "risk_flags": [str(x) for x in _safe_list(preview.get("risk_flags")) if str(x or "").strip()],
+        "input_data_freshness": _safe_dict(preview.get("input_data_freshness")),
         "member_window_segment": str(report.get("member_window_segment") or ""),
         "member_snapshot_anchor_date": str(report.get("member_snapshot_anchor_date") or ""),
         "member_lookahead_risk": str(report.get("member_lookahead_risk") or ""),

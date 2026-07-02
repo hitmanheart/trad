@@ -7,11 +7,13 @@
 from __future__ import annotations
 
 from zui.pages.profit_path_diagnostics_page import _SOURCE_LABELS as PROFIT_PATH_SOURCE_LABELS
-from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
-    _LEARNING_INTENT_SOURCE_LABELS as TRADING_PLAN_SOURCE_LABELS,
+from zui.pages.trading_plan_page import (
+    _get_learning_intent_source_labels,
     _humanize_position_sizing_mode,
 )
 from zui.services.system_tools_data_service import _LEARNING_INTENT_SOURCE_LABELS_MINIMAL
+
+TRADING_PLAN_SOURCE_LABELS = _get_learning_intent_source_labels()
 
 
 def test_learning_intent_source_labels_stay_aligned_across_ui_surfaces() -> None:

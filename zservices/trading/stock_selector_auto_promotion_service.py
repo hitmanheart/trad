@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +30,16 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _safe_date(value: str | None) -> datetime.date | None:
+def _dict_at(row: dict[str, Any], key: str) -> dict[str, Any]:
+    value = row.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _list_of_str(value: object) -> list[str]:
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def _safe_date(value: str | None) -> date | None:
     raw = str(value or "").strip()
     if not raw:
         return None
@@ -61,8 +70,8 @@ def _successful_models(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def _extract_model_basenames(entry: dict[str, Any] | None) -> set[str]:
     if not isinstance(entry, dict):
         return set()
-    cfg = entry.get("config") if isinstance(entry.get("config"), dict) else {}
-    raw_paths = cfg.get("lgbm_ranker_model_paths") if isinstance(cfg.get("lgbm_ranker_model_paths"), dict) else {}
+    cfg = _dict_at(entry, "config")
+    raw_paths = _dict_at(cfg, "lgbm_ranker_model_paths")
     keep: set[str] = set()
     for path in raw_paths.values():
         name = Path(str(path or "")).name
@@ -198,8 +207,8 @@ def auto_promote_stock_selector_manifest(
             manifest_path=str(manifest_path or ""),
             note="weekly_auto_promotion",
         )
-        before_meta = current_before.get("metadata") if isinstance(current_before.get("metadata"), dict) else {}
-        after_meta = current_after.get("metadata") if isinstance(current_after.get("metadata"), dict) else {}
+        before_meta = _dict_at(current_before, "metadata")
+        after_meta = _dict_at(current_after, "metadata")
         tracked_fields = (
             "design_version",
             "feature_set_version",
@@ -229,12 +238,13 @@ def auto_promote_stock_selector_manifest(
         }
 
     after_effective = current_after or current_before
-    after_meta = after_effective.get("metadata") if isinstance(after_effective.get("metadata"), dict) else {}
+    after_meta = _dict_at(after_effective, "metadata")
+    changed_fields = _list_of_str(decision.get("changed_fields"))
     version_change = {
         "version_id_before": str(current_before.get("version_id") or ""),
         "version_id_after": str(after_effective.get("version_id") or ""),
-        "changed_fields": list(decision.get("changed_fields") or []),
-        "label_version_changed": "label_family_version" in set(decision.get("changed_fields") or []),
+        "changed_fields": changed_fields,
+        "label_version_changed": "label_family_version" in set(changed_fields),
     }
     notice = {
         "page_key": "promotion_review",

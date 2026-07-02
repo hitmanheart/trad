@@ -120,10 +120,9 @@ def _read_training_run_runtime_status(path_s: str) -> dict[str, Any]:
 
 def _read_batch_child_runtime_statuses(path_s: str) -> list[dict[str, Any]]:
     payload = _read_json_dict(Path(str(path_s or "").strip()))
-    results_by_trader = (
-        payload.get("results_by_trader_type")
-        if isinstance(payload.get("results_by_trader_type"), dict)
-        else {}
+    results_by_trader_value = payload.get("results_by_trader_type")
+    results_by_trader: dict[str, Any] = (
+        results_by_trader_value if isinstance(results_by_trader_value, dict) else {}
     )
     out: list[dict[str, Any]] = []
     for node in results_by_trader.values():
@@ -184,7 +183,8 @@ def prune_stale_active_training_tasks(
     stale_running_grace_seconds: int = _STALE_RUNNING_GRACE_SECONDS,
 ) -> dict[str, Any]:
     state = _load_active_tasks_payload(path)
-    tasks = state.get("tasks") if isinstance(state.get("tasks"), dict) else {}
+    tasks_value = state.get("tasks")
+    tasks: dict[str, Any] = tasks_value if isinstance(tasks_value, dict) else {}
     now = datetime.now(tz=timezone.utc)
     kept: dict[str, dict[str, Any]] = {}
     removed: list[dict[str, Any]] = []
@@ -212,7 +212,7 @@ def prune_stale_active_training_tasks(
         )
         remove_reason = ""
         if not remove_reason and job_key in _RL_BATCH_JOB_KEYS and task_status == "running":
-            targets = {str(x).strip() for x in (item.get("targets") or []) if str(x).strip()}
+            targets = [str(x).strip() for x in (item.get("targets") or []) if str(x).strip()]
             current_ts = _task_activity_timestamp(item)
             if targets and current_ts is not None:
                 for other_key, other_item in running_rl_batches:
@@ -220,8 +220,12 @@ def prune_stale_active_training_tasks(
                         continue
                     if str(other_item.get("job_key") or "").strip() != job_key:
                         continue
-                    other_targets = {str(x).strip() for x in (other_item.get("targets") or []) if str(x).strip()}
-                    if not (targets & other_targets):
+                    other_targets = [
+                        str(x).strip()
+                        for x in (other_item.get("targets") or [])
+                        if str(x).strip()
+                    ]
+                    if not (set(targets) & set(other_targets)):
                         continue
                     other_ts = _task_activity_timestamp(other_item)
                     if other_ts is None:
@@ -291,7 +295,8 @@ def upsert_active_training_task(
 ) -> dict[str, Any]:
     prune_stale_active_training_tasks(path=path)
     state = _load_active_tasks_payload(path)
-    tasks = state.get("tasks") if isinstance(state.get("tasks"), dict) else {}
+    tasks_value = state.get("tasks")
+    tasks: dict[str, Any] = tasks_value if isinstance(tasks_value, dict) else {}
     normalized = _normalize_task_payload(job_key=job_key, task_id=task_id, payload=payload)
     tasks[f"{job_key}:{task_id}"] = normalized
     state["tasks"] = dict(tasks)
@@ -308,7 +313,8 @@ def remove_active_training_task(
 ) -> None:
     prune_stale_active_training_tasks(path=path)
     state = _load_active_tasks_payload(path)
-    tasks = state.get("tasks") if isinstance(state.get("tasks"), dict) else {}
+    tasks_value = state.get("tasks")
+    tasks: dict[str, Any] = tasks_value if isinstance(tasks_value, dict) else {}
     tasks.pop(f"{job_key}:{task_id}", None)
     state["tasks"] = dict(tasks)
     state["updated_at_utc"] = _utc_now_iso()
@@ -318,7 +324,8 @@ def remove_active_training_task(
 def list_active_training_tasks(*, path: Path = _ACTIVE_TASKS_PATH) -> list[dict[str, Any]]:
     prune_stale_active_training_tasks(path=path)
     state = _load_active_tasks_payload(path)
-    tasks = state.get("tasks") if isinstance(state.get("tasks"), dict) else {}
+    tasks_value = state.get("tasks")
+    tasks: dict[str, Any] = tasks_value if isinstance(tasks_value, dict) else {}
     rows = [dict(node) for node in tasks.values() if isinstance(node, dict)]
     rows.sort(
         key=lambda item: (

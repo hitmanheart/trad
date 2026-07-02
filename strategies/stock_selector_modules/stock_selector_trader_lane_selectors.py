@@ -155,10 +155,13 @@ def _safe_get_trend_local_return_bonus(local_feats: pd.DataFrame, symbol: str) -
             and (not local_feats.empty)
             and (symbol in local_feats.index)
         ):
-            rr = pd.to_numeric(
-                local_feats.loc[symbol].get("return_20d"),
-                errors="coerce",
-            )
+            row = local_feats.loc[symbol]
+            if isinstance(row, pd.DataFrame):
+                row = row.iloc[-1]
+            value = row.get("return_20d")
+            if value is None:
+                return 0.0
+            rr = pd.to_numeric(value, errors="coerce")
             if pd.notna(rr):
                 return max(0.0, float(rr)) * 50.0
     except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:
@@ -176,7 +179,7 @@ def _build_trend_score_row(
     ma_trend: str,
     local_feats: pd.DataFrame,
 ) -> dict[str, Any]:
-    bonus_score = 0
+    bonus_score = 0.0
     if data_mode != "daily_basic" and growth_score > 80:
         bonus_score += 5
 

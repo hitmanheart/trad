@@ -377,9 +377,11 @@ def build_stock_selection_features_v5(
     if hist is None or hist.empty:
         return None
 
-    close = pd.to_numeric(hist.get("close"), errors="coerce").astype(float)
-    high = pd.to_numeric(hist.get("high"), errors="coerce").astype(float) if "high" in hist.columns else close
-    volume = pd.to_numeric(hist.get("volume"), errors="coerce").astype(float)
+    if "close" not in hist.columns or "volume" not in hist.columns:
+        return None
+    close = pd.to_numeric(hist["close"], errors="coerce").astype(float)
+    high = pd.to_numeric(hist["high"], errors="coerce").astype(float) if "high" in hist.columns else close
+    volume = pd.to_numeric(hist["volume"], errors="coerce").astype(float)
     if close.empty or volume.empty:
         return None
     rets = close.pct_change().replace([np.inf, -np.inf], np.nan)

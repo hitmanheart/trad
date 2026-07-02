@@ -138,7 +138,7 @@ def _initialize_market_env_feature_runtime(
     market_env_data_manager = None
     market_env_disabled_reason: str | None = None
     market_env_index_symbol = str(meta.get("market_env_index_symbol") or "000001.SH").strip() or "000001.SH"
-    market_env_lookback_days = max(20, int(safe_int(meta.get("market_env_lookback_days"), 120)))
+    market_env_lookback_days = max(20, safe_int(meta.get("market_env_lookback_days"), 120) or 120)
     if enable_market_env_features:
         try:
             from zinfra.persistence.unified_data_manager import get_local_unified_data_manager

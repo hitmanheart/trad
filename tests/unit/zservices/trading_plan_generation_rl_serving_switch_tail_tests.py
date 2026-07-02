@@ -8,11 +8,16 @@ from __future__ import annotations
 
 import importlib
 import json
+from pathlib import Path
+from typing import Any
+
+import pytest
 
 from tests.unit.zservices.trading_plan_generation_rl_serving_switch_test_helpers import (
     RANKED_SYMBOLS_PROTECTED_SIGNAL_FIELDS,
     build_df,
 )
+from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
 
 def test_rank_based_effective_scores_shadow_uses_existing_shadow_config_without_formal_switch() -> None:
@@ -33,14 +38,16 @@ def test_rank_based_effective_scores_shadow_uses_existing_shadow_config_without_
     assert cfg.h3_formal_apply_mode == "off"
 
 
-def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monkeypatch) -> None:
+def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rl_mod = importlib.import_module(
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
     )
 
     captured: dict[str, object] = {}
 
-    def _predict(**kwargs):
+    def _predict(**kwargs: Any) -> dict[str, Any]:
         captured["formal_ranked_symbols"] = list(kwargs.get("ranked_symbols") or [])
         return {
             "status": "ready",
@@ -84,7 +91,7 @@ def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monke
             },
         }
 
-    def _shadow_summary(**kwargs):
+    def _shadow_summary(**kwargs: Any) -> dict[str, Any]:
         captured["shadow_builder_ranked_symbols"] = list(kwargs.get("ranked_symbols") or [])
         captured["shadow_builder_baseline"] = dict(kwargs.get("baseline_result") or {})
         return {
@@ -116,10 +123,15 @@ def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monke
 
     assert captured["formal_ranked_symbols"] == ["AAA.SZ", "ZZZ.SZ"]
     assert captured["shadow_builder_ranked_symbols"] == ["ZZZ.SZ", "AAA.SZ"]
-    baseline_rows = list(dict(captured["shadow_builder_baseline"]).get("rows") or [])
+    baseline_obj = captured.get("shadow_builder_baseline")
+    baseline_payload = baseline_obj if isinstance(baseline_obj, dict) else {}
+    baseline_rows = list(baseline_payload.get("rows") or [])
     assert [str(row.get("symbol") or "") for row in baseline_rows] == ["AAA.SZ"]
     top_level = diag.get("rl_step_c_shadow_summary") if isinstance(diag.get("rl_step_c_shadow_summary"), dict) else {}
-    nested = ((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary")) if isinstance((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary"), dict) else {}
+    rl_summary_obj = diag.get("rl_serving_summary")
+    rl_summary_for_nested = rl_summary_obj if isinstance(rl_summary_obj, dict) else {}
+    nested_obj = rl_summary_for_nested.get("step_c_shadow_summary")
+    nested = nested_obj if isinstance(nested_obj, dict) else {}
     assert str(top_level.get("field_under_test") or "") == "ranked_symbols"
     assert top_level.get("local_shadow_passed") is True
     assert str(top_level.get("shadow_ranked_symbols_source") or "") == "effective_scores_then_selection_scores_raw_then_symbol"
@@ -151,14 +163,16 @@ def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monke
     assert ranked_contract["must_not_read_as"] == "field_can_be_deleted_or_blank"
 
 
-def test_ranked_symbols_owner_handoff_fixture_diff_keeps_protected_signal_fields(monkeypatch) -> None:
+def test_ranked_symbols_owner_handoff_fixture_diff_keeps_protected_signal_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rl_mod = importlib.import_module(
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
     )
 
     captured_ranked_orders: list[list[str]] = []
 
-    def _predict(**kwargs):
+    def _predict(**kwargs: Any) -> dict[str, Any]:
         captured_ranked_orders.append(list(kwargs.get("ranked_symbols") or []))
         return {
             "status": "ready",
@@ -202,7 +216,7 @@ def test_ranked_symbols_owner_handoff_fixture_diff_keeps_protected_signal_fields
             },
         }
 
-    def _shadow_summary(**_kwargs):
+    def _shadow_summary(**_kwargs: Any) -> dict[str, Any]:
         return {
             "status": "ready",
             "field_under_test": "ranked_symbols",
@@ -256,7 +270,10 @@ def test_ranked_symbols_owner_handoff_fixture_diff_keeps_protected_signal_fields
     assert candidate_summary["ranked_symbols_original_runtime_input_symbol_count"] == 2
 
 
-def test_generate_trading_plan_explicit_default_target_uses_team_semantics(tmp_path, monkeypatch) -> None:
+def test_generate_trading_plan_explicit_default_target_uses_team_semantics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import zservices.trading.trading_plan_generation_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -276,10 +293,10 @@ def test_generate_trading_plan_explicit_default_target_uses_team_semantics(tmp_p
     )
 
     class _FakeCoordinator:
-        def __init__(self, cfg):
+        def __init__(self, cfg: object) -> None:
             self.cfg = cfg
 
-        def build_team_signals(self, *args, **kwargs):
+        def build_team_signals(self, *args: Any, **kwargs: Any) -> tuple[dict[str, Any], dict[str, Any]]:
             return {}, {"reason": "team_demo_no_signals", "per_trader": {"stable": {"reason": "ok"}}}
 
     monkeypatch.setattr(svc, "TeamDecisionCoordinator", _FakeCoordinator)
@@ -314,7 +331,10 @@ def test_generate_trading_plan_explicit_default_target_uses_team_semantics(tmp_p
         prefer_governed_output=False,
     )
 
-    payload = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
+    plan_path = resolve_current_formal_team_plan_path(out_dir)
+    assert plan_path is not None
+    assert plan_path.name == "trading_plan_final.json"
+    payload = json.loads(plan_path.read_text(encoding="utf-8"))
     assert payload["trading_plan"]["status"] == "no_signals"
     assert "team_demo_no_signals" in str(payload["trading_plan"]["reason"])
     assert "missing_incumbent:default" not in json.dumps(payload, ensure_ascii=False)

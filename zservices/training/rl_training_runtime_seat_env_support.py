@@ -14,6 +14,14 @@ from typing import Any
 _SELL_SUMMARY_MEAN_EXCEPTIONS = (TypeError, ValueError, ZeroDivisionError)
 
 
+def _json_object(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _json_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _build_empty_sell_execution_summary() -> dict[str, Any]:
     return {
         "sell_trade_count": 0,
@@ -82,7 +90,7 @@ def _build_risk_response_summary_payload(stats: dict[str, Any] | None) -> dict[s
     stats_eff = stats if isinstance(stats, dict) else {}
 
     def _build_node(signal: str) -> dict[str, Any]:
-        raw = stats_eff.get(signal) if isinstance(stats_eff.get(signal), dict) else {}
+        raw = _json_object(stats_eff.get(signal))
         seen = int(raw.get("seen_count") or 0)
         de_risking = int(raw.get("de_risking_count") or 0)
         holding_risk = int(raw.get("holding_risk_count") or 0)
@@ -132,7 +140,7 @@ def _build_cash_reserve_summary_payload(stats: dict[str, Any] | None) -> dict[st
 
 def _build_buy_execution_summary_payload(*, stats: dict[str, Any] | None, buy_lot_size: int) -> dict[str, Any]:
     stats_eff = dict(stats or {})
-    rows = stats_eff.get("requests") if isinstance(stats_eff.get("requests"), list) else []
+    rows = _json_list(stats_eff.get("requests"))
     requested = 0.0
     executed = 0.0
     buy_trade_count = 0
@@ -187,7 +195,7 @@ def _build_bucket_action_summary_payload(
         return {}
     stats_eff = dict(stats or {})
     bucket_count = int(len(target_buckets))
-    counts_raw = stats_eff.get("bucket_action_counts") if isinstance(stats_eff.get("bucket_action_counts"), dict) else {}
+    counts_raw = _json_object(stats_eff.get("bucket_action_counts"))
     counts = {f"bucket_{idx}": int(counts_raw.get(f"bucket_{idx}", 0) or 0) for idx in range(bucket_count)}
     total = int(stats_eff.get("bucket_action_total") or 0)
     if total <= 0:

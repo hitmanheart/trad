@@ -8,6 +8,35 @@ from __future__ import annotations
 
 from typing import Any
 
+from zservices.preflight.formal_evidence_summary_core_compacts import (
+    _extract_trader_final_score,
+    _score_delta,
+)
+from zservices.preflight.formal_evidence_summary_rl_migration import (
+    _clean_string_list,
+    _next_required_action_for_selector_pair_review as _next_required_action_for_selector_pair_review,
+    _zero_behavior_cleanup_allowed,
+    _zero_behavior_cleanup_blockers,
+)
+from zservices.preflight.formal_evidence_summary_step_c_contracts import (
+    _RL_STEP_C_FIELD_RESPONSIBILITY_USAGE,
+    _RL_STEP_C_NEXT_APPLY_REASON_BY_FIELD,
+    _RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS,
+    _RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES,
+    _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES,
+    FORMAL_SELECTOR_PRODUCTION_CANDIDATE_LABEL_DOMAIN_EXPERIMENTS,
+    SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY,
+    SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD,
+    SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD,
+)
+from zservices.preflight.formal_evidence_summary_utils import (
+    RL_STEP_C_SYSTEM_REVIEW_FIELDS as _RL_STEP_C_SYSTEM_REVIEW_FIELDS,
+)
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
 
 def _build_rl_step_c_system_reviews_from_raw(raw_by_field: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     raw_reviews = raw_by_field if isinstance(raw_by_field, dict) else {}
@@ -41,16 +70,8 @@ def _selector_record_matches_current_production(
     ]
     if not targets:
         return False
-    label_by_trader = (
-        current_production.get("label_version_by_trader")
-        if isinstance(current_production.get("label_version_by_trader"), dict)
-        else {}
-    )
-    scope_by_trader = (
-        current_production.get("feature_scope_by_trader")
-        if isinstance(current_production.get("feature_scope_by_trader"), dict)
-        else {}
-    )
+    label_by_trader = _as_dict(current_production.get("label_version_by_trader"))
+    scope_by_trader = _as_dict(current_production.get("feature_scope_by_trader"))
     label_code = str(
         record.get("trader_label_domain_experiment")
         or record.get("label_domain_experiment")
@@ -243,9 +264,7 @@ def _build_selector_repair_pair_reviews(
 ) -> list[dict[str, Any]]:
     matrix = stock_selector_factor_matrix if isinstance(stock_selector_factor_matrix, dict) else {}
     records = matrix.get("experiment_records") if isinstance(matrix.get("experiment_records"), list) else []
-    current_production = (
-        matrix.get("current_production") if isinstance(matrix.get("current_production"), dict) else {}
-    )
+    current_production = _as_dict(matrix.get("current_production"))
     if not records or not selected_repair_traders:
         return []
 
@@ -520,7 +539,7 @@ def _select_rl_step_c_next_apply_candidate(
         if not reviewed_fields:
             return None
         selected_field = reviewed_fields[-1]
-        selected_review = reviews.get(selected_field) if isinstance(reviews.get(selected_field), dict) else {}
+        selected_review = _as_dict(reviews.get(selected_field))
     return selected_field, selected_review, reviewed_fields, ready_fields, capability_ready_fields
 
 
@@ -812,15 +831,9 @@ def build_rl_step_c_next_apply_candidate_summary(
         request_status = "missing"
         next_action = "inspect_step_c_system_review_first"
 
-    local_shadow = selected_review.get("local_shadow") if isinstance(selected_review.get("local_shadow"), dict) else {}
-    bounded_transfer_review = (
-        selected_review.get("bounded_transfer_review")
-        if isinstance(selected_review.get("bounded_transfer_review"), dict)
-        else {}
-    )
-    system_review_gate = (
-        selected_review.get("system_review_gate") if isinstance(selected_review.get("system_review_gate"), dict) else {}
-    )
+    local_shadow = _as_dict(selected_review.get("local_shadow"))
+    bounded_transfer_review = _as_dict(selected_review.get("bounded_transfer_review"))
+    system_review_gate = _as_dict(selected_review.get("system_review_gate"))
     hard_blockers = [str(item or "") for item in (selected_review.get("hard_blockers") or []) if str(item or "").strip()]
     formal_behavior_blockers = [
         str(item or "")
@@ -918,18 +931,12 @@ def build_rl_step_c_next_apply_candidate_summary(
 
 
 def build_upstream_selection_repair_priority_summary(rootcause: dict[str, Any] | None) -> dict[str, Any]:
-    quality_section = (
-        rootcause.get("quality_section")
-        if isinstance(rootcause, dict) and isinstance(rootcause.get("quality_section"), dict)
-        else {}
-    )
-    priority = (
-        quality_section.get("upstream_selection_repair_priority")
-        if isinstance(quality_section.get("upstream_selection_repair_priority"), dict)
-        else {}
-    )
+    rootcause_dict = _as_dict(rootcause)
+    quality_section = _as_dict(rootcause_dict.get("quality_section"))
+    priority = _as_dict(quality_section.get("upstream_selection_repair_priority"))
     if priority:
-        rows = priority.get("priority_rows") if isinstance(priority.get("priority_rows"), list) else []
+        raw_rows = priority.get("priority_rows")
+        rows = raw_rows if isinstance(raw_rows, list) else []
         return {
             "status": str(priority.get("status") or "ready"),
             "summary_line": str(priority.get("summary_line") or ""),
@@ -1038,33 +1045,19 @@ def _resolve_selector_pair_review_next_step(
     return recommended_next_action, "no_selected_pair_review_yet"
 
 
-def _next_required_action_for_selector_pair_review(
-    *,
-    adoption_recommendation: str,
-) -> str:
-    if adoption_recommendation == "already_adopted_in_current_production":
-        return "monitor_current_production"
-    if adoption_recommendation == "run_paired_selector_repair_before_adopt":
-        return "run_or_reuse_paired_control_before_selector_adopt"
-    if adoption_recommendation == "do_not_adopt":
-        return "do_not_repeat_negative_route_design_next_hypothesis"
-    if adoption_recommendation:
-        return "manual_review_pair_evidence"
-    return "pair_evidence_missing"
-
-
 def _build_step_c_field_matrix_for_overview(
     rl_step_c_system_reviews: dict[str, Any] | None,
 ) -> dict[str, Any]:
     reviews = rl_step_c_system_reviews if isinstance(rl_step_c_system_reviews, dict) else {}
     by_field: dict[str, dict[str, Any]] = {}
     for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS:
-        row = reviews.get(field) if isinstance(reviews.get(field), dict) else {}
+        row = _as_dict(reviews.get(field))
         responsibility_usage = _RL_STEP_C_FIELD_RESPONSIBILITY_USAGE[field]
         apply_path_status = str(row.get("apply_path_status") or "missing")
         if field == "ranked_symbols" and isinstance(row.get("ranked_symbols_blocking_review"), dict):
+            ranked_symbols_blocking_review = _as_dict(row.get("ranked_symbols_blocking_review"))
             field_status = str(
-                (row.get("ranked_symbols_blocking_review") or {}).get("status")
+                ranked_symbols_blocking_review.get("status")
                 or "formal_owner_handoff_applied_keep_field_for_trace"
             )
             action_allowed = "formal_owner_handoff_applied_no_deletion"
@@ -1193,23 +1186,13 @@ def _build_step_c_field_matrix_for_overview(
             "当前下一步是清理剩余消费者旧读法，仍不得删除字段或改变正式行为。"
         ),
     }
-    ranked_symbols_review = (
-        reviews.get("ranked_symbols") if isinstance(reviews.get("ranked_symbols"), dict) else {}
-    )
-    ranked_symbols_blocking_review = (
-        ranked_symbols_review.get("ranked_symbols_blocking_review")
-        if isinstance(ranked_symbols_review.get("ranked_symbols_blocking_review"), dict)
-        else {}
-    )
-    ranked_symbols_precondition_recheck = (
+    ranked_symbols_review = _as_dict(reviews.get("ranked_symbols"))
+    ranked_symbols_blocking_review = _as_dict(ranked_symbols_review.get("ranked_symbols_blocking_review"))
+    ranked_symbols_precondition_recheck = _as_dict(
         ranked_symbols_blocking_review.get("readonly_precondition_recheck")
-        if isinstance(ranked_symbols_blocking_review.get("readonly_precondition_recheck"), dict)
-        else {}
     )
-    effective_scores_closure_for_ranked_symbols = (
+    effective_scores_closure_for_ranked_symbols = _as_dict(
         ranked_symbols_precondition_recheck.get("effective_scores_review_closure")
-        if isinstance(ranked_symbols_precondition_recheck.get("effective_scores_review_closure"), dict)
-        else {}
     )
     readonly_acceptance_sources = {
         "effective_scores_manual_review_closure_readout": {
@@ -1308,21 +1291,13 @@ def _build_step_c_field_matrix_for_overview(
 def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    local_shadow = raw.get("local_shadow") if isinstance(raw.get("local_shadow"), dict) else {}
-    replacement_source_shadow = (
-        raw.get("replacement_source_shadow") if isinstance(raw.get("replacement_source_shadow"), dict) else {}
-    )
-    bounded_transfer_review = (
-        raw.get("bounded_transfer_review") if isinstance(raw.get("bounded_transfer_review"), dict) else {}
-    )
-    ranked_symbols_blocking_review = (
-        raw.get("ranked_symbols_blocking_review")
-        if isinstance(raw.get("ranked_symbols_blocking_review"), dict)
-        else {}
-    )
-    system_review_gate = raw.get("system_review_gate") if isinstance(raw.get("system_review_gate"), dict) else {}
-    evidence_refs = raw.get("evidence_refs") if isinstance(raw.get("evidence_refs"), dict) else {}
-    artifacts = raw.get("artifacts") if isinstance(raw.get("artifacts"), dict) else {}
+    local_shadow = _as_dict(raw.get("local_shadow"))
+    replacement_source_shadow = _as_dict(raw.get("replacement_source_shadow"))
+    bounded_transfer_review = _as_dict(raw.get("bounded_transfer_review"))
+    ranked_symbols_blocking_review = _as_dict(raw.get("ranked_symbols_blocking_review"))
+    system_review_gate = _as_dict(raw.get("system_review_gate"))
+    evidence_refs = _as_dict(raw.get("evidence_refs"))
+    artifacts = _as_dict(raw.get("artifacts"))
     apply_path = str(raw.get("apply_path") or "")
     if not apply_path:
         if _zero_behavior_cleanup_allowed(raw):
@@ -1463,6 +1438,16 @@ def _add_rl_step_c_formal_summary_fields(
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "FORMAL_SELECTOR_PRODUCTION_CANDIDATE_LABEL_DOMAIN_EXPERIMENTS",
+    "SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY",
+    "SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD",
+    "SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD",
+    "_RL_STEP_C_FIELD_RESPONSIBILITY_USAGE",
+    "_RL_STEP_C_NEXT_APPLY_REASON_BY_FIELD",
+    "_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS",
+    "_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES",
+    "_SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES",
+    "_as_dict",
     "_build_rl_step_c_system_reviews_from_raw",
     "_selector_pair_delta_materiality",
     "_selector_record_matches_current_production",

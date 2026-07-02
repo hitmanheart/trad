@@ -20,6 +20,10 @@ from __future__ import annotations
 from typing import Any
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _clip01(x: float) -> float:
     try:
         return float(max(0.0, min(1.0, float(x))))
@@ -28,11 +32,11 @@ def _clip01(x: float) -> float:
 
 
 def _try_float(v: object) -> float | None:
+    if v is None or not isinstance(v, int | float | str):
+        return None
     try:
-        if v is None:
-            return None
         return float(v)
-    except (TypeError, ValueError, OverflowError):
+    except (ValueError, OverflowError):
         return None
 
 
@@ -118,7 +122,7 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any], *
             "release_allowed_now": False,
             "used_for_behavior": False,
     }
-    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    outputs = _as_dict(sample.get("candidate_outputs"))
     candidate_target = _try_float(outputs.get("local_intended_target_position_before_position_sizing"))
     candidate_urgency = _try_float(outputs.get("local_urgency_before_rebalance_scheduler"))
     current_target = _try_float(sig.get("local_intended_target_position_before_position_sizing"))
@@ -221,7 +225,7 @@ def _learning_intent_candidate_readonly_trace_from_signal(sig: dict[str, Any]) -
             "release_allowed_now": False,
             "used_for_behavior": False,
         }
-    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    outputs = _as_dict(sample.get("candidate_outputs"))
     return {
         "status": "readable_not_released",
         "consumer": "rebalance_scheduler",
@@ -852,22 +856,23 @@ def build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
     local_action_intent = row.get("local_action_intent_before_h3_team_gate_orders")
     if local_action_intent is None:
         local_action_intent = row.get("action_hint")
-    sample = {
+    candidate_outputs: dict[str, Any] = {
+        "local_intended_target_position_before_position_sizing": (
+            float(local_target) if local_target is not None else None
+        ),
+        "local_urgency_before_rebalance_scheduler": (
+            float(local_urgency) if local_urgency is not None else None
+        ),
+        "local_action_intent_before_h3_team_gate_orders": (
+            str(local_action_intent) if local_action_intent is not None else None
+        ),
+    }
+    sample: dict[str, Any] = {
         "status": "local_learning_intent_sample_readout",
         "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
         "release_allowed_now": True,
         "current_owner_remains": "learning_intent_independent_producer_shadow_v1",
-        "candidate_outputs": {
-            "local_intended_target_position_before_position_sizing": (
-                float(local_target) if local_target is not None else None
-            ),
-            "local_urgency_before_rebalance_scheduler": (
-                float(local_urgency) if local_urgency is not None else None
-            ),
-            "local_action_intent_before_h3_team_gate_orders": (
-                str(local_action_intent) if local_action_intent is not None else None
-            ),
-        },
+        "candidate_outputs": candidate_outputs,
         "source_fields_used": [
             key
             for key in [
@@ -907,7 +912,7 @@ def build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
     }
     missing = [
         name
-        for name, value in sample["candidate_outputs"].items()
+        for name, value in candidate_outputs.items()
         if value is None
     ]
     sample["missing_candidate_output_fields"] = list(missing)
@@ -967,6 +972,7 @@ def build_learning_intent_independent_producer_shadow_sample(
         local_urgency=local_urgency,
         profile=trader_style_profile,
     )
+    local_action_intent: str | None
     if styled_local_target is not None and current_position is not None:
         if float(styled_local_target) <= 0.0 and float(current_position) > 0.0:
             local_action_intent = "exit"
@@ -977,10 +983,11 @@ def build_learning_intent_independent_producer_shadow_sample(
         else:
             local_action_intent = "keep"
     else:
-        local_action_intent = str(
-            ((src.get("pre_rl_prediction_context") or {}).get("local_action_intent_before_h3_team_gate_orders"))
-            or ""
-        ).strip() or None
+        pre_rl_prediction_context = _as_dict(src.get("pre_rl_prediction_context"))
+        local_action_intent = (
+            str(pre_rl_prediction_context.get("local_action_intent_before_h3_team_gate_orders") or "").strip()
+            or None
+        )
 
     allowed_sources_used = [
         key
@@ -997,21 +1004,22 @@ def build_learning_intent_independent_producer_shadow_sample(
         ]
         if key in src
     ]
+    candidate_outputs = {
+        "local_intended_target_position_before_position_sizing": (
+            float(max(0.0, min(1.0, styled_local_target))) if styled_local_target is not None else None
+        ),
+        "local_urgency_before_rebalance_scheduler": (
+            float(max(0.0, min(1.0, styled_local_urgency))) if styled_local_urgency is not None else None
+        ),
+        "local_action_intent_before_h3_team_gate_orders": local_action_intent,
+    }
     sample = {
         "status": "independent_producer_shadow_sample_not_released",
         "contract_id": "learning_intent_independent_producer_shadow_v1",
         "producer_candidate": "canonical_prediction_adapter_learning_fields_hook_v2_shadow_only",
         "release_allowed_now": False,
         "used_for_behavior": False,
-        "candidate_outputs": {
-            "local_intended_target_position_before_position_sizing": (
-                float(max(0.0, min(1.0, styled_local_target))) if styled_local_target is not None else None
-            ),
-            "local_urgency_before_rebalance_scheduler": (
-                float(max(0.0, min(1.0, styled_local_urgency))) if styled_local_urgency is not None else None
-            ),
-            "local_action_intent_before_h3_team_gate_orders": local_action_intent,
-        },
+        "candidate_outputs": candidate_outputs,
         "trader_style_profile": (
             {
                 "trader_type": trader_style,
@@ -1048,7 +1056,7 @@ def build_learning_intent_independent_producer_shadow_sample(
     }
     missing = [
         name
-        for name, value in sample["candidate_outputs"].items()
+        for name, value in candidate_outputs.items()
         if value is None
     ]
     sample["missing_candidate_output_fields"] = list(missing)

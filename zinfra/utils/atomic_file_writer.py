@@ -11,7 +11,7 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, BinaryIO, Protocol, TextIO
+from typing import Any, BinaryIO, Protocol, TextIO, cast
 
 from ..exceptions import ValidationError
 
@@ -71,7 +71,7 @@ class AtomicFileWriter:
         self,
         mode: str = "w",
         encoding: str | None = "utf-8",
-        **kwargs: object,
+        **kwargs: Any,
     ) -> Iterator[TextIO | BinaryIO]:
         """
         打开临时文件进行写入
@@ -101,9 +101,11 @@ class AtomicFileWriter:
             os.close(temp_fd)
 
             if "b" in mode:
-                file_obj = open(self.temp_file, mode, **kwargs)
+                binary_file_obj = cast(BinaryIO, open(self.temp_file, mode, **kwargs))
+                file_obj: TextIO | BinaryIO = binary_file_obj
             else:
-                file_obj = open(self.temp_file, mode, encoding=encoding, **kwargs)
+                text_file_obj = cast(TextIO, open(self.temp_file, mode, encoding=encoding, **kwargs))
+                file_obj = text_file_obj
 
             with file_obj as f:
                 yield f
@@ -116,30 +118,33 @@ class AtomicFileWriter:
             self._cleanup_temp()
             raise
 
-    def _atomic_commit(self):
+    def _atomic_commit(self) -> None:
         """原子性提交文件"""
+        if self.target_path is None:
+            raise ValueError("target_path must be set before atomic commit")
+        target_path = self.target_path
         try:
             # 创建备份（如果需要）
-            if self.backup and self.target_path.exists():
-                self.backup_file = self.target_path.with_suffix(self.target_path.suffix + ".bak")
-                shutil.copy2(self.target_path, self.backup_file)
+            if self.backup and target_path.exists():
+                self.backup_file = target_path.with_suffix(target_path.suffix + ".bak")
+                shutil.copy2(target_path, self.backup_file)
 
             # 原子性重命名
             if os.name == "nt":  # Windows
                 # Windows上需要先删除目标文件
-                if self.target_path.exists():
-                    self.target_path.unlink()
+                if target_path.exists():
+                    target_path.unlink()
 
             # 确保temp_file不为None再重命名
             if self.temp_file is not None:
-                self.temp_file.rename(self.target_path)
+                self.temp_file.rename(target_path)
 
         except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             # 提交失败, 恢复备份
             self._restore_backup()
             raise RuntimeError(f"原子提交失败: {e}") from e
 
-    def _cleanup_temp(self):
+    def _cleanup_temp(self) -> None:
         """清理临时文件"""
         if self.temp_file and self.temp_file.exists():
             try:
@@ -147,9 +152,9 @@ class AtomicFileWriter:
             except OSError:
                 pass  # 忽略清理错误
 
-    def _restore_backup(self):
+    def _restore_backup(self) -> None:
         """恢复备份文件"""
-        if self.backup_file and self.backup_file.exists():
+        if self.backup_file and self.backup_file.exists() and self.target_path is not None:
             try:
                 shutil.copy2(self.backup_file, self.target_path)
             except OSError:
@@ -172,7 +177,7 @@ class AtomicFileWriter:
         """
         writer = AtomicFileWriter(file_path, backup=backup)
         with writer.open("w", encoding=encoding) as f:
-            f.write(content)
+            cast(TextIO, f).write(content)
 
     @staticmethod
     def write_bytes(file_path: str | Path, content: bytes, backup: bool = False) -> None:
@@ -186,7 +191,7 @@ class AtomicFileWriter:
         """
         writer = AtomicFileWriter(file_path, backup=backup)
         with writer.open("wb") as f:
-            f.write(content)
+            cast(BinaryIO, f).write(content)
 
     @staticmethod
     def write_csv(
@@ -207,7 +212,7 @@ class AtomicFileWriter:
         # Important: write via the opened temp file handle. Writing by path would re-open the same
         # temp file while it is already open, which can be flaky on some platforms/filesystems.
         with writer.open("w", encoding="utf-8") as f:
-            csv_kwargs = {"index": False}
+            csv_kwargs: dict[str, object] = {"index": False}
             csv_kwargs.update(kwargs)
             df.to_csv(f, **csv_kwargs)
 
@@ -231,6 +236,7 @@ class AtomicFileWriter:
         # 验证输入参数
         self._validate_write_params(file_path, content, encoding)
 
+        temp_file_path = ""
         try:
             # 创建临时文件
             temp_file_path = self._create_temp_file(file_path)
@@ -279,7 +285,7 @@ class AtomicFileWriter:
         except (TypeError, ValueError, ValidationError) as e:
             raise ValidationError(f"JSON原子写入失败: {file_path}: {e}") from e
 
-    def _validate_write_params(self, file_path: str, content: str, encoding: str):
+    def _validate_write_params(self, file_path: str, content: str, encoding: str) -> None:
         """验证写入参数
 
         Args:
@@ -323,7 +329,7 @@ class AtomicFileWriter:
 
         return temp_path
 
-    def _write_to_file(self, file_path: str, content: str, encoding: str):
+    def _write_to_file(self, file_path: str, content: str, encoding: str) -> None:
         """写入文件
 
         Args:
@@ -334,7 +340,7 @@ class AtomicFileWriter:
         with open(file_path, "w", encoding=encoding) as f:
             f.write(content)
 
-    def _backup_original(self, file_path: str):
+    def _backup_original(self, file_path: str) -> None:
         """备份原文件
 
         Args:
@@ -345,7 +351,7 @@ class AtomicFileWriter:
             shutil.copy2(file_path, backup_path)
             self.logger.debug("已备份原文件: %s", backup_path)
 
-    def _atomic_replace(self, temp_path: str, target_path: str):
+    def _atomic_replace(self, temp_path: str, target_path: str) -> None:
         """原子性替换文件
 
         Args:
@@ -363,7 +369,7 @@ class AtomicFileWriter:
             # 使用原子性替换
             os.replace(temp_path, target_path)
 
-    def _cleanup_temp_file(self, temp_path: str):
+    def _cleanup_temp_file(self, temp_path: str) -> None:
         """清理临时文件
 
         Args:

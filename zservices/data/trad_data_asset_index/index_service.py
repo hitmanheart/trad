@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION = "trad_data_asset_index"
 SCHEMA_VERSION = "trad_data_asset_index_v1"
@@ -326,7 +326,7 @@ def upsert_trad_data_asset_index_for_trade_date(
     )
     result = upsert_trad_data_asset_index_for_paths(
         collection=collection,
-        paths=paths,
+        paths=list(cast(list[str | Path], paths)),
         unified_root=unified_root,
         collection_name=collection_name,
     )
@@ -586,7 +586,7 @@ def get_trad_data_asset_index_collection(
 
     resolved_uri = mongo_uri or resolve_mongo_uri(default=DEFAULT_MONGO_URI)
     resolved_db_name = db_name or resolve_mongo_db_name(default="trading_system")
-    client = MongoClient(resolved_uri, serverSelectionTimeoutMS=int(server_selection_timeout_ms))
+    client: Any = MongoClient(resolved_uri, serverSelectionTimeoutMS=int(server_selection_timeout_ms))
     return client, client[resolved_db_name][collection_name]
 
 

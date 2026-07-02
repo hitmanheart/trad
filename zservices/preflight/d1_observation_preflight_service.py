@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -131,11 +132,10 @@ def _scan_date_based_dates(*, raw_root: Path, rel_dir: str, filename_regex: str,
 
 
 def _normalize_sector_code(value: object) -> str | None:
-    try:
-        if pd.isna(value):
-            return None
-    except (TypeError, ValueError):
-        pass
+    if value is None:
+        return None
+    if isinstance(value, (str, bytes, int, float, bool, datetime)) and bool(pd.isna(value)):
+        return None
     s = str(value or "").strip()
     if not s:
         return None
@@ -148,10 +148,7 @@ def _collect_sector_codes(values: object) -> tuple[set[str], int, list[str]]:
     codes: set[str] = set()
     invalid_count = 0
     invalid_sample: list[str] = []
-    if values is None:
-        iterable: list[Any] = []
-    else:
-        iterable = list(values)
+    iterable = list(values) if isinstance(values, Iterable) and not isinstance(values, (str, bytes)) else []
     for raw in iterable:
         code = _normalize_sector_code(raw)
         if code is None:
@@ -332,14 +329,15 @@ def run_d1_observation_preflight(
         )
         source_dates[source_name] = dates
         payload["source_latest_dates"][source_name] = dates[-1] if dates else None
-    payload["date_based_sources_missing_as_of"] = sorted(
-        [
-            str(source_name)
-            for source_name, latest in (payload.get("source_latest_dates") or {}).items()
-            if not _normalize_yyyymmdd(str(latest) if latest is not None else None)
-            or _normalize_yyyymmdd(str(latest) if latest is not None else None) < as_of_yyyymmdd
-        ]
-    )
+    source_latest_dates = payload.get("source_latest_dates")
+    if not isinstance(source_latest_dates, dict):
+        source_latest_dates = {}
+    missing_date_sources: list[str] = []
+    for source_name, latest in source_latest_dates.items():
+        latest_yyyymmdd = _normalize_yyyymmdd(str(latest) if latest is not None else None)
+        if not latest_yyyymmdd or latest_yyyymmdd < as_of_yyyymmdd:
+            missing_date_sources.append(str(source_name))
+    payload["date_based_sources_missing_as_of"] = sorted(missing_date_sources)
 
     common_dates: set[str] | None = None
     for dates in source_dates.values():

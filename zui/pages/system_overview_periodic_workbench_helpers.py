@@ -11,8 +11,21 @@ from pathlib import Path
 from typing import Any
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _optional_text(value: object) -> str | None:
+    text = str(value or "").strip()
+    return text or None
+
+
 def history_metadata(entry: dict[str, Any]) -> dict[str, Any]:
-    return entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+    return _as_dict(entry.get("metadata"))
 
 
 def canonical_training_job_key(job_key: object) -> str:
@@ -34,10 +47,10 @@ def summarize_active_training_profile(task: dict[str, Any]) -> str:
     schema_version = str(task.get("observation_schema_version") or "").strip()
     if schema_version:
         chunks.append(f"schema={schema_version}")
-    profile_by_trader = task.get("profile_by_trader") if isinstance(task.get("profile_by_trader"), dict) else {}
+    profile_by_trader = _as_dict(task.get("profile_by_trader"))
     if profile_by_trader:
         first_key = next(iter(profile_by_trader.keys()), "")
-        first_profile = profile_by_trader.get(first_key) if isinstance(profile_by_trader.get(first_key), dict) else {}
+        first_profile = _as_dict(profile_by_trader.get(first_key))
         if first_key and first_profile:
             chunks.append(
                 f"{first_key}:s1={first_profile.get('stage1_timesteps') or 0},s2={first_profile.get('stage2_timesteps') or 0}"
@@ -111,11 +124,7 @@ def match_periodic_history_entries(
 
 
 def extract_market_env_pointer_trade_date_max(pointer: dict[str, Any]) -> str:
-    files_by_index_symbol = (
-        pointer.get("files_by_index_symbol")
-        if isinstance(pointer.get("files_by_index_symbol"), dict)
-        else {}
-    )
+    files_by_index_symbol = _as_dict(pointer.get("files_by_index_symbol"))
     values = [
         str((node or {}).get("trade_date_max") or "").strip()
         for node in files_by_index_symbol.values()
@@ -175,7 +184,7 @@ def build_rl_regular_training_workbench_row(
         "last_finished_at": (
             max(finished_times)
             if finished_times
-            else normalize_utc_text(max((item.get("timestamp") for item in items), default="-"))
+            else normalize_utc_text(max([str(item.get("timestamp") or "").strip() for item in items], default="-"))
         ),
         "last_status": "completed" if completed_count == len(items) else "partial",
         "last_result_summary": (
@@ -199,13 +208,9 @@ def build_daily_workflow_summary(
     workflow_id = str(metadata.get("workflow_id") or "-")
     step_name = str(metadata.get("step_name") or entry.get("task_type") or "-")
     if str(entry.get("task_type") or "") == "stock_price":
-        repair = (
-            metadata.get("required_open_day_snapshot_gap_repair")
-            if isinstance(metadata.get("required_open_day_snapshot_gap_repair"), dict)
-            else {}
-        )
+        repair = _as_dict(metadata.get("required_open_day_snapshot_gap_repair"))
         remain = repair.get("missing_required_total_after")
-        data_collection = metadata.get("data_collection") if isinstance(metadata.get("data_collection"), dict) else {}
+        data_collection = _as_dict(metadata.get("data_collection"))
         index_text = format_trad_data_asset_index_readout()
         if remain is not None:
             return f"workflow={workflow_id}；步骤={step_name}；缺口修复后剩余={remain}；trad_data_index={index_text}"
@@ -216,16 +221,12 @@ def build_daily_workflow_summary(
             f"trad_data_index={index_text}"
         )
     if str(entry.get("task_type") or "") == "d1d2_evidence_check":
-        diag = metadata.get("d1d2_evidence_check") if isinstance(metadata.get("d1d2_evidence_check"), dict) else {}
+        diag = _as_dict(metadata.get("d1d2_evidence_check"))
         generated = diag.get("generated")
         if generated is not None:
             return f"workflow={workflow_id}；步骤={step_name}；证据报告生成={'是' if bool(generated) else '否'}"
     if str(entry.get("task_type") or "") == "stock_selection":
-        refresh = (
-            metadata.get("style_fit_shadow_refresh")
-            if isinstance(metadata.get("style_fit_shadow_refresh"), dict)
-            else {}
-        )
+        refresh = _as_dict(metadata.get("style_fit_shadow_refresh"))
         if refresh:
             fit_count = int(refresh.get("fit_trader_count") or 0)
             mismatch_count = int(refresh.get("mismatch_trader_count") or 0)
@@ -262,24 +263,16 @@ def summarize_periodic_history_entry(
     if str(metadata.get("workflow_id") or "").startswith("daily_workflow_"):
         return build_daily_workflow_summary(entry)
     if task_type == "stock_basic":
-        refresh = metadata.get("stock_basic_refresh") if isinstance(metadata.get("stock_basic_refresh"), dict) else {}
+        refresh = _as_dict(metadata.get("stock_basic_refresh"))
         return f"records={refresh.get('record_count') or '-'}；文件={Path(str(refresh.get('relative_path') or '-')).name}"
     if task_type == "trading_calendar":
-        refresh = (
-            metadata.get("trading_calendar_refresh")
-            if isinstance(metadata.get("trading_calendar_refresh"), dict)
-            else {}
-        )
+        refresh = _as_dict(metadata.get("trading_calendar_refresh"))
         return f"version={refresh.get('version_date') or '-'}；rows={refresh.get('row_count') or '-'}"
     if task_type == "stock_price" and str(metadata.get("download_mode") or "") == "sector_snapshot":
-        types = metadata.get("data_types") if isinstance(metadata.get("data_types"), list) else []
+        types = _as_list(metadata.get("data_types"))
         return f"板块快照={','.join(str(x) for x in types) or '-'}"
     if task_type == "stock_behavior_weekly_prepare":
-        prep = (
-            metadata.get("stock_behavior_weekly_prepare")
-            if isinstance(metadata.get("stock_behavior_weekly_prepare"), dict)
-            else {}
-        )
+        prep = _as_dict(metadata.get("stock_behavior_weekly_prepare"))
         return (
             f"latest_trade_date={prep.get('latest_trade_date') or '-'}；"
             f"窗口={prep.get('prepared_start_date') or '-'}~{prep.get('prepared_end_date') or '-'}；"
@@ -287,12 +280,8 @@ def summarize_periodic_history_entry(
             f"剩余缺口={prep.get('missing_days') or 0}"
         )
     if task_type == "lgbm_weekly_training":
-        train = metadata.get("lgbm_weekly_training") if isinstance(metadata.get("lgbm_weekly_training"), dict) else {}
-        style_fit_maintenance = (
-            train.get("style_fit_shadow_maintenance")
-            if isinstance(train.get("style_fit_shadow_maintenance"), dict)
-            else {}
-        )
+        train = _as_dict(metadata.get("lgbm_weekly_training"))
+        style_fit_maintenance = _as_dict(train.get("style_fit_shadow_maintenance"))
         style_fit_status = str(style_fit_maintenance.get("status") or "")
         style_fit_status_human = {
             "supervised_shadow_pending_refresh_wait_daily_stock_selection": "待正式日选刷新",
@@ -313,12 +302,8 @@ def summarize_periodic_history_entry(
             f"{style_fit_part}"
         )
     if task_type == "candidate_generation_governance":
-        governance = (
-            metadata.get("candidate_generation_governance")
-            if isinstance(metadata.get("candidate_generation_governance"), dict)
-            else {}
-        )
-        decision = governance.get("decision") if isinstance(governance.get("decision"), dict) else {}
+        governance = _as_dict(metadata.get("candidate_generation_governance"))
+        decision = _as_dict(governance.get("decision"))
         if governance:
             return (
                 f"env={governance.get('env_tag') or '-'}；"
@@ -327,11 +312,7 @@ def summarize_periodic_history_entry(
                 f"reason={decision.get('reason') or '-'}"
             )
     if task_type == "trade_gate_offline_compare":
-        compare = (
-            metadata.get("trade_gate_offline_compare")
-            if isinstance(metadata.get("trade_gate_offline_compare"), dict)
-            else {}
-        )
+        compare = _as_dict(metadata.get("trade_gate_offline_compare"))
         if compare:
             return (
                 f"window={compare.get('window_mode') or '-'}"
@@ -341,15 +322,11 @@ def summarize_periodic_history_entry(
             )
     if task_type == "trading_plan_offline_eval":
         schedule_job_id = str(metadata.get("schedule_job_id") or "").strip()
-        refresh = (
-            metadata.get("fix_jiaqiang_downstream_evidence_refresh")
-            if isinstance(metadata.get("fix_jiaqiang_downstream_evidence_refresh"), dict)
-            else {}
-        )
-        refresh_items = refresh.get("items") if isinstance(refresh.get("items"), dict) else {}
+        refresh = _as_dict(metadata.get("fix_jiaqiang_downstream_evidence_refresh"))
+        refresh_items = _as_dict(refresh.get("items"))
 
         def _refresh_status(item_key: str) -> str:
-            node = refresh_items.get(item_key) if isinstance(refresh_items.get(item_key), dict) else {}
+            node = _as_dict(refresh_items.get(item_key))
             status = str(node.get("status") or "").strip()
             if status:
                 return status
@@ -371,11 +348,7 @@ def summarize_periodic_history_entry(
                 ),
                 f"context_mongo={format_context_hub_index_readout()}",
             ]
-            rootcause = (
-                refresh_items.get("fix_jiaqiang_stage1_rootcause")
-                if isinstance(refresh_items.get("fix_jiaqiang_stage1_rootcause"), dict)
-                else {}
-            )
+            rootcause = _as_dict(refresh_items.get("fix_jiaqiang_stage1_rootcause"))
             split_decision = str(rootcause.get("stage2_split_decision") or "").strip()
             readiness = str(rootcause.get("trader_style_divergence_readiness") or "").strip()
             if split_decision:
@@ -385,7 +358,7 @@ def summarize_periodic_history_entry(
             return "；".join(parts)
     schedule_job_id = str(metadata.get("schedule_job_id") or "").strip()
     if task_type == "stock_price":
-        data_collection = metadata.get("data_collection") if isinstance(metadata.get("data_collection"), dict) else {}
+        data_collection = _as_dict(metadata.get("data_collection"))
         parts = [
             f"schedule_job_id={schedule_job_id or task_type}",
             f"task_id={entry.get('task_id') or '-'}",
@@ -541,8 +514,14 @@ def build_periodic_non_training_workbench_rows(
 
     rows: list[dict[str, Any]] = []
     for spec in job_specs:
-        match_kwargs = spec.get("match") if isinstance(spec.get("match"), dict) else {}
-        matched = match_periodic_history_entries(history_entries, **match_kwargs)
+        match_kwargs = _as_dict(spec.get("match"))
+        matched = match_periodic_history_entries(
+            history_entries,
+            task_type=str(match_kwargs.get("task_type") or ""),
+            schedule_job_id=_optional_text(match_kwargs.get("schedule_job_id")),
+            workflow_prefix=_optional_text(match_kwargs.get("workflow_prefix")),
+            download_mode=_optional_text(match_kwargs.get("download_mode")),
+        )
         latest = matched[0] if matched else {}
         rows.append(
             {
@@ -599,16 +578,8 @@ def build_periodic_workbench_rows(
         )
     )
 
-    manual_training_results = (
-        manual_training_report.get("results_by_trader_type")
-        if isinstance(manual_training_report.get("results_by_trader_type"), dict)
-        else {}
-    )
-    manual_training_acceptance = (
-        manual_training_report.get("acceptance_summary")
-        if isinstance(manual_training_report.get("acceptance_summary"), dict)
-        else {}
-    )
+    manual_training_results = _as_dict(manual_training_report.get("results_by_trader_type"))
+    manual_training_acceptance = _as_dict(manual_training_report.get("acceptance_summary"))
     manual_training_completed = sorted(
         str(trader)
         for trader, node in manual_training_results.items()
@@ -617,33 +588,32 @@ def build_periodic_workbench_rows(
     manual_training_quality = sorted(
         str(trader)
         for trader, node in manual_training_results.items()
-        for result in [node.get("result") if isinstance(node.get("result"), dict) else {}]
-        for promotion in [result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}]
+        for result in [_as_dict(node.get("result"))]
+        for promotion in [_as_dict(result.get("promotion_decision"))]
+        for challenger_compare in [_as_dict(promotion.get("challenger_compare_summary"))]
         if isinstance(node, dict)
-        and isinstance(result, dict)
-        and isinstance(promotion.get("challenger_compare_summary"), dict)
-        and promotion.get("challenger_compare_summary", {}).get("quality_gate_passed") is True
+        and challenger_compare.get("quality_gate_passed") is True
     )
     manual_training_promoted = sorted(
         str(trader)
         for trader, node in manual_training_results.items()
-        for result in [node.get("result") if isinstance(node.get("result"), dict) else {}]
-        for promotion in [result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}]
-        if isinstance(node, dict) and isinstance(result, dict) and promotion.get("promoted") is True
+        for result in [_as_dict(node.get("result"))]
+        for promotion in [_as_dict(result.get("promotion_decision"))]
+        if isinstance(node, dict) and promotion.get("promoted") is True
     )
     if not manual_training_completed:
         manual_training_completed = sorted(
-            str(x) for x in list(manual_training_acceptance.get("completed_traders") or []) if str(x).strip()
+            str(x) for x in _as_list(manual_training_acceptance.get("completed_traders")) if str(x).strip()
         )
     if not manual_training_quality:
         manual_training_quality = sorted(
             str(x)
-            for x in list(manual_training_acceptance.get("quality_gate_passed_traders") or [])
+            for x in _as_list(manual_training_acceptance.get("quality_gate_passed_traders"))
             if str(x).strip()
         )
     if not manual_training_promoted:
         manual_training_promoted = sorted(
-            str(x) for x in list(manual_training_acceptance.get("promoted_traders") or []) if str(x).strip()
+            str(x) for x in _as_list(manual_training_acceptance.get("promoted_traders")) if str(x).strip()
         )
     manual_training_turnover_ratio = format_metric_float(
         manual_training_acceptance.get("turnover_cost_ratio_mean")
@@ -747,7 +717,7 @@ def build_periodic_workbench_rows(
     )
     latest_lgbm = lgbm_histories[0] if lgbm_histories else {}
     lgbm_meta = history_metadata(latest_lgbm)
-    lgbm_train = lgbm_meta.get("lgbm_weekly_training") if isinstance(lgbm_meta.get("lgbm_weekly_training"), dict) else {}
+    lgbm_train = _as_dict(lgbm_meta.get("lgbm_weekly_training"))
     rows.append(
         {
             "job_key": "lgbm_weekly_training",

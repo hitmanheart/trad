@@ -53,7 +53,7 @@
   - `stable`：当前 formal scope 为 `shared_scope_all_traders`，formal label 为 `label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12`。
   - `trend`：当前 formal scope 为 `shared_scope_all_traders`，formal label 为 `label_v7_trend_retention_v2_h10`。
   - `opportunistic`：feature scope `opportunistic_v11_1_structure_plus_energy_v1`，输入同 trend，默认排除 `relative_strength_20d / volume_ratio_10d`。
-  - `explorer`：feature scope `explorer_v11_1_structure_plus_energy_v1`，输入同 trend，默认排除 `relative_strength_20d / volume_ratio_10d`。
+  - `explorer`：feature scope `explorer_v11_1_structure_plus_energy_v1`，输入同 trend，默认排除 `relative_strength_20d / volume_ratio_10d`；默认标签语义收窄为 `label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5`，用于强修复确认候选池。
 - 当前读法：
   - 看`系统现在读哪版`：先看 registry。
   - 看`4 个 trader 各吃哪些因子/标签`：看 factor matrix。
@@ -181,7 +181,7 @@
   - `stock_selection_features_v11_1_energy_profile_trader_specific`：当前正式版本；stable 保留 v11 边界并排除 energy profile，trend/opportunistic/explorer 在结构底座上启用 5 个 energy profile 字段。
 - selector 标签版本：
   - `label_v6`：历史标签族，`explorer=discovery_balance_v2`。
-  - `label_v7`：当前标签族，`explorer=structural_repair_v1`，其余 trader 标签族在同一主线内按个性标签版本继续演进。
+  - `label_v7`：当前标签族，`explorer=explorer_repair_horizon_confirmation_v1`，其余 trader 标签族在同一主线内按个性标签版本继续演进；历史 `structural_repair_v1` 只作为较宽修复确认语义追溯。
 - RL observation：
   - `d1_observation_v3`：历史 artifact 兼容命名。
   - `d1_observation_v5`：旧正式主线，含股性 5 维和旧弱板块资金流。

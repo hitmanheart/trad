@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+from typing import Any, Protocol, cast
 
 import pandas as pd
 
@@ -19,8 +20,16 @@ from config.path_manager import PathManager
 _EMPTY_INDUSTRY_TOKENS = {"", "nan", "none", "null", "nat"}
 
 
+class _PathManagerLike(Protocol):
+    def get_data_dir(self, subdir: str | None = None) -> Path: ...
+
+
+def _path_manager() -> _PathManagerLike:
+    return cast(type[_PathManagerLike], PathManager)()
+
+
 def normalize_industry_name(v: object) -> str:
-    if pd.isna(v):
+    if v is None:
         return "unknown"
     s = str(v or "").strip()
     if not s:
@@ -58,7 +67,7 @@ def load_latest_stock_basic_snapshot(
     - 禁止读取未来版本，避免正式链发生时间穿越数据污染；
     - 行业字段统一清洗到 `unknown` 语义，避免 `NaN` 字符串混入"伪有效行业"。
     """
-    d = basic_dir or (PathManager().get_data_dir("raw") / "stock" / "basic")
+    d = basic_dir or (_path_manager().get_data_dir("raw") / "stock" / "basic")
     diag: dict[str, Any] = {
         "dir": str(d).replace("\\", "/"),
         "path": "",

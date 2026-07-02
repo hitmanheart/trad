@@ -28,6 +28,8 @@ from zservices.trading.offline_eval_history_source_policy import (
     summarize_offline_eval_history_sources,
 )
 
+JsonDict = dict[str, Any]
+
 RUNTIME_DIR = Path("runtime_data")
 OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
 OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
@@ -77,18 +79,20 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _dict_or_empty(value: object) -> JsonDict:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
-    results = (
-        batch_obj.get("results_by_trader_type")
-        if isinstance(batch_obj, dict) and isinstance(batch_obj.get("results_by_trader_type"), dict)
-        else {}
-    )
+    results = _dict_or_empty(_dict_or_empty(batch_obj).get("results_by_trader_type"))
     purposes: set[str] = set()
     for node in results.values():
-        if not isinstance(node, dict):
-            continue
-        planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
-        meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
+        planned = _dict_or_empty(_dict_or_empty(node).get("planned"))
+        meta = _dict_or_empty(planned.get("meta"))
         purpose = str(meta.get("request_purpose") or "").strip().lower()
         if purpose:
             purposes.add(purpose)
@@ -217,9 +221,9 @@ def _read_paper_trading_feedback_gate(*, path: Path) -> dict[str, Any]:
     if not isinstance(obj, dict) or not obj:
         return {"status": "missing"}
 
-    paper = obj.get("paper") if isinstance(obj.get("paper"), dict) else {}
-    summ = obj.get("summary") if isinstance(obj.get("summary"), dict) else {}
-    mb = obj.get("metrics_basic") if isinstance(obj.get("metrics_basic"), dict) else {}
+    paper = _dict_or_empty(obj.get("paper"))
+    summ = _dict_or_empty(obj.get("summary"))
+    mb = _dict_or_empty(obj.get("metrics_basic"))
 
     out: dict[str, Any] = {
         "status": str(obj.get("status") or "unknown"),
@@ -235,7 +239,7 @@ def _read_paper_trading_feedback_gate(*, path: Path) -> dict[str, Any]:
         "epoch_reset_day": paper.get("epoch_reset_day"),
         "metrics_basic_success": mb.get("success"),
         "paper_last_status": paper.get("paper_status"),
-        "paper_last_reasons": paper.get("reasons") if isinstance(paper.get("reasons"), list) else [],
+        "paper_last_reasons": _list_or_empty(paper.get("reasons")),
     }
     cov_recent = out.get("plan_coverage_ratio_recent_60d")
     cov_full = out.get("plan_coverage_ratio")
@@ -264,19 +268,13 @@ def _read_paper_equivalent_release_evidence_gate(
         return {"status": "missing", "usable_for_paper_gate": False}
 
     status = str(obj.get("status") or "").strip().lower()
-    summary = obj.get("summary") if isinstance(obj.get("summary"), dict) else {}
+    summary = _dict_or_empty(obj.get("summary"))
     window_end = str(obj.get("window_end") or summary.get("window_end") or "").strip()
     offline_window = str(offline_eval_window_end or "").strip()
     portfolio_days = summary.get("portfolio_days", obj.get("portfolio_days"))
     plan_coverage = summary.get("plan_coverage_ratio", obj.get("plan_coverage_ratio"))
-    try:
-        portfolio_days_int = int(portfolio_days or 0)
-    except (TypeError, ValueError, OverflowError):
-        portfolio_days_int = 0
-    try:
-        plan_coverage_float = float(plan_coverage) if plan_coverage is not None else None
-    except (TypeError, ValueError, OverflowError):
-        plan_coverage_float = None
+    portfolio_days_int = _safe_int(portfolio_days) or 0
+    plan_coverage_float = _safe_float(plan_coverage)
 
     allowed_status = status in {"ready", "ok", "pass", "ready_for_release_gate"}
     window_matches = bool(not offline_window or not window_end or window_end == offline_window)
@@ -316,7 +314,7 @@ def _read_paper_equivalent_release_evidence_gate(
 
 def _safe_float(x: object) -> float | None:
     try:
-        if x is None:
+        if x is None or not isinstance(x, (str, int, float)):
             return None
         return float(x)
     except (TypeError, ValueError, OverflowError):
@@ -325,7 +323,7 @@ def _safe_float(x: object) -> float | None:
 
 def _safe_int(x: object) -> int | None:
     try:
-        if x is None:
+        if x is None or not isinstance(x, (str, int, float)):
             return None
         return int(x)
     except (TypeError, ValueError, OverflowError):
@@ -334,7 +332,7 @@ def _safe_int(x: object) -> int | None:
 
 def _fmt_pct_short(value: object) -> str:
     try:
-        if value is None:
+        if value is None or not isinstance(value, (str, int, float)):
             return "N/A"
         return f"{float(value) * 100.0:.1f}%"
     except (TypeError, ValueError, OverflowError):
@@ -395,21 +393,12 @@ def _build_stock_selection_quality_reference(
     weekly_as_of_date = str(weekly_rollup.get("as_of_date") or "") if isinstance(weekly_rollup, dict) else ""
 
     preferred_horizon_by_trader: dict[str, Any] = {}
-    by_trader = snapshot.get("by_trader") if isinstance(snapshot, dict) and isinstance(snapshot.get("by_trader"), dict) else {}
+    by_trader = _dict_or_empty(_dict_or_empty(snapshot).get("by_trader"))
     for trader_type, trader_payload in by_trader.items():
-        if not isinstance(trader_payload, dict):
-            continue
-        rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
-        decile_map = (
-            trader_payload.get("decile_spread_by_horizon")
-            if isinstance(trader_payload.get("decile_spread_by_horizon"), dict)
-            else {}
-        )
-        topk_map = (
-            trader_payload.get("topk_quality_by_horizon")
-            if isinstance(trader_payload.get("topk_quality_by_horizon"), dict)
-            else {}
-        )
+        trader_node = _dict_or_empty(trader_payload)
+        rank_map = _dict_or_empty(trader_node.get("rank_ic_by_horizon"))
+        decile_map = _dict_or_empty(trader_node.get("decile_spread_by_horizon"))
+        topk_map = _dict_or_empty(trader_node.get("topk_quality_by_horizon"))
         available_horizons = [str(key) for key, value in rank_map.items() if isinstance(value, dict)]
         selected_horizon_key = preferred_horizon_key if isinstance(rank_map.get(preferred_horizon_key), dict) else None
         if selected_horizon_key is None and available_horizons:
@@ -420,23 +409,23 @@ def _build_stock_selection_quality_reference(
                     str(key),
                 ),
             )
-        rank_payload = rank_map.get(selected_horizon_key) if selected_horizon_key and isinstance(rank_map.get(selected_horizon_key), dict) else None
-        if not isinstance(rank_payload, dict):
+        rank_payload = _dict_or_empty(rank_map.get(selected_horizon_key)) if selected_horizon_key else {}
+        if not rank_payload:
             continue
-        decile_payload = decile_map.get(selected_horizon_key) if selected_horizon_key and isinstance(decile_map.get(selected_horizon_key), dict) else {}
-        topk_payload = topk_map.get(selected_horizon_key) if selected_horizon_key and isinstance(topk_map.get(selected_horizon_key), dict) else {}
+        decile_payload = _dict_or_empty(decile_map.get(selected_horizon_key)) if selected_horizon_key else {}
+        topk_payload = _dict_or_empty(topk_map.get(selected_horizon_key)) if selected_horizon_key else {}
         preferred_horizon_by_trader[str(trader_type)] = {
             "requested_horizon_key": preferred_horizon_key,
             "selected_horizon_key": str(selected_horizon_key or preferred_horizon_key),
-            "rank_ic_mean": float(rank_payload.get("rank_ic_mean") or 0.0),
-            "ic_ir": float(rank_payload.get("ic_ir") or 0.0),
-            "positive_rate": float(rank_payload.get("positive_rate") or 0.0),
-            "coverage": float(rank_payload.get("coverage") or 0.0),
-            "sample_days": int(rank_payload.get("sample_days") or 0),
-            "decile_spread": float(decile_payload.get("spread") or 0.0),
-            "topk_avg_return": float(topk_payload.get("avg_return") or 0.0),
-            "topk_q10_return": float(topk_payload.get("q10_return") or 0.0),
-            "topk_max_loss": float(topk_payload.get("max_loss") or 0.0),
+            "rank_ic_mean": _safe_float(rank_payload.get("rank_ic_mean")) or 0.0,
+            "ic_ir": _safe_float(rank_payload.get("ic_ir")) or 0.0,
+            "positive_rate": _safe_float(rank_payload.get("positive_rate")) or 0.0,
+            "coverage": _safe_float(rank_payload.get("coverage")) or 0.0,
+            "sample_days": _safe_int(rank_payload.get("sample_days")) or 0,
+            "decile_spread": _safe_float(decile_payload.get("spread")) or 0.0,
+            "topk_avg_return": _safe_float(topk_payload.get("avg_return")) or 0.0,
+            "topk_q10_return": _safe_float(topk_payload.get("q10_return")) or 0.0,
+            "topk_max_loss": _safe_float(topk_payload.get("max_loss")) or 0.0,
         }
 
     return {
@@ -451,7 +440,7 @@ def _build_stock_selection_quality_reference(
             "as_of_date": snapshot_as_of_date,
             "execution_mode": str(snapshot.get("execution_mode") or "") if isinstance(snapshot, dict) else "",
             "source": str(snapshot.get("source") or "") if isinstance(snapshot, dict) else "",
-            "canonical_horizons_days": list(snapshot.get("canonical_horizons_days") or []) if isinstance(snapshot, dict) else [],
+            "canonical_horizons_days": _list_or_empty(_dict_or_empty(snapshot).get("canonical_horizons_days")),
             "window_match": bool(window_end and snapshot_as_of_date == window_end),
         },
         "weekly_rollup": {
@@ -459,14 +448,14 @@ def _build_stock_selection_quality_reference(
             "status": str(weekly_rollup.get("status") or "missing") if isinstance(weekly_rollup, dict) else "missing",
             "generated_at": str(weekly_rollup.get("generated_at") or "") if isinstance(weekly_rollup, dict) else "",
             "as_of_date": weekly_as_of_date,
-            "weekly_windows": list(weekly_rollup.get("weekly_windows") or []) if isinstance(weekly_rollup, dict) else [],
+            "weekly_windows": _list_or_empty(_dict_or_empty(weekly_rollup).get("weekly_windows")),
             "lane_snapshot_counts": (
-                dict((weekly_rollup.get("summary") or {}).get("lane_snapshot_counts") or {})
+                dict(_dict_or_empty(_dict_or_empty(weekly_rollup).get("summary")).get("lane_snapshot_counts") or {})
                 if isinstance(weekly_rollup, dict)
                 else {}
             ),
             "lane_week_counts": (
-                dict((weekly_rollup.get("summary") or {}).get("lane_week_counts") or {})
+                dict(_dict_or_empty(_dict_or_empty(weekly_rollup).get("summary")).get("lane_week_counts") or {})
                 if isinstance(weekly_rollup, dict)
                 else {}
             ),
@@ -481,27 +470,19 @@ def _extract_stock_selection_window_summary(
     trader_payload: dict[str, Any],
     horizon_key: str,
 ) -> dict[str, Any]:
-    rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
-    decile_map = (
-        trader_payload.get("decile_spread_by_horizon")
-        if isinstance(trader_payload.get("decile_spread_by_horizon"), dict)
-        else {}
-    )
-    topk_map = (
-        trader_payload.get("topk_quality_by_horizon")
-        if isinstance(trader_payload.get("topk_quality_by_horizon"), dict)
-        else {}
-    )
-    rank_payload = rank_map.get(horizon_key) if isinstance(rank_map.get(horizon_key), dict) else {}
-    decile_payload = decile_map.get(horizon_key) if isinstance(decile_map.get(horizon_key), dict) else {}
-    topk_payload = topk_map.get(horizon_key) if isinstance(topk_map.get(horizon_key), dict) else {}
+    rank_map = _dict_or_empty(trader_payload.get("rank_ic_by_horizon"))
+    decile_map = _dict_or_empty(trader_payload.get("decile_spread_by_horizon"))
+    topk_map = _dict_or_empty(trader_payload.get("topk_quality_by_horizon"))
+    rank_payload = _dict_or_empty(rank_map.get(horizon_key))
+    decile_payload = _dict_or_empty(decile_map.get(horizon_key))
+    topk_payload = _dict_or_empty(topk_map.get(horizon_key))
     return {
-        "topk_avg_return": float(topk_payload.get("avg_return") or 0.0),
-        "topk_q10_return": float(topk_payload.get("q10_return") or 0.0),
-        "topk_max_loss": float(topk_payload.get("max_loss") or 0.0),
-        "rank_ic_mean": float(rank_payload.get("rank_ic_mean") or 0.0),
-        "decile_spread": float(decile_payload.get("spread") or 0.0),
-        "sample_days": int(rank_payload.get("sample_days") or 0),
+        "topk_avg_return": _safe_float(topk_payload.get("avg_return")) or 0.0,
+        "topk_q10_return": _safe_float(topk_payload.get("q10_return")) or 0.0,
+        "topk_max_loss": _safe_float(topk_payload.get("max_loss")) or 0.0,
+        "rank_ic_mean": _safe_float(rank_payload.get("rank_ic_mean")) or 0.0,
+        "decile_spread": _safe_float(decile_payload.get("spread")) or 0.0,
+        "sample_days": _safe_int(rank_payload.get("sample_days")) or 0,
     }
 
 
@@ -526,52 +507,40 @@ def _build_stock_selection_adopt_priority_reference(
     profitability_gate: dict[str, Any] | None,
 ) -> dict[str, Any]:
     ref = stock_selection_quality_reference if isinstance(stock_selection_quality_reference, dict) else {}
-    snapshot = ref.get("snapshot") if isinstance(ref.get("snapshot"), dict) else {}
+    snapshot = _dict_or_empty(ref.get("snapshot"))
     snapshot_path = Path(str(snapshot.get("path") or ""))
     snapshot_obj = _try_read_json_dict(snapshot_path)
-    by_trader = snapshot_obj.get("by_trader") if isinstance(snapshot_obj, dict) and isinstance(snapshot_obj.get("by_trader"), dict) else {}
+    by_trader = _dict_or_empty(_dict_or_empty(snapshot_obj).get("by_trader"))
     selector_repair = _try_read_json_dict(Path(str(STOCK_SELECTOR_QUALITY_REPAIR_LAST)))
-    protocol = (
-        selector_repair.get("acceptance_protocol")
-        if isinstance(selector_repair, dict) and isinstance(selector_repair.get("acceptance_protocol"), dict)
-        else {}
-    )
-    repair_summary = (
-        selector_repair.get("acceptance_summary")
-        if isinstance(selector_repair, dict) and isinstance(selector_repair.get("acceptance_summary"), dict)
-        else {}
-    )
-    window_weights_by_trader = (
-        protocol.get("window_weights_by_trader")
-        if isinstance(protocol.get("window_weights_by_trader"), dict)
-        else _TRADER_WINDOW_WEIGHTS
-    )
-    core_horizons_by_trader = (
-        protocol.get("core_horizons_by_trader")
-        if isinstance(protocol.get("core_horizons_by_trader"), dict)
-        else _TRADER_CORE_HORIZONS
-    )
+    protocol = _dict_or_empty(_dict_or_empty(selector_repair).get("acceptance_protocol"))
+    repair_summary = _dict_or_empty(_dict_or_empty(selector_repair).get("acceptance_summary"))
+    window_weights_by_trader: JsonDict = _dict_or_empty(protocol.get("window_weights_by_trader"))
+    if not window_weights_by_trader:
+        window_weights_by_trader = dict(_TRADER_WINDOW_WEIGHTS)
+    core_horizons_by_trader: JsonDict = _dict_or_empty(protocol.get("core_horizons_by_trader"))
+    if not core_horizons_by_trader:
+        core_horizons_by_trader = dict(_TRADER_CORE_HORIZONS)
 
     rows: list[dict[str, Any]] = []
     for trader_type in _FORMAL_TRADER_TYPES:
-        trader_payload = by_trader.get(trader_type) if isinstance(by_trader.get(trader_type), dict) else {}
-        topk_map = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
-        rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
-        decile_map = trader_payload.get("decile_spread_by_horizon") if isinstance(trader_payload.get("decile_spread_by_horizon"), dict) else {}
-        weights_raw = window_weights_by_trader.get(trader_type) if isinstance(window_weights_by_trader, dict) else {}
+        trader_payload = _dict_or_empty(by_trader.get(trader_type))
+        topk_map = _dict_or_empty(trader_payload.get("topk_quality_by_horizon"))
+        rank_map = _dict_or_empty(trader_payload.get("rank_ic_by_horizon"))
+        decile_map = _dict_or_empty(trader_payload.get("decile_spread_by_horizon"))
+        weights_raw = _dict_or_empty(window_weights_by_trader.get(trader_type))
         weights = {
-            str(k): float(v)
+            str(k): numeric_weight
             for k, v in dict(weights_raw or _TRADER_WINDOW_WEIGHTS.get(trader_type, {})).items()
-            if _safe_float(v) is not None
+            if (numeric_weight := _safe_float(v)) is not None
         }
         top10_by_horizon: dict[str, float] = {}
         rank_ic_by_horizon: dict[str, float] = {}
         decile_spread_by_horizon: dict[str, float] = {}
         sample_days_by_horizon: dict[str, int] = {}
         for horizon in ("5d", "10d", "20d", "60d"):
-            topk_payload = topk_map.get(horizon) if isinstance(topk_map.get(horizon), dict) else {}
-            rank_payload = rank_map.get(horizon) if isinstance(rank_map.get(horizon), dict) else {}
-            decile_payload = decile_map.get(horizon) if isinstance(decile_map.get(horizon), dict) else {}
+            topk_payload = _dict_or_empty(topk_map.get(horizon))
+            rank_payload = _dict_or_empty(rank_map.get(horizon))
+            decile_payload = _dict_or_empty(decile_map.get(horizon))
             top10_avg = _safe_float(topk_payload.get("avg_return"))
             rank_ic_mean = _safe_float(rank_payload.get("rank_ic_mean"))
             decile_spread = _safe_float(decile_payload.get("spread"))
@@ -589,7 +558,10 @@ def _build_stock_selection_adopt_priority_reference(
             {
                 "trader_type": trader_type,
                 "window_weights": dict(weights),
-                "core_horizons": list((core_horizons_by_trader or {}).get(trader_type) or _TRADER_CORE_HORIZONS.get(trader_type, [])),
+                "core_horizons": list(
+                    _list_or_empty(_dict_or_empty(core_horizons_by_trader).get(trader_type))
+                    or _TRADER_CORE_HORIZONS.get(trader_type, [])
+                ),
                 "weighted_top10_avg_return": weighted_top10,
                 "weighted_rank_ic_mean": weighted_rank_ic,
                 "top10_avg_return_by_horizon": dict(top10_by_horizon),
@@ -605,24 +577,20 @@ def _build_stock_selection_adopt_priority_reference(
         )
 
     gate = profitability_gate if isinstance(profitability_gate, dict) else {}
-    gate_by_horizon_raw = gate.get("by_horizon") if isinstance(gate.get("by_horizon"), dict) else {}
+    gate_by_horizon_raw = _dict_or_empty(gate.get("by_horizon"))
     gate_mean_key = (
-        str((gate.get("config") or {}).get("mean_key") or "").strip()
+        str(_dict_or_empty(gate.get("config")).get("mean_key") or "").strip()
         if isinstance(gate.get("config"), dict)
         else ""
     ) or "mean_cand_minus_eq_ret"
     gate_by_horizon: dict[str, Any] = {}
-    for horizon in (20, 60):
-        payload = gate_by_horizon_raw.get(int(horizon)) if isinstance(gate_by_horizon_raw.get(int(horizon)), dict) else {}
-        weeks = payload.get("weeks") if isinstance(payload.get("weeks"), list) else []
+    for horizon_days in (20, 60):
+        payload = _dict_or_empty(gate_by_horizon_raw.get(int(horizon_days)))
+        weeks = _list_or_empty(payload.get("weeks"))
         valid_weeks = [w for w in weeks if isinstance(w, dict) and w.get(gate_mean_key) is not None]
-        latest = valid_weeks[-1] if valid_weeks else {}
-        gate_by_horizon[f"{int(horizon)}d"] = {
-            "latest_mean_cand_minus_eq_ret": (
-                float(latest.get(gate_mean_key))
-                if isinstance(latest, dict) and latest.get(gate_mean_key) is not None
-                else None
-            ),
+        latest = _dict_or_empty(valid_weeks[-1]) if valid_weeks else {}
+        gate_by_horizon[f"{int(horizon_days)}d"] = {
+            "latest_mean_cand_minus_eq_ret": _safe_float(latest.get(gate_mean_key)),
             "used_weeks": int(len(valid_weeks)),
         }
 
@@ -740,11 +708,7 @@ def _read_rl_registry_gate_facts(
             "allowed_traders": [],
         }
 
-    results_by_trader = (
-        batch_obj.get("results_by_trader_type")
-        if isinstance(batch_obj.get("results_by_trader_type"), dict)
-        else {}
-    )
+    results_by_trader = _dict_or_empty(batch_obj.get("results_by_trader_type"))
     by_trader: dict[str, Any] = {}
     blocked_traders: list[str] = []
     allowed_traders: list[str] = []
@@ -752,16 +716,16 @@ def _read_rl_registry_gate_facts(
     summary_parts: list[str] = []
 
     for trader in trader_types:
-        row = results_by_trader.get(trader) if isinstance(results_by_trader.get(trader), dict) else {}
-        result_node = row.get("result") if isinstance(row.get("result"), dict) else {}
+        row = _dict_or_empty(results_by_trader.get(trader))
+        result_node = _dict_or_empty(row.get("result"))
         manifest_path_raw = str(result_node.get("manifest_path") or "").strip()
         manifest_obj, manifest_path = _load_optional_json_dict(manifest_path_raw)
-        meta = manifest_obj.get("metadata") if isinstance(manifest_obj, dict) and isinstance(manifest_obj.get("metadata"), dict) else {}
-        gate = meta.get("registry_write_gate") if isinstance(meta.get("registry_write_gate"), dict) else {}
-        promotion = meta.get("promotion_decision") if isinstance(meta.get("promotion_decision"), dict) else {}
+        meta = _dict_or_empty(_dict_or_empty(manifest_obj).get("metadata"))
+        gate = _dict_or_empty(meta.get("registry_write_gate"))
+        promotion = _dict_or_empty(meta.get("promotion_decision"))
         summary_line = _build_registry_write_gate_summary_line(
             registry_write_gate=gate,
-            promotion_reason=promotion.get("reason") if isinstance(promotion, dict) else None,
+            promotion_reason=promotion.get("reason"),
         )
         allowed = gate.get("allowed") if isinstance(gate.get("allowed"), bool) else None
         reason = str(gate.get("reason") or promotion.get("reason") or "").strip() or None
@@ -1004,8 +968,8 @@ def _compute_execution_sanity(
             }
             continue
 
-        orders = diag.get("orders") if isinstance(diag.get("orders"), dict) else {}
-        cost = diag.get("cost") if isinstance(diag.get("cost"), dict) else {}
+        orders = _dict_or_empty(diag.get("orders"))
+        cost = _dict_or_empty(diag.get("cost"))
 
         o_total = _safe_int(orders.get("total"))
         o_rejected = _safe_int(orders.get("rejected")) or 0
@@ -1018,7 +982,7 @@ def _compute_execution_sanity(
         if isinstance(o_total, int) and o_total > 0:
             cash_partial_ratio = float(o_cash_partial) / float(o_total)
 
-        rejection_reasons = orders.get("rejection_reasons") if isinstance(orders.get("rejection_reasons"), dict) else {}
+        rejection_reasons = _dict_or_empty(orders.get("rejection_reasons"))
         top_reasons: list[dict[str, Any]] = []
         if isinstance(rejection_reasons, dict):
             for k, v in rejection_reasons.items():
@@ -1195,22 +1159,27 @@ def _summarize_held_add_compare_windows(
         cand = _extract_metrics(item, block_key="candidate")
         eq = _extract_eq_metrics(item)
         diag = _extract_execution_diagnostics(item, block_key="candidate")
-        cost = diag.get("cost") if isinstance(diag, dict) and isinstance(diag.get("cost"), dict) else {}
+        cost = _dict_or_empty(_dict_or_empty(diag).get("cost"))
         exp = _extract_metrics(item, block_key="candidate_held_add_experiment")
         exp_diag = _extract_execution_diagnostics(item, block_key="candidate_held_add_experiment")
-        exp_cost = exp_diag.get("cost") if isinstance(exp_diag, dict) and isinstance(exp_diag.get("cost"), dict) else {}
+        exp_cost = _dict_or_empty(_dict_or_empty(exp_diag).get("cost"))
 
-        current_drawdown = _safe_float(cand.get("max_drawdown")) if isinstance(cand, dict) else None
+        current_drawdown = _safe_float(cand.get("max_drawdown")) if cand is not None else None
         current_turnover = _safe_float(cost.get("turnover")) if isinstance(cost, dict) else None
-        cand_ret = _safe_float(cand.get("total_return")) if isinstance(cand, dict) and bool(cand.get("success")) else None
-        eq_ret = _safe_float(eq.get("total_return")) if isinstance(eq, dict) and bool(eq.get("success")) else None
-        exp_ret = _safe_float(exp.get("total_return")) if isinstance(exp, dict) and bool(exp.get("success")) else None
-        exp_drawdown = _safe_float(exp.get("max_drawdown")) if isinstance(exp, dict) and bool(exp.get("success")) else None
+        cand_ret = _safe_float(cand.get("total_return")) if cand is not None and bool(cand.get("success")) else None
+        eq_ret = _safe_float(eq.get("total_return")) if eq is not None and bool(eq.get("success")) else None
+        exp_ret = _safe_float(exp.get("total_return")) if exp is not None and bool(exp.get("success")) else None
+        exp_drawdown = _safe_float(exp.get("max_drawdown")) if exp is not None and bool(exp.get("success")) else None
         exp_turnover = _safe_float(exp_cost.get("turnover")) if isinstance(exp_cost, dict) else None
 
-        compare_ready = all(
-            value is not None
-            for value in (cand_ret, eq_ret, exp_ret, current_drawdown, current_turnover, exp_drawdown, exp_turnover)
+        compare_ready = (
+            cand_ret is not None
+            and eq_ret is not None
+            and exp_ret is not None
+            and current_drawdown is not None
+            and current_turnover is not None
+            and exp_drawdown is not None
+            and exp_turnover is not None
         )
         row: dict[str, Any] = {
             "window_end": str(rep.get("window_end") or "").strip() or None,
@@ -1218,14 +1187,23 @@ def _summarize_held_add_compare_windows(
             "compare_ready": bool(compare_ready),
         }
         if compare_ready:
-            delta_vs_equal_weight = float(cand_ret - eq_ret)
-            delta_vs_current = float(exp_ret - cand_ret)
-            max_drawdown_worsen = float(abs(float(exp_drawdown)) - abs(float(current_drawdown)))
-            turnover_worsen = float(float(exp_turnover) - float(current_turnover))
+            cand_ret_value = cand_ret
+            eq_ret_value = eq_ret
+            exp_ret_value = exp_ret
+            current_drawdown_value = current_drawdown
+            current_turnover_value = current_turnover
+            exp_drawdown_value = exp_drawdown
+            exp_turnover_value = exp_turnover
+            delta_vs_equal_weight = float(cand_ret_value - eq_ret_value)
+            delta_vs_current = float(exp_ret_value - cand_ret_value)
+            max_drawdown_worsen = float(abs(exp_drawdown_value) - abs(current_drawdown_value))
+            turnover_worsen = float(exp_turnover_value - current_turnover_value)
             risk_gate_status = "risk_within_limits"
             if float(max_drawdown_worsen) > 0.10 or float(turnover_worsen) > 0.20:
                 risk_gate_status = "risk_limit_breached"
-            business_compare_status = "better_or_equal" if float(exp_ret) + 1e-12 >= float(cand_ret) else "worse_than_current"
+            business_compare_status = (
+                "better_or_equal" if exp_ret_value + 1e-12 >= cand_ret_value else "worse_than_current"
+            )
             compare_ready_windows += 1
             if float(delta_vs_equal_weight) > 0.0:
                 positive_delta_windows += 1

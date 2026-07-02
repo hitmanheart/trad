@@ -33,8 +33,8 @@ from zui.pages.trading_plan_page import (
     _load_account_snapshot_summary_readout,
     _load_current_holdings_readout,
     _resolve_next_trading_day_for_display,
+    export_trading_plan_as_csv,
 )
-from zui.pages.trading_plan_page_modules.trading_plan_page_exporters import export_trading_plan_as_csv
 
 
 def test_trading_plan_page_no_ui_signal_generation_methods() -> None:

@@ -8,25 +8,65 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
+from zservices.market_env.validation_report_utils import _safe_float
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _driver_level(rate: float | None) -> str:
+    if rate is None:
+        return "evidence_gap"
+    if rate >= 0.70:
+        return "P0"
+    if rate >= 0.45:
+        return "P1"
+    if rate >= 0.20:
+        return "P2"
+    return "observe"
+
+
+def _consensus_pair_rows(rows: list[Any], *, pair_key: str = "pair") -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    total = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        count = int(row.get("sample_count") or 0)
+        if count <= 0:
+            continue
+        total += count
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        count = int(row.get("sample_count") or 0)
+        if count <= 0:
+            continue
+        out.append(
+            {
+                pair_key: str(row.get(pair_key) or row.get("pair") or ""),
+                "sample_count": count,
+                "sample_share_within_listed_flat_pairs": float(count / total)
+                if total > 0
+                else None,
+            }
+        )
+    return out
+
 
 def _build_confidence_stability_axis_funnel_review(report: dict[str, Any]) -> dict[str, Any]:
-    summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
-    confidence = (
-        report.get("confidence_system_review")
-        if isinstance(report.get("confidence_system_review"), dict)
-        else {}
-    )
-    axis_priority = (
-        report.get("market_env_axis_accuracy_priority_review")
-        if isinstance(report.get("market_env_axis_accuracy_priority_review"), dict)
-        else {}
-    )
-    by_index = confidence.get("by_index") if isinstance(confidence.get("by_index"), list) else []
-    probability_driver_counts = (
-        confidence.get("probability_compression_driver_counts")
-        if isinstance(confidence.get("probability_compression_driver_counts"), dict)
-        else {}
-    )
+    summary = _as_dict(report.get("summary"))
+    confidence = _as_dict(report.get("confidence_system_review"))
+    axis_priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
+    by_index = _as_list(confidence.get("by_index"))
+    probability_driver_counts = _as_dict(confidence.get("probability_compression_driver_counts"))
     index_count = int(confidence.get("index_count") or len(by_index))
     trace_gap_count = int(probability_driver_counts.get("probability_trace_incomplete") or 0)
     trace_gap_rate = float(trace_gap_count / index_count) if index_count > 0 else None
@@ -183,37 +223,13 @@ def _build_confidence_stability_axis_funnel_review(report: dict[str, Any]) -> di
 
 
 def _build_confidence_stability_axis_repair_strategy_review(report: dict[str, Any]) -> dict[str, Any]:
-    funnel = (
-        report.get("confidence_stability_axis_funnel_review")
-        if isinstance(report.get("confidence_stability_axis_funnel_review"), dict)
-        else {}
-    )
-    confidence = (
-        report.get("confidence_system_review")
-        if isinstance(report.get("confidence_system_review"), dict)
-        else {}
-    )
-    trace = (
-        report.get("source_traceability_gap_review")
-        if isinstance(report.get("source_traceability_gap_review"), dict)
-        else {}
-    )
-    five_axis = (
-        report.get("market_env_five_axis_acceptance_review")
-        if isinstance(report.get("market_env_five_axis_acceptance_review"), dict)
-        else {}
-    )
-    breadth = (
-        report.get("market_breadth_confirmation")
-        if isinstance(report.get("market_breadth_confirmation"), dict)
-        else {}
-    )
-    market_sector = (
-        report.get("market_sector_state_framework_review")
-        if isinstance(report.get("market_sector_state_framework_review"), dict)
-        else {}
-    )
-    driver_rows = funnel.get("driver_rows") if isinstance(funnel.get("driver_rows"), list) else []
+    funnel = _as_dict(report.get("confidence_stability_axis_funnel_review"))
+    confidence = _as_dict(report.get("confidence_system_review"))
+    trace = _as_dict(report.get("source_traceability_gap_review"))
+    five_axis = _as_dict(report.get("market_env_five_axis_acceptance_review"))
+    breadth = _as_dict(report.get("market_breadth_confirmation"))
+    market_sector = _as_dict(report.get("market_sector_state_framework_review"))
+    driver_rows = _as_list(funnel.get("driver_rows"))
     driver_by_id = {
         str(row.get("driver_id") or ""): row
         for row in driver_rows
@@ -221,7 +237,7 @@ def _build_confidence_stability_axis_repair_strategy_review(report: dict[str, An
     }
 
     def _driver_rate(driver_id: str) -> float | None:
-        row = driver_by_id.get(driver_id) if isinstance(driver_by_id.get(driver_id), dict) else {}
+        row = _as_dict(driver_by_id.get(driver_id))
         return _safe_float(row.get("driver_rate")) if row else None
 
     def _max_driver_rate(driver_ids: list[str]) -> float | None:
@@ -234,11 +250,7 @@ def _build_confidence_stability_axis_repair_strategy_review(report: dict[str, An
     if trace_evidence_rate is not None and int(trace.get("index_count") or 0) > 0:
         trace_evidence_rate = float(trace_evidence_rate / int(trace.get("index_count") or 1))
     breadth_signal = str(breadth.get("crosscheck_signal") or "").upper()
-    sector_crosscheck = (
-        market_sector.get("sector_breadth_crosscheck")
-        if isinstance(market_sector.get("sector_breadth_crosscheck"), dict)
-        else {}
-    )
+    sector_crosscheck = _as_dict(market_sector.get("sector_breadth_crosscheck"))
     sector_signal = str(sector_crosscheck.get("crosscheck_signal") or "").upper()
     auxiliary_signal_set = {breadth_signal, sector_signal}
     if "RED" in auxiliary_signal_set:
@@ -249,7 +261,7 @@ def _build_confidence_stability_axis_repair_strategy_review(report: dict[str, An
         auxiliary_evidence_rate = 0.0
     else:
         auxiliary_evidence_rate = None
-    dimension_specs = [
+    dimension_specs: list[dict[str, Any]] = [
         {
             "dimension_id": "data_traceability",
             "source_driver_ids": ["source_traceability_gap"],
@@ -414,28 +426,16 @@ def _build_confidence_stability_axis_repair_strategy_review(report: dict[str, An
 
 
 def _build_confidence_probability_trace_precheck_review(report: dict[str, Any]) -> dict[str, Any]:
-    trace = (
-        report.get("source_traceability_gap_review")
-        if isinstance(report.get("source_traceability_gap_review"), dict)
-        else {}
-    )
-    confidence = (
-        report.get("confidence_system_review")
-        if isinstance(report.get("confidence_system_review"), dict)
-        else {}
-    )
-    repair = (
-        report.get("confidence_stability_axis_repair_strategy_review")
-        if isinstance(report.get("confidence_stability_axis_repair_strategy_review"), dict)
-        else {}
-    )
-    trace_rows = trace.get("by_index") if isinstance(trace.get("by_index"), list) else []
+    trace = _as_dict(report.get("source_traceability_gap_review"))
+    confidence = _as_dict(report.get("confidence_system_review"))
+    repair = _as_dict(report.get("confidence_stability_axis_repair_strategy_review"))
+    trace_rows = _as_list(trace.get("by_index"))
     trace_by_symbol = {
-        str(row.get("index_symbol") or ""): row
+        str(row.get("index_symbol") or ""): dict(row)
         for row in trace_rows
         if isinstance(row, dict) and str(row.get("index_symbol") or "")
     }
-    confidence_rows = confidence.get("by_index") if isinstance(confidence.get("by_index"), list) else []
+    confidence_rows = _as_list(confidence.get("by_index"))
     by_index: list[dict[str, Any]] = []
     non_model_source_count = 0
     non_prediction_source_count = 0
@@ -446,12 +446,8 @@ def _build_confidence_probability_trace_precheck_review(report: dict[str, Any]) 
         if not isinstance(row, dict):
             continue
         symbol = str(row.get("index_symbol") or "")
-        trace_row = trace_by_symbol.get(symbol, {})
-        source_distribution = (
-            trace_row.get("prediction_source_distribution")
-            if isinstance(trace_row.get("prediction_source_distribution"), dict)
-            else {}
-        )
+        trace_row = _as_dict(trace_by_symbol.get(symbol))
+        source_distribution = _as_dict(trace_row.get("prediction_source_distribution"))
         row_total = 0
         row_non_model_source = 0
         row_non_prediction_source = 0
@@ -519,11 +515,7 @@ def _build_confidence_probability_trace_precheck_review(report: dict[str, Any]) 
     entropy = _safe_float(confidence.get("probability_normalized_entropy_mean"))
     top2_margin = _safe_float(confidence.get("probability_top2_margin_mean"))
     p90 = _safe_float(confidence.get("p90_mean"))
-    driver_counts = (
-        confidence.get("probability_compression_driver_counts")
-        if isinstance(confidence.get("probability_compression_driver_counts"), dict)
-        else {}
-    )
+    driver_counts = _as_dict(confidence.get("probability_compression_driver_counts"))
     model_flat_count = int(driver_counts.get("model_probability_flat_or_ambiguous") or 0)
     if index_count <= 0:
         status = "no_data"
@@ -618,37 +610,13 @@ def _build_confidence_probability_trace_precheck_review(report: dict[str, Any]) 
 
 
 def _build_confidence_probability_flatness_calibration_review(report: dict[str, Any]) -> dict[str, Any]:
-    precheck = (
-        report.get("confidence_probability_trace_precheck_review")
-        if isinstance(report.get("confidence_probability_trace_precheck_review"), dict)
-        else {}
-    )
-    confidence = (
-        report.get("confidence_system_review")
-        if isinstance(report.get("confidence_system_review"), dict)
-        else {}
-    )
-    acceptance = (
-        report.get("market_env_five_axis_acceptance_review")
-        if isinstance(report.get("market_env_five_axis_acceptance_review"), dict)
-        else {}
-    )
-    transition = (
-        report.get("transition_axis_weak_label_review")
-        if isinstance(report.get("transition_axis_weak_label_review"), dict)
-        else {}
-    )
-    trace_gate = precheck.get("trace_gate") if isinstance(precheck.get("trace_gate"), dict) else {}
-    non_model_source_read = (
-        precheck.get("non_model_prediction_source_policy_read")
-        if isinstance(precheck.get("non_model_prediction_source_policy_read"), dict)
-        else {}
-    )
-    probability_read = (
-        precheck.get("probability_calibration_read")
-        if isinstance(precheck.get("probability_calibration_read"), dict)
-        else {}
-    )
+    precheck = _as_dict(report.get("confidence_probability_trace_precheck_review"))
+    confidence = _as_dict(report.get("confidence_system_review"))
+    acceptance = _as_dict(report.get("market_env_five_axis_acceptance_review"))
+    transition = _as_dict(report.get("transition_axis_weak_label_review"))
+    trace_gate = _as_dict(precheck.get("trace_gate"))
+    non_model_source_read = _as_dict(precheck.get("non_model_prediction_source_policy_read"))
+    probability_read = _as_dict(precheck.get("probability_calibration_read"))
     trace_complete = bool(trace_gate.get("trace_complete_enough_for_probability_review"))
     non_model_source_rate = (
         _safe_float(non_model_source_read.get("non_model_prediction_source_rate")) or 0.0
@@ -659,65 +627,36 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
     p90 = _safe_float(probability_read.get("p90_mean"))
     ece_proxy = _safe_float(confidence.get("confidence_ece_proxy_mean"))
     low_confidence_rate = _safe_float(confidence.get("calibrated_low_confidence_rate_mean"))
-    driver_counts = (
-        probability_read.get("probability_compression_driver_counts")
-        if isinstance(probability_read.get("probability_compression_driver_counts"), dict)
-        else {}
-    )
+    driver_counts = _as_dict(probability_read.get("probability_compression_driver_counts"))
     top_label_rows = _consensus_pair_rows(
-        confidence.get("flat_probability_top_label_pair_consensus")
-        if isinstance(confidence.get("flat_probability_top_label_pair_consensus"), list)
-        else [],
+        _as_list(confidence.get("flat_probability_top_label_pair_consensus")),
         pair_key="pair",
     )
     semantic_pair_rows = _consensus_pair_rows(
-        confidence.get("flat_probability_top1_semantic_proxy_pair_consensus")
-        if isinstance(confidence.get("flat_probability_top1_semantic_proxy_pair_consensus"), list)
-        else [],
+        _as_list(confidence.get("flat_probability_top1_semantic_proxy_pair_consensus")),
         pair_key="pair",
     )
     top_pair_sample_count = sum(int(row.get("sample_count") or 0) for row in top_label_rows[:3])
     semantic_pair_sample_count = sum(int(row.get("sample_count") or 0) for row in semantic_pair_rows[:3])
     model_flat_votes = int(driver_counts.get("model_probability_flat_or_ambiguous") or 0)
     index_count = int(confidence.get("index_count") or 0)
-    transition_denoise = (
-        transition.get("denoise_policy_review")
-        if isinstance(transition.get("denoise_policy_review"), dict)
-        else {}
-    )
-    transition_confirmation = (
-        transition_denoise.get("transition_confirmation_condition_read")
-        if isinstance(transition_denoise.get("transition_confirmation_condition_read"), dict)
-        else {}
-    )
-    transition_boundary = (
-        transition_denoise.get("low_volatility_low_confidence_boundary_review")
-        if isinstance(transition_denoise.get("low_volatility_low_confidence_boundary_review"), dict)
-        else {}
-    )
-    axis_routing = (
-        transition_boundary.get("axis_routing_read")
-        if isinstance(transition_boundary.get("axis_routing_read"), dict)
-        else {}
-    )
-    formal_blocker = (
-        transition_confirmation.get("formal_blocker_read")
-        if isinstance(transition_confirmation.get("formal_blocker_read"), dict)
-        else {}
-    )
+    transition_denoise = _as_dict(transition.get("denoise_policy_review"))
+    transition_confirmation = _as_dict(transition_denoise.get("transition_confirmation_condition_read"))
+    transition_boundary = _as_dict(transition_denoise.get("low_volatility_low_confidence_boundary_review"))
+    axis_routing = _as_dict(transition_boundary.get("axis_routing_read"))
+    formal_blocker = _as_dict(transition_confirmation.get("formal_blocker_read"))
     owner_axis = str(axis_routing.get("recommended_owner_axis") or "")
     active_blockers = [
         str(item)
-        for item in (formal_blocker.get("active_blockers") or [])
+        for item in _as_list(formal_blocker.get("active_blockers"))
         if str(item)
     ]
     boundary_share = _safe_float(
         transition_boundary.get("low_volatility_low_confidence_medium_share")
     )
+    business_tradeoff_read = _as_dict(transition_confirmation.get("business_tradeoff_read"))
     transition_fp_rate = _safe_float(
-        transition_confirmation.get("business_tradeoff_read", {}).get("false_positive_rate_delta_vs_raw")
-        if isinstance(transition_confirmation.get("business_tradeoff_read"), dict)
-        else None
+        business_tradeoff_read.get("false_positive_rate_delta_vs_raw")
     )
     probability_boundary_support = bool(
         owner_axis == "confidence_stability_axis"
@@ -845,10 +784,10 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
         },
     ]
     by_index: list[dict[str, Any]] = []
-    for row in confidence.get("by_index") or []:
+    for row in _as_list(confidence.get("by_index")):
         if not isinstance(row, dict):
             continue
-        semantic_proxy_pairs = (row.get("flat_probability_top1_semantic_proxy_pairs") or [])[:5]
+        semantic_proxy_pairs = _as_list(row.get("flat_probability_top1_semantic_proxy_pairs"))[:5]
         by_index.append(
             {
                 "index_symbol": row.get("index_symbol"),
@@ -860,8 +799,8 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
                 "probability_flat_distribution_rate": row.get(
                     "probability_flat_distribution_rate"
                 ),
-                "flat_probability_top_label_pairs": (
-                    row.get("flat_probability_top_label_pairs") or []
+                "flat_probability_top_label_pairs": _as_list(
+                    row.get("flat_probability_top_label_pairs")
                 )[:5],
                 "flat_probability_top1_semantic_proxy_pairs": semantic_proxy_pairs,
             }
@@ -927,6 +866,8 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_as_dict",
+    "_as_list",
     "_build_confidence_stability_axis_funnel_review",
     "_build_confidence_stability_axis_repair_strategy_review",
     "_build_confidence_probability_trace_precheck_review",

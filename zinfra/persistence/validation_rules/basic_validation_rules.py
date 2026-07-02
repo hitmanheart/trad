@@ -6,11 +6,8 @@
 from typing import Any
 
 from share.interfaces.i_unified_data_validation_service import ValidationRule
+from share.types import ValidationIssue, ValidationSeverity
 from share.types.validation_types import ValidationResult
-from zinfra.persistence.data_validation_framework import (
-    ValidationIssue,
-    ValidationSeverity,
-)
 
 
 class RequiredFieldsRule(ValidationRule):
@@ -21,8 +18,8 @@ class RequiredFieldsRule(ValidationRule):
 
     def validate(self, data: dict[str, Any]) -> ValidationResult:
         """验证必填字段"""
-        issues = []
-        missing_fields = []
+        issues: list[ValidationIssue] = []
+        missing_fields: list[str] = []
 
         for field in self.required_fields:
             if field not in data or data[field] is None:
@@ -55,7 +52,7 @@ class DataTypeValidationRule(ValidationRule):
 
     def validate(self, data: dict[str, Any]) -> ValidationResult:
         """验证数据类型"""
-        issues = []
+        issues: list[ValidationIssue] = []
 
         for field, expected_type in self.field_types.items():
             if field in data and data[field] is not None:

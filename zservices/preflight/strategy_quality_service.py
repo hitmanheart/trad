@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -78,6 +78,16 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_str_list(value: object) -> list[str]:
+    if isinstance(value, str) or isinstance(value, dict) or not isinstance(value, Iterable):
+        return []
+    return [str(item) for item in value if str(item)]
+
+
 def _load_case_packs(
     *,
     review_root: Path,
@@ -92,7 +102,7 @@ def _load_case_packs(
         payload = read_json(path)
         if not isinstance(payload, dict):
             continue
-        meta = payload.get("case_meta") if isinstance(payload.get("case_meta"), dict) else {}
+        meta = _as_dict(payload.get("case_meta"))
         case_id = str(meta.get("case_id") or "")
         case_as_of = str(meta.get("as_of_date") or "")
         if not case_id:
@@ -103,7 +113,7 @@ def _load_case_packs(
         out.append(payload)
     last_payload = read_json(last_path)
     if isinstance(last_payload, dict):
-        meta = last_payload.get("case_meta") if isinstance(last_payload.get("case_meta"), dict) else {}
+        meta = _as_dict(last_payload.get("case_meta"))
         case_id = str(meta.get("case_id") or "")
         case_as_of = str(meta.get("as_of_date") or "")
         if case_id and case_id not in seen_case_ids:
@@ -111,7 +121,7 @@ def _load_case_packs(
                 out.append(last_payload)
     out.sort(
         key=lambda item: (
-            str(((item.get("case_meta") or {}) if isinstance(item.get("case_meta"), dict) else {}).get("as_of_date") or ""),
+            str(_as_dict(item.get("case_meta")).get("as_of_date") or ""),
             str(item.get("generated_at") or ""),
         )
     )
@@ -122,16 +132,14 @@ def _iter_issue_rows(case_packs: list[dict[str, Any]]) -> tuple[list[dict[str, A
     issue_rows: list[dict[str, Any]] = []
     recent_cases: list[dict[str, Any]] = []
     for case_pack in case_packs:
-        meta = case_pack.get("case_meta") if isinstance(case_pack.get("case_meta"), dict) else {}
+        meta = _as_dict(case_pack.get("case_meta"))
         source_lane = str(meta.get("source_lane") or "real")
         case_id = str(meta.get("case_id") or "")
         as_of_date = str(meta.get("as_of_date") or "")
         issue_codes: list[str] = []
-        hypotheses = (
-            case_pack.get("local_hypothesis_candidates")
-            if isinstance(case_pack.get("local_hypothesis_candidates"), list)
-            else []
-        )
+        hypotheses = case_pack.get("local_hypothesis_candidates")
+        if not isinstance(hypotheses, list):
+            hypotheses = []
         for item in hypotheses:
             if not isinstance(item, dict):
                 continue
@@ -173,7 +181,7 @@ def generate_strategy_quality_report(
 
     case_packs = _load_case_packs(review_root=review_root, as_of_date=as_of_date, read_json=read_json)
     if not case_packs:
-        out = {
+        out: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "generated_at": _utc_now_iso(),
             "status": "missing_review_case_pack",
@@ -192,7 +200,10 @@ def generate_strategy_quality_report(
         return out
 
     issue_rows, recent_cases = _iter_issue_rows(case_packs)
-    source_lane_counts = Counter(str(((item.get("case_meta") or {}) if isinstance(item.get("case_meta"), dict) else {}).get("source_lane") or "real") for item in case_packs)
+    source_lane_counts = Counter(
+        str(_as_dict(item.get("case_meta")).get("source_lane") or "real")
+        for item in case_packs
+    )
     grouped: dict[str, dict[str, Any]] = {}
     for row in issue_rows:
         code = str(row.get("code") or "")
@@ -215,7 +226,7 @@ def generate_strategy_quality_report(
         if last_hit_date and last_hit_date >= str(current.get("last_hit_date") or ""):
             current["last_hit_date"] = last_hit_date
 
-    top_issue_codes = sorted(
+    top_issue_codes: list[dict[str, Any]] = sorted(
         [
             (
                 lambda row: {
@@ -229,10 +240,7 @@ def generate_strategy_quality_report(
                     "research_candidate": False,
                 }
             )(
-                sorted(
-                    [str(x) for x in (item.get("source_lanes") or []) if str(x)],
-                    key=lambda x: (-int(_LANE_PRIORITY.get(x, 0)), x),
-                )
+                sorted(_as_str_list(item.get("source_lanes")), key=lambda x: (-int(_LANE_PRIORITY.get(x, 0)), x))
             )
             for item in grouped.values()
         ],
@@ -244,7 +252,7 @@ def generate_strategy_quality_report(
         ),
     )
     for item in top_issue_codes:
-        source_lanes = item.get("source_lanes") if isinstance(item.get("source_lanes"), list) else []
+        source_lanes = _as_str_list(item.get("source_lanes"))
         item["dominant_source_lane"] = str(source_lanes[0] or "real") if source_lanes else "real"
         item["research_candidate"] = bool(_is_research_candidate_lanes(source_lanes))
         issue_contract = resolve_cognitive_issue_contract(str(item.get("code") or ""))
@@ -262,7 +270,8 @@ def generate_strategy_quality_report(
 
     primary = top_issue_codes[0] if top_issue_codes else {}
     research_candidate_issue_count = sum(1 for item in top_issue_codes if bool(item.get("research_candidate")))
-    resolved_as_of = str(as_of_date or (((case_packs[-1].get("case_meta") or {}) if isinstance(case_packs[-1].get("case_meta"), dict) else {}).get("as_of_date") or ""))
+    last_case_meta = _as_dict(case_packs[-1].get("case_meta"))
+    resolved_as_of = str(as_of_date or last_case_meta.get("as_of_date") or "")
     out = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),

@@ -14,11 +14,31 @@ import signal
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 
 class OptunaResearchAbort(RuntimeError):
     """内部用：把 SIGTERM/SIGINT 转成可收口的 research-only 中止。"""
+
+
+class SuggestTrial(Protocol):
+    def suggest_int(self, name: str, low: int, high: int, *, step: int = 1) -> int: ...
+
+    def suggest_float(
+        self,
+        name: str,
+        low: float,
+        high: float,
+        *,
+        step: float | None = None,
+        log: bool = False,
+    ) -> float: ...
+
+    def suggest_categorical(self, name: str, choices: list[object]) -> object: ...
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def utc_now_iso() -> str:
@@ -30,7 +50,10 @@ def normalize_path(path: Path) -> str:
 
 
 def read_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    payload: object = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"json_payload_must_be_object:{normalize_path(path)}")
+    return payload
 
 
 def write_json(path: Path, payload: dict[str, Any] | list[Any]) -> None:
@@ -169,11 +192,7 @@ def materialize_candidate_order_selection_artifact(
     if normalized_mode != "top24top48_holdout4_currentcg_v1":
         raise ValueError(f"unsupported_selection_artifact_from_candidate_order:{mode}")
     payload = read_json(candidate_file)
-    trader_map = (
-        payload.get("candidate_symbols_by_trader")
-        if isinstance(payload.get("candidate_symbols_by_trader"), dict)
-        else {}
-    )
+    trader_map = _as_dict(payload.get("candidate_symbols_by_trader"))
     symbols_raw = trader_map.get(str(trader_type))
     if not isinstance(symbols_raw, list):
         raise ValueError(f"candidate_symbols_missing_for_trader:{trader_type}")
@@ -254,7 +273,11 @@ def load_trader_schedule_defaults(*, training_schedule_path: Path, trader_type: 
 
 def _safe_int(raw: object, default: int) -> int:
     try:
-        return int(raw)
+        if isinstance(raw, bool):
+            return int(raw)
+        if isinstance(raw, (int, float, str)):
+            return int(raw)
+        return int(default)
     except (TypeError, ValueError):
         return int(default)
 
@@ -340,7 +363,7 @@ def resolve_param_target(
     supported_param_targets: set[str] | None = None,
 ) -> str:
     supported_param_targets = supported_param_targets or {"algo_overrides", "schedule_overrides"}
-    section_targets = config_payload.get("section_targets") if isinstance(config_payload.get("section_targets"), dict) else {}
+    section_targets = _as_dict(config_payload.get("section_targets"))
     raw_target = str(section_targets.get(section) or param_target_algo_overrides).strip().lower()
     if raw_target not in supported_param_targets:
         raise ValueError(f"unsupported_param_target:{section}:{raw_target}")
@@ -360,8 +383,8 @@ def resolve_allowed_keys_for_section(
         return list(allowed_keys)
     if list(allowed_keys) != list(default_allowed_keys):
         return list(allowed_keys)
-    param_space = config_payload.get("param_space") if isinstance(config_payload.get("param_space"), dict) else {}
-    section_payload = param_space.get(section) if isinstance(param_space.get(section), dict) else {}
+    param_space = _as_dict(config_payload.get("param_space"))
+    section_payload = _as_dict(param_space.get(section))
     out: list[str] = []
     for key in section_payload.keys():
         key_str = str(key)
@@ -378,8 +401,8 @@ def resolve_param_specs(
     param_target_schedule_overrides: str = "schedule_overrides",
     schedule_override_allowed_keys: tuple[str, ...] = (),
 ) -> dict[str, dict[str, Any]]:
-    param_space = config_payload.get("param_space") if isinstance(config_payload.get("param_space"), dict) else {}
-    section_payload = param_space.get(section) if isinstance(param_space.get(section), dict) else {}
+    param_space = _as_dict(config_payload.get("param_space"))
+    section_payload = _as_dict(param_space.get(section))
     if not section_payload:
         raise ValueError(f"missing_param_space_section:{section}")
     if str(param_target) == param_target_schedule_overrides and schedule_override_allowed_keys:
@@ -399,26 +422,27 @@ def resolve_param_specs(
     return specs
 
 
-def suggest_value(trial: object, name: str, spec: dict[str, Any]) -> object:
+def suggest_value(trial: SuggestTrial, name: str, spec: dict[str, Any]) -> object:
     kind = str(spec.get("type") or "").strip().lower()
     if kind == "int":
-        low = int(spec["low"])
-        high = int(spec["high"])
-        step = int(spec.get("step") or 1)
-        return int(trial.suggest_int(name, low, high, step=step))  # type: ignore[attr-defined]
+        int_low = _safe_int(spec.get("low"), 0)
+        int_high = _safe_int(spec.get("high"), int_low)
+        int_step = _safe_int(spec.get("step"), 1)
+        return int(trial.suggest_int(name, int_low, int_high, step=int_step))
     if kind == "float":
-        low = float(spec["low"])
-        high = float(spec["high"])
+        float_low = float(str(spec["low"]).strip())
+        float_high = float(str(spec["high"]).strip())
         log = bool(spec.get("log", False))
         step = spec.get("step")
         if step is None:
-            return float(trial.suggest_float(name, low, high, log=log))  # type: ignore[attr-defined]
-        return float(trial.suggest_float(name, low, high, step=float(step), log=log))  # type: ignore[attr-defined]
+            return float(trial.suggest_float(name, float_low, float_high, log=log))
+        return float(trial.suggest_float(name, float_low, float_high, step=float(str(step).strip()), log=log))
     if kind == "categorical":
-        values = list(spec.get("values") or [])
+        raw_values = spec.get("values")
+        values = list(raw_values) if isinstance(raw_values, list) else []
         if not values:
             raise ValueError(f"categorical_values_required:{name}")
-        return trial.suggest_categorical(name, values)  # type: ignore[attr-defined]
+        return trial.suggest_categorical(name, values)
     raise ValueError(f"unsupported_param_type:{name}:{kind}")
 
 

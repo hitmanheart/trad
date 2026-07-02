@@ -22,7 +22,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast, runtime_checkable
 
 import pandas as pd
 
@@ -41,6 +41,7 @@ class TradingCalendarLike(Protocol):
     def get_trading_dates(self, start_date: str, end_date: str) -> list[str]: ...
 
 
+@runtime_checkable
 class StockDataManagerLike(Protocol):
     def load_stock_data(
         self,
@@ -97,9 +98,19 @@ def _try_float(v: object) -> float | None:
     try:
         if v is None:
             return None
+        if not isinstance(v, (str, bytes, bytearray, int, float)):
+            return None
         return float(v)
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _safe_list(v: object) -> list[object]:
+    return list(v) if isinstance(v, list) else []
+
+
+def _safe_dict(v: object) -> dict[str, Any]:
+    return cast(dict[str, Any], v) if isinstance(v, dict) else {}
 
 
 def _clamp01(x: float) -> float:
@@ -170,7 +181,7 @@ def _is_policy_hold_carry_forward_without_score(
     """
     if not isinstance(signal, dict):
         return False
-    source_traders = signal.get("source_traders") if isinstance(signal.get("source_traders"), list) else []
+    source_traders = _safe_list(signal.get("source_traders"))
     tags = {str(x).strip() for x in source_traders if str(x).strip()}
     if "policy_hold_carry_forward" not in tags:
         return False
@@ -430,7 +441,7 @@ def generate_score_return_calibration_report(
         if not we:
             continue
         window_ends_all.append(we)
-        md = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+        md = _safe_dict(payload.get("inputs"))
         em = str(md.get("evidence_mode") or payload.get("evidence_mode") or "").strip() or "real_weekly"
         evidence_modes_all.append(em)
         window_end_modes_seen.setdefault(we, set()).add(em)
@@ -627,7 +638,10 @@ def generate_score_return_calibration_report(
     if data_manager is None:
         from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
-        data_manager = get_local_unified_data_manager()
+        resolved_data_manager = get_local_unified_data_manager()
+        if not isinstance(resolved_data_manager, StockDataManagerLike):
+            raise TypeError("local unified data manager must provide load_stock_data")
+        data_manager = resolved_data_manager
 
     # Collect samples: (score, net_return) by trader_type and horizon.
     # We collect for governed/paper subsets in one pass to avoid duplicated IO.
@@ -806,11 +820,11 @@ def generate_score_return_calibration_report(
 
         samples_by_horizon: dict[str, int] = {str(int(h)): 0 for h in horizons}
         try:
-            dflt = results.get("default") if isinstance(results.get("default"), dict) else {}
+            dflt = _safe_dict(results.get("default"))
             for h in horizons:
-                blk = dflt.get(str(int(h))) if isinstance(dflt, dict) else None
-                overall = (blk.get("overall") if isinstance(blk, dict) else None) if blk else None
-                n_h = int((overall or {}).get("n_samples") or 0) if isinstance(overall, dict) else 0
+                blk = dflt.get(str(int(h)))
+                overall_obj = (blk.get("overall") if isinstance(blk, dict) else None) if blk else None
+                n_h = int((overall_obj or {}).get("n_samples") or 0) if isinstance(overall_obj, dict) else 0
                 samples_by_horizon[str(int(h))] = int(n_h)
         except (TypeError, ValueError, OverflowError):
             pass

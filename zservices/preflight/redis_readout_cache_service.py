@@ -10,16 +10,27 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, Protocol
 
 try:
     import redis
 except ImportError:  # pragma: no cover - requirements 声明 redis，此处保留降级。
     redis = None  # type: ignore[assignment]
 try:  # pragma: no cover - depends on optional redis package internals.
-    from redis.exceptions import RedisError
+    from redis.exceptions import RedisError as _ImportedRedisError
 except (ImportError, AttributeError):  # pragma: no cover
-    RedisError = RuntimeError  # type: ignore[assignment]
+    REDIS_ERROR_TYPE: type[BaseException] = RuntimeError
+else:  # pragma: no cover
+    REDIS_ERROR_TYPE = _ImportedRedisError
+REDIS_CLIENT_ERRORS: tuple[type[BaseException], ...] = (REDIS_ERROR_TYPE, OSError, TypeError, ValueError)
+REDIS_JSON_READ_ERRORS: tuple[type[BaseException], ...] = (
+    REDIS_ERROR_TYPE,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+)
+REDIS_OPERATION_ERRORS: tuple[type[BaseException], ...] = (REDIS_ERROR_TYPE, TypeError, ValueError)
 
 from zinfra.config.redis_settings import resolve_redis_db, resolve_redis_host, resolve_redis_port
 
@@ -30,15 +41,27 @@ TRAD_DATA_ASSET_INDEX_READOUT_KEY = f"trad:{READOUT_CACHE_SCHEMA_VERSION}:trad_d
 CATALOG_UI_MODEL_KEY_PREFIX = f"trad:{READOUT_CACHE_SCHEMA_VERSION}:catalog_ui_model"
 
 
+class _ReadoutRedisClient(Protocol):
+    def get(self, key: str) -> object: ...
+
+    def setex(self, key: str, ttl: int, value: str) -> object: ...
+
+    def delete(self, key: str) -> object: ...
+
+    def ttl(self, key: str) -> object: ...
+
+    def scan_iter(self, match: str, count: int = 100) -> Iterator[object]: ...
+
+
 def catalog_ui_model_key_pattern() -> str:
     return f"{CATALOG_UI_MODEL_KEY_PREFIX}:*"
 
 
-def _client() -> object | None:
+def _client() -> _ReadoutRedisClient | None:
     if redis is None:
         return None
     try:
-        return redis.Redis(
+        client: _ReadoutRedisClient = redis.Redis(
             host=resolve_redis_host(),
             port=resolve_redis_port(),
             db=resolve_redis_db(),
@@ -46,7 +69,8 @@ def _client() -> object | None:
             socket_timeout=0.2,
             decode_responses=True,
         )
-    except (RedisError, OSError, TypeError, ValueError):
+        return client
+    except REDIS_CLIENT_ERRORS:
         return None
 
 
@@ -60,7 +84,7 @@ def readout_cache_get_json(key: str) -> dict[str, Any] | None:
             return None
         payload = json.loads(str(raw))
         return payload if isinstance(payload, dict) else None
-    except (RedisError, json.JSONDecodeError, TypeError, ValueError):
+    except REDIS_JSON_READ_ERRORS:
         return None
 
 
@@ -76,7 +100,7 @@ def readout_cache_set_json(
     try:
         client.setex(key, int(ttl_seconds), json.dumps(payload, ensure_ascii=False, sort_keys=True))
         return True
-    except (RedisError, TypeError, ValueError):
+    except REDIS_OPERATION_ERRORS:
         return False
 
 
@@ -87,7 +111,7 @@ def readout_cache_delete(key: str) -> bool:
     try:
         client.delete(key)
         return True
-    except (RedisError, TypeError, ValueError):
+    except REDIS_OPERATION_ERRORS:
         return False
 
 
@@ -122,7 +146,7 @@ def probe_readout_cache_keys(*, catalog_limit: int = 20) -> dict[str, Any]:
                 keys.append(key_text)
             if len(keys) >= len(fixed_keys) + int(catalog_limit):
                 break
-    except (RedisError, TypeError, ValueError):
+    except REDIS_OPERATION_ERRORS:
         pass
 
     for key in keys:
@@ -132,7 +156,7 @@ def probe_readout_cache_keys(*, catalog_limit: int = 20) -> dict[str, Any]:
         try:
             ttl = client.ttl(key)
             raw = client.get(key)
-        except (RedisError, TypeError, ValueError) as exc:
+        except REDIS_OPERATION_ERRORS as exc:
             error = str(exc)
         exists = bool(raw)
         json_ok = False

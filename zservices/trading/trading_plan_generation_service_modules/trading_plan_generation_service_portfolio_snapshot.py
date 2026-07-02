@@ -5,17 +5,33 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
 ACCOUNT_POSITIONS_SCHEMA_VERSION = "account_positions_v1"
 
 
 def _safe_float(value: object, default: float = 0.0) -> float:
+    if value is None:
+        return float(default)
+    if not isinstance(value, (str, int, float)):
+        return float(default)
     try:
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return float(default)
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def _load_json_dict(path: str) -> dict[str, Any] | None:
@@ -28,17 +44,14 @@ def _load_json_dict(path: str) -> dict[str, Any] | None:
 
 def _collect_purchase_lots_from_position_row(row: dict[str, Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    purchase_lots = row.get("purchase_lots") if isinstance(row.get("purchase_lots"), list) else []
-    for lot in purchase_lots:
+    for lot in _list_or_empty(row.get("purchase_lots")):
         if not isinstance(lot, dict):
             continue
         out.append(dict(lot))
-    seat_holdings = row.get("seat_holdings") if isinstance(row.get("seat_holdings"), list) else []
-    for seat_row in seat_holdings:
+    for seat_row in _list_or_empty(row.get("seat_holdings")):
         if not isinstance(seat_row, dict):
             continue
-        lots = seat_row.get("purchase_lots") if isinstance(seat_row.get("purchase_lots"), list) else []
-        for lot in lots:
+        for lot in _list_or_empty(seat_row.get("purchase_lots")):
             if not isinstance(lot, dict):
                 continue
             out.append(dict(lot))
@@ -60,8 +73,11 @@ def _build_portfolio_snapshot(
     """
     import zservices.trading.trading_plan_generation_service as svc
 
-    get_unified_data_manager = svc.get_unified_data_manager
-    try_get_last_close_price = svc.try_get_last_close_price
+    get_unified_data_manager = cast(Callable[[], object], svc.get_unified_data_manager)
+    try_get_last_close_price = cast(
+        Callable[..., float | None],
+        svc.try_get_last_close_price,
+    )
 
     diag: dict[str, Any] = {
         "source": "default_empty",
@@ -151,14 +167,14 @@ def _build_portfolio_snapshot(
         elif pos is not None:
             diag["positions_schema_detected"] = "invalid_positions_container"
 
-        seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
+        seat_ledger_meta = _dict_or_empty(account_config.get("seat_ledger"))
         seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip()
         seat_ledger_payload = _load_json_dict(seat_ledger_path) if seat_ledger_path else None
-        seats = seat_ledger_payload.get("seats") if isinstance(seat_ledger_payload, dict) and isinstance(seat_ledger_payload.get("seats"), dict) else {}
+        seats = _dict_or_empty(_dict_or_empty(seat_ledger_payload).get("seats"))
         seat_ledger_purchase_lot_symbols: list[str] = []
         for seat_row in seats.values():
-            positions = seat_row.get("positions") if isinstance(seat_row, dict) and isinstance(seat_row.get("positions"), dict) else {}
-            for sym, row in positions.items():
+            seat_positions = _dict_or_empty(_dict_or_empty(seat_row).get("positions"))
+            for sym, row in seat_positions.items():
                 if not isinstance(row, dict):
                     continue
                 purchase_lots = _collect_purchase_lots_from_position_row(row)

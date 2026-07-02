@@ -9,10 +9,18 @@ from __future__ import annotations
 from typing import Any
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def new_bucket_action_summary(*, uses_bucket_action_space: bool, target_bucket_count: int, build_empty_fn: Any) -> dict[str, Any]:
     if not uses_bucket_action_space:
         return {}
-    return build_empty_fn(bucket_count=int(target_bucket_count))
+    return _as_dict(build_empty_fn(bucket_count=int(target_bucket_count)))
 
 
 def record_cash_reserve_diagnostic(
@@ -83,10 +91,8 @@ def record_buy_execution_request(
     if not stats:
         stats = new_buy_execution_summary_fn()
     requested = float(max(0.0, float(requested_value or 0.0)))
-    rows = stats.get("requests") if isinstance(stats.get("requests"), list) else None
-    if rows is None:
-        rows = []
-        stats["requests"] = rows
+    rows = _as_list(stats.get("requests"))
+    stats["requests"] = rows
     rows.append(
         {
             "requested_value": float(requested),
@@ -112,10 +118,10 @@ def record_buy_execution_first_pass(
     buy_lot_size: int,
 ) -> dict[str, Any]:
     stats = current_stats if isinstance(current_stats, dict) else {}
-    rows = stats.get("requests") if isinstance(stats.get("requests"), list) else []
+    rows = _as_list(stats.get("requests"))
     if not (0 <= int(request_index) < len(rows)):
         return dict(stats)
-    row = rows[int(request_index)] if isinstance(rows[int(request_index)], dict) else {}
+    row = _as_dict(rows[int(request_index)])
     requested = float(max(0.0, float(requested_shares or 0.0)))
     executed_qty = float(max(0.0, float(executed_shares or 0.0)))
     executed_amt = float(max(0.0, float(executed_value or 0.0)))
@@ -128,6 +134,7 @@ def record_buy_execution_first_pass(
     if requested > 0.0 and executed_qty <= 0.0 and requested < float(lot):
         row["lot_size_blocked"] = True
     rows[int(request_index)] = dict(row)
+    stats["requests"] = rows
     return dict(stats)
 
 
@@ -139,10 +146,10 @@ def record_buy_execution_reallocation(
     executed_value: float,
 ) -> dict[str, Any]:
     stats = current_stats if isinstance(current_stats, dict) else {}
-    rows = stats.get("requests") if isinstance(stats.get("requests"), list) else []
+    rows = _as_list(stats.get("requests"))
     if not (0 <= int(request_index) < len(rows)):
         return dict(stats)
-    row = rows[int(request_index)] if isinstance(rows[int(request_index)], dict) else {}
+    row = _as_dict(rows[int(request_index)])
     executed_qty = float(max(0.0, float(executed_shares or 0.0)))
     executed_amt = float(max(0.0, float(executed_value or 0.0)))
     if executed_qty <= 0.0 or executed_amt <= 0.0:
@@ -152,6 +159,7 @@ def record_buy_execution_reallocation(
     row["reallocated_value"] = float(row.get("reallocated_value") or 0.0) + float(executed_amt)
     row["lot_size_blocked"] = False
     rows[int(request_index)] = dict(row)
+    stats["requests"] = rows
     return dict(stats)
 
 

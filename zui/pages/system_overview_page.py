@@ -60,7 +60,7 @@ from zui.pages.system_overview_periodic_workbench_helpers import (
 from zui.pages.system_overview_team_seat_readout_helpers import (
     extract_team_seat_readout_from_offline_eval,
 )
-from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+from zui.pages.trading_plan_page import (
     _build_formal_plan_status_for_as_of_date,
 )
 from zui.services.manual_review_data_service import (

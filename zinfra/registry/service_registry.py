@@ -2,6 +2,7 @@
 负责服务的注册、解析和管理。与 core.app_config 中的分离式服务注册职责对齐"""
 
 import logging
+from typing import Protocol
 
 from ..exceptions import ValidationError
 
@@ -21,6 +22,10 @@ class ServiceContract:
         self.dependencies = dependencies or []
 
 
+class _ServiceContractShare(Protocol):
+    contracts: dict[str, ServiceContract]
+
+
 class ServiceRegistry:
     """服务注册表
 
@@ -34,7 +39,7 @@ class ServiceRegistry:
         self.logger = logging.getLogger(__name__)
         self._container: dict[str | type, object] = {}  # 简化的服务容器
         self._contracts: dict[str, ServiceContract] = {}
-        self._share: object | None = None
+        self._share: _ServiceContractShare | None = None
 
     def register(self, service_type: type, implementation: object, name: str | None = None) -> None:
         """注册服务"""
@@ -131,7 +136,7 @@ class ServiceRegistry:
 
         return self._container[service_key]
 
-    def _check_circular_dependencies(self):
+    def _check_circular_dependencies(self) -> None:
         """检查循环依赖
 
         Raises:
@@ -139,13 +144,15 @@ class ServiceRegistry:
         """
         # 简单的循环依赖检查算法
         # 实际需要更复杂的依赖解析算法
-        visited = set()
+        visited: set[str] = set()
 
         for service_key in self._container:
+            if not isinstance(service_key, str):
+                continue
             if service_key not in visited:
                 self._dfs_check(service_key, visited, set())
 
-    def _dfs_check(self, service_key: str, visited: set, path: set):
+    def _dfs_check(self, service_key: str, visited: set[str], path: set[str]) -> None:
         """深度优先搜索检查循环依赖"""
         if service_key in path:
             raise CircularDependencyError(f"检测到循环依赖: {' -> '.join(path)} -> {service_key}")
@@ -163,7 +170,7 @@ class ServiceRegistry:
 
     def validate_contracts(self) -> list[str]:
         """验证服务契约"""
-        if not self._share or not getattr(self._share, "contracts", None):
+        if not self._share or not self._share.contracts:
             return []
 
         errors: list[str] = []

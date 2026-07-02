@@ -49,6 +49,37 @@ READONLY_RL_SERVING_PLAN_EXCEPTIONS = (TypeError, ValueError, OverflowError)
 _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE = "learning_intent_independent_producer_shadow_v1"
 
 
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    try:
+        if value is None or value == "":
+            return float(default)
+        if isinstance(value, (int, float, str, bytes, bytearray)):
+            return float(value)
+        float_method = getattr(value, "__float__", None)
+        if callable(float_method):
+            return float(float_method())
+        index_method = getattr(value, "__index__", None)
+        if callable(index_method):
+            return float(index_method())
+    except READONLY_RL_SERVING_PLAN_EXCEPTIONS:
+        return float(default)
+    return float(default)
+
+
+def _int_or_none(value: object) -> int | None:
+    try:
+        if value is None or value == "":
+            return None
+        if isinstance(value, (int, float, str, bytes, bytearray)):
+            return int(value)
+        index_method = getattr(value, "__index__", None)
+        if callable(index_method):
+            return int(index_method())
+    except READONLY_RL_SERVING_PLAN_EXCEPTIONS:
+        return None
+    return None
+
+
 def _rebalance_scheduler() -> ModuleType:
     return import_module(
         "zservices.trading.trading_plan_generation_service_modules."
@@ -70,7 +101,8 @@ def _build_empty_learned_fields_summary() -> dict[str, Any]:
 
 def _clamp01(value: object) -> float:
     try:
-        return float(max(0.0, min(1.0, float(value or 0.0))))
+        numeric = _float_or_default(value, 0.0)
+        return float(max(0.0, min(1.0, numeric)))
     except READONLY_RL_SERVING_PLAN_EXCEPTIONS:
         return 0.0
 
@@ -416,8 +448,9 @@ def build_trader_signals_from_rl_serving(
             signals[sym]["learning_intent_behavior_source"] = _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE
         if row.get("target_position_ratio_raw") is not None:
             signals[sym]["rl_target_position_ratio_raw"] = float(row.get("target_position_ratio_raw") or 0.0)
-        if row.get("target_bucket_id") is not None:
-            signals[sym]["rl_target_bucket_id"] = int(row.get("target_bucket_id"))
+        target_bucket_id = _int_or_none(row.get("target_bucket_id"))
+        if target_bucket_id is not None:
+            signals[sym]["rl_target_bucket_id"] = int(target_bucket_id)
         if rl_signature_summary:
             signals[sym]["rl_signature_summary"] = dict(rl_signature_summary)
 
@@ -631,10 +664,35 @@ def build_trader_signals_from_rl_serving(
 
 
 def try_build_trader_signals_from_rl_serving(
-    **kwargs: object,
+    *,
+    trader_type: str,
+    as_of_date: str,
+    cfg: object,
+    ranked_symbols: list[str],
+    selection_scores_raw: dict[str, float],
+    effective_scores: dict[str, float],
+    symbol_to_df: dict[str, Any],
+    portfolio_context: dict[str, Any] | None,
+    owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    research_experiment_flags: dict[str, Any] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     try:
-        return build_trader_signals_from_rl_serving(**kwargs)
+        return build_trader_signals_from_rl_serving(
+            trader_type=str(trader_type),
+            as_of_date=str(as_of_date),
+            cfg=cfg,
+            ranked_symbols=list(ranked_symbols),
+            selection_scores_raw=dict(selection_scores_raw),
+            effective_scores=dict(effective_scores),
+            symbol_to_df=dict(symbol_to_df),
+            portfolio_context=dict(portfolio_context) if isinstance(portfolio_context, dict) else None,
+            owned_symbol_positions=(
+                dict(owned_symbol_positions) if isinstance(owned_symbol_positions, dict) else None
+            ),
+            research_experiment_flags=(
+                dict(research_experiment_flags) if isinstance(research_experiment_flags, dict) else None
+            ),
+        )
     except TraderRlServingRuntimeError as exc:
         return {}, {
             "reason": "rl_serving_error",

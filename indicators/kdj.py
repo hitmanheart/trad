@@ -8,7 +8,7 @@ class KDJ(BaseIndicator):
 
     name = "kdj"
 
-    def __init__(self, n: int = 9, m1: int = 3, m2: int = 3, **kwargs):
+    def __init__(self, n: int = 9, m1: int = 3, m2: int = 3, **kwargs: object) -> None:
         """Initializes the KDJ indicator.
 
         Args:

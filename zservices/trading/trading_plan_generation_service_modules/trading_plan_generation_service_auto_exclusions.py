@@ -4,7 +4,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
 
 def _compute_auto_exclusions_for_snapshot(

@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 
 import talib
@@ -42,8 +43,9 @@ class SMACrossover(BaseIndicator):
         signal_col = f"{self.name}_signal"
 
         # 计算快慢移动平均线
-        data[fast_sma_col] = talib.SMA(data["close"], timeperiod=self.fast_period)
-        data[slow_sma_col] = talib.SMA(data["close"], timeperiod=self.slow_period)
+        close_values = np.asarray(data["close"], dtype=np.float64)
+        data[fast_sma_col] = talib.SMA(close_values, timeperiod=self.fast_period)
+        data[slow_sma_col] = talib.SMA(close_values, timeperiod=self.slow_period)
 
         # 初始化信号列
         data[signal_col] = 0

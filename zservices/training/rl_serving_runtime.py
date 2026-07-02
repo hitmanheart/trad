@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex, SupportsInt
 
 import pandas as pd
 
@@ -25,24 +25,21 @@ from zservices.training.rl_serving_runtime_observation import (
     apply_live_state_to_seat_env,
     build_live_seat_runtime_state,
 )
-from zservices.training.rl_training_runtime import (
-    _assert_observation_vector_matches_contract,
-    _extract_runtime_risk_meta_from_env,
-    _normalize_action_ids,
-    _SeatPortfolioEnv,
-)
-from zservices.training.rl_training_runtime_env import _normalize_target_position_ratios
+from zservices.training.rl_training_runtime_env import _normalize_action_ids, _normalize_target_position_ratios
+from zservices.training.rl_training_runtime_helpers import _extract_runtime_risk_meta_from_env
 from zservices.training.rl_training_runtime_observation import (
     _DEFAULT_SEAT_SYMBOL_COUNT,
     _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
     _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
     _SEAT_ENV_FAMILY_ID,
+    _assert_observation_vector_matches_contract,
     _build_runtime_observation_contract,
     _normalize_seat_target_position_buckets,
     _resolve_action_space_family,
     _resolve_env_family,
     _resolve_observation_profile,
 )
+from zservices.training.rl_training_runtime_seat_env import _SeatPortfolioEnv
 
 
 class TraderRlServingRuntimeError(RuntimeError):
@@ -119,12 +116,27 @@ _RESEARCH_CANDIDATE_BEHAVIOR_EXCEPTIONS = (
 
 
 def _safe_float(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return float(default)
     try:
         if value in {None, ""}:
             return float(default)
         return float(value)
     except _SAFE_FLOAT_EXCEPTIONS:
         return float(default)
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _safe_int_or_none(value: object) -> int | None:
+    if not isinstance(value, (str, bytes, bytearray, SupportsInt, SupportsIndex)):
+        return None
+    try:
+        return int(value)
+    except _SIGNATURE_VALUE_PARSE_EXCEPTIONS:
+        return None
 
 
 def _clamp01(value: object) -> float:
@@ -534,10 +546,7 @@ def _resolve_serving_observation_switches(*, meta: dict[str, Any], observation_c
 
 def _normalize_signature_value(key: str, value: object) -> int | str | None:
     if key == "seat_symbol_count":
-        try:
-            return int(value)
-        except _SIGNATURE_VALUE_PARSE_EXCEPTIONS:
-            return None
+        return _safe_int_or_none(value)
     text = str(value or "").strip()
     return text or None
 
@@ -595,16 +604,10 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
     manifest = _read_json_dict(manifest_path)
     if not manifest:
         raise TraderRlServingRuntimeError(f"manifest_not_found:{manifest_path.as_posix()}")
-    meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    signature = (
-        meta.get("model_compatibility_signature")
-        if isinstance(meta.get("model_compatibility_signature"), dict)
-        else {}
-    )
-    if not isinstance(signature, dict):
-        signature = {}
-    registry_signature = entry.get("signature") if isinstance(entry.get("signature"), dict) else {}
-    if not signature and isinstance(registry_signature, dict):
+    meta = _as_dict(manifest.get("metadata"))
+    signature = _as_dict(meta.get("model_compatibility_signature"))
+    registry_signature = _as_dict(entry.get("signature"))
+    if not signature and registry_signature:
         signature = dict(registry_signature)
     signature_summary = _validate_serving_signature(
         registry_signature=dict(registry_signature),
@@ -1094,35 +1097,37 @@ def build_readonly_candidate_shadow_summary(
             registry_path=registry_path,
         )
 
-    shadow_kwargs = {
-        "trader_type": str(trader_type),
-        "as_of_date": str(as_of_date),
-        "ranked_symbols": list(ranked_symbols or []),
-        "effective_scores": dict(effective_scores or {}),
-        "selection_scores_raw": dict(selection_scores_raw or {}),
-        "symbol_to_df": dict(symbol_to_df or {}),
-        "portfolio_context": dict(safe_portfolio_context),
-        "owned_symbol_positions": dict(owned_symbol_positions or {}),
-        "registry_path": registry_path,
-    }
+    shadow_ranked_symbols = list(ranked_symbols or [])
+    shadow_effective_scores = dict(effective_scores or {})
+    shadow_selection_scores_raw = dict(selection_scores_raw or {})
     if field_name == "selection_scores_raw":
-        shadow_kwargs["selection_scores_raw"] = {}
+        shadow_selection_scores_raw = {}
     elif field_name == "effective_scores":
         replacement_policy = str(effective_scores_replacement_policy or "").strip().lower()
         if replacement_policy == _EFFECTIVE_SCORES_RANK_BASED_POLICY:
-            shadow_kwargs["effective_scores"] = _derive_rank_based_effective_scores(
+            shadow_effective_scores = _derive_rank_based_effective_scores(
                 ranked_symbols=list(ranked_symbols or [])
             )
         else:
-            shadow_kwargs["effective_scores"] = {}
+            shadow_effective_scores = {}
     elif field_name == "ranked_symbols":
-        shadow_kwargs["ranked_symbols"] = _derive_ranked_symbols_shadow_order(
+        shadow_ranked_symbols = _derive_ranked_symbols_shadow_order(
             effective_scores=dict(effective_scores or {}),
             selection_scores_raw=dict(selection_scores_raw or {}),
             symbol_to_df=dict(symbol_to_df or {}),
         )
 
-    shadow = predict_trader_rl_target_rows(**shadow_kwargs)
+    shadow = predict_trader_rl_target_rows(
+        trader_type=str(trader_type),
+        as_of_date=str(as_of_date),
+        ranked_symbols=list(shadow_ranked_symbols),
+        effective_scores=dict(shadow_effective_scores),
+        selection_scores_raw=dict(shadow_selection_scores_raw),
+        symbol_to_df=dict(symbol_to_df or {}),
+        portfolio_context=dict(safe_portfolio_context),
+        owned_symbol_positions=dict(owned_symbol_positions or {}),
+        registry_path=registry_path,
+    )
 
     baseline_rows = {
         str((row or {}).get("symbol") or ""): _normalize_step_c_shadow_row(row if isinstance(row, dict) else {})
@@ -1207,7 +1212,7 @@ def build_readonly_candidate_shadow_summary(
             if local_shadow_passed
             else "ranked_symbols_shadow_difference_requires_projection_review"
         )
-    summary = {
+    summary: dict[str, Any] = {
         "status": "ready" if local_shadow_passed else "attention",
         "field_under_test": str(field_name),
         "shadow_mode": "drop_input_visibility_only",
@@ -1229,16 +1234,16 @@ def build_readonly_candidate_shadow_summary(
     }
     if field_name == "ranked_symbols":
         summary["shadow_ranked_symbols_source"] = "effective_scores_then_selection_scores_raw_then_symbol"
-        summary["shadow_ranked_symbol_count"] = int(len(list(shadow_kwargs.get("ranked_symbols") or [])))
-        summary["shadow_ranked_symbols_sample"] = list(list(shadow_kwargs.get("ranked_symbols") or [])[:5])
+        summary["shadow_ranked_symbol_count"] = int(len(shadow_ranked_symbols))
+        summary["shadow_ranked_symbols_sample"] = list(shadow_ranked_symbols[:5])
     if (
         field_name == "effective_scores"
         and str(effective_scores_replacement_policy or "").strip().lower() == _EFFECTIVE_SCORES_RANK_BASED_POLICY
     ):
         summary["effective_scores_replacement_policy"] = _EFFECTIVE_SCORES_RANK_BASED_POLICY
         summary["shadow_effective_scores_source"] = _EFFECTIVE_SCORES_RANK_BASED_POLICY
-        summary["shadow_effective_score_count"] = int(len(dict(shadow_kwargs.get("effective_scores") or {})))
-        summary["shadow_effective_score_sample"] = dict(list(dict(shadow_kwargs.get("effective_scores") or {}).items())[:5])
+        summary["shadow_effective_score_count"] = int(len(shadow_effective_scores))
+        summary["shadow_effective_score_sample"] = dict(list(shadow_effective_scores.items())[:5])
     return summary
 
 

@@ -210,7 +210,19 @@ class BaseDataLoader(ABC):
         默认实现会尝试映射到 `_load_from_source(...)`，以便新/旧实现都可被工厂创建。
         """
         symbol = str(source)
-        return self._load_from_source(symbol=symbol, **kwargs)
+        start_date_raw = kwargs.get("start_date")
+        end_date_raw = kwargs.get("end_date")
+        start_date = start_date_raw if isinstance(start_date_raw, str) else None
+        end_date = end_date_raw if isinstance(end_date_raw, str) else None
+        forwarded_kwargs = dict(kwargs)
+        forwarded_kwargs.pop("start_date", None)
+        forwarded_kwargs.pop("end_date", None)
+        return self._load_from_source(
+            symbol=symbol,
+            start_date=start_date,
+            end_date=end_date,
+            **forwarded_kwargs,
+        )
 
     def load_data(
         self,
@@ -337,8 +349,9 @@ class BaseDataLoader(ABC):
                 return len(self._data)
 
             # 尝试获取数据大小
-            if hasattr(self._data, "size"):
-                return self._data.size
+            size = getattr(self._data, "size", None)
+            if isinstance(size, int):
+                return size
 
             # 默认返回1
             return 1

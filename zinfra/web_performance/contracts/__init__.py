@@ -33,18 +33,23 @@ def __getattr__(
     | type[IWebPerformanceManager]
 ):
     if name == "ICacheManager":
-        from share.interfaces.i_cache_manager import ICacheManager as _t
-        return _t
+        from share.interfaces.i_cache_manager import ICacheManager as _cache_manager
+
+        return _cache_manager
     if name == "IOptimizer":
-        from .i_optimizer import IOptimizer as _t
-        return _t
+        from .i_optimizer import IOptimizer as _optimizer
+
+        return _optimizer
     if name == "IPerformanceMonitor":
-        from .i_performance_monitor import IPerformanceMonitor as _t
-        return _t
+        from .i_performance_monitor import IPerformanceMonitor as _performance_monitor
+
+        return _performance_monitor
     if name == "IRefreshManager":
-        from .i_refresh_manager import IRefreshManager as _t
-        return _t
+        from .i_refresh_manager import IRefreshManager as _refresh_manager
+
+        return _refresh_manager
     if name == "IWebPerformanceManager":
-        from .i_web_performance_manager import IWebPerformanceManager as _t
-        return _t
+        from .i_web_performance_manager import IWebPerformanceManager as _web_performance_manager
+
+        return _web_performance_manager
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

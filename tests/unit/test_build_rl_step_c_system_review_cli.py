@@ -33,6 +33,7 @@ def test_build_rl_step_c_system_review_cli_defaults_and_output(
     module = _load_module()
 
     def _fake_generate(**kwargs: Any) -> dict[str, Any]:
+        assert kwargs["artifact_kind"] == "rl_step_c_system_review"
         assert kwargs["field"] == "selection_scores_raw"
         return {
             "field": "selection_scores_raw",
@@ -46,7 +47,7 @@ def test_build_rl_step_c_system_review_cli_defaults_and_output(
             },
         }
 
-    monkeypatch.setattr(module, "generate_rl_step_c_system_review", _fake_generate)
+    monkeypatch.setattr(module, "generate_review_readout_artifact", _fake_generate)
     monkeypatch.setattr(
         sys,
         "argv",

@@ -45,6 +45,10 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _is_iso_date(value: str) -> bool:
     try:
         datetime.strptime(str(value), "%Y-%m-%d")
@@ -88,14 +92,14 @@ def _extract_window_for_asset(asset_key: str, payload: dict[str, Any] | None) ->
     if not isinstance(payload, dict):
         return ""
     if asset_key == "promotion_evidence":
-        inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+        inputs = _as_dict(payload.get("inputs"))
         if inputs.get("offline_eval_window_end"):
             return str(inputs.get("offline_eval_window_end") or "")
     if asset_key == "review_case_pack":
-        case_meta = payload.get("case_meta") if isinstance(payload.get("case_meta"), dict) else {}
+        case_meta = _as_dict(payload.get("case_meta"))
         if case_meta.get("as_of_date"):
             return str(case_meta.get("as_of_date") or "")
-    paper = payload.get("paper") if isinstance(payload.get("paper"), dict) else {}
+    paper = _as_dict(payload.get("paper"))
     if paper.get("window_end"):
         return str(paper.get("window_end") or "")
     return str(
@@ -115,8 +119,9 @@ def _extract_generated_at(payload: dict[str, Any] | None) -> str:
 
 def _extract_registry_current(input_root: Path) -> dict[str, Any]:
     payload = _try_read_json(input_root / "stock_selector_registry__global.json")
-    current = payload.get("current") if isinstance(payload, dict) and isinstance(payload.get("current"), dict) else {}
-    metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    payload_dict = _as_dict(payload)
+    current = _as_dict(payload_dict.get("current"))
+    metadata = _as_dict(current.get("metadata"))
     return {
         "version_id": str(current.get("version_id") or ""),
         "updated_at": str(current.get("updated_at") or ""),
@@ -133,8 +138,8 @@ def _extract_stock_selection_version(payload: dict[str, Any] | None) -> str:
 def _extract_plan_stock_selection_version(payload: dict[str, Any] | None) -> str:
     if not isinstance(payload, dict):
         return ""
-    plan_metadata = payload.get("plan_metadata") if isinstance(payload.get("plan_metadata"), dict) else {}
-    stock_selection = plan_metadata.get("stock_selection") if isinstance(plan_metadata.get("stock_selection"), dict) else {}
+    plan_metadata = _as_dict(payload.get("plan_metadata"))
+    stock_selection = _as_dict(plan_metadata.get("stock_selection"))
     return str(
         stock_selection.get("stock_selector_version_id")
         or stock_selection.get("snapshot_stock_selector_version_id")

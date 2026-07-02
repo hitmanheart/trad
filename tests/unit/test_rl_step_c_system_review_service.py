@@ -41,7 +41,7 @@ def _write_step_c_smoke_plan_for_lane(
     field: str,
     smoke_lane: str,
     replacement_policy: str = "",
-    file_name: str = "trading_plan_default.json",
+    file_name: str = "trading_plan_final.json",
 ) -> None:
     extra = (
         {"effective_scores_replacement_policy": str(replacement_policy)}
@@ -366,7 +366,7 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
     assert out["replacement_source_shadow"]["replacement_source_ready"] is True
     assert out["replacement_source_shadow"]["effective_scores_replacement_policy"] == "rank_based_effective_score_v1"
     assert out["evidence_refs"]["replacement_source_shadow_plan_path"].endswith(
-        "runtime_data/test/step_c_readout_smoke/effective_scores_rank_based/2026-04-17/trading_plan_default.json"
+        "runtime_data/test/step_c_readout_smoke/effective_scores_rank_based/2026-04-17/trading_plan_final.json"
     )
     assert out["apply_path"] == "bounded_responsibility_transfer"
     assert out["apply_path_status"] == "ready_for_bounded_transfer_review"

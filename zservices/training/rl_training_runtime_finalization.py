@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -73,7 +72,7 @@ class _ElapsedSecondsSinceFn(Protocol):
 
 def _write_training_run_manifest(*, manifest: _TrainingManifest, manifest_path: Path) -> None:
     manifest_path.write_text(
-        json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
+        json.dumps(dict(vars(manifest)), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 
@@ -177,5 +176,5 @@ def _resolve_training_finish_timing(
     manifest: _TrainingManifest,
     started_at_dt: datetime,
     elapsed_seconds_since_fn: _ElapsedSecondsSinceFn,
-) -> tuple[str, float]:
-    return str(manifest.finished_at_utc), elapsed_seconds_since_fn(started_at_dt)
+) -> tuple[str | None, int | None]:
+    return manifest.finished_at_utc, elapsed_seconds_since_fn(started_at_dt)

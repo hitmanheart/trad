@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Protocol, cast
@@ -30,10 +31,15 @@ class _RunnerModule(Protocol):
 
 def _load_runner_module() -> _RunnerModule:
     path = Path("tools/run_rl_training_from_schedule.py")
-    spec = importlib.util.spec_from_file_location("run_rl_training_from_schedule_test_module", path)
+    module_name = "run_rl_training_from_schedule_test_module"
+    spec = importlib.util.spec_from_file_location(module_name, path)
     assert spec is not None and spec.loader is not None
     module: ModuleType = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop(module_name, None)
     return cast(_RunnerModule, module)
 
 
@@ -96,7 +102,7 @@ def test_formalized_reward_candidate_pack_allows_formal_run() -> None:
         },
         "trend": {
             "optimization_lane": "reward_candidate",
-            "optimization_pack_id": "trend_reward_regression_v1",
+            "optimization_pack_id": "trend_reward_regression_v1_1",
         },
         "opportunistic": {
             "optimization_lane": "reward_candidate",
@@ -104,7 +110,7 @@ def test_formalized_reward_candidate_pack_allows_formal_run() -> None:
         },
         "explorer": {
             "optimization_lane": "reward_candidate",
-            "optimization_pack_id": "explorer_reward_regression_v1_1",
+            "optimization_pack_id": "explorer_reward_regression_v1_2",
         },
     }
     module._validate_selected_schedule_entries_for_mode(
@@ -136,12 +142,12 @@ def test_non_formalized_reward_candidate_pack_still_requires_regression() -> Non
         raise AssertionError("non-formalized reward_candidate pack should remain blocked")
 
 
-def test_trend_reward_regression_v1_1_still_requires_regression() -> None:
+def test_future_trend_reward_candidate_pack_still_requires_regression() -> None:
     module = _load_runner_module()
     sched = {
         "trend": {
             "optimization_lane": "reward_candidate",
-            "optimization_pack_id": "trend_reward_regression_v1_1",
+            "optimization_pack_id": "trend_reward_regression_future_candidate",
         }
     }
     try:
@@ -154,4 +160,4 @@ def test_trend_reward_regression_v1_1_still_requires_regression() -> None:
     except ValueError as exc:
         assert "reward_candidate_requires_regression_mode" in str(exc)
     else:
-        raise AssertionError("trend_reward_regression_v1_1 should remain regression-only")
+        raise AssertionError("future trend reward_candidate pack should remain regression-only")

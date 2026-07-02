@@ -148,6 +148,11 @@ logger = get_logger(__name__)
 _A_SHARE_BUY_LOT_SIZE = 100
 
 
+def _safe_float_default(value: object, default: float = 0.0) -> float:
+    parsed = safe_float(value, default)
+    return float(default if parsed is None else parsed)
+
+
 def _legacy_runtime_public_attr(name: str, default: Any) -> Any:
     legacy_runtime = sys.modules.get("zservices.training.rl_training_runtime")
     if legacy_runtime is None:
@@ -155,7 +160,7 @@ def _legacy_runtime_public_attr(name: str, default: Any) -> Any:
     return getattr(legacy_runtime, name, default)
 
 
-class _SeatPortfolioEnv(gym.Env):
+class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
     """席位级多资产训练环境（D1-1 最小版）。"""
 
     metadata = {"render_modes": ["human"]}
@@ -338,13 +343,13 @@ class _SeatPortfolioEnv(gym.Env):
     ) -> None:
         """Inject a serving live-state snapshot into the seat environment."""
         self._clear_runtime_observation_caches()
-        self._balance = float(max(0.0, safe_float(balance_cash, 0.0)))
+        self._balance = float(max(0.0, _safe_float_default(balance_cash, 0.0)))
         self._positions = {
-            str(sym): float(max(0.0, safe_float(shares, 0.0)))
+            str(sym): float(max(0.0, _safe_float_default(shares, 0.0)))
             for sym, shares in positions.items()
         }
         self._avg_costs = {
-            str(sym): float(max(0.0, safe_float(avg_cost, 0.0)))
+            str(sym): float(max(0.0, _safe_float_default(avg_cost, 0.0)))
             for sym, avg_cost in avg_costs.items()
         }
         self._purchase_dates = {
@@ -569,7 +574,8 @@ class _SeatPortfolioEnv(gym.Env):
 
     def _record_risk_response_from_pressure_summary(self, risk_pressure_summary: dict[str, Any]) -> None:
         payload = risk_pressure_summary if isinstance(risk_pressure_summary, dict) else {}
-        per_symbol = payload.get("per_symbol") if isinstance(payload.get("per_symbol"), dict) else {}
+        raw_per_symbol = payload.get("per_symbol")
+        per_symbol = dict(raw_per_symbol) if isinstance(raw_per_symbol, dict) else {}
         for row in per_symbol.values():
             item = row if isinstance(row, dict) else {}
             self._record_risk_response_diagnostic(
@@ -1043,7 +1049,7 @@ class _SeatPortfolioEnv(gym.Env):
             build_payload_fn=_build_holding_style_summary_from_symbol_views_payload,
         )
 
-    def reset(self, seed: int | None = None, options: dict[str, Any] | None = None):
+    def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[np.ndarray, dict[str, Any]]:
         super().reset(seed=seed)
         self._episode_count += 1
         self._clear_runtime_observation_caches()
@@ -1120,7 +1126,7 @@ class _SeatPortfolioEnv(gym.Env):
             buy_request_count=int(buy_request_count),
         )
 
-    def step(self, action: Any):
+    def step(self, action: Any) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         bucket_actions: list[int] = []
         continuous_target_position_ratios_raw: list[float] = []
         if self._uses_bucket_action_space():
@@ -1517,7 +1523,7 @@ class _SeatPortfolioEnv(gym.Env):
         )
         return self._build_state(), float(reward), bool(done), False, info
 
-    def get_performance_metrics(self) -> dict[str, float]:
+    def get_performance_metrics(self) -> dict[str, Any]:
         if not self._performance_history:
             return {
                 "max_drawdown": 0.0,
@@ -1581,7 +1587,7 @@ class _SeatPortfolioEnv(gym.Env):
             "win_rate": float(win_rate),
             "positive_day_rate": float(win_rate),
             "trade_win_rate": (
-                float(sell_summary.get("trade_win_rate"))
+                _safe_float_default(sell_summary.get("trade_win_rate"), 0.0)
                 if sell_summary.get("trade_win_rate") is not None
                 else 0.0
             ),

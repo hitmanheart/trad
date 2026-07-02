@@ -4,9 +4,10 @@
 """
 
 from importlib import import_module
-from typing import Any
+from typing import Any, Protocol, cast
 
 from share.interfaces import IUnifiedDataValidationService
+from share.interfaces.i_unified_data_validation_service import ValidationRule
 from zinfra.logging import get_logger
 from zservices.validation.validation_service import UnifiedDataValidationService
 
@@ -34,6 +35,23 @@ _RULE_IMPORT_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
+class _ValidationRuleClass(Protocol):
+    def __call__(self, *args: Any, **kwargs: Any) -> ValidationRule: ...
+
+
+RequiredFieldsRule: _ValidationRuleClass | None = None
+DataTypeValidationRule: _ValidationRuleClass | None = None
+RangeValidationRule: _ValidationRuleClass | None = None
+NullValueRule: _ValidationRuleClass | None = None
+DataQualityRule: _ValidationRuleClass | None = None
+OutlierDetectionRule: _ValidationRuleClass | None = None
+TimeSeriesValidationRule: _ValidationRuleClass | None = None
+StockDataBusinessRule: _ValidationRuleClass | None = None
+FundDataBusinessRule: _ValidationRuleClass | None = None
+PriceConsistencyRule: _ValidationRuleClass | None = None
+EnhancedStockValidationRule: _ValidationRuleClass | None = None
+
+
 class ValidationServiceFactory:
     """统一数据验证服务工厂
 
@@ -50,7 +68,7 @@ class ValidationServiceFactory:
         self._rule_classes: dict[str, Any] = {}
         self._load_rule_classes()
 
-    def _load_rule_classes(self):
+    def _load_rule_classes(self) -> None:
         """按需加载可选规则类，并区分模块缺失与真实导入错误。"""
         loaded: dict[str, Any] = {}
         self.optional_rule_classes_missing = {}
@@ -70,7 +88,7 @@ class ValidationServiceFactory:
                 if rule_class is None:
                     missing_names.append(class_name)
                     continue
-                abstract_methods = getattr(rule_class, "__abstractmethods__", set()) or set()
+                abstract_methods: set[str] = set(getattr(rule_class, "__abstractmethods__", set()) or set())
                 if abstract_methods:
                     missing_names.append(f"{class_name}(abstract:{','.join(sorted(abstract_methods))})")
                     continue
@@ -84,6 +102,38 @@ class ValidationServiceFactory:
                 )
 
         self._rule_classes = loaded
+        self._sync_module_rule_aliases()
+
+    def _sync_module_rule_aliases(self) -> None:
+        global DataQualityRule
+        global DataTypeValidationRule
+        global EnhancedStockValidationRule
+        global FundDataBusinessRule
+        global NullValueRule
+        global OutlierDetectionRule
+        global PriceConsistencyRule
+        global RangeValidationRule
+        global RequiredFieldsRule
+        global StockDataBusinessRule
+        global TimeSeriesValidationRule
+
+        RequiredFieldsRule = self._rule_class("RequiredFieldsRule")
+        DataTypeValidationRule = self._rule_class("DataTypeValidationRule")
+        RangeValidationRule = self._rule_class("RangeValidationRule")
+        NullValueRule = self._rule_class("NullValueRule")
+        DataQualityRule = self._rule_class("DataQualityRule")
+        OutlierDetectionRule = self._rule_class("OutlierDetectionRule")
+        TimeSeriesValidationRule = self._rule_class("TimeSeriesValidationRule")
+        StockDataBusinessRule = self._rule_class("StockDataBusinessRule")
+        FundDataBusinessRule = self._rule_class("FundDataBusinessRule")
+        PriceConsistencyRule = self._rule_class("PriceConsistencyRule")
+        EnhancedStockValidationRule = self._rule_class("EnhancedStockValidationRule")
+
+    def _rule_class(self, name: str) -> _ValidationRuleClass | None:
+        rule_class = self._rule_classes.get(name)
+        if rule_class is None:
+            return None
+        return cast(_ValidationRuleClass, rule_class)
 
     def create_validation_service(
         self,
@@ -125,6 +175,9 @@ class ValidationServiceFactory:
     def _register_default_rules(self, service: IUnifiedDataValidationService) -> None:
         """注册默认验证规则"""
         # 基础验证规则
+        NullValueRule = self._rule_class("NullValueRule")
+        DataQualityRule = self._rule_class("DataQualityRule")
+        TimeSeriesValidationRule = self._rule_class("TimeSeriesValidationRule")
         if NullValueRule:
             service.register_validation_rule(
                 NullValueRule(default_tolerance=0.1),
@@ -151,6 +204,13 @@ class ValidationServiceFactory:
 
     def _register_stock_rules(self, service: IUnifiedDataValidationService) -> None:
         """注册股票数据专用规则"""
+        DataTypeValidationRule = self._rule_class("DataTypeValidationRule")
+        EnhancedStockValidationRule = self._rule_class("EnhancedStockValidationRule")
+        OutlierDetectionRule = self._rule_class("OutlierDetectionRule")
+        PriceConsistencyRule = self._rule_class("PriceConsistencyRule")
+        RangeValidationRule = self._rule_class("RangeValidationRule")
+        RequiredFieldsRule = self._rule_class("RequiredFieldsRule")
+        StockDataBusinessRule = self._rule_class("StockDataBusinessRule")
         # 股票数据必要字段
         if RequiredFieldsRule:
             stock_required_fields = ["date", "open", "high", "low", "close"]
@@ -217,6 +277,10 @@ class ValidationServiceFactory:
 
     def _register_fund_rules(self, service: IUnifiedDataValidationService) -> None:
         """注册基金数据专用规则"""
+        DataTypeValidationRule = self._rule_class("DataTypeValidationRule")
+        FundDataBusinessRule = self._rule_class("FundDataBusinessRule")
+        OutlierDetectionRule = self._rule_class("OutlierDetectionRule")
+        RequiredFieldsRule = self._rule_class("RequiredFieldsRule")
         # 基金数据必要字段
         if RequiredFieldsRule:
             fund_required_fields = ["date"]
@@ -283,20 +347,20 @@ class ValidationServiceFactory:
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error("注册规则失败 %s: %s", rule_name, e)
 
-    def _create_rule_instance(self, rule_name: str, params: dict[str, Any]):
+    def _create_rule_instance(self, rule_name: str, params: dict[str, Any]) -> ValidationRule | None:
         """根据规则名称和参数创建规则实例"""
         rule_classes = {
-            "required_fields": RequiredFieldsRule,
-            "data_type_validation": DataTypeValidationRule,
-            "range_validation": RangeValidationRule,
-            "null_value_check": NullValueRule,
-            "data_quality": DataQualityRule,
-            "outlier_detection": OutlierDetectionRule,
-            "time_series_validation": TimeSeriesValidationRule,
-            "stock_data_business": StockDataBusinessRule,
-            "fund_data_business": FundDataBusinessRule,
-            "price_consistency": PriceConsistencyRule,
-            "enhanced_stock_validation": EnhancedStockValidationRule,
+            "required_fields": self._rule_class("RequiredFieldsRule"),
+            "data_type_validation": self._rule_class("DataTypeValidationRule"),
+            "range_validation": self._rule_class("RangeValidationRule"),
+            "null_value_check": self._rule_class("NullValueRule"),
+            "data_quality": self._rule_class("DataQualityRule"),
+            "outlier_detection": self._rule_class("OutlierDetectionRule"),
+            "time_series_validation": self._rule_class("TimeSeriesValidationRule"),
+            "stock_data_business": self._rule_class("StockDataBusinessRule"),
+            "fund_data_business": self._rule_class("FundDataBusinessRule"),
+            "price_consistency": self._rule_class("PriceConsistencyRule"),
+            "enhanced_stock_validation": self._rule_class("EnhancedStockValidationRule"),
         }
 
         rule_class = rule_classes.get(rule_name)

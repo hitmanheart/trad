@@ -15,7 +15,7 @@ from enum import Enum
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from config import unified_config_v2 as unified_config
 from share.contracts.model_version_contracts import (
@@ -37,6 +37,53 @@ class _CostModelConfigLike(Protocol):
     commission: float | None
     slippage: float | None
     cost_model_id: str | None
+
+
+class _TradingPlanResultConfigLike(Protocol):
+    total_value_default: float
+
+
+class _GenerationRuntimeLike(Protocol):
+    config_cls: object
+    coordinator_cls: object
+    apply_inverse_vol_governance: object
+    apply_position_sizing: object
+    build_executable_orders: object
+    build_executable_orders_summary: object
+    build_portfolio_snapshot: object
+    build_trade_gate_fact: object
+    build_trader_evidence_snapshot: object
+    build_trader_signals_from_stock_selection_snapshot: object
+    compute_auto_exclusions_for_snapshot: object
+    compute_effective_generation_config_for_day: object
+    compute_local_ohlcv_freshness: object
+    compute_local_volatility_evidence: object
+    derive_market_env_trader_suggestions_from_evidence: object
+    extract_candidate_symbols_from_stock_selection_snapshot: object
+    get_unified_data_manager: object
+    merge_cap_factor: object
+    suggest_cap_factor_from_market_env_evidence: object
+    try_build_trading_plan_generation_config_from_ssot: object
+    try_get_market_env_evidence: object
+    try_load_local_ohlcv: object
+    try_load_paper_active_trading_policy_override: object
+
+
+def dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def safe_int(value: object, default: int = 0) -> int:
+    if value is None or not isinstance(value, (str, int, float)):
+        return int(default)
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 @dataclass(frozen=True)
@@ -199,6 +246,8 @@ def get_runtime_trading_plan_generation_config(
 
 
 def safe_float(value: object, default: float = 0.0) -> float:
+    if value is None or not isinstance(value, (str, int, float)):
+        return float(default)
     try:
         return float(value)
     except (TypeError, ValueError, OverflowError):
@@ -206,7 +255,7 @@ def safe_float(value: object, default: float = 0.0) -> float:
 
 
 def positive_min(*values: object) -> float:
-    parsed = [float(v) for v in values if safe_float(v, 0.0) > 0.0]
+    parsed = [safe_float(v, 0.0) for v in values if safe_float(v, 0.0) > 0.0]
     return float(min(parsed)) if parsed else 0.0
 
 
@@ -292,11 +341,7 @@ def load_recent_account_recovery_evidence(
                     "positions_symbol_count": snapshot_positions_symbol_count(snap),
                 }
             )
-    current_inputs = (
-        account_config.get("risk_inputs")
-        if isinstance(account_config, dict) and isinstance(account_config.get("risk_inputs"), dict)
-        else {}
-    )
+    current_inputs = dict_or_empty(dict_or_empty(account_config).get("risk_inputs"))
     current_value = safe_float(current_inputs.get("current_portfolio_value"), 0.0)
     if current_value > 0.0:
         existing_same_day = next((row for row in rows if str(row.get("as_of_date") or "") == str(as_of_date)), None)
@@ -337,7 +382,8 @@ def load_recent_account_recovery_evidence(
         if safe_float(row.get("current_portfolio_value"), 0.0) > 0.0
     )
     prev_row = rows[-2] if len(rows) >= 2 else None
-    prev_value = safe_float((prev_row or {}).get("current_portfolio_value"), 0.0)
+    prev_row_payload = dict_or_empty(prev_row)
+    prev_value = safe_float(prev_row_payload.get("current_portfolio_value"), 0.0)
     rebound_from_recent_low = (
         float((current_value - recent_low) / recent_low)
         if recent_low > 0.0 and current_value >= recent_low
@@ -348,12 +394,8 @@ def load_recent_account_recovery_evidence(
         if prev_value > 0.0
         else None
     )
-    evidence = (
-        base_risk_hard_limits.get("evidence")
-        if isinstance(base_risk_hard_limits, dict) and isinstance(base_risk_hard_limits.get("evidence"), dict)
-        else {}
-    )
-    thresholds = evidence.get("thresholds") if isinstance(evidence.get("thresholds"), dict) else {}
+    evidence = dict_or_empty(dict_or_empty(base_risk_hard_limits).get("evidence"))
+    thresholds = dict_or_empty(evidence.get("thresholds"))
     peak_drawdown = safe_float(evidence.get("peak_drawdown"), 0.0)
     peak_drawdown_limit = safe_float(thresholds.get("max_peak_drawdown"), 0.0)
     peak_drawdown_multiple = (
@@ -410,7 +452,7 @@ def load_recent_account_recovery_evidence(
         "vs_prev_change": float(vs_prev_change) if vs_prev_change is not None else None,
         "latest_as_of_date": str(current_row.get("as_of_date") or ""),
         "positions_symbol_count": (
-            int(current_row.get("positions_symbol_count"))
+            safe_int(current_row.get("positions_symbol_count"))
             if current_row.get("positions_symbol_count") is not None
             else None
         ),
@@ -433,7 +475,7 @@ def load_sector_reentry_evidence_from_snapshot(
             "tier": "unknown",
             "reason": "stock_selection_snapshot_missing",
         }
-    root = snapshot.get("stock_selection_by_trader") if isinstance(snapshot.get("stock_selection_by_trader"), dict) else {}
+    root = dict_or_empty(snapshot.get("stock_selection_by_trader"))
     trader_keys = (
         ["stable", "trend", "opportunistic", "explorer"]
         if str(trader_type or "default") == "default"
@@ -441,9 +483,9 @@ def load_sector_reentry_evidence_from_snapshot(
     )
     ratios: list[dict[str, float]] = []
     for key in trader_keys:
-        node = root.get(key) if isinstance(root.get(key), dict) else {}
-        diag = node.get("diagnostics") if isinstance(node.get("diagnostics"), dict) else {}
-        sector_features = diag.get("sector_features") if isinstance(diag.get("sector_features"), dict) else {}
+        node = dict_or_empty(root.get(key))
+        diag = dict_or_empty(node.get("diagnostics"))
+        sector_features = dict_or_empty(diag.get("sector_features"))
         selection_count = int(node.get("selection_count") or diag.get("candidate_count") or 0)
         if selection_count <= 0:
             continue
@@ -597,7 +639,7 @@ def build_plan_metadata(
     as_of_date: str,
     trader_type: str,
     generator_id: str,
-    cfg: object,
+    cfg: _CostModelConfigLike,
     plan_type: str,
     generated_at: str,
     market_env_metadata: dict[str, Any],
@@ -606,7 +648,7 @@ def build_plan_metadata(
     governed: bool = False,
     held_add_experiment: bool = False,
 ) -> dict[str, Any]:
-    out = {
+    out: dict[str, Any] = {
         "as_of_date": str(as_of_date),
         "trader_type": str(trader_type),
         "generated_at": str(generated_at),
@@ -650,7 +692,7 @@ def build_official_full_plan(
     *,
     as_of_date: str,
     trader_type_label: str,
-    cfg: object,
+    cfg: _CostModelConfigLike,
     generated_at: str,
     market_env_metadata: dict[str, Any],
     stock_selection_metadata: dict[str, Any],
@@ -692,7 +734,7 @@ def build_official_full_plan(
         "diagnostics": plan_diagnostics,
         "plan_inputs": plan_inputs_effective,
     }
-    full_plan = to_jsonable_func(full_plan)
+    full_plan = dict_or_empty(to_jsonable_func(full_plan))
     attach_contract_validation_func(full_plan)
     return full_plan
 
@@ -701,7 +743,7 @@ def build_governed_full_plan(
     *,
     as_of_date: str,
     trader_type_label: str,
-    gov_cfg: object,
+    gov_cfg: _CostModelConfigLike,
     generated_at: str,
     market_env_metadata: dict[str, Any],
     stock_selection_metadata: dict[str, Any],
@@ -754,13 +796,13 @@ def build_governed_full_plan(
         "governance": governance,
         "plan_inputs": plan_inputs_effective,
     }
-    governed_full_plan = to_jsonable_func(governed_full_plan)
+    governed_full_plan = dict_or_empty(to_jsonable_func(governed_full_plan))
     attach_contract_validation_func(governed_full_plan)
     return governed_full_plan
 
 
 def resolve_plan_generation_targets(trader_types: list[str] | None) -> list[str | None]:
-    raw_targets: list[str | None] = trader_types if trader_types else [None]
+    raw_targets: list[str | None] = list(trader_types) if trader_types else [None]
     targets: list[str | None] = []
     seen_target_labels: set[str] = set()
     for raw_target in raw_targets:
@@ -1044,7 +1086,7 @@ def write_generated_plan_artifacts(
 
 def build_trading_plan_result(
     *,
-    cfg_effective: object,
+    cfg_effective: _TradingPlanResultConfigLike,
     status: str,
     reason: str,
     source: str | None = None,
@@ -1054,7 +1096,7 @@ def build_trading_plan_result(
         total_value = (
             float(cfg_effective.total_value_default)
             if portfolio_total_value is None
-            else float(portfolio_total_value)
+            else safe_float(portfolio_total_value, float(cfg_effective.total_value_default))
         )
     except (TypeError, ValueError, OverflowError):
         total_value = float(cfg_effective.total_value_default)
@@ -1175,11 +1217,10 @@ def find_stock_selector_registry_entry(
     target = str(version_id or "").strip()
     if not target:
         return None
-    current = registry_payload.get("current") if isinstance(registry_payload.get("current"), dict) else None
+    current = dict_or_empty(registry_payload.get("current"))
     if isinstance(current, dict) and str(current.get("version_id") or "").strip() == target:
         return dict(current)
-    history = registry_payload.get("history") if isinstance(registry_payload.get("history"), list) else []
-    for item in history:
+    for item in list_or_empty(registry_payload.get("history")):
         if isinstance(item, dict) and str(item.get("version_id") or "").strip() == target:
             return dict(item)
     return None
@@ -1193,7 +1234,7 @@ def load_stock_selection_plan_metadata(
     registry_path = Path("runtime_data") / "stock_selector_registry__global.json"
     registry_payload = try_read_json_dict(registry_path) or {}
     snapshot_obj = dict(snapshot or {})
-    current_entry = registry_payload.get("current") if isinstance(registry_payload.get("current"), dict) else {}
+    current_entry = dict_or_empty(registry_payload.get("current"))
     current_version_id = str(current_entry.get("version_id") or "").strip()
     snapshot_version_id = str(snapshot_obj.get("stock_selector_version_id") or "").strip()
     resolved_version_id = snapshot_version_id or current_version_id or "unknown"
@@ -1201,41 +1242,35 @@ def load_stock_selection_plan_metadata(
         registry_payload=registry_payload,
         version_id=resolved_version_id if resolved_version_id != "unknown" else None,
     ) or {}
-    matched_meta = matched_entry.get("metadata") if isinstance(matched_entry.get("metadata"), dict) else {}
+    matched_meta = dict_or_empty(matched_entry.get("metadata"))
+    feature_scope_raw = dict_or_empty(matched_meta.get("feature_scope_by_trader"))
+    feature_scope_signature_raw = dict_or_empty(matched_meta.get("feature_scope_signature_by_trader"))
+    feature_scope_details_raw = dict_or_empty(matched_meta.get("feature_scope_details_by_trader"))
+    effective_feature_cols_raw = dict_or_empty(matched_meta.get("effective_feature_cols_by_trader"))
     feature_scope_by_trader = {
         str(trader_type): (
-            str((matched_meta.get("feature_scope_by_trader") or {}).get(trader_type) or "").strip()
-            if isinstance(matched_meta.get("feature_scope_by_trader"), dict)
-            else ""
+            str(feature_scope_raw.get(trader_type) or "").strip()
         )
         or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
         for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
     }
     feature_scope_signature_by_trader = {
         str(trader_type): (
-            str((matched_meta.get("feature_scope_signature_by_trader") or {}).get(trader_type) or "").strip()
-            if isinstance(matched_meta.get("feature_scope_signature_by_trader"), dict)
-            else ""
+            str(feature_scope_signature_raw.get(trader_type) or "").strip()
         )
         or str(feature_scope_by_trader.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
         for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
     }
     feature_scope_details_by_trader = {
-        str(trader_type): (
-            dict((matched_meta.get("feature_scope_details_by_trader") or {}).get(trader_type) or {})
-            if isinstance(matched_meta.get("feature_scope_details_by_trader"), dict)
-            else {}
-        )
+        str(trader_type): dict_or_empty(feature_scope_details_raw.get(trader_type))
         for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
     }
     effective_feature_cols_by_trader = {
         str(trader_type): [
             str(col)
-            for col in list((matched_meta.get("effective_feature_cols_by_trader") or {}).get(trader_type) or [])
+            for col in list_or_empty(effective_feature_cols_raw.get(trader_type))
             if str(col)
         ]
-        if isinstance(matched_meta.get("effective_feature_cols_by_trader"), dict)
-        else []
         for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
     }
     status = "ready" if matched_entry else ("snapshot_only" if snapshot_obj else "missing")
@@ -1264,7 +1299,7 @@ def load_stock_selection_plan_metadata(
 def load_rl_runtime_plan_metadata(*, trader_type: str | None) -> dict[str, Any]:
     registry_path = Path("runtime_data") / "trader_rl_incumbent_registry.json"
     registry_payload = try_read_json_dict(registry_path) or {}
-    incumbents = registry_payload.get("incumbents") if isinstance(registry_payload.get("incumbents"), dict) else {}
+    incumbents = dict_or_empty(registry_payload.get("incumbents"))
     wanted_traders = (
         ["stable", "trend", "opportunistic", "explorer"]
         if str(trader_type or "default") == "default"
@@ -1273,8 +1308,8 @@ def load_rl_runtime_plan_metadata(*, trader_type: str | None) -> dict[str, Any]:
     by_trader: dict[str, Any] = {}
     observation_versions: list[str] = []
     for trader_name in wanted_traders:
-        node = incumbents.get(trader_name) if isinstance(incumbents.get(trader_name), dict) else {}
-        signature = node.get("signature") if isinstance(node.get("signature"), dict) else {}
+        node = dict_or_empty(incumbents.get(trader_name))
+        signature = dict_or_empty(node.get("signature"))
         obs = str(signature.get("observation_schema_version") or "").strip()
         if obs:
             observation_versions.append(obs)
@@ -1509,37 +1544,38 @@ def filter_stock_selection_snapshot_excluding_symbols(
 
 
 def resolve_generation_runtime_helpers(runtime: object) -> GenerationRuntimeHelpers:
+    runtime_obj = cast(_GenerationRuntimeLike, runtime)
     return GenerationRuntimeHelpers(
-        config_cls=runtime.config_cls,
-        coordinator_cls=runtime.coordinator_cls,
-        apply_inverse_vol_governance_to_signals=runtime.apply_inverse_vol_governance,
-        apply_position_sizing_to_signals=runtime.apply_position_sizing,
+        config_cls=runtime_obj.config_cls,
+        coordinator_cls=runtime_obj.coordinator_cls,
+        apply_inverse_vol_governance_to_signals=runtime_obj.apply_inverse_vol_governance,
+        apply_position_sizing_to_signals=runtime_obj.apply_position_sizing,
         attach_contract_validation=attach_contract_validation,
         attach_snapshot_universe_exclusions_to_plan_diagnostics=(
             attach_snapshot_universe_exclusions_to_plan_diagnostics
         ),
-        build_executable_orders_from_signals=runtime.build_executable_orders,
-        build_executable_orders_summary=runtime.build_executable_orders_summary,
+        build_executable_orders_from_signals=runtime_obj.build_executable_orders,
+        build_executable_orders_summary=runtime_obj.build_executable_orders_summary,
         build_plan_summary=build_plan_summary,
-        build_portfolio_snapshot=runtime.build_portfolio_snapshot,
+        build_portfolio_snapshot=runtime_obj.build_portfolio_snapshot,
         build_signals_summary=build_signals_summary,
-        build_trade_gate_fact=runtime.build_trade_gate_fact,
-        build_trader_evidence_snapshot=runtime.build_trader_evidence_snapshot,
+        build_trade_gate_fact=runtime_obj.build_trade_gate_fact,
+        build_trader_evidence_snapshot=runtime_obj.build_trader_evidence_snapshot,
         build_trader_signals_from_stock_selection_snapshot=(
-            runtime.build_trader_signals_from_stock_selection_snapshot
+            runtime_obj.build_trader_signals_from_stock_selection_snapshot
         ),
-        compute_auto_exclusions_for_snapshot=runtime.compute_auto_exclusions_for_snapshot,
-        compute_effective_generation_config_for_day=runtime.compute_effective_generation_config_for_day,
-        compute_local_ohlcv_freshness=runtime.compute_local_ohlcv_freshness,
-        compute_local_volatility_evidence=runtime.compute_local_volatility_evidence,
+        compute_auto_exclusions_for_snapshot=runtime_obj.compute_auto_exclusions_for_snapshot,
+        compute_effective_generation_config_for_day=runtime_obj.compute_effective_generation_config_for_day,
+        compute_local_ohlcv_freshness=runtime_obj.compute_local_ohlcv_freshness,
+        compute_local_volatility_evidence=runtime_obj.compute_local_volatility_evidence,
         date_minus_days=date_minus_days,
         dedup_keep_order=dedup_keep_order,
         derive_market_env_trader_suggestions_from_evidence=(
-            runtime.derive_market_env_trader_suggestions_from_evidence
+            runtime_obj.derive_market_env_trader_suggestions_from_evidence
         ),
         ensure_dir=ensure_dir,
         extract_candidate_symbols_from_stock_selection_snapshot=(
-            runtime.extract_candidate_symbols_from_stock_selection_snapshot
+            runtime_obj.extract_candidate_symbols_from_stock_selection_snapshot
         ),
         extract_excluded_symbols_from_plan_inputs_payload=(
             extract_excluded_symbols_from_plan_inputs_payload
@@ -1548,23 +1584,23 @@ def resolve_generation_runtime_helpers(runtime: object) -> GenerationRuntimeHelp
         filter_stock_selection_snapshot_excluding_symbols=(
             filter_stock_selection_snapshot_excluding_symbols
         ),
-        get_unified_data_manager=runtime.get_unified_data_manager,
+        get_unified_data_manager=runtime_obj.get_unified_data_manager,
         governed_plan_path_for=governed_plan_path_for,
         held_add_experiment_plan_path_for=held_add_experiment_plan_path_for,
-        merge_cap_factor=runtime.merge_cap_factor,
+        merge_cap_factor=runtime_obj.merge_cap_factor,
         plan_path_for=plan_path_for,
         suggest_cap_factor_from_market_env_evidence=(
-            runtime.suggest_cap_factor_from_market_env_evidence
+            runtime_obj.suggest_cap_factor_from_market_env_evidence
         ),
         to_jsonable=to_jsonable,
         try_build_trading_plan_generation_config_from_ssot=(
-            runtime.try_build_trading_plan_generation_config_from_ssot
+            runtime_obj.try_build_trading_plan_generation_config_from_ssot
         ),
-        try_get_market_env_evidence=runtime.try_get_market_env_evidence,
+        try_get_market_env_evidence=runtime_obj.try_get_market_env_evidence,
         try_load_json=try_load_json,
-        try_load_local_ohlcv=runtime.try_load_local_ohlcv,
+        try_load_local_ohlcv=runtime_obj.try_load_local_ohlcv,
         try_load_paper_active_trading_policy_override=(
-            runtime.try_load_paper_active_trading_policy_override
+            runtime_obj.try_load_paper_active_trading_policy_override
         ),
     )
 

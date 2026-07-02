@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +61,23 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _safe_dict(raw: object) -> dict[str, Any]:
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _safe_list(raw: object) -> list[object]:
+    return list(raw) if isinstance(raw, list) else []
+
+
+def _safe_int(raw: object, default: int = 0) -> int:
+    if not isinstance(raw, (str, bytes, bytearray, int, float)):
+        return default
+    try:
+        return int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def _prune_history(history_dir: Path, keep: int) -> None:
@@ -153,9 +170,9 @@ def _with_reconstructed_signal_homogeneity_if_needed(
     readonly_plan_path: Path,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
-    diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-    signal_h = diag.get("signal_homogeneity") if isinstance(diag.get("signal_homogeneity"), dict) else {}
-    if int((signal_h or {}).get("trader_count") or 0) >= int(len(_FORMAL_TRADER_TYPES)):
+    diag = _safe_dict(payload.get("diagnostics"))
+    signal_h = _safe_dict(diag.get("signal_homogeneity"))
+    if _safe_int(signal_h.get("trader_count")) >= int(len(_FORMAL_TRADER_TYPES)):
         return payload
     reconstructed = _reconstruct_signal_homogeneity_from_per_trader_plans(readonly_plan_path.parent)
     if not isinstance(reconstructed, dict):
@@ -197,7 +214,7 @@ def _latest_plan_with_signal_homogeneity(
         if not isinstance(payload, dict):
             continue
         payload = _with_reconstructed_signal_homogeneity_if_needed(readonly_plan_path=path, payload=payload)
-        diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+        diag = _safe_dict(payload.get("diagnostics"))
         if isinstance(diag.get("signal_homogeneity"), dict):
             return payload, path.as_posix()
     return None, ""
@@ -222,35 +239,20 @@ def _collect_signal_homogeneity_history(
         payload = _try_read_json(path)
         if not isinstance(payload, dict):
             continue
-        diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
         payload = _with_reconstructed_signal_homogeneity_if_needed(readonly_plan_path=path, payload=payload)
-        diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-        signal_h = diag.get("signal_homogeneity") if isinstance(diag.get("signal_homogeneity"), dict) else {}
+        diag = _safe_dict(payload.get("diagnostics"))
+        signal_h = _safe_dict(diag.get("signal_homogeneity"))
         if not signal_h:
             continue
         rows.append(
             {
                 "as_of_date": str(path.parent.name or ""),
                 "path": path.as_posix(),
-                "trader_count": int(signal_h.get("trader_count") or 0),
-                "avg_pairwise_jaccard": (
-                    float(signal_h.get("avg_pairwise_jaccard"))
-                    if isinstance(signal_h.get("avg_pairwise_jaccard"), (int, float))
-                    else None
-                ),
-                "max_pairwise_jaccard": (
-                    (signal_h.get("max_pairwise_jaccard") if isinstance(signal_h.get("max_pairwise_jaccard"), dict) else {})
-                ),
-                "consensus_count_stats": (
-                    signal_h.get("consensus_count_stats")
-                    if isinstance(signal_h.get("consensus_count_stats"), dict)
-                    else {}
-                ),
-                "symbol_count_by_trader": (
-                    signal_h.get("symbol_count_by_trader")
-                    if isinstance(signal_h.get("symbol_count_by_trader"), dict)
-                    else {}
-                ),
+                "trader_count": _safe_int(signal_h.get("trader_count")),
+                "avg_pairwise_jaccard": _safe_float_or_none(signal_h.get("avg_pairwise_jaccard")),
+                "max_pairwise_jaccard": _safe_dict(signal_h.get("max_pairwise_jaccard")),
+                "consensus_count_stats": _safe_dict(signal_h.get("consensus_count_stats")),
+                "symbol_count_by_trader": _safe_dict(signal_h.get("symbol_count_by_trader")),
                 "total_symbol_count": _signal_symbol_count_total(signal_h),
                 "source": str(signal_h.get("source") or "formal_team_plan_diagnostics"),
                 "source_scope": str(signal_h.get("source_scope") or "official_team_plan"),
@@ -295,7 +297,7 @@ def _weighted_metric_from_map(metric_map: dict[str, Any], weights: dict[str, flo
 
 
 def _signal_symbol_count_total(signal_h: dict[str, Any]) -> int:
-    counts = signal_h.get("symbol_count_by_trader") if isinstance(signal_h.get("symbol_count_by_trader"), dict) else {}
+    counts = _safe_dict(signal_h.get("symbol_count_by_trader"))
     total = 0
     for value in counts.values():
         if isinstance(value, (int, float)):
@@ -303,7 +305,7 @@ def _signal_symbol_count_total(signal_h: dict[str, Any]) -> int:
     return int(total)
 
 
-def _safe_iso_date(value: str) -> datetime.date | None:
+def _safe_iso_date(value: str) -> date | None:
     try:
         return datetime.strptime(str(value), "%Y-%m-%d").date()
     except ValueError:
@@ -346,21 +348,22 @@ def _build_selector_money_first_summary(
     by_trader: dict[str, Any],
     selector_repair: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    protocol = selector_repair.get("acceptance_protocol") if isinstance(selector_repair, dict) and isinstance(selector_repair.get("acceptance_protocol"), dict) else {}
-    repair_summary = selector_repair.get("acceptance_summary") if isinstance(selector_repair, dict) and isinstance(selector_repair.get("acceptance_summary"), dict) else {}
-    window_weights_by_trader = protocol.get("window_weights_by_trader") if isinstance(protocol.get("window_weights_by_trader"), dict) else _TRADER_WINDOW_WEIGHTS
-    core_horizons_by_trader = protocol.get("core_horizons_by_trader") if isinstance(protocol.get("core_horizons_by_trader"), dict) else _TRADER_CORE_HORIZONS
+    selector_repair_payload = _safe_dict(selector_repair)
+    protocol = _safe_dict(selector_repair_payload.get("acceptance_protocol"))
+    repair_summary = _safe_dict(selector_repair_payload.get("acceptance_summary"))
+    window_weights_by_trader = _safe_dict(protocol.get("window_weights_by_trader")) or _TRADER_WINDOW_WEIGHTS
+    core_horizons_by_trader = _safe_dict(protocol.get("core_horizons_by_trader")) or _TRADER_CORE_HORIZONS
 
     rows: list[dict[str, Any]] = []
     for trader_type in _FORMAL_TRADER_TYPES:
-        payload = by_trader.get(trader_type) if isinstance(by_trader.get(trader_type), dict) else {}
-        topk_map = payload.get("topk_quality_by_horizon") if isinstance(payload.get("topk_quality_by_horizon"), dict) else {}
-        rank_map = payload.get("rank_ic_by_horizon") if isinstance(payload.get("rank_ic_by_horizon"), dict) else {}
-        decile_map = payload.get("decile_spread_by_horizon") if isinstance(payload.get("decile_spread_by_horizon"), dict) else {}
-        weights_raw = window_weights_by_trader.get(trader_type) if isinstance(window_weights_by_trader, dict) else {}
+        payload = _safe_dict(by_trader.get(trader_type))
+        topk_map = _safe_dict(payload.get("topk_quality_by_horizon"))
+        rank_map = _safe_dict(payload.get("rank_ic_by_horizon"))
+        decile_map = _safe_dict(payload.get("decile_spread_by_horizon"))
+        weights_raw = _safe_dict(window_weights_by_trader.get(trader_type))
         weights = {
             str(k): float(v)
-            for k, v in dict(weights_raw or _TRADER_WINDOW_WEIGHTS.get(trader_type, {})).items()
+            for k, v in (weights_raw or _TRADER_WINDOW_WEIGHTS.get(trader_type, {})).items()
             if _safe_float_or_none(v) is not None
         }
         top10_by_horizon: dict[str, float] = {}
@@ -368,9 +371,9 @@ def _build_selector_money_first_summary(
         decile_spread_by_horizon: dict[str, float] = {}
         sample_days_by_horizon: dict[str, int] = {}
         for horizon in ("5d", "10d", "20d", "60d"):
-            topk_payload = topk_map.get(horizon) if isinstance(topk_map.get(horizon), dict) else {}
-            rank_payload = rank_map.get(horizon) if isinstance(rank_map.get(horizon), dict) else {}
-            decile_payload = decile_map.get(horizon) if isinstance(decile_map.get(horizon), dict) else {}
+            topk_payload = _safe_dict(topk_map.get(horizon))
+            rank_payload = _safe_dict(rank_map.get(horizon))
+            decile_payload = _safe_dict(decile_map.get(horizon))
             topk_avg = _safe_float_or_none(topk_payload.get("avg_return"))
             if topk_avg is not None:
                 top10_by_horizon[horizon] = float(topk_avg)
@@ -380,10 +383,7 @@ def _build_selector_money_first_summary(
             decile_spread = _safe_float_or_none(decile_payload.get("spread"))
             if decile_spread is not None:
                 decile_spread_by_horizon[horizon] = float(decile_spread)
-            try:
-                sample_days_by_horizon[horizon] = int(rank_payload.get("sample_days") or 0)
-            except (TypeError, ValueError):
-                sample_days_by_horizon[horizon] = 0
+            sample_days_by_horizon[horizon] = _safe_int(rank_payload.get("sample_days"))
 
         weighted_top10 = _weighted_metric_from_map(top10_by_horizon, weights)
         weighted_rank_ic = _weighted_metric_from_map(rank_ic_by_horizon, weights)
@@ -452,12 +452,17 @@ def _build_quality_section(
     regime_slice: dict[str, Any] | None = None,
     selector_repair: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    by_trader = quality.get("by_trader") if isinstance(quality, dict) and isinstance(quality.get("by_trader"), dict) else {}
+    quality_payload = _safe_dict(quality)
+    promotion_payload = _safe_dict(promotion)
+    factor_matrix_payload = _safe_dict(factor_matrix)
+    weekly_rollup_payload = _safe_dict(weekly_rollup)
+    regime_slice_payload = _safe_dict(regime_slice)
+    by_trader = _safe_dict(quality_payload.get("by_trader"))
     rank_ic_by_trader: dict[str, dict[str, float | None]] = {}
     for trader_type, payload in by_trader.items():
-        rank_map = payload.get("rank_ic_by_horizon") if isinstance(payload, dict) and isinstance(payload.get("rank_ic_by_horizon"), dict) else {}
+        rank_map = _safe_dict(_safe_dict(payload).get("rank_ic_by_horizon"))
         rank_ic_by_trader[str(trader_type)] = {
-            horizon: (rank_map.get(horizon) or {}).get("rank_ic_mean") if isinstance(rank_map.get(horizon), dict) else None
+            horizon: _safe_dict(rank_map.get(horizon)).get("rank_ic_mean")
             for horizon in ("5d", "10d", "20d", "60d")
         }
 
@@ -465,11 +470,11 @@ def _build_quality_section(
         by_trader=by_trader,
         selector_repair=selector_repair,
     )
-    gate = promotion.get("profitability_gate") if isinstance(promotion, dict) and isinstance(promotion.get("profitability_gate"), dict) else {}
-    current_prod = factor_matrix.get("current_production") if isinstance(factor_matrix, dict) and isinstance(factor_matrix.get("current_production"), dict) else {}
-    weekly_summary = weekly_rollup.get("summary") if isinstance(weekly_rollup, dict) and isinstance(weekly_rollup.get("summary"), dict) else {}
-    regime_summary = regime_slice.get("summary") if isinstance(regime_slice, dict) and isinstance(regime_slice.get("summary"), dict) else {}
-    regime_rows = regime_slice.get("slice_rows") if isinstance(regime_slice, dict) and isinstance(regime_slice.get("slice_rows"), list) else []
+    gate = _safe_dict(promotion_payload.get("profitability_gate"))
+    current_prod = _safe_dict(factor_matrix_payload.get("current_production"))
+    weekly_summary = _safe_dict(weekly_rollup_payload.get("summary"))
+    regime_summary = _safe_dict(regime_slice_payload.get("summary"))
+    regime_rows = _safe_list(regime_slice_payload.get("slice_rows"))
 
     regime_best_by_trader: dict[str, Any] = {}
     for trader_type in sorted(by_trader.keys()):
@@ -491,31 +496,31 @@ def _build_quality_section(
             "worst_slice_value": str(worst.get("slice_value") or ""),
             "worst_ic_ir": float(worst.get("ic_ir") or 0.0),
         }
-    money_first_rows = selector_money_first.get("by_trader") if isinstance(selector_money_first.get("by_trader"), list) else []
+    money_first_rows = _safe_list(selector_money_first.get("by_trader"))
     money_first_by_trader = {
         str(row.get("trader_type") or ""): row
         for row in money_first_rows
         if isinstance(row, dict) and str(row.get("trader_type") or "").strip()
     }
     profitability_tail_summary_by_horizon: dict[str, Any] = {}
-    gate_by_horizon = gate.get("by_horizon") if isinstance(gate.get("by_horizon"), dict) else {}
+    gate_by_horizon = _safe_dict(gate.get("by_horizon"))
     for horizon, horizon_payload in gate_by_horizon.items():
-        payload = horizon_payload if isinstance(horizon_payload, dict) else {}
-        tail_diag = payload.get("tail_diagnostics") if isinstance(payload.get("tail_diagnostics"), dict) else {}
-        weakest = tail_diag.get("weakest_traders") if isinstance(tail_diag.get("weakest_traders"), list) else []
+        payload = _safe_dict(horizon_payload)
+        tail_diag = _safe_dict(payload.get("tail_diagnostics"))
+        weakest = _safe_list(tail_diag.get("weakest_traders"))
         profitability_tail_summary_by_horizon[str(horizon)] = {
             "tail_mean_cand_minus_eq_ret": tail_diag.get("tail_mean_cand_minus_eq_ret"),
             "tail_window_ends": [
                 str(item or "")
-                for item in (tail_diag.get("tail_window_ends") or [])
+                for item in _safe_list(tail_diag.get("tail_window_ends"))
                 if str(item or "").strip()
             ],
             "weakest_traders": [
                 {
                     "trader_type": str(row.get("trader_type") or ""),
                     "mean_cand_minus_eq_ret": row.get("mean_cand_minus_eq_ret"),
-                    "negative_weeks": int(row.get("negative_weeks") or 0),
-                    "weeks_used": int(row.get("weeks_used") or 0),
+                    "negative_weeks": _safe_int(row.get("negative_weeks")),
+                    "weeks_used": _safe_int(row.get("weeks_used")),
                 }
                 for row in weakest[:4]
                 if isinstance(row, dict)
@@ -656,26 +661,26 @@ def _build_quality_section(
         "priority_rule": "同现 20d/60d weakest_traders=high；单 horizon=medium；其余=observe；同 tier 内按加权真钱层更差者优先。",
     }
     return {
-        "stock_selection_quality_generated_at": str((quality or {}).get("generated_at") or ""),
-        "stock_selection_window_end": str((quality or {}).get("window_end") or ""),
+        "stock_selection_quality_generated_at": str(quality_payload.get("generated_at") or ""),
+        "stock_selection_window_end": str(quality_payload.get("window_end") or ""),
         "profitability_gate_status": str(gate.get("status") or ""),
         "profitability_gate_reason": str(gate.get("reason") or ""),
-        "profitability_gate_core_horizons": sorted([str(k) for k in list(gate.get("by_horizon") or {})]) if isinstance(gate.get("by_horizon"), dict) else [],
+        "profitability_gate_core_horizons": sorted([str(k) for k in _safe_dict(gate.get("by_horizon"))]),
         "profitability_tail_summary_by_horizon": dict(profitability_tail_summary_by_horizon),
         "upstream_selection_rootcause": upstream_selection_rootcause,
         "upstream_selection_repair_priority": upstream_selection_repair_priority,
         "rank_ic_by_trader": rank_ic_by_trader,
         "selector_money_first_v2": selector_money_first,
         "current_selector_version": str(current_prod.get("version_id") or ""),
-        "feature_scope_by_trader": dict(current_prod.get("feature_scope_by_trader") or {}),
-        "pending_factor_review_count": len(list((factor_matrix or {}).get("pending_review_experiments") or [])),
-        "weekly_rollup_status": str((weekly_rollup or {}).get("status") or ""),
-        "weekly_rollup_as_of_date": str((weekly_rollup or {}).get("as_of_date") or ""),
-        "weekly_rollup_lane_snapshot_counts": dict(weekly_summary.get("lane_snapshot_counts") or {}),
-        "weekly_rollup_lane_week_counts": dict(weekly_summary.get("lane_week_counts") or {}),
-        "regime_slice_status": str((regime_slice or {}).get("status") or ""),
-        "regime_slice_as_of_date": str((regime_slice or {}).get("as_of_date") or ""),
-        "regime_slice_row_count": int(regime_summary.get("slice_row_count") or 0),
+        "feature_scope_by_trader": _safe_dict(current_prod.get("feature_scope_by_trader")),
+        "pending_factor_review_count": len(_safe_list(factor_matrix_payload.get("pending_review_experiments"))),
+        "weekly_rollup_status": str(weekly_rollup_payload.get("status") or ""),
+        "weekly_rollup_as_of_date": str(weekly_rollup_payload.get("as_of_date") or ""),
+        "weekly_rollup_lane_snapshot_counts": _safe_dict(weekly_summary.get("lane_snapshot_counts")),
+        "weekly_rollup_lane_week_counts": _safe_dict(weekly_summary.get("lane_week_counts")),
+        "regime_slice_status": str(regime_slice_payload.get("status") or ""),
+        "regime_slice_as_of_date": str(regime_slice_payload.get("as_of_date") or ""),
+        "regime_slice_row_count": _safe_int(regime_summary.get("slice_row_count")),
         "regime_slice_best_by_trader": regime_best_by_trader,
     }
 
@@ -714,19 +719,21 @@ def _build_homogeneity_section(
     latest_plan_path: str,
     signal_homogeneity_history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    summary = homogeneity.get("summary") if isinstance(homogeneity, dict) and isinstance(homogeneity.get("summary"), dict) else {}
-    training_audit = summary.get("training_schedule_profile_audit") if isinstance(summary.get("training_schedule_profile_audit"), dict) else {}
-    compare_audit = summary.get("compare_score_weight_audit") if isinstance(summary.get("compare_score_weight_audit"), dict) else {}
-    signal_h = {}
+    homogeneity_payload = _safe_dict(homogeneity)
+    summary = _safe_dict(homogeneity_payload.get("summary"))
+    training_audit = _safe_dict(summary.get("training_schedule_profile_audit"))
+    compare_audit = _safe_dict(summary.get("compare_score_weight_audit"))
+    signal_h: dict[str, Any] = {}
     if isinstance(latest_plan, dict):
-        diag = latest_plan.get("diagnostics") if isinstance(latest_plan.get("diagnostics"), dict) else {}
-        signal_h = diag.get("signal_homogeneity") if isinstance(diag.get("signal_homogeneity"), dict) else {}
+        diag = _safe_dict(latest_plan.get("diagnostics"))
+        signal_h = _safe_dict(diag.get("signal_homogeneity"))
     signal_source = str(signal_h.get("source") or "formal_team_plan_diagnostics") if signal_h else ""
     history = list(signal_homogeneity_history or [])
     avg_jaccards = [
-        float(row.get("avg_pairwise_jaccard"))
+        value
         for row in history
-        if isinstance(row.get("avg_pairwise_jaccard"), (int, float))
+        for value in [_safe_float_or_none(row.get("avg_pairwise_jaccard"))]
+        if value is not None
     ]
     full_trader_rows = [row for row in history if int(row.get("trader_count") or 0) >= 4]
     informative_full_trader_rows = [
@@ -796,21 +803,21 @@ def _build_homogeneity_section(
         ),
     }
     latest_signal_symbol_count = _signal_symbol_count_total(signal_h) if signal_h else 0
-    latest_signal_full_ready = int((signal_h or {}).get("trader_count") or 0) >= int(len(_FORMAL_TRADER_TYPES))
+    latest_signal_full_ready = _safe_int(signal_h.get("trader_count")) >= int(len(_FORMAL_TRADER_TYPES))
+    latest_informative_full_trader_payload = _safe_dict(latest_informative_full_trader)
+    latest_informative_avg_jaccard = _safe_float_or_none(
+        latest_informative_full_trader_payload.get("avg_pairwise_jaccard")
+    )
     latest_informative_summary = {
         "available": bool(latest_informative_full_trader),
-        "as_of_date": str((latest_informative_full_trader or {}).get("as_of_date") or ""),
-        "path": str((latest_informative_full_trader or {}).get("path") or ""),
-        "source": str((latest_informative_full_trader or {}).get("source") or ""),
-        "avg_pairwise_jaccard": (
-            float((latest_informative_full_trader or {}).get("avg_pairwise_jaccard"))
-            if isinstance((latest_informative_full_trader or {}).get("avg_pairwise_jaccard"), (int, float))
-            else None
-        ),
-        "max_pairwise_jaccard": dict((latest_informative_full_trader or {}).get("max_pairwise_jaccard") or {}),
-        "consensus_count_stats": dict((latest_informative_full_trader or {}).get("consensus_count_stats") or {}),
-        "symbol_count_by_trader": dict((latest_informative_full_trader or {}).get("symbol_count_by_trader") or {}),
-        "total_symbol_count": int((latest_informative_full_trader or {}).get("total_symbol_count") or 0),
+        "as_of_date": str(latest_informative_full_trader_payload.get("as_of_date") or ""),
+        "path": str(latest_informative_full_trader_payload.get("path") or ""),
+        "source": str(latest_informative_full_trader_payload.get("source") or ""),
+        "avg_pairwise_jaccard": latest_informative_avg_jaccard,
+        "max_pairwise_jaccard": _safe_dict(latest_informative_full_trader_payload.get("max_pairwise_jaccard")),
+        "consensus_count_stats": _safe_dict(latest_informative_full_trader_payload.get("consensus_count_stats")),
+        "symbol_count_by_trader": _safe_dict(latest_informative_full_trader_payload.get("symbol_count_by_trader")),
+        "total_symbol_count": _safe_int(latest_informative_full_trader_payload.get("total_symbol_count")),
         "age_days_vs_latest_signal": informative_full_trader_age_days,
     }
     trader_style_divergence_facts = {
@@ -835,7 +842,7 @@ def _build_homogeneity_section(
         divergence_readiness_reasons.append("official_latest_not_full_trader_ready")
     if latest_signal_full_ready and latest_signal_symbol_count <= 0:
         divergence_readiness_reasons.append("official_latest_sample_without_symbols")
-    if bool(latest_informative_full_trader) and int(latest_informative_summary.get("total_symbol_count") or 0) <= 1:
+    if bool(latest_informative_full_trader) and _safe_int(latest_informative_summary.get("total_symbol_count")) <= 1:
         divergence_readiness_reasons.append("latest_informative_sample_too_thin")
     if str(summary.get("research_gate_status") or "") and str(summary.get("research_gate_status") or "") != "pass":
         divergence_readiness_reasons.append("rl_behavior_divergence_not_ready")
@@ -874,10 +881,10 @@ def _build_homogeneity_section(
         "latest_informative_sample_available": bool(latest_informative_full_trader),
         "latest_informative_sample_role": "historical_reference_only",
         "latest_informative_sample_as_of_date": str(latest_informative_summary.get("as_of_date") or ""),
-        "latest_informative_sample_total_symbol_count": int(latest_informative_summary.get("total_symbol_count") or 0),
+        "latest_informative_sample_total_symbol_count": _safe_int(latest_informative_summary.get("total_symbol_count")),
     }
     return {
-        "rl_training_homogeneity_as_of_date": str((homogeneity or {}).get("as_of_date") or ""),
+        "rl_training_homogeneity_as_of_date": str(homogeneity_payload.get("as_of_date") or ""),
         "divergence_alert_level": str(summary.get("divergence_alert_level") or ""),
         "research_gate_status": str(summary.get("research_gate_status") or ""),
         "research_gate_summary_line": str(summary.get("research_gate_summary_line") or ""),
@@ -906,28 +913,36 @@ def _build_downstream_section(
     mode_policy: dict[str, Any] | None,
     team_policy: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    profit_summary = profit_path.get("summary") if isinstance(profit_path, dict) and isinstance(profit_path.get("summary"), dict) else {}
-    seat_summary = ((profit_path or {}).get("results") or {}).get("seat_capacity_pressure") if isinstance((profit_path or {}).get("results"), dict) else {}
-    behavior_watch = ((profit_path or {}).get("results") or {}).get("behavior_quality_watch") if isinstance((profit_path or {}).get("results"), dict) else {}
-    loss_layer_summary = ((profit_path or {}).get("results") or {}).get("loss_layer_summary") if isinstance((profit_path or {}).get("results"), dict) else {}
+    offline_eval_payload = _safe_dict(offline_eval)
+    promotion_payload = _safe_dict(promotion)
+    profit_path_payload = _safe_dict(profit_path)
+    seat_budget_payload = _safe_dict(seat_budget)
+    posterior_payload = _safe_dict(posterior)
+    mode_policy_payload = _safe_dict(mode_policy)
+    team_policy_payload = _safe_dict(team_policy)
+    profit_results = _safe_dict(profit_path_payload.get("results"))
+    profit_summary = _safe_dict(profit_path_payload.get("summary"))
+    seat_summary = _safe_dict(profit_results.get("seat_capacity_pressure"))
+    behavior_watch = _safe_dict(profit_results.get("behavior_quality_watch"))
+    loss_layer_summary = _safe_dict(profit_results.get("loss_layer_summary"))
     return {
-        "offline_eval_window_end": str((offline_eval or {}).get("window_end") or ""),
-        "promotion_generated_at": str((promotion or {}).get("generated_at") or ""),
-        "promotion_recommendation": dict((promotion or {}).get("recommendation") or {}),
-        "profit_path_generated_at": str((profit_path or {}).get("generated_at") or ""),
+        "offline_eval_window_end": str(offline_eval_payload.get("window_end") or ""),
+        "promotion_generated_at": str(promotion_payload.get("generated_at") or ""),
+        "promotion_recommendation": _safe_dict(promotion_payload.get("recommendation")),
+        "profit_path_generated_at": str(profit_path_payload.get("generated_at") or ""),
         "profit_path_summary": profit_summary,
-        "profit_path_aggregate": dict((profit_path or {}).get("aggregate") or {}),
-        "loss_layer_summary": loss_layer_summary if isinstance(loss_layer_summary, dict) else {},
-        "seat_capacity_pressure": seat_summary if isinstance(seat_summary, dict) else {},
-        "behavior_quality_watch": behavior_watch if isinstance(behavior_watch, dict) else {},
-        "seat_budget_reason": str((seat_budget or {}).get("reason") or ""),
-        "seat_budget_apply_mode_effective": str((seat_budget or {}).get("apply_mode_effective") or ""),
-        "seat_budget_evidence_source_summary": dict((seat_budget or {}).get("evidence_source_summary") or {}),
-        "posterior_diagnostics": dict((posterior or {}).get("diagnostics") or {}),
-        "mode_policy_decision": dict((mode_policy or {}).get("decision") or {}),
-        "mode_policy_diagnostics": dict((mode_policy or {}).get("diagnostics") or {}),
-        "team_policy_status": str((team_policy or {}).get("status") or ""),
-        "team_policy_generated_at": str((team_policy or {}).get("generated_at") or ""),
+        "profit_path_aggregate": _safe_dict(profit_path_payload.get("aggregate")),
+        "loss_layer_summary": loss_layer_summary,
+        "seat_capacity_pressure": seat_summary,
+        "behavior_quality_watch": behavior_watch,
+        "seat_budget_reason": str(seat_budget_payload.get("reason") or ""),
+        "seat_budget_apply_mode_effective": str(seat_budget_payload.get("apply_mode_effective") or ""),
+        "seat_budget_evidence_source_summary": _safe_dict(seat_budget_payload.get("evidence_source_summary")),
+        "posterior_diagnostics": _safe_dict(posterior_payload.get("diagnostics")),
+        "mode_policy_decision": _safe_dict(mode_policy_payload.get("decision")),
+        "mode_policy_diagnostics": _safe_dict(mode_policy_payload.get("diagnostics")),
+        "team_policy_status": str(team_policy_payload.get("status") or ""),
+        "team_policy_generated_at": str(team_policy_payload.get("generated_at") or ""),
     }
 
 
@@ -989,14 +1004,14 @@ def _build_stage2_split(
     downstream_section: dict[str, Any],
 ) -> dict[str, Any]:
     gate_fail = str(quality_section.get("profitability_gate_status") or "") == "fail"
-    posterior_diag = downstream_section.get("posterior_diagnostics") if isinstance(downstream_section.get("posterior_diagnostics"), dict) else {}
+    posterior_diag = _safe_dict(downstream_section.get("posterior_diagnostics"))
     posterior_ready = bool(posterior_diag.get("ready_for_governed_enforce"))
-    seat_summary = downstream_section.get("seat_capacity_pressure") if isinstance(downstream_section.get("seat_capacity_pressure"), dict) else {}
-    seat_block = ((seat_summary.get("team_budget_summary") or {}).get("reason") if isinstance(seat_summary.get("team_budget_summary"), dict) else "") == "ok"
-    behavior_watch = downstream_section.get("behavior_quality_watch") if isinstance(downstream_section.get("behavior_quality_watch"), dict) else {}
-    blockers = list(behavior_watch.get("blockers") or []) if isinstance(behavior_watch, dict) else []
+    seat_summary = _safe_dict(downstream_section.get("seat_capacity_pressure"))
+    seat_block = str(_safe_dict(seat_summary.get("team_budget_summary")).get("reason") or "") == "ok"
+    behavior_watch = _safe_dict(downstream_section.get("behavior_quality_watch"))
+    blockers = _safe_list(behavior_watch.get("blockers"))
     homogeneity_line = str(homogeneity_section.get("research_gate_summary_line") or "")
-    money_first = quality_section.get("selector_money_first_v2") if isinstance(quality_section.get("selector_money_first_v2"), dict) else {}
+    money_first = _safe_dict(quality_section.get("selector_money_first_v2"))
 
     if gate_fail:
         return {
@@ -1013,11 +1028,12 @@ def _build_stage2_split(
             "stop_condition": "若后续 selector_money_first_v2、stock_selection_quality、per-trader 质量切片与 profit_path 不能继续支持“上游更弱或题库需修”结论，则退回 hold_for_more_evidence。",
         }
     if posterior_ready and seat_block:
+        mode_policy_decision = _safe_dict(downstream_section.get("mode_policy_decision"))
         return {
             "decision": "prefer_3A_bayes_kelly",
             "primary_evidence": [
                 f"posterior_ready={posterior_diag.get('ready_for_governed_enforce')}",
-                f"mode_policy={((downstream_section.get('mode_policy_decision') or {}).get('mode_selected') if isinstance(downstream_section.get('mode_policy_decision'), dict) else '')}",
+                f"mode_policy={mode_policy_decision.get('mode_selected')}",
             ],
             "rejected_option_reason": "上游候选质量当前未显示为主阻断，先补仓位可信度与调仓证据更省心。",
             "required_validation_class": "D/E",
@@ -1043,9 +1059,9 @@ def _build_rl_closure_readiness(
     homogeneity_section: dict[str, Any],
     downstream_section: dict[str, Any],
 ) -> dict[str, Any]:
-    posterior_diag = downstream_section.get("posterior_diagnostics") if isinstance(downstream_section.get("posterior_diagnostics"), dict) else {}
-    behavior_watch = downstream_section.get("behavior_quality_watch") if isinstance(downstream_section.get("behavior_quality_watch"), dict) else {}
-    blockers = list(behavior_watch.get("blockers") or []) if isinstance(behavior_watch, dict) else []
+    posterior_diag = _safe_dict(downstream_section.get("posterior_diagnostics"))
+    behavior_watch = _safe_dict(downstream_section.get("behavior_quality_watch"))
+    blockers = _safe_list(behavior_watch.get("blockers"))
     gate_status = str(quality_section.get("profitability_gate_status") or "")
     homogeneity_status = str(homogeneity_section.get("research_gate_status") or "")
     posterior_step_c_review = _build_posterior_step_c_review(posterior_diag)
@@ -1072,27 +1088,21 @@ def _build_rl_closure_readiness(
             "profitability_gate_reason": str(quality_section.get("profitability_gate_reason") or ""),
             "profitability_gate_core_horizons": [
                 str(item or "")
-                for item in (quality_section.get("profitability_gate_core_horizons") or [])
+                for item in _safe_list(quality_section.get("profitability_gate_core_horizons"))
                 if str(item or "")
             ],
-            "upstream_selection_rootcause": dict(
-                quality_section.get("upstream_selection_rootcause") or {}
-            )
-            if isinstance(quality_section.get("upstream_selection_rootcause"), dict)
-            else {},
-            "profitability_tail_summary_by_horizon": dict(
-                quality_section.get("profitability_tail_summary_by_horizon") or {}
-            )
-            if isinstance(quality_section.get("profitability_tail_summary_by_horizon"), dict)
-            else {},
+            "upstream_selection_rootcause": _safe_dict(quality_section.get("upstream_selection_rootcause")),
+            "profitability_tail_summary_by_horizon": _safe_dict(
+                quality_section.get("profitability_tail_summary_by_horizon")
+            ),
             "homogeneity_research_gate_status": homogeneity_status,
             "posterior_ready_for_governed_enforce": bool(posterior_diag.get("ready_for_governed_enforce")),
             "posterior_step_c_review_ready": bool(posterior_step_c_review.get("ready")),
             "posterior_step_c_review_reason": str(posterior_step_c_review.get("reason") or ""),
             "posterior_step_c_review_summary_line": str(posterior_step_c_review.get("summary_line") or ""),
             "posterior_reason": str(posterior_diag.get("reason") or ""),
-            "posterior_windows_used": int(posterior_diag.get("windows_used") or 0),
-            "posterior_traders_ready_count": int(posterior_diag.get("traders_ready_count") or 0),
+            "posterior_windows_used": _safe_int(posterior_diag.get("windows_used")),
+            "posterior_traders_ready_count": _safe_int(posterior_diag.get("traders_ready_count")),
             "behavior_blockers": blockers,
         },
         "rl_feedback_policy": "readonly_shadow_only",
@@ -1261,12 +1271,8 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
             ],
         },
     ]
-    latest_signal_h = (
-        homogeneity_section.get("latest_signal_homogeneity")
-        if isinstance(homogeneity_section.get("latest_signal_homogeneity"), dict)
-        else {}
-    )
-    latest_signal_full_ready = int((latest_signal_h or {}).get("trader_count") or 0) >= int(len(_FORMAL_TRADER_TYPES))
+    latest_signal_h = _safe_dict(homogeneity_section.get("latest_signal_homogeneity"))
+    latest_signal_full_ready = _safe_int(latest_signal_h.get("trader_count")) >= int(len(_FORMAL_TRADER_TYPES))
     latest_signal_informative = bool(homogeneity_section.get("latest_signal_homogeneity_informative"))
     if latest_signal_informative:
         confirmed_facts.append(

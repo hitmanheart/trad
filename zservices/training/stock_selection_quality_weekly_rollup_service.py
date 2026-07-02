@@ -13,7 +13,7 @@ import json
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import pandas as pd
 
@@ -53,6 +53,43 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return obj if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _set_or_empty(value: object) -> set[Any]:
+    return set(value) if isinstance(value, set) else set()
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(default)
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _append_float_metric(payload: dict[str, Any], key: str, value: object) -> None:
+    values = payload.get(key)
+    if not isinstance(values, list):
+        values = []
+        payload[key] = values
+    values.append(_float_or_default(value, 0.0))
+
+
+def _add_source(payload: dict[str, Any], source: object) -> None:
+    values = payload.get("sources")
+    if not isinstance(values, set):
+        values = set()
+        payload["sources"] = values
+    values.add(str(source or ""))
 
 
 def _parse_iso_date(text: str) -> date | None:
@@ -277,39 +314,39 @@ def generate_stock_selection_quality_weekly_rollup(
     skipped_files = 0
 
     for path in files:
-        payload = _try_read_json(path)
-        if not isinstance(payload, dict):
+        snapshot_payload = _try_read_json(path)
+        if not isinstance(snapshot_payload, dict):
             skipped_files += 1
             continue
-        lane = _resolve_lane(payload)
-        week = _week_meta(str(payload.get("as_of_date") or ""))
-        if not lane or week is None:
+        lane = _resolve_lane(snapshot_payload)
+        week_info = _week_meta(str(snapshot_payload.get("as_of_date") or ""))
+        if not lane or week_info is None:
             skipped_files += 1
             continue
-        latest_as_of_date = max(latest_as_of_date, str(payload.get("as_of_date") or ""))
+        latest_as_of_date = max(latest_as_of_date, str(snapshot_payload.get("as_of_date") or ""))
         lane_snapshot_counts[lane] += 1
         included_snapshot_count += 1
-        by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+        by_trader = _dict_or_empty(snapshot_payload.get("by_trader"))
         for trader_type, trader_payload in by_trader.items():
             if not isinstance(trader_payload, dict):
                 continue
-            rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
-            decile_map = trader_payload.get("decile_spread_by_horizon") if isinstance(trader_payload.get("decile_spread_by_horizon"), dict) else {}
-            topk_map = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
+            rank_map = _dict_or_empty(trader_payload.get("rank_ic_by_horizon"))
+            decile_map = _dict_or_empty(trader_payload.get("decile_spread_by_horizon"))
+            topk_map = _dict_or_empty(trader_payload.get("topk_quality_by_horizon"))
             for horizon_key, rank_payload in rank_map.items():
                 if not isinstance(rank_payload, dict):
                     continue
-                group_key = (lane, int(week["iso_year"]), int(week["iso_week"]), str(trader_type), str(horizon_key))
+                group_key = (lane, int(week_info["iso_year"]), int(week_info["iso_week"]), str(trader_type), str(horizon_key))
                 current = aggregates.setdefault(
                     group_key,
                     {
                         "lane": lane,
                         "lane_label": str(LANE_LABELS.get(lane) or lane),
-                        "iso_year": int(week["iso_year"]),
-                        "iso_week": int(week["iso_week"]),
-                        "week_key": str(week["week_key"]),
-                        "week_start": str(week["week_start"]),
-                        "week_end": str(week["week_end"]),
+                        "iso_year": int(week_info["iso_year"]),
+                        "iso_week": int(week_info["iso_week"]),
+                        "week_key": str(week_info["week_key"]),
+                        "week_start": str(week_info["week_start"]),
+                        "week_end": str(week_info["week_end"]),
                         "trader_type": str(trader_type),
                         "horizon": str(horizon_key),
                         "snapshot_count": 0,
@@ -328,18 +365,18 @@ def generate_stock_selection_quality_weekly_rollup(
                 )
                 current["snapshot_count"] = int(current["snapshot_count"]) + 1
                 current["sample_days_total"] = int(current["sample_days_total"]) + int(rank_payload.get("sample_days") or 0)
-                current["rank_ic_values"].append(float(rank_payload.get("rank_ic_mean") or 0.0))
-                current["ic_ir_values"].append(float(rank_payload.get("ic_ir") or 0.0))
-                current["positive_rate_values"].append(float(rank_payload.get("positive_rate") or 0.0))
-                current["coverage_values"].append(float(rank_payload.get("coverage") or 0.0))
-                decile_payload = decile_map.get(horizon_key) if isinstance(decile_map.get(horizon_key), dict) else {}
-                topk_payload = topk_map.get(horizon_key) if isinstance(topk_map.get(horizon_key), dict) else {}
-                current["decile_spread_values"].append(float(decile_payload.get("spread") or 0.0))
-                current["topk_avg_return_values"].append(float(topk_payload.get("avg_return") or 0.0))
-                current["topk_q10_return_values"].append(float(topk_payload.get("q10_return") or 0.0))
-                current["topk_max_loss_values"].append(float(topk_payload.get("max_loss") or 0.0))
-                current["latest_as_of_date"] = max(str(current["latest_as_of_date"] or ""), str(payload.get("as_of_date") or ""))
-                current["sources"].add(str(payload.get("source") or ""))
+                _append_float_metric(current, "rank_ic_values", rank_payload.get("rank_ic_mean"))
+                _append_float_metric(current, "ic_ir_values", rank_payload.get("ic_ir"))
+                _append_float_metric(current, "positive_rate_values", rank_payload.get("positive_rate"))
+                _append_float_metric(current, "coverage_values", rank_payload.get("coverage"))
+                decile_payload = _dict_or_empty(decile_map.get(horizon_key))
+                topk_payload = _dict_or_empty(topk_map.get(horizon_key))
+                _append_float_metric(current, "decile_spread_values", decile_payload.get("spread"))
+                _append_float_metric(current, "topk_avg_return_values", topk_payload.get("avg_return"))
+                _append_float_metric(current, "topk_q10_return_values", topk_payload.get("q10_return"))
+                _append_float_metric(current, "topk_max_loss_values", topk_payload.get("max_loss"))
+                current["latest_as_of_date"] = max(str(current["latest_as_of_date"] or ""), str(snapshot_payload.get("as_of_date") or ""))
+                _add_source(current, snapshot_payload.get("source"))
 
     weekly_rows: list[dict[str, Any]] = []
     for current in aggregates.values():

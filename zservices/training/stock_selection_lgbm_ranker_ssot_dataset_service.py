@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import FunctionType
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -74,6 +74,10 @@ for _name in _scan_helpers.SERVICE_EXPORT_NAMES:
     _value = getattr(_scan_helpers, _name)
     globals()[_name] = _bind_service_export(_value) if isinstance(_value, FunctionType) else _value
 
+_resolve_feature_version_flags = _scan_helpers._resolve_feature_version_flags
+_load_dataset_support_context = _scan_helpers._load_dataset_support_context
+_load_daily_auxiliary_context = _scan_helpers._load_daily_auxiliary_context
+
 _R1_FUTURE_RETURN_HORIZONS = (5, 10, 20, 60)
 _DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS = 3
 _DAILY_SNAPSHOT_READ_RETRY_SLEEP_SECONDS = 0.15
@@ -100,6 +104,18 @@ READONLY_DATASET_EXCEPTIONS = (
     pd.errors.ParserError,
     pd.errors.EmptyDataError,
 )
+
+_FloatLike = str | bytes | bytearray | SupportsFloat | SupportsIndex
+
+
+def _dict_str_any(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): v for k, v in value.items()}
+
+
+def _list_any(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
 FACTS_ONLY_LABEL_NEUTRALIZATION_EXCEPTIONS = (
     RuntimeError,
     TypeError,
@@ -625,6 +641,8 @@ def _calc_features_from_state(st: _SymbolState) -> dict[str, float] | None:
 
 
 def _safe_float(v: object) -> float:
+    if not isinstance(v, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return float("nan")
     try:
         x = float(v)
     except (TypeError, ValueError, OverflowError):
@@ -657,8 +675,8 @@ def _load_structure_intent_symbol_readout_by_date(tmp_dir: Path | None = None) -
             continue
         if not bool(payload.get("research_only", True)) or bool(payload.get("formal_use_allowed", False)):
             continue
-        results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-        windows = results.get("windows") if isinstance(results.get("windows"), list) else []
+        results_dict = _dict_str_any(payload.get("results"))
+        windows = _list_any(results_dict.get("windows"))
         for window in windows:
             if not isinstance(window, dict):
                 continue
@@ -1005,7 +1023,8 @@ def _calc_features_from_state_v8_large_order_flow_candidate(
 
 def _resolve_structure_intent_features(structure_intent_row: dict[str, Any] | None) -> dict[str, float]:
     row = dict(structure_intent_row or {})
-    scores = row.get("structure_scores") if isinstance(row.get("structure_scores"), dict) else row
+    raw_scores = row.get("structure_scores")
+    scores = _dict_str_any(raw_scores) if isinstance(raw_scores, dict) else row
     return {
         "structure_pullback_quality": _safe_float(scores.get("pullback_quality")),
         "structure_distribution_risk_score": _safe_float(scores.get("distribution_risk_score")),
@@ -1456,6 +1475,8 @@ def _finalize_future_return_diag_stats(stats: dict[str, Any]) -> dict[str, Any]:
 def _coerce_feature_value_as_float(value: object) -> float:
     if value is None:
         return float("nan")
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return float("nan")
     try:
         out = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -1514,7 +1535,7 @@ def _frame_row_map_by_date(frame: pd.DataFrame) -> dict[str, dict[str, Any]]:
         for idx_value, (_, row) in zip(normalized_index, frame.iterrows(), strict=False):
             if pd.isna(idx_value):
                 continue
-            out[pd.Timestamp(idx_value).strftime("%Y-%m-%d")] = dict(row.to_dict())
+            out[pd.Timestamp(idx_value).strftime("%Y-%m-%d")] = {str(k): v for k, v in row.to_dict().items()}
     except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         return {}
     return out
@@ -1703,11 +1724,14 @@ def build_ssot_ranker_datasets_shared_scan(
             )
             if not should_report:
                 return
+            callback = progress_callback
+            if callback is None:
+                return
             elapsed = max(0.0, float(time.time() - build_started_at))
             done = int(day_index + 1)
             phase_pct = float(done / max(1, total_snapshot_days) * 100.0)
             eta = float(elapsed / done * max(0, total_snapshot_days - done)) if done > 0 else None
-            progress_callback(
+            callback(
                 {
                     "phase": "shared_dataset_build",
                     "snapshot_day_index": int(done),
@@ -1809,14 +1833,14 @@ def build_ssot_ranker_datasets_shared_scan(
         industry_code_map_get = industry_code_map.get
         sector_feature_map_get = sector_feature_map.get if isinstance(sector_feature_map, dict) else (lambda _sym: None)
 
-        group_rows_by_trader = {tt: [] for tt in req_by_trader}
-        group_y_float_by_trader = {tt: [] for tt in req_by_trader}
-        group_symbols_by_trader = {tt: [] for tt in req_by_trader}
-        group_future_returns_by_trader = {
+        group_rows_by_trader: dict[str, list[dict[str, Any]]] = {tt: [] for tt in req_by_trader}
+        group_y_float_by_trader: dict[str, list[float]] = {tt: [] for tt in req_by_trader}
+        group_symbols_by_trader: dict[str, list[str]] = {tt: [] for tt in req_by_trader}
+        group_future_returns_by_trader: dict[str, dict[int, list[float]]] = {
             tt: {int(h): [] for h in _R1_FUTURE_RETURN_HORIZONS}
             for tt in req_by_trader
         }
-        group_future_max_drawdowns_by_trader = {
+        group_future_max_drawdowns_by_trader: dict[str, dict[int, list[float]]] = {
             tt: {int(h): [] for h in _R1_FUTURE_RETURN_HORIZONS}
             for tt in req_by_trader
         }
@@ -1840,18 +1864,11 @@ def build_ssot_ranker_datasets_shared_scan(
                 mbuy = _safe_float(mr.get("margin_buy"))
                 st.margin_buy_hist.append(float(mbuy) if math.isfinite(mbuy) else float("nan"))
 
-            try:
-                o = float(row.open)
-                h = float(row.high)
-                lo = float(row.low)
-                c = float(row.close)
-                v = float(row.volume)
-            except (AttributeError, TypeError, ValueError, OverflowError):
-                o = float("nan")
-                h = float("nan")
-                lo = float("nan")
-                c = float("nan")
-                v = float("nan")
+            o = _safe_float(getattr(row, "open", None))
+            h = _safe_float(getattr(row, "high", None))
+            lo = _safe_float(getattr(row, "low", None))
+            c = _safe_float(getattr(row, "close", None))
+            v = _safe_float(getattr(row, "volume", None))
 
             try:
                 st.open_hist.append(float(o))
@@ -1914,10 +1931,14 @@ def build_ssot_ranker_datasets_shared_scan(
                                     y2 = None
                                 y = y2 if (y2 is not None and math.isfinite(float(y2))) else None
                 elif is_multi_horizon_ranker_label_family(label_family):
+                    future_returns_for_label: dict[str | int, float] = {horizon: value for horizon, value in future_returns.items()}
+                    future_max_drawdowns_for_label: dict[str | int, float] = {
+                        horizon: value for horizon, value in future_max_drawdowns.items()
+                    }
                     y = build_ranker_label_from_multi_horizon_outcomes(
                         label_family=label_family,
-                        future_returns_by_horizon=future_returns,
-                        future_max_drawdowns_by_horizon=future_max_drawdowns,
+                        future_returns_by_horizon=future_returns_for_label,
+                        future_max_drawdowns_by_horizon=future_max_drawdowns_for_label,
                     )
                 else:
                     y = build_ranker_label_from_window(
@@ -2054,25 +2075,25 @@ def build_ssot_ranker_datasets_shared_scan(
                 ind_code = float(industry_code_map_get(str(industry), industry_code_map_get("unknown", 0)))
                 margin_row = margin_map_get(sym)
                 fina_row = fina_map_get(sym)
-                sector_row: dict[str, Any] | None = None
+                branch_sector_row: dict[str, Any] | None = None
                 sector_feature = sector_feature_map_get(sym)
                 if sector_feature is not None:
-                    sector_row = _sector_feature_to_ranker_row(sector_feature)
-                    sector_row = _merge_sector_summary_row(sector_row, sector_summary_row)
+                    branch_sector_row = _sector_feature_to_ranker_row(sector_feature)
+                    branch_sector_row = _merge_sector_summary_row(branch_sector_row, sector_summary_row)
                 elif sector_provider is not None:
                     try:
                         sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
-                        sector_row = _sector_feature_to_ranker_row(sector_feature)
-                        sector_row = _merge_sector_summary_row(sector_row, sector_summary_row)
+                        branch_sector_row = _sector_feature_to_ranker_row(sector_feature)
+                        branch_sector_row = _merge_sector_summary_row(branch_sector_row, sector_summary_row)
                     except READONLY_DATASET_EXCEPTIONS:
-                        sector_row = None
+                        branch_sector_row = None
                 feats_today = _calc_features_from_state_v8_large_order_flow_candidate(
                     st=st,
                     fund_row=fund_row,
                     industry_code=ind_code,
                     margin_row=margin_row,
                     fina_row=fina_row,
-                    sector_row=sector_row,
+                    sector_row=branch_sector_row,
                     market_env_row=market_env_row,
                     stock_behavior_row=stock_behavior_map_get(sym),
                     fund_flow_row=fund_flow_map_get(sym),
@@ -2084,17 +2105,17 @@ def build_ssot_ranker_datasets_shared_scan(
                 margin_row = margin_map_get(sym)
                 fina_row = fina_map_get(sym)
                 sf = sector_feature_map_get(sym)
-                sector_row: dict[str, Any] | None = None
+                branch_sector_row = None
                 if sf is not None:
-                    sector_row = _sector_feature_to_ranker_row(sf)
-                sector_row = _merge_sector_summary_row(sector_row, sector_summary_row)
+                    branch_sector_row = _sector_feature_to_ranker_row(sf)
+                branch_sector_row = _merge_sector_summary_row(branch_sector_row, sector_summary_row)
                 feats_today = _calc_features_from_state_v7_sector_resonance_candidate(
                     st=st,
                     fund_row=fund_row,
                     industry_code=ind_code,
                     margin_row=margin_row,
                     fina_row=fina_row,
-                    sector_row=sector_row,
+                    sector_row=branch_sector_row,
                     market_env_row=market_env_row,
                     stock_behavior_row=stock_behavior_map_get(sym),
                 )
@@ -2104,25 +2125,25 @@ def build_ssot_ranker_datasets_shared_scan(
                 ind_code = float(industry_code_map_get(str(industry), industry_code_map_get("unknown", 0)))
                 margin_row = margin_map_get(sym)
                 fina_row = fina_map_get(sym)
-                sector_row: dict[str, Any] | None = None
+                branch_sector_row = None
                 sector_feature = sector_feature_map_get(sym)
                 if sector_feature is None and sector_provider is not None:
                     try:
                         sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
-                        sector_row = _sector_feature_to_ranker_row(sector_feature)
-                        sector_row = _merge_sector_summary_row(sector_row, sector_summary_row)
+                        branch_sector_row = _sector_feature_to_ranker_row(sector_feature)
+                        branch_sector_row = _merge_sector_summary_row(branch_sector_row, sector_summary_row)
                     except READONLY_DATASET_EXCEPTIONS:
-                        sector_row = None
+                        branch_sector_row = None
                 elif sector_feature is not None:
-                    sector_row = _sector_feature_to_ranker_row(sector_feature)
-                    sector_row = _merge_sector_summary_row(sector_row, sector_summary_row)
+                    branch_sector_row = _sector_feature_to_ranker_row(sector_feature)
+                    branch_sector_row = _merge_sector_summary_row(branch_sector_row, sector_summary_row)
                 feats_today = _calc_features_from_state_v6(
                     st=st,
                     fund_row=fund_row,
                     industry_code=ind_code,
                     margin_row=margin_row,
                     fina_row=fina_row,
-                    sector_row=sector_row,
+                    sector_row=branch_sector_row,
                     market_env_row=market_env_row,
                     stock_behavior_row=stock_behavior_map_get(str(sym)),
                 )
@@ -2132,25 +2153,25 @@ def build_ssot_ranker_datasets_shared_scan(
                 ind_code = float(industry_code_map_get(str(industry), industry_code_map_get("unknown", 0)))
                 margin_row = margin_map_get(sym)
                 fina_row = fina_map_get(sym)
-                sector_row: dict[str, Any] | None = None
+                branch_sector_row = None
                 sector_feature = sector_feature_map_get(sym)
                 if sector_feature is None and sector_provider is not None:
                     try:
                         sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
-                        sector_row = _sector_feature_to_ranker_row(sector_feature, include_rates=True)
-                        sector_row = _merge_sector_summary_row(sector_row, sector_summary_row)
+                        branch_sector_row = _sector_feature_to_ranker_row(sector_feature, include_rates=True)
+                        branch_sector_row = _merge_sector_summary_row(branch_sector_row, sector_summary_row)
                     except READONLY_DATASET_EXCEPTIONS:
-                        sector_row = None
+                        branch_sector_row = None
                 elif sector_feature is not None:
-                    sector_row = _sector_feature_to_ranker_row(sector_feature, include_rates=True)
-                    sector_row = _merge_sector_summary_row(sector_row, sector_summary_row)
+                    branch_sector_row = _sector_feature_to_ranker_row(sector_feature, include_rates=True)
+                    branch_sector_row = _merge_sector_summary_row(branch_sector_row, sector_summary_row)
                 feats_today = _calc_features_from_state_v5(
                     st=st,
                     fund_row=fund_row,
                     industry_code=ind_code,
                     margin_row=margin_row,
                     fina_row=fina_row,
-                    sector_row=sector_row,
+                    sector_row=branch_sector_row,
                     market_env_row=market_env_row,
                     stock_behavior_row=stock_behavior_map_get(str(sym)),
                 )
@@ -2229,9 +2250,9 @@ def build_ssot_ranker_datasets_shared_scan(
                 stats["dropped_groups"]["too_small"] = int(stats["dropped_groups"]["too_small"]) + 1
                 continue
             X2 = _build_feature_matrix_from_rows(group_rows, req.cfg.feature_cols)
-            y2 = np.asarray([int(x) for x in y_int], dtype=int)
+            y_array = np.asarray([int(x) for x in y_int], dtype=int)
             parts_by_trader[tt]["parts_X"][split].append(X2)
-            parts_by_trader[tt]["parts_y"][split].append(y2)
+            parts_by_trader[tt]["parts_y"][split].append(y_array)
             parts_by_trader[tt]["group_symbols"][split].append([str(item) for item in list(group_symbols)])
             parts_by_trader[tt]["group_sizes"][split].append(int(X2.shape[0]))
             parts_by_trader[tt]["group_as_of_dates"][split].append(str(emit_date))
@@ -2388,11 +2409,14 @@ def iter_ssot_cross_section_ranker_groups(
                 )
                 if not should_report:
                     return
+                callback = progress_callback
+                if callback is None:
+                    return
                 elapsed = max(0.0, float(time.time() - build_started_at))
                 done = int(day_index + 1)
                 phase_pct = float(done / max(1, total_snapshot_days) * 100.0)
                 eta = float(elapsed / done * max(0, total_snapshot_days - done)) if done > 0 else None
-                progress_callback(
+                callback(
                     {
                         "phase": "dataset_build",
                         "snapshot_day_index": int(done),
@@ -2507,18 +2531,11 @@ def iter_ssot_cross_section_ranker_groups(
                     st.margin_buy_hist.append(float(mbuy) if math.isfinite(mbuy) else float("nan"))
 
                 # Extract OHLCV. If schema drifts, treat as missing (facts-only).
-                try:
-                    o = float(row.open)
-                    h = float(row.high)
-                    lo = float(row.low)
-                    c = float(row.close)
-                    v = float(row.volume)
-                except (AttributeError, TypeError, ValueError, OverflowError):
-                    o = float("nan")
-                    h = float("nan")
-                    lo = float("nan")
-                    c = float("nan")
-                    v = float("nan")
+                o = _safe_float(getattr(row, "open", None))
+                h = _safe_float(getattr(row, "high", None))
+                lo = _safe_float(getattr(row, "low", None))
+                c = _safe_float(getattr(row, "close", None))
+                v = _safe_float(getattr(row, "volume", None))
 
                 # --- label emission (uses open at t+1 and t+1+H; when at exit day, emit as_of day) ---
                 try:
@@ -2583,10 +2600,16 @@ def iter_ssot_cross_section_ranker_groups(
                                         y2 = None
                                     y = y2 if (y2 is not None and math.isfinite(float(y2))) else None
                     elif is_multi_horizon_ranker_label_family(label_family):
+                        future_returns_for_label: dict[str | int, float] = {
+                            horizon: value for horizon, value in future_returns.items()
+                        }
+                        future_max_drawdowns_for_label: dict[str | int, float] = {
+                            horizon: value for horizon, value in future_max_drawdowns.items()
+                        }
                         y = build_ranker_label_from_multi_horizon_outcomes(
                             label_family=label_family,
-                            future_returns_by_horizon=future_returns,
-                            future_max_drawdowns_by_horizon=future_max_drawdowns,
+                            future_returns_by_horizon=future_returns_for_label,
+                            future_max_drawdowns_by_horizon=future_max_drawdowns_for_label,
                         )
                     else:
                         y = build_ranker_label_from_window(
@@ -2670,14 +2693,14 @@ def iter_ssot_cross_section_ranker_groups(
                         )
                     if isinstance(sector_summary_row, dict) and sector_summary_row:
                         sector_row.update(sector_summary_row)
-                    market_env_row: dict[str, Any] | None = None
+                    branch_market_env_row: dict[str, Any] | None = None
                     if isinstance(market_env_frame, pd.DataFrame) and not market_env_frame.empty:
                         try:
                             exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
                             if not exact.empty:
-                                market_env_row = exact.tail(1).iloc[0].to_dict()
+                                branch_market_env_row = _dict_str_any(exact.tail(1).iloc[0].to_dict())
                         except READONLY_DATASET_EXCEPTIONS:
-                            market_env_row = None
+                            branch_market_env_row = None
                     structure_intent_row = dict(structure_intent_by_date.get(str(as_of_date)) or {}).get(sym)
                     if want_v11_1:
                         feats_today = _calc_features_from_state_v11_1_energy_profile_candidate(
@@ -2687,7 +2710,7 @@ def iter_ssot_cross_section_ranker_groups(
                             margin_row=margin_row,
                             fina_row=fina_row,
                             sector_row=sector_row,
-                            market_env_row=market_env_row,
+                            market_env_row=branch_market_env_row,
                             stock_behavior_row=stock_behavior_map.get(sym),
                             structure_intent_row=structure_intent_row if isinstance(structure_intent_row, dict) else None,
                         )
@@ -2699,7 +2722,7 @@ def iter_ssot_cross_section_ranker_groups(
                             margin_row=margin_row,
                             fina_row=fina_row,
                             sector_row=sector_row,
-                            market_env_row=market_env_row,
+                            market_env_row=branch_market_env_row,
                             stock_behavior_row=stock_behavior_map.get(sym),
                             structure_intent_row=structure_intent_row if isinstance(structure_intent_row, dict) else None,
                         )
@@ -2711,7 +2734,7 @@ def iter_ssot_cross_section_ranker_groups(
                             margin_row=margin_row,
                             fina_row=fina_row,
                             sector_row=sector_row,
-                            market_env_row=market_env_row,
+                            market_env_row=branch_market_env_row,
                             stock_behavior_row=stock_behavior_map.get(sym),
                         )
                     elif want_v10_2b:
@@ -2722,7 +2745,7 @@ def iter_ssot_cross_section_ranker_groups(
                             margin_row=margin_row,
                             fina_row=fina_row,
                             sector_row=sector_row,
-                            market_env_row=market_env_row,
+                            market_env_row=branch_market_env_row,
                             stock_behavior_row=stock_behavior_map.get(sym),
                             structure_intent_row=structure_intent_row if isinstance(structure_intent_row, dict) else None,
                         )
@@ -2734,7 +2757,7 @@ def iter_ssot_cross_section_ranker_groups(
                             margin_row=margin_row,
                             fina_row=fina_row,
                             sector_row=sector_row,
-                            market_env_row=market_env_row,
+                            market_env_row=branch_market_env_row,
                             stock_behavior_row=stock_behavior_map.get(sym),
                             structure_intent_row=structure_intent_row if isinstance(structure_intent_row, dict) else None,
                         )
@@ -2768,7 +2791,7 @@ def iter_ssot_cross_section_ranker_groups(
                         margin_row=margin_row,
                         fina_row=fina_row,
                         sector_row=sector_row,
-                        market_env_row=market_env_row,
+                        market_env_row=branch_market_env_row,
                         stock_behavior_row=stock_behavior_map.get(sym),
                         fund_flow_row=fund_flow_map.get(sym),
                     )
@@ -2802,7 +2825,7 @@ def iter_ssot_cross_section_ranker_groups(
                         margin_row=margin_row,
                         fina_row=fina_row,
                         sector_row=sector_row,
-                        market_env_row=market_env_row,
+                        market_env_row=branch_market_env_row,
                         stock_behavior_row=stock_behavior_map.get(sym),
                     )
                 elif want_v6:
@@ -2811,11 +2834,11 @@ def iter_ssot_cross_section_ranker_groups(
                     ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
                     margin_row = margin_map.get(sym)
                     fina_row = fina_map.get(sym)
-                    sector_row: dict[str, Any] | None = None
+                    branch_sector_row: dict[str, Any] | None = None
                     if sector_provider is not None:
                         try:
                             sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
-                            sector_row = {
+                            branch_sector_row = {
                                 "sector_pct_change": sector_feature.sector_pct_change,
                                 "sector_turnover_rate": sector_feature.sector_turnover_rate,
                                 "sector_count": sector_feature.sector_count,
@@ -2826,25 +2849,25 @@ def iter_ssot_cross_section_ranker_groups(
                                 "concept_flow_balance_ratio": sector_feature.concept_flow_balance_ratio,
                             }
                             if isinstance(sector_summary_row, dict) and sector_summary_row:
-                                sector_row.update(sector_summary_row)
+                                branch_sector_row.update(sector_summary_row)
                         except READONLY_DATASET_EXCEPTIONS:
-                            sector_row = None
-                    market_env_row: dict[str, Any] | None = None
+                            branch_sector_row = None
+                    branch_market_env_row = None
                     if isinstance(market_env_frame, pd.DataFrame) and not market_env_frame.empty:
                         try:
                             exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
                             if not exact.empty:
-                                market_env_row = exact.tail(1).iloc[0].to_dict()
+                                branch_market_env_row = _dict_str_any(exact.tail(1).iloc[0].to_dict())
                         except READONLY_DATASET_EXCEPTIONS:
-                            market_env_row = None
+                            branch_market_env_row = None
                     feats_today = _calc_features_from_state_v6(
                         st=st,
                         fund_row=fund_row,
                         industry_code=ind_code,
                         margin_row=margin_row,
                         fina_row=fina_row,
-                        sector_row=sector_row,
-                        market_env_row=market_env_row,
+                        sector_row=branch_sector_row,
+                        market_env_row=branch_market_env_row,
                         stock_behavior_row=stock_behavior_map.get(str(sym)),
                     )
                 elif want_v5:
@@ -2853,11 +2876,11 @@ def iter_ssot_cross_section_ranker_groups(
                     ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
                     margin_row = margin_map.get(sym)
                     fina_row = fina_map.get(sym)
-                    sector_row: dict[str, Any] | None = None
+                    branch_sector_row = None
                     if sector_provider is not None:
                         try:
                             sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
-                            sector_row = {
+                            branch_sector_row = {
                                 "sector_pct_change": sector_feature.sector_pct_change,
                                 "sector_turnover_rate": sector_feature.sector_turnover_rate,
                                 "sector_count": sector_feature.sector_count,
@@ -2871,25 +2894,25 @@ def iter_ssot_cross_section_ranker_groups(
                                 "concept_net_amount_per_company": sector_feature.concept_net_amount_per_company,
                             }
                             if isinstance(sector_summary_row, dict) and sector_summary_row:
-                                sector_row.update(sector_summary_row)
+                                branch_sector_row.update(sector_summary_row)
                         except READONLY_DATASET_EXCEPTIONS:
-                            sector_row = None
-                    market_env_row: dict[str, Any] | None = None
+                            branch_sector_row = None
+                    branch_market_env_row = None
                     if isinstance(market_env_frame, pd.DataFrame) and not market_env_frame.empty:
                         try:
                             exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
                             if not exact.empty:
-                                market_env_row = exact.tail(1).iloc[0].to_dict()
+                                branch_market_env_row = _dict_str_any(exact.tail(1).iloc[0].to_dict())
                         except READONLY_DATASET_EXCEPTIONS:
-                            market_env_row = None
+                            branch_market_env_row = None
                     feats_today = _calc_features_from_state_v5(
                         st=st,
                         fund_row=fund_row,
                         industry_code=ind_code,
                         margin_row=margin_row,
                         fina_row=fina_row,
-                        sector_row=sector_row,
-                        market_env_row=market_env_row,
+                        sector_row=branch_sector_row,
+                        market_env_row=branch_market_env_row,
                         stock_behavior_row=stock_behavior_map.get(str(sym)),
                     )
                 elif want_v4:
@@ -2969,9 +2992,9 @@ def iter_ssot_cross_section_ranker_groups(
 
             X = pd.DataFrame(group_rows)
             # Ensure stable feature column order; missing cols -> NaN (LGBM can handle NaN).
-            for c in cfg.feature_cols:
-                if c not in X.columns:
-                    X[c] = np.nan
+            for feature_col in cfg.feature_cols:
+                if feature_col not in X.columns:
+                    X[feature_col] = np.nan
             feature_frame = X[list(cfg.feature_cols)].copy()
             _emit_pandera_feature_matrix_readonly_alert(
                 feature_frame=feature_frame,
@@ -2981,7 +3004,7 @@ def iter_ssot_cross_section_ranker_groups(
                 strictness=pandera_mode,
             )
             X2 = feature_frame.to_numpy(dtype=float)
-            y2 = np.asarray([int(x) for x in y_int], dtype=int)
+            y_array = np.asarray([int(x) for x in y_int], dtype=int)
 
             stats["splits"][split] = int(stats["splits"][split]) + 1
             _update_label_distribution_acc(
@@ -3004,7 +3027,7 @@ def iter_ssot_cross_section_ranker_groups(
                 "as_of_date": str(emit_date),
                 "split": str(split),
                 "X": X2,
-                "y": y2,
+                "y": y_array,
                 "symbols": list(group_symbols),
                 "future_returns_by_horizon": {
                     f"{int(horizon)}d": np.asarray(

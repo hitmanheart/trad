@@ -1278,9 +1278,9 @@ def test_reward_candidate_pack_summary_reads_formalized_pack_as_formal_default()
     meta = {
         "reward_candidate_pack_summary": {
             "status": "formalized_default_pack",
-            "pack_id": "trend_reward_regression_v1",
+            "pack_id": "trend_reward_regression_v1_1",
             "summary_line": (
-                "reward_candidate 已批准并并入正式默认训练入口 pack=trend_reward_regression_v1；"
+                "reward_candidate 已批准并并入正式默认训练入口 pack=trend_reward_regression_v1_1；"
                 "当前应回到统一 formal/challenger 证据链，重点看 promotion gate 与多窗口真钱表现。"
             ),
         }
@@ -1290,7 +1290,7 @@ def test_reward_candidate_pack_summary_reads_formalized_pack_as_formal_default()
     handoff_text = build_handoff_reward_candidate_pack_summary(meta)
 
     assert "status=formalized_default_pack" in batch_text
-    assert "trend_reward_regression_v1" in batch_text
+    assert "trend_reward_regression_v1_1" in batch_text
     assert "已批准并并入正式默认训练入口" in handoff_text
 
 
@@ -5912,3 +5912,78 @@ def test_show_rl_training_batch_summary_prints_formal_current_fair25_from_sideca
     assert "incumbent_p50=0.108455" in out
     assert "decision=keep_incumbent" in out
     assert "reason=max_drawdown_compensation_requirements_not_met" in out
+
+
+def test_show_rl_training_batch_summary_prefers_live_running_run_id_over_stale_repeat_shell(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    progress_dir = runtime_dir / "tmp" / "rl_training_progress"
+    progress_dir.mkdir(parents=True, exist_ok=True)
+    manifest_dir = runtime_dir / "training_runs" / "rl_trend_live_repeat2"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = manifest_dir / "manifest.json"
+    manifest_path.write_text(
+        json_dumps(
+            {
+                "run_id": "rl_trend_live_repeat2",
+                "trader_type": "trend",
+                "metadata": {
+                    "trace_id": "manual_rl_batch_batch_running_repeat2",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (progress_dir / "rl_trend_live_repeat2.json").write_text(
+        json_dumps(
+            {
+                "status": "running",
+                "run_id": "rl_trend_live_repeat2",
+                "trader_type": "trend",
+                "as_of_date": "2026-06-26",
+                "manifest_path": str(manifest_path),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    batch_path = tmp_path / "rl_training_batch_last.json"
+    batch_path.write_text(
+        json_dumps(
+            {
+                "batch_id": "batch_running_repeat2",
+                "mode": "formal",
+                "status": "running",
+                "as_of_date": "2026-06-26",
+                "trader_types": ["trend"],
+                "results_by_trader_type": {
+                    "trend": {
+                        "result": {
+                            "run_id": "rl_trend_repeat1_stale",
+                            "metrics": {"eval": {}},
+                            "success": False,
+                            "error": "stale_error",
+                        },
+                        "repeat_summary": {
+                            "repeat_runs_planned": 2,
+                            "repeat_runs_completed": 1,
+                        },
+                        "repeat_search_reuse_diagnostics": {},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(show_batch_summary_mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
+    monkeypatch.setattr(show_batch_summary_mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
+    monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
+
+    assert show_batch_summary_mod.main() == 0
+    out = capsys.readouterr().out
+
+    assert "rl_trend_live_repeat2" in out
+    assert "rl_trend_repeat1_stale" not in out

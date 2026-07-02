@@ -28,7 +28,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -53,6 +53,7 @@ except Exception as exc:  # pragma: no cover
 
 from stable_baselines3 import A2C, PPO
 from stable_baselines3.common.base_class import BaseAlgorithm
+from stable_baselines3.common.vec_env import VecEnv
 
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
@@ -107,7 +108,7 @@ from zservices.training.rl_training_runtime_env import (
     _build_training_env_common_kwargs as _env_build_training_env_common_kwargs,
     _build_training_env_factory_config as _env_build_training_env_factory_config,
     _build_training_env_kwargs as _env_build_training_env_kwargs,
-    _normalize_action_ids,
+    _normalize_action_ids,  # noqa: F401 - legacy test/import surface
     _normalize_predicted_action_id,
     _normalize_predicted_action_id_for_slot,
     _normalize_predicted_target_position_ratio_for_slot,
@@ -326,6 +327,16 @@ _OPTIMIZATION_LANE_LABELS = {
     "algo_tune": "算法调优",
     "reward_candidate": "奖励候选",
 }
+
+
+def _normalize_reward_mode_for_metadata(raw: object) -> str:
+    return _normalize_reward_mode(raw)
+
+
+def _safe_float_for_metadata(value: object, default: float = 0.0) -> float:
+    return _safe_float(value, default)
+
+
 def _finalize_completed_training_run(
     *,
     manifest: TraderRLTrainingRunManifest,
@@ -353,6 +364,12 @@ def _finalize_completed_training_run(
     eval_episodes: int,
     quality_passed: bool,
 ) -> dict[str, Any]:
+    def resolve_training_finish_timing(**kwargs: Any) -> tuple[str | None, int | None]:
+        return _finalization_resolve_training_finish_timing(
+            **kwargs,
+            elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
+        )
+
     return _helper_finalize_completed_training_run(
         manifest=manifest,
         runtime_metadata=runtime_metadata,
@@ -381,10 +398,7 @@ def _finalize_completed_training_run(
         write_manifest_fn=_finalization_write_training_run_manifest,
         build_completed_history_entry_from_context_fn=_finalization_build_completed_history_entry_from_finalize_context,
         append_history_fn=_append_history,
-        resolve_training_finish_timing_fn=lambda **kwargs: _finalization_resolve_training_finish_timing(
-            **kwargs,
-            elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
-        ),
+        resolve_training_finish_timing_fn=resolve_training_finish_timing,
         best_effort_write_run_receipt_fn=best_effort_write_run_receipt,
         build_run_receipt_finish_payload_fn=_build_run_receipt_finish_payload,
         build_training_progress_finish_payload_fn=_build_training_progress_finish_payload,
@@ -416,6 +430,12 @@ def _finalize_failed_training_run(
     stage1_steps: int,
     stage2_steps: int,
 ) -> dict[str, Any]:
+    def resolve_training_finish_timing(**kwargs: Any) -> tuple[str | None, int | None]:
+        return _finalization_resolve_training_finish_timing(
+            **kwargs,
+            elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
+        )
+
     return _helper_finalize_failed_training_run(
         exc=exc,
         manifest=manifest,
@@ -441,10 +461,7 @@ def _finalize_failed_training_run(
         write_manifest_fn=_finalization_write_training_run_manifest,
         build_failed_history_entry_from_context_fn=_finalization_build_failed_history_entry_from_finalize_context,
         append_history_fn=_append_history,
-        resolve_training_finish_timing_fn=lambda **kwargs: _finalization_resolve_training_finish_timing(
-            **kwargs,
-            elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
-        ),
+        resolve_training_finish_timing_fn=resolve_training_finish_timing,
         best_effort_write_run_receipt_fn=best_effort_write_run_receipt,
         build_run_receipt_exception_payload_fn=_build_run_receipt_exception_payload,
         build_training_progress_exception_payload_fn=_build_training_progress_exception_payload,
@@ -699,7 +716,7 @@ def _build_training_env_kwargs(
     )
 
 
-def _instantiate_training_env_from_factory_config(factory_config: dict[str, Any]) -> gym.Env:
+def _instantiate_training_env_from_factory_config(factory_config: dict[str, Any]) -> gym.Env[np.ndarray, Any]:
     family = _normalize_env_family_id((factory_config or {}).get("env_family"))
     kwargs = dict((factory_config or {}).get("kwargs") or {})
     if family == _SEAT_ENV_FAMILY_ID:
@@ -757,11 +774,13 @@ def _build_training_env(
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
     reward_shaping_config: dict[str, Any] | None = None,
-    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], gym.Env] | None = None,
+    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], gym.Env[np.ndarray, Any]] | None = None,
     build_training_env_kwargs_fn: Callable[..., tuple[str, dict[str, Any]]] | None = None,
     build_training_env_factory_config_fn: Callable[..., dict[str, Any]] | None = None,
-) -> gym.Env:
-    return _env_build_training_env(
+) -> gym.Env[np.ndarray, Any]:
+    return cast(
+        gym.Env[np.ndarray, Any],
+        _env_build_training_env(
         instantiate_env_from_factory_config_fn=instantiate_env_from_factory_config_fn or _instantiate_training_env_from_factory_config,
         build_training_env_kwargs_fn=build_training_env_kwargs_fn or _build_training_env_kwargs,
         build_training_env_factory_config_fn=build_training_env_factory_config_fn or _build_training_env_factory_config,
@@ -798,7 +817,8 @@ def _build_training_env(
         holding_count_penalty_coef=holding_count_penalty_coef,
         target_position_buckets=target_position_buckets,
         state_standardization_mode=state_standardization_mode,
-        reward_shaping_config=reward_shaping_config,
+            reward_shaping_config=reward_shaping_config,
+        ),
     )
 
 
@@ -806,14 +826,17 @@ def _build_learning_env(
     *,
     vector_env_config: dict[str, Any] | None = None,
     **kwargs: Any,
-) -> Any:
-    return _env_build_learning_env(
+) -> gym.Env[np.ndarray, Any] | VecEnv:
+    return cast(
+        gym.Env[np.ndarray, Any] | VecEnv,
+        _env_build_learning_env(
         vector_env_config=vector_env_config,
         instantiate_env_from_factory_config_fn=_instantiate_training_env_from_factory_config,
         build_training_env_fn=_build_training_env,
         build_training_env_kwargs_fn=_build_training_env_kwargs,
         build_training_env_factory_config_fn=_build_training_env_factory_config,
-        **kwargs,
+            **kwargs,
+        ),
     )
 
 
@@ -822,7 +845,7 @@ def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[
     algo_family_override = str(((meta or {}).get("algo_family_override") if isinstance(meta, dict) else "") or "").strip().lower()
     if tt == "opportunistic":
         algo_cfg: dict[str, Any] = {"gamma": 0.99, "ent_coef": 0.02}
-        algo_cls = PPO
+        algo_cls: type[BaseAlgorithm] = PPO
     elif tt == "explorer":
         algo_cls = A2C if algo_family_override == "a2c" else PPO
         algo_cfg = {"gamma": 0.99, "ent_coef": 0.03}
@@ -861,7 +884,7 @@ def _detach_env(model: BaseAlgorithm) -> None:
     # Default artifact store uses pickle; detach env refs to avoid serializing large OHLCV payloads.
     try:
         if hasattr(model, "env"):
-            model.env = None  # type: ignore[attr-defined]
+            model.env = None
     except (TypeError, AttributeError):
         pass
     try:
@@ -1067,8 +1090,8 @@ def run_scheduled_trader_rl_training_job(
             meta=meta,
             seat_symbol_count=int(seat_symbol_count),
             seat_target_position_buckets_eff=[float(x) for x in seat_target_position_buckets_eff],
-            normalize_reward_mode_fn=_normalize_reward_mode,
-            safe_float_fn=_safe_float,
+            normalize_reward_mode_fn=_normalize_reward_mode_for_metadata,
+            safe_float_fn=_safe_float_for_metadata,
             normalize_preferred_holding_count_band_fn=_normalize_preferred_holding_count_band,
             reward_mode_uses_rate_only_fee_reward_fn=_reward_mode_uses_rate_only_fee_reward,
             formal_risk_pressure_reward_scale_cap=_FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP,
@@ -1467,7 +1490,7 @@ def run_scheduled_trader_rl_training_job(
         seat_target_position_buckets_eff=list(seat_target_position_buckets_eff),
         observation_builder_fallback_id=_OBS_BUILDER_ID,
         started_at=started_at,
-        git_commit=git_commit,
+        git_commit=str(git_commit or ""),
         trigger=trigger,
         run_id=run_id,
         strategy_snapshot=dict(strategy_snapshot),
@@ -1672,7 +1695,7 @@ def run_scheduled_trader_rl_training_job(
             preferred_holding_count_min_eff=preferred_holding_count_min_eff,
             preferred_holding_count_max_eff=preferred_holding_count_max_eff,
             holding_count_penalty_coef_eff=float(holding_count_penalty_coef_eff),
-            seat_target_position_buckets_eff=list(seat_target_position_buckets_eff),
+            seat_target_position_buckets_eff=[float(x) for x in seat_target_position_buckets_eff],
             state_std_eff=str(state_std_eff),
             reward_shaping_config_eff=dict(reward_shaping_config_eff),
             fine_selection_policy=dict(fine_selection_policy),

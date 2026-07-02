@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 JsonDict = dict[str, object]
 
@@ -40,6 +41,34 @@ def _as_dict(value: object) -> JsonDict:
 
 def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
+
+
+def _as_int(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return 0
+    return 0
+
+
+def _as_float(value: object) -> float:
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return 0.0
+    return 0.0
 
 
 def _resolve_repair_report_path(explicit_path: str | None) -> Path:
@@ -98,7 +127,7 @@ def _collect_shared_dataset_cache_summary(repair_payload: JsonDict | None) -> Js
     retention = _as_dict(payload.get("paired_control_retention"))
     return {
         "cache_root": str(cache_root.as_posix()),
-        "keep_run_count": int(
+        "keep_run_count": _as_int(
             inputs.get("paired_control_history_keep_runs")
             or retention.get("keep_run_count")
             or 0
@@ -112,10 +141,7 @@ def _collect_shared_dataset_cache_summary(repair_payload: JsonDict | None) -> Js
 
 
 def _format_bytes(size_bytes: object) -> str:
-    try:
-        value = float(size_bytes or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        value = 0.0
+    value = _as_float(size_bytes)
     units = ["B", "KB", "MB", "GB", "TB"]
     unit_index = 0
     while value >= 1024.0 and unit_index < len(units) - 1:
@@ -125,7 +151,7 @@ def _format_bytes(size_bytes: object) -> str:
 
 
 def _sorted_horizon_keys(rank_ic: JsonDict, payload: JsonDict) -> list[str]:
-    explicit = [f"{int(x)}d" for x in list(payload.get("canonical_horizons_days") or []) if str(x).strip()]
+    explicit = [f"{_as_int(x)}d" for x in _as_list(payload.get("canonical_horizons_days")) if str(x).strip()]
     seen: set[str] = set()
     ordered: list[str] = []
     for key in explicit + list(rank_ic.keys()):
@@ -145,7 +171,9 @@ def _sorted_horizon_keys(rank_ic: JsonDict, payload: JsonDict) -> list[str]:
 def _build_source_note(payload: JsonDict, available_horizons: list[str]) -> list[str]:
     source = str(payload.get("source") or "").strip()
     execution_mode = str(payload.get("execution_mode") or "").strip()
-    canonical_horizons = [f"{int(x)}d" for x in list(payload.get("canonical_horizons_days") or []) if str(x).strip()]
+    canonical_horizons = [
+        f"{_as_int(x)}d" for x in _as_list(payload.get("canonical_horizons_days")) if str(x).strip()
+    ]
     missing_horizons = [key for key in canonical_horizons if key not in set(available_horizons)]
     notes = [f"source: {source}", f"execution_mode: {execution_mode}"]
     if source == "candidate_history_live_scores":
@@ -199,7 +227,7 @@ def _print_acceptance_summary(repair_payload: JsonDict | None, *, trader_filter:
         print(
             " acceptance_final_score:"
             f" status={str(final_score_layer.get('status') or '')}"
-            f" overall_mean_score={float(final_score_layer.get('overall_mean_score') or 0.0):.4f}"
+            f" overall_mean_score={_as_float(final_score_layer.get('overall_mean_score')):.4f}"
             f" summary={str(final_score_layer.get('summary_line') or '')}"
         )
         for row in final_score_rows:
@@ -213,8 +241,8 @@ def _print_acceptance_summary(repair_payload: JsonDict | None, *, trader_filter:
             print(
                 f" final_score[{trader_type}]:"
                 f" rank={rank_text}"
-                f" total_score={float(row.get('weighted_total_score') or 0.0):.4f}"
-                f" weighted_top10={float(row.get('weighted_top10_avg_return') or 0.0):.4f}"
+                f" total_score={_as_float(row.get('weighted_total_score')):.4f}"
+                f" weighted_top10={_as_float(row.get('weighted_top10_avg_return')):.4f}"
                 f" pool_status={str(row.get('pool_status') or '')}"
             )
     if not trader_rows:
@@ -231,8 +259,8 @@ def _print_acceptance_summary(repair_payload: JsonDict | None, *, trader_filter:
         pool_health_layer = _as_dict(row.get("pool_health_layer"))
         print(
             f" acceptance[{trader_type}]:"
-            f" weighted_top10={float(weighted_money_layer.get('weighted_top10_avg_return') or 0.0):.4f}"
-            f" total_score={float(row.get('weighted_total_score') or 0.0):.4f}"
+            f" weighted_top10={_as_float(weighted_money_layer.get('weighted_top10_avg_return')):.4f}"
+            f" total_score={_as_float(row.get('weighted_total_score')):.4f}"
             f" weighted_status={str(weighted_money_layer.get('status') or '')}"
             f" breadth_status={str(breadth_layer.get('status') or '')}"
             f" pool_status={str(pool_health_layer.get('status') or '')}"
@@ -283,8 +311,8 @@ def _print_scope_summary(repair_payload: dict[str, Any] | None, *, trader_filter
         print(
             f" scope[{trader_text}]:"
             f" scope_id={str(scope_id or '')}"
-            f" excluded_groups={len(list(detail.get('excluded_feature_groups') or []))}"
-            f" excluded_features={len(list(detail.get('excluded_features') or []))}"
+            f" excluded_groups={len(_as_list(detail.get('excluded_feature_groups')))}"
+            f" excluded_features={len(_as_list(detail.get('excluded_features')))}"
             f" fit_reason={str(detail.get('fit_reason') or '')}"
             f" expected_money={str(detail.get('expected_money_improvement') or '')}"
             f" risk_guardrail={str(detail.get('risk_guardrail') or '')}"
@@ -299,8 +327,8 @@ def _print_cache_summary(repair_payload: dict[str, Any] | None) -> None:
     print("shared_dataset_cache:")
     print(
         " cache_summary:"
-        f" keep_runs={int(cache_summary.get('keep_run_count') or 0)}"
-        f" dir_count={int(cache_summary.get('cache_dir_count') or 0)}"
+        f" keep_runs={_as_int(cache_summary.get('keep_run_count'))}"
+        f" dir_count={_as_int(cache_summary.get('cache_dir_count'))}"
         f" total_size={_format_bytes(cache_summary.get('total_size_bytes') or 0)}"
         f" cache_root={str(cache_summary.get('cache_root') or '')}"
     )
@@ -335,7 +363,7 @@ def _print_text_summary(
         for horizon, summary in rank_map.items():
             if not isinstance(summary, dict):
                 continue
-            if int(summary.get("sample_days") or 0) <= 0:
+            if _as_int(summary.get("sample_days")) <= 0:
                 continue
             horizon_key_map[str(horizon)] = {}
     available_horizons = _sorted_horizon_keys(horizon_key_map, {"canonical_horizons_days": []})
@@ -366,23 +394,23 @@ def _print_text_summary(
         print(f"[{trader}]")
         print(
             "candidate_pool:"
-            f" avg={float(pool.get('avg_candidate_count') or 0.0):.2f}"
-            f" min={int(pool.get('min_candidate_count') or 0)}"
-            f" max={int(pool.get('max_candidate_count') or 0)}"
-            f" coverage_days={int(pool.get('coverage_days') or 0)}"
+            f" avg={_as_float(pool.get('avg_candidate_count')):.2f}"
+            f" min={_as_int(pool.get('min_candidate_count'))}"
+            f" max={_as_int(pool.get('max_candidate_count'))}"
+            f" coverage_days={_as_int(pool.get('coverage_days'))}"
         )
         for horizon_key in _sorted_horizon_keys(rank_ic, payload):
             ic_payload = _as_dict(rank_ic.get(horizon_key))
             topk_payload = _as_dict(topk.get(horizon_key))
             print(
                 f"{horizon_key}:"
-                f" rank_ic_mean={float(ic_payload.get('rank_ic_mean') or 0.0):.4f}"
-                f" ic_ir={float(ic_payload.get('ic_ir') or 0.0):.4f}"
-                f" positive_rate={float(ic_payload.get('positive_rate') or 0.0):.2%}"
-                f" sample_days={int(ic_payload.get('sample_days') or 0)}"
-                f" topk_avg_return={float(topk_payload.get('avg_return') or 0.0):.4f}"
-                f" topk_q10={float(topk_payload.get('q10_return') or 0.0):.4f}"
-                f" topk_max_loss={float(topk_payload.get('max_loss') or 0.0):.4f}"
+                f" rank_ic_mean={_as_float(ic_payload.get('rank_ic_mean')):.4f}"
+                f" ic_ir={_as_float(ic_payload.get('ic_ir')):.4f}"
+                f" positive_rate={_as_float(ic_payload.get('positive_rate')):.2%}"
+                f" sample_days={_as_int(ic_payload.get('sample_days'))}"
+                f" topk_avg_return={_as_float(topk_payload.get('avg_return')):.4f}"
+                f" topk_q10={_as_float(topk_payload.get('q10_return')):.4f}"
+                f" topk_max_loss={_as_float(topk_payload.get('max_loss')):.4f}"
             )
 
 

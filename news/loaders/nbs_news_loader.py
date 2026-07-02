@@ -7,7 +7,7 @@
 from datetime import datetime
 from typing import Any
 
-import akshare as ak
+import akshare as ak  # type: ignore[import-untyped]
 
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
 from zinfra.logging.log_config import get_logger
@@ -30,7 +30,7 @@ class NBSNewsLoader(BaseNewsLoader):
     主要用于获取政策解读、经济数据发布等官方信息。
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化国家统计局新闻加载器"""
         self.source_name = "国家统计局"
         self.source_weight = 0.95  # 官方数据源权重最高
@@ -46,7 +46,7 @@ class NBSNewsLoader(BaseNewsLoader):
             List[Dict[str, Any]]: 新闻数据列表
 
         """
-        news_list = []
+        news_list: list[dict[str, Any]] = []
 
         try:
             # 使用AkShare获取央视新闻数据（包含国家统计局相关新闻）
@@ -119,9 +119,9 @@ class NBSNewsLoader(BaseNewsLoader):
 
     def fetch_latest_news(
         self,
-        start_date: str = None,
-        end_date: str = None,
-        **kwargs,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs: Any,
     ) -> list[dict[str, Any]]:
         """获取最新的新闻数据，实现BaseNewsLoader的抽象方法
 
@@ -134,5 +134,6 @@ class NBSNewsLoader(BaseNewsLoader):
             List[Dict[str, Any]]: 新闻列表
 
         """
+        _ = (start_date, end_date)
         limit = kwargs.get("limit", 20)
         return self.fetch_news(limit=limit)

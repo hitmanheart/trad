@@ -13,9 +13,11 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from os import PathLike
 from pathlib import Path
-from typing import Any, Optional
+from typing import IO, Any, Optional
 
 from share.exceptions.core_exceptions import ConfigurationError
 
@@ -23,7 +25,15 @@ try:
     # Optional dependency: absence should not break import-time usage (e.g. pre-commit hooks).
     from dotenv import load_dotenv
 except ImportError:  # pragma: no cover - import-time optional dependency
-    def load_dotenv(*_args: object, **_kwargs: object) -> bool:
+    def load_dotenv(
+        dotenv_path: str | PathLike[str] | None = None,
+        stream: IO[str] | None = None,
+        verbose: bool = False,
+        override: bool = False,
+        interpolate: bool = True,
+        encoding: str | None = "utf-8",
+    ) -> bool:
+        _ = (dotenv_path, stream, verbose, override, interpolate, encoding)
         return False
 
 logger = logging.getLogger(__name__)
@@ -331,7 +341,11 @@ class UnifiedConfigManagerV2:
 
         try:
             with open(config_path, encoding="utf-8") as f:
-                return json.load(f)
+                payload = json.load(f)
+            if isinstance(payload, dict):
+                return dict(payload)
+            logger.warning("配置文件根节点不是对象，使用默认配置: %s", config_path)
+            return self._get_default_config()
         except (json.JSONDecodeError, OSError) as e:
             logger.warning("读取配置文件失败，使用默认配置: %s (%s)", config_path, e)
             return self._get_default_config()
@@ -905,11 +919,12 @@ class UnifiedConfigManagerV2:
             },
         }
 
-        def _deep_merge(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+        def _deep_merge(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
             out: dict[str, Any] = dict(a)
-            for k, v in (b or {}).items():
-                if isinstance(v, dict) and isinstance(out.get(k), dict):
-                    out[k] = _deep_merge(out[k], v)  # type: ignore[arg-type]
+            for k, v in b.items():
+                current = out.get(k)
+                if isinstance(v, dict) and isinstance(current, dict):
+                    out[k] = _deep_merge(current, v)
                 else:
                     out[k] = v
             return out
@@ -923,7 +938,8 @@ class UnifiedConfigManagerV2:
         if section:
             if not isinstance(effective, dict):
                 return {}
-            return effective.get(section, {})
+            section_value = effective.get(section, {})
+            return section_value if isinstance(section_value, dict) else {}
         return effective if isinstance(effective, dict) else {}
 
     def validate_evolution_enhancement_config(self) -> bool:

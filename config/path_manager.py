@@ -20,7 +20,7 @@ class PathManager:
     负责管理不同环境下的路径配置，确保测试、开发、生产环境的路径一致性。
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._project_root = self._detect_project_root()
         self._in_docker = self._detect_docker_environment()
         self._is_testing = self._detect_testing_environment()

@@ -8,24 +8,52 @@
 
 from __future__ import annotations
 
+from typing import Protocol, cast
+
 from share.interfaces import INewsFeatureProvider
+
+
+class _NewsPolicyAnalyzerLike(Protocol):
+    def get_daily_news_impact(self, target_date: str) -> list[dict[str, object]]: ...
+
+    def get_policy_impact(self, target_date: str) -> float: ...
+
+
+class _NullaryFactory(Protocol):
+    def __call__(self) -> object: ...
+
+
+class _NewsPolicyAnalyzerFactory(Protocol):
+    def __call__(self, *, news_loader: object, entity_extractor: object) -> _NewsPolicyAnalyzerLike: ...
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, int, float)):
+            return float(default)
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
 
 
 class NewsFeatureProvider(INewsFeatureProvider):
     def __init__(self) -> None:
         # 延迟初始化：在首次调用时创建 analyzer
-        self._analyzer = None
+        self._analyzer: _NewsPolicyAnalyzerLike | None = None
 
-    def _get_analyzer(self):
+    def _get_analyzer(self) -> _NewsPolicyAnalyzerLike:
         if self._analyzer is not None:
             return self._analyzer
         from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
         from news.entity_relation_extractor import EntityRelationExtractor
         from news.loaders.akshare_news_loader import AkShareNewsLoader
 
-        self._analyzer = NewsPolicyAnalyzer(
-            news_loader=AkShareNewsLoader(),
-            entity_extractor=EntityRelationExtractor(),
+        analyzer_factory = cast(_NewsPolicyAnalyzerFactory, NewsPolicyAnalyzer)
+        news_loader_factory = cast(_NullaryFactory, AkShareNewsLoader)
+        entity_extractor_factory = cast(_NullaryFactory, EntityRelationExtractor)
+        self._analyzer = analyzer_factory(
+            news_loader=news_loader_factory(),
+            entity_extractor=entity_extractor_factory(),
         )
         return self._analyzer
 
@@ -47,11 +75,11 @@ class NewsFeatureProvider(INewsFeatureProvider):
             date_str = dt.strftime("%Y-%m-%d")
             news_impacts = analyzer.get_daily_news_impact(date_str) or []
             avg_news_impact = (
-                sum(float(i.get("impact_score", 0.0)) for i in news_impacts) / len(news_impacts)
+                sum(_float_or_default(i.get("impact_score"), 0.0) for i in news_impacts) / len(news_impacts)
                 if news_impacts
                 else 0.0
             )
-            policy_impact = float(analyzer.get_policy_impact(date_str) or 0.0)
+            policy_impact = _float_or_default(analyzer.get_policy_impact(date_str), 0.0)
             result[date_str] = {
                 "news_impact": float(avg_news_impact),
                 "policy_impact": float(policy_impact),

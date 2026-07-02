@@ -18,7 +18,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "market_env_trader_weight_policy_last.json"
@@ -69,9 +69,15 @@ def _safe_float(v: object) -> float | None:
     try:
         if v is None:
             return None
+        if not isinstance(v, (str, bytes, bytearray, int, float)):
+            return None
         return float(v)
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _safe_dict(v: object) -> dict[str, Any]:
+    return cast(dict[str, Any], v) if isinstance(v, dict) else {}
 
 
 @dataclass(frozen=True)
@@ -162,7 +168,7 @@ def generate_market_env_trader_weight_policy_report(
         we = str(payload.get("window_end") or "").strip()
         if not we:
             continue
-        results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+        results = _safe_dict(payload.get("results"))
         if not results:
             continue
 
@@ -188,12 +194,12 @@ def generate_market_env_trader_weight_policy_report(
                 w_h = float(horizon_weights.get(int(h), 0.0))
                 attempted_w += w_h
 
-                cand = per.get("candidate") if isinstance(per.get("candidate"), dict) else {}
-                base = per.get("baselines") if isinstance(per.get("baselines"), dict) else {}
-                eq_blk = base.get("equal_weight") if isinstance(base.get("equal_weight"), dict) else {}
+                cand = _safe_dict(per.get("candidate"))
+                base = _safe_dict(per.get("baselines"))
+                eq_blk = _safe_dict(base.get("equal_weight"))
 
-                cand_m = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
-                eq_m = eq_blk.get("metrics") if isinstance(eq_blk.get("metrics"), dict) else {}
+                cand_m = _safe_dict(cand.get("metrics"))
+                eq_m = _safe_dict(eq_blk.get("metrics"))
                 if not (cand_m.get("success") is True and eq_m.get("success") is True):
                     continue
 
@@ -243,7 +249,7 @@ def generate_market_env_trader_weight_policy_report(
     latest_we = window_ends[-1]
     out["window_end_latest"] = str(latest_we)
     out["market_env_latest"] = env_evidence_by_window_end.get(latest_we)
-    quality = out.get("quality") if isinstance(out.get("quality"), dict) else {}
+    quality = _safe_dict(out.get("quality"))
     quality["window_end_latest"] = str(latest_we)
     quality["window_count"] = int(len(window_ends))
 

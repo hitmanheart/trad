@@ -11,10 +11,15 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Protocol, cast
 
 import pandas as pd
 
 from config.path_manager import PathManager
+
+
+class _PathManagerLike(Protocol):
+    def get_data_dir(self, subdir: str | None = None) -> Path: ...
 
 
 @lru_cache(maxsize=32)
@@ -25,7 +30,8 @@ def _resolve_raw_root_cached(
     testing: str,
     pytest_current_test: str,
 ) -> str:
-    pm = PathManager()
+    path_manager_cls = cast(type[_PathManagerLike], PathManager)
+    pm = path_manager_cls()
     return str(pm.get_data_dir("raw"))
 
 

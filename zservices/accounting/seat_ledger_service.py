@@ -53,14 +53,25 @@ def _write_json_atomic(path: Path, payload: object) -> None:
 def _json_load(path: Path) -> object | None:
     try:
         with path.open("r", encoding="utf-8") as f:
-            return json.load(f)
+            raw: object = json.load(f)
+            return raw
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def _to_float(v: object, default: float = 0.0) -> float:
     try:
         if v is None or v == "":
+            return float(default)
+        if not isinstance(v, (str, int, float)):
             return float(default)
         return float(v)
     except (TypeError, ValueError):
@@ -90,12 +101,12 @@ class SeatLedgerService:
 
     def build_from_snapshot(self, *, as_of_date: str, snapshot: dict[str, Any]) -> dict[str, Any]:
         cash = _to_float(snapshot.get("cash"))
-        positions_raw = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
-        seat_cash_by_id = snapshot.get("seat_cash_by_id") if isinstance(snapshot.get("seat_cash_by_id"), dict) else {}
-        seat_reserved_cash_by_id = snapshot.get("seat_reserved_cash_by_id") if isinstance(snapshot.get("seat_reserved_cash_by_id"), dict) else {}
-        seat_deployable_cash_by_id = snapshot.get("seat_deployable_cash_by_id") if isinstance(snapshot.get("seat_deployable_cash_by_id"), dict) else {}
+        positions_raw = _as_dict(snapshot.get("positions"))
+        seat_cash_by_id = _as_dict(snapshot.get("seat_cash_by_id"))
+        seat_reserved_cash_by_id = _as_dict(snapshot.get("seat_reserved_cash_by_id"))
+        seat_deployable_cash_by_id = _as_dict(snapshot.get("seat_deployable_cash_by_id"))
 
-        seats: dict[str, Any] = {}
+        seats: dict[str, dict[str, Any]] = {}
         symbol_ownership: dict[str, dict[str, Any]] = {}
 
         for sym, row in positions_raw.items():
@@ -213,7 +224,7 @@ class SeatLedgerService:
         return ledger
 
     def build_summary(self, ledger: dict[str, Any]) -> dict[str, Any]:
-        symbol_ownership = ledger.get("symbol_ownership") if isinstance(ledger.get("symbol_ownership"), dict) else {}
+        symbol_ownership = _as_dict(ledger.get("symbol_ownership"))
         owned_symbols: list[str] = []
         shared_symbols: list[str] = []
         legacy_symbols: list[str] = []
@@ -229,7 +240,7 @@ class SeatLedgerService:
                 shared_symbols.append(str(symbol))
             else:
                 owned_symbols.append(str(symbol))
-        seats = ledger.get("seats") if isinstance(ledger.get("seats"), dict) else {}
+        seats = _as_dict(ledger.get("seats"))
         return {
             "facts_only": True,
             "seat_count": int(len(seats)),
@@ -240,7 +251,7 @@ class SeatLedgerService:
         }
 
     def _ensure_seat(self, seats: dict[str, Any], *, seat_id: str) -> dict[str, Any]:
-        return seats.setdefault(
+        row = seats.setdefault(
             str(seat_id),
             {
                 "cash": 0.0,
@@ -249,6 +260,7 @@ class SeatLedgerService:
                 "positions": {},
             },
         )
+        return _as_dict(row)
 
     def _expand_position_holding_rows(self, *, symbol: str, row: object) -> list[dict[str, Any]]:
         if isinstance(row, dict):
@@ -295,11 +307,7 @@ class SeatLedgerService:
             "sellable_shares": float(max(0.0, min(shares_total, sellable_shares))),
             "locked_shares_today": float(max(0.0, locked_shares_today)),
             "avg_cost": float(avg_cost),
-                "purchase_lots": (
-                list(row.get("purchase_lots"))
-                if isinstance(row.get("purchase_lots"), list)
-                else []
-            ),
+            "purchase_lots": list(_as_list(row.get("purchase_lots"))),
         }
 
     def _should_update_last(self, *, candidate_ledger: dict[str, Any] | None) -> bool:

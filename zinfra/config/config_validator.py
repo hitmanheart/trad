@@ -291,6 +291,8 @@ def validate_config_with_schema(config: object, schema: dict[str, object]) -> bo
         raise AssertionError("Config must be a dictionary")
 
     required = schema.get("required", [])
+    if not isinstance(required, list):
+        raise AssertionError("Schema required field must be a list")
     missing_keys = [key for key in required if key not in config]
     if missing_keys:
         raise AssertionError(f"Missing required keys: {missing_keys}")
@@ -302,6 +304,8 @@ def get_validation_errors(config: object) -> list[str]:
     """收集配置错误详情（不抛异常）"""
     errors = _collect_basic_structure_errors(config)
     if errors:
+        return errors
+    if not isinstance(config, dict):
         return errors
 
     try:

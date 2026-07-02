@@ -14,7 +14,7 @@ import json
 import pickle
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -96,6 +96,14 @@ def load_previous_training_summary(runtime_dir: Path) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
 def discover_default_reports_roots(*, repo_root: Path, runtime_dir: Path) -> list[Path]:
     return discover_formal_candidate_reports_roots(
         repo_root=repo_root,
@@ -135,10 +143,10 @@ def _collect_training_rows(
                 action_preview_limit=None,
                 evidence_mode="diagnostic",
             )
-            per_trader = report.get("per_trader") if isinstance(report.get("per_trader"), dict) else {}
+            per_trader = _dict_or_empty(report.get("per_trader"))
             for trader_type in selected_traders:
-                trader_payload = per_trader.get(trader_type) if isinstance(per_trader.get(trader_type), dict) else {}
-                actions = trader_payload.get("actions") if isinstance(trader_payload.get("actions"), list) else []
+                trader_payload = _dict_or_empty(per_trader.get(trader_type))
+                actions = _list_or_empty(trader_payload.get("actions"))
                 for action_row in actions:
                     if not isinstance(action_row, dict):
                         continue
@@ -184,12 +192,12 @@ def _summarise_strength_explanation_contract_readiness(rows: list[dict[str, Any]
     for row in rows:
         if not isinstance(row, dict):
             continue
-        action_row = row.get("action_row") if isinstance(row.get("action_row"), dict) else {}
+        action_row = _dict_or_empty(row.get("action_row"))
         trader_type = str(row.get("trader_type") or action_row.get("trader_type") or "").strip().lower()
         sample_count += 1
         if trader_type:
             by_trader_total[trader_type] = int(by_trader_total.get(trader_type) or 0) + 1
-        contract = action_row.get("strength_explanation_contract") if isinstance(action_row.get("strength_explanation_contract"), dict) else {}
+        contract = _dict_or_empty(action_row.get("strength_explanation_contract"))
         field_values = {
             field: str(action_row.get(field) or contract.get(field) or "").strip()
             for field in required_fields
@@ -202,7 +210,7 @@ def _summarise_strength_explanation_contract_readiness(rows: list[dict[str, Any]
             ready_count += 1
             if trader_type:
                 by_trader_ready[trader_type] = int(by_trader_ready.get(trader_type) or 0) + 1
-        signal_metrics = action_row.get("signal_metrics") if isinstance(action_row.get("signal_metrics"), dict) else {}
+        signal_metrics = _dict_or_empty(action_row.get("signal_metrics"))
         if action_row.get("confidence_0_1") is not None or signal_metrics.get("raw_strength") is not None:
             legacy_value_count += 1
     return {
@@ -230,16 +238,12 @@ def _summarise_learning_intent_successor_candidate_readiness(rows: list[dict[str
     for row in rows:
         if not isinstance(row, dict):
             continue
-        action_row = row.get("action_row") if isinstance(row.get("action_row"), dict) else {}
+        action_row = _dict_or_empty(row.get("action_row"))
         trader_type = str(row.get("trader_type") or action_row.get("trader_type") or "").strip().lower()
         sample_count += 1
         if trader_type:
             by_trader_total[trader_type] = int(by_trader_total.get(trader_type) or 0) + 1
-        trace = (
-            action_row.get("learning_intent_successor_candidate_readonly_trace")
-            if isinstance(action_row.get("learning_intent_successor_candidate_readonly_trace"), dict)
-            else {}
-        )
+        trace = _dict_or_empty(action_row.get("learning_intent_successor_candidate_readonly_trace"))
         if str(trace.get("status") or "") == "readable_not_released":
             readable_count += 1
             if trader_type:
@@ -277,16 +281,12 @@ def _summarise_learning_intent_independent_producer_shadow_readiness(rows: list[
     for row in rows:
         if not isinstance(row, dict):
             continue
-        action_row = row.get("action_row") if isinstance(row.get("action_row"), dict) else {}
+        action_row = _dict_or_empty(row.get("action_row"))
         trader_type = str(row.get("trader_type") or action_row.get("trader_type") or "").strip().lower()
         sample_count += 1
         if trader_type:
             by_trader_total[trader_type] = int(by_trader_total.get(trader_type) or 0) + 1
-        trace = (
-            action_row.get("learning_intent_independent_producer_shadow_trace")
-            if isinstance(action_row.get("learning_intent_independent_producer_shadow_trace"), dict)
-            else {}
-        )
+        trace = _dict_or_empty(action_row.get("learning_intent_independent_producer_shadow_trace"))
         if str(trace.get("status") or "") == "independent_producer_shadow_readable_not_released":
             readable_count += 1
             if trader_type:
@@ -322,6 +322,8 @@ def _summarise_learning_intent_independent_producer_shadow_readiness(rows: list[
 
 def _safe_value(value: object) -> float:
     try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return 0.0
         out = float(value)
     except (TypeError, ValueError, OverflowError):
         return 0.0
@@ -382,9 +384,9 @@ def train_held_action_shadow_supervised(
     previous_training_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     try:
-        from sklearn.linear_model import Ridge
-        from sklearn.pipeline import Pipeline
-        from sklearn.preprocessing import StandardScaler
+        from sklearn.linear_model import Ridge  # type: ignore[import-untyped]
+        from sklearn.pipeline import Pipeline  # type: ignore[import-untyped]
+        from sklearn.preprocessing import StandardScaler  # type: ignore[import-untyped]
     except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
         previous_shadow = _resolve_previous_shadow_metadata(previous_training_metadata)
         return {

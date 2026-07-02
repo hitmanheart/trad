@@ -20,6 +20,25 @@ from share.contracts.reward_function_contracts import (
 from share.types.business_types import TraderType
 
 
+def _as_float(value: object, default: float = 0.0) -> float:
+    try:
+        if isinstance(value, (str, bytes, int, float)):
+            return float(value)
+        float_method = getattr(value, "__float__", None)
+        if callable(float_method):
+            float_value = float_method()
+            if isinstance(float_value, float):
+                return float_value
+        index_method = getattr(value, "__index__", None)
+        if callable(index_method):
+            index_value = index_method()
+            if isinstance(index_value, int):
+                return float(index_value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return default
+
+
 class BaseRewardFunction(IRewardFunction):
     """奖励函数基类，负责保持契约字段与默认配置。"""
 
@@ -77,20 +96,18 @@ class BaseRewardFunction(IRewardFunction):
         if value is None:
             return []
         if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
-            try:
-                return [float(v) for v in value]
-            except (TypeError, ValueError, OverflowError):
-                return []
-        try:
-            return [float(value)]
-        except (TypeError, ValueError, OverflowError):
-            return []
+            values: list[float] = []
+            for item in value:
+                converted = _as_float(item, default=math.nan)
+                if math.isnan(converted):
+                    return []
+                values.append(converted)
+            return values
+        converted_value = _as_float(value, default=math.nan)
+        return [] if math.isnan(converted_value) else [converted_value]
 
     def _get_metric(self, metrics: dict[str, Any], key: str, default: float = 0.0) -> float:
-        try:
-            return float(metrics.get(key, default))
-        except (TypeError, ValueError, OverflowError):
-            return default
+        return _as_float(metrics.get(key, default), default)
 
     def get_config(self) -> RewardFunctionConfig:
         return self.config
@@ -125,7 +142,7 @@ class SharpeRatioReward(BaseRewardFunction):
 
         returns = self._as_sequence(metrics.get("returns"))
         volatility = self._get_metric(metrics, "volatility", 0.0)
-        risk_free_rate = float((self.config.parameters or {}).get("risk_free_rate", 0.02))
+        risk_free_rate = _as_float((self.config.parameters or {}).get("risk_free_rate", 0.02), 0.02)
 
         if not returns:
             return 0.0

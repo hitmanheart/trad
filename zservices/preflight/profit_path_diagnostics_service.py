@@ -70,7 +70,17 @@ def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _safe_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _safe_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
 def _f(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return None
     try:
         return float(value)
     except (TypeError, ValueError, OverflowError):
@@ -128,14 +138,14 @@ def _resolve_replay_plan_readback_path(plan_root: Path, window_end: str) -> Path
 
 
 def _mean(values: list[float | None]) -> float | None:
-    nums = [float(v) for v in values if _is_number(v)]
+    nums = [v for v in values if v is not None]
     if not nums:
         return None
     return round(sum(nums) / float(len(nums)), 6)
 
 
 def _sum_abs(values: list[float | None]) -> float | None:
-    nums = [abs(float(v)) for v in values if _is_number(v)]
+    nums = [abs(v) for v in values if v is not None]
     if not nums:
         return None
     return round(sum(nums), 6)
@@ -152,9 +162,8 @@ def _count_strings(values: list[str]) -> dict[str, int]:
 
 
 def _learning_intent_successor_outputs(signal: dict[str, Any]) -> dict[str, Any]:
-    sample = signal.get("learning_intent_independent_producer_shadow_sample")
-    outputs = sample.get("candidate_outputs") if isinstance(sample, dict) and isinstance(sample.get("candidate_outputs"), dict) else {}
-    out = dict(outputs or {})
+    sample = _safe_dict(signal.get("learning_intent_independent_producer_shadow_sample"))
+    out = _safe_dict(sample.get("candidate_outputs"))
     for field in (
         "local_intended_target_position_before_position_sizing",
         "local_urgency_before_rebalance_scheduler",
@@ -195,9 +204,9 @@ def _resolve_urgency_for_diagnostics(signal: dict[str, Any]) -> tuple[float | No
 
 
 def _extract_cost_metrics(candidate: dict[str, Any]) -> dict[str, Any]:
-    execution = candidate.get("execution_diagnostics") if isinstance(candidate.get("execution_diagnostics"), dict) else {}
-    cost = execution.get("cost") if isinstance(execution.get("cost"), dict) else {}
-    signals_window = execution.get("signals_window") if isinstance(execution.get("signals_window"), dict) else {}
+    execution = _safe_dict(candidate.get("execution_diagnostics"))
+    cost = _safe_dict(execution.get("cost"))
+    signals_window = _safe_dict(execution.get("signals_window"))
     return {
         "turnover": _f(cost.get("turnover")),
         "fees_total": _f(cost.get("fees_total")),
@@ -211,7 +220,7 @@ def _extract_fee_after_net_return(metrics: dict[str, Any], candidate: dict[str, 
         value = _f(metrics.get(key))
         if value is not None:
             return value
-    raw = candidate.get("raw") if isinstance(candidate.get("raw"), dict) else {}
+    raw = _safe_dict(candidate.get("raw"))
     return _f(raw.get("net_total_return_after_cost"))
 
 
@@ -235,19 +244,19 @@ def _pick_eval_node(results: dict[str, Any], role: str, preferred_horizon: int =
 
 def _extract_offline_eval_role_rows(payload: dict[str, Any] | None, preferred_horizon: int = 20) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     report = payload if isinstance(payload, dict) else {}
-    results = report.get("results") if isinstance(report.get("results"), dict) else {}
+    results = _safe_dict(report.get("results"))
     rows: list[dict[str, Any]] = []
     equal_weight_metrics: dict[str, Any] = {}
     for role in ("default", *_TRADERS):
         node = _pick_eval_node(results, role, preferred_horizon=preferred_horizon)
-        candidate = node.get("candidate") if isinstance(node.get("candidate"), dict) else {}
-        metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
-        execution = candidate.get("execution_diagnostics") if isinstance(candidate.get("execution_diagnostics"), dict) else {}
-        cash_utilization = execution.get("cash_utilization") if isinstance(execution.get("cash_utilization"), dict) else {}
+        candidate = _safe_dict(node.get("candidate"))
+        metrics = _safe_dict(candidate.get("metrics"))
+        execution = _safe_dict(candidate.get("execution_diagnostics"))
+        cash_utilization = _safe_dict(execution.get("cash_utilization"))
         if role == "default":
-            baselines = node.get("baselines") if isinstance(node.get("baselines"), dict) else {}
-            equal_weight = baselines.get("equal_weight") if isinstance(baselines.get("equal_weight"), dict) else {}
-            equal_weight_metrics = equal_weight.get("metrics") if isinstance(equal_weight.get("metrics"), dict) else {}
+            baselines = _safe_dict(node.get("baselines"))
+            equal_weight = _safe_dict(baselines.get("equal_weight"))
+            equal_weight_metrics = _safe_dict(equal_weight.get("metrics"))
         if not metrics:
             continue
         cost_metrics = _extract_cost_metrics(candidate)
@@ -287,23 +296,20 @@ def _build_team_value_add_for_offline_eval(payload: dict[str, Any] | None) -> di
     default_return = _f(default_row.get("total_return"))
     best_return = _f(best_single.get("total_return"))
     equal_return = _f(equal_weight_metrics.get("total_return"))
+    default_minus_best = round(default_return - best_return, 6) if default_return is not None and best_return is not None else None
+    default_minus_equal = round(default_return - equal_return, 6) if default_return is not None and equal_return is not None else None
     status = "ready" if default_row else "missing"
     headline = "缺少 default/team 正式离线评估，暂时无法判断 team 是否真增益。"
     if status == "ready":
         headline = (
             f"team 近窗收益={default_return:.4f}，相对最强单 Trader 差值="
-            f"{round(float(default_return) - float(best_return), 6):+.4f}"
-            if _is_number(default_return)
-            and _is_number(best_return)
+            f"{default_minus_best:+.4f}"
+            if default_minus_best is not None
             else "team 已有窗口，但缺少 total_return。"
         )
     aggregate = {
-        "team_minus_best_single_total_return": round(float(default_return) - float(best_return), 6)
-        if _is_number(default_return) and _is_number(best_return)
-        else None,
-        "team_minus_equal_weight_total_return": round(float(default_return) - float(equal_return), 6)
-        if _is_number(default_return) and _is_number(equal_return)
-        else None,
+        "team_minus_best_single_total_return": default_minus_best,
+        "team_minus_equal_weight_total_return": default_minus_equal,
         "team_turnover": _f(default_row.get("turnover")),
         "best_single_turnover": _f(best_single.get("turnover")),
         "team_fee_after_net_return": _f(default_row.get("fee_after_net_return")),
@@ -324,18 +330,14 @@ def _build_team_value_add_for_offline_eval(payload: dict[str, Any] | None) -> di
             "total_return": best_return,
             "max_drawdown": _f(best_single.get("max_drawdown")),
             "sharpe_ratio": _f(best_single.get("sharpe_ratio")),
-            "delta_vs_default": round(float(default_return) - float(best_return), 6)
-            if _is_number(default_return) and _is_number(best_return)
-            else None,
+            "delta_vs_default": default_minus_best,
         },
         "equal_weight": {
             "status": "ready" if equal_weight_metrics else "missing",
             "total_return": equal_return,
             "max_drawdown": _f(equal_weight_metrics.get("max_drawdown")),
             "sharpe_ratio": _f(equal_weight_metrics.get("sharpe_ratio")),
-            "delta_vs_default": round(float(default_return) - float(equal_return), 6)
-            if _is_number(default_return) and _is_number(equal_return)
-            else None,
+            "delta_vs_default": default_minus_equal,
         },
         "equal_weight_committee": {
             "status": "missing_research_comparator",
@@ -348,10 +350,10 @@ def _build_team_value_add_for_offline_eval(payload: dict[str, Any] | None) -> di
 
 def _build_team_value_add_for_team_gate(payload: dict[str, Any] | None) -> dict[str, Any]:
     report = payload if isinstance(payload, dict) else {}
-    results = report.get("results") if isinstance(report.get("results"), dict) else {}
-    apply_node = results.get("apply") if isinstance(results.get("apply"), dict) else {}
-    off_node = results.get("off") if isinstance(results.get("off"), dict) else {}
-    diff_node = results.get("diff") if isinstance(results.get("diff"), dict) else {}
+    results = _safe_dict(report.get("results"))
+    apply_node = _safe_dict(results.get("apply"))
+    off_node = _safe_dict(results.get("off"))
+    diff_node = _safe_dict(results.get("diff"))
     return {
         "status": "ready" if apply_node else "missing",
         "headline": str(results.get("summary_headline") or "缺少 apply/off 对照结果。"),
@@ -382,12 +384,8 @@ def _load_trader_plan_payloads(*, plan_root: Path | None, window_end: str, defau
             if isinstance(payload, dict):
                 payloads[trader] = payload
     default_payload = default_plan if isinstance(default_plan, dict) else {}
-    signals = default_payload.get("signals") if isinstance(default_payload.get("signals"), list) else []
-    default_diag_by_trader = (
-        ((default_payload.get("diagnostics") or {}).get("per_trader"))
-        if isinstance((default_payload.get("diagnostics") or {}).get("per_trader"), dict)
-        else {}
-    )
+    signals = _safe_list(default_payload.get("signals"))
+    default_diag_by_trader = _safe_dict(_safe_dict(default_payload.get("diagnostics")).get("per_trader"))
     for trader in _TRADERS:
         if trader in payloads:
             continue
@@ -410,7 +408,7 @@ def _normalize_plan_diag_entry(node: dict[str, Any] | None) -> dict[str, Any]:
     raw = node if isinstance(node, dict) else {}
     if not raw:
         return {}
-    diagnostics = raw.get("diagnostics") if isinstance(raw.get("diagnostics"), dict) else None
+    diagnostics = _safe_dict(raw.get("diagnostics"))
     if isinstance(diagnostics, dict):
         return dict(raw)
     return {"diagnostics": dict(raw)}
@@ -432,11 +430,11 @@ def _merge_plan_diag_by_trader(*sources: dict[str, Any] | None) -> dict[str, dic
 
 def _extract_default_diag_from_plan(plan: dict[str, Any] | None) -> dict[str, Any]:
     payload = plan if isinstance(plan, dict) else {}
-    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+    diagnostics = _safe_dict(payload.get("diagnostics"))
     if not diagnostics:
         return {}
-    team_budget = diagnostics.get("team_seat_budget") if isinstance(diagnostics.get("team_seat_budget"), dict) else {}
-    seats = team_budget.get("seats") if isinstance(team_budget.get("seats"), dict) else {}
+    team_budget = _safe_dict(diagnostics.get("team_seat_budget"))
+    seats = _safe_dict(team_budget.get("seats"))
     active = 0
     limited = 0
     frozen = 0
@@ -480,8 +478,8 @@ def _trade_date(trade: dict[str, Any]) -> str:
 
 def _load_paper_execution_facts(input_root: Path, window_end: str) -> dict[str, list[dict[str, Any]]]:
     paper = _try_read_json(input_root / "paper_trading_last.json")
-    result = paper.get("result") if isinstance(paper, dict) and isinstance(paper.get("result"), dict) else {}
-    trades = result.get("trade_history") if isinstance(result.get("trade_history"), list) else []
+    result = _safe_dict(paper.get("result") if isinstance(paper, dict) else None)
+    trades = _safe_list(result.get("trade_history"))
     by_symbol: dict[str, list[dict[str, Any]]] = {}
     if not window_end:
         return by_symbol
@@ -505,18 +503,18 @@ def _load_paper_execution_facts(input_root: Path, window_end: str) -> dict[str, 
 
 def _build_held_action_shadow_watch(held_action_score_report: dict[str, Any] | None) -> dict[str, Any]:
     raw = held_action_score_report if isinstance(held_action_score_report, dict) else {}
-    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
-    per_trader = raw.get("per_trader") if isinstance(raw.get("per_trader"), dict) else {}
+    summary = _safe_dict(raw.get("summary"))
+    per_trader = _safe_dict(raw.get("per_trader"))
     rows: list[dict[str, Any]] = []
     reduce_exit_count = 0
     add_candidate_count = 0
     keep_count = 0
     pressured_traders: list[str] = []
     for trader in _TRADERS:
-        node = per_trader.get(trader) if isinstance(per_trader.get(trader), dict) else {}
+        node = _safe_dict(per_trader.get(trader))
         if not node:
             continue
-        action_counts = node.get("action_hint_counts") if isinstance(node.get("action_hint_counts"), dict) else {}
+        action_counts = _safe_dict(node.get("action_hint_counts"))
         reduce_count = int(action_counts.get("reduce") or 0)
         exit_count = int(action_counts.get("exit") or 0)
         trader_reduce_exit = reduce_count + exit_count
@@ -568,6 +566,7 @@ def _load_scene_inputs(
     if scene_type == "team_gate_long_window_compare":
         summary_path = scene_path or (input_root / "experiments" / "team_gate_apply_18m" / "final_summary.json")
         report = _try_read_json(summary_path)
+        inputs = _safe_dict(report.get("inputs") if isinstance(report, dict) else None)
         return {
             "offline_eval": None,
             "promotion": None,
@@ -575,7 +574,7 @@ def _load_scene_inputs(
             "scene_payload": report,
             "scene_id": summary_path.stem,
             "scene_ref": str(summary_path.as_posix()),
-            "window_end": str((report or {}).get("inputs", {}).get("end_date") or ""),
+            "window_end": str(inputs.get("end_date") or ""),
         }
 
     if scene_type == "production_aligned_replay":
@@ -586,22 +585,23 @@ def _load_scene_inputs(
         plan_path = None
         scene_ref = replay_path.as_posix()
         offline_eval = None
+        effective_plan_root = ""
         if isinstance(report, dict):
-            results = report.get("results") if isinstance(report.get("results"), dict) else {}
-            selected = [str(x) for x in (results.get("selected_window_ends") or []) if str(x).strip()]
+            results = _safe_dict(report.get("results"))
+            selected = [str(x) for x in _safe_list(results.get("selected_window_ends")) if str(x).strip()]
             selected_window_end = selected[-1] if selected else ""
             effective_plan_root = str(results.get("effective_plan_root") or "")
             if effective_plan_root and selected_window_end:
                 resolved_plan_root = _extract_path(Path.cwd(), effective_plan_root)
                 plan = _load_replay_plan_readback(resolved_plan_root, selected_window_end)
                 plan_path = _resolve_replay_plan_readback_path(resolved_plan_root, selected_window_end)
-            replay = results.get("offline_eval_replay") if isinstance(results.get("offline_eval_replay"), dict) else {}
-            items = replay.get("items") if isinstance(replay.get("items"), list) else []
+            replay = _safe_dict(results.get("offline_eval_replay"))
+            items = _safe_list(replay.get("items"))
             history_path_text = ""
             for item in reversed(items):
                 if not isinstance(item, dict):
                     continue
-                artifacts = item.get("artifacts") if isinstance(item.get("artifacts"), dict) else {}
+                artifacts = _safe_dict(item.get("artifacts"))
                 history_path_text = str(artifacts.get("history") or "")
                 if history_path_text:
                     break
@@ -618,14 +618,14 @@ def _load_scene_inputs(
             "scene_id": replay_path.stem,
             "scene_ref": scene_ref,
             "window_end": selected_window_end,
-            "plan_root": _extract_path(Path.cwd(), str((report or {}).get("results", {}).get("effective_plan_root") or "")) if isinstance(report, dict) else None,
+            "plan_root": _extract_path(Path.cwd(), effective_plan_root) if effective_plan_root else None,
             "plan_path": plan_path,
         }
 
     offline_eval_path = scene_path or (input_root / "trading_plan_offline_eval_last.json")
     offline_eval = _try_read_json(offline_eval_path)
     promotion = _try_read_json(input_root / "promotion_evidence_last.json")
-    window_end = str((offline_eval or {}).get("window_end") or "")
+    window_end = str(_safe_dict(offline_eval).get("window_end") or "")
     plan = _load_formal_plan_readback(reports_root, window_end)
     return {
         "offline_eval": offline_eval,
@@ -669,46 +669,25 @@ def generate_profit_path_diagnostics(
     if scene_type in {"official_offline_eval_latest", "production_aligned_replay"} and not promotion:
         missing_inputs.append("promotion_evidence")
 
-    offline_eval_plan_diag_by_trader = (
-        (((offline_eval or {}).get("inputs") or {}).get("plan_diagnostics_window_end") or {}).get("by_trader")
-        if isinstance((((offline_eval or {}).get("inputs") or {}).get("plan_diagnostics_window_end")), dict)
-        else {}
+    offline_eval_inputs = _safe_dict(_safe_dict(offline_eval).get("inputs"))
+    offline_eval_plan_diag_by_trader = _safe_dict(
+        _safe_dict(offline_eval_inputs.get("plan_diagnostics_window_end")).get("by_trader")
     )
-    plan_payload_diag_by_trader = (
-        ((plan_payload.get("diagnostics") or {}).get("per_trader"))
-        if isinstance(((plan_payload.get("diagnostics") or {}).get("per_trader")), dict)
-        else {}
-    )
+    plan_payload_diag_by_trader = _safe_dict(_safe_dict(plan_payload.get("diagnostics")).get("per_trader"))
     plan_diag_by_trader = _merge_plan_diag_by_trader(
-        (offline_eval_plan_diag_by_trader if isinstance(offline_eval_plan_diag_by_trader, dict) else {}),
-        (plan_payload_diag_by_trader if isinstance(plan_payload_diag_by_trader, dict) else {}),
+        offline_eval_plan_diag_by_trader,
+        plan_payload_diag_by_trader,
     )
-    trader_evidence = (
-        (((offline_eval or {}).get("inputs") or {}).get("trader_evidence_window_end") or {}).get("default")
-        if isinstance((((offline_eval or {}).get("inputs") or {}).get("trader_evidence_window_end")), dict)
-        else {}
-    )
-    if not isinstance(trader_evidence, dict):
-        trader_evidence = {}
-    seat_snapshot_by_trader = (
-        trader_evidence.get("seat_state_snapshot_summary_by_trader")
-        if isinstance(trader_evidence.get("seat_state_snapshot_summary_by_trader"), dict)
-        else {}
-    )
-    if not isinstance(seat_snapshot_by_trader, dict) or not seat_snapshot_by_trader:
-        seat_snapshot_by_trader = (
-            ((plan_payload.get("trader_evidence") or {}).get("seat_state_snapshot_summary_by_trader"))
-            if isinstance(((plan_payload.get("trader_evidence") or {}).get("seat_state_snapshot_summary_by_trader")), dict)
-            else {}
+    trader_evidence = _safe_dict(_safe_dict(offline_eval_inputs.get("trader_evidence_window_end")).get("default"))
+    seat_snapshot_by_trader = _safe_dict(trader_evidence.get("seat_state_snapshot_summary_by_trader"))
+    if not seat_snapshot_by_trader:
+        seat_snapshot_by_trader = _safe_dict(
+            _safe_dict(plan_payload.get("trader_evidence")).get("seat_state_snapshot_summary_by_trader")
         )
-    default_diag = (
-        ((plan_diag_by_trader.get("default") or {}).get("diagnostics"))
-        if isinstance((plan_diag_by_trader.get("default") or {}).get("diagnostics"), dict)
-        else {}
-    )
-    if not isinstance(default_diag, dict) or not default_diag:
+    default_diag = _safe_dict(_safe_dict(plan_diag_by_trader.get("default")).get("diagnostics"))
+    if not default_diag:
         default_diag = _extract_default_diag_from_plan(plan_payload)
-    window_end = str(scene.get("window_end") or (offline_eval or {}).get("window_end") or "")
+    window_end = str(scene.get("window_end") or _safe_dict(offline_eval).get("window_end") or "")
     plan_root = scene.get("plan_root") if isinstance(scene.get("plan_root"), Path) else None
     trader_plan_payloads = _load_trader_plan_payloads(
         plan_root=plan_root,
@@ -764,7 +743,7 @@ def generate_profit_path_diagnostics(
         f=_f,
     )
 
-    as_of_date = str((promotion or {}).get("as_of_date") or (offline_eval or {}).get("as_of_date") or window_end or "")
+    as_of_date = str(_safe_dict(promotion).get("as_of_date") or _safe_dict(offline_eval).get("as_of_date") or window_end or "")
     status = "ok" if not missing_inputs else "partial_missing_inputs"
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -783,7 +762,7 @@ def generate_profit_path_diagnostics(
             "seat_capacity_status": str(seat_capacity_pressure.get("status") or ""),
             "loss_layer_status": str(loss_layer_summary.get("status") or ""),
         },
-        "aggregate": dict(loss_layer_summary.get("aggregate") or {}),
+        "aggregate": _safe_dict(loss_layer_summary.get("aggregate")),
         "results": {
             "team_value_add": team_value_add,
             "trader_style_authenticity": style_authenticity,

@@ -45,7 +45,11 @@ def _safe_list(value: object) -> list[Any]:
 
 def _coerce_float(value: object) -> float | None:
     try:
-        if value is None or value == "":
+        if value is None:
+            return None
+        if isinstance(value, str) and value == "":
+            return None
+        if not isinstance(value, (str, bytes, int, float)):
             return None
         parsed = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -145,18 +149,10 @@ def build_distribution_t_track_formal_pre_review_summary(
             "active_preview_adjustment_status": "",
         }
 
-    review_summary = payload.get("review_summary") if isinstance(payload.get("review_summary"), dict) else {}
-    readiness_checks = payload.get("readiness_checks") if isinstance(payload.get("readiness_checks"), dict) else {}
-    candidate_preview = (
-        readiness_checks.get("formal_candidate_preview")
-        if isinstance(readiness_checks.get("formal_candidate_preview"), dict)
-        else {}
-    )
-    active_preview = (
-        readiness_checks.get("formal_active_preview")
-        if isinstance(readiness_checks.get("formal_active_preview"), dict)
-        else {}
-    )
+    review_summary = _safe_dict(payload.get("review_summary"))
+    readiness_checks = _safe_dict(payload.get("readiness_checks"))
+    candidate_preview = _safe_dict(readiness_checks.get("formal_candidate_preview"))
+    active_preview = _safe_dict(readiness_checks.get("formal_active_preview"))
     return {
         "status": str(payload.get("status") or ""),
         "as_of_date": str(payload.get("as_of_date") or ""),
@@ -172,7 +168,7 @@ def build_distribution_t_track_formal_pre_review_summary(
         "summary_line": str(review_summary.get("summary_line") or ""),
         "blocking_reasons": [
             str(item)
-            for item in (review_summary.get("blocking_reasons") or [])
+            for item in _safe_list(review_summary.get("blocking_reasons"))
             if str(item or "").strip()
         ],
         "candidate_preview_status": str(candidate_preview.get("status") or "missing"),

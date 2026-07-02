@@ -6,9 +6,10 @@
 """
 
 import uuid
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import pandas as pd
 
@@ -28,6 +29,17 @@ except ImportError:
     AUDIT_AVAILABLE = False
 
 logger = get_logger(__name__)
+
+
+class _PerformanceStats(TypedDict):
+    total_selections: int
+    traditional_selections: int
+    total_duration: float
+    avg_duration: float
+    error_count: int
+    last_selection_count: int
+    formal_lgbm_primary_count: int
+    selector_runtime_path_last: str
 
 SELECTOR_DIAGNOSTIC_EXCEPTIONS = (
     RuntimeError,
@@ -161,6 +173,7 @@ class StockSelector:
         self._last_selection_payload: dict[str, Any] | None = None
         self._pending_scores: list[float] | None = None
         self._pending_diagnostics: dict[str, Any] | None = None
+        self._pending_used_supervised: bool = False
         self._daily_basic_fundamental_service = LocalDailyBasicFundamentalService()
 
         if "use_moe" in self.config:
@@ -180,7 +193,7 @@ class StockSelector:
 
         # 选股历史和性能统计
         self.selection_history: list[dict[str, Any]] = []
-        self.performance_stats = {
+        self.performance_stats: _PerformanceStats = {
             "total_selections": 0,
             "traditional_selections": 0,
             "total_duration": 0.0,
@@ -394,7 +407,7 @@ class StockSelector:
         if not daily_dir.exists():
             return pd.DataFrame()
 
-        def _iter_files():
+        def _iter_files() -> Iterator[tuple[int, Path]]:
             for p in daily_dir.glob("*_stock_daily.csv"):
                 name = p.name
                 if len(name) < 8 or not name[:8].isdigit():
@@ -432,10 +445,10 @@ class StockSelector:
         if not frames:
             return pd.DataFrame()
 
-        panel = pd.concat(frames, ignore_index=True, copy=False)
+        panel = pd.concat(frames, ignore_index=True)
         panel["symbol"] = panel["symbol"].astype(str)
-        panel["close"] = pd.to_numeric(panel.get("close"), errors="coerce")
-        panel["amount"] = pd.to_numeric(panel.get("amount"), errors="coerce")
+        panel["close"] = pd.to_numeric(panel["close"], errors="coerce")
+        panel["amount"] = pd.to_numeric(panel["amount"], errors="coerce")
         panel = panel.sort_values(by=["symbol", "trade_date_yyyymmdd"], kind="mergesort")
 
         def _calc_one(grp: pd.DataFrame) -> pd.Series:
@@ -466,14 +479,11 @@ class StockSelector:
                 }
             )
 
-        try:
-            feats = (
-                panel.groupby("symbol", sort=False)
-                .apply(_calc_one, include_groups=False)  # pandas>=2.2
-                .reset_index()
-            )
-        except TypeError:
-            feats = panel.groupby("symbol", sort=False).apply(_calc_one).reset_index()
+        feats = (
+            panel.groupby("symbol", sort=False)[["close", "amount"]]
+            .apply(_calc_one)
+            .reset_index()
+        )
         feats["symbol"] = feats["symbol"].astype(str)
 
         # merge share_capital latest snapshot (<= as_of_yyyymmdd)
@@ -623,6 +633,19 @@ class StockSelector:
                 self._pending_diagnostics = diagnostics
                 raise RuntimeError(f"formal_lgbm_ranker_unavailable:{unavailable_reason}")
 
+            if trader_type == "explorer":
+                out = self._select_explorer_stocks(
+                    market_env={},
+                    market_data=market_data,
+                    trace_id=trace_id,
+                )
+                self._mark_selector_runtime_path(
+                    runtime_path="explicit_traditional_selection",
+                    trader_type=str(trader_type),
+                    runtime_path_status="explicit_non_lgbm_mode",
+                )
+                return out
+
             # 判断市场环境
             mj = self.market_judge
             if mj is None:
@@ -659,18 +682,6 @@ class StockSelector:
                 return out
             if trader_type == "opportunistic":
                 out = self._select_opportunistic_stocks(market_env, trace_id)
-                self._mark_selector_runtime_path(
-                    runtime_path="explicit_traditional_selection",
-                    trader_type=str(trader_type),
-                    runtime_path_status="explicit_non_lgbm_mode",
-                )
-                return out
-            if trader_type == "explorer":
-                out = self._select_explorer_stocks(
-                    market_env=market_env,
-                    market_data=market_data,
-                    trace_id=trace_id,
-                )
                 self._mark_selector_runtime_path(
                     runtime_path="explicit_traditional_selection",
                     trader_type=str(trader_type),
@@ -816,7 +827,7 @@ class StockSelector:
         stock_data = market_data.loc[[stock_code]].copy()
         return stock_data
 
-    def _update_performance_stats(self, start_time: datetime, selection_count: int):
+    def _update_performance_stats(self, start_time: datetime, selection_count: int) -> None:
         """更新性能统计"""
         duration = (datetime.now() - start_time).total_seconds()
         self.performance_stats["total_selections"] += 1
@@ -835,7 +846,7 @@ class StockSelector:
         start_time: datetime,
         scores: list[float] | None = None,
         diagnostics: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         """记录选股历史"""
         history_record = {
             "timestamp": start_time.isoformat(),
@@ -868,7 +879,7 @@ class StockSelector:
         market_data: pd.DataFrame,
         used_moe: bool,
         trace_id: str,
-    ):
+    ) -> None:
         """审计选股过程"""
         if not self.audit_logger:
             return

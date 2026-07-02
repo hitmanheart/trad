@@ -17,6 +17,10 @@ if TYPE_CHECKING:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _read_json_dict(path: Path) -> dict[str, Any] | None:
     try:
         if not path.exists():
@@ -153,7 +157,7 @@ def _load_team_training_sufficiency_summary(per_trader_diag: dict[str, Any]) -> 
             ),
         }
 
-    summary_by_trader = payload.get("summary_by_trader") if isinstance(payload.get("summary_by_trader"), dict) else {}
+    summary_by_trader = _dict_or_empty(payload.get("summary_by_trader"))
     by_trader: dict[str, Any] = {}
     missing: list[str] = []
     min_count = 0
@@ -162,13 +166,13 @@ def _load_team_training_sufficiency_summary(per_trader_diag: dict[str, Any]) -> 
     cross_seed_changed_count = 0
 
     for tt in trader_types:
-        node = summary_by_trader.get(tt) if isinstance(summary_by_trader.get(tt), dict) else None
+        node = _dict_or_empty(summary_by_trader.get(tt))
         if not isinstance(node, dict):
             missing.append(str(tt))
             continue
-        latest = node.get("latest") if isinstance(node.get("latest"), dict) else {}
-        biz = node.get("business_acceptance_summary") if isinstance(node.get("business_acceptance_summary"), dict) else {}
-        eval_profile = latest.get("eval_action_profile") if isinstance(latest.get("eval_action_profile"), dict) else {}
+        latest = _dict_or_empty(node.get("latest"))
+        biz = _dict_or_empty(node.get("business_acceptance_summary"))
+        eval_profile = _dict_or_empty(latest.get("eval_action_profile"))
         episodes_total = int(eval_profile.get("episodes_total") or 0)
         symbol_count = int(latest.get("symbol_count") or 0)
         ready_run_count = int(node.get("ready_run_count") or 0)
@@ -271,7 +275,8 @@ def _load_team_promotion_verify_summary() -> dict[str, Any]:
             "report_path": str(report_path.as_posix()),
             "business_readout": _build_promotion_verify_readout(report_found=False, decision="", reason="report_missing"),
         }
-    rec = payload.get("recommendation") if isinstance(payload.get("recommendation"), dict) else {}
+    rec = _dict_or_empty(payload.get("recommendation"))
+    inputs = _dict_or_empty(payload.get("inputs"))
     decision = str(rec.get("decision") or "")
     reason = str(rec.get("reason") or "")
     return {
@@ -280,7 +285,7 @@ def _load_team_promotion_verify_summary() -> dict[str, Any]:
         "report_found": True,
         "report_path": str(report_path.as_posix()),
         "generated_at": payload.get("generated_at"),
-        "offline_eval_window_end": ((payload.get("inputs") or {}).get("offline_eval_window_end") if isinstance(payload.get("inputs"), dict) else None),
+        "offline_eval_window_end": inputs.get("offline_eval_window_end"),
         "decision": decision or None,
         "reason": reason or None,
         "blockers": list(rec.get("blockers") or []),
@@ -292,10 +297,10 @@ def _load_team_promotion_verify_summary() -> dict[str, Any]:
 
 
 def _build_phase25_verify_business_readout(*, training_summary: dict[str, Any], shadow_summary: dict[str, Any], offline_summary: dict[str, Any], promotion_summary: dict[str, Any]) -> dict[str, Any]:
-    training_readout = training_summary.get("business_readout") if isinstance(training_summary.get("business_readout"), dict) else {}
-    shadow_readout = shadow_summary.get("business_readout") if isinstance(shadow_summary.get("business_readout"), dict) else {}
-    offline_readout = offline_summary.get("business_readout") if isinstance(offline_summary.get("business_readout"), dict) else {}
-    promotion_readout = promotion_summary.get("business_readout") if isinstance(promotion_summary.get("business_readout"), dict) else {}
+    training_readout = _dict_or_empty(training_summary.get("business_readout"))
+    shadow_readout = _dict_or_empty(shadow_summary.get("business_readout"))
+    offline_readout = _dict_or_empty(offline_summary.get("business_readout"))
+    promotion_readout = _dict_or_empty(promotion_summary.get("business_readout"))
 
     training_status = str(training_summary.get("status") or "")
     shadow_stage = str(shadow_summary.get("status") or "")
@@ -354,14 +359,14 @@ def _append_business_note(base_note: object, extra_note: object) -> str:
 def _extract_phase25_observation_note(*, shadow_summary: dict[str, Any], trader_type: str | None = None) -> str:
     payload = shadow_summary if isinstance(shadow_summary, dict) else {}
     if trader_type:
-        by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
-        node = by_trader.get(str(trader_type)) if isinstance(by_trader.get(str(trader_type)), dict) else {}
-        readout = node.get("business_readout") if isinstance(node.get("business_readout"), dict) else {}
+        by_trader = _dict_or_empty(payload.get("by_trader"))
+        node = _dict_or_empty(by_trader.get(str(trader_type)))
+        readout = _dict_or_empty(node.get("business_readout"))
         note = str(readout.get("note") or "").strip()
         if "输入配方=" in note:
             return note
         return ""
-    readout = payload.get("business_readout") if isinstance(payload.get("business_readout"), dict) else {}
+    readout = _dict_or_empty(payload.get("business_readout"))
     note = str(readout.get("note") or "").strip()
     if "输入配方=" in note or "不要把不同 observation 结果混读" in note:
         return note
@@ -374,20 +379,20 @@ def _attach_phase25_observation_context(
     shadow_summary: dict[str, Any],
 ) -> dict[str, Any]:
     out = dict(phase25_summary or {})
-    business_readout = out.get("business_readout") if isinstance(out.get("business_readout"), dict) else {}
+    business_readout = _dict_or_empty(out.get("business_readout"))
     overall_observation_note = _extract_phase25_observation_note(shadow_summary=shadow_summary)
     if overall_observation_note:
         business_readout = dict(business_readout)
         business_readout["note"] = _append_business_note(business_readout.get("note"), overall_observation_note)
         out["business_readout"] = business_readout
 
-    offline_summary = out.get("offline_eval_verify_summary") if isinstance(out.get("offline_eval_verify_summary"), dict) else {}
-    by_trader = offline_summary.get("by_trader") if isinstance(offline_summary.get("by_trader"), dict) else {}
+    offline_summary = _dict_or_empty(out.get("offline_eval_verify_summary"))
+    by_trader = _dict_or_empty(offline_summary.get("by_trader"))
     if by_trader:
         patched_by_trader: dict[str, Any] = {}
         for trader_type, node in by_trader.items():
             item = dict(node) if isinstance(node, dict) else {}
-            item_readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}
+            item_readout = _dict_or_empty(item.get("business_readout"))
             trader_observation_note = _extract_phase25_observation_note(
                 shadow_summary=shadow_summary,
                 trader_type=str(trader_type),
@@ -446,7 +451,14 @@ def _build_seat_ownership_summary(*, signals: dict[str, dict[str, Any]]) -> dict
 def _load_team_phase25_verify_summary(*, cfg: TradingPlanGenerationConfig, per_trader_diag: dict[str, Any]) -> dict[str, Any]:
     training_summary = _load_team_training_sufficiency_summary(per_trader_diag)
     shadow_summary = _load_team_learned_fields_verify_summary(per_trader_diag)
-    offline_summary = _load_team_offline_eval_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag)
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_team_signals as team_signals,
+    )
+
+    offline_summary = team_signals._load_team_offline_eval_verify_summary(
+        cfg=cfg,
+        per_trader_diag=per_trader_diag,
+    )
     promotion_summary = _load_team_promotion_verify_summary()
     out = {
         "facts_only": True,
@@ -490,8 +502,8 @@ def _load_team_learned_fields_verify_summary(per_trader_diag: dict[str, Any]) ->
             ),
         }
 
-    report_summary = payload.get("business_acceptance_summary") if isinstance(payload.get("business_acceptance_summary"), dict) else {}
-    by_trader = report_summary.get("by_trader") if isinstance(report_summary.get("by_trader"), dict) else {}
+    report_summary = _dict_or_empty(payload.get("business_acceptance_summary"))
+    by_trader = _dict_or_empty(report_summary.get("by_trader"))
     filtered_by_trader: dict[str, Any] = {}
     missing_traders: list[str] = []
     ready_count = 0
@@ -509,8 +521,8 @@ def _load_team_learned_fields_verify_summary(per_trader_diag: dict[str, Any]) ->
     cash_reserve_gap: list[str] = []
     stop_loss_adding_risk_gap: list[str] = []
     for tt in trader_types:
-        item = by_trader.get(tt) if isinstance(by_trader.get(tt), dict) else None
-        if not isinstance(item, dict):
+        item = _dict_or_empty(by_trader.get(tt))
+        if not item:
             missing_traders.append(str(tt))
             continue
         filtered_by_trader[str(tt)] = dict(item)
@@ -540,7 +552,7 @@ def _load_team_learned_fields_verify_summary(per_trader_diag: dict[str, Any]) ->
             bucket_saturation_gap.append(str(tt))
 
     status = "ok" if not missing_traders else "partial"
-    readout = report_summary.get("business_readout") if isinstance(report_summary.get("business_readout"), dict) else None
+    readout = _dict_or_empty(report_summary.get("business_readout"))
     return {
         "facts_only": True,
         "status": str(status),
@@ -567,7 +579,9 @@ def _load_team_learned_fields_verify_summary(per_trader_diag: dict[str, Any]) ->
         "traders_with_training_evidence_gap": list(training_gap),
         "traders_missing_from_report": list(missing_traders),
         "by_trader": filtered_by_trader,
-        "business_readout": dict(readout) if isinstance(readout, dict) else _build_verify_business_readout_from_counts(
+        "business_readout": dict(readout)
+        if readout
+        else _build_verify_business_readout_from_counts(
             report_found=True,
             traders_total=len(trader_types),
             ready_count=int(ready_count),

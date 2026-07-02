@@ -1,3 +1,5 @@
+from typing import cast
+
 import numpy as np
 import pandas as pd
 
@@ -7,7 +9,7 @@ from .base import BaseIndicator
 class OBV(BaseIndicator):
     """On-Balance Volume (OBV) with its Simple Moving Average."""
 
-    def __init__(self, sma_period: int = 20, **kwargs):
+    def __init__(self, sma_period: int = 20, **kwargs: object) -> None:
         """Initializes the OBV indicator.
         :param sma_period: The period for the SMA of the OBV.
         """
@@ -33,4 +35,4 @@ class OBV(BaseIndicator):
         obv_sma = obv.rolling(window=self.sma_period).mean()
         obv_sma.name = f"obv_sma_{self.sma_period}"
 
-        return pd.concat([obv, obv_sma], axis=1)
+        return cast(pd.DataFrame, pd.concat([obv, obv_sma], axis=1))

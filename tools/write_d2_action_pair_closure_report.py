@@ -45,22 +45,29 @@ def _as_list(value: object) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+def _as_float(value: object) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int | float | str):
+        try:
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return None
+
+
 def _fmt_float(v: object, nd: int = 6) -> str:
-    try:
-        if v is None:
-            return "-"
-        return f"{float(v):.{nd}f}"
-    except (TypeError, ValueError, OverflowError):
+    value = _as_float(v)
+    if value is None:
         return "-"
+    return f"{value:.{nd}f}"
 
 
 def _fmt_pct(v: object, nd: int = 1) -> str:
-    try:
-        if v is None:
-            return "-"
-        return f"{float(v) * 100.0:.{nd}f}%"
-    except (TypeError, ValueError, OverflowError):
+    value = _as_float(v)
+    if value is None:
         return "-"
+    return f"{value * 100.0:.{nd}f}%"
 
 
 def _fmt_bool(v: object) -> str:

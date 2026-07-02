@@ -69,8 +69,10 @@ def resolve_effective_stock_selector_config(*, env_tag: str = "global") -> dict[
     """base_config + current.config（overlay）合成 effective_config（只读展示）。"""
     base = load_stock_selector_base_config()
     reg = load_stock_selector_registry(env_tag=env_tag)
-    current = reg.get("current") if isinstance(reg.get("current"), dict) else {}
-    overlay = current.get("config") if isinstance(current.get("config"), dict) else {}
+    current_raw = reg.get("current")
+    current = current_raw if isinstance(current_raw, dict) else {}
+    overlay_raw = current.get("config")
+    overlay = overlay_raw if isinstance(overlay_raw, dict) else {}
 
     eff = dict(base)
     eff.update(overlay)

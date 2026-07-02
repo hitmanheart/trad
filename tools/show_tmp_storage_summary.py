@@ -41,11 +41,36 @@ def _walk_size_and_files(path: Path) -> tuple[int, int]:
     return int(total_bytes), int(total_files)
 
 
+def _as_int(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return 0
+    return 0
+
+
+def _as_float(value: object) -> float:
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return 0.0
+    return 0.0
+
+
 def _format_bytes(size_bytes: object) -> str:
-    try:
-        value = float(size_bytes or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        value = 0.0
+    value = _as_float(size_bytes)
     units = ["B", "KB", "MB", "GB", "TB"]
     unit_index = 0
     while value >= 1024.0 and unit_index < len(units) - 1:
@@ -94,19 +119,19 @@ def _collect_rows(tmp_root: Path, *, max_depth: int) -> list[JsonDict]:
                     "file_count": int(child_files),
                 }
             )
-    rows.sort(key=lambda row: (int(row.get("depth") or 0), -int(row.get("size_bytes") or 0), str(row.get("path") or "")))
+    rows.sort(key=lambda row: (_as_int(row.get("depth")), -_as_int(row.get("size_bytes")), str(row.get("path") or "")))
     return rows
 
 
 def _build_payload(tmp_root: Path, *, max_depth: int) -> JsonDict:
     rows = _collect_rows(tmp_root, max_depth=max_depth)
-    total_bytes = sum(int(row.get("size_bytes") or 0) for row in rows if int(row.get("depth") or 0) == 1)
-    total_files = sum(int(row.get("file_count") or 0) for row in rows if int(row.get("depth") or 0) == 1)
+    total_bytes = sum(_as_int(row.get("size_bytes")) for row in rows if _as_int(row.get("depth")) == 1)
+    total_files = sum(_as_int(row.get("file_count")) for row in rows if _as_int(row.get("depth")) == 1)
     return {
         "facts_only": True,
         "tmp_root": str(tmp_root.as_posix()),
         "summary": {
-            "dir_count_level1": int(sum(1 for row in rows if int(row.get("depth") or 0) == 1)),
+            "dir_count_level1": int(sum(1 for row in rows if _as_int(row.get("depth")) == 1)),
             "total_size_bytes_level1": int(total_bytes),
             "total_file_count_level1": int(total_files),
         },
@@ -119,20 +144,23 @@ def _print_text(payload: JsonDict) -> None:
     summary = _as_dict(payload.get("summary"))
     print(
         "tmp_summary:"
-        f" level1_dirs={int(summary.get('dir_count_level1') or 0)}"
+        f" level1_dirs={_as_int(summary.get('dir_count_level1'))}"
         f" total_size={_format_bytes(summary.get('total_size_bytes_level1') or 0)}"
-        f" total_files={int(summary.get('total_file_count_level1') or 0)}"
+        f" total_files={_as_int(summary.get('total_file_count_level1'))}"
     )
-    for row in list(payload.get("rows") or []):
+    rows = payload.get("rows")
+    if not isinstance(rows, list):
+        rows = []
+    for row in rows:
         if not isinstance(row, dict):
             continue
-        depth = int(row.get("depth") or 0)
+        depth = _as_int(row.get("depth"))
         indent = "  " if depth == 2 else ""
         print(
             f"{indent}tmp[{str(row.get('name') or '')}]:"
             f" path={str(row.get('path') or '')}"
             f" size={_format_bytes(row.get('size_bytes') or 0)}"
-            f" files={int(row.get('file_count') or 0)}"
+            f" files={_as_int(row.get('file_count'))}"
         )
 
 

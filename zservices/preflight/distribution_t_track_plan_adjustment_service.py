@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from share.contracts.distribution_risk_contracts import (
+    DistributionAdjustmentStatus,
     DistributionPlanAdjustment,
     DistributionRiskFact,
 )
@@ -34,6 +35,7 @@ from zservices.preflight.distribution_risk_shared_loader import (
 from zservices.trading.contracts.trading_plan_contracts import TradingPlanArtifact
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_BASELINE_PLAN_FILE,
+    FORMAL_DEFAULT_PLAN_FILE,
     FORMAL_FINAL_PLAN_FILE,
     resolve_workflow_visible_formal_team_plan_path,
 )
@@ -61,9 +63,15 @@ def _coerce_float(value: object, *, default: float = 0.0) -> float:
     try:
         if value is None or value == "":
             return float(default)
-        return float(value)
+        if isinstance(value, int | float | str):
+            return float(value)
+        return float(default)
     except (TypeError, ValueError, OverflowError):
         return float(default)
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _dedup_keep_order(values: list[str]) -> list[str]:
@@ -93,6 +101,9 @@ def _resolve_baseline_paths(plan_dir: Path) -> tuple[Path | None, Path | None]:
     baseline = plan_dir / FORMAL_BASELINE_PLAN_FILE
     visible_formal = resolve_workflow_visible_formal_team_plan_path(plan_dir)
     if visible_formal is None:
+        default_plan = plan_dir / FORMAL_DEFAULT_PLAN_FILE
+        if default_plan.exists():
+            return default_plan, baseline
         return None, baseline
     if visible_formal.name == FORMAL_BASELINE_PLAN_FILE:
         return visible_formal, None
@@ -109,8 +120,8 @@ def _resolve_dragon_tiger_snapshot_status(*, repo_root: Path, trade_date: str) -
     snapshot_path = repo_root / "trad_data" / "unified" / "raw" / "dragon_tiger" / f"{trade_compact}_dragon_tiger.csv"
     cache_path = repo_root / "trad_data" / "metadata" / "dragon_tiger_list" / "cache.json"
     cache_payload = try_read_json(cache_path)
-    cache_meta = cache_payload.get("metadata") if isinstance(cache_payload, dict) and isinstance(cache_payload.get("metadata"), dict) else {}
-    cache_end = normalize_iso_date(((cache_meta.get("date_range") or {}) if isinstance(cache_meta.get("date_range"), dict) else {}).get("end_date"))
+    cache_meta = _as_dict(_as_dict(cache_payload).get("metadata"))
+    cache_end = normalize_iso_date(_as_dict(cache_meta.get("date_range")).get("end_date"))
 
     result: dict[str, Any] = {
         "trade_date": normalize_iso_date(trade_date),
@@ -192,15 +203,17 @@ def _load_fact_map(
         if not explicit_path.is_absolute() and isinstance(repo_root, Path):
             explicit_path = repo_root / explicit_path
         payload = try_read_json(explicit_path)
-        fact_map = payload.get("fact_map") if isinstance(payload, dict) and isinstance(payload.get("fact_map"), dict) else {}
-        return {str(k): dict(v) for k, v in fact_map.items() if isinstance(v, dict)}, explicit_path.as_posix(), payload
+        payload_dict = _as_dict(payload)
+        fact_map = _as_dict(payload_dict.get("fact_map"))
+        return {str(k): dict(v) for k, v in fact_map.items() if isinstance(v, dict)}, explicit_path.as_posix(), payload_dict if payload_dict else None
     payload, path = resolve_runtime_latest_or_history_payload(
         input_root=runtime_root,
         stem="distribution_risk_fact",
         as_of_date=fact_as_of_date,
     )
-    fact_map = payload.get("fact_map") if isinstance(payload, dict) and isinstance(payload.get("fact_map"), dict) else {}
-    return {str(k): dict(v) for k, v in fact_map.items() if isinstance(v, dict)}, path, payload
+    payload_dict = _as_dict(payload)
+    fact_map = _as_dict(payload_dict.get("fact_map"))
+    return {str(k): dict(v) for k, v in fact_map.items() if isinstance(v, dict)}, path, payload_dict if payload_dict else None
 
 
 def _freeze_distribution_risk_fact_snapshot(
@@ -546,11 +559,8 @@ def generate_distribution_t_track_plan_adjustment(
     boundary_flags = _build_runtime_boundary_flags(resolved_usage_boundary)
     baseline_source_path, baseline_copy_path = _resolve_baseline_paths(plan_dir)
     baseline_plan = _load_plan(baseline_source_path)
-    baseline_plan_path = (
-        (baseline_copy_path or baseline_source_path).as_posix()
-        if baseline_copy_path is not None or baseline_source_path is not None
-        else ""
-    )
+    baseline_effective_path = baseline_copy_path or baseline_source_path
+    baseline_plan_path = baseline_effective_path.as_posix() if baseline_effective_path is not None else ""
     final_plan_path = (plan_dir / FORMAL_FINAL_PLAN_FILE).as_posix()
     adopted_formal_plan_path = baseline_plan_path
     adjustment_last = runtime_root_path / "distribution_plan_adjustment_last.json"
@@ -575,7 +585,6 @@ def generate_distribution_t_track_plan_adjustment(
         explicit_fact_path=distribution_risk_fact_path,
         repo_root=repo_root_path,
     )
-    watch_symbols = _resolve_watch_symbols(baseline_plan=baseline_plan, watch_list_symbols=watch_list_symbols)
     fact_snapshot_path = ""
 
     if not isinstance(baseline_plan, dict):
@@ -650,6 +659,8 @@ def generate_distribution_t_track_plan_adjustment(
             safe_write_json(adjustment_hist_dir / f"{plan_date or 'unknown'}__{history_stamp}.json", payload)
             prune_history(adjustment_hist_dir, int(history_keep))
         return payload
+
+    watch_symbols = _resolve_watch_symbols(baseline_plan=baseline_plan, watch_list_symbols=watch_list_symbols)
 
     if write and baseline_copy_path is not None and not baseline_copy_path.exists():
         safe_write_json(baseline_copy_path, baseline_plan)
@@ -742,7 +753,11 @@ def generate_distribution_t_track_plan_adjustment(
     no_adjustment_diagnostics = dict(summary.get("no_adjustment_diagnostics") or {})
     changed = bool(adjusted_symbols)
     contract_issues = _attach_contract_validation(final_plan)
-    adjustment_status = "final_applied_formal" if resolved_usage_boundary == "formal_active" else "final_generated_research_only"
+    adjustment_status: DistributionAdjustmentStatus = (
+        "final_applied_formal"
+        if resolved_usage_boundary == "formal_active"
+        else "final_generated_research_only"
+    )
     written_final_plan_path = final_plan_path if changed else ""
     effective_adopted_formal_plan_path = (
         final_plan_path if resolved_usage_boundary == "formal_active" and changed else baseline_plan_path

@@ -26,6 +26,16 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_dict_list(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
 def _display_runtime_path(path: Path) -> str:
     for idx, part in enumerate(path.parts):
         if str(part) == "runtime_data":
@@ -62,15 +72,11 @@ def load_structure_intent_live_latest(*, input_root: Path = DEFAULT_INPUT_ROOT) 
             "symbol_readout_map": {},
             "score_rows": {},
         }
-    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-    windows = results.get("windows") if isinstance(results.get("windows"), list) else []
-    score_acceptance = (
-        results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
-    )
-    score_rows = (
-        score_acceptance.get("score_rows") if isinstance(score_acceptance.get("score_rows"), dict) else {}
-    )
-    latest_window = windows[-1] if windows and isinstance(windows[-1], dict) else {}
+    results = _as_dict(payload.get("results"))
+    windows = _as_dict_list(results.get("windows"))
+    score_acceptance = _as_dict(results.get("score_acceptance_read"))
+    score_rows = _as_dict(score_acceptance.get("score_rows"))
+    latest_window = windows[-1] if windows else {}
     if not latest_window:
         return {
             "status": str(payload.get("status") or ("ready" if score_rows else "degraded")),
@@ -89,11 +95,7 @@ def load_structure_intent_live_latest(*, input_root: Path = DEFAULT_INPUT_ROOT) 
             "symbol_readout_map": {},
             "score_rows": {str(key): dict(value) for key, value in score_rows.items() if isinstance(value, dict)},
         }
-    symbol_map = (
-        latest_window.get("symbol_readout_map")
-        if isinstance(latest_window.get("symbol_readout_map"), dict)
-        else {}
-    )
+    symbol_map = _as_dict(latest_window.get("symbol_readout_map"))
     return {
         "status": str(latest_window.get("status") or payload.get("status") or ("ready" if symbol_map else "degraded")),
         "reason": "" if symbol_map else "structure_intent_fullscope_symbol_readout_map_missing",

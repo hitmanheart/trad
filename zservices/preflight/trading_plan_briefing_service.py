@@ -95,6 +95,16 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_dict_list(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
 def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
     if as_of_date:
         return str(as_of_date)
@@ -149,9 +159,9 @@ def generate_trading_plan_briefing_report(
     formal_plan_desc = describe_workflow_plan_file(formal_plan_path.name)
     governed_plan_desc = describe_workflow_plan_file(governed_plan_path.name)
 
-    trading_plan = formal_plan.get("trading_plan") if isinstance(formal_plan.get("trading_plan"), dict) else {}
-    diagnostics = formal_plan.get("diagnostics") if isinstance(formal_plan.get("diagnostics"), dict) else {}
-    orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+    trading_plan = _as_dict(formal_plan.get("trading_plan"))
+    diagnostics = _as_dict(formal_plan.get("diagnostics"))
+    orders = _as_dict_list(trading_plan.get("orders"))
     selection_snapshot = _load_selection_snapshot(resolved_as_of)
     regime_hint, regime_hint_path = _load_runtime_artifact_snapshot(
         relative_last_path=Path("market_env_regime_similarity_last.json"),

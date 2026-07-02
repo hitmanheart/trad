@@ -45,6 +45,18 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _safe_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _dict_rows(value: object) -> list[dict[str, Any]]:
+    return [row for row in _safe_list(value) if isinstance(row, dict)]
+
+
 def _is_path_equal_or_under(path: Path, root: Path) -> bool:
     try:
         path.relative_to(root)
@@ -112,30 +124,24 @@ def _normalize_round1_replay_mode(round1_replay_mode: str | None) -> str:
 
 
 def _build_paper_diagnostics_summary(paper_payload: dict[str, Any]) -> dict[str, Any]:
-    inputs = paper_payload.get("inputs") if isinstance(paper_payload.get("inputs"), dict) else {}
-    result = paper_payload.get("result") if isinstance(paper_payload.get("result"), dict) else {}
-    execution = (
-        result.get("execution_diagnostics")
-        if isinstance(result.get("execution_diagnostics"), dict)
-        else {}
-    )
-    portfolio_history = result.get("portfolio_history") if isinstance(result.get("portfolio_history"), list) else []
-    trade_history = result.get("trade_history") if isinstance(result.get("trade_history"), list) else []
-    order_history = result.get("order_history") if isinstance(result.get("order_history"), list) else []
-    signals_window = execution.get("signals_window") if isinstance(execution.get("signals_window"), dict) else {}
-    signals_last_day = execution.get("signals_last_day") if isinstance(execution.get("signals_last_day"), dict) else {}
-    cash_utilization = (
-        execution.get("cash_utilization") if isinstance(execution.get("cash_utilization"), dict) else {}
-    )
-    plan_coverage = execution.get("plan_coverage") if isinstance(execution.get("plan_coverage"), dict) else {}
+    inputs = _safe_dict(paper_payload.get("inputs"))
+    result = _safe_dict(paper_payload.get("result"))
+    execution = _safe_dict(result.get("execution_diagnostics"))
+    portfolio_history = _dict_rows(result.get("portfolio_history"))
+    trade_history = _dict_rows(result.get("trade_history"))
+    order_history = _dict_rows(result.get("order_history"))
+    signals_window = _safe_dict(execution.get("signals_window"))
+    signals_last_day = _safe_dict(execution.get("signals_last_day"))
+    cash_utilization = _safe_dict(execution.get("cash_utilization"))
+    plan_coverage = _safe_dict(execution.get("plan_coverage"))
     portfolio_positions_nonzero_days = 0
     for row in portfolio_history:
         if not isinstance(row, dict):
             continue
-        positions = row.get("positions") if isinstance(row.get("positions"), dict) else {}
-        if any(float(qty or 0.0) > 0.0 for qty in positions.values()):
+        positions = _safe_dict(row.get("positions"))
+        if any(_safe_float(qty, 0.0) > 0.0 for qty in positions.values()):
             portfolio_positions_nonzero_days += 1
-    hints = execution.get("hints") if isinstance(execution.get("hints"), list) else []
+    hints = _safe_list(execution.get("hints"))
     root_cause_tags: list[str] = []
     if int(len(trade_history)) == 0:
         root_cause_tags.append("trade_history_empty")
@@ -183,6 +189,8 @@ def _build_paper_diagnostics_summary(paper_payload: dict[str, Any]) -> dict[str,
 def _safe_float(value: object, default: float = 0.0) -> float:
     try:
         if value in {None, ""}:
+            return float(default)
+        if not isinstance(value, str | bytes | bytearray | int | float):
             return float(default)
         return float(value)
     except (TypeError, ValueError):
@@ -353,7 +361,7 @@ def build_isolated_account_snapshots_from_portfolio_history(
             seat_cash_mode = "formal_named_seed_from_cash_v1"
         seat_reserved_cash_by_id = {seat_id: 0.0 for seat_id in seat_cash_by_id}
         seat_deployable_cash_by_id = {seat_id: float(value) for seat_id, value in seat_cash_by_id.items()}
-        positions_raw = row.get("positions") if isinstance(row.get("positions"), dict) else {}
+        positions_raw = _safe_dict(row.get("positions"))
         positions: dict[str, Any] = {}
         for symbol, qty in positions_raw.items():
             symbol_text = str(symbol or "").strip()
@@ -525,7 +533,8 @@ def run_held_action_replay_sandbox(
         trace_id=f"{normalized_trace_id}__round1",
     )
 
-    round1_plan_root = Path(str((round1.get("results") or {}).get("effective_plan_root") or "")).resolve()
+    round1_results = _safe_dict(round1.get("results"))
+    round1_plan_root = Path(str(round1_results.get("effective_plan_root") or "")).resolve()
     paper_payload = generate_paper_trading_last_report(
         plan_root=str(round1_plan_root),
         trader_type=str(paper_trader_type_resolved),
@@ -540,18 +549,12 @@ def run_held_action_replay_sandbox(
     paper_history_path = paper_dir / f"{str(end_date)}_{normalized_trace_id}_paper_trading.json"
     _safe_write_json(paper_history_path, paper_payload)
 
-    portfolio_history = (
-        (((paper_payload.get("result") or {}).get("portfolio_history")))
-        if isinstance((paper_payload.get("result") or {}).get("portfolio_history"), list)
-        else []
-    )
+    paper_result = _safe_dict(paper_payload.get("result"))
+    portfolio_history = _dict_rows(paper_result.get("portfolio_history"))
+    order_history = _dict_rows(paper_result.get("order_history"))
     snapshots = build_isolated_account_snapshots_from_portfolio_history(
         portfolio_history=portfolio_history,
-        order_history=(
-            (((paper_payload.get("result") or {}).get("order_history")))
-            if isinstance((paper_payload.get("result") or {}).get("order_history"), list)
-            else []
-        ),
+        order_history=order_history,
         snapshot_root=snapshots_dir,
         trace_id=normalized_trace_id,
         paper_payload_path=paper_payload_path.as_posix(),
@@ -579,7 +582,8 @@ def run_held_action_replay_sandbox(
             "opportunistic_research_candidate_a": bool(enable_opportunistic_research_candidate_a),
         },
     )
-    round2_plan_root = Path(str((round2.get("results") or {}).get("effective_plan_root") or "")).resolve()
+    round2_results = _safe_dict(round2.get("results"))
+    round2_plan_root = Path(str(round2_results.get("effective_plan_root") or "")).resolve()
 
     evidence_output_root = round2_dir / "evidence"
     evidence = generate_held_action_formal_candidate_evidence(
@@ -597,6 +601,7 @@ def run_held_action_replay_sandbox(
         write=True,
         example_limit=int(example_limit),
     )
+    evidence_artifacts = _safe_dict(evidence.get("artifacts"))
     paper_summary = _build_paper_diagnostics_summary(paper_payload)
 
     payload = {
@@ -627,7 +632,7 @@ def run_held_action_replay_sandbox(
             "paper_history_path": paper_history_path.as_posix(),
             "account_snapshot_root": snapshots_dir.as_posix(),
             "round2_plan_root": round2_plan_root.as_posix(),
-            "evidence_last_path": str((evidence.get("artifacts") or {}).get("last_path") or ""),
+            "evidence_last_path": str(evidence_artifacts.get("last_path") or ""),
         },
         "round1": round1,
         "paper_trading": {

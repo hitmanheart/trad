@@ -19,6 +19,14 @@ from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
 
+def _safe_dict(raw: object) -> dict[str, Any]:
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _safe_list(raw: object) -> list[object]:
+    return list(raw) if isinstance(raw, list) else []
+
+
 @dataclass(frozen=True)
 class TeamAccountExposurePaths:
     base_dir: Path
@@ -42,7 +50,7 @@ class TeamAccountExposurePaths:
 def _resolve_paths_from_account_config(account_config: object | None) -> TeamAccountExposurePaths:
     if not isinstance(account_config, dict):
         return TeamAccountExposurePaths.default()
-    seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
+    seat_ledger_meta = _safe_dict(account_config.get("seat_ledger"))
     raw_path = str(seat_ledger_meta.get("path") or "").strip()
     if not raw_path:
         return TeamAccountExposurePaths.default()
@@ -98,7 +106,7 @@ def _normalize_yyyymmdd(value: str | None) -> str | None:
 def _load_seat_ledger(account_config: object) -> tuple[dict[str, Any], str | None]:
     if not isinstance(account_config, dict):
         return {}, None
-    seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
+    seat_ledger_meta = _safe_dict(account_config.get("seat_ledger"))
     raw_path = str(seat_ledger_meta.get("path") or "").strip()
     if not raw_path:
         return {}, None
@@ -109,7 +117,7 @@ def _load_seat_ledger(account_config: object) -> tuple[dict[str, Any], str | Non
 def _collect_used_symbols(account_config: object, signals_list: list[dict[str, Any]] | None) -> tuple[list[str], list[str], list[str]]:
     current_symbols = []
     if isinstance(account_config, dict):
-        positions = account_config.get("positions") if isinstance(account_config.get("positions"), dict) else {}
+        positions = _safe_dict(account_config.get("positions"))
         current_symbols = [str(sym) for sym in positions.keys() if str(sym)]
     signal_symbols = []
     for row in signals_list or []:
@@ -161,7 +169,7 @@ def _load_theme_membership_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFram
 
 
 def _build_same_symbol_exposure(*, seat_ledger: dict[str, Any], signals_list: list[dict[str, Any]] | None) -> dict[str, Any]:
-    symbol_ownership = seat_ledger.get("symbol_ownership") if isinstance(seat_ledger.get("symbol_ownership"), dict) else {}
+    symbol_ownership = _safe_dict(seat_ledger.get("symbol_ownership"))
     by_symbol: dict[str, Any] = {}
     multi_seat_symbols: list[str] = []
     for symbol, owner_map_raw in symbol_ownership.items():
@@ -196,7 +204,7 @@ def _build_same_symbol_exposure(*, seat_ledger: dict[str, Any], signals_list: li
         owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
         if owner:
             owners.append(owner)
-        supporting = row.get("supporting_traders") if isinstance(row.get("supporting_traders"), list) else []
+        supporting = _safe_list(row.get("supporting_traders"))
         for seat in supporting:
             seat_id = str(seat or "").strip()
             if seat_id:

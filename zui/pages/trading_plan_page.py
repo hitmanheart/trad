@@ -942,6 +942,42 @@ def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, 
     return _impl(full_plan)
 
 
+def _build_formal_plan_status_for_as_of_date(
+    *,
+    plan_root: Path,
+    as_of_date: str,
+) -> dict[str, Any]:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+        _build_formal_plan_status_for_as_of_date as _impl,
+    )
+
+    return _impl(plan_root=plan_root, as_of_date=as_of_date)
+
+
+def export_trading_plan_as_csv(full_plan: dict[str, Any]) -> str:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_exporters import (
+        export_trading_plan_as_csv as _impl,
+    )
+
+    return _impl(full_plan)
+
+
+def _get_learning_intent_source_labels() -> dict[str, str]:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
+        _LEARNING_INTENT_SOURCE_LABELS as _labels,
+    )
+
+    return dict(_labels)
+
+
+def _humanize_position_sizing_mode(value: object, *, formal_boundary: dict[str, Any] | None = None) -> str:
+    return _call_trading_plan_evidence_renderer(
+        "_humanize_position_sizing_mode",
+        value,
+        formal_boundary=formal_boundary,
+    )
+
+
 def _refresh_view_plan_if_stale(view_plan: dict[str, Any]) -> dict[str, Any]:
     """对 session 中旧的 current_plan 做一次轻量刷新，避免继续展示空 portfolio。"""
     if not isinstance(view_plan, dict):

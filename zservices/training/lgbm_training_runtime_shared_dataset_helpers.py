@@ -166,10 +166,12 @@ def _load_paired_control_baseline_bundle(
                 or manifest.get("stock_selection_quality_snapshot_path")
             ),
         )
+        if quality_path is None:
+            continue
         quality_payload = _safe_read_json_dict(quality_path)
         if not isinstance(quality_payload, dict):
             continue
-        candidates.append((float(path.stat().st_mtime), path, manifest, quality_payload, Path(quality_path)))
+        candidates.append((float(path.stat().st_mtime), path, manifest, quality_payload, quality_path))
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0], reverse=True)
@@ -185,8 +187,9 @@ def _load_paired_control_baseline_bundle(
 def _quality_snapshot_payload_dict(snapshot: object) -> dict[str, Any]:
     to_dict = getattr(snapshot, "to_dict", None)
     if callable(to_dict):
-        return dict(to_dict())
-    return dict(snapshot or {})
+        payload = to_dict()
+        return dict(payload) if isinstance(payload, dict) else {}
+    return dict(snapshot) if isinstance(snapshot, dict) else {}
 
 
 def _merge_quality_snapshot_metadata(
@@ -365,11 +368,20 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
     if not cached_feature_cols or any(str(col) not in feature_index for col in requested_feature_cols):
         return None
     feature_indices = [int(feature_index[str(col)]) for col in requested_feature_cols]
-    parts_x = cached_parts.get("parts_X") if isinstance(cached_parts.get("parts_X"), dict) else {}
-    group_symbols = cached_parts.get("group_symbols") if isinstance(cached_parts.get("group_symbols"), dict) else {}
-    group_as_of_dates = cached_parts.get("group_as_of_dates") if isinstance(cached_parts.get("group_as_of_dates"), dict) else {}
-    future_return_parts = cached_parts.get("future_return_parts") if isinstance(cached_parts.get("future_return_parts"), dict) else {}
-    future_max_drawdown_parts = cached_parts.get("future_max_drawdown_parts") if isinstance(cached_parts.get("future_max_drawdown_parts"), dict) else {}
+    parts_x_value = cached_parts.get("parts_X")
+    parts_x: dict[str, Any] = parts_x_value if isinstance(parts_x_value, dict) else {}
+    group_symbols_value = cached_parts.get("group_symbols")
+    group_symbols: dict[str, Any] = group_symbols_value if isinstance(group_symbols_value, dict) else {}
+    group_as_of_dates_value = cached_parts.get("group_as_of_dates")
+    group_as_of_dates: dict[str, Any] = group_as_of_dates_value if isinstance(group_as_of_dates_value, dict) else {}
+    future_return_parts_value = cached_parts.get("future_return_parts")
+    future_return_parts: dict[str, Any] = (
+        future_return_parts_value if isinstance(future_return_parts_value, dict) else {}
+    )
+    future_max_drawdown_parts_value = cached_parts.get("future_max_drawdown_parts")
+    future_max_drawdown_parts: dict[str, Any] = (
+        future_max_drawdown_parts_value if isinstance(future_max_drawdown_parts_value, dict) else {}
+    )
     if not parts_x or not group_symbols or not future_return_parts or not future_max_drawdown_parts:
         return None
     industry_by_symbol = dict(cached_stats.get("industry_by_symbol") or {})
@@ -395,10 +407,12 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
         "industry_by_symbol": dict(industry_by_symbol),
         "label_distribution_by_split": {},
     }
-    new_stats["config"]["feature_set_version"] = str(getattr(cfg, "feature_set_version", "") or "")
-    new_stats["config"]["label_family"] = str(getattr(cfg, "label_family", "") or "")
-    new_stats["config"]["label_version"] = str(getattr(cfg, "label_version", "") or "")
-    new_stats["config"]["industry_neutral_label"] = bool(getattr(cfg, "industry_neutral_label", False))
+    new_config = new_stats["config"] if isinstance(new_stats["config"], dict) else {}
+    new_config["feature_set_version"] = str(getattr(cfg, "feature_set_version", "") or "")
+    new_config["label_family"] = str(getattr(cfg, "label_family", "") or "")
+    new_config["label_version"] = str(getattr(cfg, "label_version", "") or "")
+    new_config["industry_neutral_label"] = bool(getattr(cfg, "industry_neutral_label", False))
+    new_stats["config"] = new_config
     label_values_by_split: dict[str, list[float]] = {"train": [], "val": [], "test": []}
     for split in ("train", "val", "test"):
         split_groups = list(parts_x.get(split) or [])
@@ -419,7 +433,7 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
             kept_indices: list[int] = []
             raw_labels: list[float] = []
             for row_index, _symbol in enumerate(symbols):
-                future_returns_by_horizon: dict[str, float] = {}
+                future_returns_by_horizon: dict[str | int, float] = {}
                 for horizon_key, horizon_groups in dict(split_future or {}).items():
                     horizon_list = list(horizon_groups or [])
                     if group_index >= len(horizon_list):
@@ -428,7 +442,7 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
                         future_returns_by_horizon[str(horizon_key)] = float(np.asarray(horizon_list[group_index], dtype=float)[row_index])
                     except (IndexError, TypeError, ValueError, OverflowError):
                         future_returns_by_horizon[str(horizon_key)] = float("nan")
-                future_max_drawdowns_by_horizon: dict[str, float] = {}
+                future_max_drawdowns_by_horizon: dict[str | int, float] = {}
                 for horizon_key, horizon_groups in dict(split_dd or {}).items():
                     horizon_list = list(horizon_groups or [])
                     if group_index >= len(horizon_list):
@@ -516,7 +530,8 @@ def _shared_dataset_cache_payload_compatible_except_features(
 
 def _extract_shared_dataset_phase_call_count(*, stats: dict[str, Any] | None, phase_name: str) -> int:
     payload = dict(stats or {})
-    profile = payload.get("shared_dataset_build_profile") if isinstance(payload.get("shared_dataset_build_profile"), dict) else {}
+    profile_value = payload.get("shared_dataset_build_profile")
+    profile: dict[str, Any] = profile_value if isinstance(profile_value, dict) else {}
     rows = list(profile.get("phase_rows") or [])
     for row in rows:
         if not isinstance(row, dict):

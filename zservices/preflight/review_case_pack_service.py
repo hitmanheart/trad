@@ -285,6 +285,23 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _as_float(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, int | float | str):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def _build_focus_targets_from_formal_plan(
     *,
     plan_payload: dict[str, Any] | None,
@@ -292,9 +309,9 @@ def _build_focus_targets_from_formal_plan(
 ) -> list[dict[str, Any]]:
     if not isinstance(plan_payload, dict):
         return []
-    signals = plan_payload.get("signals") if isinstance(plan_payload.get("signals"), list) else []
-    trading_plan = plan_payload.get("trading_plan") if isinstance(plan_payload.get("trading_plan"), dict) else {}
-    orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+    signals = _as_list(plan_payload.get("signals"))
+    trading_plan = _as_dict(plan_payload.get("trading_plan"))
+    orders = _as_list(trading_plan.get("orders"))
 
     order_by_symbol: dict[str, dict[str, Any]] = {}
     for row in orders:
@@ -311,30 +328,21 @@ def _build_focus_targets_from_formal_plan(
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
             continue
-        try:
-            target_position = float(row.get("target_position") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            target_position = 0.0
+        target_position = _as_float(row.get("target_position"))
         if target_position <= 0.0:
             continue
         action_text = str(row.get("signal_action") or "").strip().lower()
         if action_text == "sell":
             continue
-        try:
-            team_score = float(row.get("team_score") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            team_score = 0.0
-        try:
-            confidence = float(row.get("confidence") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            confidence = 0.0
-        order_row = order_by_symbol.get(symbol) if isinstance(order_by_symbol.get(symbol), dict) else {}
+        team_score = _as_float(row.get("team_score"))
+        confidence = _as_float(row.get("confidence"))
+        order_row = _as_dict(order_by_symbol.get(symbol))
         candidates.append(
             {
                 "symbol": symbol,
                 "owner_trader": str(row.get("owner_trader") or order_row.get("owner_trader") or ""),
-                "source_traders": list(row.get("source_traders") or []) if isinstance(row.get("source_traders"), list) else [],
-                "consensus_count": int(len(row.get("source_traders") or [])) if isinstance(row.get("source_traders"), list) else 0,
+                "source_traders": _as_list(row.get("source_traders")),
+                "consensus_count": int(len(_as_list(row.get("source_traders")))),
                 "target_position": float(target_position),
                 "team_score": float(team_score),
                 "confidence": float(confidence),
@@ -356,14 +364,11 @@ def _build_focus_targets_from_formal_plan(
 
 
 def _build_upstream_selection_repair_priority_summary(rootcause: dict[str, Any] | None) -> dict[str, Any]:
-    quality_section = rootcause.get("quality_section") if isinstance(rootcause, dict) and isinstance(rootcause.get("quality_section"), dict) else {}
-    priority = (
-        quality_section.get("upstream_selection_repair_priority")
-        if isinstance(quality_section.get("upstream_selection_repair_priority"), dict)
-        else {}
-    )
+    rootcause_payload = _as_dict(rootcause)
+    quality_section = _as_dict(rootcause_payload.get("quality_section"))
+    priority = _as_dict(quality_section.get("upstream_selection_repair_priority"))
     if priority:
-        rows = priority.get("priority_rows") if isinstance(priority.get("priority_rows"), list) else []
+        rows = _as_list(priority.get("priority_rows"))
         return {
             "status": str(priority.get("status") or "ready"),
             "summary_line": str(priority.get("summary_line") or ""),
@@ -647,42 +652,17 @@ def _build_governance_market_env_summary(
     weekly_governance: dict[str, Any] | None,
     market_env_validation: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    weekly_results = (
-        weekly_governance.get("results")
-        if isinstance(weekly_governance, dict) and isinstance(weekly_governance.get("results"), dict)
-        else {}
+    weekly_payload = _as_dict(weekly_governance)
+    market_env_payload = _as_dict(market_env_validation)
+    weekly_results = _as_dict(weekly_payload.get("results"))
+    weekly_validation = _as_dict(weekly_results.get("market_env_validation"))
+    validation_summary = _as_dict(weekly_validation.get("summary"))
+    validation_inputs = _as_dict(market_env_payload.get("inputs"))
+    market_breadth_crosscheck = _as_dict(weekly_results.get("market_breadth_crosscheck")) or _as_dict(
+        market_env_payload.get("market_breadth_confirmation")
     )
-    validation_summary = (
-        (weekly_results.get("market_env_validation") or {}).get("summary")
-        if isinstance(weekly_results.get("market_env_validation"), dict)
-        and isinstance((weekly_results.get("market_env_validation") or {}).get("summary"), dict)
-        else {}
-    )
-    validation_inputs = (
-        market_env_validation.get("inputs")
-        if isinstance(market_env_validation, dict) and isinstance(market_env_validation.get("inputs"), dict)
-        else {}
-    )
-    market_breadth_crosscheck = (
-        weekly_results.get("market_breadth_crosscheck")
-        if isinstance(weekly_results.get("market_breadth_crosscheck"), dict)
-        else (
-            market_env_validation.get("market_breadth_confirmation")
-            if isinstance(market_env_validation, dict)
-            and isinstance(market_env_validation.get("market_breadth_confirmation"), dict)
-            else {}
-        )
-    )
-    stable_env_shadow_summary = (
-        weekly_results.get("stable_env_shadow_summary")
-        if isinstance(weekly_results.get("stable_env_shadow_summary"), dict)
-        else {}
-    )
-    feature_contract = (
-        validation_inputs.get("feature_contract")
-        if isinstance(validation_inputs.get("feature_contract"), dict)
-        else {}
-    )
+    stable_env_shadow_summary = _as_dict(weekly_results.get("stable_env_shadow_summary"))
+    feature_contract = _as_dict(validation_inputs.get("feature_contract"))
     if not validation_summary and not feature_contract:
         return {}
     return {
@@ -699,9 +679,8 @@ def _build_governance_market_env_summary(
         ),
         "daily_facts_pointer_path": str(validation_inputs.get("daily_facts_pointer_path") or ""),
         "generated_at_utc": str(
-            market_env_validation.get("generated_at_utc")
-            if isinstance(market_env_validation, dict)
-            else ""
+            market_env_payload.get("generated_at_utc")
+            or ""
         ),
         "metrics": {
             "semantic_agreement_rate_mean": validation_summary.get("semantic_agreement_rate_mean"),
@@ -714,8 +693,8 @@ def _build_governance_market_env_summary(
             "confidence_underconfidence_rate_mean": validation_summary.get("confidence_underconfidence_rate_mean"),
             "multi_index_divergence_rate_mean": validation_summary.get("multi_index_divergence_rate_mean"),
         },
-        "market_breadth_crosscheck": dict(market_breadth_crosscheck),
-        "stable_env_shadow_summary": dict(stable_env_shadow_summary),
+        "market_breadth_crosscheck": market_breadth_crosscheck,
+        "stable_env_shadow_summary": stable_env_shadow_summary,
     }
 
 
@@ -761,15 +740,15 @@ def _pick_preferred_horizon(results: dict[str, Any]) -> int:
 
 
 def _summarize_offline_eval(offline_eval: dict[str, Any]) -> dict[str, Any]:
-    results = offline_eval.get("results") if isinstance(offline_eval.get("results"), dict) else {}
+    results = _as_dict(offline_eval.get("results"))
     preferred_horizon = _pick_preferred_horizon(results)
     per_trader: dict[str, Any] = {}
     for key, value in results.items():
         if not isinstance(value, dict) or not str(key).endswith(f"__{preferred_horizon}"):
             continue
         trader = str(value.get("trader_type") or str(key).split("__")[0])
-        candidate_governed = value.get("candidate_governed") if isinstance(value.get("candidate_governed"), dict) else {}
-        candidate = value.get("candidate") if isinstance(value.get("candidate"), dict) else {}
+        candidate_governed = _as_dict(value.get("candidate_governed"))
+        candidate = _as_dict(value.get("candidate"))
         per_trader[trader] = {
             "plan_coverage_ratio": value.get("plan_coverage_ratio"),
             "candidate_total_return": candidate.get("total_return"),
@@ -806,24 +785,21 @@ def _build_hypotheses(
             }
         )
     risk_block_evidence: list[str] = []
-    risk_hard_limits = diagnostics.get("risk_hard_limits") if isinstance(diagnostics.get("risk_hard_limits"), dict) else {}
+    risk_hard_limits = _as_dict(diagnostics.get("risk_hard_limits"))
     risk_hard_limits_status = str(risk_hard_limits.get("status") or "").strip().lower()
     if risk_hard_limits_status and risk_hard_limits_status != "ok":
         risk_block_evidence.append(f"diagnostics.risk_hard_limits.status={risk_hard_limits_status}")
     trade_gate_reason = str(trade_gate.get("reason") or "").strip()
     if trade_gate_reason and ("risk_hard_limits" in trade_gate_reason or "risk_block" in trade_gate_reason):
         risk_block_evidence.append(f"trade_gate.reason={trade_gate_reason}")
-    seat_state_by_trader = (
-        trader_evidence.get("seat_state_snapshot_summary_by_trader")
-        if isinstance(trader_evidence.get("seat_state_snapshot_summary_by_trader"), dict)
-        else {}
-    )
+    seat_state_by_trader = _as_dict(trader_evidence.get("seat_state_snapshot_summary_by_trader"))
     for seat_id, feedback_row in seat_state_by_trader.items():
         if not isinstance(feedback_row, dict):
             continue
-        constraints = [str(x) for x in list(feedback_row.get("constraints_applied") or []) if str(x)]
+        constraints = [str(x) for x in _as_list(feedback_row.get("constraints_applied")) if str(x)]
+        evidence_source_summary = _as_dict(feedback_row.get("evidence_source_summary"))
         evidence_status = str(
-            (feedback_row.get("evidence_source_summary") or {}).get("risk_hard_limits_status") or ""
+            evidence_source_summary.get("risk_hard_limits_status") or ""
         ).strip().lower()
         if "global_risk_blocked" in constraints or (evidence_status and evidence_status != "ok"):
             risk_block_evidence.append(
@@ -846,7 +822,7 @@ def _build_hypotheses(
                     "evidence": ["trading_plan.orders empty"],
                 }
             )
-    per_trader = offline_eval_summary.get("per_trader") if isinstance(offline_eval_summary.get("per_trader"), dict) else {}
+    per_trader = _as_dict(offline_eval_summary.get("per_trader"))
     negatives = [
         item
         for item in per_trader.values()
@@ -868,9 +844,10 @@ def _build_hypotheses(
                 "evidence": [str(paper_feedback.get("reason") or paper_feedback.get("status") or "paper_feedback_not_ok")],
             }
         )
-    if isinstance(regime_hint, dict) and isinstance(regime_hint.get("similar_days"), list) and regime_hint.get("similar_days"):
-        first = regime_hint["similar_days"][0]
-        if isinstance(first, dict) and float(first.get("probability_market_top1_probability") or 0.0) >= 0.6:
+    similar_days = _as_list(regime_hint.get("similar_days")) if isinstance(regime_hint, dict) else []
+    if similar_days:
+        first = similar_days[0]
+        if isinstance(first, dict) and _as_float(first.get("probability_market_top1_probability")) >= 0.6:
             hypotheses.append(
                 {
                     "code": "similar_history_probability_market_high_confidence",
@@ -882,8 +859,8 @@ def _build_hypotheses(
                 }
             )
     held_report = held_action_score_report if isinstance(held_action_score_report, dict) else {}
-    held_summary = held_report.get("summary") if isinstance(held_report.get("summary"), dict) else {}
-    held_per_trader = held_report.get("per_trader") if isinstance(held_report.get("per_trader"), dict) else {}
+    held_summary = _as_dict(held_report.get("summary"))
+    held_per_trader = _as_dict(held_report.get("per_trader"))
     held_action_count = int(held_summary.get("held_action_count") or 0)
     reduce_exit_count = 0
     keep_add_count = 0
@@ -891,7 +868,7 @@ def _build_hypotheses(
     for trader_type, node in held_per_trader.items():
         if not isinstance(node, dict):
             continue
-        action_counts = node.get("action_hint_counts") if isinstance(node.get("action_hint_counts"), dict) else {}
+        action_counts = _as_dict(node.get("action_hint_counts"))
         reduce_count = int(action_counts.get("reduce") or 0)
         exit_count = int(action_counts.get("exit") or 0)
         keep_count = int(action_counts.get("keep") or 0)
@@ -980,22 +957,19 @@ def generate_review_case_pack_report(
         preferred_root=out_root,
     )
 
-    trading_plan = plan_payload.get("trading_plan") if isinstance(plan_payload.get("trading_plan"), dict) else {}
-    diagnostics = plan_payload.get("diagnostics") if isinstance(plan_payload.get("diagnostics"), dict) else {}
-    trader_evidence = plan_payload.get("trader_evidence") if isinstance(plan_payload.get("trader_evidence"), dict) else {}
-    trade_gate = plan_payload.get("trade_gate") if isinstance(plan_payload.get("trade_gate"), dict) else {}
-    orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+    brief_payload = _as_dict(brief)
+    promotion_evidence_payload = _as_dict(promotion_evidence)
+    paper_feedback_payload = _as_dict(paper_feedback)
+    weekly_governance_payload = _as_dict(weekly_governance)
+    rootcause_payload = _as_dict(rootcause_report)
+    trading_plan = _as_dict(plan_payload.get("trading_plan"))
+    diagnostics = _as_dict(plan_payload.get("diagnostics"))
+    trader_evidence = _as_dict(plan_payload.get("trader_evidence"))
+    trade_gate = _as_dict(plan_payload.get("trade_gate"))
+    orders = _as_list(trading_plan.get("orders"))
     offline_eval_summary = _summarize_offline_eval(offline_eval) if isinstance(offline_eval, dict) else {"status": "missing"}
-    promotion_recommendation = (
-        promotion_evidence.get("recommendation")
-        if isinstance(promotion_evidence, dict) and isinstance(promotion_evidence.get("recommendation"), dict)
-        else {}
-    )
-    weekly_results = (
-        weekly_governance.get("results")
-        if isinstance(weekly_governance, dict) and isinstance(weekly_governance.get("results"), dict)
-        else {}
-    )
+    promotion_recommendation = _as_dict(promotion_evidence_payload.get("recommendation"))
+    weekly_results = _as_dict(weekly_governance_payload.get("results"))
     analysis_appendix_references, analysis_appendix_missing = _build_analysis_appendix_references(preferred_root=out_root)
     distribution_t_track_formal_pre_review = _try_read_runtime_json(
         relative_path=Path("research") / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json",
@@ -1040,11 +1014,7 @@ def generate_review_case_pack_report(
         for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
     }
     upstream_selection_repair_priority_summary = _build_upstream_selection_repair_priority_summary(rootcause_report)
-    rl_closure_readiness = (
-        rootcause_report.get("rl_closure_readiness")
-        if isinstance(rootcause_report, dict) and isinstance(rootcause_report.get("rl_closure_readiness"), dict)
-        else {}
-    )
+    rl_closure_readiness = _as_dict(rootcause_payload.get("rl_closure_readiness"))
     held_action_same_direction_assist = build_same_direction_assist_consumer_summary(
         held_action_formal_candidate_evidence
     )
@@ -1170,10 +1140,10 @@ def generate_review_case_pack_report(
             "formal_team_plan_label": str(plan_desc.get("display_label") or ""),
             "trading_plan_brief_last": (_RUNTIME_ROOT / "trading_plan_brief_last.json").as_posix() if brief else None,
             "market_env_regime_similarity_last": (_RUNTIME_ROOT / "market_env_regime_similarity_last.json").as_posix() if regime_hint else None,
-            "trading_plan_offline_eval_last": (_RUNTIME_ROOT / "trading_plan_offline_eval_last.json").as_posix() if offline_eval else None,
-            "promotion_evidence_last": (_RUNTIME_ROOT / "promotion_evidence_last.json").as_posix() if promotion_evidence else None,
-            "paper_trading_feedback_last": (_RUNTIME_ROOT / "paper_trading_feedback_last.json").as_posix() if paper_feedback else None,
-            "weekly_governance_review_last": (_RUNTIME_ROOT / "weekly_governance_review_last.json").as_posix() if weekly_governance else None,
+            "trading_plan_offline_eval_last": (_RUNTIME_ROOT / "trading_plan_offline_eval_last.json").as_posix() if isinstance(offline_eval, dict) else None,
+            "promotion_evidence_last": (_RUNTIME_ROOT / "promotion_evidence_last.json").as_posix() if isinstance(promotion_evidence, dict) else None,
+            "paper_trading_feedback_last": (_RUNTIME_ROOT / "paper_trading_feedback_last.json").as_posix() if isinstance(paper_feedback, dict) else None,
+            "weekly_governance_review_last": (_RUNTIME_ROOT / "weekly_governance_review_last.json").as_posix() if isinstance(weekly_governance, dict) else None,
             "position_sizing_posterior_last": (
                 (_RUNTIME_ROOT / "position_sizing_posterior_last.json").as_posix()
                 if isinstance(posterior_evidence, dict)
@@ -1268,11 +1238,11 @@ def generate_review_case_pack_report(
         "market_plan_summary": {
             "market_env": diagnostics.get("market_env") if isinstance(diagnostics.get("market_env"), dict) else {},
             "trade_gate": trade_gate,
-            "team_weights": brief.get("team_weights") if isinstance(brief, dict) and isinstance(brief.get("team_weights"), dict) else {},
+            "team_weights": _as_dict(brief_payload.get("team_weights")),
         },
         "selected_targets_summary": {
             "orders_count": int(len(orders)),
-            "orders_summary": brief.get("orders_summary") if isinstance(brief, dict) and isinstance(brief.get("orders_summary"), dict) else {},
+            "orders_summary": _as_dict(brief_payload.get("orders_summary")),
             "focus_targets": _build_focus_targets_from_formal_plan(
                 plan_payload=plan_payload,
                 limit=3,
@@ -1280,12 +1250,12 @@ def generate_review_case_pack_report(
         },
         "realized_outcome_summary": {
             "offline_eval": offline_eval_summary,
-            "paper_feedback": paper_feedback.get("summary") if isinstance(paper_feedback, dict) and isinstance(paper_feedback.get("summary"), dict) else {"status": "missing"},
+            "paper_feedback": _as_dict(paper_feedback_payload.get("summary")) or {"status": "missing"},
         },
         "execution_and_constraint_summary": {
-            "executable_orders": diagnostics.get("executable_orders") if isinstance(diagnostics.get("executable_orders"), dict) else {},
-            "team_account_exposure": diagnostics.get("team_account_exposure") if isinstance(diagnostics.get("team_account_exposure"), dict) else {},
-            "contract_validation": diagnostics.get("contract_validation") if isinstance(diagnostics.get("contract_validation"), dict) else {},
+            "executable_orders": _as_dict(diagnostics.get("executable_orders")),
+            "team_account_exposure": _as_dict(diagnostics.get("team_account_exposure")),
+            "contract_validation": _as_dict(diagnostics.get("contract_validation")),
         },
         "governance_summary": {
             "promotion_recommendation": promotion_recommendation,
@@ -1295,8 +1265,8 @@ def generate_review_case_pack_report(
             ),
             "responsibility_split_summary": build_responsibility_split_summary(),
             "cloud_review_focus_order": build_cloud_review_focus_order(),
-            "weekly_action_items": weekly_results.get("action_items") if isinstance(weekly_results.get("action_items"), list) else [],
-            "trader_style_snapshot": weekly_results.get("trader_style_snapshot") if isinstance(weekly_results.get("trader_style_snapshot"), dict) else {},
+            "weekly_action_items": _as_list(weekly_results.get("action_items")),
+            "trader_style_snapshot": _as_dict(weekly_results.get("trader_style_snapshot")),
             "upstream_selection_repair_priority_summary": upstream_selection_repair_priority_summary,
             "distribution_phase5_gate_review": build_distribution_phase5_gate_review_summary(
                 distribution_phase5_gate_review

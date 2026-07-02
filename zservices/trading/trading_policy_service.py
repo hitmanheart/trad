@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
 
@@ -51,9 +51,21 @@ _FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES = {
 }
 def _safe_float(value: object, default: float) -> float:
     try:
+        if not isinstance(value, (str, bytes, bytearray, int, float)):
+            return float(default)
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return float(default)
+
+
+def _safe_dict(value: object) -> dict[str, Any]:
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+
+
+def _safe_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
 def _safe_str(value: object, default: str = "") -> str:
     if value is None:
         return default
@@ -65,12 +77,25 @@ def _safe_str(value: object, default: str = "") -> str:
     return s if s else default
 def _safe_float_or_none(value: object) -> float | None:
     try:
+        if not isinstance(value, (str, bytes, bytearray, int, float)):
+            return None
         out = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if out != out:
         return None
     return float(out)
+
+
+def _safe_int(value: object, default: int) -> int:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, int, float)):
+            return int(default)
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
 def _canonical_formal_plan_context(value: object) -> str:
     text = _safe_str(value, "team").lower().replace("-", "_").replace(" ", "_")
     return str(_FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES.get(text, ""))
@@ -125,22 +150,14 @@ def _summarize_int_distribution(values: list[int]) -> dict[str, Any]:
         "mean": float(sum(ordered) / len(ordered)),
     }
 def _collect_purchase_lots_from_position_detail(position_detail: dict[str, Any] | None) -> list[dict[str, Any]]:
-    row = position_detail if isinstance(position_detail, dict) else {}
+    row = _safe_dict(position_detail)
     out: list[dict[str, Any]] = []
-    purchase_lots = row.get("purchase_lots") if isinstance(row.get("purchase_lots"), list) else []
+    purchase_lots = _safe_list(row.get("purchase_lots"))
     for lot in purchase_lots:
         if isinstance(lot, dict):
             out.append(dict(lot))
-    current_symbol_position = (
-        row.get("current_symbol_position")
-        if isinstance(row.get("current_symbol_position"), dict)
-        else {}
-    )
-    nested_lots = (
-        current_symbol_position.get("purchase_lots")
-        if isinstance(current_symbol_position.get("purchase_lots"), list)
-        else []
-    )
+    current_symbol_position = _safe_dict(row.get("current_symbol_position"))
+    nested_lots = _safe_list(current_symbol_position.get("purchase_lots"))
     for lot in nested_lots:
         if isinstance(lot, dict):
             out.append(dict(lot))
@@ -438,15 +455,15 @@ def _build_market_fact_shadow_advice(
     risk_score = 0
     risk_reasons: list[str] = []
     recovery_reasons: list[str] = []
-    ret3 = float(fact_values["ret_3d"])
-    ret10 = float(fact_values["ret_10d"])
-    ret20 = float(fact_values["ret_20d"])
-    ret60 = float(fact_values["ret_60d"])
-    drawdown20 = float(fact_values["drawdown_20d"])
-    drawdown60 = float(fact_values["drawdown_60d"])
-    volatility20 = float(fact_values["volatility_20d"])
-    volatility60 = float(fact_values["volatility_60d"])
-    amount20 = float(fact_values["amount_percentile_20d"])
+    ret3 = _safe_float(fact_values["ret_3d"], 0.0)
+    ret10 = _safe_float(fact_values["ret_10d"], 0.0)
+    ret20 = _safe_float(fact_values["ret_20d"], 0.0)
+    ret60 = _safe_float(fact_values["ret_60d"], 0.0)
+    drawdown20 = _safe_float(fact_values["drawdown_20d"], 0.0)
+    drawdown60 = _safe_float(fact_values["drawdown_60d"], 0.0)
+    volatility20 = _safe_float(fact_values["volatility_20d"], 0.0)
+    volatility60 = _safe_float(fact_values["volatility_60d"], 0.0)
+    amount20 = _safe_float(fact_values["amount_percentile_20d"], 0.0)
     if ret3 <= 0.0 and ret10 <= -0.02:
         risk_score += 2
         risk_reasons.append("multi_index_short_term_weak")
@@ -871,16 +888,16 @@ def _load_structure_intent_fullscope_map() -> tuple[dict[str, dict[str, Any]], d
             "reason": "structure_intent_fullscope_missing",
             "source_path": str(STRUCTURE_INTENT_FULLSCOPE_LAST_PATH).replace("\\", "/"),
         }
-    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-    windows = results.get("windows") if isinstance(results.get("windows"), list) else []
+    results = _safe_dict(payload.get("results"))
+    windows = _safe_list(results.get("windows"))
     if not windows:
         return {}, {
             "status": "missing",
             "reason": "structure_intent_fullscope_windows_missing",
             "source_path": str(STRUCTURE_INTENT_FULLSCOPE_LAST_PATH).replace("\\", "/"),
         }
-    latest = windows[-1] if isinstance(windows[-1], dict) else {}
-    symbol_map = latest.get("symbol_readout_map") if isinstance(latest.get("symbol_readout_map"), dict) else {}
+    latest = _safe_dict(windows[-1])
+    symbol_map = _safe_dict(latest.get("symbol_readout_map"))
     return (
         {str(sym): dict(row) for sym, row in symbol_map.items() if isinstance(row, dict)},
         {
@@ -998,8 +1015,8 @@ def _build_continuation_policy_v1(
     strong_confirmed_symbols: list[str] = []
     candidate_watch_symbols: list[str] = []
     for sym in held_symbols:
-        structure_row = structure_map.get(sym) if isinstance(structure_map.get(sym), dict) else {}
-        scores = structure_row.get("structure_scores") if isinstance(structure_row.get("structure_scores"), dict) else {}
+        structure_row = _safe_dict(structure_map.get(sym))
+        scores = _safe_dict(structure_row.get("structure_scores"))
         pullback = _safe_float_or_none(scores.get("pullback_quality"))
         distribution = _safe_float_or_none(scores.get("distribution_risk_score"))
         reasons: list[str] = []
@@ -1099,7 +1116,7 @@ def _build_continuation_policy_v1(
                 "distribution_risk_score": distribution,
                 "source_trade_date": str(structure_row.get("trade_date") or structure_meta.get("trade_date") or ""),
             },
-            "current_signal_score": _pick_score(signals.get(sym) if isinstance(signals.get(sym), dict) else {}),
+            "current_signal_score": _pick_score(_safe_dict(signals.get(sym))),
         }
     out["summary"] = {
         "held_symbol_count": int(len(held_symbols)),
@@ -1194,11 +1211,6 @@ def derive_policy_params(
         params=params,
     )
     return params, diag, cfg
-def _safe_int(value: object, default: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError, OverflowError):
-        return int(default)
 def _compute_trend_evidence(
     closes: list[float] | None,
     *,
@@ -1513,7 +1525,7 @@ def apply_trading_policy(
                 "status": "success",
                 "baseline_price": str(sl_raw.get("baseline_price") or "cost_price"),
                 "plan_context": str(effective_plan_context or "team"),
-                "market_env": _safe_str((market_env_evidence or {}).get("environment"), "unknown"),
+                "market_env": _safe_str(_safe_dict(market_env_evidence).get("environment"), "unknown"),
                 "applied_symbols": [],
                 "per_symbol": {},
                 "data_warnings": [],
@@ -1521,7 +1533,7 @@ def apply_trading_policy(
             # Parse knobs.
             lookback_days = _safe_int(sl_raw.get("lookback_days"), 60)
             min_bars = _safe_int(sl_raw.get("min_bars"), 20)
-            tw = sl_raw.get("trend_windows") if isinstance(sl_raw.get("trend_windows"), dict) else {}
+            tw = _safe_dict(sl_raw.get("trend_windows"))
             short_ma_days = _safe_int(tw.get("short_ma_days"), 5)
             long_ma_days = _safe_int(tw.get("long_ma_days"), 20)
             ladders_raw = sl_raw.get("severity_ladders")
@@ -1542,13 +1554,13 @@ def apply_trading_policy(
                 stop_loss_diag["reason"] = "missing_ladders"
             else:
                 env = stop_loss_diag.get("market_env") or "unknown"
-                ctx = sl_raw.get("thresholds_by_context") if isinstance(sl_raw.get("thresholds_by_context"), dict) else {}
-                ctx2 = ctx.get(str(effective_plan_context or "team")) if isinstance(ctx, dict) else None
-                ctx2 = ctx2 if isinstance(ctx2, dict) else {}
-                env_cfg = ctx2.get(str(env)) if isinstance(ctx2.get(str(env)), dict) else None
-                if env_cfg is None:
-                    env_cfg = ctx2.get("default") if isinstance(ctx2.get("default"), dict) else {}
-                mult = _safe_float((env_cfg or {}).get("loss_pct_multiplier"), 1.0)
+                ctx = _safe_dict(sl_raw.get("thresholds_by_context"))
+                ctx2 = _safe_dict(ctx.get(str(effective_plan_context or "team")))
+                env_cfg_raw = ctx2.get(str(env))
+                env_cfg = _safe_dict(env_cfg_raw)
+                if not env_cfg:
+                    env_cfg = _safe_dict(ctx2.get("default"))
+                mult = _safe_float(env_cfg.get("loss_pct_multiplier"), 1.0)
                 mult = float(max(0.5, min(2.0, mult)))
                 # Apply per holding.
                 cp_map = cost_price_by_symbol or {}
@@ -1836,10 +1848,11 @@ def apply_trading_policy(
             )
         return out_weights, diag_cap
     def _parse_exposure_entry_score_bands(raw: object, *, risk_level: str) -> list[dict[str, float]]:
-        curves = raw if isinstance(raw, dict) else {}
-        rows = curves.get(str(risk_level)) if isinstance(curves.get(str(risk_level)), list) else None
-        if rows is None:
-            rows = curves.get("medium") if isinstance(curves.get("medium"), list) else []
+        curves = _safe_dict(raw)
+        rows_raw = curves.get(str(risk_level))
+        rows = _safe_list(rows_raw)
+        if not isinstance(rows_raw, list):
+            rows = _safe_list(curves.get("medium"))
         bands: list[dict[str, float]] = []
         for row in rows:
             if not isinstance(row, dict):

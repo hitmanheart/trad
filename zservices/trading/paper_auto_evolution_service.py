@@ -51,6 +51,47 @@ def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _safe_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _safe_float(value: object, default: float = 0.0) -> float:
+    try:
+        if value is None:
+            return default
+        if not isinstance(value, str | bytes | bytearray | int | float):
+            return default
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _float_or_none(value: object) -> float | None:
+    try:
+        if value is None:
+            return None
+        if not isinstance(value, str | bytes | bytearray | int | float):
+            return None
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _safe_int(value: object, default: int = 0) -> int:
+    try:
+        if value is None:
+            return default
+        if not isinstance(value, str | bytes | bytearray | int):
+            return default
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     try:
         from zinfra.utils.atomic_file_writer import AtomicFileWriter
@@ -138,12 +179,11 @@ def _find_baseline_row(results: list[dict[str, Any]]) -> dict[str, Any] | None:
     for r in results:
         if not isinstance(r, dict):
             continue
-        c = r.get("candidate") if isinstance(r.get("candidate"), dict) else {}
-        try:
-            cash_shift = float(c.get("cash_shift") or 0.0)
-            turnover_scale = float(c.get("turnover_scale") or 0.0)
-            entry_delta_shift = float(c.get("entry_delta_shift") or 0.0)
-        except (TypeError, ValueError, OverflowError):
+        c = _safe_dict(r.get("candidate"))
+        cash_shift = _float_or_none(c.get("cash_shift") or 0.0)
+        turnover_scale = _float_or_none(c.get("turnover_scale") or 0.0)
+        entry_delta_shift = _float_or_none(c.get("entry_delta_shift") or 0.0)
+        if cash_shift is None or turnover_scale is None or entry_delta_shift is None:
             continue
         if cash_shift == 0.0 and turnover_scale == 1.0 and entry_delta_shift == 0.0:
             return r
@@ -151,30 +191,20 @@ def _find_baseline_row(results: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 def _extract_gate_inputs(*, best: dict[str, Any], baseline: dict[str, Any]) -> _GateInputs | None:
-    try:
-        best_score = float(best.get("score") or 0.0)
-        base_score = float(baseline.get("score") or 0.0)
-    except (TypeError, ValueError, OverflowError):
+    best_score = _float_or_none(best.get("score") or 0.0)
+    base_score = _float_or_none(baseline.get("score") or 0.0)
+    if best_score is None or base_score is None:
         return None
 
-    best_exec = best.get("execution_diagnostics") if isinstance(best.get("execution_diagnostics"), dict) else {}
-    try:
-        portfolio_days = int(best_exec.get("portfolio_days") or 0)
-    except (TypeError, ValueError, OverflowError):
-        portfolio_days = 0
+    best_exec = _safe_dict(best.get("execution_diagnostics"))
+    portfolio_days = _safe_int(best_exec.get("portfolio_days"), 0)
 
     def _md(row: dict[str, Any]) -> float:
-        mb = row.get("metrics_basic") if isinstance(row.get("metrics_basic"), dict) else {}
-        try:
-            return float(mb.get("max_drawdown") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            return 0.0
+        mb = _safe_dict(row.get("metrics_basic"))
+        return _safe_float(mb.get("max_drawdown"), 0.0)
 
     def _to(row: dict[str, Any]) -> float:
-        try:
-            return float(row.get("turnover_ratio") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            return 0.0
+        return _safe_float(row.get("turnover_ratio"), 0.0)
 
     return _GateInputs(
         portfolio_days=int(portfolio_days),
@@ -263,12 +293,12 @@ def _build_decision_evidence(*, window_end: str, gates: dict[str, Any] | None) -
 
     人话：你需要能一眼看到 `回测用了多久的数据 + 提升了多少 + 风险是否变差 + 换手是否失控`。
     """
-    g = dict(gates or {})
-    m = g.get("metrics") if isinstance(g.get("metrics"), dict) else {}
-    t = g.get("thresholds") if isinstance(g.get("thresholds"), dict) else {}
+    g = _safe_dict(gates)
+    m = _safe_dict(g.get("metrics"))
+    t = _safe_dict(g.get("thresholds"))
     return {
         "window_end": str(window_end or "").strip() or None,
-        "portfolio_days": int(m.get("portfolio_days") or 0) if str(m.get("portfolio_days") or "").strip() else None,
+        "portfolio_days": _safe_int(m.get("portfolio_days"), 0) if str(m.get("portfolio_days") or "").strip() else None,
         "baseline_score": m.get("baseline_score"),
         "best_score": m.get("best_score"),
         "rel_improve": m.get("rel_improve"),
@@ -279,8 +309,8 @@ def _build_decision_evidence(*, window_end: str, gates: dict[str, Any] | None) -
         "best_turnover_ratio": m.get("best_turnover_ratio"),
         "turnover_ratio_rel": m.get("turnover_ratio_rel"),
         "tier": m.get("tier"),
-        "thresholds": dict(t) if isinstance(t, dict) else {},
-        "gate_reasons": list(g.get("reasons") or []) if isinstance(g.get("reasons"), list) else [],
+        "thresholds": dict(t),
+        "gate_reasons": list(_safe_list(g.get("reasons"))),
         "gate_ok": bool(g.get("ok")) if "ok" in g else None,
     }
 
@@ -383,8 +413,8 @@ def maybe_apply_paper_auto_evolution(
             out["inputs"]["raw_snapshot_coverage_audit_path"] = str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/")
             raw_snapshot_status = str(cov.get("status") or "")
             out["inputs"]["raw_snapshot_coverage_status"] = raw_snapshot_status
-            summ = cov.get("summary") if isinstance(cov.get("summary"), dict) else {}
-            raw_snapshot_missing_required_total = int(summ.get("missing_required_total", 0) or 0)
+            summ = _safe_dict(cov.get("summary"))
+            raw_snapshot_missing_required_total = _safe_int(summ.get("missing_required_total"), 0)
             out["inputs"]["raw_snapshot_coverage_missing_required_total"] = raw_snapshot_missing_required_total
             if raw_snapshot_status != "success":
                 out["decision"] = {"apply": False, "reason": "raw_snapshot_coverage_audit_not_success"}
@@ -419,7 +449,7 @@ def maybe_apply_paper_auto_evolution(
             out["inputs"]["paper_trading_feedback_path"] = str(PAPER_FEEDBACK_LAST).replace("\\", "/")
             p_status = str(pf.get("status") or "")
             out["inputs"]["paper_trading_feedback_status"] = p_status
-            summ = pf.get("summary") if isinstance(pf.get("summary"), dict) else {}
+            summ = _safe_dict(pf.get("summary"))
             cov_ratio_full = summ.get("plan_coverage_ratio")
             cov_ratio_recent = summ.get("plan_coverage_ratio_recent_60d")
             cov_ratio = cov_ratio_recent if cov_ratio_recent is not None else cov_ratio_full
@@ -428,7 +458,7 @@ def maybe_apply_paper_auto_evolution(
             out["inputs"]["paper_trading_plan_coverage_ratio_source"] = cov_src
             out["inputs"]["paper_trading_plan_coverage_ratio_full"] = cov_ratio_full
             out["inputs"]["paper_trading_plan_coverage_ratio_recent_60d"] = cov_ratio_recent
-            pdays = int(summ.get("portfolio_days", 0) or 0)
+            pdays = _safe_int(summ.get("portfolio_days"), 0)
             out["inputs"]["paper_trading_portfolio_days"] = pdays
             out["inputs"]["paper_trading_feedback_min_plan_coverage_ratio"] = float(pf_min_cov)
             out["inputs"]["paper_trading_feedback_min_portfolio_days"] = int(pf_min_days)
@@ -507,7 +537,7 @@ def maybe_apply_paper_auto_evolution(
     # Idempotency: do not apply twice for the same window_end.
     last_state = _safe_read_json_dict(state_p)
     if (not bool(force_rerun)) and isinstance(last_state, dict) and str(last_state.get("window_end") or "").strip() == window_end:
-        last_dec = last_state.get("decision") if isinstance(last_state.get("decision"), dict) else {}
+        last_dec = _safe_dict(last_state.get("decision"))
         if bool(last_dec.get("apply")):
             out["status"] = "skipped"
             out["decision"] = {"apply": False, "reason": "already_applied_for_window_end"}
@@ -515,9 +545,9 @@ def maybe_apply_paper_auto_evolution(
                 _atomic_write_json(state_p, out)
             return out
 
-    best = report.get("best") if isinstance(report.get("best"), dict) else {}
-    results = report.get("results") if isinstance(report.get("results"), list) else []
-    results = [r for r in results if isinstance(r, dict)]
+    best = _safe_dict(report.get("best"))
+    results_raw = _safe_list(report.get("results"))
+    results = [r for r in results_raw if isinstance(r, dict)]
     baseline = _find_baseline_row(results)
 
     if not best or not baseline:
@@ -552,12 +582,11 @@ def maybe_apply_paper_auto_evolution(
         return out
 
     # Build policy override from the best candidate.
-    cand = best.get("candidate") if isinstance(best.get("candidate"), dict) else {}
-    try:
-        cash_shift = float(cand.get("cash_shift") or 0.0)
-        turnover_scale = float(cand.get("turnover_scale") or 1.0)
-        entry_delta_shift = float(cand.get("entry_delta_shift") or 0.0)
-    except (TypeError, ValueError, OverflowError):
+    cand = _safe_dict(best.get("candidate"))
+    cash_shift = _float_or_none(cand.get("cash_shift") or 0.0)
+    turnover_scale = _float_or_none(cand.get("turnover_scale") or 1.0)
+    entry_delta_shift = _float_or_none(cand.get("entry_delta_shift") or 0.0)
+    if cash_shift is None or turnover_scale is None or entry_delta_shift is None:
         out["status"] = "error"
         out["decision"] = {"apply": False, "reason": "candidate_parse_error"}
         if write:

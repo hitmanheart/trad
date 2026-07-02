@@ -8,6 +8,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from zservices.preflight.formal_evidence_summary_core_compacts import _as_dict, _as_list
+from zservices.preflight.formal_evidence_summary_rl_mainline_io import (
+    _build_rl_mainline_io_deletion_feasibility_summary,
+)
+
 
 def _clean_string_list(values: Any) -> list[str]:
     return [str(item or "") for item in (values or []) if str(item or "")]
@@ -19,6 +24,21 @@ def _zero_behavior_cleanup_allowed(row: dict[str, Any]) -> bool:
 
 def _zero_behavior_cleanup_blockers(row: dict[str, Any]) -> list[str]:
     return _clean_string_list(row.get("zero_behavior_cleanup_blockers", row.get("zero_behavior_blockers")))
+
+
+def _next_required_action_for_selector_pair_review(
+    *,
+    adoption_recommendation: str,
+) -> str:
+    if adoption_recommendation == "already_adopted_in_current_production":
+        return "monitor_current_production"
+    if adoption_recommendation == "run_paired_selector_repair_before_adopt":
+        return "run_or_reuse_paired_control_before_selector_adopt"
+    if adoption_recommendation == "do_not_adopt":
+        return "do_not_repeat_negative_route_design_next_hypothesis"
+    if adoption_recommendation:
+        return "manual_review_pair_evidence"
+    return "pair_evidence_missing"
 
 
 _LAYER4_TEAM_GATE_TRANSFERRED_RESPONSIBILITIES = [
@@ -153,11 +173,11 @@ def _build_rl_responsibility_migration_progress_summary(
     step_c_field_matrix: dict[str, Any],
     held_action_h3_stage_completion: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    layer1 = layer_rows.get("layer_1_selector_upstream_candidate_quality") or {}
-    layer2 = layer_rows.get("layer_2_style_fit_held_action_score") or {}
-    layer3 = layer_rows.get("layer_3_posterior_position_confidence") or {}
-    layer4 = layer_rows.get("layer_4_team_gate_trader_weight_coordination") or {}
-    layer5 = layer_rows.get("layer_5_rl_retained_local_action_and_held_adjustment") or {}
+    layer1 = _as_dict(layer_rows.get("layer_1_selector_upstream_candidate_quality"))
+    layer2 = _as_dict(layer_rows.get("layer_2_style_fit_held_action_score"))
+    layer3 = _as_dict(layer_rows.get("layer_3_posterior_position_confidence"))
+    layer4 = _as_dict(layer_rows.get("layer_4_team_gate_trader_weight_coordination"))
+    layer5 = _as_dict(layer_rows.get("layer_5_rl_retained_local_action_and_held_adjustment"))
     local_learning_intent_outputs = [
         "local_intended_target_position_before_position_sizing",
         "local_urgency_before_rebalance_scheduler",
@@ -168,40 +188,19 @@ def _build_rl_responsibility_migration_progress_summary(
         "urgency",
         "trader_local_action_intent",
     ]
-    step_c_by_field = (
-        step_c_field_matrix.get("by_field")
-        if isinstance(step_c_field_matrix.get("by_field"), dict)
-        else {}
-    )
-    selection_scores_raw = (
-        step_c_by_field.get("selection_scores_raw")
-        if isinstance(step_c_by_field.get("selection_scores_raw"), dict)
-        else {}
-    )
-    effective_scores = (
-        step_c_by_field.get("effective_scores")
-        if isinstance(step_c_by_field.get("effective_scores"), dict)
-        else {}
-    )
-    ranked_symbols = (
-        step_c_by_field.get("ranked_symbols")
-        if isinstance(step_c_by_field.get("ranked_symbols"), dict)
-        else {}
-    )
-    readonly_acceptance_sources = (
-        step_c_field_matrix.get("readonly_acceptance_sources")
-        if isinstance(step_c_field_matrix.get("readonly_acceptance_sources"), dict)
-        else {}
-    )
-    effective_scores_closure_for_ranked_symbols = (
+    step_c_by_field = _as_dict(step_c_field_matrix.get("by_field"))
+    selection_scores_raw = _as_dict(step_c_by_field.get("selection_scores_raw"))
+    effective_scores = _as_dict(step_c_by_field.get("effective_scores"))
+    ranked_symbols = _as_dict(step_c_by_field.get("ranked_symbols"))
+    readonly_acceptance_sources = _as_dict(step_c_field_matrix.get("readonly_acceptance_sources"))
+    effective_scores_closure_for_ranked_symbols = _as_dict(
         readonly_acceptance_sources.get("effective_scores_manual_review_closure_readout")
-        if isinstance(readonly_acceptance_sources.get("effective_scores_manual_review_closure_readout"), dict)
-        else {}
     )
-    ranked_symbols_precondition_recheck = (
+    ranked_symbols_precondition_recheck = _as_dict(
         readonly_acceptance_sources.get("ranked_symbols_owner_handoff_precondition_recheck")
-        if isinstance(readonly_acceptance_sources.get("ranked_symbols_owner_handoff_precondition_recheck"), dict)
-        else {}
+    )
+    current_phase_freeze_confirmation = _as_dict(
+        step_c_field_matrix.get("current_phase_freeze_confirmation")
     )
     effective_scores_manual_review_closed = bool(
         str(effective_scores_closure_for_ranked_symbols.get("status") or "") == "closed_not_deletion"
@@ -215,93 +214,33 @@ def _build_rl_responsibility_migration_progress_summary(
     )
     layer3_complete = str(layer3.get("status") or "") == "complete_readonly_posterior_confidence_strict_enforce_split"
     formal_position_sizing_enforce_allowed = bool(layer3.get("formal_position_sizing_enforce_allowed"))
-    layer5_output_contract = (
-        layer5.get("rl_output_default_responsibility_contract")
-        if isinstance(layer5.get("rl_output_default_responsibility_contract"), dict)
-        else {}
-    )
-    layer5_gap_summary = (
-        layer5_output_contract.get("remaining_rl_burden_gap_summary")
-        if isinstance(layer5_output_contract.get("remaining_rl_burden_gap_summary"), dict)
-        else (
-            layer5.get("remaining_rl_burden_gap_summary")
-            if isinstance(layer5.get("remaining_rl_burden_gap_summary"), dict)
-            else {}
-        )
-    )
-    layer5_strength_review = (
-        layer5_output_contract.get("strength_explanation_downgrade_review")
-        if isinstance(layer5_output_contract.get("strength_explanation_downgrade_review"), dict)
-        else (
-            layer5.get("strength_explanation_downgrade_review")
-            if isinstance(layer5.get("strength_explanation_downgrade_review"), dict)
-            else {}
-        )
-    )
-    layer5_serving_default_inputs_review = (
-        layer5_output_contract.get("serving_default_inputs_review")
-        if isinstance(layer5_output_contract.get("serving_default_inputs_review"), dict)
-        else {}
-    )
-    layer1_rl_io_audit = (
-        layer1.get("rl_io_migration_audit")
-        if isinstance(layer1.get("rl_io_migration_audit"), dict)
-        else {}
-    )
-    layer1_field_closure_review = (
-        layer1_rl_io_audit.get("field_closure_review")
-        if isinstance(layer1_rl_io_audit.get("field_closure_review"), dict)
-        else {}
-    )
-    layer3_rl_io_audit = (
-        layer3.get("rl_io_migration_audit")
-        if isinstance(layer3.get("rl_io_migration_audit"), dict)
-        else {}
-    )
-    layer3_posterior_feedback_guard = (
-        layer3_rl_io_audit.get("posterior_feedback_guard_review")
-        if isinstance(layer3_rl_io_audit.get("posterior_feedback_guard_review"), dict)
-        else {}
-    )
-    layer2_rl_io_audit = (
-        layer2.get("rl_io_migration_audit")
-        if isinstance(layer2.get("rl_io_migration_audit"), dict)
-        else {}
-    )
-    layer2_held_io_boundary = (
-        layer2_rl_io_audit.get("held_mainline_io_boundary_review")
-        if isinstance(layer2_rl_io_audit.get("held_mainline_io_boundary_review"), dict)
-        else {}
-    )
-    layer5_retained_boundary_review = (
-        layer5_output_contract.get("retained_rl_output_boundary_review")
-        if isinstance(layer5_output_contract.get("retained_rl_output_boundary_review"), dict)
-        else {}
-    )
-    layer5_held_io_boundary = (
-        layer5_retained_boundary_review.get("held_mainline_io_boundary_review")
-        if isinstance(layer5_retained_boundary_review.get("held_mainline_io_boundary_review"), dict)
-        else {}
-    )
-    h3_completion = (
-        held_action_h3_stage_completion
-        if isinstance(held_action_h3_stage_completion, dict)
-        else {}
-    )
-    h3_owner_handoff = (
-        h3_completion.get("h3_formal_owner_handoff")
-        if isinstance(h3_completion.get("h3_formal_owner_handoff"), dict)
-        else {}
-    )
+    layer5_output_contract = _as_dict(layer5.get("rl_output_default_responsibility_contract"))
+    layer5_gap_summary = _as_dict(layer5_output_contract.get("remaining_rl_burden_gap_summary"))
+    if not layer5_gap_summary:
+        layer5_gap_summary = _as_dict(layer5.get("remaining_rl_burden_gap_summary"))
+    layer5_strength_review = _as_dict(layer5_output_contract.get("strength_explanation_downgrade_review"))
+    if not layer5_strength_review:
+        layer5_strength_review = _as_dict(layer5.get("strength_explanation_downgrade_review"))
+    layer5_serving_default_inputs_review = _as_dict(layer5_output_contract.get("serving_default_inputs_review"))
+    layer1_rl_io_audit = _as_dict(layer1.get("rl_io_migration_audit"))
+    layer1_field_closure_review = _as_dict(layer1_rl_io_audit.get("field_closure_review"))
+    layer3_rl_io_audit = _as_dict(layer3.get("rl_io_migration_audit"))
+    layer3_posterior_feedback_guard = _as_dict(layer3_rl_io_audit.get("posterior_feedback_guard_review"))
+    layer2_rl_io_audit = _as_dict(layer2.get("rl_io_migration_audit"))
+    layer2_held_io_boundary = _as_dict(layer2_rl_io_audit.get("held_mainline_io_boundary_review"))
+    layer5_retained_boundary_review = _as_dict(layer5_output_contract.get("retained_rl_output_boundary_review"))
+    layer5_held_io_boundary = _as_dict(layer5_retained_boundary_review.get("held_mainline_io_boundary_review"))
+    h3_completion = _as_dict(held_action_h3_stage_completion)
+    h3_owner_handoff = _as_dict(h3_completion.get("h3_formal_owner_handoff"))
     h3_owner_handoff_applied = bool(
         h3_owner_handoff.get("status") == "applied_no_behavior_delta"
         and h3_owner_handoff.get("held_main_decision_owner") == "h3_independent_override"
     )
     held_action_family = ["held_keep", "held_reduce", "held_exit", "held_add"]
-    retained_rl_responsibilities = list(layer5_gap_summary.get("long_term_retained_responsibilities") or [])
+    retained_rl_responsibilities = _as_list(layer5_gap_summary.get("long_term_retained_responsibilities"))
     held_action_family_sources = [
         retained_rl_responsibilities,
-        list(layer5_held_io_boundary.get("current_rl_owned_held_action_family") or []),
+        _as_list(layer5_held_io_boundary.get("current_rl_owned_held_action_family")),
     ]
     retained_held_action_family = [
         field
@@ -318,7 +257,7 @@ def _build_rl_responsibility_migration_progress_summary(
     )
     layer1_runtime_inputs_retained = [
         row.get("field")
-        for row in layer1_field_closure_review.get("still_retained", [])
+        for row in _as_list(layer1_field_closure_review.get("still_retained"))
         if isinstance(row, dict) and row.get("field")
     ]
     if (
@@ -326,14 +265,14 @@ def _build_rl_responsibility_migration_progress_summary(
         and str(layer1_field_closure_review.get("status") or "") == "layer_1_no_additional_runtime_input_removal_now"
     ):
         layer1_runtime_inputs_retained = ["effective_scores", "ranked_symbols"]
-    layer3_downstream_only_fields = list(layer3_posterior_feedback_guard.get("downstream_only_fields") or [])
+    layer3_downstream_only_fields = _as_list(layer3_posterior_feedback_guard.get("downstream_only_fields"))
     if (
         not layer3_downstream_only_fields
         and str(layer3_posterior_feedback_guard.get("status") or "")
         == "posterior_outputs_downstream_only_no_rl_runtime_input_reduction"
     ):
         layer3_downstream_only_fields = ["posterior_scale", "posterior_shrink", "capital_scale_hint"]
-    layer3_forbidden_feedback_to_rl = list(layer3_posterior_feedback_guard.get("forbidden_feedback_to_rl") or [])
+    layer3_forbidden_feedback_to_rl = _as_list(layer3_posterior_feedback_guard.get("forbidden_feedback_to_rl"))
     if (
         not layer3_forbidden_feedback_to_rl
         and str(layer3_posterior_feedback_guard.get("status") or "")
@@ -345,8 +284,8 @@ def _build_rl_responsibility_migration_progress_summary(
             "capital_scale_hint",
             "ready_for_governed_enforce",
         ]
-    layer4_rl_io_audit = layer4.get("rl_io_migration_audit") if isinstance(layer4.get("rl_io_migration_audit"), dict) else {}
-    layer4_transferred_responsibilities = list(layer4_rl_io_audit.get("transferred_responsibilities") or [])
+    layer4_rl_io_audit = _as_dict(layer4.get("rl_io_migration_audit"))
+    layer4_transferred_responsibilities = _as_list(layer4_rl_io_audit.get("transferred_responsibilities"))
     if (
         not layer4_transferred_responsibilities
         and str(layer4_rl_io_audit.get("status") or "") == "field_level_review_ready_team_gate_downstream_only"
@@ -354,7 +293,7 @@ def _build_rl_responsibility_migration_progress_summary(
         layer4_transferred_responsibilities = list(_LAYER4_TEAM_GATE_TRANSFERRED_RESPONSIBILITIES)
     layer4_downstream_coordination_fields = [
         row.get("field")
-        for row in (layer4_rl_io_audit.get("team_gate_downstream_coordination_fields") or [])
+        for row in _as_list(layer4_rl_io_audit.get("team_gate_downstream_coordination_fields"))
         if isinstance(row, dict) and row.get("field")
     ]
     if (
@@ -362,16 +301,14 @@ def _build_rl_responsibility_migration_progress_summary(
         and str(layer4_rl_io_audit.get("status") or "") == "field_level_review_ready_team_gate_downstream_only"
     ):
         layer4_downstream_coordination_fields = list(_LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS)
-    layer4_forbidden_feedback_to_rl = list(layer4_rl_io_audit.get("currently_forbidden_feedback_to_rl") or [])
+    layer4_forbidden_feedback_to_rl = _as_list(layer4_rl_io_audit.get("currently_forbidden_feedback_to_rl"))
     if (
         not layer4_forbidden_feedback_to_rl
         and str(layer4_rl_io_audit.get("status") or "") == "field_level_review_ready_team_gate_downstream_only"
     ):
         layer4_forbidden_feedback_to_rl = list(_LAYER4_TEAM_GATE_FORBIDDEN_FEEDBACK_TO_RL)
-    layer4_ws4_boundary_review = (
+    layer4_ws4_boundary_review = _as_dict(
         layer4_rl_io_audit.get("ws4_formal_weight_and_seat_behavior_boundary_review")
-        if isinstance(layer4_rl_io_audit.get("ws4_formal_weight_and_seat_behavior_boundary_review"), dict)
-        else {}
     )
     if (
         not layer4_ws4_boundary_review
@@ -429,9 +366,9 @@ def _build_rl_responsibility_migration_progress_summary(
             "layer_3_posterior_trader_position_confidence_and_rebalance_threshold_explanation",
             "layer_4_team_gate_seat_risk_and_weight_coordination_downstream_only",
         ],
-        "landed_reductions": list(layer5_gap_summary.get("landed_reductions") or []),
-        "downgraded_fields_retained": list(
-            layer5_gap_summary.get("downgraded_responsibilities_fields_retained") or []
+        "landed_reductions": _as_list(layer5_gap_summary.get("landed_reductions")),
+        "downgraded_fields_retained": _as_list(
+            layer5_gap_summary.get("downgraded_responsibilities_fields_retained")
         ),
         "retained_rl_responsibilities": list(effective_retained_rl_responsibilities),
         "compat_fields_retained_after_h3_owner_handoff": list(compat_retained_after_h3_owner_handoff),
@@ -440,7 +377,7 @@ def _build_rl_responsibility_migration_progress_summary(
             if h3_owner_handoff_applied
             else ""
         ),
-        "frozen_or_blocked": list(layer5_gap_summary.get("frozen_or_not_degradable_now") or []),
+        "frozen_or_blocked": _as_list(layer5_gap_summary.get("frozen_or_not_degradable_now")),
         "serving_default_inputs_review_status": str(
             layer5_serving_default_inputs_review.get("status") or ""
         ),
@@ -451,9 +388,7 @@ def _build_rl_responsibility_migration_progress_summary(
         ),
         "held_mainline_consumer_audit_status": str(
             (
-                layer5_held_io_boundary.get("consumer_audit")
-                if isinstance(layer5_held_io_boundary.get("consumer_audit"), dict)
-                else {}
+                _as_dict(layer5_held_io_boundary.get("consumer_audit"))
             ).get("status")
             or ""
         ),
@@ -2539,12 +2474,7 @@ def _build_rl_responsibility_migration_progress_summary(
             "rl_mainline_deletion_or_serving_change": "not_released",
             "next_workstream": "formal_capital_behavior_enhancement_separate_project",
             "step_c_freeze_confirmation_status": str(
-                (
-                    step_c_field_matrix.get("current_phase_freeze_confirmation")
-                    if isinstance(step_c_field_matrix.get("current_phase_freeze_confirmation"), dict)
-                    else {}
-                ).get("status")
-                or ""
+                current_phase_freeze_confirmation.get("status") or ""
             ),
             "real_rl_mainline_burden_reduction": (
                 "complete_current_phase_scoped_successor_release_legacy_runtime_outputs_stopped"
@@ -2845,6 +2775,7 @@ SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "_clean_string_list",
     "_zero_behavior_cleanup_allowed",
     "_zero_behavior_cleanup_blockers",
+    "_next_required_action_for_selector_pair_review",
     "_build_pair_evidence_by_selected_trader",
     "_resolve_paired_control_evidence_status",
     "_build_priority_1_to_3_closure_summary",

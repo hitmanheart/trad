@@ -8,7 +8,11 @@
 
 from __future__ import annotations
 
-from typing import Any, TypedDict, cast
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Protocol, TypedDict, cast
+
+if TYPE_CHECKING:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
 _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS = (
     AttributeError,
@@ -19,6 +23,56 @@ _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+
+
+class _SignalConverterLike(Protocol):
+    min_trade_value: float
+
+    def _get_decision_value(self, portfolio: object, latest_market_data: dict[str, dict[str, Any]]) -> float: ...
+
+    def _get_latest_price(self, symbol: str, latest_market_data: dict[str, dict[str, Any]]) -> float | None: ...
+
+    def _get_current_position(self, portfolio: object, symbol: str) -> int: ...
+
+    def _create_order_request_for_signal(
+        self,
+        signal: object,
+        portfolio: object,
+        latest_market_data: dict[str, dict[str, Any]],
+        decision_value: float,
+    ) -> object | None: ...
+
+
+class _OrderRequestLike(Protocol):
+    asset_id: str
+    quantity: int
+    side: object
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_float_default(value: object, default: float = 0.0) -> float:
+    if value is None:
+        return float(default)
+    if not isinstance(value, (str, int, float)):
+        return float(default)
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _safe_int_default(value: object, default: int = 0) -> int:
+    if value is None:
+        return int(default)
+    if not isinstance(value, (str, int, float)):
+        return int(default)
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 class SeatBudgetDiagnosticsRow(TypedDict, total=False):
@@ -118,9 +172,9 @@ class ExecutableOrdersDiagnostics(TypedDict, total=False):
 
 
 def _safe_float(value: object) -> float | None:
+    if value is None or not isinstance(value, (str, int, float)):
+        return None
     try:
-        if value is None:
-            return None
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return None
@@ -130,7 +184,7 @@ def _build_seat_budget_state(
     seat_state_snapshot: dict[str, Any] | None,
 ) -> tuple[dict[str, float], dict[str, float], dict[str, str], dict[str, str], dict[str, SeatBudgetDiagnosticsRow]]:
     snapshot = seat_state_snapshot if isinstance(seat_state_snapshot, dict) else {}
-    raw_seats = snapshot.get("seats") if isinstance(snapshot.get("seats"), dict) else {}
+    raw_seats = _dict_or_empty(snapshot.get("seats"))
     budgets: dict[str, float] = {}
     negative_offsets: dict[str, float] = {}
     sources: dict[str, str] = {}
@@ -217,7 +271,7 @@ def _extract_risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> 
         }
     risk = risk_hard_limits
     status = str(risk.get("status") or "").strip().lower()
-    raw = risk.get("trade_permissions") if isinstance(risk.get("trade_permissions"), dict) else {}
+    raw = _dict_or_empty(risk.get("trade_permissions"))
     permission_mode = str(raw.get("permission_mode") or "").strip().lower()
     allow_new_buy = raw.get("allow_new_buy")
     allow_reduce_sell = raw.get("allow_reduce_sell")
@@ -256,18 +310,10 @@ def _build_executable_orders_summary(diag: dict[str, Any]) -> ExecutableOrdersSu
     reason = str(diag.get("reason") or "")
 
     def _as_int(v: object) -> int:
-        try:
-            return int(v or 0)
-        except (TypeError, ValueError, OverflowError):
-            return 0
+        return _safe_int_default(v, 0)
 
     def _as_float(v: object) -> float | None:
-        try:
-            if v is None:
-                return None
-            return float(v)
-        except (TypeError, ValueError, OverflowError):
-            return None
+        return _safe_float(v)
 
     order_count = _as_int(diag.get("order_count"))
     missing_price_count = _as_int(diag.get("missing_price_count"))
@@ -358,9 +404,9 @@ def _build_executable_orders_from_signals(
     # NOTE: runtime-bind helpers from the canonical module so tests can monkeypatch without drift.
     import zservices.trading.trading_plan_generation_service as svc
 
-    get_unified_data_manager = svc.get_unified_data_manager
-    try_get_last_close_price = svc.try_get_last_close_price
-    dedup_keep_order = svc.dedup_keep_order
+    get_unified_data_manager = cast(Callable[[], object], svc.get_unified_data_manager)
+    try_get_last_close_price = cast(Callable[..., float | None], svc.try_get_last_close_price)
+    dedup_keep_order = cast(Callable[[list[str]], list[str]], svc.dedup_keep_order)
     build_executable_orders_summary = svc.build_executable_orders_summary
 
     diag: dict[str, Any] = {
@@ -488,16 +534,17 @@ def _build_executable_orders_from_signals(
             )
             diag["risk_hard_limits"] = {
                 "status": str(risk_hard_limits.get("status") or ""),
-                "effective_position_limit": float(
-                    risk_hard_limits.get("effective_position_limit", 0.0) or 0.0
+                "effective_position_limit": _safe_float_default(
+                    risk_hard_limits.get("effective_position_limit"),
+                    0.0,
                 ),
-                "max_position_size": float(risk_hard_limits.get("max_position_size", 0.0) or 0.0),
+                "max_position_size": _safe_float_default(risk_hard_limits.get("max_position_size"), 0.0),
                 "reasons": list(risk_hard_limits.get("reasons") or []),
                 # Keep evidence small but useful: it explains why a limit was derived.
                 "evidence": {
-                    "peak_drawdown": float(evidence.get("peak_drawdown", 0.0) or 0.0),
-                    "daily_drawdown": float(evidence.get("daily_drawdown", 0.0) or 0.0),
-                    "daily_loss": float(evidence.get("daily_loss", 0.0) or 0.0),
+                    "peak_drawdown": _safe_float_default(evidence.get("peak_drawdown"), 0.0),
+                    "daily_drawdown": _safe_float_default(evidence.get("daily_drawdown"), 0.0),
+                    "daily_loss": _safe_float_default(evidence.get("daily_loss"), 0.0),
                     "thresholds": dict(thresholds),
                 },
             }
@@ -505,10 +552,7 @@ def _build_executable_orders_from_signals(
             diag["risk_hard_limits"] = {"status": "error", "reason": "non_jsonable"}
 
         if bool(risk_trade_permissions.get("allow_new_buy")):
-            try:
-                per_name_cap = float(risk_hard_limits.get("effective_position_limit"))
-            except (TypeError, ValueError, OverflowError):
-                per_name_cap = None
+            per_name_cap = _safe_float(risk_hard_limits.get("effective_position_limit"))
             if per_name_cap is not None and per_name_cap < 0.0:
                 per_name_cap = 0.0
     diag["risk_trade_permissions"] = dict(risk_trade_permissions)
@@ -605,10 +649,10 @@ def _build_executable_orders_from_signals(
 
             # Scheduling should operate on already-capped targets (cfg + risk hard limits).
             capped_for_sched: dict[str, dict[str, Any]] = {}
-            for sym, sig in (signals_for_orders or {}).items():
-                if not isinstance(sig, dict):
+            for sym, signal_row in (signals_for_orders or {}).items():
+                if not isinstance(signal_row, dict):
                     continue
-                row = dict(sig)
+                row = dict(signal_row)
                 try:
                     w = float(row.get("target_position") or 0.0)
                 except (TypeError, ValueError, OverflowError):
@@ -710,7 +754,7 @@ def _build_executable_orders_from_signals(
         diag["reason"] = "no_valid_signals"
         return [], cast(ExecutableOrdersDiagnostics, diag)
 
-    converter = SignalConverter(min_trade_value=200.0)
+    converter = cast(_SignalConverterLike, SignalConverter(min_trade_value=200.0))
 
     # Generate orders sequentially (sell then buy), simulating fills so buys can use cash
     # released from sells. This avoids "signals exist but zero orders" when cash is low
@@ -815,29 +859,31 @@ def _build_executable_orders_from_signals(
             "consumer": "order_builder",
         }
 
-    for sig in sorted_signals:
-        req = converter._create_order_request_for_signal(  # noqa: SLF001
-            sig,
+    for signal_obj in sorted_signals:
+        req_obj = converter._create_order_request_for_signal(  # noqa: SLF001
+            signal_obj,
             pt,
             latest_market_data,
             float(decision_value),
         )
-        if req is None:
+        if req_obj is None:
             continue
+        req = cast(_OrderRequestLike, req_obj)
 
         # Best-effort fill simulation for cash availability (facts-only).
         try:
             sym = str(getattr(req, "asset_id", "") or "")
-            qty = float(getattr(req, "quantity", 0.0) or 0.0)
+            qty = _safe_float_default(getattr(req, "quantity", 0.0))
             if not sym or qty <= 0.0:
                 continue
-            price = converter._get_latest_price(sym, latest_market_data)  # noqa: SLF001
-            if not price or float(price) <= 0.0:
+            order_price = converter._get_latest_price(sym, latest_market_data)  # noqa: SLF001
+            if order_price is None or order_price <= 0.0:
                 continue
+            price_value = float(order_price)
             side = getattr(req, "side", None)
             side_v = getattr(side, "value", None) or str(side)
             side_s = "buy" if str(side_v).lower() in {"buy", "order_side.buy"} else "sell"
-            signal_meta = (signals_for_orders.get(sym) or {}) if isinstance(signals_for_orders, dict) else {}
+            signal_meta = _dict_or_empty(signals_for_orders.get(sym))
             signal_seat_id = _resolve_signal_seat_id(
                 signal_meta=signal_meta,
                 seat_budget_remaining=seat_budget_remaining,
@@ -871,7 +917,7 @@ def _build_executable_orders_from_signals(
                 seat_budget_binding = bool(
                     seat_budget_cash_cap is not None and seat_budget_cash_cap + 1e-9 < float(cash_now) * 0.99
                 )
-                denom = float(price) * (1.0 + float(cost_rate))
+                denom = price_value * (1.0 + float(cost_rate))
                 if denom > 0.0 and max_cash > 0.0:
                     max_qty = int(max_cash / denom)
                     max_qty = int(max_qty // lot_size * lot_size)
@@ -897,12 +943,12 @@ def _build_executable_orders_from_signals(
                     prev = diag.get("buy_qty_adjusted_preview")
                     if isinstance(prev, list) and len(prev) < 10:
                         prev.append(
-                            {
-                                "symbol": str(sym),
-                                "price": float(price),
-                                "qty_before": int(orig_qty),
-                                "qty_after": int(max_qty),
-                                "cash_before": float(cash_now),
+                                {
+                                    "symbol": str(sym),
+                                    "price": float(price_value),
+                                    "qty_before": int(orig_qty),
+                                    "qty_after": int(max_qty),
+                                    "cash_before": float(cash_now),
                             }
                         )
                     if signal_seat_id and seat_budget_binding:
@@ -929,19 +975,19 @@ def _build_executable_orders_from_signals(
                     min_trade_value = float(getattr(converter, "min_trade_value", 200.0) or 0.0)
                 except (TypeError, ValueError):
                     min_trade_value = 200.0
-                if float(qty) * float(price) < float(min_trade_value):
+                if float(qty) * float(price_value) < float(min_trade_value):
                     diag["buy_qty_blocked_count"] = int(diag.get("buy_qty_blocked_count") or 0) + 1
                     continue
 
             # Only append orders that survive feasibility checks.
             reqs.append(req)
 
-            value = float(qty) * float(price)
+            value = float(qty) * price_value
             fee = float(value) * float(cost_rate)
             order = PaperTradingOrder(
                 asset_id=str(sym),
                 quantity=float(qty),
-                limit_price=float(price),
+                limit_price=float(price_value),
                 order_type="market",
                 side=str(side_s),
                 timestamp=exec_time,
@@ -950,7 +996,7 @@ def _build_executable_orders_from_signals(
             trade = PaperTradingTrade(
                 order=order,
                 executed_quantity=float(qty),
-                executed_price=float(price),
+                executed_price=float(price_value),
                 execution_time=exec_time,
                 fees=float(fee),
                 tags={"planning": True},
@@ -985,19 +1031,16 @@ def _build_executable_orders_from_signals(
             sym = str(getattr(r, "asset_id", "") or "")
             if not sym:
                 continue
-            qty = int(getattr(r, "quantity", 0) or 0)
+            qty = _safe_int_default(getattr(r, "quantity", 0))
             if qty <= 0:
                 continue
             side = getattr(r, "side", None)
             side_v = getattr(side, "value", None) or str(side)
             action = "buy" if str(side_v).lower() in {"buy", "order_side.buy"} else "sell"
-            md = latest_market_data.get(sym) or {}
-            try:
-                price = float(md.get("last_price") or md.get("close") or 0.0)
-            except (TypeError, ValueError):
-                price = 0.0
+            md = _dict_or_empty(latest_market_data.get(sym))
+            price = _safe_float_default(md.get("last_price") or md.get("close"), 0.0)
             value = float(qty) * float(price) if price > 0 else 0.0
-            signal_meta = (signals_for_orders.get(sym) or {}) if isinstance(signals_for_orders, dict) else {}
+            signal_meta = _dict_or_empty(signals_for_orders.get(sym))
             owner_trader = str(signal_meta.get("owner_trader") or "").strip()
             seat_id = str(signal_meta.get("seat_id") or "").strip()
             policy_scope = str(signal_meta.get("policy_scope") or "").strip()

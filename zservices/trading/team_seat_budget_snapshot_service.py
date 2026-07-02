@@ -38,7 +38,7 @@ class TeamSeatBudgetPaths:
 def _resolve_paths_from_account_config(account_config: object | None) -> TeamSeatBudgetPaths:
     if not isinstance(account_config, dict):
         return TeamSeatBudgetPaths.default()
-    seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
+    seat_ledger_meta = _dict_at(account_config, "seat_ledger")
     raw_path = str(seat_ledger_meta.get("path") or "").strip()
     if not raw_path:
         return TeamSeatBudgetPaths.default()
@@ -76,13 +76,45 @@ def _read_json_dict(path: Path | None) -> dict[str, Any] | None:
     return dict(raw) if isinstance(raw, dict) else None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _dict_at(row: object, key: str) -> dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    return _as_dict(row.get(key))
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _to_float(value: object, default: float = 0.0) -> float:
     try:
         if value is None or value == "":
             return float(default)
-        return float(value)
+        return float(str(value).strip())
     except (TypeError, ValueError, OverflowError):
         return float(default)
+
+
+def _try_float(value: object) -> float | None:
+    try:
+        if value is None or value == "":
+            return None
+        return float(str(value).strip())
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _to_int(value: object, default: int = 0) -> int:
+    try:
+        if value is None or value == "":
+            return int(default)
+        return int(str(value).strip())
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 def _utc_now_iso() -> str:
@@ -92,7 +124,7 @@ def _utc_now_iso() -> str:
 def _load_seat_ledger(account_config: object) -> tuple[dict[str, Any], str | None]:
     if not isinstance(account_config, dict):
         return {}, None
-    seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
+    seat_ledger_meta = _dict_at(account_config, "seat_ledger")
     seat_ledger_path_raw = str(seat_ledger_meta.get("path") or "").strip()
     if not seat_ledger_path_raw:
         return {}, None
@@ -118,19 +150,20 @@ def _load_offline_eval_performance_evidence(
             "horizons_requested": [int(h) for h in horizons],
         }, str(target_path.as_posix())
 
-    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    results = _dict_at(payload, "results")
     by_trader: dict[str, Any] = {}
     for trader in [str(x) for x in (trader_types or []) if str(x)]:
         horizons_out: dict[str, Any] = {}
         available: list[int] = []
         for horizon in horizons:
-            item = results.get(f"{trader}__{int(horizon)}") if isinstance(results, dict) else None
+            item = results.get(f"{trader}__{int(horizon)}")
             if not isinstance(item, dict):
                 continue
-            cand = item.get("candidate") if isinstance(item.get("candidate"), dict) else {}
-            metrics = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
-            eq_blk = (item.get("baselines") if isinstance(item.get("baselines"), dict) else {}).get("equal_weight")
-            eq_metrics = eq_blk.get("metrics") if isinstance(eq_blk, dict) and isinstance(eq_blk.get("metrics"), dict) else {}
+            cand = _dict_at(item, "candidate")
+            metrics = _dict_at(cand, "metrics")
+            baselines = _dict_at(item, "baselines")
+            eq_blk = _dict_at(baselines, "equal_weight")
+            eq_metrics = _dict_at(eq_blk, "metrics")
             if not bool(metrics.get("success")):
                 continue
             row: dict[str, Any] = {
@@ -139,11 +172,16 @@ def _load_offline_eval_performance_evidence(
                 "sharpe_ratio": metrics.get("sharpe_ratio"),
                 "trade_count": metrics.get("trade_count"),
             }
-            try:
-                if metrics.get("total_return") is not None and eq_metrics.get("total_return") is not None:
-                    row["delta_vs_equal_weight"] = round(float(metrics.get("total_return")) - float(eq_metrics.get("total_return")), 10)
-            except (TypeError, ValueError, OverflowError):
-                pass
+            metric_total_return = _try_float(metrics.get("total_return"))
+            equal_weight_total_return = _try_float(eq_metrics.get("total_return"))
+            if metric_total_return is not None and equal_weight_total_return is not None:
+                try:
+                    row["delta_vs_equal_weight"] = round(
+                        float(metric_total_return) - float(equal_weight_total_return),
+                        10,
+                    )
+                except (TypeError, ValueError, OverflowError):
+                    pass
             horizons_out[str(horizon)] = row
             available.append(int(horizon))
         by_trader[trader] = {
@@ -174,7 +212,7 @@ def _collect_signal_facts(signals_list: list[dict[str, Any]] | None) -> tuple[di
         if not symbol:
             continue
         owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
-        supporting = row.get("supporting_traders") if isinstance(row.get("supporting_traders"), list) else []
+        supporting = _as_list(row.get("supporting_traders"))
         if owner and owner != LEGACY_UNASSIGNED_SEAT:
             owner_symbols_by_seat.setdefault(owner, []).append(symbol)
             owners_present.append(owner)
@@ -199,12 +237,12 @@ def _extract_crowded_symbols(account_exposure: dict[str, Any] | None) -> tuple[s
     if not isinstance(account_exposure, dict):
         return crowded_symbols, industry_symbols, theme_symbols
 
-    same_symbol = account_exposure.get("same_symbol") if isinstance(account_exposure.get("same_symbol"), dict) else {}
+    same_symbol = _dict_at(account_exposure, "same_symbol")
     crowded_symbols |= {str(x) for x in (same_symbol.get("multi_seat_symbols") or []) if str(x)}
     crowded_symbols |= {str(x) for x in (same_symbol.get("shared_signal_symbols") or []) if str(x)}
 
-    industry_exposure = account_exposure.get("industry_exposure") if isinstance(account_exposure.get("industry_exposure"), dict) else {}
-    industry_index = industry_exposure.get("symbol_index") if isinstance(industry_exposure.get("symbol_index"), dict) else {}
+    industry_exposure = _dict_at(account_exposure, "industry_exposure")
+    industry_index = _dict_at(industry_exposure, "symbol_index")
     crowded_industries = {str(x) for x in (industry_exposure.get("crowded") or []) if str(x)}
     for symbol, industries in industry_index.items():
         vals = [str(x) for x in (industries if isinstance(industries, list) else [industries]) if str(x)]
@@ -212,8 +250,8 @@ def _extract_crowded_symbols(account_exposure: dict[str, Any] | None) -> tuple[s
         if hit:
             industry_symbols[str(symbol)] = hit
 
-    theme_exposure = account_exposure.get("theme_exposure") if isinstance(account_exposure.get("theme_exposure"), dict) else {}
-    theme_index = theme_exposure.get("symbol_index") if isinstance(theme_exposure.get("symbol_index"), dict) else {}
+    theme_exposure = _dict_at(account_exposure, "theme_exposure")
+    theme_index = _dict_at(theme_exposure, "symbol_index")
     crowded_themes = {str(x) for x in (theme_exposure.get("crowded") or []) if str(x)}
     for symbol, themes in theme_index.items():
         vals = [str(x) for x in (themes if isinstance(themes, list) else [themes]) if str(x)]
@@ -253,8 +291,9 @@ def build_team_seat_budget_snapshot(
     seat_ledger, seat_ledger_path = _load_seat_ledger(account_config)
     owner_symbols_by_seat, shared_symbols_by_seat, owners_present, shared_symbols_all = _collect_signal_facts(signals_list)
     crowded_symbols, crowded_industry_symbols, crowded_theme_symbols = _extract_crowded_symbols(account_exposure)
+    account_exposure_row = account_exposure if isinstance(account_exposure, dict) else {}
 
-    ledger_seats = seat_ledger.get("seats") if isinstance(seat_ledger.get("seats"), dict) else {}
+    ledger_seats = _dict_at(seat_ledger, "seats")
     named_ledger_seats = [str(k) for k in ledger_seats.keys() if str(k) and str(k) != LEGACY_UNASSIGNED_SEAT]
     named_traders = [str(x) for x in (trader_types or []) if str(x) and str(x) != LEGACY_UNASSIGNED_SEAT]
     seat_ids = sorted(list(dict.fromkeys(named_traders + named_ledger_seats + owners_present + list(shared_symbols_by_seat.keys()))))
@@ -265,11 +304,11 @@ def build_team_seat_budget_snapshot(
     if isinstance(account_config, dict):
         account_source = str(account_config.get("source") or "").strip() or None
         try:
-            total_value = float(account_config.get("total_value")) if account_config.get("total_value") is not None else None
+            total_value = _try_float(account_config.get("total_value"))
         except (TypeError, ValueError, OverflowError):
             total_value = None
         try:
-            available_cash = float(account_config.get("available_cash")) if account_config.get("available_cash") is not None else None
+            available_cash = _try_float(account_config.get("available_cash"))
         except (TypeError, ValueError, OverflowError):
             available_cash = None
 
@@ -293,12 +332,9 @@ def build_team_seat_budget_snapshot(
     base_nav_target_ratio = float(total_gross_budget) / float(seat_count) if seat_count > 0 else 0.0
     per_seat_gross_cap = float(min(base_nav_target_ratio, max_position_size * float(max_orders)))
 
-    hard_limits_status = str((risk_hard_limits or {}).get("status") or "").strip().lower()
-    raw_trade_permissions = (
-        risk_hard_limits.get("trade_permissions")
-        if isinstance(risk_hard_limits, dict) and isinstance(risk_hard_limits.get("trade_permissions"), dict)
-        else {}
-    )
+    risk_hard_limits_row = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
+    hard_limits_status = str(risk_hard_limits_row.get("status") or "").strip().lower()
+    raw_trade_permissions = _dict_at(risk_hard_limits_row, "trade_permissions")
     allow_new_buy = raw_trade_permissions.get("allow_new_buy")
     permission_mode = str(raw_trade_permissions.get("permission_mode") or "").strip().lower()
     if allow_new_buy is None:
@@ -316,17 +352,13 @@ def build_team_seat_budget_snapshot(
             permission_mode = "halted"
     global_risk_blocked = not bool(allow_new_buy)
 
-    legacy_unassigned_symbols = []
-    seat_summary = account_config.get("seat_ownership_summary") if isinstance(account_config, dict) and isinstance(account_config.get("seat_ownership_summary"), dict) else {}
-    if isinstance(seat_summary, dict):
-        legacy_unassigned_symbols = [str(x) for x in (seat_summary.get("legacy_unassigned_symbols") or []) if str(x)]
+    seat_summary = _dict_at(account_config, "seat_ownership_summary")
+    legacy_unassigned_symbols = [str(x) for x in _as_list(seat_summary.get("legacy_unassigned_symbols")) if str(x)]
+    legacy_seat_row = _dict_at(ledger_seats, LEGACY_UNASSIGNED_SEAT)
     legacy_unassigned_ledger_present = bool(
-        isinstance(ledger_seats.get(LEGACY_UNASSIGNED_SEAT), dict)
-        and (
-            _to_float((ledger_seats.get(LEGACY_UNASSIGNED_SEAT) or {}).get("cash"), 0.0) > 0.0
-            or _to_float((ledger_seats.get(LEGACY_UNASSIGNED_SEAT) or {}).get("deployable_cash"), 0.0) > 0.0
-            or bool((ledger_seats.get(LEGACY_UNASSIGNED_SEAT) or {}).get("positions") or {})
-        )
+        _to_float(legacy_seat_row.get("cash"), 0.0) > 0.0
+        or _to_float(legacy_seat_row.get("deployable_cash"), 0.0) > 0.0
+        or bool(_dict_at(legacy_seat_row, "positions"))
     )
 
     performance_evidence, offline_eval_report_path = _load_offline_eval_performance_evidence(
@@ -338,8 +370,8 @@ def build_team_seat_budget_snapshot(
     status_reason_counts: dict[str, int] = {}
     constraint_reason_counts: dict[str, int] = {}
     for seat_id in seat_ids:
-        seat_row = ledger_seats.get(str(seat_id)) if isinstance(ledger_seats.get(str(seat_id)), dict) else {}
-        positions = seat_row.get("positions") if isinstance(seat_row.get("positions"), dict) else {}
+        seat_row = _dict_at(ledger_seats, str(seat_id))
+        positions = _dict_at(seat_row, "positions")
         current_position_symbols = [str(x) for x in positions.keys() if str(x)]
         owned_symbols = owner_symbols_by_seat.get(str(seat_id), [])
         shared_symbols = shared_symbols_by_seat.get(str(seat_id), [])
@@ -384,7 +416,7 @@ def build_team_seat_budget_snapshot(
         current_reserved_cash = _to_float(seat_row.get("reserved_cash"), 0.0) if seat_row else 0.0
         current_deployable_cash = _to_float(seat_row.get("deployable_cash"), 0.0) if seat_row else 0.0
 
-        seat_perf = (performance_evidence.get("by_trader") if isinstance(performance_evidence.get("by_trader"), dict) else {}).get(str(seat_id))
+        seat_perf = _dict_at(performance_evidence, "by_trader").get(str(seat_id))
         status_reason = str(constraints[0] if constraints else "equal_weight_hard_limits")
         status_reason_counts[status_reason] = int(status_reason_counts.get(status_reason, 0) or 0) + 1
         for reason in list(dict.fromkeys(constraints)):
@@ -412,7 +444,7 @@ def build_team_seat_budget_snapshot(
 
     top_constraint_reasons = sorted(
         ({"reason": str(k), "seat_count": int(v)} for k, v in constraint_reason_counts.items()),
-        key=lambda item: (-int(item.get("seat_count") or 0), str(item.get("reason") or "")),
+        key=lambda item: (-_to_int(item.get("seat_count"), 0), str(item.get("reason") or "")),
     )[:5]
     evidence_source_summary = {
         "seat_ledger": {
@@ -421,8 +453,8 @@ def build_team_seat_budget_snapshot(
             "seat_count": int(len(named_ledger_seats)),
         },
         "account_exposure": {
-            "status": str((account_exposure or {}).get("status") or "missing"),
-            "version": str((account_exposure or {}).get("exposure_version") or "") or None,
+            "status": str(account_exposure_row.get("status") or "missing"),
+            "version": str(account_exposure_row.get("exposure_version") or "") or None,
         },
         "performance_evidence": {
             "status": str(performance_evidence.get("status") or "missing"),
@@ -468,7 +500,7 @@ def build_team_seat_budget_snapshot(
             "seat_ledger_path": seat_ledger_path,
             "total_value": float(total_value) if total_value is not None else None,
             "available_cash": float(available_cash) if available_cash is not None else None,
-            "account_exposure_version": str((account_exposure or {}).get("exposure_version") or "") or None,
+            "account_exposure_version": str(account_exposure_row.get("exposure_version") or "") or None,
             "offline_eval_report_path": str(offline_eval_report_path or "") or None,
             "performance_evidence_window_end": performance_evidence.get("window_end"),
             "performance_evidence_generated_at": performance_evidence.get("generated_at"),

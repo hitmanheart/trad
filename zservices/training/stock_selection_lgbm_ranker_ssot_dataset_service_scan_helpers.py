@@ -6,7 +6,161 @@
 
 from __future__ import annotations
 
-from typing import Any
+import json
+import time
+from pathlib import Path
+from typing import Any, Protocol
+
+import pandas as pd
+
+from config.path_manager import PathManager
+from share.utils.stock_selection_feature_builders import (
+    STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE as _V7_SECTOR_RESONANCE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE as _V8_LARGE_ORDER_FLOW_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE as _V9_STRUCTURE_INTENT_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE as _V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_2A_MARKET_HEAT_CANDIDATE as _V10_2A_MARKET_HEAT_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE as _V10_2B_STRUCTURE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE as _V11_1_ENERGY_PROFILE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC as _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+    STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT as _V11_STRUCTURE_STABLE_HEAT,
+)
+from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
+from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot
+
+READONLY_DATASET_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    UnicodeDecodeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    pd.errors.ParserError,
+    pd.errors.EmptyDataError,
+)
+
+
+class _FinaProviderLike(Protocol):
+    def build_snapshot_frame(self, *, as_of_date: str) -> pd.DataFrame: ...
+
+
+class _SectorProviderLike(Protocol):
+    def warmup_day(self, trade_date: str) -> None: ...
+
+
+class _StockBehaviorProviderLike(Protocol):
+    def _load_day(self, trade_date: str) -> pd.DataFrame: ...
+
+
+def _resolve_structure_intent_tmp_dir() -> Path:
+    pm = PathManager()
+    try:
+        runtime_root = pm.get_runtime_dir()
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+        runtime_root = Path("runtime_data")
+    return Path(runtime_root) / "tmp"
+
+
+def _structure_intent_lgbm_roots(tmp_dir: Path | None = None) -> list[Path]:
+    if tmp_dir is not None:
+        return [Path(tmp_dir)]
+    return [_resolve_structure_intent_tmp_dir() / "structure_intent_fullscope"]
+
+
+def _read_structure_intent_report(path: Path) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _load_structure_intent_symbol_readout_by_date(tmp_dir: Path | None = None) -> dict[str, dict[str, dict[str, Any]]]:
+    candidates: list[Path] = []
+    for root in _structure_intent_lgbm_roots(tmp_dir=tmp_dir):
+        history_dir = root / "structure_intent_report_history"
+        if history_dir.exists():
+            candidates.extend(sorted(history_dir.glob("*.json")))
+        last_path = root / "structure_intent_report_last.json"
+        if last_path.exists():
+            candidates.append(last_path)
+
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for path in candidates:
+        payload = _read_structure_intent_report(path)
+        if not isinstance(payload, dict):
+            continue
+        if not bool(payload.get("research_only", True)) or bool(payload.get("formal_use_allowed", False)):
+            continue
+        results_value = payload.get("results")
+        results: dict[str, Any] = results_value if isinstance(results_value, dict) else {}
+        windows_value = results.get("windows")
+        windows: list[Any] = windows_value if isinstance(windows_value, list) else []
+        for window in windows:
+            if not isinstance(window, dict):
+                continue
+            trade_date = str(window.get("trade_date") or "").strip()
+            symbol_map = window.get("symbol_readout_map") if isinstance(window.get("symbol_readout_map"), dict) else {}
+            if not trade_date or not symbol_map:
+                continue
+            day_out = out.setdefault(trade_date, {})
+            for symbol, row in symbol_map.items():
+                if not isinstance(row, dict):
+                    continue
+                symbol_text = str(symbol or "").strip()
+                if not symbol_text:
+                    continue
+                day_out[symbol_text] = dict(row)
+    return out
+
+
+def _yyyymmdd_to_iso(yyyymmdd: str) -> str:
+    s = str(yyyymmdd).strip().replace("-", "")
+    if len(s) < 8 or not s[:8].isdigit():
+        raise ValueError(f"invalid yyyymmdd: {yyyymmdd!r}")
+    y = s[:8]
+    return f"{y[:4]}-{y[4:6]}-{y[6:8]}"
+
+
+def _add_build_profile_elapsed(profile: dict[str, dict[str, float]], phase: str, elapsed_seconds: float) -> None:
+    if not phase:
+        return
+    node = profile.setdefault(str(phase), {"seconds": 0.0, "calls": 0.0})
+    node["seconds"] = float(node.get("seconds") or 0.0) + float(max(0.0, elapsed_seconds))
+    node["calls"] = float(node.get("calls") or 0.0) + 1.0
+
+
+def _series_to_str_key_dict(row: pd.Series) -> dict[str, Any]:
+    return {str(k): v for k, v in row.to_dict().items()}
+
+
+def _frame_row_map_by_date(frame: pd.DataFrame) -> dict[str, dict[str, Any]]:
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        normalized_index = pd.to_datetime(frame.index, errors="coerce").normalize()
+        for idx_value, (_, row) in zip(normalized_index, frame.iterrows(), strict=False):
+            if pd.isna(idx_value):
+                continue
+            out[pd.Timestamp(idx_value).strftime("%Y-%m-%d")] = _series_to_str_key_dict(row)
+    except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
+        return {}
+    return out
+
+
+def _dataframe_index_map(frame: pd.DataFrame, *, key_column: str) -> dict[str, dict[str, Any]]:
+    if not isinstance(frame, pd.DataFrame) or frame.empty or key_column not in frame.columns:
+        return {}
+    raw_map = frame.set_index(key_column, drop=True).to_dict(orient="index")
+    out: dict[str, dict[str, Any]] = {}
+    for raw_key, raw_row in raw_map.items():
+        key = str(raw_key or "").strip()
+        if not key or not isinstance(raw_row, dict):
+            continue
+        out[key] = {str(k): v for k, v in raw_row.items()}
+    return out
 
 
 def _resolve_feature_version_flags(feat_ver: str) -> dict[str, bool]:
@@ -177,9 +331,9 @@ def _load_daily_auxiliary_context(
     fundamental_dir: Path,
     margin_dir: Path,
     fund_flow_dir: Path,
-    fina_provider: object,
-    sector_provider: object,
-    stock_behavior_provider: object,
+    fina_provider: _FinaProviderLike | None,
+    sector_provider: _SectorProviderLike | None,
+    stock_behavior_provider: _StockBehaviorProviderLike | None,
     sector_summary_frame: pd.DataFrame,
     sector_summary_row_by_date: dict[str, dict[str, Any]] | None = None,
     max_symbols_per_day: int | None = None,
@@ -207,7 +361,7 @@ def _load_daily_auxiliary_context(
                 if df_f is not None and not df_f.empty:
                     df_f = df_f.copy()
                     df_f["ts_code"] = df_f["ts_code"].astype(str)
-                    fund_map = df_f.set_index("ts_code", drop=True).to_dict(orient="index")
+                    fund_map = _dataframe_index_map(df_f, key_column="ts_code")
         except READONLY_DATASET_EXCEPTIONS:
             fund_map = {}
         if build_profile is not None:
@@ -227,7 +381,7 @@ def _load_daily_auxiliary_context(
                 if df_m is not None and not df_m.empty:
                     df_m = df_m.copy()
                     df_m["symbol"] = df_m["symbol"].astype(str)
-                    margin_map = df_m.set_index("symbol", drop=True).to_dict(orient="index")
+                    margin_map = _dataframe_index_map(df_m, key_column="symbol")
         except READONLY_DATASET_EXCEPTIONS:
             margin_map = {}
         if build_profile is not None:
@@ -247,7 +401,7 @@ def _load_daily_auxiliary_context(
                 if df_ff is not None and not df_ff.empty and "ts_code" in df_ff.columns:
                     df_ff = df_ff.copy()
                     df_ff["ts_code"] = df_ff["ts_code"].astype(str)
-                    fund_flow_map = df_ff.set_index("ts_code", drop=True).to_dict(orient="index")
+                    fund_flow_map = _dataframe_index_map(df_ff, key_column="ts_code")
         except READONLY_DATASET_EXCEPTIONS:
             fund_flow_map = {}
         if build_profile is not None:
@@ -270,7 +424,7 @@ def _load_daily_auxiliary_context(
             if pit_df is not None and not pit_df.empty and "symbol" in pit_df.columns:
                 pit_df = pit_df.copy()
                 pit_df["symbol"] = pit_df["symbol"].astype(str)
-                fina_map = pit_df.set_index("symbol", drop=True).to_dict(orient="index")
+                fina_map = _dataframe_index_map(pit_df, key_column="symbol")
         except READONLY_DATASET_EXCEPTIONS:
             fina_map = {}
         if build_profile is not None:
@@ -314,13 +468,13 @@ def _load_daily_auxiliary_context(
                 and not stock_behavior_frame.empty
                 and "symbol" in stock_behavior_frame.columns
             ):
-                stock_behavior_map = stock_behavior_frame.set_index("symbol", drop=True).to_dict(orient="index")
+                stock_behavior_map = _dataframe_index_map(stock_behavior_frame, key_column="symbol")
             if sector_summary_row is None and isinstance(sector_summary_frame, pd.DataFrame) and not sector_summary_frame.empty:
                 exact_summary = sector_summary_frame.loc[
                     sector_summary_frame.index == pd.Timestamp(as_of_date).normalize()
                 ]
                 if not exact_summary.empty:
-                    sector_summary_row = exact_summary.tail(1).iloc[0].to_dict()
+                    sector_summary_row = _series_to_str_key_dict(exact_summary.tail(1).iloc[0])
         except READONLY_DATASET_EXCEPTIONS:
             stock_behavior_map = {}
             sector_summary_row = None
@@ -396,6 +550,8 @@ def _load_daily_auxiliary_context(
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_series_to_str_key_dict",
+    "_dataframe_index_map",
     "_resolve_feature_version_flags",
     "_load_dataset_support_context",
     "_load_daily_auxiliary_context",

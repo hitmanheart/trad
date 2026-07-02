@@ -10,11 +10,21 @@
 from __future__ import annotations
 
 import os
+from os import PathLike
+from typing import IO
 
 try:
     from dotenv import load_dotenv
 except ImportError:  # pragma: no cover - import-time optional dependency
-    def load_dotenv(*_args: object, **_kwargs: object) -> bool:
+    def load_dotenv(
+        dotenv_path: str | PathLike[str] | None = None,
+        stream: IO[str] | None = None,
+        verbose: bool = False,
+        override: bool = False,
+        interpolate: bool = True,
+        encoding: str | None = "utf-8",
+    ) -> bool:
+        _ = (dotenv_path, stream, verbose, override, interpolate, encoding)
         return False
 
 

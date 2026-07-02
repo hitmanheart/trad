@@ -8,6 +8,39 @@ from __future__ import annotations
 
 from typing import Any
 
+from zservices.preflight.formal_evidence_summary_core_compacts import (
+    _as_dict,
+    _as_list,
+    _build_compact_by_trader,
+    _is_number,
+)
+from zservices.preflight.formal_evidence_summary_profit import (
+    _build_profitability_soft_gate_readout_fields,
+    _extract_dominant_loss_layers,
+    _extract_profit_loss_layer_summary,
+)
+
+
+def _build_responsibility_layer_2_completion_summary(
+    *,
+    style_fit_shadow_report: dict[str, Any] | None,
+    held_action_score_report: dict[str, Any] | None,
+    held_action_formal_candidate_evidence: dict[str, Any] | None,
+    held_action_same_direction_assist_gate: dict[str, Any] | None,
+    held_action_same_direction_assist_apply_request: dict[str, Any] | None,
+) -> dict[str, Any]:
+    from zservices.preflight.formal_evidence_summary_layers import (
+        build_responsibility_layer_2_completion_summary,
+    )
+
+    return build_responsibility_layer_2_completion_summary(
+        style_fit_shadow_report=style_fit_shadow_report,
+        held_action_score_report=held_action_score_report,
+        held_action_formal_candidate_evidence=held_action_formal_candidate_evidence,
+        held_action_same_direction_assist_gate=held_action_same_direction_assist_gate,
+        held_action_same_direction_assist_apply_request=held_action_same_direction_assist_apply_request,
+    )
+
 
 def _build_held_action_score_compact_row(item: dict[str, Any]) -> dict[str, Any]:
     return {
@@ -21,7 +54,7 @@ def _build_held_action_score_compact_row(item: dict[str, Any]) -> dict[str, Any]
 def _build_held_action_score_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    summary = _as_dict(raw.get("summary"))
     compact_by_trader = _build_compact_by_trader(
         raw.get("per_trader"),
         _build_held_action_score_compact_row,
@@ -70,7 +103,7 @@ def _build_held_action_readiness_compact_row(item: dict[str, Any]) -> dict[str, 
 
 def _build_held_action_formal_candidate_example_rows(raw: dict[str, Any]) -> list[dict[str, Any]]:
     examples: list[dict[str, Any]] = []
-    for item in raw.get("examples") if isinstance(raw.get("examples"), list) else []:
+    for item in _as_list(raw.get("examples")):
         if not isinstance(item, dict):
             continue
         examples.append(
@@ -97,8 +130,8 @@ def _build_held_action_formal_candidate_example_rows(raw: dict[str, Any]) -> lis
 def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
-    totals = raw.get("totals") if isinstance(raw.get("totals"), dict) else {}
+    summary = _as_dict(raw.get("summary"))
+    totals = _as_dict(raw.get("totals"))
     compact_by_trader = _build_compact_by_trader(
         raw.get("by_trader"),
         _build_held_action_formal_candidate_compact_row,
@@ -107,7 +140,13 @@ def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, 
         raw.get("same_direction_assist_readiness_by_trader"),
         _build_held_action_readiness_compact_row,
     )
-    h2_readiness_summary = raw.get("h2_readiness_summary") if isinstance(raw.get("h2_readiness_summary"), dict) else {}
+    h2_readiness_summary = _as_dict(raw.get("h2_readiness_summary"))
+    same_direction_assist_stage_by_trader = _as_dict(raw.get("same_direction_assist_stage_by_trader"))
+    h2_candidate_by_trader = _as_dict(raw.get("h2_candidate_by_trader"))
+    formal_disabled_with_reason_by_trader = _as_dict(raw.get("formal_disabled_with_reason_by_trader"))
+    eligible_traders = _as_list(h2_readiness_summary.get("eligible_traders"))
+    blocked_traders = _as_list(h2_readiness_summary.get("blocked_traders"))
+    reason_by_trader = _as_dict(h2_readiness_summary.get("reason_by_trader"))
     return {
         "generated_at": str(raw.get("generated_at") or ""),
         "status": str(raw.get("status") or ""),
@@ -136,22 +175,16 @@ def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, 
         "by_trader": compact_by_trader,
         "same_direction_assist_stage_by_trader": {
             str(key): str(value or "")
-            for key, value in (raw.get("same_direction_assist_stage_by_trader") or {}).items()
-        }
-        if isinstance(raw.get("same_direction_assist_stage_by_trader"), dict)
-        else {},
+            for key, value in same_direction_assist_stage_by_trader.items()
+        },
         "h2_candidate_by_trader": {
             str(key): bool(value)
-            for key, value in (raw.get("h2_candidate_by_trader") or {}).items()
-        }
-        if isinstance(raw.get("h2_candidate_by_trader"), dict)
-        else {},
+            for key, value in h2_candidate_by_trader.items()
+        },
         "formal_disabled_with_reason_by_trader": {
             str(key): str(value or "")
-            for key, value in (raw.get("formal_disabled_with_reason_by_trader") or {}).items()
-        }
-        if isinstance(raw.get("formal_disabled_with_reason_by_trader"), dict)
-        else {},
+            for key, value in formal_disabled_with_reason_by_trader.items()
+        },
         "h2_readiness_summary": {
             "current_stage": str(h2_readiness_summary.get("current_stage") or ""),
             "next_stage": str(h2_readiness_summary.get("next_stage") or ""),
@@ -159,17 +192,15 @@ def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, 
             "apply_mode": str(h2_readiness_summary.get("apply_mode") or ""),
             "eligible_trader_count": int(h2_readiness_summary.get("eligible_trader_count") or 0),
             "eligible_traders": [
-                str(item or "") for item in (h2_readiness_summary.get("eligible_traders") or []) if str(item or "")
+                str(item or "") for item in eligible_traders if str(item or "")
             ],
             "blocked_traders": [
-                str(item or "") for item in (h2_readiness_summary.get("blocked_traders") or []) if str(item or "")
+                str(item or "") for item in blocked_traders if str(item or "")
             ],
             "reason_by_trader": {
                 str(key): str(value or "")
-                for key, value in (h2_readiness_summary.get("reason_by_trader") or {}).items()
-            }
-            if isinstance(h2_readiness_summary.get("reason_by_trader"), dict)
-            else {},
+                for key, value in reason_by_trader.items()
+            },
         },
         "same_direction_assist_readiness_by_trader": compact_readiness_by_trader,
         "examples": _build_held_action_formal_candidate_example_rows(raw),
@@ -179,10 +210,10 @@ def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, 
 def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    evidence_refs = raw.get("evidence_refs") if isinstance(raw.get("evidence_refs"), dict) else {}
-    candidate_compare = raw.get("candidate_compare") if isinstance(raw.get("candidate_compare"), dict) else {}
-    artifacts = raw.get("artifacts") if isinstance(raw.get("artifacts"), dict) else {}
-    soft_gate_readout = raw.get("soft_gate_readout") if isinstance(raw.get("soft_gate_readout"), dict) else {}
+    evidence_refs = _as_dict(raw.get("evidence_refs"))
+    candidate_compare = _as_dict(raw.get("candidate_compare"))
+    artifacts = _as_dict(raw.get("artifacts"))
+    soft_gate_readout = _as_dict(raw.get("soft_gate_readout"))
     return {
         "generated_at": str(raw.get("generated_at") or ""),
         "status": str(raw.get("status") or ""),
@@ -251,7 +282,7 @@ def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw:
 
 def _held_action_compare_blocked_by_advisory_only(compare: dict[str, Any]) -> bool:
     compare_status = str(compare.get("system_review_status") or "")
-    compare_candidate = compare.get("candidate_compare") if isinstance(compare.get("candidate_compare"), dict) else {}
+    compare_candidate = _as_dict(compare.get("candidate_compare"))
     return bool(
         compare_status in {"blocked", "failed"}
         and str(compare.get("blocking_reason") or "")
@@ -414,15 +445,11 @@ def build_held_action_h3_stage_completion_summary(
         and not bool(h3_readiness.get("default_rl_feedback_allowed"))
         and not bool(held_quality.get("default_rl_feedback_allowed"))
     )
-    h3_responsibility_handoff_admission = (
+    h3_responsibility_handoff_admission = _as_dict(
         h3_readiness.get("responsibility_handoff_admission_review")
-        if isinstance(h3_readiness.get("responsibility_handoff_admission_review"), dict)
-        else {}
     )
-    h3_precheck = (
+    h3_precheck = _as_dict(
         h3_responsibility_handoff_admission.get("formal_apply_precheck_minimal_checklist")
-        if isinstance(h3_responsibility_handoff_admission.get("formal_apply_precheck_minimal_checklist"), dict)
-        else {}
     )
     h3_handoff_checklist_closed = bool(h3_precheck.get("all_required_items_closed"))
 
@@ -558,11 +585,7 @@ def build_held_action_h3_stage_completion_summary(
         "team_gate_shadow_blocked_trader_count": int(held_quality.get("blocked_trader_count") or 0),
         "formal_apply_blockers": [
             str(item)
-            for item in (
-                h3_readiness.get("global_blockers")
-                if isinstance(h3_readiness.get("global_blockers"), list)
-                else []
-            )
+            for item in _as_list(h3_readiness.get("global_blockers"))
             if str(item or "").strip()
         ],
         "responsibility_handoff_admission_review": dict(h3_responsibility_handoff_admission),
@@ -613,38 +636,36 @@ def build_held_action_same_direction_assist_gate_summary(
         else {}
     )
 
-    h2_readiness_summary = held.get("h2_readiness_summary") if isinstance(held.get("h2_readiness_summary"), dict) else {}
-    by_trader = held.get("by_trader") if isinstance(held.get("by_trader"), dict) else {}
-    eligible_traders = [str(item or "") for item in (h2_readiness_summary.get("eligible_traders") or held.get("eligible_traders") or []) if str(item or "")]
+    h2_readiness_summary = _as_dict(held.get("h2_readiness_summary"))
+    by_trader = _as_dict(held.get("by_trader"))
+    eligible_trader_values = _as_list(h2_readiness_summary.get("eligible_traders")) or _as_list(held.get("eligible_traders"))
+    eligible_traders = [str(item or "") for item in eligible_trader_values if str(item or "")]
     if not eligible_traders and by_trader:
         eligible_traders = [
             str(trader)
             for trader, item in by_trader.items()
             if isinstance(item, dict) and bool(item.get("h2_candidate"))
         ]
-    blocked_traders = [str(item or "") for item in (h2_readiness_summary.get("blocked_traders") or held.get("blocked_traders") or []) if str(item or "")]
+    blocked_trader_values = _as_list(h2_readiness_summary.get("blocked_traders")) or _as_list(held.get("blocked_traders"))
+    blocked_traders = [str(item or "") for item in blocked_trader_values if str(item or "")]
     if not blocked_traders and by_trader:
         blocked_traders = [
             str(trader)
             for trader, item in by_trader.items()
             if isinstance(item, dict) and not bool(item.get("h2_candidate"))
         ]
-    promotion_rec = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
-    profitability_gate = promotion.get("profitability_gate") if isinstance(promotion.get("profitability_gate"), dict) else {}
-    execution_sanity = promotion.get("execution_sanity") if isinstance(promotion.get("execution_sanity"), dict) else {}
+    promotion_rec = _as_dict(promotion.get("recommendation"))
+    profitability_gate = _as_dict(promotion.get("profitability_gate"))
+    execution_sanity = _as_dict(promotion.get("execution_sanity"))
     promotion_blockers = [str(item or "") for item in (promotion_rec.get("blockers") or []) if str(item or "")]
     profit_loss_layer_summary = _extract_profit_loss_layer_summary(profit)
     dominant_loss_layers = _extract_dominant_loss_layers(profit, profit_loss_layer_summary)
-    profit_aggregate = profit.get("aggregate") if isinstance(profit.get("aggregate"), dict) else {}
-    loss_layer_aggregate = (
-        profit_loss_layer_summary.get("aggregate")
-        if isinstance(profit_loss_layer_summary.get("aggregate"), dict)
-        else {}
-    )
+    profit_aggregate = _as_dict(profit.get("aggregate"))
+    loss_layer_aggregate = _as_dict(profit_loss_layer_summary.get("aggregate"))
     attribution_source = profit_aggregate or loss_layer_aggregate
     loss_layer_attribution: dict[str, Any] = {}
     for layer in dominant_loss_layers:
-        layer_payload = attribution_source.get(layer) if isinstance(attribution_source.get(layer), dict) else {}
+        layer_payload = _as_dict(attribution_source.get(layer))
         loss_layer_attribution[layer] = {
             "status": str(layer_payload.get("status") or ""),
             "loss_signal": str(layer_payload.get("loss_signal") or ""),
@@ -654,8 +675,8 @@ def build_held_action_same_direction_assist_gate_summary(
         }
 
     structural_ready = bool(eligible_traders)
-    offline_by_trader = offline.get("by_trader") if isinstance(offline.get("by_trader"), dict) else {}
-    offline_results = offline.get("results") if isinstance(offline.get("results"), dict) else {}
+    offline_by_trader = _as_dict(offline.get("by_trader"))
+    offline_results = _as_dict(offline.get("results"))
     offline_ready = bool(offline_by_trader) or bool(offline_results)
     promotion_ready = bool(promotion)
     profit_ready = bool(profit)
@@ -854,7 +875,7 @@ def _add_held_action_formal_summary_fields(summary: dict[str, Any]) -> None:
             "held_action_same_direction_assist_apply_candidate_compare"
         ),
     )
-    summary["responsibility_layer_2_completion"] = build_responsibility_layer_2_completion_summary(
+    summary["responsibility_layer_2_completion"] = _build_responsibility_layer_2_completion_summary(
         style_fit_shadow_report=summary.get("style_fit_shadow_report"),
         held_action_score_report=summary.get("held_action_score_report"),
         held_action_formal_candidate_evidence=summary.get("held_action_formal_candidate_evidence"),
@@ -873,6 +894,7 @@ def _add_held_action_formal_summary_fields(summary: dict[str, Any]) -> None:
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "_build_held_action_score_compact_row",
+    "_build_responsibility_layer_2_completion_summary",
     "_build_held_action_score_compact",
     "_build_held_action_formal_candidate_compact_row",
     "_build_held_action_readiness_compact_row",

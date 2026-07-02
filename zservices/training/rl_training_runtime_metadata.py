@@ -311,6 +311,36 @@ _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, dict[str, Any]] = {
             },
         },
     },
+    "explorer_reward_regression_v1_2": {
+        "target_trader": "explorer",
+        "algo_overrides": {
+            "ent_coef": 0.024,
+            "gamma": 0.992,
+        },
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "explorer_reward_regression",
+            "pack_style": "strong_repair_confirmation",
+            "multi_horizon_return_weights": {
+                "h5": 0.05,
+                "h10": 0.35,
+                "h20": 0.50,
+                "h60": 0.10,
+            },
+            "retrace_penalty_coef": 0.24,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.06,
+                "min_take_profit_progress_ratio": 0.45,
+                "max_retrace_from_peak_ratio": 0.22,
+                "bonus": 0.007,
+            },
+            "false_repair_penalty": {
+                "min_peak_pnl_ratio": 0.05,
+                "min_drawdown_from_peak_ratio": 0.05,
+                "penalty": 0.018,
+            },
+        },
+    },
     "trend_reward_regression_v1": {
         "target_trader": "trend",
         "algo_overrides": {

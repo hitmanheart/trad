@@ -11,7 +11,7 @@ from zinfra.logging.log_config import get_logger
 class ConfigValidator:
     """配置验证器与版本管理器"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = get_logger("ConfigValidator")
         self.valid_log_levels = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
         self.mongo_uri_pattern = re.compile(
@@ -49,7 +49,7 @@ class ConfigValidator:
             self.logger.error("缺少或无效的 backtest 配置")
             return False
 
-        validator = BacktestConfigValidator()
+        validator: BacktestConfigValidator = BacktestConfigValidator()
         all_errors = []
 
         # 执行各项验证；异常仍由外层统一异常处理器按原策略返回 False。

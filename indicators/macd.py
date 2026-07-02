@@ -11,8 +11,8 @@ class MACD(BaseIndicator):
         fast_period: int = 12,
         slow_period: int = 26,
         signal_period: int = 9,
-        **kwargs,
-    ):
+        **kwargs: object,
+    ) -> None:
         """Initializes the MACD indicator.
 
         Args:

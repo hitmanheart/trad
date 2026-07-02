@@ -12,13 +12,17 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 from config.path_manager import PathManager
 from share.types import ValidationReport
 
 _PANDERA_READONLY_ALERTS_JSONL = "pandera_readonly_alerts.jsonl"
 _ISSUE_SAMPLE_LIMIT = 10
+
+
+class _PathManagerLike(Protocol):
+    def get_runtime_dir(self, subdir: str | None = None) -> Path: ...
 
 
 def _utc_now_iso() -> str:
@@ -29,7 +33,9 @@ def get_pandera_readonly_alerts_path(*, runtime_root: Path | None = None) -> Pat
     if runtime_root is not None:
         return Path(runtime_root) / "tmp" / _PANDERA_READONLY_ALERTS_JSONL
     try:
-        return PathManager().get_runtime_dir("tmp") / _PANDERA_READONLY_ALERTS_JSONL
+        path_manager_cls = cast(type[_PathManagerLike], PathManager)
+        pm = path_manager_cls()
+        return pm.get_runtime_dir("tmp") / _PANDERA_READONLY_ALERTS_JSONL
     except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         return Path("runtime_data") / "tmp" / _PANDERA_READONLY_ALERTS_JSONL
 

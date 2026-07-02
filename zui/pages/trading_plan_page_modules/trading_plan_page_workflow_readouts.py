@@ -98,6 +98,9 @@ def _humanize_plan_action(action: object) -> str:
 
 
 def _infer_signal_action_for_display(signal: dict[str, Any]) -> str:
+    signal_action = str(signal.get("signal_action") or "").strip().lower()
+    if signal_action == "hold":
+        return "持有"
     current_position = _to_float_or_none(signal.get("current_position"))
     target_position = _to_float_or_none(signal.get("target_position"))
     current = float(current_position or 0.0)

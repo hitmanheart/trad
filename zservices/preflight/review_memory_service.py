@@ -69,6 +69,14 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _summary_for_code(code: str) -> str:
     if code in _CODE_SUMMARY:
         return _CODE_SUMMARY[code]
@@ -124,7 +132,7 @@ def _load_case_packs(
         payload = read_json(path)
         if not isinstance(payload, dict):
             continue
-        meta = payload.get("case_meta") if isinstance(payload.get("case_meta"), dict) else {}
+        meta = _as_dict(payload.get("case_meta"))
         case_id = str(meta.get("case_id") or "")
         case_as_of = str(meta.get("as_of_date") or "")
         if not case_id:
@@ -135,7 +143,7 @@ def _load_case_packs(
         out.append(payload)
     last_payload = read_json(last_path)
     if isinstance(last_payload, dict):
-        meta = last_payload.get("case_meta") if isinstance(last_payload.get("case_meta"), dict) else {}
+        meta = _as_dict(last_payload.get("case_meta"))
         case_id = str(meta.get("case_id") or "")
         case_as_of = str(meta.get("as_of_date") or "")
         if case_id and case_id not in seen_case_ids:
@@ -143,7 +151,7 @@ def _load_case_packs(
                 out.append(last_payload)
     out.sort(
         key=lambda item: (
-            str(((item.get("case_meta") or {}) if isinstance(item.get("case_meta"), dict) else {}).get("as_of_date") or ""),
+            str(_as_dict(item.get("case_meta")).get("as_of_date") or ""),
             str(item.get("generated_at") or ""),
         )
     )
@@ -151,11 +159,9 @@ def _load_case_packs(
 
 
 def _extract_case_lessons(case_pack: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    meta = case_pack.get("case_meta") if isinstance(case_pack.get("case_meta"), dict) else {}
-    market_plan_summary = (
-        case_pack.get("market_plan_summary") if isinstance(case_pack.get("market_plan_summary"), dict) else {}
-    )
-    market_env = market_plan_summary.get("market_env") if isinstance(market_plan_summary.get("market_env"), dict) else {}
+    meta = _as_dict(case_pack.get("case_meta"))
+    market_plan_summary = _as_dict(case_pack.get("market_plan_summary"))
+    market_env = _as_dict(market_plan_summary.get("market_env"))
     probability_market_top1 = str(
         market_env.get("probability_market_top1")
         or market_env.get("probability_top1")
@@ -163,11 +169,7 @@ def _extract_case_lessons(case_pack: dict[str, Any]) -> tuple[dict[str, Any], li
     )
     probability_market_top1_probability = market_env.get("probability_market_top1_probability")
     source_lane = str(meta.get("source_lane") or "real")
-    hypotheses = (
-        case_pack.get("local_hypothesis_candidates")
-        if isinstance(case_pack.get("local_hypothesis_candidates"), list)
-        else []
-    )
+    hypotheses = _as_list(case_pack.get("local_hypothesis_candidates"))
     lessons: list[dict[str, Any]] = []
     for item in hypotheses:
         if not isinstance(item, dict):
@@ -175,7 +177,7 @@ def _extract_case_lessons(case_pack: dict[str, Any]) -> tuple[dict[str, Any], li
         code = str(item.get("code") or "").strip()
         if not code:
             continue
-        evidence = item.get("evidence") if isinstance(item.get("evidence"), list) else []
+        evidence = _as_list(item.get("evidence"))
         lessons.append(
             {
                 "code": code,
@@ -237,8 +239,8 @@ def _build_pattern_memory(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]
         current["scopes"].add(str(lesson.get("scope") or ""))
         current["recent_case_ids"] = list((current.get("recent_case_ids") or [])[:2]) + [str(lesson.get("case_id") or "")]
         if lesson.get("evidence"):
-            evidence_items = [str(x) for x in (lesson.get("evidence") or [])[:2] if str(x)]
-            current["recent_evidence"] = list((current.get("recent_evidence") or [])[:2]) + evidence_items
+            evidence_items = [str(x) for x in _as_list(lesson.get("evidence"))[:2] if str(x)]
+            current["recent_evidence"] = _as_list(current.get("recent_evidence"))[:2] + evidence_items
         first_hit_date = str(lesson.get("as_of_date") or "")
         if first_hit_date and (not str(current.get("first_hit_date") or "") or first_hit_date <= str(current.get("first_hit_date") or "")):
             current["first_hit_date"] = first_hit_date
@@ -285,8 +287,8 @@ def _build_pattern_memory(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]
                 "responsibility_layer": str(issue_contract.get("responsibility_layer") or "cognitive_review"),
                 "owner_module": str(issue_contract.get("owner_module") or "zservices/preflight/review_case_pack_service.py"),
                 "scope_preview": scopes[:3],
-                "recent_case_ids": [str(x) for x in (item.get("recent_case_ids") or [])[-3:] if str(x)],
-                "recent_evidence_preview": [str(x) for x in (item.get("recent_evidence") or [])[-3:] if str(x)],
+            "recent_case_ids": [str(x) for x in _as_list(item.get("recent_case_ids"))[-3:] if str(x)],
+            "recent_evidence_preview": [str(x) for x in _as_list(item.get("recent_evidence"))[-3:] if str(x)],
             }
         )
     rows.sort(
@@ -313,9 +315,9 @@ def _build_pattern_memory(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]
 def _build_active_warnings(pattern_memory: list[dict[str, Any]], *, top_n: int) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for item in pattern_memory[: max(1, int(top_n))]:
-        source_lanes = item.get("source_lanes") if isinstance(item.get("source_lanes"), list) else []
+        source_lanes = _as_list(item.get("source_lanes"))
         source_lane = str(source_lanes[0] or "real") if source_lanes else "real"
-        scope_preview = item.get("scope_preview") if isinstance(item.get("scope_preview"), list) else []
+        scope_preview = _as_list(item.get("scope_preview"))
         rows.append(
             {
                 "code": str(item.get("code") or ""),
@@ -349,7 +351,7 @@ def generate_review_memory_report(
 
     case_packs = _load_case_packs(review_root=review_root, as_of_date=as_of_date, read_json=read_json)
     if not case_packs:
-        out = {
+        out: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "generated_at": _utc_now_iso(),
             "status": "missing_review_case_pack",
@@ -378,7 +380,7 @@ def generate_review_memory_report(
     pattern_memory = _build_pattern_memory(lessons)
     research_candidate_pattern_count = sum(1 for item in pattern_memory if bool(item.get("research_candidate")))
     resolved_as_of = str(as_of_date or case_digests[-1].get("as_of_date") or "")
-    out = {
+    payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok",
@@ -399,8 +401,8 @@ def generate_review_memory_report(
         "active_experience_warnings": _build_active_warnings(pattern_memory, top_n=top_n),
     }
     if write:
-        _write_last_and_history(out_last=out_last, out_hist_dir=out_hist_dir, payload=out, as_of_date=resolved_as_of)
-    return out
+        _write_last_and_history(out_last=out_last, out_hist_dir=out_hist_dir, payload=payload, as_of_date=resolved_as_of)
+    return payload
 
 
 __all__ = ["generate_review_memory_report"]

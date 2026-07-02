@@ -10,12 +10,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from functools import partial
-from typing import Any
+from typing import Any, SupportsIndex, SupportsInt
 
+import gymnasium as gym
 import numpy as np
 from stable_baselines3.common.base_class import BaseAlgorithm
-from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecEnv
 
 from share.contracts.model_version_contracts import (
     RL_REWARD_MODE_FORMAL,
@@ -42,6 +42,8 @@ READONLY_RUNTIME_ENV_EXCEPTIONS = (
 
 
 def _safe_int(v: object, default: int) -> int:
+    if not isinstance(v, (str, bytes, bytearray, SupportsInt, SupportsIndex)):
+        return int(default)
     try:
         return int(v)
     except (TypeError, ValueError, OverflowError):
@@ -199,7 +201,10 @@ def _try_predict_action_probs(*, model: BaseAlgorithm, obs: np.ndarray) -> list[
 
         device = getattr(model, "device", "cpu")
         x = torch.as_tensor(np.asarray(obs, dtype=np.float32).reshape(1, -1), dtype=torch.float32, device=device)
-        dist = model.policy.get_distribution(x)  # type: ignore[attr-defined]
+        get_distribution = getattr(model.policy, "get_distribution", None)
+        if not callable(get_distribution):
+            return None
+        dist = get_distribution(x)
         raw_dist = getattr(dist, "distribution", None)
         probs = getattr(raw_dist, "probs", None)
         if probs is not None:
@@ -208,7 +213,7 @@ def _try_predict_action_probs(*, model: BaseAlgorithm, obs: np.ndarray) -> list[
                 return [float(arr[0]), float(arr[1]), float(arr[2])]
         logits = getattr(raw_dist, "logits", None)
         if logits is not None:
-            arr = torch.softmax(logits, dim=1).detach().cpu().numpy().reshape(-1).tolist()
+            arr = torch.nn.functional.softmax(logits, dim=1).detach().cpu().numpy().reshape(-1).tolist()
             if len(arr) >= 3:
                 return [float(arr[0]), float(arr[1]), float(arr[2])]
     except READONLY_RUNTIME_ENV_EXCEPTIONS:
@@ -227,7 +232,10 @@ def _try_predict_action_probs_for_slot(
 
         device = getattr(model, "device", "cpu")
         x = torch.as_tensor(np.asarray(obs, dtype=np.float32).reshape(1, -1), dtype=torch.float32, device=device)
-        dist = model.policy.get_distribution(x)  # type: ignore[attr-defined]
+        get_distribution = getattr(model.policy, "get_distribution", None)
+        if not callable(get_distribution):
+            return _try_predict_action_probs(model=model, obs=obs)
+        dist = get_distribution(x)
         raw_dist = getattr(dist, "distribution", None)
         if isinstance(raw_dist, (list, tuple)) and len(raw_dist) > int(slot_index):
             raw_slot = raw_dist[int(slot_index)]
@@ -238,7 +246,7 @@ def _try_predict_action_probs_for_slot(
                     return [float(arr[0]), float(arr[1]), float(arr[2])]
             logits = getattr(raw_slot, "logits", None)
             if logits is not None:
-                arr = torch.softmax(logits, dim=1).detach().cpu().numpy().reshape(-1).tolist()
+                arr = torch.nn.functional.softmax(logits, dim=1).detach().cpu().numpy().reshape(-1).tolist()
                 if len(arr) >= 3:
                     return [float(arr[0]), float(arr[1]), float(arr[2])]
     except READONLY_RUNTIME_ENV_EXCEPTIONS:
@@ -429,11 +437,11 @@ def _build_training_env_factory_config(
 
 def _build_training_env(
     *,
-    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], object],
+    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], gym.Env[Any, Any]],
     build_training_env_kwargs_fn: Callable[..., tuple[str, dict[str, Any]]] | None = None,
     build_training_env_factory_config_fn: Callable[..., dict[str, Any]] | None = None,
-    **kwargs: object,
-) -> object:
+    **kwargs: Any,
+) -> gym.Env[Any, Any]:
     build_training_env_kwargs_fn = build_training_env_kwargs_fn or _build_training_env_kwargs
     build_training_env_factory_config_fn = build_training_env_factory_config_fn or _build_training_env_factory_config
     family, env_kwargs = build_training_env_kwargs_fn(**kwargs)
@@ -449,12 +457,12 @@ def _build_training_env(
 def _build_learning_env(
     *,
     vector_env_config: dict[str, Any] | None = None,
-    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], object],
-    build_training_env_fn: Callable[..., object],
+    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], gym.Env[Any, Any]],
+    build_training_env_fn: Callable[..., gym.Env[Any, Any]],
     build_training_env_kwargs_fn: Callable[..., tuple[str, dict[str, Any]]] | None = None,
     build_training_env_factory_config_fn: Callable[..., dict[str, Any]] | None = None,
-    **kwargs: object,
-) -> object:
+    **kwargs: Any,
+) -> gym.Env[Any, Any] | VecEnv:
     cfg = dict(vector_env_config or {})
     enabled = bool(cfg.get("enabled_effective"))
     if not enabled:
@@ -471,17 +479,18 @@ def _build_learning_env(
     backend = str(cfg.get("backend_effective") or "dummy").strip().lower() or "dummy"
     num_envs = max(1, int(cfg.get("num_envs_effective") or 1))
     base_seed = int(env_kwargs.get("seed") or kwargs.get("seed") or 0)
-    env_fns = [
-        partial(
-            instantiate_env_from_factory_config_fn,
-            build_training_env_factory_config_fn(
-                seed=int(base_seed + idx),
-                env_family=str(family),
-                kwargs=env_kwargs,
-            ),
+    env_fns: list[Callable[[], gym.Env[Any, Any]]] = []
+    for idx in range(int(num_envs)):
+        factory_config = build_training_env_factory_config_fn(
+            seed=int(base_seed + idx),
+            env_family=str(family),
+            kwargs=env_kwargs,
         )
-        for idx in range(int(num_envs))
-    ]
+
+        def _make_env(config: dict[str, Any] = factory_config) -> gym.Env[Any, Any]:
+            return instantiate_env_from_factory_config_fn(config)
+
+        env_fns.append(_make_env)
     if backend == "subproc":
         return SubprocVecEnv(env_fns)
     return DummyVecEnv(env_fns)

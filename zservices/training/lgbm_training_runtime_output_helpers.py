@@ -247,13 +247,7 @@ def finalize_ssot_ranker_training_outputs(
             for m in models
             if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
         },
-        "horizon_days_by_trader": {
-            str(m.get("trader_type") or ""): int(m.get("horizon_days"))
-            for m in models
-            if isinstance(m, dict)
-            and str(m.get("trader_type") or "").strip()
-            and m.get("horizon_days") is not None
-        },
+        "horizon_days_by_trader": _build_horizon_days_by_trader(models),
         "models": models,
         "dataset_stats_by_trader": ds_by_trader,
         "label_distribution_by_trader": dict(label_distribution_by_trader),
@@ -344,3 +338,15 @@ def finalize_ssot_ranker_training_outputs(
         "stock_selection_quality_frozen_snapshot_path": str(frozen_quality_snapshot_path or ""),
         "stock_selection_quality_history_path": str(quality_artifact_paths.get("history_path") or ""),
     }
+
+
+def _build_horizon_days_by_trader(models: list[dict[str, Any]]) -> dict[str, int]:
+    result: dict[str, int] = {}
+    for model in models:
+        if not isinstance(model, dict):
+            continue
+        trader_type = str(model.get("trader_type") or "").strip()
+        horizon_days = model.get("horizon_days")
+        if trader_type and horizon_days is not None:
+            result[trader_type] = int(horizon_days)
+    return result

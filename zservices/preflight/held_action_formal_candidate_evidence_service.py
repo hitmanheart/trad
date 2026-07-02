@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsInt
 
 from zservices.preflight.held_action_score_report_service import generate_held_action_score_report
 from zservices.training.held_action_shadow_shared import (
@@ -46,6 +46,23 @@ def _utc_now_iso() -> str:
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _safe_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _safe_int(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float, SupportsInt, bool)):
+        return 0
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _prune_history(history_dir: Path, keep: int) -> None:
@@ -87,14 +104,14 @@ def _normalize_plan_root(*, repo_root: Path, candidate: str) -> Path | None:
 
 def _candidate_effective_plan_roots(payload: dict[str, Any]) -> list[str]:
     candidates: list[str] = []
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
-    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-    round1 = payload.get("round1") if isinstance(payload.get("round1"), dict) else {}
-    round2 = payload.get("round2") if isinstance(payload.get("round2"), dict) else {}
-    round1_artifacts = round1.get("artifacts") if isinstance(round1.get("artifacts"), dict) else {}
-    round1_results = round1.get("results") if isinstance(round1.get("results"), dict) else {}
-    round2_artifacts = round2.get("artifacts") if isinstance(round2.get("artifacts"), dict) else {}
-    round2_results = round2.get("results") if isinstance(round2.get("results"), dict) else {}
+    artifacts = _safe_dict(payload.get("artifacts"))
+    results = _safe_dict(payload.get("results"))
+    round1 = _safe_dict(payload.get("round1"))
+    round2 = _safe_dict(payload.get("round2"))
+    round1_artifacts = _safe_dict(round1.get("artifacts"))
+    round1_results = _safe_dict(round1.get("results"))
+    round2_artifacts = _safe_dict(round2.get("artifacts"))
+    round2_results = _safe_dict(round2.get("results"))
 
     for value in (
         artifacts.get("round2_plan_root"),
@@ -120,26 +137,26 @@ def _resolve_effective_plan_root(*, repo_root: Path, payload: dict[str, Any]) ->
 
 
 def _payload_has_replay_account_context(payload: dict[str, Any]) -> bool:
-    request = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+    request = _safe_dict(payload.get("request"))
     account_snapshot_root = str(request.get("account_snapshot_root") or "").strip()
     if account_snapshot_root:
         return True
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    artifacts = _safe_dict(payload.get("artifacts"))
     if str(artifacts.get("account_snapshot_root") or "").strip():
         return True
-    round2 = payload.get("round2") if isinstance(payload.get("round2"), dict) else {}
-    round2_request = round2.get("request") if isinstance(round2.get("request"), dict) else {}
+    round2 = _safe_dict(payload.get("round2"))
+    round2_request = _safe_dict(round2.get("request"))
     if str(round2_request.get("account_snapshot_root") or "").strip():
         return True
-    round2_artifacts = round2.get("artifacts") if isinstance(round2.get("artifacts"), dict) else {}
+    round2_artifacts = _safe_dict(round2.get("artifacts"))
     if str(round2_artifacts.get("account_snapshot_root") or "").strip():
         return True
-    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-    backfill = results.get("backfill") if isinstance(results.get("backfill"), dict) else {}
+    results = _safe_dict(payload.get("results"))
+    backfill = _safe_dict(results.get("backfill"))
     if str(backfill.get("status") or "") != "ok":
         return False
-    considered_days = int(backfill.get("considered_days") or 0)
-    missing_snapshot_days = int(backfill.get("days_with_missing_account_snapshot") or 0)
+    considered_days = _safe_int(backfill.get("considered_days"))
+    missing_snapshot_days = _safe_int(backfill.get("days_with_missing_account_snapshot"))
     return considered_days > 0 and missing_snapshot_days < considered_days
 
 
@@ -290,7 +307,7 @@ def _build_same_direction_assist_readiness(
     same_direction_count = int(row.get("same_direction_count") or 0)
     formal_candidate_allowed_count = int(row.get("formal_candidate_allowed_count") or 0)
     rule_fallback_count = int(row.get("rule_fallback_count") or 0)
-    model_readiness_counts = row.get("model_readiness_counts") if isinstance(row.get("model_readiness_counts"), dict) else {}
+    model_readiness_counts = _safe_dict(row.get("model_readiness_counts"))
     model_readiness = _resolve_model_readiness(model_readiness_counts)
     if held_action_count <= 0:
         reason = "no_held_actions_in_window"
@@ -348,35 +365,28 @@ def _build_same_direction_assist_readiness(
 
 def build_same_direction_assist_consumer_summary(raw: dict[str, Any] | None) -> dict[str, Any]:
     payload = raw if isinstance(raw, dict) else {}
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    h2_readiness_summary = (
-        payload.get("h2_readiness_summary")
-        if isinstance(payload.get("h2_readiness_summary"), dict)
-        else {}
-    )
-    readiness_by_trader = (
-        payload.get("same_direction_assist_readiness_by_trader")
-        if isinstance(payload.get("same_direction_assist_readiness_by_trader"), dict)
-        else {}
-    )
+    summary = _safe_dict(payload.get("summary"))
+    h2_readiness_summary = _safe_dict(payload.get("h2_readiness_summary"))
+    readiness_by_trader = _safe_dict(payload.get("same_direction_assist_readiness_by_trader"))
     by_trader: dict[str, Any] = {}
     for trader in _TRADERS:
-        item = readiness_by_trader.get(trader) if isinstance(readiness_by_trader.get(trader), dict) else {}
+        item = _safe_dict(readiness_by_trader.get(trader))
         by_trader[str(trader)] = {
             "same_direction_assist_stage": str(item.get("same_direction_assist_stage") or "h1_formal_candidate"),
             "h2_candidate": bool(item.get("h2_candidate")),
             "formal_disabled_with_reason": str(item.get("formal_disabled_with_reason") or ""),
             "model_readiness": str(item.get("model_readiness") or ""),
-            "held_action_count": int(item.get("held_action_count") or 0),
-            "same_direction_count": int(item.get("same_direction_count") or 0),
-            "formal_candidate_allowed_count": int(item.get("formal_candidate_allowed_count") or 0),
+            "held_action_count": _safe_int(item.get("held_action_count")),
+            "same_direction_count": _safe_int(item.get("same_direction_count")),
+            "formal_candidate_allowed_count": _safe_int(item.get("formal_candidate_allowed_count")),
             "same_direction_rate": item.get("same_direction_rate"),
             "formal_candidate_allowed_rate": item.get("formal_candidate_allowed_rate"),
         }
     examples: list[dict[str, Any]] = []
-    for item in payload.get("examples") if isinstance(payload.get("examples"), list) else []:
-        if not isinstance(item, dict):
+    for example_item in _safe_list(payload.get("examples")):
+        if not isinstance(example_item, dict):
             continue
+        item = example_item
         examples.append(
             {
                 "source_kind": str(item.get("source_kind") or ""),
@@ -404,12 +414,12 @@ def build_same_direction_assist_consumer_summary(raw: dict[str, Any] | None) -> 
         "headline": str(summary.get("headline") or ""),
         "uniform_contract_required": bool(h2_readiness_summary.get("uniform_contract_required")),
         "apply_mode": str(h2_readiness_summary.get("apply_mode") or ""),
-        "eligible_trader_count": int(h2_readiness_summary.get("eligible_trader_count") or 0),
+        "eligible_trader_count": _safe_int(h2_readiness_summary.get("eligible_trader_count")),
         "eligible_traders": [
-            str(item or "") for item in (h2_readiness_summary.get("eligible_traders") or []) if str(item or "")
+            str(item or "") for item in _safe_list(h2_readiness_summary.get("eligible_traders")) if str(item or "")
         ],
         "blocked_traders": [
-            str(item or "") for item in (h2_readiness_summary.get("blocked_traders") or []) if str(item or "")
+            str(item or "") for item in _safe_list(h2_readiness_summary.get("blocked_traders")) if str(item or "")
         ],
         "by_trader": by_trader,
         "examples": examples,
@@ -443,11 +453,7 @@ def generate_held_action_formal_candidate_evidence(
     }
 
     for root in resolved_roots:
-        root_context = (
-            reports_root_contexts.get(root.as_posix(), {})
-            if isinstance(reports_root_contexts, dict)
-            else {}
-        )
+        root_context = _safe_dict(reports_root_contexts.get(root.as_posix()) if isinstance(reports_root_contexts, dict) else {})
         root_dates = _date_dirs(root, int(max_dates_per_root))
         root_row = {
             "reports_root": root.as_posix(),
@@ -463,7 +469,7 @@ def generate_held_action_formal_candidate_evidence(
         }
         for date_dir in root_dates:
             totals["dates_scanned"] += 1
-            root_row["dates_scanned"] = int(root_row.get("dates_scanned") or 0) + 1
+            root_row["dates_scanned"] = _safe_int(root_row.get("dates_scanned")) + 1
             report = generate_held_action_score_report(
                 input_root=input_root,
                 output_root=output_root,
@@ -473,7 +479,7 @@ def generate_held_action_formal_candidate_evidence(
                 action_preview_limit=None,
                 evidence_mode="formal_candidate",
             )
-            per_trader = report.get("per_trader") if isinstance(report.get("per_trader"), dict) else {}
+            per_trader = _safe_dict(report.get("per_trader"))
             date_held_count = 0
             for trader, trader_payload in per_trader.items():
                 if not isinstance(trader_payload, dict):
@@ -481,7 +487,7 @@ def generate_held_action_formal_candidate_evidence(
                 trader_key = str(trader).strip().lower()
                 if trader_key not in by_trader:
                     by_trader[trader_key] = _empty_trader_row()
-                actions = trader_payload.get("actions") if isinstance(trader_payload.get("actions"), list) else []
+                actions = _safe_list(trader_payload.get("actions"))
                 for action in actions:
                     if not isinstance(action, dict):
                         continue
@@ -532,7 +538,7 @@ def generate_held_action_formal_candidate_evidence(
                         )
             if date_held_count > 0:
                 totals["dates_with_held_actions"] += 1
-                root_row["dates_with_held_actions"] = int(root_row.get("dates_with_held_actions") or 0) + 1
+            root_row["dates_with_held_actions"] = _safe_int(root_row.get("dates_with_held_actions")) + 1
         by_root.append(root_row)
 
     held_total = int(totals.get("held_action_count") or 0)

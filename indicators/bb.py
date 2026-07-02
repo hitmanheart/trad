@@ -11,8 +11,8 @@ class BB(BaseIndicator):
         *,
         period: int | None = None,
         std_dev: float | None = None,
-        **kwargs,
-    ):
+        **kwargs: object,
+    ) -> None:
         super().__init__(**kwargs)
         self.window = int(period) if period is not None else int(window)
         self.num_std = float(std_dev) if std_dev is not None else float(num_std)

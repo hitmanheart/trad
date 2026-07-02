@@ -9,7 +9,13 @@ from __future__ import annotations
 from typing import Any
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _build_profitability_gate_compact(profitability_gate: dict[str, Any]) -> dict[str, Any]:
+    by_horizon = _as_dict(profitability_gate.get("by_horizon"))
+    config = _as_dict(profitability_gate.get("config"))
     return {
         "status": str(profitability_gate.get("status") or ""),
         "reason": str(profitability_gate.get("reason") or ""),
@@ -19,19 +25,13 @@ def _build_profitability_gate_compact(profitability_gate: dict[str, Any]) -> dic
         "release_mode_guidance": str(profitability_gate.get("release_mode_guidance") or ""),
         "blocks_formal_capital_action": False,
         "blocks_readonly_diagnostics": bool(profitability_gate.get("blocks_readonly_diagnostics")),
-        "core_horizons": sorted([str(key) for key in list(profitability_gate.get("by_horizon") or {})])
-        if isinstance(profitability_gate.get("by_horizon"), dict)
-        else [],
-        "min_weeks": (
-            int((profitability_gate.get("config") or {}).get("min_weeks") or 0)
-            if isinstance(profitability_gate.get("config"), dict)
-            else 0
-        ),
+        "core_horizons": sorted([str(key) for key in list(by_horizon)]),
+        "min_weeks": int(config.get("min_weeks") or 0),
     }
 
 
 def _extract_profit_loss_layer_summary(profit_path: dict[str, Any]) -> dict[str, Any]:
-    results = profit_path.get("results") if isinstance(profit_path.get("results"), dict) else {}
+    results = _as_dict(profit_path.get("results"))
     summary = results.get("loss_layer_summary")
     return summary if isinstance(summary, dict) else {}
 
@@ -55,8 +55,8 @@ def _extract_dominant_loss_layers(
 def _build_profit_path_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
-    aggregate = raw.get("aggregate") if isinstance(raw.get("aggregate"), dict) else {}
+    summary = _as_dict(raw.get("summary"))
+    aggregate = _as_dict(raw.get("aggregate"))
     loss_layer_summary = _extract_profit_loss_layer_summary(raw)
     return {
         "generated_at": str(raw.get("generated_at") or ""),
@@ -97,6 +97,7 @@ def _build_profitability_soft_gate_readout_fields(
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_as_dict",
     "_build_profitability_gate_compact",
     "_extract_profit_loss_layer_summary",
     "_extract_dominant_loss_layers",

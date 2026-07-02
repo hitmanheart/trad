@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     scan_roots = tuple(args.scan_root) if args.scan_root else FALLBACK_DEFAULT_SCAN_ROOTS
     report = _as_dict(
         generate_formal_fallback_inventory(
-            project_root=Path(args.repo_root),
+            repo_root=Path(args.repo_root),
             scan_roots=scan_roots,
             write=not bool(args.no_write),
         )

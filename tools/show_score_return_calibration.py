@@ -25,12 +25,38 @@ def _parse_args() -> argparse.Namespace:
 
 
 def _fmt_pct(x: object) -> str:
-    try:
-        if x is None:
-            return "-"
-        return f"{float(x)*100:.2f}%"
-    except (TypeError, ValueError, OverflowError):
+    value = _as_float(x)
+    if value is None:
         return "-"
+    return f"{value * 100:.2f}%"
+
+
+def _as_int(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return 0
+    return 0
+
+
+def _as_float(value: object) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    return None
 
 
 def _as_dict(value: object) -> JsonDict:
@@ -92,23 +118,23 @@ def main() -> int:
 
     sbh = _as_dict(diag.get("samples_by_horizon"))
     if sbh:
-        parts = [f"{k}:{int(v or 0)}" for k, v in sorted(sbh.items(), key=lambda kv: int(kv[0]))]
+        parts = [f"{k}:{_as_int(v)}" for k, v in sorted(sbh.items(), key=lambda kv: _as_int(kv[0]))]
         print("samples_by_horizon(governed)=" + ", ".join(parts))
 
     psbh = _as_dict(diag.get("paper_samples_by_horizon"))
     if psbh:
-        parts = [f"{k}:{int(v or 0)}" for k, v in sorted(psbh.items(), key=lambda kv: int(kv[0]))]
+        parts = [f"{k}:{_as_int(v)}" for k, v in sorted(psbh.items(), key=lambda kv: _as_int(kv[0]))]
         print("samples_by_horizon(paper)=" + ", ".join(parts))
 
     skipped = _as_dict(diag.get("skipped"))
     if skipped:
         keys = ["missing_calendar", "exit_day_in_future", "missing_price", "missing_score"]
-        parts = [f"{k}:{int(skipped.get(k, 0) or 0)}" for k in keys]
+        parts = [f"{k}:{_as_int(skipped.get(k))}" for k in keys]
         print("skipped=" + ", ".join(parts))
 
     mec = _as_dict(diag.get("window_end_mode_counts"))
     if mec:
-        parts = [f"{k}:{int(v or 0)}" for k, v in sorted(mec.items(), key=lambda kv: kv[0])]
+        parts = [f"{k}:{_as_int(v)}" for k, v in sorted(mec.items(), key=lambda kv: kv[0])]
         print("window_end_mode_counts=" + ", ".join(parts))
 
     res = _as_dict(obj.get("results"))
@@ -116,10 +142,10 @@ def main() -> int:
     if not default:
         return 0
 
-    for h in sorted(default.keys(), key=lambda x: int(x)):
+    for h in sorted(default.keys(), key=_as_int):
         blk = _as_dict(default.get(h))
         overall = _as_dict(blk.get("overall"))
-        n = int(overall.get("n_samples") or 0)
+        n = _as_int(overall.get("n_samples"))
         mean = overall.get("expected_net_return_mean")
         p10 = overall.get("expected_net_return_p10")
         p90 = overall.get("expected_net_return_p90")
@@ -130,7 +156,7 @@ def main() -> int:
         for b in buckets:
             if not isinstance(b, dict):
                 continue
-            bn = int(b.get("n_samples") or 0)
+            bn = _as_int(b.get("n_samples"))
             if bn <= 0:
                 continue
             bid = str(b.get("bucket_id") or "?")

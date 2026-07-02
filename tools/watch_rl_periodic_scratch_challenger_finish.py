@@ -129,7 +129,8 @@ def _is_final_formal_four_trader_batch(path: Path) -> bool:
 
 
 def resolve_batch_path_from_report_payload(*, report: dict[str, Any], repo_root: Path) -> Path | None:
-    execution = report.get("execution") if isinstance(report.get("execution"), dict) else {}
+    execution_raw = report.get("execution")
+    execution = execution_raw if isinstance(execution_raw, dict) else {}
     stdout = str(execution.get("stdout") or "")
     result_path = _extract_result_path(stdout)
     candidate = _resolve_repo_path(repo_root, result_path) if result_path else None

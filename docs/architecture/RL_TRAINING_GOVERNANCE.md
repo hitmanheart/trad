@@ -83,9 +83,9 @@
     - 负责持续刷新 incumbent（当前正式冠军）链。
   - 当前默认优化口径：
     - `stable`：`optimization_lane=reward_candidate`，`optimization_pack_id=stable_reward_regression_v2`
-    - `trend`：`optimization_lane=reward_candidate`，`optimization_pack_id=trend_reward_regression_v1`
+    - `trend`：`optimization_lane=reward_candidate`，`optimization_pack_id=trend_reward_regression_v1_1`
     - `opportunistic`：`optimization_lane=reward_candidate`，`optimization_pack_id=opportunistic_reward_regression_v2a1`
-    - `explorer`：`optimization_lane=reward_candidate`，`optimization_pack_id=explorer_reward_regression_v1_1`
+    - `explorer`：`optimization_lane=reward_candidate`，`optimization_pack_id=explorer_reward_regression_v1_2`
   - 人话：
     - 正式周训仍只有一条主线，但 4 个 trader 当前都已经读取批准后的 reward pack 默认配方，不再存在 `2` 个 baseline、`2` 个 reward_candidate 的过渡态。
   - 当前窗口口径：
@@ -231,9 +231,9 @@
 | trader | 风格定义 | reward / 训练主目标 | `model_gate` 当前主口径 | `business_advisory` 重点 |
 |---|---|---|---|---|
 | `stable` | 稳健质量持有腿 | 利润保留、少乱动、票质变坏时更及时去风险 | 正式主收益门只认 `rolling_20d p50`；`mean` 已退役，`20d > 10d > 5d` 只保留为风格辅助解释 | 当前市场阶段是否对稳健腿逆风、执行摩擦是否放大 |
-| `trend` | 趋势延续腿 | 真趋势拿住、假突破少追、趋势失效时更快去风险 | 正式主收益门只认 `rolling_20d p50`；`mean` 已退役，`5d / 10d / 20d` 只保留为风格辅助解释 | 当前市场是否弱趋势/高反转噪音、模型是否易被近期阶段误伤 |
+| `trend` | 强趋势延续腿 | 真趋势拿住、假突破少追、允许强趋势中途波动但趋势失效时更快去风险 | 正式主收益门只认 `rolling_20d p50`；`mean` 已退役，`10d / 20d / 60d` 只保留为风格辅助解释 | 当前市场是否弱趋势/高反转噪音、模型是否过早切走强趋势票 |
 | `opportunistic` | 受控进攻型机会腿 | 少而精、真续航才放行、冲高回吐别硬扛 | 正式主收益门只认 `rolling_20d p50`；`mean` 已退役，`10d / 5d / 20d` 只保留为风格辅助解释 | 当前是否缺少高赔率机会、执行摩擦是否显著打折前排机会 |
-| `explorer` | 结构修复确认腿 | 等修复确认、修复成立后给时间、修复失败尽快放弃 | 正式主收益门只认 `rolling_20d p50`；`mean` 已退役，`20d / 10d / 60d` 只保留为风格辅助解释 | 当前市场是否普遍不给修复腿时间、执行摩擦是否打折修复后节奏 |
+| `explorer` | 强修复确认腿 | 只接已经出现 10d/20d 转强、成交活跃且修复延续更明确的票；弱修复和假修复尽快放弃 | 正式主收益门只认 `rolling_20d p50`；`mean` 已退役，`10d / 20d / 60d` 只保留为风格辅助解释 | 当前候选池是否仍混入过多弱修复票、执行摩擦是否打折修复后节奏 |
 
 补充一条自 `2026-05-26` 起固定的统一设计口径：
 
@@ -241,9 +241,9 @@
 - 它们是后续 `reward / 训练参数 / model_gate / business_advisory` 必须共用的目标持有表达；
 - 当前正式建议固定为：
   - `stable`：`20d > 10d > 5d`，`60d` 只做利润保留参考
-  - `trend`：`20d ~= 10d > 5d`，`60d` 做趋势续航参考
+  - `trend`：`20d > 10d > 5d`，`60d` 做趋势续航参考；训练参数应减少短噪声切换，优先让强趋势票拿到 20d 主收益
   - `opportunistic`：`10d > 5d > 20d`
-  - `explorer`：`20d > 10d > 5d`，`60d` 做修复续航参考
+  - `explorer`：`20d > 10d > 5d`，`60d` 做修复续航参考；候选池必须先收窄到强修复确认，再让 RL 学持有与放弃节奏
 - 后续若调 reward 或训练参数，默认目标是让 RL 本体行为更接近这组窗口，而不是让 gate 反过来迁就当前短跑行为。
 
 当前已知的 RL-only 行为偏差按阶段样本理解，作为后续参数修订的起点；下列数值不是永久 latest，实际调参前必须先读取当前 eval / manifest / challenger playbook 中的最新证据：
@@ -476,7 +476,7 @@
 
 - 不新增第四条正式 RL 训练主链。
 - 不把 `shadow_reset_candidate` 恢复成默认周训分支。
-- 不把未晋升的 `reward_candidate` 当成默认正式训练模式；当前仅允许读取已批准并已接入正式默认入口的 4 个 pack：`stable_reward_regression_v2 / trend_reward_regression_v1 / opportunistic_reward_regression_v2a1 / explorer_reward_regression_v1_1`。
+- 不把未晋升的 `reward_candidate` 当成默认正式训练模式；当前仅允许读取已批准并已接入正式默认入口的 4 个 pack：`stable_reward_regression_v2 / trend_reward_regression_v1_1 / opportunistic_reward_regression_v2a1 / explorer_reward_regression_v1_2`。
 - 不把 `smoke` 当成正式业务训练。
 
 ## 7）时间排班与资源冲突（当前正式口径）

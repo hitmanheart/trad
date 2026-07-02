@@ -61,7 +61,11 @@ _TRADER_STYLE_HORIZON_CONTRACTS: dict[str, dict[str, Any]] = {
 
 def _coerce_float(value: object) -> float | None:
     try:
-        if value is None or value == "":
+        if value is None:
+            return None
+        if isinstance(value, str) and value == "":
+            return None
+        if not isinstance(value, (str, bytes, int, float)):
             return None
         parsed = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -69,6 +73,35 @@ def _coerce_float(value: object) -> float | None:
     if parsed != parsed:
         return None
     return float(parsed)
+
+
+def _safe_dict(value: object) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    return {}
+
+
+def _safe_list(value: object) -> list[object]:
+    if isinstance(value, list):
+        return value
+    return []
+
+
+def _coerce_int(value: object, default: int = 0) -> int:
+    try:
+        if value is None:
+            return default
+        if isinstance(value, str) and value == "":
+            return default
+        if not isinstance(value, (str, bytes, int, float)):
+            return default
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _float_list(value: object) -> list[float | None]:
+    return [_coerce_float(item) for item in _safe_list(value)]
 
 
 def _mean_or_none(values: list[float | None]) -> float | None:
@@ -126,24 +159,24 @@ def _build_trader_style_summary(
 ) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for trader, contract in _TRADER_STYLE_HORIZON_CONTRACTS.items():
-        stats = trader_window_stats.get(str(trader)) if isinstance(trader_window_stats.get(str(trader)), dict) else {}
+        stats = _safe_dict(trader_window_stats.get(str(trader)))
         primary_horizon_days = int(contract.get("primary_horizon_days") or 0)
-        style_horizon_days = [
-            int(item)
-            for item in list(contract.get("style_horizon_days") or [])
-            if int(item) in horizon_days_list
-        ]
-        baseline_lists = stats.get("baseline_returns_by_horizon") if isinstance(stats.get("baseline_returns_by_horizon"), dict) else {}
-        final_lists = stats.get("final_returns_by_horizon") if isinstance(stats.get("final_returns_by_horizon"), dict) else {}
-        delta_lists = stats.get("delta_returns_by_horizon") if isinstance(stats.get("delta_returns_by_horizon"), dict) else {}
-        improved_counts = stats.get("improved_counts_by_horizon") if isinstance(stats.get("improved_counts_by_horizon"), dict) else {}
-        evaluated_counts = stats.get("evaluated_counts_by_horizon") if isinstance(stats.get("evaluated_counts_by_horizon"), dict) else {}
+        style_horizon_days = []
+        for item in _safe_list(contract.get("style_horizon_days")):
+            horizon_item = _coerce_int(item)
+            if horizon_item in horizon_days_list:
+                style_horizon_days.append(horizon_item)
+        baseline_lists = _safe_dict(stats.get("baseline_returns_by_horizon"))
+        final_lists = _safe_dict(stats.get("final_returns_by_horizon"))
+        delta_lists = _safe_dict(stats.get("delta_returns_by_horizon"))
+        improved_counts = _safe_dict(stats.get("improved_counts_by_horizon"))
+        evaluated_counts = _safe_dict(stats.get("evaluated_counts_by_horizon"))
         by_horizon: dict[str, Any] = {}
         for horizon_days in style_horizon_days:
             horizon_key = _horizon_key(horizon_days)
-            baseline_values = baseline_lists.get(horizon_key) if isinstance(baseline_lists.get(horizon_key), list) else []
-            final_values = final_lists.get(horizon_key) if isinstance(final_lists.get(horizon_key), list) else []
-            delta_values = delta_lists.get(horizon_key) if isinstance(delta_lists.get(horizon_key), list) else []
+            baseline_values = _float_list(baseline_lists.get(horizon_key))
+            final_values = _float_list(final_lists.get(horizon_key))
+            delta_values = _float_list(delta_lists.get(horizon_key))
             evaluated_count = int(evaluated_counts.get(horizon_key) or 0)
             improved_count = int(improved_counts.get(horizon_key) or 0)
             by_horizon[horizon_key] = {
@@ -152,16 +185,16 @@ def _build_trader_style_summary(
                 "improved_window_rate": (
                     float(improved_count / evaluated_count) if evaluated_count > 0 else None
                 ),
-                "baseline_plan_return_proxy_mean": _mean_or_none(list(baseline_values)),
-                "final_plan_return_proxy_mean": _mean_or_none(list(final_values)),
-                "delta_plan_return_proxy_mean": _mean_or_none(list(delta_values)),
+                "baseline_plan_return_proxy_mean": _mean_or_none(baseline_values),
+                "final_plan_return_proxy_mean": _mean_or_none(final_values),
+                "delta_plan_return_proxy_mean": _mean_or_none(delta_values),
             }
         primary_horizon_key = _horizon_key(primary_horizon_days) if primary_horizon_days > 0 else ""
         out[str(trader)] = {
             "primary_horizon_days": primary_horizon_days,
             "style_horizon_days": style_horizon_days,
             "human_read": str(contract.get("human_read") or ""),
-            "affected_window_count": int(len(list(stats.get("affected_window_dates") or []))),
+            "affected_window_count": int(len(_safe_list(stats.get("affected_window_dates")))),
             "adjusted_symbol_count": int(stats.get("adjusted_symbol_count") or 0),
             "primary_horizon_key": primary_horizon_key,
             "primary_horizon_read": (
@@ -222,7 +255,7 @@ def _resolve_plan_path(repo_root: Path, raw_path: str | None) -> Path | None:
 
 
 def _signals_by_symbol(plan_payload: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
-    signals = plan_payload.get("signals") if isinstance(plan_payload, dict) and isinstance(plan_payload.get("signals"), list) else []
+    signals = _safe_list(_safe_dict(plan_payload).get("signals"))
     out: dict[str, dict[str, Any]] = {}
     for row in signals:
         if not isinstance(row, dict):
@@ -315,7 +348,7 @@ def generate_distribution_t_track_long_window_eval(
     for window_date, payload, history_path in history_rows:
         status = str(payload.get("status") or "unknown")
         status_counts[status] = int(status_counts.get(status) or 0) + 1
-        plan_paths = payload.get("plan_paths") if isinstance(payload.get("plan_paths"), dict) else {}
+        plan_paths = _safe_dict(payload.get("plan_paths"))
         baseline_path = _resolve_plan_path(repo_root_path, str(plan_paths.get("baseline_plan_path") or ""))
         final_path = _resolve_plan_path(repo_root_path, str(plan_paths.get("final_plan_path") or ""))
         if baseline_path is None:
@@ -329,8 +362,8 @@ def generate_distribution_t_track_long_window_eval(
         replayed_window_count += 1
         baseline_signals = _signals_by_symbol(baseline_plan)
         final_signals = _signals_by_symbol(final_plan)
-        adjustment = payload.get("distribution_plan_adjustment") if isinstance(payload.get("distribution_plan_adjustment"), dict) else {}
-        adjusted_symbols = [str(item) for item in list(adjustment.get("adjusted_symbols") or []) if str(item).strip()]
+        adjustment = _safe_dict(payload.get("distribution_plan_adjustment"))
+        adjusted_symbols = [str(item) for item in _safe_list(adjustment.get("adjusted_symbols")) if str(item).strip()]
         if not adjusted_symbols:
             continue
 
@@ -409,7 +442,7 @@ def generate_distribution_t_track_long_window_eval(
                 trader_horizon_stats[int(horizon_days_item)]["baseline_total"] += baseline_contrib
                 trader_horizon_stats[int(horizon_days_item)]["final_total"] += final_contrib
             primary_future_ret = future_return_by_horizon.get(_horizon_key(int(horizon_days)))
-            primary_contrib = contribution_by_horizon.get(_horizon_key(int(horizon_days))) if isinstance(contribution_by_horizon.get(_horizon_key(int(horizon_days))), dict) else {}
+            primary_contrib = _safe_dict(contribution_by_horizon.get(_horizon_key(int(horizon_days))))
             if primary_future_ret is not None:
                 baseline_plan_total += float(primary_contrib.get("baseline_contribution") or 0.0)
                 final_plan_total += float(primary_contrib.get("final_contribution") or 0.0)
@@ -619,7 +652,7 @@ def generate_distribution_t_track_long_window_eval(
                         **dict(stats),
                         "affected_window_dates": sorted(list(stats.get("affected_window_dates") or []))
                         if isinstance(stats.get("affected_window_dates"), set)
-                        else list(stats.get("affected_window_dates") or []),
+                        else _safe_list(stats.get("affected_window_dates")),
                     }
                     for trader, stats in trader_window_stats.items()
                 },

@@ -69,7 +69,8 @@ def _resolve_required_traders(batch_summary: dict[str, Any], raw: str | None) ->
 
 
 def _resolve_output_root(*, batch_summary: dict[str, Any], source_summary_path: Path) -> Path:
-    artifacts = batch_summary.get("artifacts") if isinstance(batch_summary.get("artifacts"), dict) else {}
+    artifacts_raw = batch_summary.get("artifacts")
+    artifacts = artifacts_raw if isinstance(artifacts_raw, dict) else {}
     experiment_root_raw = str(artifacts.get("experiment_root") or "").strip()
     if experiment_root_raw:
         experiment_root = Path(experiment_root_raw)
@@ -117,13 +118,12 @@ def build_algo_overrides_export(
             continue
         returncode = int(run.get("returncode") or 0)
         run_status = str(run.get("status") or "").strip().lower()
-        best_params = run.get("best_params") if isinstance(run.get("best_params"), dict) else {}
-        best_algo_overrides = (
-            run.get("best_algo_overrides") if isinstance(run.get("best_algo_overrides"), dict) else {}
-        )
-        best_schedule_overrides = (
-            run.get("best_schedule_overrides") if isinstance(run.get("best_schedule_overrides"), dict) else {}
-        )
+        best_params_raw = run.get("best_params")
+        best_params = best_params_raw if isinstance(best_params_raw, dict) else {}
+        best_algo_overrides_raw = run.get("best_algo_overrides")
+        best_algo_overrides = best_algo_overrides_raw if isinstance(best_algo_overrides_raw, dict) else {}
+        best_schedule_overrides_raw = run.get("best_schedule_overrides")
+        best_schedule_overrides = best_schedule_overrides_raw if isinstance(best_schedule_overrides_raw, dict) else {}
         if returncode != 0 or run_status != "completed":
             errors.append(f"trader_not_completed:{trader}:{run_status or returncode}")
             continue
@@ -137,12 +137,13 @@ def build_algo_overrides_export(
         if best_schedule_overrides:
             schedule_overrides_by_trader[str(trader)] = dict(best_schedule_overrides)
         research_node: dict[str, Any] = {}
-        if str(trader) in algo_overrides_by_trader:
-            research_node["algo_overrides"] = dict(algo_overrides_by_trader[str(trader)])
+        trader_key_text = str(trader)
+        if trader_key_text in algo_overrides_by_trader:
+            research_node["algo_overrides"] = dict(algo_overrides_by_trader[trader_key_text])
         if best_schedule_overrides:
             research_node["schedule_overrides"] = dict(best_schedule_overrides)
         if research_node:
-            research_overrides_by_trader[str(trader)] = dict(research_node)
+            research_overrides_by_trader[trader_key_text] = dict(research_node)
         trader_sources.append(
             {
                 "trader_type": str(trader),

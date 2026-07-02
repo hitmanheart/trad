@@ -116,6 +116,8 @@ def infer_market_env_feature_profile(
 
 
 def _coerce_float(value: object) -> float:
+    if not isinstance(value, (str, bytes, bytearray, int, float, bool)):
+        return 0.0
     try:
         if value is None or value == "":
             return 0.0

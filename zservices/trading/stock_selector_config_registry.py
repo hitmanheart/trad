@@ -88,6 +88,12 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
     return payload if isinstance(payload, dict) else {}
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -235,35 +241,15 @@ def _build_selector_explanation_metadata(
     current_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     current_meta = dict(current_metadata or {})
-    raw_manifest_details = (
-        manifest.get("feature_scope_details_by_trader")
-        if isinstance(manifest.get("feature_scope_details_by_trader"), dict)
-        else {}
-    )
-    current_details = (
-        current_meta.get("feature_scope_details_by_trader")
-        if isinstance(current_meta.get("feature_scope_details_by_trader"), dict)
-        else {}
-    )
-    current_effective = (
-        current_meta.get("effective_feature_cols_by_trader")
-        if isinstance(current_meta.get("effective_feature_cols_by_trader"), dict)
-        else {}
-    )
+    raw_manifest_details = _as_dict(manifest.get("feature_scope_details_by_trader"))
+    current_details = _as_dict(current_meta.get("feature_scope_details_by_trader"))
+    current_effective = _as_dict(current_meta.get("effective_feature_cols_by_trader"))
     feature_scope_details_by_trader: dict[str, dict[str, Any]] = {}
     effective_feature_cols_by_trader: dict[str, list[str]] = {}
     for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
         trader_key = str(trader_type)
-        manifest_detail = (
-            dict(raw_manifest_details.get(trader_key) or {})
-            if isinstance(raw_manifest_details.get(trader_key), dict)
-            else {}
-        )
-        current_detail = (
-            dict(current_details.get(trader_key) or {})
-            if isinstance(current_details.get(trader_key), dict)
-            else {}
-        )
+        manifest_detail = dict(_as_dict(raw_manifest_details.get(trader_key)))
+        current_detail = dict(_as_dict(current_details.get(trader_key)))
         detail = dict(current_detail)
         detail.update(manifest_detail)
         feature_cols = _load_model_feature_cols(
@@ -440,7 +426,7 @@ def _resolve_current_style_fit_shadow_metadata(
     base_dir: str | Path,
     history: list[dict[str, Any]] | None = None,
 ) -> dict[str, str]:
-    metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    metadata = _as_dict(current.get("metadata"))
     seed: dict[str, Any] = {}
     manifest_path = str(metadata.get("manifest_path") or "").strip()
     if manifest_path:
@@ -478,6 +464,13 @@ def _resolve_current_style_fit_shadow_metadata(
                 "style_fit_shadow_status": "stale_previous_version_kept",
             }
     return resolved
+
+
+def _target_traders_from_metadata(metadata: dict[str, Any]) -> set[str]:
+    raw = metadata.get("targeted_adopt_trader_types")
+    if not isinstance(raw, list):
+        return set()
+    return {str(item).strip() for item in raw if str(item).strip()}
 
 
 class StockSelectorConfigRegistry:
@@ -520,7 +513,7 @@ class StockSelectorConfigRegistry:
             changed = True
         current = data.get("current")
         if isinstance(current, dict):
-            metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+            metadata = _as_dict(current.get("metadata"))
             history = data.get("history") if isinstance(data.get("history"), list) else []
             resolved_shadow = _resolve_current_style_fit_shadow_metadata(
                 current,
@@ -537,40 +530,24 @@ class StockSelectorConfigRegistry:
                 }
                 _write_style_fit_shadow_metadata_to_manifest(
                     base_dir=self.base_dir,
-                    manifest_path=str((current.get("metadata") or {}).get("manifest_path") or metadata.get("manifest_path") or ""),
+                    manifest_path=str(_as_dict(current.get("metadata")).get("manifest_path") or metadata.get("manifest_path") or ""),
                     shadow_metadata=resolved_shadow,
                 )
                 data["current"] = current
                 changed = True
-            metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
-            current_config = current.get("config") if isinstance(current.get("config"), dict) else {}
-            model_paths = (
-                current_config.get("lgbm_ranker_model_paths")
-                if isinstance(current_config.get("lgbm_ranker_model_paths"), dict)
-                else {}
-            )
+            metadata = _as_dict(current.get("metadata"))
+            current_config = _as_dict(current.get("config"))
+            model_paths = _as_dict(current_config.get("lgbm_ranker_model_paths"))
             if model_paths and not _selector_model_matrix_metadata_complete(metadata):
                 matrix_metadata = _build_selector_model_matrix_metadata(
                     model_paths_by_trader=dict(model_paths),
-                    feature_scope_by_trader=(
-                        metadata.get("feature_scope_by_trader")
-                        if isinstance(metadata.get("feature_scope_by_trader"), dict)
-                        else {}
-                    ),
-                    feature_scope_signature_by_trader=(
-                        metadata.get("feature_scope_signature_by_trader")
-                        if isinstance(metadata.get("feature_scope_signature_by_trader"), dict)
-                        else {}
-                    ),
-                    label_version_by_trader=(
-                        metadata.get("label_version_by_trader")
-                        if isinstance(metadata.get("label_version_by_trader"), dict)
-                        else {}
-                    ),
+                    feature_scope_by_trader=_as_dict(metadata.get("feature_scope_by_trader")),
+                    feature_scope_signature_by_trader=_as_dict(metadata.get("feature_scope_signature_by_trader")),
+                    label_version_by_trader=_as_dict(metadata.get("label_version_by_trader")),
                     training_profile_id=str(metadata.get("training_profile_id") or ""),
                     feature_set_version=str(metadata.get("feature_set_version") or ""),
                     label_family_version=str(metadata.get("label_family_version") or ""),
-                    target_traders=set(metadata.get("targeted_adopt_trader_types") or []),
+                    target_traders=_target_traders_from_metadata(metadata),
                 )
                 current["metadata"] = {
                     **dict(metadata),
@@ -578,7 +555,7 @@ class StockSelectorConfigRegistry:
                 }
                 data["current"] = current
                 changed = True
-            metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+            metadata = _as_dict(current.get("metadata"))
             if model_paths and not _selector_explanation_metadata_complete(metadata):
                 manifest_payload = _read_json_dict(
                     _resolve_path_from_base(
@@ -591,16 +568,8 @@ class StockSelectorConfigRegistry:
                     base_dir=self.base_dir,
                     manifest=manifest_payload,
                     model_paths_by_trader=dict(model_paths),
-                    feature_scope_by_trader=(
-                        metadata.get("feature_scope_by_trader")
-                        if isinstance(metadata.get("feature_scope_by_trader"), dict)
-                        else {}
-                    ),
-                    feature_scope_signature_by_trader=(
-                        metadata.get("feature_scope_signature_by_trader")
-                        if isinstance(metadata.get("feature_scope_signature_by_trader"), dict)
-                        else {}
-                    ),
+                    feature_scope_by_trader=_as_dict(metadata.get("feature_scope_by_trader")),
+                    feature_scope_signature_by_trader=_as_dict(metadata.get("feature_scope_signature_by_trader")),
                     current_metadata=metadata,
                 )
                 current["metadata"] = {
@@ -677,8 +646,8 @@ class StockSelectorConfigRegistry:
         if unknown_targets:
             raise ValueError(f"invalid_target_trader_types:{','.join(unknown_targets)}")
         current = self.get_current(env_tag) or {}
-        current_config = current.get("config") if isinstance(current.get("config"), dict) else {}
-        current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+        current_config = _as_dict(current.get("config"))
+        current_metadata = _as_dict(current.get("metadata"))
 
         adopted_paths: dict[str, str] = {}
         label_version_by_trader: dict[str, str] = {}
@@ -704,16 +673,8 @@ class StockSelectorConfigRegistry:
             if missing_targets:
                 raise ValueError(f"targeted_adopt_manifest_missing_trader_models:{','.join(missing_targets)}")
 
-            current_paths = (
-                current_config.get("lgbm_ranker_model_paths")
-                if isinstance(current_config.get("lgbm_ranker_model_paths"), dict)
-                else {}
-            )
-            current_labels = (
-                current_metadata.get("label_version_by_trader")
-                if isinstance(current_metadata.get("label_version_by_trader"), dict)
-                else {}
-            )
+            current_paths = _as_dict(current_config.get("lgbm_ranker_model_paths"))
+            current_labels = _as_dict(current_metadata.get("label_version_by_trader"))
             for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
                 trader_key = str(trader_type)
                 if trader_key in target_traders:
@@ -739,11 +700,7 @@ class StockSelectorConfigRegistry:
                 for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
             }
         if target_traders:
-            current_scopes = (
-                current_metadata.get("feature_scope_by_trader")
-                if isinstance(current_metadata.get("feature_scope_by_trader"), dict)
-                else {}
-            )
+            current_scopes = _as_dict(current_metadata.get("feature_scope_by_trader"))
             for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
                 trader_key = str(trader_type)
                 if trader_key in target_traders:
@@ -767,11 +724,7 @@ class StockSelectorConfigRegistry:
                 for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
             }
         if target_traders:
-            current_signatures = (
-                current_metadata.get("feature_scope_signature_by_trader")
-                if isinstance(current_metadata.get("feature_scope_signature_by_trader"), dict)
-                else {}
-            )
+            current_signatures = _as_dict(current_metadata.get("feature_scope_signature_by_trader"))
             for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
                 trader_key = str(trader_type)
                 if trader_key in target_traders:

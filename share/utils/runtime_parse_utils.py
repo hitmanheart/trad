@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import SupportsFloat, SupportsIndex, SupportsInt
 
 JsonDict = dict[str, object]
 
@@ -33,6 +34,8 @@ def read_json_dict(path: str | Path | None) -> JsonDict | None:
 
 def safe_float(value: object, default: float | None = None) -> float | None:
     try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return default
         return float(value)
     except (TypeError, ValueError, OverflowError):
         if default is None:
@@ -42,6 +45,8 @@ def safe_float(value: object, default: float | None = None) -> float | None:
 
 def safe_int(value: object, default: int | None = None) -> int | None:
     try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsInt, SupportsIndex)):
+            return default
         return int(value)
     except (TypeError, ValueError, OverflowError):
         if default is None:

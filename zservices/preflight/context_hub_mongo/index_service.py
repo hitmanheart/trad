@@ -9,8 +9,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 DEFAULT_CONTEXT_HUB_MONGO_COLLECTION = "context_hub_asset_index"
 SCHEMA_VERSION = "context_hub_mongo_asset_index_v1"
@@ -27,7 +28,7 @@ class _MongoCollection(Protocol):
 
     def find(
         self, filter: dict[str, Any], projection: dict[str, Any] | None = None
-    ) -> object: ...
+    ) -> Iterable[Mapping[str, Any]]: ...
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,12 @@ def _asset_document(*, manifest: dict[str, Any], asset: dict[str, Any]) -> dict[
     }
 
 
+def _dict_items(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
 def _topic_document(*, manifest: dict[str, Any], topic_index: dict[str, Any]) -> dict[str, Any]:
     topic = str(topic_index.get("topic") or "")
     input_root = str(manifest.get("input_root") or "")
@@ -120,16 +127,14 @@ def _topic_document(*, manifest: dict[str, Any], topic_index: dict[str, Any]) ->
 
 def build_context_hub_mongo_documents(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     """Build Mongo index documents from an existing context_hub manifest."""
-    assets = manifest.get("assets") if isinstance(manifest.get("assets"), list) else []
-    topic_indexes = manifest.get("topic_indexes") if isinstance(manifest.get("topic_indexes"), list) else []
+    assets = _dict_items(manifest.get("assets"))
+    topic_indexes = _dict_items(manifest.get("topic_indexes"))
 
     documents: list[dict[str, Any]] = []
     for asset in assets:
-        if isinstance(asset, dict):
-            documents.append(_asset_document(manifest=manifest, asset=asset))
+        documents.append(_asset_document(manifest=manifest, asset=asset))
     for topic_index in topic_indexes:
-        if isinstance(topic_index, dict):
-            documents.append(_topic_document(manifest=manifest, topic_index=topic_index))
+        documents.append(_topic_document(manifest=manifest, topic_index=topic_index))
     return documents
 
 
@@ -229,8 +234,9 @@ def get_context_hub_mongo_collection(
 
     resolved_uri = mongo_uri or resolve_mongo_uri(default=DEFAULT_MONGO_URI)
     resolved_db_name = db_name or resolve_mongo_db_name(default="trading_system")
-    client = MongoClient(resolved_uri)
-    return client, client[resolved_db_name][collection_name]
+    client: Any = MongoClient(resolved_uri)
+    collection = cast(_MongoCollection, client[resolved_db_name][collection_name])
+    return client, collection
 
 
 __all__ = [

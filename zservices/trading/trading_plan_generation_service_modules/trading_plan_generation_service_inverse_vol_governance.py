@@ -9,10 +9,47 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return dict(cast(dict[str, Any], value))
+
+
+def _float_or_none(value: object) -> float | None:
+    try:
+        if value is None or value == "":
+            return None
+        if isinstance(value, (int, float, str, bytes, bytearray)):
+            return float(value)
+        float_method = getattr(value, "__float__", None)
+        if callable(float_method):
+            return float(float_method())
+        index_method = getattr(value, "__index__", None)
+        if callable(index_method):
+            return float(index_method())
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None
+
+
+def _int_or_none(value: object) -> int | None:
+    try:
+        if value is None or value == "":
+            return None
+        if isinstance(value, (int, float, str, bytes, bytearray)):
+            return int(value)
+        index_method = getattr(value, "__index__", None)
+        if callable(index_method):
+            return int(index_method())
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None
 
 
 def _apply_inverse_vol_governance_to_signals(
@@ -68,24 +105,24 @@ def _apply_inverse_vol_governance_to_signals(
         return {}, diag
 
     try:
-        vols = dict((vol_evidence or {}).get("annualized_volatility_by_symbol") or {})
+        vols = _dict_or_empty(_dict_or_empty(vol_evidence).get("annualized_volatility_by_symbol"))
     except (TypeError, ValueError):
         vols = {}
 
     try:
-        daily_vols = dict((vol_evidence or {}).get("daily_volatility_by_symbol") or {})
+        daily_vols = _dict_or_empty(_dict_or_empty(vol_evidence).get("daily_volatility_by_symbol"))
     except (TypeError, ValueError):
         daily_vols = {}
     try:
-        obs = dict((vol_evidence or {}).get("return_obs_by_symbol") or {})
+        obs = _dict_or_empty(_dict_or_empty(vol_evidence).get("return_obs_by_symbol"))
     except (TypeError, ValueError):
         obs = {}
     try:
-        max_dt = dict((vol_evidence or {}).get("max_date_by_symbol") or {})
+        max_dt = _dict_or_empty(_dict_or_empty(vol_evidence).get("max_date_by_symbol"))
     except (TypeError, ValueError):
         max_dt = {}
     try:
-        diag["annualization"] = dict((vol_evidence or {}).get("annualization") or {})
+        diag["annualization"] = _dict_or_empty(_dict_or_empty(vol_evidence).get("annualization"))
     except (TypeError, ValueError):
         diag["annualization"] = {}
 
@@ -115,17 +152,21 @@ def _apply_inverse_vol_governance_to_signals(
     diag["baseline_target_position_by_symbol"] = dict(baseline)
     diag["symbol_count_before"] = int(len(baseline))
     try:
-        diag["volatility_by_symbol"] = {s: float(vols.get(s)) for s in baseline if s in vols}
+        diag["volatility_by_symbol"] = {
+            s: vol for s in baseline if (vol := _float_or_none(vols.get(s))) is not None
+        }
     except (TypeError, ValueError, OverflowError):
         diag["volatility_by_symbol"] = {}
     try:
         diag["daily_volatility_by_symbol"] = {
-            s: float(daily_vols.get(s)) for s in baseline if s in daily_vols
+            s: vol for s in baseline if (vol := _float_or_none(daily_vols.get(s))) is not None
         }
     except (TypeError, ValueError, OverflowError):
         diag["daily_volatility_by_symbol"] = {}
     try:
-        diag["return_obs_by_symbol"] = {s: int(obs.get(s)) for s in baseline if s in obs}
+        diag["return_obs_by_symbol"] = {
+            s: value for s in baseline if (value := _int_or_none(obs.get(s))) is not None
+        }
     except (TypeError, ValueError, OverflowError):
         diag["return_obs_by_symbol"] = {}
     try:
@@ -145,7 +186,7 @@ def _apply_inverse_vol_governance_to_signals(
     for sym, tp2 in baseline.items():
         v = None
         try:
-            v = float(vols.get(sym)) if sym in vols else None
+            v = _float_or_none(vols.get(sym))
         except (TypeError, ValueError, OverflowError):
             v = None
         if v is None or not (v > 0.0):
@@ -198,8 +239,8 @@ def _apply_inverse_vol_governance_to_signals(
         if wsum <= 0.0:
             # fallback equal split for remaining
             wsum = float(len(remaining_syms))
-            for s in remaining_syms:
-                weights[s] = 1.0 / float(len(remaining_syms))
+            for symbol in remaining_syms:
+                weights[symbol] = 1.0 / float(len(remaining_syms))
         capped_this_round: list[str] = []
         for sym in list(remaining_syms):
             w = float(weights.get(sym, 0.0) or 0.0)

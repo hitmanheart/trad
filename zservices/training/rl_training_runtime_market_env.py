@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsIndex, SupportsInt
 
 import numpy as np
 import pandas as pd
@@ -39,6 +39,15 @@ READONLY_MARKET_ENV_EXCEPTIONS = (
     KeyError,
     IndexError,
 )
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsInt, SupportsIndex)):
+            return int(default)
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 def _coerce_trade_date_series(df: pd.DataFrame) -> pd.Series:
@@ -81,13 +90,13 @@ def _resolve_active_market_env_version_id() -> str:
         try:
             from zservices.market_env.model_management import ModelRegistry
 
-            current = ModelRegistry("models/registry").get_current_version("KMeansTransformer")
-            if current is None:
+            current_version = ModelRegistry("models/registry").get_current_version("KMeansTransformer")
+            if current_version is None:
                 return ""
-            tags = [str(x) for x in (getattr(current, "tags", None) or []) if str(x)]
+            tags = [str(x) for x in (getattr(current_version, "tags", None) or []) if str(x)]
             if "market_env" not in tags:
                 return ""
-            return str(getattr(current, "version_id", "") or "")
+            return str(getattr(current_version, "version_id", "") or "")
         except READONLY_MARKET_ENV_EXCEPTIONS:
             return ""
 
@@ -160,7 +169,7 @@ def _build_market_env_preflight_summary(
     summary["reason"] = str(ctx.get("reason") or summary["status"])
     summary["model_version_id"] = str(ctx.get("model_version_id") or "")
     summary["feature_profile"] = str(ctx.get("model_feature_profile") or "")
-    summary["feature_count"] = int(ctx.get("model_feature_count") or 0)
+    summary["feature_count"] = _int_or_default(ctx.get("model_feature_count"), 0)
     if str(ctx.get("status") or "") != "ready":
         return summary
 
@@ -429,7 +438,12 @@ def _ensure_raw_market_feature_columns(frame: pd.DataFrame) -> pd.DataFrame:
         "market_index_rally_60d": (close / low60.replace(0.0, np.nan)) - 1.0,
     }
     for col in D1_MARKET_ENV_RAW_MARKET_FEATURE_NAMES:
-        out[str(col)] = pd.to_numeric(values.get(str(col), 0.0), errors="coerce").fillna(0.0).astype(float)
+        raw_value = values.get(str(col))
+        if isinstance(raw_value, pd.Series):
+            series = raw_value
+        else:
+            series = pd.Series(0.0, index=out.index)
+        out[str(col)] = pd.to_numeric(series, errors="coerce").fillna(0.0).astype(float)
     return out
 
 
@@ -565,7 +579,8 @@ def _attach_raw_market_features(
     raw_cols = [str(col) for col in D1_MARKET_ENV_RAW_MARKET_FEATURE_NAMES]
     aligned = raw.reindex(pd.DatetimeIndex(out.index))[raw_cols].ffill()
     for col in raw_cols:
-        out[str(col)] = pd.to_numeric(aligned.get(str(col)), errors="coerce").fillna(0.0).astype(float)
+        aligned_col = aligned[str(col)] if str(col) in aligned.columns else pd.Series(0.0, index=out.index)
+        out[str(col)] = pd.to_numeric(aligned_col, errors="coerce").fillna(0.0).astype(float)
     return out
 
 

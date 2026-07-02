@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -116,11 +116,32 @@ _SCORE_CALIBRATION_QUANTILES = [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0]
 
 
 def _safe_float(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return None
     try:
         out = float(value)
     except (TypeError, ValueError):
         return None
     return float(out) if np.isfinite(out) else None
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _integer_index_position(index: pd.Index, key: object) -> int | None:
+    loc = index.get_loc(key)
+    if isinstance(loc, (int, np.integer)):
+        return int(loc)
+    return None
+
+
+def _numeric_series(frame: pd.DataFrame, column: str, fallback: pd.Series | None = None) -> pd.Series:
+    if column in frame.columns:
+        return pd.to_numeric(frame[column], errors="coerce").astype(float)
+    if fallback is not None:
+        return fallback.copy()
+    return pd.Series(dtype=float)
 
 
 def _clip01(value: object) -> float | None:
@@ -344,7 +365,7 @@ def load_ohlcv_df_for_shadow(*, symbol: str, as_of_date: str, lookback_days: int
     end = (base_ts + pd.Timedelta(days=int(forward_days))).strftime("%Y-%m-%d")
     try:
         mgr = get_local_unified_data_manager()
-        df = mgr.load_stock_data(str(symbol), start_date=start, end_date=end)
+        df = mgr.get_stock_data(str(symbol), start_date=start, end_date=end)
     except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         return None
     if df is None or getattr(df, "empty", True):
@@ -366,15 +387,17 @@ def build_held_action_feature_row(
     base_ts = pd.Timestamp(as_of_date).normalize()
     if base_ts not in frame.index:
         return None
-    pos = int(frame.index.get_loc(base_ts))
+    pos = _integer_index_position(frame.index, base_ts)
+    if pos is None:
+        return None
     hist = frame.iloc[: pos + 1].copy()
     if hist.empty:
         return None
-    close = pd.to_numeric(hist.get("close"), errors="coerce").astype(float)
-    high = pd.to_numeric(hist.get("high"), errors="coerce").astype(float) if "high" in hist.columns else close
-    low = pd.to_numeric(hist.get("low"), errors="coerce").astype(float) if "low" in hist.columns else close
-    volume = pd.to_numeric(hist.get("volume"), errors="coerce").astype(float) if "volume" in hist.columns else pd.Series(dtype=float)
-    amount = pd.to_numeric(hist.get("amount"), errors="coerce").astype(float) if "amount" in hist.columns else pd.Series(dtype=float)
+    close = _numeric_series(hist, "close")
+    high = _numeric_series(hist, "high", fallback=close)
+    low = _numeric_series(hist, "low", fallback=close)
+    volume = _numeric_series(hist, "volume")
+    amount = _numeric_series(hist, "amount")
     rets = close.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
     last_close = _safe_float(close.iloc[-1])
     if last_close is None or last_close <= 0.0:
@@ -399,9 +422,9 @@ def build_held_action_feature_row(
     vol_5d = float(recent5_rets.std(ddof=0)) if len(recent5_rets.dropna()) >= 2 else 0.0
     vol_20d = float(recent20_rets.std(ddof=0)) if len(recent20_rets.dropna()) >= 2 else 0.0
     vol_60d = float(recent60_rets.std(ddof=0)) if len(recent60_rets.dropna()) >= 2 else 0.0
-    snapshot_metrics = action_row.get("snapshot_metrics") if isinstance(action_row.get("snapshot_metrics"), dict) else {}
-    style_metrics = snapshot_metrics.get("style_metrics") if isinstance(snapshot_metrics.get("style_metrics"), dict) else {}
-    signal_metrics = action_row.get("signal_metrics") if isinstance(action_row.get("signal_metrics"), dict) else {}
+    snapshot_metrics = _dict_or_empty(action_row.get("snapshot_metrics"))
+    style_metrics = _dict_or_empty(snapshot_metrics.get("style_metrics"))
+    signal_metrics = _dict_or_empty(action_row.get("signal_metrics"))
     avg_cost = _safe_float(snapshot_metrics.get("avg_cost"))
     ma5 = float(close.tail(5).mean()) if len(close) >= 5 else last_close
     ma10 = float(close.tail(10).mean()) if len(close) >= 10 else last_close
@@ -480,7 +503,9 @@ def _future_window_metrics(frame: pd.DataFrame, *, as_of_date: str, horizon: int
     base_ts = pd.Timestamp(as_of_date).normalize()
     if base_ts not in frame.index:
         return None
-    pos = int(frame.index.get_loc(base_ts))
+    pos = _integer_index_position(frame.index, base_ts)
+    if pos is None:
+        return None
     end_pos = pos + int(horizon)
     if end_pos >= len(frame.index):
         return None
@@ -489,7 +514,7 @@ def _future_window_metrics(frame: pd.DataFrame, *, as_of_date: str, horizon: int
     if base_close is None or base_close <= 0.0 or future_slice.empty or len(future_slice) < int(horizon):
         return None
     future_close = _safe_float(future_slice.iloc[-1].get("close"))
-    future_low = _safe_float(pd.to_numeric(future_slice.get("low"), errors="coerce").min()) if "low" in future_slice.columns else future_close
+    future_low = _safe_float(_numeric_series(future_slice, "low").min()) if "low" in future_slice.columns else future_close
     if future_close is None:
         return None
     return {
@@ -511,6 +536,7 @@ def build_held_action_shadow_label(
         metrics = _future_window_metrics(ohlcv_df, as_of_date=as_of_date, horizon=horizon)
         if metrics is not None:
             by_horizon[str(horizon)] = metrics
+    required: tuple[str, ...]
     if trader == "trend":
         required = ("3", "5", "10", "20")
     elif trader == "stable":
@@ -604,9 +630,9 @@ def apply_formal_action_hint_target_shaping(
         return original_score, diag
 
     raw_meta = dict(label_meta or {})
-    by_horizon = raw_meta.get("future_metrics_by_horizon") if isinstance(raw_meta.get("future_metrics_by_horizon"), dict) else {}
-    metrics_3 = by_horizon.get("3") if isinstance(by_horizon.get("3"), dict) else {}
-    metrics_5 = by_horizon.get("5") if isinstance(by_horizon.get("5"), dict) else {}
+    by_horizon = _dict_or_empty(raw_meta.get("future_metrics_by_horizon"))
+    metrics_3 = _dict_or_empty(by_horizon.get("3"))
+    metrics_5 = _dict_or_empty(by_horizon.get("5"))
     if trader == "trend":
         ret_3 = float(_safe_float(metrics_3.get("return_close_to_close")) or 0.0)
         ret_5 = float(_safe_float(metrics_5.get("return_close_to_close")) or 0.0)
@@ -631,8 +657,8 @@ def apply_formal_action_hint_target_shaping(
             weight_multiplier = 1.25 if weakness_score >= 0.12 else 1.12
         reason = "trend_formal_exit_conflict_targeted_v1"
     else:
-        metrics_10 = by_horizon.get("10") if isinstance(by_horizon.get("10"), dict) else {}
-        metrics_20 = by_horizon.get("20") if isinstance(by_horizon.get("20"), dict) else {}
+        metrics_10 = _dict_or_empty(by_horizon.get("10"))
+        metrics_20 = _dict_or_empty(by_horizon.get("20"))
         ret_10 = float(_safe_float(metrics_10.get("return_close_to_close")) or 0.0)
         ret_20 = float(_safe_float(metrics_20.get("return_close_to_close")) or 0.0)
         dd_10 = float(_safe_float(metrics_10.get("max_drawdown_from_base")) or 0.0)

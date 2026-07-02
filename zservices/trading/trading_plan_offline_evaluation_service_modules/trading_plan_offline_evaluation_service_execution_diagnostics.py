@@ -11,12 +11,16 @@ from __future__ import annotations
 from typing import Any
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _try_float(x: object) -> float | None:
+    if x is None or not isinstance(x, int | float | str):
+        return None
     try:
-        if x is None:
-            return None
         return float(x)
-    except (TypeError, ValueError, OverflowError):
+    except (ValueError, OverflowError):
         return None
 
 
@@ -73,18 +77,12 @@ def _build_hints(
     """基于 facts-only 指标给出可解释提示（不做任何数据虚构）。"""
     hints: list[str] = []
 
-    try:
-        avg_cash_ratio = float(cash_utilization.get("avg_cash_ratio"))
-    except (TypeError, ValueError, OverflowError):
-        avg_cash_ratio = None
+    avg_cash_ratio = _try_float(cash_utilization.get("avg_cash_ratio"))
 
     if isinstance(avg_cash_ratio, float) and avg_cash_ratio >= 0.60:
         hints.append(f"现金占比偏高/资金使用效率偏低：窗口平均现金占比≈{avg_cash_ratio:.2%}。")
 
-    try:
-        avg_sum_target = float(signals_window.get("avg_sum_target_position"))
-    except (TypeError, ValueError, OverflowError):
-        avg_sum_target = None
+    avg_sum_target = _try_float(signals_window.get("avg_sum_target_position"))
     try:
         days_total = int(signals_window.get("days_total") or 0)
         days_with_any = int(signals_window.get("days_with_any_signal") or 0)
@@ -139,7 +137,7 @@ def extract_execution_diagnostics(
             status = str(row.get("status") or "").upper()
             if status == "REJECTED":
                 orders_rejected += 1
-                tags = row.get("tags") if isinstance(row.get("tags"), dict) else {}
+                tags = _as_dict(row.get("tags"))
                 reason = str(tags.get("rejection_reason") or "unknown").strip() or "unknown"
                 rejection_reason_counts[reason] = int(rejection_reason_counts.get(reason, 0)) + 1
                 if len(rejected_sample) < 5:
@@ -157,7 +155,7 @@ def extract_execution_diagnostics(
             elif status == "FILLED":
                 orders_filled += 1
 
-            tags = row.get("tags") if isinstance(row.get("tags"), dict) else {}
+            tags = _as_dict(row.get("tags"))
             if bool(tags.get("cash_constrained_partial_fill")):
                 cash_constrained_partial += 1
 

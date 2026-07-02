@@ -12,10 +12,11 @@ Author: AI Assistant
 Date: 2024-12-19
 """
 
+from share.types import AuditLevel
+
 # 审计日志
 from .audit import (
     AuditAction,
-    AuditLevel,
     AuditLogger,
     AuditRecord,
     audit_log,

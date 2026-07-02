@@ -76,13 +76,34 @@ class _TrainableModel(Protocol):
     def learn(
         self,
         total_timesteps: int,
-        callback: object | None = None,
+        callback: Any | None = None,
+        log_interval: int = 100,
+        tb_log_name: str = "run",
         reset_num_timesteps: bool = True,
+        progress_bar: bool = False,
     ) -> object: ...
 
 
 class _UtcNowIsoFn(Protocol):
     def __call__(self) -> str: ...
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, int, float)):
+            return float(default)
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, int, float)):
+            return int(default)
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 def _utc_now_iso() -> str:
@@ -122,7 +143,7 @@ def _build_training_runtime_progress_helpers(
 
     def _record_timing(name: str, started_perf: float, **extra: object) -> None:
         try:
-            seg = {"seconds": float(max(0.0, time.perf_counter() - float(started_perf)))}
+            seg: dict[str, object] = {"seconds": float(max(0.0, time.perf_counter() - float(started_perf)))}
             if extra:
                 seg.update({str(k): v for k, v in extra.items()})
             runtime_timing.setdefault("segments", {})[str(name)] = seg
@@ -132,7 +153,7 @@ def _build_training_runtime_progress_helpers(
 
     def _set_timing_segment(name: str, seconds: float, **extra: object) -> None:
         try:
-            seg = {"seconds": float(max(0.0, float(seconds or 0.0)))}
+            seg: dict[str, object] = {"seconds": float(max(0.0, float(seconds or 0.0)))}
             if extra:
                 seg.update({str(k): v for k, v in extra.items()})
             runtime_timing.setdefault("segments", {})[str(name)] = seg
@@ -233,20 +254,20 @@ def _run_training_stage_with_progress(
     progress_timing = progress_callback.timing_summary()
     set_timing_segment(
         f"{stage_name}_progress_write",
-        float(progress_timing.get("write_wall_time_sec") or 0.0),
-        write_count=int(progress_timing.get("write_count") or 0),
-        write_every_steps=int(progress_timing.get("write_every_steps") or 256),
-        early_stop_eval_count=int(progress_timing.get("early_stop_eval_count") or 0),
+        _float_or_default(progress_timing.get("write_wall_time_sec"), 0.0),
+        write_count=_int_or_default(progress_timing.get("write_count"), 0),
+        write_every_steps=_int_or_default(progress_timing.get("write_every_steps"), 256),
+        early_stop_eval_count=_int_or_default(progress_timing.get("early_stop_eval_count"), 0),
     )
-    rollout_sec = float(progress_timing.get("rollout_wall_time_sec") or 0.0)
+    rollout_sec = _float_or_default(progress_timing.get("rollout_wall_time_sec"), 0.0)
     set_timing_segment(
         f"{stage_name}_rollout_collection",
         rollout_sec,
-        rollout_count=int(progress_timing.get("rollout_count") or 0),
+        rollout_count=_int_or_default(progress_timing.get("rollout_count"), 0),
     )
     set_timing_segment(
         f"{stage_name}_policy_update_approx",
-        max(0.0, float(learn_sec) - float(progress_timing.get("write_wall_time_sec") or 0.0) - rollout_sec),
+        max(0.0, float(learn_sec) - _float_or_default(progress_timing.get("write_wall_time_sec"), 0.0) - rollout_sec),
         method="learn_total_minus_rollout_minus_progress_write",
     )
     record_vector_env_stage(

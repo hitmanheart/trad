@@ -9,13 +9,25 @@ from __future__ import annotations
 import importlib
 import sys
 
+from pytest import MonkeyPatch
 
-def test_build_market_env_validation_cli_uses_validation_config_defaults(monkeypatch) -> None:
+
+def _as_dict(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def test_build_market_env_validation_cli_uses_validation_config_defaults(monkeypatch: MonkeyPatch) -> None:
     module = importlib.import_module("tools.diagnostics.build_market_env_validation")
 
     captured: dict[str, object] = {}
 
-    def _fake_generate_market_env_validation_report(*, index_symbols, write, config, pointer_path=None):
+    def _fake_generate_market_env_validation_report(
+        *,
+        index_symbols: object,
+        write: bool,
+        config: object,
+        pointer_path: object = None,
+    ) -> dict[str, object]:
         captured["index_symbols"] = index_symbols
         captured["write"] = write
         captured["config"] = config
@@ -42,16 +54,23 @@ def test_build_market_env_validation_cli_uses_validation_config_defaults(monkeyp
     assert captured["write"] is False
     assert captured["pointer_path"] == "runtime_data/test/demo_pointer.json"
     config = captured["config"]
+    assert isinstance(config, module.ValidationConfig)
     assert config.low_confidence_threshold == module.ValidationConfig().low_confidence_threshold
     assert config.turn_tolerance_days == module.ValidationConfig().turn_tolerance_days
 
 
-def test_build_market_env_validation_cli_writes_shadow_training_manifest_only(monkeypatch) -> None:
+def test_build_market_env_validation_cli_writes_shadow_training_manifest_only(monkeypatch: MonkeyPatch) -> None:
     module = importlib.import_module("tools.diagnostics.build_market_env_validation")
 
     captured: dict[str, object] = {}
 
-    def _fake_generate_market_env_validation_report(*, index_symbols, write, config, pointer_path=None):
+    def _fake_generate_market_env_validation_report(
+        *,
+        index_symbols: object,
+        write: bool,
+        config: object,
+        pointer_path: object = None,
+    ) -> dict[str, object]:
         captured["index_symbols"] = index_symbols
         captured["write"] = write
         captured["config"] = config
@@ -68,7 +87,11 @@ def test_build_market_env_validation_cli_writes_shadow_training_manifest_only(mo
             "artifacts": {},
         }
 
-    def _fake_write_market_env_shadow_training_manifest_artifact(payload, *, output_root=None):
+    def _fake_write_market_env_shadow_training_manifest_artifact(
+        payload: dict[str, object],
+        *,
+        output_root: object = None,
+    ) -> dict[str, object]:
         captured["shadow_manifest_payload_run_id"] = payload.get("run_id")
         captured["shadow_manifest_output_root"] = output_root
         return {
@@ -110,12 +133,18 @@ def test_build_market_env_validation_cli_writes_shadow_training_manifest_only(mo
     assert captured["shadow_manifest_output_root"] == "runtime_data/tmp"
 
 
-def test_build_market_env_validation_cli_writes_rl_probability_candidate_export(monkeypatch) -> None:
+def test_build_market_env_validation_cli_writes_rl_probability_candidate_export(monkeypatch: MonkeyPatch) -> None:
     module = importlib.import_module("tools.diagnostics.build_market_env_validation")
 
     captured: dict[str, object] = {}
 
-    def _fake_generate_market_env_validation_report(*, index_symbols, write, config, pointer_path=None):
+    def _fake_generate_market_env_validation_report(
+        *,
+        index_symbols: object,
+        write: bool,
+        config: object,
+        pointer_path: object = None,
+    ) -> dict[str, object]:
         captured["index_symbols"] = index_symbols
         captured["write"] = write
         captured["config"] = config
@@ -129,7 +158,11 @@ def test_build_market_env_validation_cli_writes_rl_probability_candidate_export(
             "artifacts": {},
         }
 
-    def _fake_write_rl_observation_probability_candidate_export_artifact(payload, *, output_root=None):
+    def _fake_write_rl_observation_probability_candidate_export_artifact(
+        payload: dict[str, object],
+        *,
+        output_root: object = None,
+    ) -> dict[str, object]:
         captured["rl_export_payload_run_id"] = payload.get("run_id")
         captured["rl_export_output_root"] = output_root
         return {
@@ -177,12 +210,19 @@ def test_build_market_env_validation_cli_writes_rl_probability_candidate_export(
     assert captured["rl_export_output_root"] == "runtime_data/tmp"
 
 
-def test_build_market_env_validation_cli_writes_boundary_candidate_pointer(monkeypatch) -> None:
+def test_build_market_env_validation_cli_writes_boundary_candidate_pointer(monkeypatch: MonkeyPatch) -> None:
     module = importlib.import_module("tools.diagnostics.build_market_env_validation")
 
     captured: dict[str, object] = {}
 
-    def _fake_generate_market_env_validation_report(*, index_symbols, write, config, pointer_path=None):
+    def _fake_generate_market_env_validation_report(
+        *,
+        index_symbols: object,
+        write: bool,
+        config: object,
+        pointer_path: object = None,
+    ) -> dict[str, object]:
+        _ = index_symbols
         captured["write"] = write
         captured["pointer_path"] = pointer_path
         captured["config"] = config
@@ -197,11 +237,11 @@ def test_build_market_env_validation_cli_writes_boundary_candidate_pointer(monke
 
     def _fake_write_market_env_boundary_candidate_pointer_artifact(
         *,
-        candidate_id,
-        source_pointer_path=None,
-        output_root=None,
-        config=None,
-    ):
+        candidate_id: str,
+        source_pointer_path: object = None,
+        output_root: object = None,
+        config: object = None,
+    ) -> dict[str, object]:
         captured["candidate_id"] = candidate_id
         captured["source_pointer_path"] = source_pointer_path
         captured["boundary_output_root"] = output_root
@@ -299,6 +339,7 @@ def test_build_market_env_validation_short_includes_rl_ablation_design() -> None
         short_payload.get("rl_observation_probability_vs_legacy_offline_ablation_design_review")
         or {}
     )
+    assert isinstance(review, dict)
     assert review.get("status") == "design_ready_validation_only"
     assert review.get("ready_for_runtime_profile") is False
     assert review.get("ready_for_training_run") is False
@@ -306,7 +347,8 @@ def test_build_market_env_validation_short_includes_rl_ablation_design() -> None
         short_payload.get("rl_observation_probability_vs_legacy_offline_ablation_readout_review")
         or {}
     )
+    assert isinstance(readout, dict)
     assert readout.get("status") == "readout_ready_validation_only"
-    assert (readout.get("observation_proxy_metrics") or {}).get("coverage_rate") == 0.98
+    assert _as_dict(readout.get("observation_proxy_metrics")).get("coverage_rate") == 0.98
     assert readout.get("ready_for_runtime_profile") is False
     assert readout.get("ready_for_training_run") is False

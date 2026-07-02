@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Protocol, cast
 
 import pandas as pd
 
@@ -20,6 +20,10 @@ from .pandera_runtime import is_pandera_validation_enabled
 from .pandera_schema_registry import get_pandera_schema_for_data_type, resolve_pandera_contract_name
 
 _FAILURE_CASE_SAMPLE_LIMIT = 20
+
+
+class _SchemaLike(Protocol):
+    def validate(self, data: object, *, lazy: bool = False) -> object: ...
 
 
 def _issue(message: str, *, details: dict[str, Any] | None = None) -> ValidationIssue:
@@ -91,7 +95,7 @@ def _validate_with_schema(
     }
     summary.update(dict(extra_summary or {}))
     try:
-        schema.validate(data, lazy=True)
+        cast(_SchemaLike, schema).validate(data, lazy=True)
         return ValidationReport(
             total_files=1,
             passed_files=1,

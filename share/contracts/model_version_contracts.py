@@ -154,7 +154,7 @@ def get_stock_selection_lgbm_version_contract() -> dict[str, Any]:
             "fix-lgbm-2 起，18m 是当前正式主线训练窗口；24m 不再作为正式默认口径。",
             "训练模型必须同时留痕 design_version + training_profile_id + 参数快照。",
             "若 manifest / adopt 未显式写出该 design_version 与 training_profile_id，则不能当作 fix-lgbm-2 正式证据。",
-            "label_v7 起，explorer 默认标签族从 discovery_balance_v2 升级为 structural_repair_v1。",
+            "label_v7 起，explorer 默认标签族从 discovery_balance_v2 升级为 structural_repair_v1；当前默认进一步收窄为 explorer_repair_horizon_confirmation_v1。",
             "这轮只改 explorer 学习目标，不改 18m 训练窗口、时间衰减、市场状态加权。",
             (
                 "自 2026-04-06 起，LGBM 正式特征主线升级为 v6_sector_top3："

@@ -10,21 +10,38 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from typing import Protocol, cast
 
 try:
     import pandera.pandas as pa
 except ModuleNotFoundError:  # pragma: no cover - 依赖接入前允许模块存在但能力关闭
-    pa = None
+    pa = None  # type: ignore[assignment]
+
+
+class _StringAccessorLike(Protocol):
+    def fullmatch(self, pat: str) -> object: ...
+
+
+class _SeriesLike(Protocol):
+    str: _StringAccessorLike
+
+    def astype(self, dtype: object) -> _SeriesLike: ...
+
+    def apply(self, func: Callable[[object], object]) -> object: ...
+
+
+class _SchemaLike(Protocol):
+    def validate(self, data: object, *, lazy: bool = False) -> object: ...
 
 
 def _is_yyyymmdd_series(series: object) -> object:
-    as_str = series.astype(str)
+    as_str = cast(_SeriesLike, series).astype(str)
     return as_str.str.fullmatch(r"\d{8}")
 
 
 def _is_iso_date_series(series: object) -> object:
-    as_str = series.astype(str)
+    as_str = cast(_SeriesLike, series).astype(str)
     return as_str.str.fullmatch(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -52,7 +69,7 @@ def _is_probability_distribution_json_series(series: object) -> object:
             total += parsed
         return total <= 1.000001
 
-    return series.apply(_check)
+    return cast(_SeriesLike, series).apply(_check)
 
 
 def _build_stock_ohlcv_schema() -> object:
@@ -275,7 +292,7 @@ def _build_trading_plan_offline_eval_result_rows_schema() -> object | None:
     )
 
 
-_CONTRACT_BUILDERS: dict[str, object] = {
+_CONTRACT_BUILDERS: dict[str, Callable[[], object | None]] = {
     "stock_ohlcv": _build_stock_ohlcv_schema,
     "fina_indicator_pit": _build_fina_indicator_pit_schema,
     "market_env_daily_facts": _build_market_env_daily_facts_schema,

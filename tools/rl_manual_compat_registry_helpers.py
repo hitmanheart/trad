@@ -62,6 +62,11 @@ def _load_manifest_metadata(manifest_path: str) -> dict[str, Any]:
     return dict(meta) if isinstance(meta, dict) else {}
 
 
+def _dict_at(row: dict[str, Any], key: str) -> dict[str, Any]:
+    value = row.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 def _build_continue_source_snapshot(
     *,
     registry: dict[str, Any],
@@ -69,10 +74,8 @@ def _build_continue_source_snapshot(
     traders: list[str],
     observation_schema_version: str,
 ) -> dict[str, dict[str, Any]]:
-    incumbents = registry.get("incumbents") if isinstance(registry.get("incumbents"), dict) else {}
-    bootstrap_incumbents = (
-        bootstrap_registry.get("incumbents") if isinstance(bootstrap_registry.get("incumbents"), dict) else {}
-    )
+    incumbents = _dict_at(registry, "incumbents")
+    bootstrap_incumbents = _dict_at(bootstrap_registry, "incumbents")
     out: dict[str, dict[str, Any]] = {}
     for trader in traders:
         row = incumbents.get(str(trader)) if isinstance(incumbents.get(str(trader)), dict) else None

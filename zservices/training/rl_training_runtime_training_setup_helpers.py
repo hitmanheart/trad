@@ -51,7 +51,7 @@ def build_training_setup_context(
     env_family: str,
     action_space_family: str,
     seat_symbol_count: int,
-    seat_target_position_buckets_eff: list[int],
+    seat_target_position_buckets_eff: list[float],
     observation_builder_fallback_id: str,
     started_at: str,
     git_commit: str,

@@ -38,6 +38,10 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -117,11 +121,11 @@ def _build_trader_quality(
 
 def build_held_quality_for_team_gate_shadow_summary(raw: dict[str, Any] | None) -> dict[str, Any]:
     payload = raw if isinstance(raw, dict) else {}
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    by_trader_raw = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    summary = _as_dict(payload.get("summary"))
+    by_trader_raw = _as_dict(payload.get("by_trader"))
     by_trader: dict[str, Any] = {}
     for trader in TRADERS:
-        item = by_trader_raw.get(trader) if isinstance(by_trader_raw.get(trader), dict) else {}
+        item = _as_dict(by_trader_raw.get(trader))
         by_trader[trader] = {
             "held_action_count": int(item.get("held_action_count") or 0),
             "same_direction_count": int(item.get("same_direction_count") or 0),
@@ -167,10 +171,10 @@ def generate_held_quality_for_team_gate_shadow(
     generated_at = _utc_now_iso()
     formal_evidence = _try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json") or {}
     h3_readiness = _try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_h3_independent_override_readiness_last.json") or {}
-    formal_by_trader = formal_evidence.get("by_trader") if isinstance(formal_evidence.get("by_trader"), dict) else {}
-    h3_by_trader = h3_readiness.get("by_trader") if isinstance(h3_readiness.get("by_trader"), dict) else {}
+    formal_by_trader = _as_dict(formal_evidence.get("by_trader"))
+    h3_by_trader = _as_dict(h3_readiness.get("by_trader"))
     sample_counts = [
-        int((h3_by_trader.get(trader) or {}).get("sample_count") or 0)
+        int(_as_dict(h3_by_trader.get(trader)).get("sample_count") or 0)
         for trader in TRADERS
         if isinstance(h3_by_trader.get(trader), dict)
     ]
@@ -178,8 +182,8 @@ def generate_held_quality_for_team_gate_shadow(
     by_trader = {
         trader: _build_trader_quality(
             trader=trader,
-            formal_row=formal_by_trader.get(trader) if isinstance(formal_by_trader.get(trader), dict) else {},
-            h3_row=h3_by_trader.get(trader) if isinstance(h3_by_trader.get(trader), dict) else {},
+            formal_row=_as_dict(formal_by_trader.get(trader)),
+            h3_row=_as_dict(h3_by_trader.get(trader)),
             max_sample_count=max_sample_count,
         )
         for trader in TRADERS

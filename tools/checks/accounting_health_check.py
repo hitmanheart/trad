@@ -44,6 +44,10 @@ def _read_jsonl(path: Path) -> list[JsonObject]:
     return rows
 
 
+def _as_json_object(value: object) -> JsonObject:
+    return value if isinstance(value, dict) else {}
+
+
 def _to_float(value: object, default: float = 0.0) -> float:
     try:
         if value is None or value == "":
@@ -60,7 +64,7 @@ def _parse_date_text(value: object) -> str:
 
 
 def _official_physical_signature(event: JsonObject) -> str:
-    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    payload = _as_json_object(event.get("payload"))
     return "|".join(
         [
             str(payload.get("source_scope") or ""),
@@ -80,7 +84,7 @@ def _find_duplicate_official_fills(events: list[JsonObject]) -> list[JsonObject]
     seen: dict[str, JsonObject] = {}
     duplicates: list[JsonObject] = []
     for event in events:
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = _as_json_object(event.get("payload"))
         if str(payload.get("source_scope") or "") != "official_team_plan":
             continue
         signature = _official_physical_signature(event)
@@ -110,7 +114,7 @@ def _find_official_fill_oversells(events: list[JsonObject]) -> list[JsonObject]:
         key=lambda event: str(event.get("event_time") or ""),
     )
     for event in ordered:
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = _as_json_object(event.get("payload"))
         if str(payload.get("source_scope") or "") != "official_team_plan":
             continue
         seat_id = str(payload.get("seat_id") or payload.get("owner_trader") or "").strip()
@@ -143,9 +147,9 @@ def _find_official_fill_oversells(events: list[JsonObject]) -> list[JsonObject]:
 
 
 def _holding_value_from_snapshot(snapshot: JsonObject) -> float:
-    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
-    evidence = snapshot.get("evidence") if isinstance(snapshot.get("evidence"), dict) else {}
-    prices = evidence.get("prices_used") if isinstance(evidence.get("prices_used"), dict) else {}
+    positions = _as_json_object(snapshot.get("positions"))
+    evidence = _as_json_object(snapshot.get("evidence"))
+    prices = _as_json_object(evidence.get("prices_used"))
     holding_value = 0.0
     for symbol, row in positions.items():
         if not isinstance(row, dict):
@@ -193,7 +197,7 @@ def _formal_seat_negative_cash_streaks(
     for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
         streak = 0
         for row in rows:
-            seat_cash_by_id = row.get("seat_cash_by_id") if isinstance(row.get("seat_cash_by_id"), dict) else {}
+            seat_cash_by_id = _as_json_object(row.get("seat_cash_by_id"))
             if str(seat_id) not in seat_cash_by_id:
                 break
             if _to_float(seat_cash_by_id.get(str(seat_id))) < -TOLERANCE:
@@ -226,7 +230,7 @@ def build_accounting_health_report(root: Path) -> JsonObject:
     priced_holding = _holding_value_from_snapshot(snapshot)
     duplicates = _find_duplicate_official_fills(events)
     oversells = _find_official_fill_oversells(events)
-    snapshot_seat_cash_by_id = snapshot.get("seat_cash_by_id") if isinstance(snapshot.get("seat_cash_by_id"), dict) else {}
+    snapshot_seat_cash_by_id = _as_json_object(snapshot.get("seat_cash_by_id"))
     negative_formal_seat_cash_streaks = _formal_seat_negative_cash_streaks(
         accounting_dir=accounting_dir,
         latest_snapshot=snapshot,
@@ -264,7 +268,7 @@ def build_accounting_health_report(root: Path) -> JsonObject:
     if oversells:
         failures.append("official_fill_oversell_detected")
 
-    seats = seat_ledger.get("seats") if isinstance(seat_ledger.get("seats"), dict) else {}
+    seats = _as_json_object(seat_ledger.get("seats"))
     missing_formal_seats = [
         str(seat_id)
         for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
@@ -289,8 +293,8 @@ def build_accounting_health_report(root: Path) -> JsonObject:
     epoch_initial_capital = _to_float(epoch.get("initial_capital"))
     epoch_reset_at = _parse_date_text(epoch.get("reset_at"))
     snapshot_as_of = _parse_date_text(snapshot.get("as_of_date"))
-    evidence = snapshot.get("evidence") if isinstance(snapshot.get("evidence"), dict) else {}
-    seed = evidence.get("account_epoch_initial_capital_seed") if isinstance(evidence.get("account_epoch_initial_capital_seed"), dict) else {}
+    evidence = _as_json_object(snapshot.get("evidence"))
+    seed = _as_json_object(evidence.get("account_epoch_initial_capital_seed"))
     if epoch_initial_capital > 0.0 and epoch_reset_at and snapshot_as_of >= epoch_reset_at:
         if not isinstance(seed, dict) or _to_float(seed.get("initial_capital")) <= 0.0:
             failures.append("account_epoch_initial_capital_seed_missing")

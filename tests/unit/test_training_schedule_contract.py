@@ -56,9 +56,9 @@ def test_regular_trader_turnover_penalty_defaults_keep_fee_governance_ladder() -
 
     expected_turnover_penalty = {
         "stable": 0.0006,
-        "trend": 0.00035,
+        "trend": 0.00045,
         "opportunistic": 0.00022,
-        "explorer": 0.00009,
+        "explorer": 0.00018,
     }
     last_coef = None
     for trader, expected in expected_turnover_penalty.items():
@@ -77,9 +77,9 @@ def test_regular_schedule_uses_approved_reward_candidate_packs_for_all_four_trad
 
     expected = {
         "stable": "stable_reward_regression_v2",
-        "trend": "trend_reward_regression_v1",
+        "trend": "trend_reward_regression_v1_1",
         "opportunistic": "opportunistic_reward_regression_v2a1",
-        "explorer": "explorer_reward_regression_v1_1",
+        "explorer": "explorer_reward_regression_v1_2",
     }
     for trader, pack_id in expected.items():
         node = schedule.get(trader) if isinstance(schedule, dict) else {}

@@ -62,6 +62,7 @@ class FileUtils:
             self._validate_encoding(encoding)
 
             # 读取文件
+            content: str | list[str]
             with open(file_path, encoding=encoding) as file:
                 if as_lines:
                     content = file.readlines()
@@ -127,7 +128,12 @@ class FileUtils:
         """
         try:
             content = self.read_file(file_path)
-            return json.loads(content)
+            if not isinstance(content, str):
+                raise FileOperationError(f"JSON文件读取结果不是文本: {file_path}")
+            payload = json.loads(content)
+            if not isinstance(payload, dict):
+                raise FileOperationError(f"JSON根节点不是对象: {file_path}")
+            return dict(payload)
 
         except json.JSONDecodeError as e:
             self.logger.error("JSON解析失败: %s: %s", file_path, e)
@@ -173,7 +179,12 @@ class FileUtils:
         """
         try:
             content = self.read_file(file_path)
-            return yaml.safe_load(content)
+            if not isinstance(content, str):
+                raise FileOperationError(f"YAML文件读取结果不是文本: {file_path}")
+            payload = yaml.safe_load(content)
+            if not isinstance(payload, dict):
+                raise FileOperationError(f"YAML根节点不是对象: {file_path}")
+            return dict(payload)
 
         except yaml.YAMLError as e:
             self.logger.error("YAML解析失败: %s: %s", file_path, e)
@@ -422,7 +433,7 @@ class FileUtils:
             self.logger.error("验证文件格式失败: %s: %s", file_path, e)
             return None
 
-    def _validate_file_path(self, file_path: Path):
+    def _validate_file_path(self, file_path: Path) -> None:
         """验证文件路径
 
         Args:
@@ -437,7 +448,7 @@ class FileUtils:
         if not file_path.is_file():
             raise ValidationError(f"路径不是文件: {file_path}")
 
-    def _validate_encoding(self, encoding: str):
+    def _validate_encoding(self, encoding: str) -> None:
         """验证编码格式
 
         Args:

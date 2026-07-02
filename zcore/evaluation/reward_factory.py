@@ -30,9 +30,21 @@ logger = logging.getLogger(__name__)
 
 def _as_float(value: object, default: float) -> float:
     try:
-        return float(value)
+        if isinstance(value, (str, bytes, int, float)):
+            return float(value)
+        float_method = getattr(value, "__float__", None)
+        if callable(float_method):
+            float_value = float_method()
+            if isinstance(float_value, float):
+                return float_value
+        index_method = getattr(value, "__index__", None)
+        if callable(index_method):
+            index_value = index_method()
+            if isinstance(index_value, int):
+                return float(index_value)
     except (TypeError, ValueError, OverflowError):
         return default
+    return default
 
 
 def _as_bool(value: object, default: bool) -> bool:
@@ -256,8 +268,8 @@ class RewardFunctionFactory:
             else:
                 reward_func = function_class()
 
-        # 确保返回的对象不为None
-        if reward_func is None:
+        # 确保返回对象满足奖励函数接口
+        if not isinstance(reward_func, IRewardFunction):
             raise ValueError(f"Failed to create reward function for type: {function_type}")
 
         return reward_func

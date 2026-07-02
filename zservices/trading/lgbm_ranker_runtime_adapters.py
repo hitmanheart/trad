@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pandas as pd
 
@@ -26,14 +26,36 @@ from zservices.sector.sector_feature_provider import SectorFeatureProvider
 from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 
 
+class _SectorFeatureProviderLike(Protocol):
+    def warmup_day(self, as_of_date: str) -> None: ...
+
+    def build_global_sector_summary_feature_frame(
+        self,
+        *,
+        start_date: str,
+        end_date: str,
+        member_date: str,
+    ) -> pd.DataFrame: ...
+
+    def get_stock_sector_features(self, *, con_code: str, trade_date: str) -> object | None: ...
+
+
+class _StockBehaviorProviderLike(Protocol):
+    def get_stock_behavior_features(self, *, symbol: str, trade_date: str) -> object: ...
+
+
+def _safe_dict(raw: object) -> dict[str, Any]:
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
 class ZServicesStyleFitShadowAdapter:
     def load_current(self, *, runtime_dir: Path | None = None) -> dict[str, Any]:
         input_root = Path(runtime_dir or "runtime_data")
         registry = StockSelectorConfigRegistry(base_dir=str(input_root))
         registry.ensure_bootstrap_defaults(env_tag="global")
         current = registry.get_current("global") or {}
-        metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
-        return load_current_supervised_style_fit_shadow_models(input_root=input_root, registry_meta=dict(metadata))
+        metadata = _safe_dict(current.get("metadata"))
+        return load_current_supervised_style_fit_shadow_models(input_root=input_root, registry_meta=metadata)
 
     def predict(
         self,
@@ -69,23 +91,29 @@ class ZServicesStyleFitShadowAdapter:
 
 
 class ZServicesSectorFeatureAdapter:
-    def create_provider(self) -> object | None:
+    def create_provider(self) -> _SectorFeatureProviderLike | None:
         return SectorFeatureProvider(get_local_unified_data_manager())
 
-    def warmup_day(self, *, provider: object, as_of_date: str) -> None:
+    def warmup_day(self, *, provider: _SectorFeatureProviderLike, as_of_date: str) -> None:
         provider.warmup_day(as_of_date)
 
-    def build_summary_row(self, *, provider: object, as_of_yyyymmdd: str) -> dict[str, Any]:
+    def build_summary_row(self, *, provider: _SectorFeatureProviderLike, as_of_yyyymmdd: str) -> dict[str, Any]:
         summary = provider.build_global_sector_summary_feature_frame(
             start_date=as_of_yyyymmdd,
             end_date=as_of_yyyymmdd,
             member_date=as_of_yyyymmdd,
         )
         if isinstance(summary, pd.DataFrame) and not summary.empty:
-            return summary.tail(1).iloc[0].to_dict()
+            return {str(key): value for key, value in summary.tail(1).iloc[0].to_dict().items()}
         return {}
 
-    def get_stock_sector_features(self, *, provider: object, symbol: str, as_of_date: str) -> object | None:
+    def get_stock_sector_features(
+        self,
+        *,
+        provider: _SectorFeatureProviderLike,
+        symbol: str,
+        as_of_date: str,
+    ) -> object | None:
         return provider.get_stock_sector_features(con_code=str(symbol), trade_date=as_of_date)
 
 
@@ -105,15 +133,21 @@ class ZServicesMarketEnvDailyFactsAdapter:
 
 
 class ZServicesStockBehaviorAdapter:
-    def create_provider(self) -> object | None:
+    def create_provider(self) -> _StockBehaviorProviderLike | None:
         return StockBehaviorProvider()
 
-    def get_stock_behavior_row(self, *, provider: object, symbol: str, as_of_date: str) -> dict[str, Any]:
+    def get_stock_behavior_row(
+        self,
+        *,
+        provider: _StockBehaviorProviderLike,
+        symbol: str,
+        as_of_date: str,
+    ) -> dict[str, Any]:
         features = provider.get_stock_behavior_features(
             symbol=str(symbol),
             trade_date=as_of_date,
         )
-        return dict(features.__dict__)
+        return _safe_dict(getattr(features, "__dict__", {}))
 
 
 class ZServicesStructureIntentAdapter:

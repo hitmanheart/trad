@@ -9,6 +9,14 @@ from __future__ import annotations
 from typing import Any
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def build_sell_priority_sort_key(
     *,
     signal: str,
@@ -341,14 +349,10 @@ def execute_buy_requests(
             lot_value = float(current_price * float(lot_size))
             if lot_value <= 0.0 or lot_value > float(env._balance) + 1e-9:
                 continue
-            stats = env._episode_buy_diagnostics if isinstance(env._episode_buy_diagnostics, dict) else {}
-            rows = stats.get("requests") if isinstance(stats.get("requests"), list) else []
-            row = (
-                rows[buy_diag_index]
-                if 0 <= buy_diag_index < len(rows) and isinstance(rows[buy_diag_index], dict)
-                else {}
-            )
-            executed_value = float(row.get("executed_value") or 0.0) if isinstance(row, dict) else 0.0
+            stats = _as_dict(env._episode_buy_diagnostics)
+            rows = _as_list(stats.get("requests"))
+            row = _as_dict(rows[buy_diag_index]) if 0 <= buy_diag_index < len(rows) else {}
+            executed_value = float(row.get("executed_value") or 0.0)
             remaining_value = float(max(0.0, requested_value - executed_value))
             if remaining_value + 1e-9 < lot_value:
                 continue
@@ -373,11 +377,11 @@ def execute_buy_requests(
                 -float(item.get("requested_value_before_min_trade_guard") or 0.0),
                 -float(item.get("remaining_value") or 0.0),
                 -float(item.get("lot_value") or 0.0),
-                int((item.get("request") or {}).get("slot_index") or 0),
-                str((item.get("request") or {}).get("symbol") or ""),
+                int(_as_dict(item.get("request")).get("slot_index") or 0),
+                str(_as_dict(item.get("request")).get("symbol") or ""),
             ),
         )[0]
-        req = chosen.get("request") if isinstance(chosen.get("request"), dict) else {}
+        req = _as_dict(chosen.get("request"))
         sym = str(req.get("symbol") or "")
         current_price = float(req.get("current_price") or 0.0)
         lot_value = float(chosen.get("lot_value") or 0.0)
@@ -465,6 +469,7 @@ def build_step_info_payload(
     done: bool,
     episode_metrics_payload: dict[str, Any],
 ) -> dict[str, Any]:
+    slot_plans = slot_action_plans[: int(env._seat_symbol_count)]
     info: dict[str, Any] = {
         "symbols": list(env._active_symbols),
         "trades": list(trades),
@@ -477,29 +482,30 @@ def build_step_info_payload(
         "env_family": str(env_family),
         "action_space_family": str(env._action_space_family),
         "slot_action_kinds": [
-            str((item or {}).get("slot_action_kind") or "hold")
-            for item in slot_action_plans[: int(env._seat_symbol_count)]
+            str(_as_dict(item).get("slot_action_kind") or "hold")
+            for item in slot_plans
         ],
         "slot_target_bucket_ids": (
             [
-                int((item or {}).get("target_bucket_id"))
-                for item in slot_action_plans[: int(env._seat_symbol_count)]
-                if (item or {}).get("target_bucket_id") is not None
+                int(bucket_id)
+                for item in slot_plans
+                for bucket_id in [_as_dict(item).get("target_bucket_id")]
+                if bucket_id is not None
             ]
             if env._uses_bucket_action_space()
             else []
         ),
         "slot_target_position_ratios": [
-            float((item or {}).get("target_position_ratio") or 0.0)
-            for item in slot_action_plans[: int(env._seat_symbol_count)]
+            float(_as_dict(item).get("target_position_ratio") or 0.0)
+            for item in slot_plans
         ],
         "slot_target_position_ratio_raws": [
-            float((item or {}).get("target_position_ratio_raw") or 0.0)
-            for item in slot_action_plans[: int(env._seat_symbol_count)]
+            float(_as_dict(item).get("target_position_ratio_raw") or 0.0)
+            for item in slot_plans
         ],
         "slot_current_position_ratios": [
-            float((item or {}).get("current_position_ratio") or 0.0)
-            for item in slot_action_plans[: int(env._seat_symbol_count)]
+            float(_as_dict(item).get("current_position_ratio") or 0.0)
+            for item in slot_plans
         ],
         "buy_allocation_scale": float(allocation_scale),
         "buy_base_allocation_scale": float(base_allocation_scale),

@@ -30,8 +30,10 @@ def promotion_evidence_item_id(payload: dict[str, Any]) -> str:
 
 def stock_selector_auto_promotion_item_id(payload: dict[str, Any]) -> str:
     """LGBM stock selector auto-promotion notice item."""
-    decision = payload.get("decision") if isinstance(payload.get("decision"), dict) else {}
-    current_after = payload.get("current_after") if isinstance(payload.get("current_after"), dict) else {}
+    decision_raw = payload.get("decision")
+    decision = decision_raw if isinstance(decision_raw, dict) else {}
+    current_after_raw = payload.get("current_after")
+    current_after = current_after_raw if isinstance(current_after_raw, dict) else {}
     version_id = (
         str(decision.get("version_id_after") or "").strip()
         or str(current_after.get("version_id") or "").strip()

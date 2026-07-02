@@ -97,7 +97,8 @@ def _normalise_close_df(df: object) -> pd.DataFrame:
 
     try:
         work.index = pd.to_datetime(work.index, errors="coerce").normalize()
-        work = work[~work.index.isna()]
+        valid_index_mask = pd.notna(work.index)
+        work = work.loc[valid_index_mask]
     except (TypeError, ValueError):
         return pd.DataFrame()
 

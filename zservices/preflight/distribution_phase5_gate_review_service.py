@@ -54,7 +54,11 @@ _OPTIONAL_RETIRED_CANDIDATE_TRACK_IDS = ("s_track", "r_track", "d_track")
 
 def _coerce_float(value: object) -> float | None:
     try:
-        if value is None or value == "":
+        if value is None:
+            return None
+        if isinstance(value, str) and value == "":
+            return None
+        if not isinstance(value, (str, bytes, int, float)):
             return None
         parsed = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -62,6 +66,18 @@ def _coerce_float(value: object) -> float | None:
     if parsed != parsed:
         return None
     return float(parsed)
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    return {}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    if isinstance(value, list):
+        return value
+    return []
 
 
 def _resolve_track_latest_or_history_payload(
@@ -108,12 +124,12 @@ def build_distribution_phase5_gate_review_summary(
             "track_review_summaries": [],
         }
 
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    reviews = payload.get("track_reviews") if isinstance(payload.get("track_reviews"), dict) else {}
+    summary = _dict_or_empty(payload.get("summary"))
+    reviews = _dict_or_empty(payload.get("track_reviews"))
     active_track_ids = set(_TRACK_IDS)
     track_review_summaries: list[dict[str, str]] = []
     for track_id in _TRACK_IDS:
-        review = reviews.get(track_id) if isinstance(reviews.get(track_id), dict) else {}
+        review = _dict_or_empty(reviews.get(track_id))
         track_review_summaries.append(
             {
                 "track_id": track_id,
@@ -132,31 +148,31 @@ def build_distribution_phase5_gate_review_summary(
         "decision_hint": str(summary.get("decision_hint") or ""),
         "positive_tracks": [
             str(item)
-            for item in (summary.get("positive_tracks") or [])
+            for item in _list_or_empty(summary.get("positive_tracks"))
             if str(item).strip() in active_track_ids
         ],
         "insufficient_tracks": [
             str(item)
-            for item in (summary.get("insufficient_tracks") or [])
+            for item in _list_or_empty(summary.get("insufficient_tracks"))
             if str(item).strip() in active_track_ids
         ],
         "blocker_tracks": [
             str(item)
-            for item in (summary.get("blocker_tracks") or [])
+            for item in _list_or_empty(summary.get("blocker_tracks"))
             if str(item).strip() in active_track_ids
         ],
         "caution_tracks": [
             str(item)
-            for item in (summary.get("caution_tracks") or [])
+            for item in _list_or_empty(summary.get("caution_tracks"))
             if str(item).strip() in active_track_ids
         ],
         "ready_for_manual_review_tracks": [
             str(item)
-            for item in (summary.get("ready_for_manual_review_tracks") or [])
+            for item in _list_or_empty(summary.get("ready_for_manual_review_tracks"))
             if str(item).strip() in active_track_ids
         ],
         "optional_retired_candidate_tracks": [
-            str(item) for item in (summary.get("optional_retired_candidate_tracks") or []) if str(item).strip()
+            str(item) for item in _list_or_empty(summary.get("optional_retired_candidate_tracks")) if str(item).strip()
         ],
         "formal_promotion_allowed": bool(summary.get("formal_promotion_allowed", False)),
         "track_review_summaries": track_review_summaries,
@@ -174,7 +190,7 @@ def _build_t_track_review(payload: dict[str, Any] | None, path: str | None) -> d
             "source_path": path,
         }
     status = str(payload.get("status") or "")
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    summary = _dict_or_empty(payload.get("summary"))
     adjusted_count = int(summary.get("adjusted_count") or 0)
     blocked_count = int(summary.get("blocked_count") or 0)
     if status == "ready" and adjusted_count > 0:
@@ -203,7 +219,7 @@ def _build_t_track_review(payload: dict[str, Any] | None, path: str | None) -> d
 def _build_t_track_long_window_review(payload: dict[str, Any] | None, path: str | None) -> dict[str, Any] | None:
     if not isinstance(payload, dict):
         return None
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    summary = _dict_or_empty(payload.get("summary"))
     replayed_window_count = int(summary.get("replayed_window_count") or 0)
     evaluated_window_count = int(summary.get("evaluated_window_count") or 0)
     actionable_window_count = int(summary.get("actionable_window_count") or evaluated_window_count)
@@ -271,9 +287,11 @@ def generate_distribution_phase5_gate_review(
         as_of_date=target_date,
     )
 
+    t_payload_dict = _dict_or_empty(t_payload)
+    t_long_payload_dict = _dict_or_empty(t_long_payload)
     effective_date = normalize_iso_date(
-        (t_long_payload or {}).get("as_of_date")
-        or (t_payload or {}).get("as_of_date")
+        t_long_payload_dict.get("as_of_date")
+        or t_payload_dict.get("as_of_date")
         or target_date
     )
     t_review = _build_t_track_long_window_review(t_long_payload, t_long_path) or _build_t_track_review(t_payload, t_path)

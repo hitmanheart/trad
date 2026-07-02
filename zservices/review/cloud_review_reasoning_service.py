@@ -58,18 +58,18 @@ def _first_non_empty(raw: dict[str, Any], *keys: str) -> str:
 
 def _coerce_breakdown_rows(raw: object) -> list[dict[str, Any]]:
     if isinstance(raw, list):
-        rows = [item for item in raw if isinstance(item, dict)]
-        if rows:
-            return rows
+        list_rows = [item for item in raw if isinstance(item, dict)]
+        if list_rows:
+            return list_rows
     if isinstance(raw, dict):
-        rows: list[dict[str, Any]] = []
+        dict_rows: list[dict[str, Any]] = []
         for key, value in raw.items():
             if isinstance(value, dict):
                 row = {"code": str(value.get("code") or key), **value}
             else:
                 row = {"code": str(key), "weight": value}
-            rows.append(row)
-        return rows
+            dict_rows.append(row)
+        return dict_rows
     return []
 
 
@@ -86,8 +86,12 @@ def _normalize_breakdown(raw: object) -> tuple[list[dict[str, Any]], list[str]]:
         if not code:
             issues.append("attribution_breakdown_missing_code")
             continue
+        weight_raw = item.get("weight")
+        if weight_raw is None:
+            issues.append(f"attribution_breakdown_invalid_weight:{code}")
+            continue
         try:
-            weight = float(item.get("weight"))
+            weight = float(weight_raw)
         except (TypeError, ValueError, OverflowError):
             issues.append(f"attribution_breakdown_invalid_weight:{code}")
             continue
@@ -128,33 +132,33 @@ def _validate_primary_cause(raw: object) -> tuple[dict[str, Any], list[str]]:
 
 def _normalize_string_list(raw: object) -> list[str]:
     if isinstance(raw, list):
-        out: list[str] = []
+        list_out: list[str] = []
         for item in raw:
             if isinstance(item, dict):
                 text = _first_non_empty(item, "point", "recommended", "alternative", "lesson", "title", "detail", "summary")
                 if text:
-                    out.append(text)
+                    list_out.append(text)
                 continue
             text = str(item or "").strip()
             if text:
-                out.append(text)
-        return out
+                list_out.append(text)
+        return list_out
     if isinstance(raw, dict):
-        out: list[str] = []
+        dict_out: list[str] = []
         for key, value in raw.items():
             if isinstance(value, list):
                 section_items = _normalize_string_list(value)
-                out.extend(section_items)
+                dict_out.extend(section_items)
                 continue
             if isinstance(value, dict):
                 text = _first_non_empty(value, "point", "recommended", "alternative", "lesson", "title", "detail", "summary")
                 if text:
-                    out.append(text)
+                    dict_out.append(text)
                 continue
             text = str(value or "").strip()
             if text:
-                out.append(f"{key}: {text}")
-        return out
+                dict_out.append(f"{key}: {text}")
+        return dict_out
     text = str(raw or "").strip()
     return [text] if text else []
 

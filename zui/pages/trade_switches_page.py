@@ -20,7 +20,7 @@ import streamlit as st
 
 from zinfra.logging import get_logger
 from zui.base import ZBasePage
-from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+from zui.pages.trading_plan_page import (
     _build_formal_plan_status_for_as_of_date,
 )
 

@@ -253,6 +253,15 @@ class _ActionSpaceEnvLike(Protocol):
     action_space: object
 
 
+def _normalize_shape_tuple(shape: _HasShape | tuple[int, ...] | list[int] | None) -> tuple[int, ...]:
+    if shape is None:
+        return ()
+    raw_shape = shape.shape if hasattr(shape, "shape") else shape
+    if raw_shape is None:
+        return ()
+    return tuple(int(x) for x in raw_shape)
+
+
 def _normalize_seat_target_position_buckets(raw: object) -> tuple[float, ...]:
     default_buckets = tuple(float(x) for x in _SEAT_TARGET_POSITION_BUCKETS)
     if not isinstance(raw, (list, tuple)):
@@ -439,7 +448,7 @@ def _build_observation_runtime_consistency_entry(
     source: str,
 ) -> dict[str, Any]:
     expected_feature_count = int(observation_contract.get("feature_count") or 0)
-    shape_tuple = tuple(int(x) for x in (tuple(observation_shape) if observation_shape is not None else ()))
+    shape_tuple = _normalize_shape_tuple(observation_shape)
     actual_feature_count = int(shape_tuple[0]) if len(shape_tuple) == 1 else None
     status = "ok" if expected_feature_count > 0 and actual_feature_count == expected_feature_count else "mismatch"
     return {
@@ -733,7 +742,7 @@ def _resolve_observation_profile(meta: dict[str, Any] | None) -> dict[str, Any]:
                 explicit_override_keys.append(str(key))
         else:
             requested_switches[key] = bool(expected_switches.get(key, False))
-    out = {
+    out: dict[str, Any] = {
         "observation_profile": str(requested),
         "observation_schema_version": str(requested),
         "selector_source": str(selector_source),

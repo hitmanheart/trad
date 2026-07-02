@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Protocol, cast
 
 import pandas as pd
 
@@ -17,6 +17,23 @@ RECOVERABLE_STOCK_SELECTION_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+class _StockSelectorLike(Protocol):
+    lgbm_ranker_runtime_adapters: object | None
+    selection_history: list[object]
+
+    def set_stock_pool(self, stock_pool: list[str]) -> None: ...
+
+    def set_as_of_date(self, as_of_date: str) -> None: ...
+
+    def select_stocks(self, market_data: pd.DataFrame, trader_type: str = "stable") -> list[str] | None: ...
+
+    def get_last_selection_payload(self) -> dict[str, Any] | None: ...
+
+
+def _as_selector_like(selector: object) -> _StockSelectorLike:
+    return cast(_StockSelectorLike, selector)
 
 
 def build_stock_selection_request(
@@ -48,23 +65,24 @@ def run_stock_selection(
     if request is None:
         raise ValueError("request is required")
 
+    selector_like = _as_selector_like(selector)
     if hasattr(selector, "set_stock_pool"):
-        selector.set_stock_pool(list(request.universe))
+        selector_like.set_stock_pool(list(request.universe))
 
     # 允许 selector 感知 as_of_date（用于监督学习特征/标签对齐等，不改变接口契约）。
     if hasattr(selector, "set_as_of_date"):
         try:
-            selector.set_as_of_date(str(request.as_of_date))
+            selector_like.set_as_of_date(str(request.as_of_date))
         except RECOVERABLE_STOCK_SELECTION_EXCEPTIONS:
             pass
 
-    if getattr(selector, "lgbm_ranker_runtime_adapters", None) is None:
+    if getattr(selector_like, "lgbm_ranker_runtime_adapters", None) is None:
         try:
             from zservices.trading.lgbm_ranker_runtime_adapters import (
                 create_zservices_lgbm_ranker_runtime_adapters,
             )
 
-            selector.lgbm_ranker_runtime_adapters = create_zservices_lgbm_ranker_runtime_adapters()
+            selector_like.lgbm_ranker_runtime_adapters = create_zservices_lgbm_ranker_runtime_adapters()
         except RECOVERABLE_STOCK_SELECTION_EXCEPTIONS:
             pass
 
@@ -73,13 +91,13 @@ def run_stock_selection(
     selected_symbols: list[str] = []
     if hasattr(selector, "select_stocks"):
         selected_symbols = (
-            selector.select_stocks(market_snapshot, trader_type=str(request.trader_type))
+            selector_like.select_stocks(market_snapshot, trader_type=str(request.trader_type))
             or []
         )
 
     # used_moe 只保留给结果契约兼容；正式选股已不再暴露 use_moe 配置或状态开关。
     used_moe = False
-    hist = getattr(selector, "selection_history", None)
+    hist = getattr(selector_like, "selection_history", None)
     if isinstance(hist, list) and hist:
         last = hist[-1]
         if isinstance(last, dict) and "used_moe" in last:
@@ -91,7 +109,7 @@ def run_stock_selection(
     last_payload: dict[str, Any] | None = None
     if hasattr(selector, "get_last_selection_payload"):
         try:
-            last_payload = selector.get_last_selection_payload()
+            last_payload = selector_like.get_last_selection_payload()
         except RECOVERABLE_STOCK_SELECTION_EXCEPTIONS:
             last_payload = None
     if last_payload is None and isinstance(hist, list) and hist and isinstance(hist[-1], dict):
@@ -145,7 +163,7 @@ def _as_market_snapshot_df(market_data: object) -> pd.DataFrame:
             if not symbol or not isinstance(df, pd.DataFrame) or df.empty:
                 continue
             try:
-                row = df.iloc[-1].to_dict()
+                row = {str(key): value for key, value in df.iloc[-1].to_dict().items()}
             except (IndexError, TypeError):
                 continue
             # Facts-only: attach the latest bar date for tradability/staleness checks.

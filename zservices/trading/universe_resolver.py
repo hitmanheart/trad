@@ -8,11 +8,19 @@ UniverseResolver - 统一全市场标的解析服务
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, Protocol, cast
 
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+class _StockPoolFullProvider(Protocol):
+    def get_all_stocks_full(self) -> Any: ...
+
+
+class _StockPoolProvider(Protocol):
+    def get_stock_pool(self) -> Any: ...
 
 
 class AssetType(Enum):
@@ -62,7 +70,7 @@ class UniverseResolver:
             config_manager: 配置管理器（可选）
         """
         self.config_manager = config_manager
-        self.stock_pool_manager = None
+        self.stock_pool_manager: object | None = None
         self._init_stock_pool_manager()
         logger.info("UniverseResolver初始化完成（简化版）")
 
@@ -96,9 +104,9 @@ class UniverseResolver:
 
         try:
             if hasattr(self.stock_pool_manager, "get_all_stocks_full"):
-                stock_pool = self.stock_pool_manager.get_all_stocks_full()
+                stock_pool = cast(_StockPoolFullProvider, self.stock_pool_manager).get_all_stocks_full()
             else:
-                stock_pool = self.stock_pool_manager.get_stock_pool()
+                stock_pool = cast(_StockPoolProvider, self.stock_pool_manager).get_stock_pool()
 
             if stock_pool is None or stock_pool.empty:
                 logger.warning("获取到的股票池为空")
@@ -240,7 +248,7 @@ class UniverseResolver:
         """获取指数代码列表（便捷方法）"""
         return list(self.MAJOR_INDICES.keys())
 
-    def _init_stock_pool_manager(self):
+    def _init_stock_pool_manager(self) -> None:
         """初始化股票池管理器"""
         try:
             from trad_data.stock_pool_factory import StockPoolManagerFactory

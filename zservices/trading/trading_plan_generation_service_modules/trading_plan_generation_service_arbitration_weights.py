@@ -12,9 +12,12 @@ import json
 import os
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
+
+if TYPE_CHECKING:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
 ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
     ImportError,
@@ -26,6 +29,12 @@ ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
     AttributeError,
     json.JSONDecodeError,
 )
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return dict(cast(dict[str, Any], value))
 
 
 def _as_yyyymmdd(v: object) -> str:
@@ -236,10 +245,8 @@ def _load_trader_weights_from_offline_eval(
             diag["reason"] = f"policy_status:{obj.get('status')}"
             return dict(weights_in), diag
 
-        try:
-            by_env = ((obj.get("policy") or {}).get("by_environment") or {}) if isinstance(obj.get("policy"), dict) else {}
-        except AttributeError:
-            by_env = {}
+        policy = _dict_or_empty(obj.get("policy"))
+        by_env = _dict_or_empty(policy.get("by_environment"))
         env = str(env_key or "").strip() or "unknown"
         bucket = by_env.get(env)
         if not isinstance(bucket, dict) or not bucket:
@@ -248,8 +255,8 @@ def _load_trader_weights_from_offline_eval(
             diag["available_env_keys_preview"] = sorted([str(k) for k in list(by_env.keys())])[:10]
             return dict(weights_in), diag
 
-        multipliers_raw = bucket.get("multipliers") if isinstance(bucket.get("multipliers"), dict) else {}
-        traders_meta = bucket.get("traders") if isinstance(bucket.get("traders"), dict) else {}
+        multipliers_raw = _dict_or_empty(bucket.get("multipliers"))
+        traders_meta = _dict_or_empty(bucket.get("traders"))
         min_samples = int(diag.get("min_samples") or 0)
         clip = float(diag.get("clip") or 0.0)
         lo = float(max(0.0, 1.0 - clip))
@@ -265,7 +272,7 @@ def _load_trader_weights_from_offline_eval(
                 m = 1.0
             # Sample gate (evidence-driven): low sample -> no-op.
             try:
-                sc = int((traders_meta.get(tr2) or {}).get("sample_count") or 0)
+                sc = int(_dict_or_empty(traders_meta.get(tr2)).get("sample_count") or 0)
             except (AttributeError, TypeError, ValueError, OverflowError):
                 sc = 0
             if min_samples > 0 and sc < min_samples:
@@ -710,7 +717,8 @@ def _load_trader_weights_from_offline_eval(
             # which implies many days in the window are effectively "no-trade" (0 return)
             # and should not be treated as fully evidenced performance.
             try:
-                cov = float(per.get("plan_coverage_ratio"))
+                cov_raw = per.get("plan_coverage_ratio")
+                cov = float(cov_raw) if cov_raw is not None else 1.0
             except (AttributeError, TypeError, ValueError, OverflowError):
                 cov = 1.0
             cov = float(max(0.0, min(1.0, cov)))

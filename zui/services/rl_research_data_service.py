@@ -237,11 +237,11 @@ def _build_distribution_phase5_cards(payloads: dict[str, dict[str, Any] | None])
     payload = _safe_dict(payloads.get("distribution_phase5_gate_review"))
     if not payload:
         return []
-    reviews = payload.get("track_reviews") if isinstance(payload.get("track_reviews"), dict) else {}
+    reviews = _safe_dict(payload.get("track_reviews"))
     cards: list[dict[str, Any]] = []
     for track_id in ("t_track",):
-        review = reviews.get(track_id) if isinstance(reviews.get(track_id), dict) else {}
-        metrics = review.get("key_metrics") if isinstance(review.get("key_metrics"), dict) else {}
+        review = _safe_dict(reviews.get(track_id))
+        metrics = _safe_dict(review.get("key_metrics"))
         cards.append(
             {
                 "track_id": track_id,
@@ -252,7 +252,7 @@ def _build_distribution_phase5_cards(payloads: dict[str, dict[str, Any] | None])
                 "metrics_text": _join_text_list([f"{k}={v}" for k, v in metrics.items()]),
             }
         )
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    summary = _safe_dict(payload.get("summary"))
     return [
         {
             "status": str(payload.get("status") or "missing"),

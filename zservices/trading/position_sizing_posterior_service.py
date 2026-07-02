@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +48,26 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _parse_day_prefix(filename: str) -> datetime.date | None:
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _dict_at(row: dict[str, Any], key: str) -> dict[str, Any]:
+    return _as_dict(row.get(key))
+
+
+def _nested_dict_at(row: dict[str, Any], *path: str) -> dict[str, Any]:
+    cur: dict[str, Any] = row
+    for key in path:
+        cur = _dict_at(cur, key)
+    return cur
+
+
+def _parse_day_prefix(filename: str) -> date | None:
     try:
         # Example: 2026-03-02_xxx_trading_plan_offline_eval.json
         day = str(filename).split("_", 1)[0].strip()
@@ -69,7 +88,7 @@ def _list_offline_eval_history_files(history_dir: Path) -> list[Path]:
 
 
 def _infer_evidence_mode(payload: dict[str, Any]) -> str:
-    md = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+    md = _dict_at(payload, "inputs")
     # Discipline aligned with score_return_calibration_service:
     # - missing => real_weekly (legacy scheduled jobs may omit the field)
     # - backfill scripts MUST write evidence_mode=backfill
@@ -138,11 +157,11 @@ def _extract_edge_sample_from_result(entry: dict[str, Any], *, edge_definition: 
     人话：默认口径是“相对等权基准的超额收益”；如果未来明确要切到“绝对收益”，必须走 v2/显式配置。
     """
     try:
-        cand = entry.get("candidate") if isinstance(entry.get("candidate"), dict) else {}
-        base = entry.get("baselines") if isinstance(entry.get("baselines"), dict) else {}
-        c_m = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
-        b_eq = base.get("equal_weight") if isinstance(base.get("equal_weight"), dict) else {}
-        b_m = b_eq.get("metrics") if isinstance(b_eq.get("metrics"), dict) else {}
+        cand = _dict_at(entry, "candidate")
+        base = _dict_at(entry, "baselines")
+        c_m = _dict_at(cand, "metrics")
+        b_eq = _dict_at(base, "equal_weight")
+        b_m = _dict_at(b_eq, "metrics")
         if not bool(c_m.get("success", True)):
             return None
         c_ret = c_m.get("total_return")
@@ -178,17 +197,13 @@ def _mean(values: list[float]) -> float | None:
 
 def _extract_market_regime_label(payload: dict[str, Any]) -> str | None:
     try:
-        inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
-        trader_ev = (
-            inputs.get("trader_evidence_window_end")
-            if isinstance(inputs.get("trader_evidence_window_end"), dict)
-            else {}
-        )
+        inputs = _dict_at(payload, "inputs")
+        trader_ev = _dict_at(inputs, "trader_evidence_window_end")
         for item in trader_ev.values():
             if not isinstance(item, dict):
                 continue
-            diag = item.get("diagnostics") if isinstance(item.get("diagnostics"), dict) else {}
-            market_env = diag.get("market_env") if isinstance(diag.get("market_env"), dict) else {}
+            diag = _dict_at(item, "diagnostics")
+            market_env = _dict_at(diag, "market_env")
             label = str(market_env.get("environment") or "").strip()
             if label:
                 return label
@@ -224,8 +239,8 @@ def _build_trader_credibility_summary(
         sample_count = 0
         ready_horizons = 0
         for horizon in horizons:
-            row = ((posteriors.get(str(trader_type)) or {}).get(str(horizon)) or {})
-            edge = row.get("edge") if isinstance(row.get("edge"), dict) else {}
+            row = _nested_dict_at(posteriors, str(trader_type), str(horizon))
+            edge = _dict_at(row, "edge")
             n = int(edge.get("n") or 0)
             lcb = _safe_posterior_float(row, "edge", "lcb")
             p_mean = _safe_posterior_float(row, "p_win", "mean")
@@ -280,8 +295,8 @@ def _build_rebalance_evidence_thresholds(
     for trader_type in trader_types:
         horizon_rows: dict[str, Any] = {}
         for horizon in horizons:
-            row = ((posteriors.get(str(trader_type)) or {}).get(str(horizon)) or {})
-            edge = row.get("edge") if isinstance(row.get("edge"), dict) else {}
+            row = _nested_dict_at(posteriors, str(trader_type), str(horizon))
+            edge = _dict_at(row, "edge")
             n = int(edge.get("n") or 0)
             lcb = _safe_posterior_float(row, "edge", "lcb")
             ready = bool(n >= int(min_windows_per_trader))
@@ -368,7 +383,7 @@ def generate_position_sizing_posterior_report(
         cands = by_window_end.get(str(we), [])
         if kind == "governed":
             formal_cands = [
-                t for t in cands if bool((t[1].get("_source_policy") or {}).get("formal_like"))
+                t for t in cands if bool(_dict_at(t[1], "_source_policy").get("formal_like"))
             ]
             return _pick_best_payload_by_mode(candidates=list(formal_cands), prefer_modes=["real_weekly", "replay_weekly"])
         return _pick_best_payload_by_mode(candidates=list(cands), prefer_modes=None)
@@ -378,17 +393,17 @@ def generate_position_sizing_posterior_report(
         with_key: list[tuple[Path, dict[str, Any], str]] = []
         for item in cands:
             payload = item[1]
-            res = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+            res = _dict_at(payload, "results")
             if isinstance(res.get(str(result_key)), dict):
                 with_key.append(item)
         if kind == "governed":
             with_key = [
-                t for t in with_key if bool((t[1].get("_source_policy") or {}).get("formal_like"))
+                t for t in with_key if bool(_dict_at(t[1], "_source_policy").get("formal_like"))
             ]
         with_sample: list[tuple[Path, dict[str, Any], str]] = []
         for item in with_key:
             payload = item[1]
-            res = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+            res = _dict_at(payload, "results")
             entry = res.get(str(result_key)) if isinstance(res.get(str(result_key)), dict) else None
             if entry and _extract_edge_sample_from_result(entry, edge_definition=str(inputs.edge_definition)) is not None:
                 with_sample.append(item)
@@ -406,7 +421,7 @@ def generate_position_sizing_posterior_report(
         # Take from the latest paper payload (deterministic).
         latest_we = window_ends_paper[0] if window_ends_paper else None
         latest_payload = _payload_for_window_end(str(latest_we), kind="paper") if latest_we else None
-        keys = (latest_payload or {}).get("results") if isinstance((latest_payload or {}).get("results"), dict) else {}
+        keys = _dict_at(latest_payload, "results") if latest_payload else {}
         seen: set[str] = set()
         for k in keys.keys():
             kk = str(k)
@@ -426,7 +441,7 @@ def generate_position_sizing_posterior_report(
                     payload = _payload_for_window_end_result_key(str(we), kind=kind, result_key=key)
                     if not payload:
                         continue
-                    res = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+                    res = _dict_at(payload, "results")
                     entry = res.get(key) if isinstance(res.get(key), dict) else None
                     if not entry:
                         continue
@@ -451,7 +466,7 @@ def generate_position_sizing_posterior_report(
                     regime = _extract_market_regime_label(payload)
                     if not regime:
                         continue
-                    res = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+                    res = _dict_at(payload, "results")
                     regime_bucket = out.setdefault(str(regime), {tt: {str(hh): [] for hh in horizons} for tt in trader_types})
                     entry = res.get(key) if isinstance(res.get(key), dict) else None
                     if not entry:
@@ -602,20 +617,11 @@ def generate_position_sizing_posterior_report(
         # Default / contract v1
         label_def = "edge = candidate.total_return - baseline.equal_weight.total_return (net after costs; from offline_eval_history)"
 
-    governed_trader_credibility = (
-        governed_out.get("trader_credibility_summary")
-        if isinstance(governed_out.get("trader_credibility_summary"), dict)
-        else {}
-    )
-    governed_trader_rows = (
-        governed_trader_credibility.get("by_trader")
-        if isinstance(governed_trader_credibility.get("by_trader"), dict)
-        else {}
-    )
+    governed_trader_credibility = _dict_at(governed_out, "trader_credibility_summary")
+    governed_trader_rows = _dict_at(governed_trader_credibility, "by_trader")
     governed_traders_ready_count = sum(
-        1
+        int(isinstance(row, dict) and int(row.get("ready_horizons") or 0) > 0)
         for row in governed_trader_rows.values()
-        if isinstance(row, dict) and int(row.get("ready_horizons") or 0) > 0
     )
 
     out: dict[str, Any] = {

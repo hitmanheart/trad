@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
 from zservices.preflight.distribution_risk_shared_loader import (
     normalize_iso_date,
     prune_history,
@@ -38,7 +39,11 @@ _L2_SECOND_STAGE_INDEX_SYMBOLS = ("000300.SH", "000905.SH", "000852.SH", "399006
 
 def _coerce_float(value: object) -> float | None:
     try:
-        if value is None or value == "":
+        if value is None:
+            return None
+        if isinstance(value, str) and value == "":
+            return None
+        if not isinstance(value, (str, bytes, int, float)):
             return None
         parsed = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -71,7 +76,7 @@ def _confidence_level_from_score(score: float | None) -> str:
 
 
 def _confidence_score_from_snapshot(row: dict[str, Any]) -> float:
-    diagnostics = row.get("diagnostics") if isinstance(row.get("diagnostics"), dict) else {}
+    diagnostics = _safe_dict(row.get("diagnostics"))
     base_score = _coerce_float(diagnostics.get("score_confidence"))
     if base_score is None:
         base_score = _coerce_float(diagnostics.get("label_confidence"))
@@ -94,7 +99,7 @@ def _dedup_keep_order(values: list[str]) -> list[str]:
 
 
 def _safe_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def _extract_history_relative_isolation_state(payload: dict[str, Any]) -> str:
@@ -494,11 +499,7 @@ def _resolve_selection_snapshot(input_root: Path, as_of_date: str | None) -> dic
 def _symbols_from_selection_snapshot(selection_snapshot: dict[str, Any] | None) -> list[str]:
     if not isinstance(selection_snapshot, dict):
         return []
-    root = (
-        selection_snapshot.get("stock_selection_by_trader")
-        if isinstance(selection_snapshot.get("stock_selection_by_trader"), dict)
-        else {}
-    )
+    root = _safe_dict(selection_snapshot.get("stock_selection_by_trader"))
     symbols: list[str] = []
     for trader_payload in root.values():
         if not isinstance(trader_payload, dict):
@@ -645,16 +646,14 @@ def _build_market_component(
         market_breadth_source_path=market_breadth_path,
         sector_resonance_source_path=sector_path,
     )
-    latest_sector = sector_payload.get("latest") if isinstance(sector_payload, dict) and isinstance(sector_payload.get("latest"), dict) else {}
+    market_breadth = _safe_dict(market_breadth_payload)
+    sector = _safe_dict(sector_payload)
+    latest_sector = _safe_dict(sector.get("latest"))
     resonance = _coerce_float(latest_sector.get("sector_heat_resonance_score"))
     breadth_ratio = _coerce_float(latest_sector.get("sector_breadth_ratio"))
-    breadth = _coerce_float((market_breadth_payload or {}).get("breadth"))
-    health_state = str((market_breadth_payload or {}).get("health_state") or "").strip().lower()
-    crosscheck = (
-        (market_breadth_payload or {}).get("market_state_crosscheck")
-        if isinstance((market_breadth_payload or {}).get("market_state_crosscheck"), dict)
-        else {}
-    )
+    breadth = _coerce_float(market_breadth.get("breadth"))
+    health_state = str(market_breadth.get("health_state") or "").strip().lower()
+    crosscheck = _safe_dict(market_breadth.get("market_state_crosscheck"))
     signal = str(crosscheck.get("signal") or "").strip().upper()
 
     has_market = isinstance(market_breadth_payload, dict)
@@ -703,10 +702,10 @@ def _build_market_component(
         "stable_env_shadow_hint": str(shadow.get("stable_env_shadow_hint") or ""),
         "hit_reasons": hit_reasons,
         "trade_date": normalize_iso_date(
-            (market_breadth_payload or {}).get("source_trade_date")
-            or (market_breadth_payload or {}).get("as_of_date")
-            or (sector_payload or {}).get("source_trade_date")
-            or (sector_payload or {}).get("as_of_date")
+            market_breadth.get("source_trade_date")
+            or market_breadth.get("as_of_date")
+            or sector.get("source_trade_date")
+            or sector.get("as_of_date")
         ),
     }
 
@@ -778,7 +777,11 @@ def _build_fact_row(
     sector_path: str | None,
     intraday_confirmation_component: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    diagnostics = row.get("diagnostics") if isinstance(row.get("diagnostics"), dict) else {}
+    diagnostics = _safe_dict(row.get("diagnostics"))
+    risk_flags_raw = diagnostics.get("risk_flags")
+    risk_flags = list(risk_flags_raw) if isinstance(risk_flags_raw, list) else []
+    context_tags_raw = diagnostics.get("context_tags")
+    context_tags = list(context_tags_raw) if isinstance(context_tags_raw, list) else []
     structure_score = _coerce_float(row.get("structure_distribution_risk_score"))
     structure_confidence = _confidence_score_from_snapshot(row)
     dragon_tiger_component = _build_dragon_tiger_component(
@@ -799,7 +802,7 @@ def _build_fact_row(
     )
     hit_reasons = _dedup_keep_order(
         [
-            *[str(item) for item in (diagnostics.get("risk_flags") or []) if str(item).strip()],
+            *[str(item) for item in risk_flags if str(item).strip()],
             *list(dragon_tiger_component.get("hit_reasons") or []),
             *list(market_component.get("hit_reasons") or []),
         ]
@@ -855,19 +858,18 @@ def _build_fact_row(
             "market_intraday_confirmation_reason": str(
                 intraday_confirmation_component.get("reason") if isinstance(intraday_confirmation_component, dict) else ""
             ),
-            "market_intraday_confirmation_session_direction_states": (
-                dict(intraday_confirmation_component.get("session_direction_states") or {})
+            "market_intraday_confirmation_session_direction_states": _safe_dict(
+                intraday_confirmation_component.get("session_direction_states")
                 if isinstance(intraday_confirmation_component, dict)
-                and isinstance(intraday_confirmation_component.get("session_direction_states"), dict)
-                else {}
+                else None
             ),
             "stable_env_shadow_hint": str(market_component.get("stable_env_shadow_hint") or ""),
             "hit_reasons": hit_reasons,
         },
         "diagnostics": {
             "source_mode": str(diagnostics.get("source_mode") or ""),
-            "risk_flags": [str(item) for item in (diagnostics.get("risk_flags") or []) if str(item).strip()],
-            "context_tags": [str(item) for item in (diagnostics.get("context_tags") or []) if str(item).strip()],
+            "risk_flags": [str(item) for item in risk_flags if str(item).strip()],
+            "context_tags": [str(item) for item in context_tags if str(item).strip()],
             "score_confidence": diagnostics.get("score_confidence"),
             "label_confidence": diagnostics.get("label_confidence"),
             "freshness_days": diagnostics.get("freshness_days"),
@@ -912,11 +914,8 @@ def generate_distribution_risk_fact_report(
         repo_root=repo_root_path,
         as_of_date=target_date,
     )
-    snapshot_map = (
-        snapshot_payload.get("symbol_snapshot_map")
-        if isinstance(snapshot_payload, dict) and isinstance(snapshot_payload.get("symbol_snapshot_map"), dict)
-        else {}
-    )
+    snapshot_payload_dict = _safe_dict(snapshot_payload)
+    snapshot_map = _safe_dict(snapshot_payload_dict.get("symbol_snapshot_map"))
     snapshot_symbols = [str(symbol) for symbol in snapshot_map if str(symbol or "").strip()]
     watch_mode, resolved_symbols = _resolve_watch_list(
         input_root=input_root_path,
@@ -945,7 +944,7 @@ def generate_distribution_risk_fact_report(
 
     effective_date = normalize_iso_date(
         target_date
-        or ((snapshot_payload or {}).get("as_of_date") if isinstance(snapshot_payload, dict) else "")
+        or snapshot_payload_dict.get("as_of_date")
     )
     status = "ready" if fact_map else "missing_distribution_risk_daily_snapshot"
     payload: dict[str, Any] = {

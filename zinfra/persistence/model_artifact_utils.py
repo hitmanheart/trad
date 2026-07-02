@@ -14,8 +14,27 @@ from share.utils.runtime_parse_utils import read_json_dict, safe_float
 logger = logging.getLogger(__name__)
 
 
+def _dict_at(row: dict[str, Any] | None, key: str) -> dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    value = row.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_float_value(value: object, default: float = 0.0) -> float:
+    parsed = safe_float(value, default)
+    return float(default if parsed is None else parsed)
+
+
+def _safe_int_value(value: object, default: int = 0) -> int:
+    try:
+        return int(str(value if value is not None else default).strip())
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
 def _extract_manifest_payload(entry: dict[str, Any]) -> dict[str, Any] | None:
-    meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+    meta = _dict_at(entry, "metadata")
     manifest_path = str(meta.get("manifest_path") or "").strip()
     if not manifest_path:
         return None
@@ -23,9 +42,9 @@ def _extract_manifest_payload(entry: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _extract_signature(entry: dict[str, Any]) -> dict[str, Any]:
-    meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+    meta = _dict_at(entry, "metadata")
     manifest = _extract_manifest_payload(entry)
-    manifest_meta = manifest.get("metadata") if isinstance(manifest, dict) and isinstance(manifest.get("metadata"), dict) else {}
+    manifest_meta = _dict_at(manifest, "metadata")
 
     signature = meta.get("model_compatibility_signature")
     if isinstance(signature, dict) and signature:
@@ -41,14 +60,14 @@ def _extract_signature(entry: dict[str, Any]) -> dict[str, Any]:
             meta.get("observation_schema_version") or manifest_meta.get("observation_schema_version") or ""
         ).strip(),
         "feature_set_id": str(meta.get("feature_set_id") or manifest_meta.get("feature_set_id") or "").strip(),
-        "observation_feature_count": int(
+        "observation_feature_count": _safe_int_value(
             meta.get("observation_feature_count")
             or manifest_meta.get("observation_feature_count")
-            or ((manifest_meta.get("observation_contract") or {}).get("feature_count") if isinstance(manifest_meta.get("observation_contract"), dict) else 0)
+            or _dict_at(manifest_meta, "observation_contract").get("feature_count")
             or 0
         ),
         "env_family": str(meta.get("env_family_effective") or manifest_meta.get("env_family_effective") or "").strip(),
-        "seat_symbol_count": int(
+        "seat_symbol_count": _safe_int_value(
             meta.get("seat_symbol_count_effective") or manifest_meta.get("seat_symbol_count_effective") or 0
         ),
         "action_space_family": str(meta.get("action_space_family") or manifest_meta.get("action_space_family") or "").strip(),
@@ -62,14 +81,14 @@ def _extract_signature(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def _extract_eval_summary(entry: dict[str, Any]) -> dict[str, Any]:
-    meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+    meta = _dict_at(entry, "metadata")
     manifest = _extract_manifest_payload(entry)
-    metrics = manifest.get("metrics") if isinstance(manifest, dict) and isinstance(manifest.get("metrics"), dict) else {}
-    eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
-    quality_gate = meta.get("quality_gate") if isinstance(meta.get("quality_gate"), dict) else {}
-    evidence_gate = meta.get("evidence_gate") if isinstance(meta.get("evidence_gate"), dict) else {}
-    cost_diag = eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics.get("cost_diagnostics"), dict) else {}
-    fee_ratio = cost_diag.get("estimated_fees_ratio_of_notional") if isinstance(cost_diag.get("estimated_fees_ratio_of_notional"), dict) else {}
+    metrics = _dict_at(manifest, "metrics")
+    eval_metrics = _dict_at(metrics, "eval")
+    quality_gate = _dict_at(meta, "quality_gate")
+    evidence_gate = _dict_at(meta, "evidence_gate")
+    cost_diag = _dict_at(eval_metrics, "cost_diagnostics")
+    fee_ratio = _dict_at(cost_diag, "estimated_fees_ratio_of_notional")
     profitability_after_fee = None
     profitability_after_fee_raw = eval_metrics.get("profitability_after_fee")
     if isinstance(profitability_after_fee_raw, (int, float)):
@@ -89,18 +108,18 @@ def _extract_eval_summary(entry: dict[str, Any]) -> dict[str, Any]:
             profitability_after_fee = float(profitability_after_fee_est_value)
 
     return {
-        "profitability_mean": safe_float(
+        "profitability_mean": _safe_float_value(
             eval_metrics.get("profitability_mean"),
-            safe_float(quality_gate.get("profitability_mean"), 0.0),
+            _safe_float_value(quality_gate.get("profitability_mean"), 0.0),
         ),
         "profitability_after_fee": profitability_after_fee,
-        "risk_adjusted_return_mean": safe_float(eval_metrics.get("risk_adjusted_return_mean"), 0.0),
-        "max_drawdown_mean": safe_float(eval_metrics.get("max_drawdown_mean"), 0.0),
-        "win_rate_mean": safe_float(
+        "risk_adjusted_return_mean": _safe_float_value(eval_metrics.get("risk_adjusted_return_mean"), 0.0),
+        "max_drawdown_mean": _safe_float_value(eval_metrics.get("max_drawdown_mean"), 0.0),
+        "win_rate_mean": _safe_float_value(
             eval_metrics.get("win_rate_mean"),
-            safe_float(quality_gate.get("win_rate_mean"), 0.0),
+            _safe_float_value(quality_gate.get("win_rate_mean"), 0.0),
         ),
-        "turnover_cost_ratio": safe_float(fee_ratio.get("realistic_with_min_commission"), 0.0),
+        "turnover_cost_ratio": _safe_float_value(fee_ratio.get("realistic_with_min_commission"), 0.0),
         "quality_gate_passed": bool(quality_gate.get("passed")),
         "evidence_gate_passed": bool(evidence_gate.get("passed")),
     }
@@ -121,18 +140,18 @@ def _compute_compare_score(
     if isinstance(weights, dict):
         for key in list(cfg.keys()):
             if key in weights:
-                cfg[key] = safe_float(weights.get(key), cfg[key])
+                cfg[key] = _safe_float_value(weights.get(key), cfg[key])
 
     profitability_value = safe_float(summary.get("profitability_after_fee"), None)
     if profitability_value is None:
-        profitability_value = safe_float(summary.get("profitability_mean"), 0.0)
+        profitability_value = _safe_float_value(summary.get("profitability_mean"), 0.0)
 
     return (
         profitability_value * cfg["profitability"]
-        + safe_float(summary.get("risk_adjusted_return_mean"), 0.0) * cfg["risk_adjusted_return"]
-        + safe_float(summary.get("max_drawdown_mean"), 0.0) * cfg["max_drawdown"]
-        + safe_float(summary.get("win_rate_mean"), 0.0) * cfg["win_rate"]
-        - safe_float(summary.get("turnover_cost_ratio"), 0.0) * cfg["turnover_cost"]
+        + _safe_float_value(summary.get("risk_adjusted_return_mean"), 0.0) * cfg["risk_adjusted_return"]
+        + _safe_float_value(summary.get("max_drawdown_mean"), 0.0) * cfg["max_drawdown"]
+        + _safe_float_value(summary.get("win_rate_mean"), 0.0) * cfg["win_rate"]
+        - _safe_float_value(summary.get("turnover_cost_ratio"), 0.0) * cfg["turnover_cost"]
     )
 
 
@@ -234,7 +253,7 @@ def find_best_incumbent_model(
 
     candidates: list[dict[str, Any]] = []
     for entry in models:
-        meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+        meta = _dict_at(entry, "metadata")
         summary = _extract_eval_summary(entry)
         signature = _extract_signature(entry)
         if str(signature.get("trader_type") or meta.get("trader_type") or "").strip().lower() not in {

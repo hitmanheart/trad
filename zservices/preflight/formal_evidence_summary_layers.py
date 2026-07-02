@@ -8,9 +8,34 @@ from __future__ import annotations
 
 from typing import Any
 
+from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
+from zservices.preflight.formal_evidence_summary_held_action import _add_held_action_formal_summary_fields
+from zservices.preflight.formal_evidence_summary_rl_migration import (
+    _build_pair_evidence_by_selected_trader,
+    _build_rl_responsibility_migration_progress_summary,
+    _clean_string_list,
+    _resolve_paired_control_evidence_status,
+)
+from zservices.preflight.formal_evidence_summary_step_c import (
+    _build_selector_capability_top_weaknesses,
+    _build_selector_repair_next_hypotheses,
+    _build_selector_repair_pair_reviews,
+    _build_selector_repair_production_candidates,
+    _build_step_c_field_matrix_for_overview,
+    _resolve_selector_pair_review_next_step,
+)
+from zservices.preflight.formal_evidence_summary_team_gate import _build_position_sizing_posterior_compact
 from zservices.preflight.style_fit_shadow_report_service import (
     OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
 )
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def build_responsibility_layer_1_completion_summary(
@@ -26,7 +51,7 @@ def build_responsibility_layer_1_completion_summary(
         if isinstance(upstream_selection_repair_priority, dict)
         else {}
     )
-    style_summary = style_fit.get("summary") if isinstance(style_fit.get("summary"), dict) else {}
+    style_summary = _as_dict(style_fit.get("summary"))
 
     quality_trader_count = int(quality.get("trader_count") or len(quality.get("by_trader") or {}))
     style_fit_available_count = int(
@@ -37,7 +62,7 @@ def build_responsibility_layer_1_completion_summary(
     style_fit_loaded_count = int(style_fit.get("style_fit_shadow_loaded_trader_count") or 0)
     style_fit_source_mode = str(style_fit.get("style_fit_source_mode") or style_summary.get("style_fit_source_mode") or "")
     repair_priority_status = str(repair_priority.get("status") or "")
-    priority_rows = repair_priority.get("priority_rows") if isinstance(repair_priority.get("priority_rows"), list) else []
+    priority_rows = _as_list(repair_priority.get("priority_rows"))
 
     blockers: list[str] = []
     if not quality:
@@ -242,8 +267,8 @@ def build_responsibility_layer_1_capability_handoff_summary(
         else {}
     )
     completion = responsibility_layer_1_completion if isinstance(responsibility_layer_1_completion, dict) else {}
-    priority_rows = repair_priority.get("priority_rows") if isinstance(repair_priority.get("priority_rows"), list) else []
-    per_trader = style_fit.get("per_trader") if isinstance(style_fit.get("per_trader"), dict) else {}
+    priority_rows = _as_list(repair_priority.get("priority_rows"))
+    per_trader = _as_dict(style_fit.get("per_trader"))
     mismatch_traders = [
         str(trader)
         for trader, row in per_trader.items()
@@ -354,16 +379,8 @@ def build_responsibility_layer_1_capability_handoff_summary(
         if isinstance(rl_step_c_effective_scores_system_review, dict)
         else {}
     )
-    bounded_transfer_review = (
-        effective_scores_review.get("bounded_transfer_review")
-        if isinstance(effective_scores_review.get("bounded_transfer_review"), dict)
-        else {}
-    )
-    behavior_delta_scope = (
-        bounded_transfer_review.get("behavior_delta_scope")
-        if isinstance(bounded_transfer_review.get("behavior_delta_scope"), dict)
-        else {}
-    )
+    bounded_transfer_review = _as_dict(effective_scores_review.get("bounded_transfer_review"))
+    behavior_delta_scope = _as_dict(bounded_transfer_review.get("behavior_delta_scope"))
     effective_scores_ready_for_review = bool(
         str(effective_scores_review.get("field") or "") == "effective_scores"
         and str(effective_scores_review.get("apply_path") or "") == "bounded_responsibility_transfer"
@@ -376,12 +393,8 @@ def build_responsibility_layer_1_capability_handoff_summary(
         else ""
     )
     ack_payload = manual_review_ack if isinstance(manual_review_ack, dict) else {}
-    ack_entries = ack_payload.get("ack") if isinstance(ack_payload.get("ack"), dict) else {}
-    ack_entry = (
-        ack_entries.get(manual_review_item_id)
-        if manual_review_item_id and isinstance(ack_entries.get(manual_review_item_id), dict)
-        else {}
-    )
+    ack_entries = _as_dict(ack_payload.get("ack"))
+    ack_entry = _as_dict(ack_entries.get(manual_review_item_id)) if manual_review_item_id else {}
     manual_review_acknowledged = bool(
         manual_review_item_id
         and isinstance(ack_entries, dict)
@@ -402,11 +415,7 @@ def build_responsibility_layer_1_capability_handoff_summary(
         "ack_at": str(ack_entry.get("ack_at") or ""),
         "ack_note_present": bool(str(ack_entry.get("note") or "").strip()),
         "required_ack_meaning": str(
-            (
-                bounded_transfer_review.get("manual_review_closure_contract")
-                if isinstance(bounded_transfer_review.get("manual_review_closure_contract"), dict)
-                else {}
-            ).get("ack_meaning")
+            _as_dict(bounded_transfer_review.get("manual_review_closure_contract")).get("ack_meaning")
             or "effective_scores_bounded_transfer_review_closed_not_deletion"
         ),
         "closes_only": [
@@ -471,11 +480,7 @@ def build_responsibility_layer_1_capability_handoff_summary(
         "manual_review_status": manual_review_status,
         "manual_review_closure_readout": manual_review_closure_readout,
         "ack_meaning": str(
-            (
-                bounded_transfer_review.get("manual_review_closure_contract")
-                if isinstance(bounded_transfer_review.get("manual_review_closure_contract"), dict)
-                else {}
-            ).get("ack_meaning")
+            _as_dict(bounded_transfer_review.get("manual_review_closure_contract")).get("ack_meaning")
             or ""
         ),
         "does_not_claim": [
@@ -619,20 +624,16 @@ def build_responsibility_layer_2_completion_summary(
     h2_request_status = str(h2_request.get("request_status") or "")
     formal_traders = ["stable", "trend", "opportunistic", "explorer"]
     h2_candidate_by_trader = (
-        held_candidate.get("h2_candidate_by_trader")
-        if isinstance(held_candidate.get("h2_candidate_by_trader"), dict)
-        else {}
+        _as_dict(held_candidate.get("h2_candidate_by_trader"))
     )
     h2_readiness_by_trader = (
-        held_candidate.get("same_direction_assist_readiness_by_trader")
-        if isinstance(held_candidate.get("same_direction_assist_readiness_by_trader"), dict)
-        else {}
+        _as_dict(held_candidate.get("same_direction_assist_readiness_by_trader"))
     )
     h2_candidate_traders: list[str] = []
     h2_missing_traders: list[str] = []
     h2_trader_rows: dict[str, Any] = {}
     for trader in formal_traders:
-        readiness = h2_readiness_by_trader.get(trader) if isinstance(h2_readiness_by_trader.get(trader), dict) else {}
+        readiness = _as_dict(h2_readiness_by_trader.get(trader))
         stage = str(readiness.get("same_direction_assist_stage") or "")
         candidate = bool(h2_candidate_by_trader.get(trader)) or stage == "h2_candidate"
         if candidate:
@@ -858,21 +859,9 @@ def build_responsibility_layer_3_completion_summary(
     posterior = position_sizing_posterior if isinstance(position_sizing_posterior, dict) else {}
     if posterior and "trader_credibility_summary" not in posterior:
         posterior = _build_position_sizing_posterior_compact(posterior) or {}
-    trader_credibility = (
-        posterior.get("trader_credibility_summary")
-        if isinstance(posterior.get("trader_credibility_summary"), dict)
-        else {}
-    )
-    regime_credibility = (
-        posterior.get("regime_conditional_credibility")
-        if isinstance(posterior.get("regime_conditional_credibility"), dict)
-        else {}
-    )
-    rebalance_thresholds = (
-        posterior.get("rebalance_evidence_thresholds")
-        if isinstance(posterior.get("rebalance_evidence_thresholds"), dict)
-        else {}
-    )
+    trader_credibility = _as_dict(posterior.get("trader_credibility_summary"))
+    regime_credibility = _as_dict(posterior.get("regime_conditional_credibility"))
+    rebalance_thresholds = _as_dict(posterior.get("rebalance_evidence_thresholds"))
 
     windows_used = int(posterior.get("windows_used") or 0)
     traders_ready_count = int(posterior.get("traders_ready_count") or 0)
@@ -1066,16 +1055,10 @@ def build_responsibility_layer_4_completion_summary(
     policy_quality_window_end_latest = str(team_gate.get("policy_quality_window_end_latest") or "")
     policy_quality_window_count = int(team_gate.get("policy_quality_window_count") or 0)
     policy_quality_sample_count_total = int(team_gate.get("policy_quality_sample_count_total") or 0)
-    policy_quality_sample_count_by_environment = (
-        dict(team_gate.get("policy_quality_sample_count_by_environment"))
-        if isinstance(team_gate.get("policy_quality_sample_count_by_environment"), dict)
-        else {}
+    policy_quality_sample_count_by_environment = _as_dict(
+        team_gate.get("policy_quality_sample_count_by_environment")
     )
-    policy_quality_sample_count_by_trader = (
-        dict(team_gate.get("policy_quality_sample_count_by_trader"))
-        if isinstance(team_gate.get("policy_quality_sample_count_by_trader"), dict)
-        else {}
-    )
+    policy_quality_sample_count_by_trader = _as_dict(team_gate.get("policy_quality_sample_count_by_trader"))
     policy_quality_min_sample_count_by_trader = int(
         team_gate.get("policy_quality_min_sample_count_by_trader") or 0
     )
@@ -1089,7 +1072,7 @@ def build_responsibility_layer_4_completion_summary(
     limited_seat_count = int(team_gate.get("limited_seat_count") or 0)
     frozen_seat_count = int(team_gate.get("frozen_seat_count") or 0)
     policy_trader_types = [
-        str(item or "") for item in (team_gate.get("policy_trader_types") or []) if str(item or "")
+        str(item or "") for item in _as_list(team_gate.get("policy_trader_types")) if str(item or "")
     ]
 
     blockers: list[str] = []

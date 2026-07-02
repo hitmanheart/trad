@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 
@@ -24,6 +24,56 @@ READONLY_PLAN_INPUTS_EXCEPTIONS = (
     AttributeError,
     KeyError,
 )
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return dict(cast(dict[str, Any], value))
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    if isinstance(value, (list, tuple, set)):
+        return list(value)
+    return []
+
+
+def _jsonable_dict(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    loaded = json.loads(json.dumps(value, ensure_ascii=False))
+    return _dict_or_empty(loaded)
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    try:
+        if value is None or value == "":
+            return float(default)
+        if isinstance(value, (int, float, str, bytes, bytearray)):
+            return float(value)
+        float_method = getattr(value, "__float__", None)
+        if callable(float_method):
+            return float(float_method())
+        index_method = getattr(value, "__index__", None)
+        if callable(index_method):
+            return float(index_method())
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+    return float(default)
+
+
+def _int_or_none(value: object) -> int | None:
+    try:
+        if value is None or value == "":
+            return None
+        if isinstance(value, (int, float, str, bytes, bytearray)):
+            return int(value)
+        index_method = getattr(value, "__index__", None)
+        if callable(index_method):
+            return int(index_method())
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None
 
 
 def build_seat_ownership_summary_from_signals_list(
@@ -72,30 +122,23 @@ def build_plan_input_seat_state_snapshot(
         if not isinstance(account_config, dict):
             return None
 
-    budget = diagnostics.get("team_seat_budget") if isinstance(diagnostics.get("team_seat_budget"), dict) else {}
-    exposure = diagnostics.get("team_account_exposure") if isinstance(diagnostics.get("team_account_exposure"), dict) else {}
-    seats_budget = budget.get("seats") if isinstance(budget.get("seats"), dict) else {}
+    diagnostics_payload = _dict_or_empty(diagnostics)
+    budget = _dict_or_empty(diagnostics_payload.get("team_seat_budget"))
+    exposure = _dict_or_empty(diagnostics_payload.get("team_account_exposure"))
+    seats_budget = _dict_or_empty(budget.get("seats"))
 
-    seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
+    seat_ledger_meta = _dict_or_empty(account_config.get("seat_ledger"))
     seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip()
-    seat_ledger = load_json(seat_ledger_path) if seat_ledger_path else {}
-    ledger_seats = seat_ledger.get("seats") if isinstance(seat_ledger.get("seats"), dict) else {}
-    evidence = budget.get("evidence_source_summary") if isinstance(budget.get("evidence_source_summary"), dict) else {}
-
-    def _num(value: object, default: float = 0.0) -> float:
-        try:
-            if value is None or value == "":
-                return float(default)
-            return float(value)
-        except (TypeError, ValueError, OverflowError):
-            return float(default)
+    seat_ledger = _dict_or_empty(load_json(seat_ledger_path)) if seat_ledger_path else {}
+    ledger_seats = _dict_or_empty(seat_ledger.get("seats"))
+    evidence = _dict_or_empty(budget.get("evidence_source_summary"))
 
     seats_out: dict[str, Any] = {}
     for seat_id, budget_row_raw in list(seats_budget.items()):
-        budget_row = budget_row_raw if isinstance(budget_row_raw, dict) else {}
-        ledger_row = ledger_seats.get(str(seat_id)) if isinstance(ledger_seats.get(str(seat_id)), dict) else {}
-        positions = ledger_row.get("positions") if isinstance(ledger_row.get("positions"), dict) else {}
-        perf = budget_row.get("performance_evidence") if isinstance(budget_row.get("performance_evidence"), dict) else {}
+        budget_row = _dict_or_empty(budget_row_raw)
+        ledger_row = _dict_or_empty(ledger_seats.get(str(seat_id)))
+        positions = _dict_or_empty(ledger_row.get("positions"))
+        perf = _dict_or_empty(budget_row.get("performance_evidence"))
 
         owner_trader = str(seat_id)
         committed_capital = 0.0
@@ -106,20 +149,21 @@ def build_plan_input_seat_state_snapshot(
             if not isinstance(pos_row, dict):
                 continue
             symbol_count += 1
-            if _num(pos_row.get("sellable_shares"), 0.0) > 0.0:
+            pos = _dict_or_empty(pos_row)
+            if _float_or_default(pos.get("sellable_shares"), 0.0) > 0.0:
                 sellable_symbol_count += 1
-            if _num(pos_row.get("locked_shares_today"), 0.0) > 0.0:
+            if _float_or_default(pos.get("locked_shares_today"), 0.0) > 0.0:
                 locked_symbol_count += 1
-            shares_total = _num(pos_row.get("shares_total"), 0.0)
-            avg_cost = _num(pos_row.get("avg_cost"), 0.0)
+            shares_total = _float_or_default(pos.get("shares_total"), 0.0)
+            avg_cost = _float_or_default(pos.get("avg_cost"), 0.0)
             committed_capital += max(0.0, shares_total * avg_cost)
-            row_owner = str(pos_row.get("owner_trader") or "").strip()
+            row_owner = str(pos.get("owner_trader") or "").strip()
             if row_owner:
                 owner_trader = row_owner
 
-        budget_deployable_cash = _num(budget_row.get("deployable_cash"), 0.0)
-        budget_deployable_cash_limit = _num(budget_row.get("deployable_cash_limit_value"), -1.0)
-        approved_buying_power = _num(budget_row.get("max_new_risk_this_cycle"), -1.0)
+        budget_deployable_cash = _float_or_default(budget_row.get("deployable_cash"), 0.0)
+        budget_deployable_cash_limit = _float_or_default(budget_row.get("deployable_cash_limit_value"), -1.0)
+        approved_buying_power = _float_or_default(budget_row.get("max_new_risk_this_cycle"), -1.0)
         if (
             approved_buying_power >= 0.0
             and budget_deployable_cash_limit >= 0.0
@@ -128,29 +172,32 @@ def build_plan_input_seat_state_snapshot(
         ):
             approved_buying_power = float(budget_deployable_cash_limit)
         if approved_buying_power < 0.0:
-            approved_buying_power = _num(budget_row.get("deployable_cash_limit_value"), -1.0)
+            approved_buying_power = _float_or_default(budget_row.get("deployable_cash_limit_value"), -1.0)
         if approved_buying_power < 0.0:
-            approved_buying_power = _num(budget_row.get("deployable_cash"), 0.0)
+            approved_buying_power = _float_or_default(budget_row.get("deployable_cash"), 0.0)
         if approved_buying_power < 0.0:
             approved_buying_power = 0.0
-        reserved_cash = _num(ledger_row.get("reserved_cash"), _num(budget_row.get("reserved_cash"), 0.0))
+        reserved_cash = _float_or_default(
+            ledger_row.get("reserved_cash"),
+            _float_or_default(budget_row.get("reserved_cash"), 0.0),
+        )
         if ledger_row:
-            cash = _num(ledger_row.get("cash"), budget_deployable_cash)
-            deployable_cash = _num(ledger_row.get("deployable_cash"), budget_deployable_cash)
+            cash = _float_or_default(ledger_row.get("cash"), budget_deployable_cash)
+            deployable_cash = _float_or_default(ledger_row.get("deployable_cash"), budget_deployable_cash)
             deployable_cash_source = "seat_ledger.deployable_cash"
         else:
-            cash = _num(
+            cash = _float_or_default(
                 budget_row.get("cash"),
-                _num(budget_row.get("deployable_cash"), approved_buying_power),
+                _float_or_default(budget_row.get("deployable_cash"), approved_buying_power),
             )
-            deployable_cash = _num(
+            deployable_cash = _float_or_default(
                 budget_row.get("deployable_cash_limit_value"),
-                _num(budget_row.get("deployable_cash"), approved_buying_power),
+                _float_or_default(budget_row.get("deployable_cash"), approved_buying_power),
             )
             deployable_cash_source = "seat_ledger_named_seat_missing_budget_limit_fallback"
         approved_buying_power = float(max(0.0, approved_buying_power))
         total_capital_estimate = float(max(1.0, committed_capital + deployable_cash + reserved_cash, approved_buying_power))
-        constraints_applied = list(budget_row.get("constraints_applied") or [])
+        constraints_applied = _list_or_empty(budget_row.get("constraints_applied"))
         if not ledger_row:
             constraints_applied = list(
                 dict.fromkeys(
@@ -159,11 +206,15 @@ def build_plan_input_seat_state_snapshot(
                 )
             )
         override_reason = str(budget_row.get("status_reason") or budget.get("reason") or "")
+        seat_ledger_evidence = _dict_or_empty(evidence.get("seat_ledger"))
+        account_exposure_evidence = _dict_or_empty(evidence.get("account_exposure"))
+        performance_evidence = _dict_or_empty(evidence.get("performance_evidence"))
+        risk_hard_limits_evidence = _dict_or_empty(evidence.get("risk_hard_limits"))
 
         seats_out[str(seat_id)] = {
             "owner_trader": str(owner_trader or seat_id),
             "status": str(budget_row.get("status") or "missing"),
-            "assigned_signal_count": int(budget_row.get("owned_signal_count") or 0),
+            "assigned_signal_count": int(_int_or_none(budget_row.get("owned_signal_count")) or 0),
             "cash": float(cash),
             "deployable_cash": float(deployable_cash),
             "reserved_cash": float(reserved_cash),
@@ -173,10 +224,10 @@ def build_plan_input_seat_state_snapshot(
             "override_reason": str(override_reason),
             "performance_evidence_status": str(perf.get("status") or "missing"),
             "evidence_source_summary": {
-                "seat_ledger_status": ((evidence.get("seat_ledger") or {}).get("status") if isinstance(evidence.get("seat_ledger"), dict) else None),
-                "account_exposure_status": ((evidence.get("account_exposure") or {}).get("status") if isinstance(evidence.get("account_exposure"), dict) else None),
-                "performance_evidence_status": ((evidence.get("performance_evidence") or {}).get("status") if isinstance(evidence.get("performance_evidence"), dict) else None),
-                "risk_hard_limits_status": ((evidence.get("risk_hard_limits") or {}).get("status") if isinstance(evidence.get("risk_hard_limits"), dict) else None),
+                "seat_ledger_status": seat_ledger_evidence.get("status"),
+                "account_exposure_status": account_exposure_evidence.get("status"),
+                "performance_evidence_status": performance_evidence.get("status"),
+                "risk_hard_limits_status": risk_hard_limits_evidence.get("status"),
                 "deployable_cash_source": str(deployable_cash_source),
             },
             "positions_summary": {
@@ -200,11 +251,7 @@ def build_plan_input_seat_state_snapshot(
     if not seats_out:
         return None
 
-    seat_schema_version = None
-    try:
-        seat_schema_version = int(seat_ledger.get("schema_version")) if seat_ledger.get("schema_version") is not None else None
-    except (TypeError, ValueError, OverflowError):
-        seat_schema_version = None
+    seat_schema_version = _int_or_none(seat_ledger.get("schema_version"))
     seat_ledger_version = f"seat_ledger_v{seat_schema_version}" if seat_schema_version is not None else None
 
     return {
@@ -218,8 +265,12 @@ def build_plan_input_seat_state_snapshot(
         },
         "artifacts": {
             "seat_ledger_last_path": seat_ledger_path or None,
-            "team_account_exposure_last_path": str(((exposure.get("artifacts") or {}).get("last_path") if isinstance(exposure.get("artifacts"), dict) else "") or "") or None,
-            "team_seat_budget_last_path": str(((budget.get("artifacts") or {}).get("last_path") if isinstance(budget.get("artifacts"), dict) else "") or "") or None,
+            "team_account_exposure_last_path": str(
+                _dict_or_empty(exposure.get("artifacts")).get("last_path") or ""
+            ) or None,
+            "team_seat_budget_last_path": str(
+                _dict_or_empty(budget.get("artifacts")).get("last_path") or ""
+            ) or None,
         },
         "seats": seats_out,
     }
@@ -244,13 +295,13 @@ def with_plan_input_seat_state_snapshot(
     if not isinstance(snapshot, dict) or not snapshot:
         return plan_inputs if isinstance(plan_inputs, dict) else None
 
-    out = json.loads(json.dumps(plan_inputs if isinstance(plan_inputs, dict) else {}, ensure_ascii=False))
-    default_payload = out.get("default") if isinstance(out.get("default"), dict) else {}
-    portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
+    out = _jsonable_dict(plan_inputs)
+    default_payload = _dict_or_empty(out.get("default"))
+    portfolio_context = _dict_or_empty(default_payload.get("portfolio_context"))
     portfolio_context["seat_state_snapshot"] = snapshot
 
-    diagnostics_payload = diagnostics if isinstance(diagnostics, dict) else {}
-    market_env = diagnostics_payload.get("market_env") if isinstance(diagnostics_payload.get("market_env"), dict) else {}
+    diagnostics_payload = _dict_or_empty(diagnostics)
+    market_env = _dict_or_empty(diagnostics_payload.get("market_env"))
     if market_env:
         portfolio_context["market_env_snapshot"] = {
             "status": str(market_env.get("status") or "missing"),
@@ -262,7 +313,7 @@ def with_plan_input_seat_state_snapshot(
         }
     default_payload["portfolio_context"] = portfolio_context
     out["default"] = default_payload
-    return out
+    return dict(out)
 
 
 def without_held_add_experiment_flag_for_trader(
@@ -274,12 +325,12 @@ def without_held_add_experiment_flag_for_trader(
         return None
     trader_label = str(trader_type or "").strip()
     if not trader_label:
-        return json.loads(json.dumps(plan_inputs, ensure_ascii=False))
+        return _jsonable_dict(plan_inputs)
 
-    out = json.loads(json.dumps(plan_inputs, ensure_ascii=False))
-    default_payload = out.get("default") if isinstance(out.get("default"), dict) else {}
-    portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
-    experiment_flags = portfolio_context.get("experiment_flags") if isinstance(portfolio_context.get("experiment_flags"), dict) else {}
+    out = _jsonable_dict(plan_inputs)
+    default_payload = _dict_or_empty(out.get("default"))
+    portfolio_context = _dict_or_empty(default_payload.get("portfolio_context"))
+    experiment_flags = _dict_or_empty(portfolio_context.get("experiment_flags"))
     flag_key = f"{trader_label}_held_add"
     if flag_key in experiment_flags:
         updated_flags = dict(experiment_flags)
@@ -290,7 +341,7 @@ def without_held_add_experiment_flag_for_trader(
             portfolio_context.pop("experiment_flags", None)
         default_payload["portfolio_context"] = portfolio_context
         out["default"] = default_payload
-    return out
+    return dict(out)
 
 
 def _build_generation_payload_for_target(
@@ -298,19 +349,20 @@ def _build_generation_payload_for_target(
     plan_inputs_payload: dict[str, Any] | None,
     trader_type: str | None,
 ) -> dict[str, Any]:
-    payload_root = plan_inputs_payload if isinstance(plan_inputs_payload, dict) else {}
+    payload_root = _dict_or_empty(plan_inputs_payload)
     if trader_type is None:
-        default_payload = payload_root.get("default")
-        return dict(default_payload) if isinstance(default_payload, dict) else {}
+        return _dict_or_empty(payload_root.get("default"))
 
-    default_payload = payload_root.get("default") if isinstance(payload_root.get("default"), dict) else {}
-    trader_payload = payload_root.get(trader_type) if isinstance(payload_root.get(trader_type), dict) else {}
+    default_payload = _dict_or_empty(payload_root.get("default"))
+    trader_payload = _dict_or_empty(payload_root.get(trader_type))
     out = dict(default_payload)
     for nested_key in ("candidate_pool", "portfolio_context"):
-        if isinstance(default_payload.get(nested_key), dict) or isinstance(trader_payload.get(nested_key), dict):
+        default_nested = _dict_or_empty(default_payload.get(nested_key))
+        trader_nested = _dict_or_empty(trader_payload.get(nested_key))
+        if default_nested or trader_nested:
             out[nested_key] = {
-                **(default_payload.get(nested_key) if isinstance(default_payload.get(nested_key), dict) else {}),
-                **(trader_payload.get(nested_key) if isinstance(trader_payload.get(nested_key), dict) else {}),
+                **default_nested,
+                **trader_nested,
             }
     out.update(trader_payload)
     return out
@@ -329,11 +381,12 @@ def _prepare_payload_snapshot_context(
     filter_stock_selection_snapshot_excluding_symbols: Callable[..., Any],
     compute_auto_exclusions_for_snapshot: Callable[..., Any],
 ) -> dict[str, Any]:
-    payload_dict = payload if isinstance(payload, dict) else {}
-    excluded_symbols = extract_excluded_symbols_from_plan_inputs_payload(payload_dict)
+    payload_dict = _dict_or_empty(payload)
+    excluded_symbols_raw = extract_excluded_symbols_from_plan_inputs_payload(payload_dict)
+    excluded_symbols = set(excluded_symbols_raw) if isinstance(excluded_symbols_raw, (set, list, tuple)) else set()
     excluded_info: dict[str, Any] | None = None
     if excluded_symbols:
-        cp = payload_dict.get("candidate_pool") if isinstance(payload_dict.get("candidate_pool"), dict) else {}
+        cp = _dict_or_empty(payload_dict.get("candidate_pool"))
         excluded_info = {
             "count": int(len(excluded_symbols)),
             "preview": sorted(list(excluded_symbols))[:10],
@@ -341,10 +394,11 @@ def _prepare_payload_snapshot_context(
         }
 
     snapshot_path = str(extract_stock_selection_snapshot_path(payload_dict) or "")
-    snapshot = try_load_json(snapshot_path)
+    snapshot_loaded = try_load_json(snapshot_path)
+    snapshot = _dict_or_empty(snapshot_loaded) if isinstance(snapshot_loaded, dict) else None
     snapshot_universe_exclusions: dict[str, Any] | None = None
     local_market_data_preflight_diag: dict[str, Any] | None = None
-    if isinstance(snapshot, dict):
+    if snapshot is not None:
         try:
             ue = snapshot.get("universe_exclusions")
             snapshot_universe_exclusions = dict(ue) if isinstance(ue, dict) else None
@@ -356,6 +410,7 @@ def _prepare_payload_snapshot_context(
                 snapshot,
                 excluded_symbols=excluded_symbols,
             )
+            snapshot = _dict_or_empty(snapshot) if isinstance(snapshot, dict) else None
 
         if snapshot_path and bool(getattr(cfg, "enable_local_market_data_preflight", True)):
             cached = snapshot_auto_exclusions_cache.get(snapshot_path)
@@ -366,20 +421,21 @@ def _prepare_payload_snapshot_context(
                     cfg=cfg,
                     data_manager=data_manager,
                 )
-                snapshot_auto_exclusions_cache[snapshot_path] = (set(auto_excluded), dict(auto_diag))
+                auto_excluded_set = set(auto_excluded) if isinstance(auto_excluded, (set, list, tuple)) else set()
+                snapshot_auto_exclusions_cache[snapshot_path] = (auto_excluded_set, _dict_or_empty(auto_diag))
                 cached = snapshot_auto_exclusions_cache.get(snapshot_path)
             auto_excluded, auto_diag = cached if cached is not None else (set(), {})
-            if isinstance(auto_diag, dict) and auto_diag:
-                local_market_data_preflight_diag = dict(auto_diag)
-            if isinstance(auto_diag, dict) and str(auto_diag.get("status") or "") == "error":
+            auto_diag_dict = _dict_or_empty(auto_diag)
+            if auto_diag_dict:
+                local_market_data_preflight_diag = dict(auto_diag_dict)
+            if str(auto_diag_dict.get("status") or "") == "error":
                 reason = str(auto_diag.get("reason") or "local_market_data_preflight_failed")
                 detail = ""
-                pf = auto_diag.get("preflight_error")
-                if isinstance(pf, dict):
-                    for key in ("error", "reason", "message"):
-                        if pf.get(key):
-                            detail = str(pf.get(key))
-                            break
+                pf = _dict_or_empty(auto_diag_dict.get("preflight_error"))
+                for key in ("error", "reason", "message"):
+                    if pf.get(key):
+                        detail = str(pf.get(key))
+                        break
                 if detail:
                     raise RuntimeError(f"local_market_data_preflight_failed: {reason}: {detail}")
                 raise RuntimeError(f"local_market_data_preflight_failed: {reason}")
@@ -389,13 +445,14 @@ def _prepare_payload_snapshot_context(
                     snapshot,
                     excluded_symbols=excluded_symbols,
                 )
+                snapshot = _dict_or_empty(snapshot) if isinstance(snapshot, dict) else None
                 if excluded_info is None:
                     excluded_info = {"count": 0, "preview": [], "reason": None}
                 excluded_info = dict(excluded_info)
                 excluded_info["auto_exclusions"] = {
                     "count": int(len(auto_excluded)),
                     "preview": sorted(list(auto_excluded))[:10],
-                    "diagnostics": dict(auto_diag),
+                    "diagnostics": dict(auto_diag_dict),
                 }
 
     return {
@@ -419,11 +476,7 @@ def _build_local_market_data_preflight_team_diagnostics(
 ) -> dict[str, Any] | None:
     if not isinstance(local_market_data_preflight_diag, dict) or not local_market_data_preflight_diag:
         return None
-    pf = (
-        local_market_data_preflight_diag.get("preflight")
-        if isinstance(local_market_data_preflight_diag.get("preflight"), dict)
-        else {}
-    )
+    pf = _dict_or_empty(local_market_data_preflight_diag.get("preflight"))
     pfe_obj = local_market_data_preflight_diag.get("preflight_error")
     pfe: dict[str, Any] | None = dict(pfe_obj) if isinstance(pfe_obj, dict) else None
     pfe_out: dict[str, Any] | None = None
@@ -451,7 +504,7 @@ def _build_local_market_data_preflight_team_diagnostics(
                 "behind": local_market_data_preflight_diag.get("excluded_behind"),
                 "insufficient_history": local_market_data_preflight_diag.get("excluded_insufficient_history"),
                 "not_tradable_as_of": local_market_data_preflight_diag.get("excluded_not_tradable_as_of"),
-                "preview": list((local_market_data_preflight_diag.get("excluded_preview") or [])[:10]),
+                "preview": _list_or_empty(local_market_data_preflight_diag.get("excluded_preview"))[:10],
             },
             "preflight": {
                 k: pf.get(k)
@@ -485,13 +538,13 @@ def _extract_plan_input_seat_state_snapshot(
     plan_inputs_payload: dict[str, Any] | None,
     trader_type: str,
 ) -> dict[str, Any] | None:
-    payload = plan_inputs_payload if isinstance(plan_inputs_payload, dict) else {}
+    payload = _dict_or_empty(plan_inputs_payload)
     trader_keys = [str(trader_type or "").strip(), "default"]
     for key in trader_keys:
         if not key:
             continue
-        node = payload.get(key) if isinstance(payload.get(key), dict) else {}
-        portfolio_context = node.get("portfolio_context") if isinstance(node.get("portfolio_context"), dict) else {}
+        node = _dict_or_empty(payload.get(key))
+        portfolio_context = _dict_or_empty(node.get("portfolio_context"))
         snapshot = portfolio_context.get("seat_state_snapshot")
         if isinstance(snapshot, dict):
             return dict(snapshot)

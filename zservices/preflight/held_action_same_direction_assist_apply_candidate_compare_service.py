@@ -54,6 +54,14 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _safe_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
 def _prune_history(history_dir: Path, keep: int) -> None:
     rows = sorted(history_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
     for path in rows[int(max(0, keep)) :]:
@@ -117,10 +125,10 @@ def _load_current_gate_inputs(
 
 def _normalize_candidate_compare(payload: dict[str, Any] | None) -> dict[str, Any]:
     raw = payload if isinstance(payload, dict) else {}
-    evidence_refs = raw.get("evidence_refs") if isinstance(raw.get("evidence_refs"), dict) else {}
-    warning_flags = [str(item or "") for item in (raw.get("warning_flags") or []) if str(item or "")]
+    evidence_refs = _safe_dict(raw.get("evidence_refs"))
+    warning_flags = [str(item or "") for item in _safe_list(raw.get("warning_flags")) if str(item or "")]
     new_dominant_loss_layers = [
-        str(item or "") for item in (raw.get("new_dominant_loss_layers") or []) if str(item or "")
+        str(item or "") for item in _safe_list(raw.get("new_dominant_loss_layers")) if str(item or "")
     ]
     return {
         "status": str(raw.get("status") or ""),
@@ -143,9 +151,9 @@ def _build_compare_decision(
     compare_payload: dict[str, Any] | None,
 ) -> dict[str, Any]:
     gate_payload = gate if isinstance(gate, dict) else {}
-    structural_gate = gate_payload.get("structural_gate") if isinstance(gate_payload.get("structural_gate"), dict) else {}
-    system_review_gate = gate_payload.get("system_review_gate") if isinstance(gate_payload.get("system_review_gate"), dict) else {}
-    system_blockers = [str(item or "") for item in (gate_payload.get("system_blockers") or []) if str(item or "")]
+    structural_gate = _safe_dict(gate_payload.get("structural_gate"))
+    system_review_gate = _safe_dict(gate_payload.get("system_review_gate"))
+    system_blockers = [str(item or "") for item in _safe_list(gate_payload.get("system_blockers")) if str(item or "")]
     filtered_system_blockers = [item for item in system_blockers if item != "same_direction_assist_compare_not_run"]
     compare_info = _normalize_candidate_compare(compare_payload)
 
@@ -174,7 +182,7 @@ def _build_compare_decision(
             soft_warnings.append("legacy_profitability_gate_failed_softened")
     if str(system_review_gate.get("execution_sanity_status") or "") == "fail":
         hard_blockers.append("execution_sanity_failed")
-    if list(system_review_gate.get("dominant_loss_layers") or []):
+    if _safe_list(system_review_gate.get("dominant_loss_layers")):
         soft_warnings.append("profit_path_has_dominant_loss_layers")
     for item in filtered_system_blockers:
         if item not in hard_blockers:
@@ -198,11 +206,12 @@ def _build_compare_decision(
             compare_failures.append("compare_new_drawdown_regression")
         if bool(compare_info.get("new_turnover_cost_regression")):
             compare_failures.append("compare_new_turnover_cost_regression")
-        if list(compare_info.get("new_dominant_loss_layers") or []):
+        if _safe_list(compare_info.get("new_dominant_loss_layers")):
             soft_warnings.append("compare_new_dominant_loss_layers")
-        for item in list(compare_info.get("warning_flags") or []):
-            if item not in soft_warnings:
-                soft_warnings.append(str(item))
+        for warning_flag in _safe_list(compare_info.get("warning_flags")):
+            warning_flag_text = str(warning_flag)
+            if warning_flag_text not in soft_warnings:
+                soft_warnings.append(warning_flag_text)
 
     if hard_blockers:
         system_review_status = "blocked"
@@ -261,20 +270,16 @@ def build_minimal_same_direction_assist_apply_candidate_compare_evidence(
     history_keep: int = DEFAULT_HISTORY_KEEP,
 ) -> dict[str, Any]:
     held_summary, offline_eval, promotion, profit_path, gate, source_refs = _load_current_gate_inputs(input_root)
-    structural_gate = gate.get("structural_gate") if isinstance(gate.get("structural_gate"), dict) else {}
-    system_review_gate = gate.get("system_review_gate") if isinstance(gate.get("system_review_gate"), dict) else {}
-    current_gate = held_summary if isinstance(held_summary, dict) else {}
-    readiness_by_trader = (
-        current_gate.get("by_trader")
-        if isinstance(current_gate.get("by_trader"), dict)
-        else current_gate.get("same_direction_assist_readiness_by_trader")
-        if isinstance(current_gate.get("same_direction_assist_readiness_by_trader"), dict)
-        else {}
-    )
-    eligible_traders = [str(item) for item in (gate.get("eligible_traders") or []) if str(item).strip()]
-    blocked_traders = [str(item) for item in (gate.get("blocked_traders") or []) if str(item).strip()]
+    structural_gate = _safe_dict(gate.get("structural_gate"))
+    system_review_gate = _safe_dict(gate.get("system_review_gate"))
+    current_gate = _safe_dict(held_summary)
+    by_trader = _safe_dict(current_gate.get("by_trader"))
+    same_direction_readiness = _safe_dict(current_gate.get("same_direction_assist_readiness_by_trader"))
+    readiness_by_trader = by_trader if by_trader else same_direction_readiness
+    eligible_traders = [str(item) for item in _safe_list(gate.get("eligible_traders")) if str(item).strip()]
+    blocked_traders = [str(item) for item in _safe_list(gate.get("blocked_traders")) if str(item).strip()]
     dominant_loss_layers = [
-        str(item) for item in (system_review_gate.get("dominant_loss_layers") or []) if str(item).strip()
+        str(item) for item in _safe_list(system_review_gate.get("dominant_loss_layers")) if str(item).strip()
     ]
     structural_contract_ok = bool(
         str(structural_gate.get("status") or "") == "ready"
@@ -379,14 +384,14 @@ def generate_held_action_same_direction_assist_apply_candidate_compare(
             "满足门槛后自动进入正式同方向辅助，不需要人工拍板。"
         ),
         "rollback_plan": "keep_formal_candidate_readonly_disable_apply_candidate",
-        "hard_blockers": list(decision.get("hard_blockers") or []),
-        "compare_failures": list(decision.get("compare_failures") or []),
-        "pending_reasons": list(decision.get("pending_reasons") or []),
-        "soft_warnings": list(decision.get("soft_warnings") or []),
-        "soft_gate_readout": dict(decision.get("soft_gate_readout") or {}),
+        "hard_blockers": _safe_list(decision.get("hard_blockers")),
+        "compare_failures": _safe_list(decision.get("compare_failures")),
+        "pending_reasons": _safe_list(decision.get("pending_reasons")),
+        "soft_warnings": _safe_list(decision.get("soft_warnings")),
+        "soft_gate_readout": _safe_dict(decision.get("soft_gate_readout")),
         "gate_snapshot": gate,
         "current_gate_readout": held_summary,
-        "candidate_compare": dict(decision.get("compare_payload") or {}),
+        "candidate_compare": _safe_dict(decision.get("compare_payload")),
         "evidence_refs": {
             **source_refs,
             "compare_evidence": compare_path.as_posix() if isinstance(compare_path, Path) and compare_path.exists() else "",

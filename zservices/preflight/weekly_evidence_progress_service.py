@@ -50,6 +50,10 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _parse_iso_date(s: str) -> date | None:
     try:
         v = str(s or "").strip()
@@ -76,13 +80,15 @@ def _extract_ssot_brief(*, path: Path, kind: str) -> dict[str, Any]:
     }
 
     # Optional hints (best-effort, do not assume schema stability across SSOTs).
-    if isinstance(obj.get("paper"), dict):
-        out["window_end"] = obj.get("paper", {}).get("window_end")
-    if isinstance(obj.get("inputs"), dict):
+    paper = _as_dict(obj.get("paper"))
+    if paper:
+        out["window_end"] = paper.get("window_end")
+    inputs = _as_dict(obj.get("inputs"))
+    if inputs:
         out["inputs"] = {
-            k: obj.get("inputs", {}).get(k)
+            k: inputs.get(k)
             for k in ["end_day", "start_day", "lookback_years", "offline_eval_window_end"]
-            if k in obj.get("inputs", {})
+            if k in inputs
         }
     if "window_end" in obj:
         out["window_end"] = obj.get("window_end")
@@ -131,7 +137,7 @@ def _iter_offline_eval_window_ends_with_mode(*, hist_dir: Path) -> list[tuple[st
             we = str(obj.get("window_end") or "").strip()
             if not we or _parse_iso_date(we) is None:
                 continue
-            md = obj.get("inputs") if isinstance(obj.get("inputs"), dict) else {}
+            md = _as_dict(obj.get("inputs"))
             em = str(md.get("evidence_mode") or "").strip() or "real_weekly"
             out.append((we, em))
     except (OSError, TypeError, ValueError):

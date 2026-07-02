@@ -13,9 +13,10 @@ import json
 import pickle
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -98,11 +99,48 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _list_or_empty(value: object) -> list[Any]:
+    if isinstance(value, list):
+        return list(value)
+    if isinstance(value, tuple):
+        return list(value)
+    return []
+
+
+def _iterable_to_list_or_empty(value: object) -> list[object]:
+    if isinstance(value, (str, bytes, bytearray)):
+        return []
+    if isinstance(value, Iterable):
+        return list(value)
+    return []
+
+
+def _safe_float_value(value: object, default: float = 0.0) -> float:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(default)
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _float_array(values: Iterable[object]) -> np.ndarray:
+    return np.asarray([_safe_float_value(item, float("nan")) for item in values], dtype=np.float64)
+
+
+def _numeric_series(frame: pd.DataFrame, column: str, fallback: pd.Series | None = None) -> pd.Series:
+    if column in frame.columns:
+        return pd.to_numeric(frame[column], errors="coerce").astype(float)
+    if fallback is not None:
+        return fallback
+    return pd.Series(dtype=float)
+
+
 def _normalize_trader_types(items: object) -> list[str]:
     allowed = {str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES}
     seen: set[str] = set()
     out: list[str] = []
-    for item in list(items or []):
+    for item in _list_or_empty(items):
         trader_type = str(item or "").strip().lower()
         if not trader_type or trader_type not in allowed or trader_type in seen:
             continue
@@ -166,22 +204,24 @@ def _resolve_style_fit_training_context(
     if not selected_traders:
         selected_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
 
-    manifest_horizons = (
-        manifest.get("horizon_days_by_trader")
-        if isinstance(manifest.get("horizon_days_by_trader"), dict)
-        else {}
-    )
-    registry_label_versions = (
-        previous_meta.get("label_version_by_trader")
-        if isinstance(previous_meta.get("label_version_by_trader"), dict)
-        else {}
-    )
+    raw_manifest_horizons = manifest.get("horizon_days_by_trader")
+    manifest_horizons = dict(raw_manifest_horizons) if isinstance(raw_manifest_horizons, dict) else {}
+    raw_registry_label_versions = previous_meta.get("label_version_by_trader")
+    registry_label_versions = dict(raw_registry_label_versions) if isinstance(raw_registry_label_versions, dict) else {}
+    raw_feature_scope_by_trader = previous_meta.get("feature_scope_by_trader")
+    feature_scope_by_trader = dict(raw_feature_scope_by_trader) if isinstance(raw_feature_scope_by_trader, dict) else {}
     resolved_horizons: dict[str, int] = {}
     for trader_type in selected_traders:
         raw_horizon = manifest_horizons.get(trader_type)
-        try:
-            resolved = int(raw_horizon)
-        except (TypeError, ValueError, OverflowError):
+        if isinstance(raw_horizon, (str, bytes, bytearray, SupportsIndex)):
+            try:
+                resolved = int(raw_horizon)
+            except (TypeError, ValueError, OverflowError):
+                resolved = _infer_horizon_days_from_label_version(
+                    label_version=registry_label_versions.get(trader_type),
+                    trader_type=trader_type,
+                )
+        else:
             resolved = _infer_horizon_days_from_label_version(
                 label_version=registry_label_versions.get(trader_type),
                 trader_type=trader_type,
@@ -201,7 +241,7 @@ def _resolve_style_fit_training_context(
             for trader_type in selected_traders
         },
         "feature_scope_by_trader": {
-            trader_type: str(dict(previous_meta.get("feature_scope_by_trader") or {}).get(trader_type) or "")
+            trader_type: str(feature_scope_by_trader.get(trader_type) or "")
             for trader_type in selected_traders
         },
         "context_source": (
@@ -214,7 +254,7 @@ def _resolve_style_fit_training_context(
 
 
 def _build_score_calibration(raw_scores: object) -> dict[str, Any]:
-    arr = np.asarray(list(raw_scores), dtype=float)
+    arr = _float_array(_iterable_to_list_or_empty(raw_scores))
     arr = arr[np.isfinite(arr)]
     if arr.size == 0:
         return {
@@ -227,28 +267,27 @@ def _build_score_calibration(raw_scores: object) -> dict[str, Any]:
         }
     quantiles = [float(item) for item in _STYLE_FIT_SCORE_CALIBRATION_QUANTILES]
     raw_quantiles = np.quantile(arr, quantiles).astype(float).tolist()
-    std = float(np.std(arr)) if arr.size >= 2 else 0.0
+    std = float(np.std(arr.astype(np.float64))) if arr.size >= 2 else 0.0
     return {
         "method": "empirical_quantile_v1",
         "sample_count": int(arr.size),
         "quantiles": quantiles,
         "raw_scores": [float(item) for item in raw_quantiles],
-        "mean": float(np.mean(arr)),
+        "mean": float(np.mean(arr.astype(np.float64))),
         "std": float(std),
     }
 
 
 def _clip01(value: object) -> float | None:
-    try:
-        out = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if not np.isfinite(out):
+    out = _finite_float(value)
+    if out is None:
         return None
     return float(np.clip(out, 0.0, 1.0))
 
 
 def _finite_float(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return None
     try:
         out = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -257,7 +296,7 @@ def _finite_float(value: object) -> float | None:
 
 
 def _summarise_sample_weights(weights: list[float]) -> dict[str, Any]:
-    arr = np.asarray(list(weights or []), dtype=float)
+    arr = _float_array(weights)
     arr = arr[np.isfinite(arr)]
     if arr.size == 0:
         return {
@@ -271,7 +310,7 @@ def _summarise_sample_weights(weights: list[float]) -> dict[str, Any]:
         }
     return {
         "sample_count": int(arr.size),
-        "mean": float(np.mean(arr)),
+        "mean": float(np.mean(arr.astype(np.float64))),
         "min": float(np.min(arr)),
         "p25": float(np.quantile(arr, 0.25)),
         "p50": float(np.quantile(arr, 0.50)),
@@ -353,11 +392,11 @@ def _build_style_fit_feature_row(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> 
     hist = df.iloc[: pos0 + 1].copy()
     if hist.empty:
         return None
-    close = pd.to_numeric(hist.get("close"), errors="coerce").astype(float)
-    open_ = pd.to_numeric(hist.get("open"), errors="coerce").astype(float) if "open" in hist.columns else close
-    high = pd.to_numeric(hist.get("high"), errors="coerce").astype(float) if "high" in hist.columns else close
-    low = pd.to_numeric(hist.get("low"), errors="coerce").astype(float) if "low" in hist.columns else close
-    volume = pd.to_numeric(hist.get("volume"), errors="coerce").astype(float)
+    close = _numeric_series(hist, "close")
+    open_ = _numeric_series(hist, "open", close)
+    high = _numeric_series(hist, "high", close)
+    low = _numeric_series(hist, "low", close)
+    volume = _numeric_series(hist, "volume")
     rets = close.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
     if close.empty or volume.empty:
         return None
@@ -379,10 +418,7 @@ def _build_style_fit_feature_row(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> 
     ret_10d_series = close.pct_change(periods=10)
     ret_5d = float(ret_5d_series.iloc[-1]) if len(ret_5d_series) else float("nan")
     ret_10d = float(ret_10d_series.iloc[-1]) if len(ret_10d_series) else float("nan")
-    try:
-        ret_20d_raw = float(features.get("return_20d"))
-    except (TypeError, ValueError, OverflowError):
-        ret_20d_raw = float("nan")
+    ret_20d_raw = _safe_float_value(features.get("return_20d"), float("nan"))
     ret_20d = float(ret_20d_raw) if np.isfinite(ret_20d_raw) else float("nan")
     recent10_low_min = float(recent10_low.min()) if not recent10_low.dropna().empty else float("nan")
     rebound_from_10d_low = (
@@ -416,10 +452,16 @@ def _build_style_fit_feature_row(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> 
             "amplitude_mean_20d": float(amplitude.mean()) if not amplitude.dropna().empty else float("nan"),
             "gap_up_freq_20d": float((gap.dropna() > 0.01).mean()) if not gap.dropna().empty else float("nan"),
             "turnover_spike_freq_20d": float((volume_spike.dropna() > 1.8).mean()) if not volume_spike.dropna().empty else float("nan"),
-            "return_skew_20d": float(recent20_rets.skew()) if len(recent20_rets.dropna()) >= 3 else float("nan"),
+            "return_skew_20d": _safe_float_value(recent20_rets.skew(), float("nan"))
+            if len(recent20_rets.dropna()) >= 3
+            else float("nan"),
             "crash_tail_ratio_20d": float((recent20_rets.dropna() < -0.05).mean()) if not recent20_rets.dropna().empty else float("nan"),
             "trend_persistence_10d": float((recent10_rets.dropna() > 0.0).mean()) if not recent10_rets.dropna().empty else float("nan"),
-            "pullback_from_20d_high": float(close.iloc[-1] / high20.iloc[-1] - 1.0) if len(high20) and float(high20.iloc[-1]) > 0.0 else float("nan"),
+            "pullback_from_20d_high": (
+                float(_safe_float_value(close.iloc[-1], float("nan")) / _safe_float_value(high20.iloc[-1], 0.0) - 1.0)
+                if len(high20) and _safe_float_value(high20.iloc[-1], 0.0) > 0.0
+                else float("nan")
+            ),
             "return_5d": float(ret_5d) if np.isfinite(ret_5d) else float("nan"),
             "return_10d": float(ret_10d) if np.isfinite(ret_10d) else float("nan"),
             "rebound_from_10d_low": float(rebound_from_10d_low) if np.isfinite(rebound_from_10d_low) else float("nan"),
@@ -471,8 +513,8 @@ def _build_style_fit_features_and_label(
         label_family=str(label_spec.get("label_family") or "raw_return_v1"),
         open_entry=float(df.iloc[pos_entry]["open"]),
         open_exit=float(df.iloc[pos_exit]["open"]),
-        highs=pd.to_numeric(win.get("high"), errors="coerce").astype(float).tolist() if "high" in win.columns else [],
-        lows=pd.to_numeric(win.get("low"), errors="coerce").astype(float).tolist() if "low" in win.columns else [],
+        highs=_numeric_series(win, "high").tolist() if "high" in win.columns else [],
+        lows=_numeric_series(win, "low").tolist() if "low" in win.columns else [],
         commission=float(commission),
         slippage=float(slippage),
         epsilon=float(label_spec.get("label_epsilon") or 0.005),
@@ -585,9 +627,9 @@ def train_style_fit_shadow_supervised(
     min_train_rows_per_trader: int = DEFAULT_MIN_TRAIN_ROWS_PER_TRADER,
 ) -> dict[str, Any]:
     try:
-        from sklearn.linear_model import Ridge
-        from sklearn.pipeline import Pipeline
-        from sklearn.preprocessing import StandardScaler
+        from sklearn.linear_model import Ridge  # type: ignore[import-untyped]
+        from sklearn.pipeline import Pipeline  # type: ignore[import-untyped]
+        from sklearn.preprocessing import StandardScaler  # type: ignore[import-untyped]
     except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
         previous_shadow = _resolve_previous_shadow_metadata(previous_registry_metadata)
         return {
@@ -668,7 +710,7 @@ def train_style_fit_shadow_supervised(
             missing_feature = False
             for col in feature_cols:
                 try:
-                    value = float(feats.get(col))
+                    value = _safe_float_value(feats.get(col), float("nan"))
                 except (TypeError, ValueError, OverflowError):
                     missing_feature = True
                     break

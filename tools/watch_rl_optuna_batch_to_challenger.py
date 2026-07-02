@@ -278,7 +278,8 @@ def _read_matching_challenger_report(
     candidates = sorted(report_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     for candidate in candidates:
         payload = _read_json_if_exists(candidate)
-        profile = payload.get("profile") if isinstance(payload.get("profile"), dict) else {}
+        profile_raw = payload.get("profile")
+        profile = profile_raw if isinstance(profile_raw, dict) else {}
         summary_key = _normalize_path_key(repo_root, str(profile.get("optuna_batch_summary_path") or ""))
         if summary_key != target_key:
             continue
@@ -535,6 +536,7 @@ def watch_rl_optuna_batch_to_challenger(
                     finish = watch_challenger_finish(
                         repo_root=repo_root,
                         report_path=Path(str(matched_report["path"])),
+                        expected_batch_id=str(matched_report.get("payload", {}).get("batch_id") or "").strip() or None,
                         summary_out_path=finish_summary_out_path,
                         log_path=finish_log_path,
                         poll_sec=poll_sec,
@@ -571,6 +573,7 @@ def watch_rl_optuna_batch_to_challenger(
                 finish = watch_challenger_finish(
                     repo_root=repo_root,
                     report_path=Path(str(matched_report["path"])),
+                    expected_batch_id=str(matched_report.get("payload", {}).get("batch_id") or "").strip() or None,
                     summary_out_path=finish_summary_out_path,
                     log_path=finish_log_path,
                     poll_sec=poll_sec,

@@ -58,6 +58,47 @@ def _read_json(path: Path) -> JsonDict | None:
         return None
 
 
+def _safe_dict(value: object) -> JsonDict:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _safe_float(value: object) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except (ValueError, OverflowError):
+            return None
+    return None
+
+
+def _float_or_zero(value: object) -> float:
+    parsed = _safe_float(value)
+    return 0.0 if parsed is None else parsed
+
+
+def _safe_int(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return 0
+    return 0
+
+
 def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -77,8 +118,8 @@ def _manifest_sort_key(manifest: JsonDict) -> str:
 
 
 def _manifest_run_mode(manifest: JsonDict) -> str:
-    meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    homo = meta.get("homogeneity_report") if isinstance(meta.get("homogeneity_report"), dict) else {}
+    meta = _safe_dict(manifest.get("metadata"))
+    homo = _safe_dict(meta.get("homogeneity_report"))
     for value in (
         homo.get("mode"),
         meta.get("schedule_mode"),
@@ -91,8 +132,8 @@ def _manifest_run_mode(manifest: JsonDict) -> str:
 
 
 def _shadow_artifact_path(manifest_path: Path, manifest: JsonDict) -> Path | None:
-    meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    hint = str(meta.get("learned_fields_artifact_path") or "").strip() if isinstance(meta, dict) else ""
+    meta = _safe_dict(manifest.get("metadata"))
+    hint = str(meta.get("learned_fields_artifact_path") or "").strip()
     p = Path(hint) if hint else (manifest_path.parent / "learning_fields_shadow.json")
     if hint.startswith("/app/") and not p.exists():
         fallback = manifest_path.parent / "learning_fields_shadow.json"
@@ -110,7 +151,7 @@ def _shadow_artifact_path(manifest_path: Path, manifest: JsonDict) -> Path | Non
 
 
 def _selection_signature(selection: JsonDict) -> JsonDict:
-    sel = selection if isinstance(selection, dict) else {}
+    sel = _safe_dict(selection)
     candidate_path = str(sel.get("candidate_snapshot_path") or "").strip()
     return {
         "broad_symbols_hash": str(sel.get("broad_symbols_hash") or "").strip() or None,
@@ -125,10 +166,10 @@ def _selection_signature(selection: JsonDict) -> JsonDict:
 
 
 def _design_signature(manifest: JsonDict) -> JsonDict:
-    meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    sector_features = meta.get("sector_features") if isinstance(meta.get("sector_features"), dict) else {}
-    coverage = sector_features.get("coverage") if isinstance(sector_features.get("coverage"), dict) else {}
-    fundamental = meta.get("fundamental") if isinstance(meta.get("fundamental"), dict) else {}
+    meta = _safe_dict(manifest.get("metadata"))
+    sector_features = _safe_dict(meta.get("sector_features"))
+    coverage = _safe_dict(sector_features.get("coverage"))
+    fundamental = _safe_dict(meta.get("fundamental"))
     return {
         "window_days": meta.get("window_days", manifest.get("window_days")),
         "eval_episodes": meta.get("eval_episodes"),
@@ -147,7 +188,7 @@ def _design_signature(manifest: JsonDict) -> JsonDict:
 
 
 def _build_fundamental_runtime_summary(run: JsonDict) -> str:
-    design = run.get("design_signature") if isinstance(run.get("design_signature"), dict) else {}
+    design = _safe_dict(run.get("design_signature"))
     req = bool(design.get("fundamental_enabled_requested"))
     eff = bool(design.get("fundamental_enabled_effective"))
     mode = str(design.get("fundamental_mode") or "disabled_by_request").strip() or "disabled_by_request"
@@ -167,7 +208,7 @@ def _same_keys(a: JsonDict, b: JsonDict, keys: list[str]) -> bool:
 
 
 def _zero_diff_context_flags(compare: JsonDict) -> list[str]:
-    if int(compare.get("action_changed_count") or 0) != 0:
+    if _safe_int(compare.get("action_changed_count")) != 0:
         return []
     flags: list[str] = []
     if bool(compare.get("same_selection_signature")):
@@ -182,40 +223,25 @@ def _zero_diff_context_flags(compare: JsonDict) -> list[str]:
 
 
 def _eval_action_profile(manifest: JsonDict) -> JsonDict:
-    metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-    evalm = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
-    ad = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
-    rates = ad.get("action_rates") if isinstance(ad.get("action_rates"), dict) else {}
-    trade_execution = ad.get("trade_execution") if isinstance(ad.get("trade_execution"), dict) else {}
-    bucket_action_usage = ad.get("bucket_action_usage") if isinstance(ad.get("bucket_action_usage"), dict) else {}
-    action_space_summary = ad.get("action_space_summary") if isinstance(ad.get("action_space_summary"), dict) else {}
-    risk_response_diagnostics = (
-        evalm.get("risk_response_diagnostics")
-        if isinstance(evalm.get("risk_response_diagnostics"), dict)
-        else {}
-    )
-    buy_execution_diagnostics = (
-        evalm.get("buy_execution_diagnostics")
-        if isinstance(evalm.get("buy_execution_diagnostics"), dict)
-        else {}
-    )
-    cash_reserve_diagnostics = (
-        evalm.get("cash_reserve_diagnostics")
-        if isinstance(evalm.get("cash_reserve_diagnostics"), dict)
-        else {}
-    )
-    sell_execution_diagnostics = (
-        evalm.get("sell_execution_diagnostics")
-        if isinstance(evalm.get("sell_execution_diagnostics"), dict)
-        else {}
-    )
+    metrics = _safe_dict(manifest.get("metrics"))
+    evalm = _safe_dict(metrics.get("eval"))
+    ad = _safe_dict(evalm.get("action_diagnostics"))
+    rates = _safe_dict(ad.get("action_rates"))
+    trade_execution = _safe_dict(ad.get("trade_execution"))
+    bucket_action_usage = _safe_dict(ad.get("bucket_action_usage"))
+    action_space_summary = _safe_dict(ad.get("action_space_summary"))
+    risk_response_diagnostics = _safe_dict(evalm.get("risk_response_diagnostics"))
+    buy_execution_diagnostics = _safe_dict(evalm.get("buy_execution_diagnostics"))
+    cash_reserve_diagnostics = _safe_dict(evalm.get("cash_reserve_diagnostics"))
+    sell_execution_diagnostics = _safe_dict(evalm.get("sell_execution_diagnostics"))
+    symbol_diagnostics = _safe_dict(ad.get("symbol_diagnostics"))
     return {
         "hold_rate": rates.get("hold"),
         "buy_rate": rates.get("buy"),
         "sell_rate": rates.get("sell"),
         "episodes_total": ad.get("episodes_total"),
         "episodes_with_non_hold": ad.get("episodes_with_non_hold"),
-        "episodes_with_executed_trade": ((ad.get("symbol_diagnostics") or {}).get("episodes_with_executed_trade") if isinstance(ad.get("symbol_diagnostics"), dict) else None),
+        "episodes_with_executed_trade": symbol_diagnostics.get("episodes_with_executed_trade"),
         "hold_collapse_suspected": bool(ad.get("hold_collapse_suspected", False)),
         "action_collapse_suspected": bool(ad.get("action_collapse_suspected", False)),
         "action_collapse_action": str(ad.get("action_collapse_action") or "") or None,
@@ -231,8 +257,8 @@ def _eval_action_profile(manifest: JsonDict) -> JsonDict:
 
 
 def _warm_start_profile(manifest: JsonDict) -> JsonDict:
-    warm = manifest.get("warm_start") if isinstance(manifest.get("warm_start"), dict) else {}
-    imitation = warm.get("imitation_metrics") if isinstance(warm.get("imitation_metrics"), dict) else {}
+    warm = _safe_dict(manifest.get("warm_start"))
+    imitation = _safe_dict(warm.get("imitation_metrics"))
     return {
         "enabled": bool(warm.get("enabled", False)),
         "source": str(warm.get("source") or "") or None,
@@ -254,15 +280,16 @@ def _warm_start_profile(manifest: JsonDict) -> JsonDict:
 
 def _symbol_rows(shadow_obj: JsonDict) -> JsonDictMap:
     out: JsonDictMap = {}
-    syms = shadow_obj.get("symbols") if isinstance(shadow_obj.get("symbols"), dict) else {}
+    syms = _safe_dict(shadow_obj.get("symbols"))
     for sym, row in syms.items():
         if not isinstance(row, dict):
             continue
+        row_dict = _safe_dict(row)
         try:
             out[str(sym)] = {
-                "action_name": str(row.get("action_name") or ""),
-                LOCAL_TARGET_FIELD: float(row.get(LOCAL_TARGET_FIELD) or 0.0),
-                LOCAL_URGENCY_FIELD: float(row.get(LOCAL_URGENCY_FIELD) or 0.0),
+                "action_name": str(row_dict.get("action_name") or ""),
+                LOCAL_TARGET_FIELD: _float_or_zero(row_dict.get(LOCAL_TARGET_FIELD)),
+                LOCAL_URGENCY_FIELD: _float_or_zero(row_dict.get(LOCAL_URGENCY_FIELD)),
             }
         except (TypeError, ValueError, OverflowError):
             continue
@@ -270,12 +297,13 @@ def _symbol_rows(shadow_obj: JsonDict) -> JsonDictMap:
 
 
 def _summarize_shadow_run(run: JsonDict) -> JsonDict:
-    rows = run.get("rows") if isinstance(run.get("rows"), dict) else {}
+    rows = _safe_dict(run.get("rows"))
     items = list(rows.items())
-    action_mix = Counter(str(v.get("action_name") or "") for _, v in items)
-    targets = [float(v.get(LOCAL_TARGET_FIELD) or 0.0) for _, v in items]
-    urgencies = [float(v.get(LOCAL_URGENCY_FIELD) or 0.0) for _, v in items]
-    selection = run.get("selection") if isinstance(run.get("selection"), dict) else {}
+    row_items = [(key, _safe_dict(value)) for key, value in items]
+    action_mix: Counter[str] = Counter(str(v.get("action_name") or "") for _, v in row_items)
+    targets = [_float_or_zero(v.get(LOCAL_TARGET_FIELD)) for _, v in row_items]
+    urgencies = [_float_or_zero(v.get(LOCAL_URGENCY_FIELD)) for _, v in row_items]
+    selection = _safe_dict(run.get("selection"))
     fine_symbol_count = selection.get("fine_symbol_count")
     broad_symbol_count = selection.get("broad_symbol_count")
     symbol_count = len(items)
@@ -314,10 +342,10 @@ def _summarize_shadow_run(run: JsonDict) -> JsonDict:
         )
         or None,
         "fundamental_runtime_summary": _build_fundamental_runtime_summary(run) or None,
-        "selection_signature": run.get("selection_signature") if isinstance(run.get("selection_signature"), dict) else {},
-        "design_signature": run.get("design_signature") if isinstance(run.get("design_signature"), dict) else {},
-        "eval_action_profile": run.get("eval_action_profile") if isinstance(run.get("eval_action_profile"), dict) else {},
-        "warm_start_profile": run.get("warm_start_profile") if isinstance(run.get("warm_start_profile"), dict) else {},
+        "selection_signature": _safe_dict(run.get("selection_signature")),
+        "design_signature": _safe_dict(run.get("design_signature")),
+        "eval_action_profile": _safe_dict(run.get("eval_action_profile")),
+        "warm_start_profile": _safe_dict(run.get("warm_start_profile")),
     }
 
 
@@ -373,10 +401,10 @@ def _build_observation_summary(
         summary += f"｜齐日={latest_trade_date}"
     latest_date_based_trade_date = str(latest_date_based_complete_trade_date or "").strip()
     resolution_status = str(observation_latest_complete_trade_date_resolution_status or "").strip().lower()
-    suspend_exempt_count = int(observation_cyq_suspend_exempt_symbol_count or 0)
+    suspend_exempt_count = _safe_int(observation_cyq_suspend_exempt_symbol_count)
     suspend_exempt_sample = [
         str(x).strip()
-        for x in (observation_cyq_suspend_exempt_symbols_sample or [])
+        for x in _safe_list(observation_cyq_suspend_exempt_symbols_sample)
         if str(x).strip()
     ]
     notes: list[str] = []
@@ -414,15 +442,15 @@ def _previous_distinct_seed(runs: list[JsonDict]) -> JsonDict | None:
 
 
 def _compare_runs(latest: JsonDict, previous: JsonDict) -> JsonDict:
-    rows_a = latest.get("rows") if isinstance(latest.get("rows"), dict) else {}
-    rows_b = previous.get("rows") if isinstance(previous.get("rows"), dict) else {}
+    rows_a = _safe_dict(latest.get("rows"))
+    rows_b = _safe_dict(previous.get("rows"))
     syms_a = set(rows_a.keys())
     syms_b = set(rows_b.keys())
     overlap = sorted(syms_a & syms_b)
-    selection_a = latest.get("selection_signature") if isinstance(latest.get("selection_signature"), dict) else {}
-    selection_b = previous.get("selection_signature") if isinstance(previous.get("selection_signature"), dict) else {}
-    design_a = latest.get("design_signature") if isinstance(latest.get("design_signature"), dict) else {}
-    design_b = previous.get("design_signature") if isinstance(previous.get("design_signature"), dict) else {}
+    selection_a = _safe_dict(latest.get("selection_signature"))
+    selection_b = _safe_dict(previous.get("selection_signature"))
+    design_a = _safe_dict(latest.get("design_signature"))
+    design_b = _safe_dict(previous.get("design_signature"))
     out = {
         "status": "ok",
         "latest_run_id": latest.get("run_id"),
@@ -477,19 +505,19 @@ def _compare_runs(latest: JsonDict, previous: JsonDict) -> JsonDict:
             "top_delta_urgency_symbols": [],
         })
         return out
-    abs_target = []
-    abs_urgency = []
+    abs_target: list[float] = []
+    abs_urgency: list[float] = []
     action_changed = 0
-    transition_mix = Counter()
+    transition_mix: Counter[str] = Counter()
     top_target_candidates: list[JsonDict] = []
     top_urgency_candidates: list[JsonDict] = []
     for sym in overlap:
-        a = rows_a[sym]
-        b = rows_b[sym]
+        a = _safe_dict(rows_a.get(sym))
+        b = _safe_dict(rows_b.get(sym))
         latest_action = str(a.get("action_name") or "")
         previous_action = str(b.get("action_name") or "")
-        delta_target = abs(float(a.get(LOCAL_TARGET_FIELD) or 0.0) - float(b.get(LOCAL_TARGET_FIELD) or 0.0))
-        delta_urgency = abs(float(a.get(LOCAL_URGENCY_FIELD) or 0.0) - float(b.get(LOCAL_URGENCY_FIELD) or 0.0))
+        delta_target = abs(_float_or_zero(a.get(LOCAL_TARGET_FIELD)) - _float_or_zero(b.get(LOCAL_TARGET_FIELD)))
+        delta_urgency = abs(_float_or_zero(a.get(LOCAL_URGENCY_FIELD)) - _float_or_zero(b.get(LOCAL_URGENCY_FIELD)))
         abs_target.append(delta_target)
         abs_urgency.append(delta_urgency)
         transition_mix[f"{previous_action}__{latest_action}"] += 1
@@ -500,8 +528,8 @@ def _compare_runs(latest: JsonDict, previous: JsonDict) -> JsonDict:
                 "symbol": str(sym),
                 "previous_action_name": previous_action,
                 "latest_action_name": latest_action,
-                "previous_target": round(float(b.get(LOCAL_TARGET_FIELD) or 0.0), 6),
-                "latest_target": round(float(a.get(LOCAL_TARGET_FIELD) or 0.0), 6),
+                "previous_target": round(_float_or_zero(b.get(LOCAL_TARGET_FIELD)), 6),
+                "latest_target": round(_float_or_zero(a.get(LOCAL_TARGET_FIELD)), 6),
                 "abs_delta_target": round(float(delta_target), 6),
             })
         if delta_urgency > 0.0:
@@ -509,12 +537,18 @@ def _compare_runs(latest: JsonDict, previous: JsonDict) -> JsonDict:
                 "symbol": str(sym),
                 "previous_action_name": previous_action,
                 "latest_action_name": latest_action,
-                "previous_urgency": round(float(b.get(LOCAL_URGENCY_FIELD) or 0.0), 6),
-                "latest_urgency": round(float(a.get(LOCAL_URGENCY_FIELD) or 0.0), 6),
+                "previous_urgency": round(_float_or_zero(b.get(LOCAL_URGENCY_FIELD)), 6),
+                "latest_urgency": round(_float_or_zero(a.get(LOCAL_URGENCY_FIELD)), 6),
                 "abs_delta_urgency": round(float(delta_urgency), 6),
             })
-    top_target = sorted(top_target_candidates, key=lambda item: (-float(item.get("abs_delta_target") or 0.0), str(item.get("symbol") or "")))[:TOP_DELTA_SYMBOL_LIMIT]
-    top_urgency = sorted(top_urgency_candidates, key=lambda item: (-float(item.get("abs_delta_urgency") or 0.0), str(item.get("symbol") or "")))[:TOP_DELTA_SYMBOL_LIMIT]
+    top_target = sorted(
+        top_target_candidates,
+        key=lambda item: (-_float_or_zero(item.get("abs_delta_target")), str(item.get("symbol") or "")),
+    )[:TOP_DELTA_SYMBOL_LIMIT]
+    top_urgency = sorted(
+        top_urgency_candidates,
+        key=lambda item: (-_float_or_zero(item.get("abs_delta_urgency")), str(item.get("symbol") or "")),
+    )[:TOP_DELTA_SYMBOL_LIMIT]
     out.update({
         "overlap_count": len(overlap),
         "latest_only_count": len(syms_a - syms_b),
@@ -533,8 +567,8 @@ def _compare_runs(latest: JsonDict, previous: JsonDict) -> JsonDict:
 
 
 def _compare_traders(a: JsonDict, b: JsonDict) -> JsonDict:
-    rows_a = a.get("rows") if isinstance(a.get("rows"), dict) else {}
-    rows_b = b.get("rows") if isinstance(b.get("rows"), dict) else {}
+    rows_a = _safe_dict(a.get("rows"))
+    rows_b = _safe_dict(b.get("rows"))
     overlap = sorted(set(rows_a.keys()) & set(rows_b.keys()))
     if not overlap:
         return {
@@ -543,14 +577,14 @@ def _compare_traders(a: JsonDict, b: JsonDict) -> JsonDict:
             "right_run_id": b.get("run_id"),
             "overlap_count": 0,
         }
-    abs_target = []
-    abs_urgency = []
-    pair_mix = Counter()
+    abs_target: list[float] = []
+    abs_urgency: list[float] = []
+    pair_mix: Counter[str] = Counter()
     for sym in overlap:
-        ra = rows_a[sym]
-        rb = rows_b[sym]
-        abs_target.append(abs(float(ra.get(LOCAL_TARGET_FIELD) or 0.0) - float(rb.get(LOCAL_TARGET_FIELD) or 0.0)))
-        abs_urgency.append(abs(float(ra.get(LOCAL_URGENCY_FIELD) or 0.0) - float(rb.get(LOCAL_URGENCY_FIELD) or 0.0)))
+        ra = _safe_dict(rows_a.get(sym))
+        rb = _safe_dict(rows_b.get(sym))
+        abs_target.append(abs(_float_or_zero(ra.get(LOCAL_TARGET_FIELD)) - _float_or_zero(rb.get(LOCAL_TARGET_FIELD))))
+        abs_urgency.append(abs(_float_or_zero(ra.get(LOCAL_URGENCY_FIELD)) - _float_or_zero(rb.get(LOCAL_URGENCY_FIELD))))
         pair_mix[f"{str(ra.get('action_name') or '')}__{str(rb.get('action_name') or '')}"] += 1
     return {
         "status": "ok",
@@ -569,22 +603,24 @@ def _compare_traders(a: JsonDict, b: JsonDict) -> JsonDict:
 
 
 def _blocked_run_summary(manifest_path: Path, manifest: JsonDict, run_mode: str) -> JsonDict:
-    metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-    quality_gate = metrics.get("quality_gate") if isinstance(metrics.get("quality_gate"), dict) else {}
-    evidence_gate = metrics.get("evidence_gate") if isinstance(metrics.get("evidence_gate"), dict) else {}
-    evalm = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
+    metrics = _safe_dict(manifest.get("metrics"))
+    quality_gate = _safe_dict(metrics.get("quality_gate"))
+    evidence_gate = _safe_dict(metrics.get("evidence_gate"))
+    evalm = _safe_dict(metrics.get("eval"))
+    metadata = _safe_dict(manifest.get("metadata"))
     reasons: list[str] = []
     if not bool(quality_gate.get("passed")):
         reasons.append("quality_gate_failed")
-        reasons.extend([str(x) for x in (quality_gate.get("reasons") or []) if str(x).strip()])
+        reasons.extend([str(x) for x in _safe_list(quality_gate.get("reasons")) if str(x).strip()])
     if not bool(evidence_gate.get("passed")):
-        reasons.extend([str(x) for x in (evidence_gate.get("reasons") or []) if str(x).strip()])
-        if not any(str(x).strip() for x in (evidence_gate.get("reasons") or [])):
+        evidence_reasons = [str(x) for x in _safe_list(evidence_gate.get("reasons")) if str(x).strip()]
+        reasons.extend(evidence_reasons)
+        if not evidence_reasons:
             reasons.append("evidence_gate_failed")
     return {
         "run_id": str(manifest.get("run_id") or "").strip(),
         "run_mode": run_mode,
-        "seed": manifest.get("seed", (manifest.get("metadata") or {}).get("seed") if isinstance(manifest.get("metadata"), dict) else None),
+        "seed": manifest.get("seed", metadata.get("seed")),
         "as_of_date": str(manifest.get("as_of_date") or "").strip(),
         "finished_at_utc": str(manifest.get("finished_at_utc") or "").strip(),
         "manifest_path": str(manifest_path.as_posix()),
@@ -615,9 +651,9 @@ def _collect_blocked_runs(
         run_mode = _manifest_run_mode(manifest)
         if allowed_run_modes is not None and run_mode not in allowed_run_modes:
             continue
-        metrics = manifest.get('metrics') if isinstance(manifest.get('metrics'), dict) else {}
-        quality_gate = metrics.get('quality_gate') if isinstance(metrics.get('quality_gate'), dict) else {}
-        evidence_gate = metrics.get('evidence_gate') if isinstance(metrics.get('evidence_gate'), dict) else {}
+        metrics = _safe_dict(manifest.get('metrics'))
+        quality_gate = _safe_dict(metrics.get('quality_gate'))
+        evidence_gate = _safe_dict(metrics.get('evidence_gate'))
         if bool(quality_gate.get('passed')) and bool(evidence_gate.get('passed')):
             continue
         runs.append(_blocked_run_summary(manifest_path, manifest, run_mode))
@@ -643,9 +679,9 @@ def _collect_ready_runs(
         run_mode = _manifest_run_mode(manifest)
         if allowed_run_modes is not None and run_mode not in allowed_run_modes:
             continue
-        metrics = manifest.get('metrics') if isinstance(manifest.get('metrics'), dict) else {}
-        quality_gate = metrics.get('quality_gate') if isinstance(metrics.get('quality_gate'), dict) else {}
-        evidence_gate = metrics.get('evidence_gate') if isinstance(metrics.get('evidence_gate'), dict) else {}
+        metrics = _safe_dict(manifest.get('metrics'))
+        quality_gate = _safe_dict(metrics.get('quality_gate'))
+        evidence_gate = _safe_dict(metrics.get('evidence_gate'))
         if not bool(quality_gate.get('passed')):
             continue
         if not bool(evidence_gate.get('passed')):
@@ -662,14 +698,14 @@ def _collect_ready_runs(
             continue
         if not bool(shadow_obj.get('ready_for_learned_fields')):
             continue
-        selection = manifest.get('selection') if isinstance(manifest.get('selection'), dict) else {}
-        meta = manifest.get('metadata') if isinstance(manifest.get('metadata'), dict) else {}
-        observation_preflight = meta.get('observation_preflight') if isinstance(meta.get('observation_preflight'), dict) else {}
+        selection = _safe_dict(manifest.get('selection'))
+        meta = _safe_dict(manifest.get('metadata'))
+        observation_preflight = _safe_dict(meta.get('observation_preflight'))
         runs.append({
             'trader_type': str(trader_type),
             'run_id': str(manifest.get('run_id') or '').strip(),
             'run_mode': run_mode,
-            'seed': manifest.get('seed', meta.get('seed') if isinstance(meta, dict) else None),
+            'seed': manifest.get('seed', meta.get('seed')),
             'as_of_date': str(manifest.get('as_of_date') or '').strip(),
             'finished_at_utc': str(manifest.get('finished_at_utc') or '').strip(),
             'manifest_path': str(manifest_path.as_posix()),
@@ -685,8 +721,8 @@ def _collect_ready_runs(
             'latest_complete_trade_date': str(meta.get('latest_complete_trade_date') or '').strip(),
             'latest_date_based_complete_trade_date': str(observation_preflight.get('latest_date_based_complete_trade_date') or '').strip(),
             'observation_latest_complete_trade_date_resolution_status': str(observation_preflight.get('latest_complete_trade_date_resolution_status') or '').strip(),
-            'observation_cyq_suspend_exempt_symbol_count': int(observation_preflight.get('cyq_suspend_exempt_symbol_count') or 0),
-            'observation_cyq_suspend_exempt_symbols_sample': list(observation_preflight.get('cyq_suspend_exempt_symbols_sample') or []),
+            'observation_cyq_suspend_exempt_symbol_count': _safe_int(observation_preflight.get('cyq_suspend_exempt_symbol_count')),
+            'observation_cyq_suspend_exempt_symbols_sample': _safe_list(observation_preflight.get('cyq_suspend_exempt_symbols_sample')),
             'rows': _symbol_rows(shadow_obj),
         })
     runs.sort(key=lambda x: f"{x.get('as_of_date') or ''}|{x.get('finished_at_utc') or ''}", reverse=True)
@@ -744,7 +780,7 @@ def build_shadow_report(
                     'seed': r.get('seed'),
                     'as_of_date': r.get('as_of_date'),
                     'finished_at_utc': r.get('finished_at_utc'),
-                    'symbol_count': len(r.get('rows') or {}),
+                    'symbol_count': len(_safe_dict(r.get('rows'))),
                 }
                 for r in runs
             ],
@@ -779,28 +815,29 @@ def build_shadow_report(
 
 
 def _print_summary(report: JsonDict) -> None:
-    sbt = report.get('summary_by_trader') if isinstance(report.get('summary_by_trader'), dict) else {}
+    sbt = _safe_dict(report.get('summary_by_trader'))
     print(f"generated_at={report.get('generated_at_utc')}")
     for tt, node in sbt.items():
         if not isinstance(node, dict):
             continue
-        latest = node.get('latest') if isinstance(node.get('latest'), dict) else {}
-        stab = node.get('stability_vs_previous') if isinstance(node.get('stability_vs_previous'), dict) else {}
-        stab_distinct = node.get('stability_vs_previous_distinct_as_of') if isinstance(node.get('stability_vs_previous_distinct_as_of'), dict) else {}
-        stab_seed = node.get('stability_vs_previous_distinct_seed') if isinstance(node.get('stability_vs_previous_distinct_seed'), dict) else {}
-        mix = latest.get('action_mix') if isinstance(latest.get('action_mix'), dict) else {}
+        node_dict = _safe_dict(node)
+        latest = _safe_dict(node_dict.get('latest'))
+        stab = _safe_dict(node_dict.get('stability_vs_previous'))
+        stab_distinct = _safe_dict(node_dict.get('stability_vs_previous_distinct_as_of'))
+        stab_seed = _safe_dict(node_dict.get('stability_vs_previous_distinct_seed'))
+        mix = _safe_dict(latest.get('action_mix'))
         mix_s = ",".join(f"{k}:{v}" for k, v in sorted(mix.items())) if mix else '-'
-        verify = node.get('business_acceptance_summary') if isinstance(node.get('business_acceptance_summary'), dict) else {}
+        verify = _safe_dict(node_dict.get('business_acceptance_summary'))
         print(
-            f"trader={tt} ready_runs={node.get('ready_run_count')} blocked_runs={node.get('blocked_run_count')} latest_run={latest.get('run_id') or '-'} "
+            f"trader={tt} ready_runs={node_dict.get('ready_run_count')} blocked_runs={node_dict.get('blocked_run_count')} latest_run={latest.get('run_id') or '-'} "
             f"mode={latest.get('run_mode') or '-'} seed={latest.get('seed')} symbols={latest.get('symbol_count') or '-'} action_mix={mix_s} "
             f"avg_target={latest.get('avg_target')} avg_urgency={latest.get('avg_urgency')} "
-            f"stability={stab.get('status')} overlap={stab.get('overlap_count') if isinstance(stab, dict) else '-'} "
-            f"cross_window={stab_distinct.get('status')} cross_window_overlap={stab_distinct.get('overlap_count') if isinstance(stab_distinct, dict) else '-'} "
-            f"cross_seed={stab_seed.get('status')} cross_seed_overlap={stab_seed.get('overlap_count') if isinstance(stab_seed, dict) else '-'} "
+            f"stability={stab.get('status')} overlap={stab.get('overlap_count')} "
+            f"cross_window={stab_distinct.get('status')} cross_window_overlap={stab_distinct.get('overlap_count')} "
+            f"cross_seed={stab_seed.get('status')} cross_seed_overlap={stab_seed.get('overlap_count')} "
             f"verify_stage={verify.get('stage') or '-'} claim={verify.get('claim_boundary') or '-'}"
         )
-    cross = report.get('cross_trader') if isinstance(report.get('cross_trader'), dict) else {}
+    cross = _safe_dict(report.get('cross_trader'))
     for key, node in cross.items():
         if not isinstance(node, dict):
             continue

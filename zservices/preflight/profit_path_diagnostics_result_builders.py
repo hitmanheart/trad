@@ -6,7 +6,15 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def _build_style_authenticity(
@@ -21,28 +29,22 @@ def _build_style_authenticity(
     f: Any,
     mean: Any,
 ) -> dict[str, Any]:
-    style_fit_root = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
-    style_fit_per_trader = (
-        style_fit_root.get("per_trader")
-        if isinstance(style_fit_root.get("per_trader"), dict)
-        else {}
-    )
+    style_fit_root = _as_dict(style_fit_shadow_report)
+    style_fit_per_trader = _as_dict(style_fit_root.get("per_trader"))
     rows: list[dict[str, Any]] = []
     symbols_by_trader: dict[str, set[str]] = {}
     active_traders: list[str] = []
     for trader in traders:
-        node = plan_diag_by_trader.get(trader) if isinstance(plan_diag_by_trader.get(trader), dict) else {}
-        diagnostics = node.get("diagnostics") if isinstance(node.get("diagnostics"), dict) else {}
-        trader_diag = diagnostics.get("trader") if isinstance(diagnostics.get("trader"), dict) else {}
-        summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-        plan_payload = trader_plan_payloads.get(trader) if isinstance(trader_plan_payloads.get(trader), dict) else {}
-        signals = plan_payload.get("signals") if isinstance(plan_payload.get("signals"), list) else []
+        node = _as_dict(plan_diag_by_trader.get(trader))
+        diagnostics = _as_dict(node.get("diagnostics"))
+        trader_diag = _as_dict(diagnostics.get("trader"))
+        summary = _as_dict(trader_diag.get("seat_state_action_summary"))
+        plan_payload = _as_dict(trader_plan_payloads.get(trader))
+        signals = _as_list(plan_payload.get("signals"))
         if not summary and not signals:
             continue
-        if not summary:
-            summary = {}
-        action_counts = summary.get("action_counts") if isinstance(summary.get("action_counts"), dict) else {}
-        mode_counts = summary.get("seat_action_mode_counts") if isinstance(summary.get("seat_action_mode_counts"), dict) else {}
+        action_counts = _as_dict(summary.get("action_counts"))
+        mode_counts = _as_dict(summary.get("seat_action_mode_counts"))
         dominant_mode = max(mode_counts.items(), key=lambda item: int(item[1] or 0))[0] if mode_counts else ""
         target_pairs = [
             resolve_intended_target_for_diagnostics(item)
@@ -67,7 +69,7 @@ def _build_style_authenticity(
         symbols_by_trader[trader] = symbols
         active_traders.append(trader)
         total_actions = int(action_counts.get("buy") or 0) + int(action_counts.get("hold") or 0) + int(action_counts.get("sell") or 0)
-        style_fit_row = style_fit_per_trader.get(trader) if isinstance(style_fit_per_trader.get(trader), dict) else {}
+        style_fit_row = _as_dict(style_fit_per_trader.get(trader))
         rows.append(
             {
                 "trader_type": trader,
@@ -157,42 +159,23 @@ def _build_seat_capacity_pressure(
     f: Any,
     sum_abs: Any,
 ) -> dict[str, Any]:
-    snapshot = seat_snapshot_by_trader if isinstance(seat_snapshot_by_trader, dict) else {}
-    diagnostics = default_diagnostics if isinstance(default_diagnostics, dict) else {}
-    team_budget = diagnostics.get("team_seat_budget_summary") if isinstance(diagnostics.get("team_seat_budget_summary"), dict) else {}
+    snapshot = _as_dict(seat_snapshot_by_trader)
+    diagnostics = _as_dict(default_diagnostics)
+    team_budget = _as_dict(diagnostics.get("team_seat_budget_summary"))
     rows: list[dict[str, Any]] = []
     for trader in traders:
-        node = snapshot.get(trader) if isinstance(snapshot.get(trader), dict) else {}
-        signals = (
-            trader_plan_payloads.get(trader, {}).get("signals")
-            if isinstance(trader_plan_payloads.get(trader), dict)
-            and isinstance(trader_plan_payloads.get(trader, {}).get("signals"), list)
-            else []
-        )
-        trader_diag = (
-            trader_plan_payloads.get(trader, {}).get("diagnostics")
-            if isinstance(trader_plan_payloads.get(trader), dict)
-            and isinstance(trader_plan_payloads.get(trader, {}).get("diagnostics"), dict)
-            else {}
-        )
-        trader_diag_inner = trader_diag.get("trader") if isinstance(trader_diag.get("trader"), dict) else {}
-        rl_serving_summary = (
-            trader_diag.get("rl_serving_summary")
-            if isinstance(trader_diag.get("rl_serving_summary"), dict)
-            else (
-                trader_diag_inner.get("rl_serving_summary")
-                if isinstance(trader_diag_inner.get("rl_serving_summary"), dict)
-                else {}
-            )
-        )
-        projection = (
-            rl_serving_summary.get("projection")
-            if isinstance(rl_serving_summary.get("projection"), dict)
-            else {}
-        )
+        node = _as_dict(snapshot.get(trader))
+        plan_payload = _as_dict(trader_plan_payloads.get(trader))
+        signals = _as_list(plan_payload.get("signals"))
+        trader_diag = _as_dict(plan_payload.get("diagnostics"))
+        trader_diag_inner = _as_dict(trader_diag.get("trader"))
+        rl_serving_summary = _as_dict(trader_diag.get("rl_serving_summary"))
+        if not rl_serving_summary:
+            rl_serving_summary = _as_dict(trader_diag_inner.get("rl_serving_summary"))
+        projection = _as_dict(rl_serving_summary.get("projection"))
         if not node and not trader_diag and not signals:
             continue
-        positions = node.get("positions_summary") if isinstance(node.get("positions_summary"), dict) else {}
+        positions = _as_dict(node.get("positions_summary"))
         projected_symbols: set[str] = set()
         for item in signals:
             if not isinstance(item, dict):
@@ -225,9 +208,17 @@ def _build_seat_capacity_pressure(
                 "pressure_score": int(pressure_score),
                 "projection_loss_status": str(projection.get("projection_loss_status") or ""),
                 "dropped_ranked_symbol_count": int(dropped_ranked_symbol_count),
-                "dropped_ranked_symbols_sample": [str(x) for x in (projection.get("dropped_ranked_symbols_sample") or []) if str(x).strip()],
+                "dropped_ranked_symbols_sample": [
+                    str(x)
+                    for x in _as_list(projection.get("dropped_ranked_symbols_sample"))
+                    if str(x).strip()
+                ],
                 "dropped_ranked_score_sum": f(projection.get("dropped_ranked_score_sum")),
-                "constraints_applied": [str(x) for x in (node.get("constraints_applied") or []) if str(x).strip()],
+                "constraints_applied": [
+                    str(x)
+                    for x in _as_list(node.get("constraints_applied"))
+                    if str(x).strip()
+                ],
             }
         )
     pressure_focus = [
@@ -269,20 +260,20 @@ def _build_buy_path_dilution(
     f: Any,
     sum_abs: Any,
 ) -> dict[str, Any]:
-    payload = plan_payload if isinstance(plan_payload, dict) else {}
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
-    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-    rebalance_root = diagnostics.get("rebalance_scheduler") if isinstance(diagnostics.get("rebalance_scheduler"), dict) else {}
-    executable = diagnostics.get("executable_orders") if isinstance(diagnostics.get("executable_orders"), dict) else {}
-    if not rebalance_root and isinstance(executable.get("rebalance_scheduler"), dict):
-        rebalance_root = executable.get("rebalance_scheduler")
-    per_symbol = rebalance_root.get("per_symbol") if isinstance(rebalance_root.get("per_symbol"), dict) else {}
+    payload = _as_dict(plan_payload)
+    signals = _as_list(payload.get("signals"))
+    diagnostics = _as_dict(payload.get("diagnostics"))
+    rebalance_root = _as_dict(diagnostics.get("rebalance_scheduler"))
+    executable = _as_dict(diagnostics.get("executable_orders"))
+    if not rebalance_root:
+        rebalance_root = _as_dict(executable.get("rebalance_scheduler"))
+    per_symbol = _as_dict(rebalance_root.get("per_symbol"))
     rows: list[dict[str, Any]] = []
     for item in signals:
         if not isinstance(item, dict):
             continue
         symbol = str(item.get("symbol") or "").strip()
-        diag = per_symbol.get(symbol) if isinstance(per_symbol.get(symbol), dict) else {}
+        diag = _as_dict(per_symbol.get(symbol))
         intended, intended_source = resolve_intended_target_for_diagnostics(item)
         final_target = f(item.get("final_target_position"))
         if final_target is None:
@@ -363,10 +354,14 @@ def _build_buy_path_dilution(
 
 
 def _build_behavior_quality_watch(promotion_payload: dict[str, Any] | None) -> dict[str, Any]:
-    payload = promotion_payload if isinstance(promotion_payload, dict) else {}
-    recommendation = payload.get("recommendation") if isinstance(payload.get("recommendation"), dict) else {}
-    execution = payload.get("execution_sanity") if isinstance(payload.get("execution_sanity"), dict) else {}
-    blockers = [str(item) for item in (recommendation.get("blockers") or []) if str(item).strip()]
+    payload = _as_dict(promotion_payload)
+    recommendation = _as_dict(payload.get("recommendation"))
+    execution = _as_dict(payload.get("execution_sanity"))
+    blockers = [
+        str(item)
+        for item in _as_list(recommendation.get("blockers"))
+        if str(item).strip()
+    ]
     return {
         "status": "ready" if recommendation or execution else "missing",
         "headline": str(recommendation.get("reason") or execution.get("status") or "缺少 promotion / execution_sanity 只读提醒。"),
@@ -387,34 +382,16 @@ def _build_loss_layer_summary(
     is_number: Any,
     f: Any,
 ) -> dict[str, Any]:
-    team_aggregate = team_value_add.get("aggregate") if isinstance(team_value_add.get("aggregate"), dict) else {}
-    dilution_aggregate = (
-        buy_path_dilution.get("aggregate") if isinstance(buy_path_dilution.get("aggregate"), dict) else {}
-    )
-    seat_aggregate = (
-        seat_capacity_pressure.get("aggregate")
-        if isinstance(seat_capacity_pressure.get("aggregate"), dict)
-        else {}
-    )
-    team_budget = (
-        seat_capacity_pressure.get("team_budget_summary")
-        if isinstance(seat_capacity_pressure.get("team_budget_summary"), dict)
-        else {}
-    )
-    blockers = (
-        behavior_quality_watch.get("blockers")
-        if isinstance(behavior_quality_watch.get("blockers"), list)
-        else []
-    )
+    team_aggregate = _as_dict(team_value_add.get("aggregate"))
+    dilution_aggregate = _as_dict(buy_path_dilution.get("aggregate"))
+    seat_aggregate = _as_dict(seat_capacity_pressure.get("aggregate"))
+    team_budget = _as_dict(seat_capacity_pressure.get("team_budget_summary"))
+    blockers = _as_list(behavior_quality_watch.get("blockers"))
     blocker_list = [str(item) for item in blockers if str(item).strip()]
-    held_shadow_aggregate = (
-        held_action_shadow_watch.get("aggregate")
-        if isinstance(held_action_shadow_watch.get("aggregate"), dict)
-        else {}
-    )
+    held_shadow_aggregate = _as_dict(held_action_shadow_watch.get("aggregate"))
 
     upstream_delta = f(team_aggregate.get("team_minus_equal_weight_total_return"))
-    default_team = team_value_add.get("default") if isinstance(team_value_add.get("default"), dict) else {}
+    default_team = _as_dict(team_value_add.get("default"))
     default_trade_count = int(default_team.get("trade_count") or 0)
     default_avg_invested_ratio = f(default_team.get("avg_invested_ratio"))
     default_has_market_exposure = bool(
@@ -424,6 +401,7 @@ def _build_loss_layer_summary(
             and float(default_avg_invested_ratio or 0.0) > 0.0
         )
     )
+    upstream_selection_loss: dict[str, Any]
     if upstream_delta is None:
         upstream_selection_loss = {
             "status": "missing_total_return_evidence",
@@ -482,6 +460,7 @@ def _build_loss_layer_summary(
     all_execution_facts_missing = bool(
         dilution_symbol_count > 0 and execution_missing_count >= dilution_symbol_count
     )
+    posterior_sizing_loss: dict[str, Any]
     if sizing_gap is None and upstream_gap is None and execution_missing_count <= 0:
         posterior_sizing_loss = {
             "status": "missing_dilution_evidence",
@@ -533,6 +512,7 @@ def _build_loss_layer_summary(
     if team_gate_delta is None:
         team_gate_metric_key = "team_minus_best_single_total_return"
         team_gate_delta = f(team_aggregate.get(team_gate_metric_key))
+    team_gate_loss: dict[str, Any]
     if team_gate_delta is None:
         team_gate_loss = {
             "status": "missing_total_return_evidence",
@@ -565,15 +545,14 @@ def _build_loss_layer_summary(
 
     frozen_seat_count = int(team_budget.get("frozen_seat_count") or 0)
     dropped_ranked_symbol_count = int(seat_aggregate.get("total_dropped_ranked_symbol_count") or 0)
-    seat_rows = seat_capacity_pressure.get("rows") if isinstance(seat_capacity_pressure.get("rows"), list) else []
-    top_constraints = (
-        team_budget.get("top_constraints") if isinstance(team_budget.get("top_constraints"), list) else []
-    )
+    seat_rows = _as_list(seat_capacity_pressure.get("rows"))
+    top_constraints = _as_list(team_budget.get("top_constraints"))
     primary_constraint_reason = (
         str(top_constraints[0].get("reason") or "").strip()
         if top_constraints and isinstance(top_constraints[0], dict)
         else ""
     )
+    execution_constraint_loss: dict[str, Any]
     if not team_budget and not seat_aggregate:
         execution_constraint_loss = {
             "status": "missing_constraint_evidence",
@@ -627,14 +606,14 @@ def _build_loss_layer_summary(
             ],
             "focus_traders_under_pressure": [
                 str(item)
-                for item in (seat_aggregate.get("focus_traders_under_pressure") or [])
+                for item in _as_list(seat_aggregate.get("focus_traders_under_pressure"))
                 if str(item).strip()
             ],
             "held_reduce_exit_count": held_reduce_exit_count,
             "held_add_candidate_count": int(held_shadow_aggregate.get("add_candidate_count") or 0),
             "held_pressured_traders": [
                 str(item)
-                for item in (held_shadow_aggregate.get("pressured_traders") or [])
+                for item in _as_list(held_shadow_aggregate.get("pressured_traders"))
                 if str(item).strip()
             ],
             "hard_seat_pressure": bool(hard_seat_pressure),

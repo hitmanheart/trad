@@ -116,14 +116,18 @@ def _extract_training_run_id_from_reference(raw: str) -> str:
 def _load_incumbent_run_ids(*, registry_path: Path) -> set[str]:
     obj = _read_json(registry_path) or {}
     run_ids: set[str] = set()
-    incumbents = obj.get("incumbents") if isinstance(obj.get("incumbents"), dict) else {}
+    raw_incumbents = obj.get("incumbents")
+    incumbents = raw_incumbents if isinstance(raw_incumbents, dict) else {}
     for node in incumbents.values():
         if not isinstance(node, dict):
             continue
         # 只保护当前 incumbent 节点自身的正式锚点；不把 promotion_decision 里的
         # 历史 incumbent/challenger 说明串继续扩成“当前必须保留”的 run。
         for key in ("manifest_path", "artifact_id", "rl_manifest_path"):
-            run_id = _extract_training_run_id_from_reference(node.get(key))
+            raw_ref = node.get(key)
+            if not isinstance(raw_ref, str):
+                continue
+            run_id = _extract_training_run_id_from_reference(raw_ref)
             if run_id:
                 run_ids.add(run_id)
     return run_ids

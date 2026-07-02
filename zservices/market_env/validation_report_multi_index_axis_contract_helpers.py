@@ -8,29 +8,23 @@ from __future__ import annotations
 
 from typing import Any
 
+from zservices.market_env.validation_report_utils import _safe_float
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
 
 def _build_axis_observation_candidate_spec_review(report: dict[str, Any]) -> dict[str, Any]:
-    semantic_boundary = (
-        report.get("probability_top1_label_semantic_boundary_candidate_review")
-        if isinstance(report.get("probability_top1_label_semantic_boundary_candidate_review"), dict)
-        else {}
-    )
-    axis_priority = (
-        report.get("market_env_axis_accuracy_priority_review")
-        if isinstance(report.get("market_env_axis_accuracy_priority_review"), dict)
-        else {}
-    )
-    mainline = (
-        report.get("market_env_trend_transition_mainline_review")
-        if isinstance(report.get("market_env_trend_transition_mainline_review"), dict)
-        else {}
-    )
-    transition_profile = (
-        report.get("transition_axis_miss_false_positive_profile_review")
-        if isinstance(report.get("transition_axis_miss_false_positive_profile_review"), dict)
-        else {}
-    )
-    axis_rows = axis_priority.get("axis_rows") if isinstance(axis_priority.get("axis_rows"), list) else []
+    semantic_boundary = _as_dict(report.get("probability_top1_label_semantic_boundary_candidate_review"))
+    axis_priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
+    mainline = _as_dict(report.get("market_env_trend_transition_mainline_review"))
+    transition_profile = _as_dict(report.get("transition_axis_miss_false_positive_profile_review"))
+    axis_rows = _as_list(axis_priority.get("axis_rows"))
     axis_by_id = {
         str(row.get("axis_id") or ""): row
         for row in axis_rows
@@ -91,10 +85,10 @@ def _build_axis_observation_candidate_spec_review(report: dict[str, Any]) -> dic
     blockers: list[str] = []
     for spec in candidate_specs:
         axis_id = str(spec["axis_id"])
-        source_row = axis_by_id.get(axis_id, {})
+        source_row = _as_dict(axis_by_id.get(axis_id))
         readiness = str(source_row.get("rl_candidate_readiness") or "research_only_evidence_gap")
         gap_score = _safe_float(source_row.get("gap_score"))
-        blockers_for_axis = list(source_row.get("main_blockers") or [])
+        blockers_for_axis = _as_list(source_row.get("main_blockers"))
         if readiness != "candidate_observing":
             blockers.append(f"{axis_id}:{readiness}")
         candidate_axis_rows.append(
@@ -180,27 +174,11 @@ def _build_axis_observation_candidate_spec_review(report: dict[str, Any]) -> dic
 def _build_location_axis_rl_observation_contract_precheck_review(
     report: dict[str, Any],
 ) -> dict[str, Any]:
-    location_review = (
-        report.get("location_axis_standalone_validation_review")
-        if isinstance(report.get("location_axis_standalone_validation_review"), dict)
-        else {}
-    )
-    axis_priority = (
-        report.get("market_env_axis_accuracy_priority_review")
-        if isinstance(report.get("market_env_axis_accuracy_priority_review"), dict)
-        else {}
-    )
-    observation_spec = (
-        report.get("axis_observation_candidate_spec_review")
-        if isinstance(report.get("axis_observation_candidate_spec_review"), dict)
-        else {}
-    )
-    stability = (
-        location_review.get("stability_read")
-        if isinstance(location_review.get("stability_read"), dict)
-        else {}
-    )
-    axis_rows = axis_priority.get("axis_rows") if isinstance(axis_priority.get("axis_rows"), list) else []
+    location_review = _as_dict(report.get("location_axis_standalone_validation_review"))
+    axis_priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
+    observation_spec = _as_dict(report.get("axis_observation_candidate_spec_review"))
+    stability = _as_dict(location_review.get("stability_read"))
+    axis_rows = _as_list(axis_priority.get("axis_rows"))
     location_axis_row = next(
         (
             row
@@ -209,11 +187,7 @@ def _build_location_axis_rl_observation_contract_precheck_review(
         ),
         {},
     )
-    candidate_axis_rows = (
-        observation_spec.get("candidate_axis_rows")
-        if isinstance(observation_spec.get("candidate_axis_rows"), list)
-        else []
-    )
+    candidate_axis_rows = _as_list(observation_spec.get("candidate_axis_rows"))
     observation_location_row = next(
         (
             row
@@ -225,7 +199,11 @@ def _build_location_axis_rl_observation_contract_precheck_review(
     stable_across_index = bool(stability.get("stable_across_index") is True)
     stable_across_year = bool(stability.get("stable_across_year") is True)
     observed = stable_across_index and stable_across_year
-    blockers = set(str(item) for item in stability.get("blocker_reasons") or [] if str(item or ""))
+    blockers = {
+        str(item)
+        for item in _as_list(stability.get("blocker_reasons"))
+        if str(item or "")
+    }
     blockers.add("offline_rl_ablation_missing")
     blockers.add("observation_contract_not_defined")
     blockers.add("formal_feature_set_version_not_defined")
@@ -361,23 +339,11 @@ def _build_location_axis_rl_observation_contract_precheck_review(
 
 
 def _build_transition_axis_miss_false_positive_profile_review(report: dict[str, Any]) -> dict[str, Any]:
-    summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
-    transition = (
-        report.get("transition_axis_weak_label_review")
-        if isinstance(report.get("transition_axis_weak_label_review"), dict)
-        else {}
-    )
-    mainline = (
-        report.get("market_env_trend_transition_mainline_review")
-        if isinstance(report.get("market_env_trend_transition_mainline_review"), dict)
-        else {}
-    )
-    denoise = (
-        transition.get("denoise_policy_review")
-        if isinstance(transition.get("denoise_policy_review"), dict)
-        else {}
-    )
-    policies = denoise.get("policies") if isinstance(denoise.get("policies"), list) else []
+    summary = _as_dict(report.get("summary"))
+    transition = _as_dict(report.get("transition_axis_weak_label_review"))
+    mainline = _as_dict(report.get("market_env_trend_transition_mainline_review"))
+    denoise = _as_dict(transition.get("denoise_policy_review"))
+    policies = _as_list(denoise.get("policies"))
     recommended_policy_id = str(denoise.get("recommended_readonly_policy") or "")
     recommended_policy = next(
         (
@@ -395,30 +361,22 @@ def _build_transition_axis_miss_false_positive_profile_review(report: dict[str, 
         ),
         {},
     )
-    false_positive_profile = (
-        denoise.get("false_positive_profile")
-        if isinstance(denoise.get("false_positive_profile"), dict)
-        else {}
-    )
+    false_positive_profile = _as_dict(denoise.get("false_positive_profile"))
     fp_by_index = {
         str(row.get("index_symbol") or ""): row
-        for row in false_positive_profile.get("by_index") or []
+        for row in _as_list(false_positive_profile.get("by_index"))
         if isinstance(row, dict)
     }
     by_index_rows: list[dict[str, Any]] = []
-    for row in transition.get("by_index") or []:
+    for row in _as_list(transition.get("by_index")):
         if not isinstance(row, dict):
             continue
         symbol = str(row.get("index_symbol") or "")
-        denoise_row = (
-            row.get("denoise_policy_review")
-            if isinstance(row.get("denoise_policy_review"), dict)
-            else {}
-        )
+        denoise_row = _as_dict(row.get("denoise_policy_review"))
         index_policy = next(
             (
                 policy
-                for policy in denoise_row.get("policies") or []
+                for policy in _as_list(denoise_row.get("policies"))
                 if isinstance(policy, dict)
                 and str(policy.get("policy_id") or "") == recommended_policy_id
             ),
@@ -665,6 +623,8 @@ def _build_transition_axis_miss_false_positive_profile_review(report: dict[str, 
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_as_dict",
+    "_as_list",
     "_build_axis_observation_candidate_spec_review",
     "_build_location_axis_rl_observation_contract_precheck_review",
     "_build_transition_axis_miss_false_positive_profile_review",

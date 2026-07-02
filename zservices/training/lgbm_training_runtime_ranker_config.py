@@ -10,7 +10,7 @@ import json
 import math
 import time
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol, SupportsFloat, SupportsIndex
 
 import numpy as np
 
@@ -68,6 +68,18 @@ LGBM_RUNTIME_QUALITY_GATE_EXCEPTIONS = (
 )
 _STABLE_ONLY_MARKET_HEAT_FEATURE_NAMES = ("relative_strength_20d", "volume_ratio_10d")
 logger = get_logger(__name__)
+
+
+class _EnsureStockBehaviorRangeReady(Protocol):
+    def __call__(
+        self,
+        *,
+        start_date: str,
+        end_date: str,
+        allow_refresh: bool = True,
+        refresh_reason: str = "",
+    ) -> dict[str, Any]: ...
+
 
 def _default_lgbm_trader_horizon_days() -> dict[str, int]:
     return {"stable": 12, "trend": 10, "opportunistic": 5, "explorer": 5}
@@ -305,7 +317,7 @@ def _resolve_lgbm_train_window(
 
 def _safe_market_code(value: object) -> int | None:
     try:
-        if value is None:
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
             return None
         x = float(value)
         if not math.isfinite(x):
@@ -621,10 +633,12 @@ def _normalize_feature_scope_spec_by_trader(
     if not normalized_traders:
         normalized_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
     payload = dict(feature_scope_spec_by_trader or {})
-    raw_by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    raw_by_trader_value = payload.get("by_trader")
+    raw_by_trader: dict[str, Any] = raw_by_trader_value if isinstance(raw_by_trader_value, dict) else {}
     normalized_by_trader: dict[str, dict[str, Any]] = {}
     for trader_type in normalized_traders:
-        raw_node = raw_by_trader.get(trader_type) if isinstance(raw_by_trader.get(trader_type), dict) else {}
+        raw_node_value = raw_by_trader.get(trader_type)
+        raw_node: dict[str, Any] = raw_node_value if isinstance(raw_node_value, dict) else {}
         normalized_by_trader[str(trader_type)] = {
             "scope_id": str(raw_node.get("scope_id") or "").strip(),
             "excluded_feature_groups": _normalize_feature_scope_items(raw_node.get("excluded_feature_groups"))
@@ -1116,7 +1130,7 @@ def _prepare_lgbm_ranker_training_inputs(
             min_non_nan_ratio=float(min_new_feature_non_nan_ratio),
             feature_supply_registry=feature_supply_registry,
         )
-        data_quality = {"train": dict(dq_train), "val": dict(dq_val)}
+        data_quality: dict[str, Any] = {"train": dict(dq_train), "val": dict(dq_val)}
     except LGBM_RUNTIME_QUALITY_GATE_EXCEPTIONS as exc:
         data_quality = {"error": f"data_quality_gate_eval_failed:{exc}"}
 

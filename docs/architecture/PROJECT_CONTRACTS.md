@@ -1957,7 +1957,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 必须在 diagnostics 中显式标记 fundamental_data_mode（例如 daily_basic/comprehensive）。
     - `strategies/moe/*` 旧训练残留已退出当前正式运行依赖；`strategies/stock_selector_moe.py` 与 `strategies/stock_selector_moe_modules/` 历史命名兼容层已退役删除，正式选股 canonical 入口为 `strategies/stock_selector.py` 与 `strategies/stock_selector_modules/`；历史路径只按背景理解，不得反向恢复为正式主链依赖，详细退役边界见本文件 RL 训练闭环与 `docs/architecture/MODEL_VERSION_REGISTRY.md`。
   - `StockSelector` 的 explorer 传统选股 lane 当前契约：
-    - 必须服务 `explorer=structural_repair_v1` 语义，候选池/最终池配额以正式运行配置为准；
+    - 必须服务 `explorer=explorer_repair_horizon_confirmation_v1` 强修复确认语义，候选池/最终池配额以正式运行配置为准；
     - 截至 `2026-05-19`，正式 daily workflow 与 startup gap repair 已收口为 `50/20`，且 explorer 单独配置 `candidate_generation_buffer_multiplier=2.5`，避免被通用 guardrail 自动抬回 `60`；
     - 不得恢复旧 `200/20` 宽池口径冒充当前正式默认；
     - 允许使用"基本面先筛 + 轻量技术加减分"作为最小正式实现；
@@ -2299,7 +2299,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
         - `D2-action` 开工后，训练 `manifest` 当前还必须稳定留痕：`metadata.action_space_family / metadata.action_space_version / metadata.action_space_projection_mode`。当前正式支持的 `action_space_family` 取值只有：`bucketed_target_position`（固定几档目标仓位桶）与 `continuous_target_position`（每槽位直接输出 `0.00~1.00` 连续目标仓位比例）。最小语义分别是"当前内部动作属于哪一类表达""当前动作方案是哪一版""环境如何把内部动作投影回统一 `target_position_ratio` 主链"。人话：以后如果训练结果变了，必须先知道到底是桶位动作还是更接近连续动作，不然会把"工具换了"误看成"模型突然更会赚钱了"。
         - 自 `2026-03-16` 起，`config/training_schedule.json` 中 `stable / trend / opportunistic / explorer` 的默认训练入口统一使用 `continuous_target_position`；`bucketed_target_position` 仅保留为历史对照、实验回退与兼容旧 run 的辅助入口。人话：默认训练主路已经切到连续动作，但桶位实现短期仍保留做对照和兜底，不等于彻底删除旧代码。
         - 因此，正式默认训练、正式回测结论和正式信号生产语义都按 `seat_portfolio_v1 + continuous_target_position` 理解；正式生产信号看 trader 的 `generate_signals(...)`，不得按单票动作枚举解释当前赚钱主链。人话：现在赚钱主链按多资产席位和目标仓位调度，不按"只会买卖持有"的三按钮语境解释。
-          - 自 `2026-05-26` 起，正式训练主链的默认优化状态改为"4 trader 按批准 pack 读取正式默认训练配方"：`stable -> reward_candidate + stable_reward_regression_v2`、`trend -> reward_candidate + trend_reward_regression_v1`、`opportunistic -> reward_candidate + opportunistic_reward_regression_v2a1`、`explorer -> reward_candidate + explorer_reward_regression_v1_1`。其共同语义是：这些配置不再视为临时研究 pack，而是已经并入正式默认训练入口；后续手工正式训练兼容壳或正式 challenger 都应直接以该默认入口产出新模型。人话：不是额外开第二条研究主线，而是 4 个 trader 当前都已经升格到统一的正式默认训练配方。
+          - 自 `2026-05-26` 起，正式训练主链的默认优化状态改为"4 trader 按批准 pack 读取正式默认训练配方"；当前默认为：`stable -> reward_candidate + stable_reward_regression_v2`、`trend -> reward_candidate + trend_reward_regression_v1_1`、`opportunistic -> reward_candidate + opportunistic_reward_regression_v2a1`、`explorer -> reward_candidate + explorer_reward_regression_v1_2`。其共同语义是：这些配置不再视为临时研究 pack，而是已经并入正式默认训练入口；后续手工正式训练兼容壳或正式 challenger 都应直接以该默认入口产出新模型。人话：不是额外开第二条研究主线，而是 4 个 trader 当前都已经升格到统一的正式默认训练配方。
           - 自 `2026-05-25` 起，正式 RL 候选的冠军替换契约收口为：
             - `promotion_decision.promoted = model_gate_passed`
             - `business_advisory` 只做只读解释，不阻断接班
@@ -2368,7 +2368,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - 当前正式 baseline 不允许暴露"可切换滑点开关"作为训练入口参数；`slippage_model` 在 contract 中继续固定为 `none`，如需研究滑点，只能先扩展契约并走 `reward_candidate/regression` 证据链。人话：正式训练先只对齐你已知的真实手续费，不允许谁顺手又多开一层滑点，把训练结果搞乱。
           - 自 `2026-04-11` 起，baseline 训练条目的默认换手惩罚阶梯固定为：`stable=0.00050 / trend=0.00035 / opportunistic=0.00018 / explorer=0.00009`；`invalid_action_penalty` 继续统一固定 `0.001`。允许后续基于正式证据再调，但不得绕开 `config/training_schedule.json` 静默分叉第二套默认值。人话：正式训练谁更怕乱交易、谁能保留更多探索空间，都必须写在同一张表里，不能悄悄各跑各的。
           - 若未来新增 reward 候选，必须同步补 4 件事：`PROJECT_CONTRACTS.md` 长期边界、阶段实施文档状态、training runtime 留痕、Docker 正式回归验证；缺任一项都视为未正式接入。
-          - 若某个训练条目显式标记为 `optimization_lane=reward_candidate`，且 `optimization_pack_id` 不在已批准正式 pack 白名单（`stable_reward_regression_v2 / trend_reward_regression_v1 / opportunistic_reward_regression_v2a1 / explorer_reward_regression_v1_1`）内，真实执行时必须走 `tools/run_rl_training_from_schedule.py --mode regression`；禁止直接用 `smoke/formal` 把新的 reward 变更当普通训练跑掉。`dry-run` 只做计划预览，可例外。例外说明：当前已经正式纳入 baseline 的 `risk_pressure_reward_scale<=0.30` 不再按 reward_candidate 分流。人话：新的奖励点子还是要先过证据链，但那 4 个已批准 pack 已经算正式默认训练入口，不再强制走 regression。
+          - 若某个训练条目显式标记为 `optimization_lane=reward_candidate`，且 `optimization_pack_id` 不在已批准正式 pack 白名单（`stable_reward_regression_v2 / trend_reward_regression_v1_1 / opportunistic_reward_regression_v2a1 / explorer_reward_regression_v1_2`）内，真实执行时必须走 `tools/run_rl_training_from_schedule.py --mode regression`；禁止直接用 `smoke/formal` 把新的 reward 变更当普通训练跑掉。`dry-run` 只做计划预览，可例外。例外说明：当前已经正式纳入 baseline 的 `risk_pressure_reward_scale<=0.30` 不再按 reward_candidate 分流。人话：新的奖励点子还是要先过证据链，但那 4 个已批准 pack 已经算正式默认训练入口，不再强制走 regression。
           - 若某类 reward 候选已被明确判定为"设计边界不允许"或"现阶段不再优先"，必须继续写回当前 reward 登记表（当前为 `docs/architecture/RL_MAINLINE_GUIDE.md`），避免后面换人后重复踩坑。人话：不是聊过就算记住，必须落到可查表的位置。
           - 若要把 reward 候选抬成项目更高优先级，必须先满足两层条件：
             - 前置稳定条件全部满足：正式默认主链稳定、`algo_tune` 已冻结/降级、`reward_candidate` 的 regression 纪律已接好。

@@ -144,6 +144,7 @@
   - after-fee 与 rolling20 更容易转正
 - 经验含义：
 - explorer 的进步通常先来自 execution / fill 友好的研究结构，而不是先来自 holding 修形。
+- 当前数据复核补充：若 explorer 的每日候选池本身 20d 中位收益偏弱，下一轮优先修候选池 / LGBM 标签语义，而不是只加 RL timesteps；默认应从宽泛 `structural_repair_v1` 收窄到 `explorer_repair_horizon_confirmation_v1` 这类强修复确认语义。
 - 在 `currentcg + reused_artifact` 语义下，若把 explorer 的
   - `fine_selection_priority_ratio` 推到 `0.45+`
   - `fine_selection_min_ordered_count` 推到 `80+`

@@ -32,7 +32,7 @@ def test_trading_plan_page_json_and_zoneinfo_imports_stay_top_level() -> None:
         parent = parent_by_node.get(node)
         while parent is not None:
             if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                violations.append(f"{parent.name}:{node.lineno}")
+                violations.append(f"{parent.name}:{getattr(node, 'lineno', 0)}")
                 break
             parent = parent_by_node.get(parent)
 

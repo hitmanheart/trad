@@ -110,9 +110,25 @@ def _safe_float(value: object) -> float | None:
     try:
         if value is None:
             return None
+        if isinstance(value, str) and value == "":
+            return None
+        if not isinstance(value, (str, bytes, int, float)):
+            return None
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _safe_dict(value: object) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    return {}
+
+
+def _numeric_series(frame: pd.DataFrame, column: str) -> pd.Series:
+    if column not in frame.columns:
+        return pd.Series([None] * len(frame), index=frame.index)
+    return pd.to_numeric(frame[column], errors="coerce")
 
 
 def _load_json_for_as_of(
@@ -234,16 +250,16 @@ def _prepare_theme_rows(
         daily_part = daily_df[["ts_code", daily_pct_col]].copy()
         daily_part = daily_part.rename(columns={daily_pct_col: "daily_pct_change"})
 
-    frame["net_amount"] = pd.to_numeric(frame.get("net_amount"), errors="coerce")
-    frame["pct_change"] = pd.to_numeric(frame.get("pct_change"), errors="coerce")
-    frame["company_num"] = pd.to_numeric(frame.get("company_num"), errors="coerce")
-    frame["net_buy_amount"] = pd.to_numeric(frame.get("net_buy_amount"), errors="coerce")
-    frame["net_sell_amount"] = pd.to_numeric(frame.get("net_sell_amount"), errors="coerce")
+    frame["net_amount"] = _numeric_series(frame, "net_amount")
+    frame["pct_change"] = _numeric_series(frame, "pct_change")
+    frame["company_num"] = _numeric_series(frame, "company_num")
+    frame["net_buy_amount"] = _numeric_series(frame, "net_buy_amount")
+    frame["net_sell_amount"] = _numeric_series(frame, "net_sell_amount")
     frame["theme_name"] = frame[theme_name_col].astype(str)
     if not daily_part.empty:
         frame = frame.merge(daily_part, on="ts_code", how="left")
     else:
-        frame["daily_pct_change"] = pd.to_numeric(frame.get("pct_change"), errors="coerce")
+        frame["daily_pct_change"] = _numeric_series(frame, "pct_change")
     frame = frame.dropna(subset=["ts_code", "theme_name", "net_amount"])
     if frame.empty:
         return []
@@ -297,13 +313,11 @@ def _build_theme_structure_status(
     sector_resonance: dict[str, Any] | None,
     selected_themes: list[dict[str, Any]],
 ) -> tuple[str, list[str]]:
-    breadth = _safe_float((market_breadth or {}).get("breadth"))
-    breadth_trend = _safe_float((market_breadth or {}).get("breadth_3d_trend"))
-    latest = (
-        sector_resonance.get("latest")
-        if isinstance(sector_resonance, dict) and isinstance(sector_resonance.get("latest"), dict)
-        else {}
-    )
+    market_breadth_dict = _safe_dict(market_breadth)
+    sector_resonance_dict = _safe_dict(sector_resonance)
+    breadth = _safe_float(market_breadth_dict.get("breadth"))
+    breadth_trend = _safe_float(market_breadth_dict.get("breadth_3d_trend"))
+    latest = _safe_dict(sector_resonance_dict.get("latest"))
     resonance = _safe_float(latest.get("sector_heat_resonance_score"))
     sector_breadth = _safe_float(latest.get("sector_breadth_ratio"))
     positive_theme_count = sum(
@@ -439,7 +453,7 @@ def generate_theme_structure_research_readout(
             "input_sources": input_sources,
         }
 
-    payload = {
+    payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ready" if selected_themes else "degraded",

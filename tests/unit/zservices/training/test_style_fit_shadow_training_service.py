@@ -239,7 +239,7 @@ def test_resolve_style_fit_training_context_uses_mixed_registry_current() -> Non
                 "stable": "label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12",
                 "trend": "label_v7_trend_retention_v2_h10",
                 "opportunistic": "label_v7_industry_neutral_asymmetric_offense_v2_h5",
-                "explorer": "label_v7_industry_neutral_structural_repair_v1_h5",
+                "explorer": "label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5",
             },
             "feature_scope_by_trader": {
                 "stable": "shared_scope_all_traders",
@@ -358,7 +358,7 @@ def test_train_style_fit_shadow_supervised_uses_mixed_registry_current_even_if_m
                 "stable": "label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12",
                 "trend": "label_v7_trend_retention_v2_h10",
                 "opportunistic": "label_v7_industry_neutral_asymmetric_offense_v2_h5",
-                "explorer": "label_v7_industry_neutral_structural_repair_v1_h5",
+                "explorer": "label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5",
             },
             "feature_scope_by_trader": {
                 "stable": "shared_scope_all_traders",

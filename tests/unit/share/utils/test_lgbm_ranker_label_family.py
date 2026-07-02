@@ -24,7 +24,7 @@ def test_default_lgbm_ranker_label_spec_binds_traders_to_distinct_families() -> 
     assert stable["label_family"] == "quality_guard_v2"
     assert trend["label_family"] == "trend_retention_v2"
     assert opportunistic["label_family"] == "asymmetric_offense_v2"
-    assert explorer["label_family"] == "structural_repair_v1"
+    assert explorer["label_family"] == "explorer_repair_horizon_confirmation_v1"
     assert str(stable["label_version"]) == "label_v7_industry_neutral_quality_guard_v2_h12"
 
 

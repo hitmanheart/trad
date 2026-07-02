@@ -63,6 +63,10 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _load_config() -> dict[str, Any]:
     """Load static config (git-tracked). Missing file is allowed (fallback defaults)."""
     default: dict[str, Any] = {
@@ -92,8 +96,8 @@ def _extract_paper_metrics(paper_last: dict[str, Any]) -> tuple[bool, dict[str, 
     if not isinstance(paper_last, dict) or not paper_last:
         return False, {}, "paper_last_invalid"
 
-    result = paper_last.get("result") if isinstance(paper_last.get("result"), dict) else {}
-    mb = result.get("metrics_basic") if isinstance(result.get("metrics_basic"), dict) else {}
+    result = _as_dict(paper_last.get("result"))
+    mb = _as_dict(result.get("metrics_basic"))
     if not bool(mb.get("success")):
         return False, {}, str(mb.get("reason") or "paper_metrics_basic_failed")
 
@@ -221,7 +225,7 @@ def maybe_apply_paper_risk_management_promotion(
 
     # Idempotency: if the previous state already consumed the same input and produced same params, skip.
     prev = _safe_read_json_dict(state_p)
-    prev_inputs = prev.get("inputs") if isinstance(prev, dict) else {}
+    prev_inputs = _as_dict(prev.get("inputs")) if isinstance(prev, dict) else {}
     prev_params = None
     try:
         prev_active = _safe_read_json_dict(active_p)

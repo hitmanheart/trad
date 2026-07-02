@@ -13,7 +13,7 @@ import json
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 from share.contracts.stock_selection_feature_supply_registry import (
     get_stock_selection_feature_supply_specs,
@@ -43,6 +43,35 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
 
 def _mean(values: list[float]) -> float:
     return float(sum(values) / len(values)) if values else 0.0
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(default)
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _append_float_metric(payload: dict[str, Any], key: str, value: object) -> None:
+    values = payload.get(key)
+    if not isinstance(values, list):
+        values = []
+        payload[key] = values
+    values.append(_float_or_default(value, 0.0))
+
+
+def _add_source(payload: dict[str, Any], source: object) -> None:
+    values = payload.get("feature_set_versions")
+    if not isinstance(values, set):
+        values = set()
+        payload["feature_set_versions"] = values
+    values.add(str(source or ""))
 
 
 def _snapshot_dedupe_key(payload: dict[str, Any]) -> tuple[str, ...]:
@@ -148,7 +177,7 @@ def generate_stock_selection_factor_governance(
 
     files = sorted(history_dir.glob("*.json")) if history_dir.exists() else []
     if not files:
-        payload = {
+        missing_payload: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "generated_at": _utc_now_iso(),
             "status": "missing_stock_selection_quality_history",
@@ -165,10 +194,10 @@ def generate_stock_selection_factor_governance(
             "detail_rows": [],
         }
         if write:
-            _safe_write_json(out_last, payload)
+            _safe_write_json(out_last, missing_payload)
             stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            _safe_write_json(out_hist_dir / f"unknown__{stamp}.json", payload)
-        return payload
+            _safe_write_json(out_hist_dir / f"unknown__{stamp}.json", missing_payload)
+        return missing_payload
 
     snapshots, invalid_file_count = _build_deduped_snapshots(files)
     latest_as_of_date = ""
@@ -176,26 +205,22 @@ def generate_stock_selection_factor_governance(
     registry_cache: dict[str, dict[str, dict[str, Any]]] = {}
     feature_group_snapshot_count = 0
 
-    for payload in snapshots:
-        feature_set_version = str(payload.get("feature_set_version") or "")
+    for snapshot_payload in snapshots:
+        feature_set_version = str(snapshot_payload.get("feature_set_version") or "")
         if feature_set_version and feature_set_version not in registry_cache:
             registry_cache[feature_set_version] = _registry_by_group(feature_set_version)
-        by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+        by_trader = _dict_or_empty(snapshot_payload.get("by_trader"))
         snapshot_has_feature_groups = False
         for trader_type, trader_payload in by_trader.items():
             if not isinstance(trader_payload, dict):
                 continue
-            feature_group_map = (
-                trader_payload.get("feature_group_ic_by_horizon")
-                if isinstance(trader_payload.get("feature_group_ic_by_horizon"), dict)
-                else {}
-            )
+            feature_group_map = _dict_or_empty(trader_payload.get("feature_group_ic_by_horizon"))
             for horizon_key, group_payload in feature_group_map.items():
                 if not isinstance(group_payload, dict) or not group_payload:
                     continue
                 snapshot_has_feature_groups = True
-                latest_as_of_date = max(latest_as_of_date, str(payload.get("as_of_date") or ""))
-                for group_name, summary in group_payload.items():
+                latest_as_of_date = max(latest_as_of_date, str(snapshot_payload.get("as_of_date") or ""))
+                for group_name, summary in _dict_or_empty(group_payload).items():
                     if not isinstance(summary, dict):
                         continue
                     detail_key = (str(group_name), str(trader_type), str(horizon_key))
@@ -219,18 +244,18 @@ def generate_stock_selection_factor_governance(
                         },
                     )
                     current["snapshot_count"] = int(current["snapshot_count"]) + 1
-                    current["rank_ic_values"].append(float(summary.get("rank_ic_mean") or 0.0))
-                    current["ic_ir_values"].append(float(summary.get("ic_ir") or 0.0))
-                    current["positive_rate_values"].append(float(summary.get("positive_rate") or 0.0))
+                    _append_float_metric(current, "rank_ic_values", summary.get("rank_ic_mean"))
+                    _append_float_metric(current, "ic_ir_values", summary.get("ic_ir"))
+                    _append_float_metric(current, "positive_rate_values", summary.get("positive_rate"))
                     current["feature_count_values"].append(int(summary.get("feature_count") or 0))
-                    as_of_date = str(payload.get("as_of_date") or "")
+                    as_of_date = str(snapshot_payload.get("as_of_date") or "")
                     if as_of_date >= str(current["latest_as_of_date"] or ""):
                         current["latest_as_of_date"] = as_of_date
-                        current["latest_rank_ic_mean"] = float(summary.get("rank_ic_mean") or 0.0)
-                        current["latest_ic_ir"] = float(summary.get("ic_ir") or 0.0)
-                        current["latest_positive_rate"] = float(summary.get("positive_rate") or 0.0)
+                        current["latest_rank_ic_mean"] = _float_or_default(summary.get("rank_ic_mean"), 0.0)
+                        current["latest_ic_ir"] = _float_or_default(summary.get("ic_ir"), 0.0)
+                        current["latest_positive_rate"] = _float_or_default(summary.get("positive_rate"), 0.0)
                         current["latest_feature_count"] = int(summary.get("feature_count") or 0)
-                    current["feature_set_versions"].add(feature_set_version)
+                    _add_source(current, feature_set_version)
         if snapshot_has_feature_groups:
             feature_group_snapshot_count += 1
 
@@ -352,7 +377,7 @@ def generate_stock_selection_factor_governance(
         raw_target_regime = regime_hint.get("target_regime")
         if isinstance(raw_target_regime, dict):
             target_regime = raw_target_regime
-    payload = {
+    payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok" if detail_rows else "no_feature_group_observations",
