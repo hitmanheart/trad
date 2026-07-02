@@ -10,7 +10,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import pandas as pd
 
@@ -20,12 +20,77 @@ LOW_VOL_SHADOW_RESEARCH_HISTORY_DIR_NAME = "market_env_low_volatility_shadow_can
 
 
 def _safe_float(value: object) -> float | None:
+    if value is None:
+        return None
+    if not isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+        return None
     try:
-        if value is None or pd.isna(value):
-            return None
-        return float(value)
+        parsed = float(value)
     except (TypeError, ValueError):
         return None
+    if pd.isna(parsed):
+        return None
+    return parsed
+
+
+def _safe_int(value: object, default: int = 0) -> int:
+    if value is None:
+        return int(default)
+    if not isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+        return int(default)
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return int(default)
+    if pd.isna(parsed):
+        return int(default)
+    return int(parsed)
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _dict_list(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [dict(item) for item in value if isinstance(item, dict)]
+
+
+def _series_or_empty(frame: pd.DataFrame, column: str) -> pd.Series:
+    if column in frame.columns:
+        return frame[column]
+    return pd.Series(dtype="object")
+
+
+def _numeric_series(frame: pd.DataFrame, column: str) -> pd.Series:
+    return pd.to_numeric(_series_or_empty(frame, column), errors="coerce")
+
+
+def _timestamp_date_text(value: object) -> str:
+    if value is None:
+        return ""
+    timestamp_value: str | datetime | float | int
+    if isinstance(value, bytes | bytearray):
+        try:
+            timestamp_value = bytes(value).decode("utf-8")
+        except UnicodeDecodeError:
+            return ""
+    elif isinstance(value, str | datetime):
+        timestamp_value = value
+    elif isinstance(value, SupportsFloat | SupportsIndex):
+        try:
+            timestamp_value = float(value)
+        except (TypeError, ValueError):
+            return ""
+    else:
+        return ""
+    try:
+        if pd.isna(timestamp_value):
+            return ""
+        return str(pd.Timestamp(timestamp_value).date())
+    except (TypeError, ValueError):
+        return ""
 
 
 def _utc_now_iso() -> str:
@@ -48,7 +113,7 @@ def _shadow_candidate_rows_to_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame()
     frame = pd.DataFrame(rows)
-    frame["trade_date"] = pd.to_datetime(frame.get("trade_date"), errors="coerce")
+    frame["trade_date"] = pd.to_datetime(_series_or_empty(frame, "trade_date"), errors="coerce")
     for column in (
         "future_5d_return_validation_only",
         "future_20d_return_validation_only",
@@ -116,15 +181,10 @@ def _build_annual_stability_and_representative_case_review(
     for year_row in calendar_year_rows:
         if not isinstance(year_row, dict):
             continue
-        metrics = (
-            year_row.get("candidate_metrics")
-            if isinstance(year_row.get("candidate_metrics"), list)
-            else []
-        )
+        metrics = _dict_list(year_row.get("candidate_metrics"))
         metric_by_label = {
             str(item.get("shadow_candidate_label") or ""): item
             for item in metrics
-            if isinstance(item, dict)
         }
         true_metric = metric_by_label.get("true_low_volatility_readonly_candidate", {})
         boundary_metric = metric_by_label.get(
@@ -208,15 +268,11 @@ def _build_annual_stability_and_representative_case_review(
                 ),
             }
         )
-    verdict_conditions = (
-        validation_verdict.get("support_conditions")
-        if isinstance(validation_verdict.get("support_conditions"), list)
-        else []
-    )
+    verdict_conditions = _dict_list(validation_verdict.get("support_conditions"))
     failed_conditions = [
         item
         for item in verdict_conditions
-        if isinstance(item, dict) and str(item.get("current_status") or "") == "fail"
+        if str(item.get("current_status") or "") == "fail"
     ]
     return {
         "review_version": "low_volatility_shadow_annual_case_review_v1",
@@ -272,8 +328,8 @@ def _summarize_failure_year_label_slice(frame: pd.DataFrame) -> dict[str, Any]:
             "market_volatility_state_distribution": {},
             "reason_code_distribution": {},
         }
-    ret = pd.to_numeric(frame.get("future_20d_return_validation_only"), errors="coerce").dropna()
-    dd = pd.to_numeric(frame.get("future_20d_max_drawdown_validation_only"), errors="coerce").dropna()
+    ret = _numeric_series(frame, "future_20d_return_validation_only").dropna()
+    dd = _numeric_series(frame, "future_20d_max_drawdown_validation_only").dropna()
     return {
         "sample_count": int(len(frame)),
         "future_20d_return_mean": float(ret.mean()) if not ret.empty else None,
@@ -310,19 +366,14 @@ def _sample_failure_rows(frame: pd.DataFrame, *, ascending_return: bool) -> list
     if frame.empty:
         return []
     working = frame.copy()
-    working["_sort_return"] = pd.to_numeric(
-        working.get("future_20d_return_validation_only"),
-        errors="coerce",
-    )
+    working["_sort_return"] = _numeric_series(working, "future_20d_return_validation_only")
     working = working.sort_values("_sort_return", ascending=ascending_return, na_position="last").head(5)
     out: list[dict[str, Any]] = []
     for _, row in working.iterrows():
         out.append(
             {
                 "index_symbol": row.get("index_symbol"),
-                "trade_date": str(pd.Timestamp(row.get("trade_date")).date())
-                if not pd.isna(row.get("trade_date"))
-                else "",
+                "trade_date": _timestamp_date_text(row.get("trade_date")),
                 "shadow_candidate_label": row.get("shadow_candidate_label"),
                 "market_trend_direction": row.get("market_trend_direction"),
                 "market_volatility_state": row.get("market_volatility_state"),
@@ -512,7 +563,7 @@ def _build_boundary_uncertain_repair_context_review(rows: list[dict[str, Any]]) 
         non_repair_dd = _safe_float(non_repair_summary.get("future_20d_max_drawdown_mean"))
         by_period.append(
             {
-                "period": str(int(year)),
+                "period": str(_safe_int(year)),
                 "boundary_uncertain_count": int(len(group)),
                 "repair_context_count": int(len(repair_group)),
                 "repair_context_share": float(len(repair_group) / len(group)) if len(group) else None,
@@ -613,49 +664,23 @@ def _build_boundary_uncertain_repair_context_review(rows: list[dict[str, Any]]) 
 
 
 def build_low_volatility_shadow_candidate_research_payload(report: dict[str, Any]) -> dict[str, Any]:
-    daily = (
-        report.get("low_volatility_shadow_candidate_daily_rows_review")
-        if isinstance(report.get("low_volatility_shadow_candidate_daily_rows_review"), dict)
-        else {}
-    )
-    history = (
-        report.get("low_volatility_shadow_candidate_history_validation_review")
-        if isinstance(report.get("low_volatility_shadow_candidate_history_validation_review"), dict)
-        else {}
-    )
-    rows = daily.get("rows") if isinstance(daily.get("rows"), list) else []
-    validation_verdict = (
-        history.get("validation_verdict")
-        if isinstance(history.get("validation_verdict"), dict)
-        else {}
-    )
-    representative_rows = _representative_low_volatility_shadow_rows(
-        [row for row in rows if isinstance(row, dict)]
-    )
-    calendar_year_rows = (
-        history.get("calendar_year_rows")
-        if isinstance(history.get("calendar_year_rows"), list)
-        else []
-    )
+    daily = _dict_or_empty(report.get("low_volatility_shadow_candidate_daily_rows_review"))
+    history = _dict_or_empty(report.get("low_volatility_shadow_candidate_history_validation_review"))
+    rows = _dict_list(daily.get("rows"))
+    validation_verdict = _dict_or_empty(history.get("validation_verdict"))
+    representative_rows = _representative_low_volatility_shadow_rows(rows)
+    calendar_year_rows = _dict_list(history.get("calendar_year_rows"))
     annual_case_review = _build_annual_stability_and_representative_case_review(
-        calendar_year_rows=[row for row in calendar_year_rows if isinstance(row, dict)],
+        calendar_year_rows=calendar_year_rows,
         representative_rows=representative_rows,
         validation_verdict=validation_verdict,
     )
-    failure_scenarios = (
-        annual_case_review.get("annual_failure_scenarios")
-        if isinstance(annual_case_review.get("annual_failure_scenarios"), list)
-        else []
-    )
+    failure_scenarios = _dict_list(annual_case_review.get("annual_failure_scenarios"))
     annual_failure_rootcause = _build_annual_failure_rootcause_review(
-        rows=[row for row in rows if isinstance(row, dict)],
-        annual_failure_scenarios=[
-            row for row in failure_scenarios if isinstance(row, dict)
-        ],
+        rows=rows,
+        annual_failure_scenarios=failure_scenarios,
     )
-    repair_context_review = _build_boundary_uncertain_repair_context_review(
-        [row for row in rows if isinstance(row, dict)]
-    )
+    repair_context_review = _build_boundary_uncertain_repair_context_review(rows)
     return {
         "research_version": "market_env_low_volatility_shadow_candidate_research_v1",
         "generated_at_utc": _utc_now_iso(),

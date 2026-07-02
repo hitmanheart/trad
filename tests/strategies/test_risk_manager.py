@@ -29,7 +29,7 @@ def test_optimize_risk_params_invalid_market_volatility_falls_back_to_config_sna
     assert out == {"max_position_size": 0.2, "stop_loss_threshold": 0.05}
 
 
-def test_check_stop_loss_take_profit_preserves_current_price_on_bad_asset_params() -> None:
+def test_check_stop_loss_take_profit_retired_shim_preserves_current_price() -> None:
     rm = RiskManager(config={"stop_loss_threshold": 0.05, "take_profit_threshold": 0.1})
     rm.asset_specific_risk["000001.SZ"] = object()
 
@@ -39,12 +39,12 @@ def test_check_stop_loss_take_profit_preserves_current_price_on_bad_asset_params
         current_price=9.2,
     )
 
-    assert signal == "stop_loss"
+    assert signal == "hold"
     assert signal_price == 9.2
 
 
-def test_check_stop_loss_take_profit_holds_when_threshold_config_missing() -> None:
-    rm = RiskManager(config={"max_position_size": 0.2})
+def test_check_stop_loss_take_profit_retired_shim_holds_when_threshold_config_present() -> None:
+    rm = RiskManager(config={"stop_loss_threshold": 0.05, "take_profit_threshold": 0.1})
 
     stop_signal, stop_price = rm.check_stop_loss_take_profit(
         asset_id="000001.SZ",
@@ -63,8 +63,8 @@ def test_check_stop_loss_take_profit_holds_when_threshold_config_missing() -> No
     assert take_price == 11.5
 
 
-def test_check_stop_loss_take_profit_warns_when_thresholds_missing(caplog: pytest.LogCaptureFixture) -> None:
-    rm = RiskManager(config={"max_position_size": 0.2})
+def test_check_stop_loss_take_profit_warns_retired(caplog: pytest.LogCaptureFixture) -> None:
+    rm = RiskManager(config={"stop_loss_threshold": 0.05, "take_profit_threshold": 0.1})
 
     with caplog.at_level("WARNING"):
         signal, _price = rm.check_stop_loss_take_profit(
@@ -74,7 +74,7 @@ def test_check_stop_loss_take_profit_warns_when_thresholds_missing(caplog: pytes
         )
 
     assert signal == "hold"
-    assert "止损止盈阈值缺失或非法，缺失侧不触发动作" in caplog.text
+    assert "RiskManager.check_stop_loss_take_profit 已退役" in caplog.text
 
 
 def test_size_positions_falls_back_to_normalized_original_targets_when_adjustment_errors() -> None:

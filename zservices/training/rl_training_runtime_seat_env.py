@@ -974,17 +974,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         avg_cost: float,
         current_price: float,
     ) -> dict[str, Any]:
-        if str(self._risk_pressure_semantics) != "formal_trading_policy_v1":
-            signal, _ = self._risk_manager.check_stop_loss_take_profit(
-                asset_id=str(symbol),
-                entry_price=float(avg_cost),
-                current_price=float(current_price),
-            )
-            return {
-                "signal": str(signal),
-                "formal_stop_loss": {},
-                "risk_pressure_semantics": str(self._risk_pressure_semantics),
-            }
         formal_stop_loss = _evaluate_trading_policy_stop_loss_signal(
             symbol=str(symbol),
             cost_price=float(avg_cost),

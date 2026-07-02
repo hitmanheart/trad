@@ -120,7 +120,7 @@
   - 先把关键边界写入正式文档
   - 暂不直接改 `risk_manager` 的运行语义，避免把真实业务口径一次改太多
 - `2026-04-04` 第二轮最小落地口径：
-  - `check_stop_loss_take_profit`：继续保留 best-effort，但异常时优先保住 `current_price`，不再把事实价格轻易回成 `0.0`
+  - `check_stop_loss_take_profit`：当时继续保留 best-effort，但异常时优先保住 `current_price`，不再把事实价格轻易回成 `0.0`；该历史业务语义已被 `2026-07-02` 退役口径覆盖
   - `size_positions`：异常时优先回退为"原目标仓位规范化 no-op"，避免空字典让仓位建议像是消失
   - `optimize_risk_params`：异常输入时优先沿用当前 `config` 快照，而不是返回空字典
 - `2026-04-04` 第三轮质量收紧口径：
@@ -129,11 +129,14 @@
   - `_check_risk_limits`：取消装饰器默认降级，改为显式 fail-closed 返回，直接说明是哪类输入/配置非法
 - `2026-04-04` 第四轮质量收紧口径：
   - `optimize_risk_params`：取消装饰器默认降级，仅保留函数内部"非法输入 -> 当前配置快照"的显式语义
-  - `check_stop_loss_take_profit`：取消装饰器默认降级，仅保留函数内部"尽量保住真实价格事实"的 best-effort 语义
+  - `check_stop_loss_take_profit`：当时取消装饰器默认降级，仅保留函数内部"尽量保住真实价格事实"的 best-effort 语义；该历史业务语义已被 `2026-07-02` 退役口径覆盖
   - `size_positions`：取消装饰器默认降级，仅保留函数内部"失败时回退为原目标仓位"的显式 no-op 语义
 - `2026-06-16` 现状复核：
   - 上述 3 个高关注函数当前已按"去外层隐式 fallback、保留函数内显式降级"落地。
   - 本轮只补残余尾差：`optimize_risk_params` 遇到非法 `market_volatility` 时，也应回到当前配置快照，避免把脏输入继续带进正式风控解释。
+- `2026-07-02` RL 止盈止损语义收口：
+  - `check_stop_loss_take_profit` 固定阈值止盈止损已退役为兼容桩，仅保留签名、返回 `hold` 与当前价格，并记录退役告警。
+  - 业务原因：正式 / research 训练风险压力统一走 `TradingPolicy.stop_loss_policy` 的 `formal_trading_policy_v1` 口径；旧固定止盈会干扰赚钱质量与后续判断。
 - `2026-04-04` 第五轮质量收紧口径：
   - `update_risk_parameters`：取消 `LOG_AND_CONTINUE`，非法参数直接报错，避免继续沿用旧阈值却没有明确信号
   - `update_trader_performance`：取消 `LOG_AND_CONTINUE`，因为真实调用方已经有外层 `try/except`，无需再在函数内隐式吞错
@@ -166,14 +169,14 @@
 - 业务判断：
   - 这 3 处可以取消默认降级，原因是它们调用面集中、都属于正式风控判断，继续保留"像是真的 fallback"比直接失败更危险
   - 取消的不是"所有错误都抛异常到最外层"，而是取消"装饰器把异常偷偷变成固定默认值"；正式链路改为显式失败、显式原因，更利于保业务质量
-  - 对 `optimize_risk_params / check_stop_loss_take_profit / size_positions`，当前更合适的做法是"去掉外层隐式 fallback，保留函数内部显式降级"，因为这些函数仍承担计划/训练辅助职责；这样既不伪装结果，也不粗暴掐断主链
+  - 对 `optimize_risk_params / size_positions`，当前更合适的做法是"去掉外层隐式 fallback，保留函数内部显式降级"，因为这些函数仍承担计划/训练辅助职责；这样既不伪装结果，也不粗暴掐断主链
+  - `check_stop_loss_take_profit` 不再承担计划/训练辅助止盈止损职责；旧函数仅作兼容桩，避免旧固定阈值误触发业务信号
   - 对剩余 `LOG_AND_CONTINUE`，当前更合适的做法是"把隐式吞错移到更靠外、已经有上下文的调用方"，不要在风控更新函数内部悄悄失败
   - 对外围调用方也要分层：正式计划入口不应在局部悄悄跳过风险步骤；训练 runtime 可以保留最外层保护，但必须把失败事实显式暴露出来
   - 对 runtime 内部辅助链路，当前更合适的做法是"保留一层训练保护，但把失败事实挂到 env/info 上"，避免训练数据看起来正常、实际风控状态已经失真
 - 后续若继续治理，优先顺序建议：
-  - 第一优先：复核 `check_stop_loss_take_profit` 的降级语义是否要从 `hold` 改成更保守的可解释口径
-  - 第二优先：复核 `_update_portfolio_risk_score` 的固定 `0.5` 是否应替换成显式失败事实
-  - 第三优先：复核 `size_positions` / `optimize_risk_params` 的空结果是否需要更强的调用方保护
+  - 第一优先：复核 `_update_portfolio_risk_score` 的固定 `0.5` 是否应替换成显式失败事实
+  - 第二优先：复核 `size_positions` / `optimize_risk_params` 的空结果是否需要更强的调用方保护
 
 ## 5）本轮代码修订契约
 

@@ -651,23 +651,22 @@ def test_seat_portfolio_env_build_state_reuses_symbol_runtime_view_within_single
     sellable_counter = {"count": 0}
     risk_counter = {"count": 0}
     original_get_sellable_shares = env._get_sellable_shares
-    original_risk_check = env._risk_manager.check_stop_loss_take_profit
 
     def _wrapped_get_sellable_shares(*args, **kwargs):
         sellable_counter["count"] += 1
         return original_get_sellable_shares(*args, **kwargs)
 
-    def _wrapped_risk_check(*args, **kwargs):
+    def _unexpected_risk_check(*_args, **_kwargs):
         risk_counter["count"] += 1
-        return original_risk_check(*args, **kwargs)
+        return "hold", None
 
     monkeypatch.setattr(env, "_get_sellable_shares", _wrapped_get_sellable_shares)
-    monkeypatch.setattr(env._risk_manager, "check_stop_loss_take_profit", _wrapped_risk_check)
+    monkeypatch.setattr(env._risk_manager, "check_stop_loss_take_profit", _unexpected_risk_check)
 
     env._build_state()
 
     assert sellable_counter["count"] == 1
-    assert risk_counter["count"] == 1
+    assert risk_counter["count"] == 0
 
 
 def test_seat_portfolio_env_supports_multi_asset_observation_and_actions() -> None:
@@ -1009,7 +1008,7 @@ def test_seat_portfolio_env_formal_risk_pressure_uses_trading_policy_stop_loss_t
     assert str((formal_stop_loss or {}).get("severity") or "") == "mild"
 
 
-def test_seat_portfolio_env_legacy_risk_pressure_keeps_fixed_threshold() -> None:
+def test_seat_portfolio_env_legacy_risk_pressure_alias_is_retired_to_formal() -> None:
     import numpy as np
 
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
@@ -1029,7 +1028,6 @@ def test_seat_portfolio_env_legacy_risk_pressure_keeps_fixed_threshold() -> None
         enable_sector_features=False,
         enable_cyq_features=False,
         risk_pressure_reward_scale=1.0,
-        risk_pressure_semantics="risk_manager_fixed_threshold_v1",
     )
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
 
@@ -1038,8 +1036,8 @@ def test_seat_portfolio_env_legacy_risk_pressure_keeps_fixed_threshold() -> None
     risk_pressure = info2.get("risk_pressure_summary") if isinstance(info2, dict) else {}
     per_symbol = (risk_pressure or {}).get("per_symbol") if isinstance(risk_pressure, dict) else {}
     row = (per_symbol or {}).get("000001.SZ") if isinstance(per_symbol, dict) else {}
-    assert str((risk_pressure or {}).get("risk_pressure_semantics") or "") == "risk_manager_fixed_threshold_v1"
-    assert str(row.get("signal") or "") == "hold"
+    assert str((risk_pressure or {}).get("risk_pressure_semantics") or "") == "formal_trading_policy_v1"
+    assert str(row.get("signal") or "") == "stop_loss"
 
 
 def test_seat_portfolio_env_default_risk_pressure_semantics_is_formal() -> None:
@@ -1092,17 +1090,19 @@ def test_seat_portfolio_env_formal_semantics_suppresses_legacy_take_profit_press
         risk_pressure_semantics="formal_trading_policy_v1",
     )
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
-    env._positions = {"000001.SZ": 100.0}
-    env._avg_costs = {"000001.SZ": 10.0}
+    env.apply_live_runtime_state(
+        balance_cash=8_800.0,
+        positions={"000001.SZ": 100.0},
+        avg_costs={"000001.SZ": 10.0},
+        purchase_dates={"000001.SZ": [(pd.Timestamp("2025-01-01"), 100.0)]},
+        current_step=0,
+    )
 
-    obs = env._build_state()
-
-    seat_summary_count = 13
-    slot_context = obs[-(seat_summary_count + 7):-seat_summary_count]
-    assert float(slot_context[2] or 0.0) > 0.0
-    assert float(slot_context[3] or 0.0) == 0.0
-    assert float(slot_context[4] or 0.0) == 0.0
-    assert float(slot_context[6] or 0.0) == 0.0
+    symbol_views = env._collect_state_symbol_views(current_step=int(env._current_step), for_trade=False)
+    view = dict(symbol_views[0])
+    assert float(view.get("pnl_ratio") or 0.0) > 0.0
+    assert str(view.get("signal") or "") == "hold"
+    assert float(view.get("take_profit_progress_ratio") or 0.0) == 0.0
 
 
 def test_seat_portfolio_env_sell_priority_uses_formal_stop_loss_semantics() -> None:
@@ -1810,7 +1810,7 @@ def test_seat_portfolio_env_rewards_de_risking_under_stop_loss_pressure() -> Non
     assert float(reward2) > -1.0
 
 
-def test_seat_portfolio_env_prioritizes_stop_loss_sell_before_take_profit_sell() -> None:
+def test_seat_portfolio_env_retired_legacy_alias_prioritizes_formal_stop_loss_before_rebalance() -> None:
     import numpy as np
 
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
@@ -1861,6 +1861,7 @@ def test_seat_portfolio_env_prioritizes_stop_loss_sell_before_take_profit_sell()
         enable_fundamental=False,
         enable_sector_features=False,
         enable_cyq_features=False,
+        risk_pressure_semantics="risk_manager_fixed_threshold_v1",
     )
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ", "000002.SZ"]})
     env._positions = {"000001.SZ": 100.0, "000002.SZ": 100.0}
@@ -1878,7 +1879,9 @@ def test_seat_portfolio_env_prioritizes_stop_loss_sell_before_take_profit_sell()
     summary = info.get("sell_priority_summary") if isinstance(info, dict) else {}
     assert isinstance(summary, dict)
     assert list(summary.get("ordered_symbols") or [])[:2] == ["000001.SZ", "000002.SZ"]
-    assert list(summary.get("ordered_signals") or [])[:2] == ["stop_loss", "take_profit"]
+    assert list(summary.get("ordered_signals") or [])[:2] == ["stop_loss", "hold"]
+    risk_pressure = info.get("risk_pressure_summary") if isinstance(info, dict) else {}
+    assert str((risk_pressure or {}).get("risk_pressure_semantics") or "") == "formal_trading_policy_v1"
 
 
 def test_seat_portfolio_env_reports_sell_execution_summary_and_episode_metrics() -> None:
@@ -1950,19 +1953,21 @@ def test_seat_portfolio_env_reports_sell_execution_summary_and_episode_metrics()
     assert int(summary.get("sell_trade_count") or 0) == 2
     by_signal = summary.get("by_signal") if isinstance(summary.get("by_signal"), dict) else {}
     assert int(by_signal.get("stop_loss") or 0) == 1
-    assert int(by_signal.get("take_profit") or 0) == 1
-    assert int(by_signal.get("rebalance") or 0) == 0
+    assert int(by_signal.get("take_profit") or 0) == 0
+    assert int(by_signal.get("rebalance") or 0) == 1
     assert float(summary.get("stop_loss_realized_pnl_ratio_mean") or 0.0) < 0.0
-    assert float(summary.get("take_profit_realized_pnl_ratio_mean") or 0.0) > 0.0
+    assert summary.get("take_profit_realized_pnl_ratio_mean") is None
+    assert float(summary.get("rebalance_realized_pnl_ratio_mean") or 0.0) > 0.0
 
     episode_metrics = info.get("episode_metrics") if isinstance(info, dict) else {}
     assert isinstance(episode_metrics, dict)
     assert int(episode_metrics.get("sell_trade_count") or 0) == 2
     assert int(episode_metrics.get("sell_stop_loss_count") or 0) == 1
-    assert int(episode_metrics.get("sell_take_profit_count") or 0) == 1
-    assert int(episode_metrics.get("sell_rebalance_count") or 0) == 0
+    assert int(episode_metrics.get("sell_take_profit_count") or 0) == 0
+    assert int(episode_metrics.get("sell_rebalance_count") or 0) == 1
     assert float(episode_metrics.get("sell_stop_loss_realized_pnl_ratio_mean") or 0.0) < 0.0
-    assert float(episode_metrics.get("sell_take_profit_realized_pnl_ratio_mean") or 0.0) > 0.0
+    assert episode_metrics.get("sell_take_profit_realized_pnl_ratio_mean") is None
+    assert float(episode_metrics.get("sell_rebalance_realized_pnl_ratio_mean") or 0.0) > 0.0
     assert float(episode_metrics.get("avg_holding_period") or 0.0) > 0.0
     assert int(episode_metrics.get("position_holding_days_sample_count") or 0) >= 2
     daily_path = episode_metrics.get("daily_profitability_after_fee_path")
@@ -1971,15 +1976,12 @@ def test_seat_portfolio_env_reports_sell_execution_summary_and_episode_metrics()
     risk_response = info.get("risk_response_summary") if isinstance(info, dict) else {}
     by_signal_response = risk_response.get("by_signal") if isinstance(risk_response, dict) else {}
     stop_loss_response = by_signal_response.get("stop_loss") if isinstance(by_signal_response, dict) else {}
-    take_profit_response = by_signal_response.get("take_profit") if isinstance(by_signal_response, dict) else {}
     assert int((stop_loss_response or {}).get("seen_count") or 0) == 1
     assert int((stop_loss_response or {}).get("de_risking_count") or 0) == 1
-    assert int((take_profit_response or {}).get("seen_count") or 0) == 1
-    assert int((take_profit_response or {}).get("de_risking_count") or 0) == 1
     episode_risk_response = episode_metrics.get("risk_response_summary") if isinstance(episode_metrics, dict) else {}
     episode_by_signal_response = episode_risk_response.get("by_signal") if isinstance(episode_risk_response, dict) else {}
     assert int(((episode_by_signal_response.get("stop_loss") if isinstance(episode_by_signal_response, dict) else {}) or {}).get("seen_count") or 0) == 1
-    assert int(((episode_by_signal_response.get("take_profit") if isinstance(episode_by_signal_response, dict) else {}) or {}).get("seen_count") or 0) == 1
+    assert int(((episode_by_signal_response.get("take_profit") if isinstance(episode_by_signal_response, dict) else {}) or {}).get("seen_count") or 0) == 0
 
 
 def test_seat_portfolio_env_reports_adding_risk_when_buying_under_stop_loss_pressure() -> None:

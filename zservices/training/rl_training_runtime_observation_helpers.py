@@ -107,11 +107,7 @@ def build_slot_position_context_features(
         elif str(resolved_signal or "").strip():
             signal = str(resolved_signal or "hold")
         if not signal:
-            signal, _ = risk_manager.check_stop_loss_take_profit(
-                asset_id=str(sym),
-                entry_price=float(avg_cost),
-                current_price=float(current_price),
-            )
+            signal = "hold"
         env_risk_params = dict(getattr(env, "risk_params", {}) or {})
         stop_loss_threshold = resolve_symbol_risk_threshold_fn(
             symbol=str(sym),

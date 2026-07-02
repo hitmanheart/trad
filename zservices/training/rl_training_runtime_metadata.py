@@ -851,12 +851,7 @@ def _initialize_reward_and_state_effective_metadata(
         safe_float_fn(meta.get("risk_pressure_reward_scale"), risk_pressure_reward_scale_default),
     )
     risk_pressure_semantics_raw = str(meta.get("risk_pressure_semantics") or "").strip()
-    risk_pressure_semantics_eff = (
-        "risk_manager_fixed_threshold_v1"
-        if risk_pressure_semantics_raw.lower()
-        in {"risk_manager_fixed_threshold_v1", "legacy", "fixed_threshold", "risk_manager"}
-        else "formal_trading_policy_v1"
-    )
+    risk_pressure_semantics_eff = "formal_trading_policy_v1"
     if preferred_holding_count_min_eff is None and preferred_holding_count_max_eff is None:
         holding_count_penalty_coef_eff = 0.0
         meta["holding_count_penalty_status"] = "inactive_missing_preferred_band"

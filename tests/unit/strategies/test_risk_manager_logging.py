@@ -69,13 +69,13 @@ def test_risk_manager_audit_portfolio_and_stop_logging(
 
     caplog.clear()
     stop_signal, _ = rm.check_stop_loss_take_profit("AAA", entry_price=10.0, current_price=9.0)
-    assert stop_signal == "stop_loss"
-    assert "资产 AAA 触发止损: 入场价 10.0, 当前价 9.0, 变动 -0.1000" in caplog.text
+    assert stop_signal == "hold"
+    assert "RiskManager.check_stop_loss_take_profit 已退役" in caplog.text
 
     caplog.clear()
     take_signal, _ = rm.check_stop_loss_take_profit("AAA", entry_price=10.0, current_price=11.5)
-    assert take_signal == "take_profit"
-    assert "资产 AAA 触发止盈: 入场价 10.0, 当前价 11.5, 变动 0.1500" in caplog.text
+    assert take_signal == "hold"
+    assert "RiskManager.check_stop_loss_take_profit 已退役" in caplog.text
 
 
 def test_risk_manager_hard_limit_eval_and_cash_logging(

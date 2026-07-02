@@ -552,78 +552,16 @@ class RiskManager:
         entry_price: float,
         current_price: float,
     ) -> tuple[str, float]:
-        """检查止损止盈"""
+        """Retired fixed-threshold stop-loss/take-profit compatibility shim."""
         try:
             safe_current_price = float(current_price)
         except (TypeError, ValueError, OverflowError):
             safe_current_price = 0.0
 
-        try:
-            safe_entry_price = float(entry_price)
-        except (TypeError, ValueError, OverflowError):
-            self.logger.warning("止损止盈检查收到非法入场价，保持 hold")
-            return "hold", safe_current_price
-
-        if safe_entry_price <= 0 or safe_current_price <= 0:
-            return "hold", safe_current_price
-
-        price_change = (safe_current_price - safe_entry_price) / safe_entry_price
-
-        try:
-            raw_asset_params = self.asset_specific_risk.get(asset_id, {})
-            asset_params = raw_asset_params if isinstance(raw_asset_params, dict) else {}
-        except (AttributeError, TypeError):
-            asset_params = {}
-
-        stop_loss_threshold: float | None = None
-        try:
-            stop_loss_raw = asset_params.get("stop_loss_threshold")
-            if stop_loss_raw is None:
-                raw_config = self.config if isinstance(self.config, dict) else {}
-                stop_loss_raw = raw_config.get("stop_loss_threshold")
-            if stop_loss_raw is not None:
-                stop_loss_threshold = float(stop_loss_raw)
-        except (TypeError, ValueError, OverflowError):
-            stop_loss_threshold = None
-
-        take_profit_threshold: float | None = None
-        try:
-            take_profit_raw = asset_params.get("take_profit_threshold")
-            if take_profit_raw is None:
-                raw_config = self.config if isinstance(self.config, dict) else {}
-                take_profit_raw = raw_config.get("take_profit_threshold")
-            if take_profit_raw is not None:
-                take_profit_threshold = float(take_profit_raw)
-        except (TypeError, ValueError, OverflowError):
-            take_profit_threshold = None
-
-        if stop_loss_threshold is None or take_profit_threshold is None:
-            self.logger.warning(
-                "止损止盈阈值缺失或非法，缺失侧不触发动作 asset_id=%s stop_loss_missing=%s take_profit_missing=%s",
-                str(asset_id),
-                stop_loss_threshold is None,
-                take_profit_threshold is None,
-            )
-
-        if stop_loss_threshold is not None and price_change <= -stop_loss_threshold:
-            self.logger.info(
-                "资产 %s 触发止损: 入场价 %s, 当前价 %s, 变动 %.4f",
-                asset_id,
-                safe_entry_price,
-                safe_current_price,
-                price_change,
-            )
-            return "stop_loss", safe_current_price
-        if take_profit_threshold is not None and price_change >= take_profit_threshold:
-            self.logger.info(
-                "资产 %s 触发止盈: 入场价 %s, 当前价 %s, 变动 %.4f",
-                asset_id,
-                safe_entry_price,
-                safe_current_price,
-                price_change,
-            )
-            return "take_profit", safe_current_price
-
+        self.logger.warning(
+            "RiskManager.check_stop_loss_take_profit 已退役，固定阈值止盈止损不再产生交易信号 asset_id=%s",
+            str(asset_id),
+        )
         return "hold", safe_current_price
 
     def get_hard_risk_limits(self, market_data: dict) -> dict:

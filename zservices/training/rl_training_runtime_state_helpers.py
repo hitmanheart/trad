@@ -84,11 +84,7 @@ def collect_state_symbol_views(
             elif str(resolved_signal or "").strip():
                 signal = str(resolved_signal or "hold")
             else:
-                signal, _signal_price = risk_manager.check_stop_loss_take_profit(
-                    asset_id=str(sym),
-                    entry_price=float(avg_cost),
-                    current_price=float(current_price),
-                )
+                signal = "hold"
             pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost))
             env_risk_params = dict(getattr(env, "risk_params", {}) or {})
             stop_loss_threshold = resolve_symbol_risk_threshold_fn(

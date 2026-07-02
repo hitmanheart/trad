@@ -8,14 +8,13 @@ from __future__ import annotations
 
 from typing import Any
 
-RISK_PRESSURE_SEMANTICS_LEGACY = "risk_manager_fixed_threshold_v1"
 RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY = "formal_trading_policy_v1"
 
 
 def normalize_risk_pressure_semantics(value: object) -> str:
     text = str(value or "").strip().lower()
     if text in {"risk_manager_fixed_threshold_v1", "legacy", "fixed_threshold", "risk_manager"}:
-        return RISK_PRESSURE_SEMANTICS_LEGACY
+        return RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY
     if text in {
         "",
         "formal_trading_policy_v1",
@@ -43,6 +42,7 @@ def build_risk_pressure_summary(
     get_close_series_fn: Any | None = None,
     get_market_env_label_fn: Any | None = None,
 ) -> tuple[dict[str, Any], float]:
+    del risk_manager  # retired compatibility parameter; old fixed-threshold signals must not be used.
     semantics = normalize_risk_pressure_semantics(risk_pressure_semantics)
     per_symbol: dict[str, Any] = {}
     stop_loss_count = 0
@@ -58,7 +58,7 @@ def build_risk_pressure_summary(
         if current_price <= 0.0:
             continue
         formal_stop_loss: dict[str, Any] = {}
-        if semantics == RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY and callable(evaluate_stop_loss_signal_fn):
+        if callable(evaluate_stop_loss_signal_fn):
             closes = (
                 get_close_series_fn(env=env, current_step=int(current_step), for_trade=True, lookback_days=60)
                 if callable(get_close_series_fn)
@@ -80,11 +80,7 @@ def build_risk_pressure_summary(
             )
             signal = "stop_loss" if str(formal_stop_loss.get("signal") or "") == "stop_loss" else "hold"
         else:
-            signal, _signal_price = risk_manager.check_stop_loss_take_profit(
-                asset_id=str(sym),
-                entry_price=float(avg_cost),
-                current_price=float(current_price),
-            )
+            signal = "hold"
         pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost)) if avg_cost > 0.0 else 0.0
         action_plan = dict(slot_action_plans[slot_idx] or {}) if slot_idx < len(slot_action_plans) else {}
         slot_kind = str(action_plan.get("slot_action_kind") or "hold")
