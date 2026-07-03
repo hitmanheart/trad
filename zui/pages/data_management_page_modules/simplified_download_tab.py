@@ -783,7 +783,10 @@ def render_simplified_download_tab() -> None:
             else:
                 # fail-fast(显式)：若 WebService 发生错误，history 会包含 status=error 记录
                 if any(r.get("status") == "error" for r in history):
-                    first_err = next((r for r in history if r.get("status") == "error"), {})
+                    first_err: dict[str, object] = next(
+                        (r for r in history if r.get("status") == "error"),
+                        {},
+                    )
                     if first_err.get("error"):
                         st.error(f"❌ 获取下载历史失败: {first_err.get('error')}")
                 for record in history:

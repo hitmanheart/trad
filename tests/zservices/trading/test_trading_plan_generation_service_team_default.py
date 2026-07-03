@@ -28,9 +28,10 @@ def _write_stock_selection_snapshot(
     path: Path,
     by_trader: dict[str, tuple[list[str], list[float]]],
 ) -> None:
-    snapshot = {"stock_selection_by_trader": {}}
+    stock_selection_by_trader: dict[str, dict[str, object]] = {}
+    snapshot: dict[str, object] = {"stock_selection_by_trader": stock_selection_by_trader}
     for trader_type, (symbols, scores) in by_trader.items():
-        snapshot["stock_selection_by_trader"][trader_type] = {
+        stock_selection_by_trader[trader_type] = {
             "selected_symbols": list(symbols),
             "scores": list(scores),
         }

@@ -11,8 +11,7 @@ from pathlib import Path
 
 SCAN_ROOTS = ("zinfra", "zservices", "zcore", "strategies")
 
-ALLOWED_GLOBAL_DECLARATIONS = {
-}
+ALLOWED_GLOBAL_DECLARATIONS: set[tuple[str, str]] = set()
 
 ALLOWED_GLOBAL_REASONS = {
     key: "legacy_process_local_singleton_or_lazy_import; must not expand without DI/canonical boundary review"

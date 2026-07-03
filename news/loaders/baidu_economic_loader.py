@@ -5,7 +5,7 @@
 from datetime import datetime
 from typing import Any
 
-import akshare as ak  # type: ignore[import-untyped]
+import akshare as ak
 import pandas as pd
 
 from zinfra.logging.log_config import get_logger

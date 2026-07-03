@@ -126,6 +126,9 @@ class _FakeUdm:
 class _FakeUdmMemberFallback:
     """模拟真实环境：只有"最新 member 快照"可用，按 date_upper 取不到 <= 日期的版本。"""
 
+    def load_sector_index(self) -> pd.DataFrame:
+        return pd.DataFrame()
+
     def load_sector_member(self, date: str | None = None) -> pd.DataFrame:  # noqa: ANN001
         # date != None 时模拟"找不到 <=date 的快照"
         if date is not None:
@@ -155,7 +158,7 @@ class _FakeUdmMemberFallback:
 
 def test_sector_feature_provider_aggregates_stock_sector_features() -> None:
     udm = _FakeUdm()
-    p = SectorFeatureProvider(udm)  # type: ignore[arg-type]
+    p = SectorFeatureProvider(udm)
     p.warmup_day("2026-02-28")
     out = p.get_stock_sector_features(con_code="000001.SZ", trade_date="20260228")
     assert out.sector_count == 2
@@ -173,7 +176,7 @@ def test_sector_feature_provider_aggregates_stock_sector_features() -> None:
 
 def test_sector_feature_provider_can_attach_range_features_to_stock_df(tmp_path: Path) -> None:
     udm = _FakeUdm()
-    p = SectorFeatureProvider(udm, cache_root=tmp_path / "sector_feature_provider_cache_attach")  # type: ignore[arg-type]
+    p = SectorFeatureProvider(udm, cache_root=tmp_path / "sector_feature_provider_cache_attach")
     stock_df = pd.DataFrame(
         [{"open": 1, "high": 1, "low": 1, "close": 1, "volume": 10}, {"open": 1, "high": 1, "low": 1, "close": 1, "volume": 10}],
         index=pd.to_datetime(["2026-02-27", "2026-02-28"]),
@@ -234,7 +237,7 @@ def test_sector_summary_adds_resonance_shadow_fields_without_mutating_legacy_hea
 def test_sector_feature_provider_reuses_cached_summary_and_stock_frames(tmp_path: Path, monkeypatch) -> None:
     udm = _FakeUdm()
     cache_root = tmp_path / "sector_feature_provider_cache"
-    p = SectorFeatureProvider(udm, cache_root=cache_root)  # type: ignore[arg-type]
+    p = SectorFeatureProvider(udm, cache_root=cache_root)
     stock_df = pd.DataFrame(
         [{"open": 1, "high": 1, "low": 1, "close": 1, "volume": 10}, {"open": 1, "high": 1, "low": 1, "close": 1, "volume": 10}],
         index=pd.to_datetime(["2026-02-27", "2026-02-28"]),
@@ -258,7 +261,7 @@ def test_sector_feature_provider_reuses_cached_summary_and_stock_frames(tmp_path
     assert calls["count"] == 1
     pd.testing.assert_frame_equal(out1, out2)
 
-    p2 = SectorFeatureProvider(udm, cache_root=cache_root)  # type: ignore[arg-type]
+    p2 = SectorFeatureProvider(udm, cache_root=cache_root)
     out3 = p2.attach_sector_features_to_stock_df(stock_df=stock_df, con_code="000001.SZ", member_date="20260228")
     assert calls["count"] == 1
     pd.testing.assert_frame_equal(out1, out3)
@@ -267,7 +270,7 @@ def test_sector_feature_provider_reuses_cached_summary_and_stock_frames(tmp_path
 def test_sector_feature_provider_global_summary_reuses_cache(tmp_path: Path, monkeypatch) -> None:
     udm = _FakeUdm()
     cache_root = tmp_path / "sector_feature_provider_cache"
-    p = SectorFeatureProvider(udm, cache_root=cache_root)  # type: ignore[arg-type]
+    p = SectorFeatureProvider(udm, cache_root=cache_root)
 
     original = sector_feature_provider_module._build_sector_summary_frame
     calls = {"count": 0}
@@ -287,7 +290,7 @@ def test_sector_feature_provider_global_summary_reuses_cache(tmp_path: Path, mon
     assert calls["count"] == 1
     pd.testing.assert_frame_equal(out1, out2)
 
-    p2 = SectorFeatureProvider(udm, cache_root=cache_root)  # type: ignore[arg-type]
+    p2 = SectorFeatureProvider(udm, cache_root=cache_root)
     out3 = p2.build_global_sector_summary_feature_frame(start_date="20260227", end_date="20260228", member_date="20260228")
     assert calls["count"] == 1
     pd.testing.assert_frame_equal(out1, out3)
@@ -300,7 +303,7 @@ def test_sector_feature_provider_member_snapshot_missing_does_not_use_latest() -
     """
 
     udm = _FakeUdmMemberFallback()
-    p = SectorFeatureProvider(udm)  # type: ignore[arg-type]
+    p = SectorFeatureProvider(udm)
 
     stock_df = pd.DataFrame(
         [{"open": 1, "high": 1, "low": 1, "close": 1, "volume": 10}],
@@ -316,6 +319,9 @@ def test_sector_feature_provider_member_snapshot_missing_does_not_use_latest() -
 
 class _FakeUdmMemberEarliestAnchor:
     """模拟真实环境：请求日早于本地最早快照，只能锚定到最早版本。"""
+
+    def load_sector_index(self) -> pd.DataFrame:
+        return pd.DataFrame()
 
     def get_sector_member_snapshot_dates(self) -> list[str]:
         return ["20260301", "20260308"]
@@ -351,7 +357,7 @@ class _FakeUdmMemberEarliestAnchor:
 
 def test_sector_feature_provider_does_not_anchor_to_future_earliest_snapshot_for_early_windows() -> None:
     udm = _FakeUdmMemberEarliestAnchor()
-    p = SectorFeatureProvider(udm)  # type: ignore[arg-type]
+    p = SectorFeatureProvider(udm)
 
     stock_df = pd.DataFrame(
         [{"open": 1, "high": 1, "low": 1, "close": 1, "volume": 10}],

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any, cast
 
 import pytest
 
@@ -16,7 +17,7 @@ from strategies.risk.risk_manager import RiskManager
 def test_optimize_risk_params_invalid_input_falls_back_to_config_snapshot() -> None:
     rm = RiskManager(config={"max_position_size": 0.2, "stop_loss_threshold": 0.05})
 
-    out = rm.optimize_risk_params(None)  # type: ignore[arg-type]
+    out = rm.optimize_risk_params(cast(Any, None))
 
     assert out == {"max_position_size": 0.2, "stop_loss_threshold": 0.05}
 
@@ -35,13 +36,15 @@ def test_check_stop_loss_take_profit_api_is_retired() -> None:
     assert not hasattr(rm, "check_stop_loss_take_profit")
 
 
-def test_size_positions_falls_back_to_normalized_original_targets_when_adjustment_errors() -> None:
+def test_size_positions_falls_back_to_normalized_original_targets_when_adjustment_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rm = RiskManager(config={"max_position_size": 0.2})
 
     def boom(*args, **kwargs):
         raise RuntimeError("boom")
 
-    rm._calculate_adjusted_position = boom  # type: ignore[method-assign]
+    monkeypatch.setattr(rm, "_calculate_adjusted_position", boom)
 
     targets: dict[str, object] = {"000001.SZ": "0.1", "600000.SH": 0.2}
     out = rm.size_positions(targets, available_cash=100000.0)
@@ -62,7 +65,7 @@ def test_size_positions_invalid_cash_returns_zeroed_normalized_positions() -> No
     rm = RiskManager(config={"max_position_size": 0.2})
 
     targets: dict[str, object] = {"000001.SZ": "0.1", "bad": object()}
-    out = rm.size_positions(targets, available_cash="bad")  # type: ignore[arg-type]
+    out = rm.size_positions(targets, available_cash=cast(Any, "bad"))
 
     assert out == {"000001.SZ": 0.0, "bad": 0.0}
 
@@ -150,7 +153,7 @@ def test_check_portfolio_risk_limits_fail_closed_on_nonfinite_asset_value() -> N
 def test_check_risk_limits_fail_closed_on_invalid_position_input() -> None:
     rm = RiskManager(config={"max_position_size": 0.2})
 
-    ok, message = rm._check_risk_limits("000001.SZ", object())  # type: ignore[arg-type]
+    ok, message = rm._check_risk_limits("000001.SZ", cast(Any, object()))
 
     assert ok is False
     assert "非法仓位输入" in message
@@ -179,7 +182,7 @@ def test_update_risk_parameters_raises_on_invalid_payload() -> None:
     rm = RiskManager(config={"max_position_size": 0.2})
 
     with pytest.raises(RiskException):
-        rm.update_risk_parameters("bad")  # type: ignore[arg-type]
+        rm.update_risk_parameters(cast(Any, "bad"))
 
 
 def test_update_trader_performance_raises_on_missing_required_fields() -> None:
@@ -212,11 +215,11 @@ def test_set_asset_specific_risk_raises_on_invalid_payload() -> None:
     rm = RiskManager(config={"max_position_size": 0.2})
 
     with pytest.raises(RiskException):
-        rm.set_asset_specific_risk("000001.SZ", "bad")  # type: ignore[arg-type]
+        rm.set_asset_specific_risk("000001.SZ", cast(Any, "bad"))
 
 
 def test_set_expected_return_raises_on_invalid_payload() -> None:
     rm = RiskManager(config={"max_position_size": 0.2})
 
     with pytest.raises(RiskException):
-        rm.set_expected_return("000001.SZ", "bad")  # type: ignore[arg-type]
+        rm.set_expected_return("000001.SZ", cast(Any, "bad"))

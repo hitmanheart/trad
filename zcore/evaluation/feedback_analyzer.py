@@ -81,7 +81,7 @@ class FeedbackAnalyzer:
         if logs is None:
             logs = self.load_logs()
 
-        cycles = {}
+        cycles: dict[str, dict[str, Any]] = {}
         for log in logs:
             current_trace_id = log.get("trace_id")
             event = log.get("event")
@@ -118,7 +118,7 @@ class FeedbackAnalyzer:
         if logs is None:
             logs = self.load_logs()
 
-        decisions = {}
+        decisions: dict[str, list[dict[str, Any]]] = {}
         for log in logs:
             if log.get("stage") == "gate_decision":
                 current_trace_id = log.get("trace_id")
@@ -151,7 +151,7 @@ class FeedbackAnalyzer:
         if logs is None:
             logs = self.load_logs()
 
-        cycles = {}
+        cycles: dict[str, dict[str, Any]] = {}
         fusion_events = [
             "fusion_started",
             "strategy_decision_received",

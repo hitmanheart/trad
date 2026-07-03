@@ -65,34 +65,51 @@ class _SelectorStub(StockSelector):
 
 def test_build_trend_lane_score_row_logging_branches(
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     selector = _SelectorStub(["AAA"])
 
     caplog.set_level(logging.DEBUG)
-    selector._fundamental_filter = lambda symbol, **kwargs: {  # type: ignore[method-assign]
-        "scores": {"growth": 60},
-        "comprehensive_score": 80.0,
-        "rating": "A",
-    }
+    monkeypatch.setattr(
+        selector,
+        "_fundamental_filter",
+        lambda symbol, **kwargs: {
+            "scores": {"growth": 60},
+            "comprehensive_score": 80.0,
+            "rating": "A",
+        },
+    )
     assert selector._select_trend_stocks({}, trace_id="trace-low-growth") == []
     assert "[AAA] 成长性不足 - 成长评分:60.0 (要求>70) [trace_id=trace-low-growth]" in caplog.text
 
     caplog.clear()
-    selector._fundamental_filter = lambda symbol, **kwargs: {  # type: ignore[method-assign]
-        "scores": {"growth": 85},
-        "comprehensive_score": 80.0,
-        "rating": "A",
-    }
-    selector._get_basic_technical_indicators = lambda symbol: {  # type: ignore[method-assign]
-        "rsi": 80.0,
-        "macd_signal": -1.0,
-        "ma_trend": "down",
-    }
+    monkeypatch.setattr(
+        selector,
+        "_fundamental_filter",
+        lambda symbol, **kwargs: {
+            "scores": {"growth": 85},
+            "comprehensive_score": 80.0,
+            "rating": "A",
+        },
+    )
+    monkeypatch.setattr(
+        selector,
+        "_get_basic_technical_indicators",
+        lambda symbol: {
+            "rsi": 80.0,
+            "macd_signal": -1.0,
+            "ma_trend": "down",
+        },
+    )
     assert selector._select_trend_stocks({}, trace_id="trace-no-tech") == []
     assert "[AAA] 技术趋势不确认 - RSI:80.0, MACD:-1.00, MA趋势:down [trace_id=trace-no-tech]" in caplog.text
 
     caplog.clear()
-    selector._get_basic_technical_indicators = lambda symbol: (_ for _ in ()).throw(RuntimeError("ti boom"))  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        selector,
+        "_get_basic_technical_indicators",
+        lambda symbol: (_ for _ in ()).throw(RuntimeError("ti boom")),
+    )
     assert selector._select_trend_stocks({}, trace_id="trace-tech-error") == []
     assert "[AAA] 技术指标计算失败: ti boom [trace_id=trace-tech-error]" in caplog.text
 
@@ -125,19 +142,24 @@ def test_lane_selector_warning_logs_when_stock_pool_missing(
 
 def test_stable_lane_logging_paths(
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     selector = _SelectorStub(["AAA"])
 
     caplog.set_level(logging.DEBUG)
 
-    selector._fundamental_filter = lambda symbol, **kwargs: {  # type: ignore[method-assign]
-        "comprehensive_score": 81.0,
-        "rating": "A",
-        "scores": {"health": 70.0},
-        "ratings": {"health": "B", "profitability": "B"},
-        "risk_assessment": {"risk_level": "high"},
-        "advanced_valuation": {},
-    }
+    monkeypatch.setattr(
+        selector,
+        "_fundamental_filter",
+        lambda symbol, **kwargs: {
+            "comprehensive_score": 81.0,
+            "rating": "A",
+            "scores": {"health": 70.0},
+            "ratings": {"health": "B", "profitability": "B"},
+            "risk_assessment": {"risk_level": "high"},
+            "advanced_valuation": {},
+        },
+    )
     assert selector._select_stable_stocks({}, trace_id="trace-stable-filtered") == []
     assert (
         "[AAA] 不符合稳健型标准 - 健康:70.0/B, 盈利:B, 风险:high [trace_id=trace-stable-filtered]"
@@ -145,7 +167,11 @@ def test_stable_lane_logging_paths(
     )
 
     caplog.clear()
-    selector._fundamental_filter = lambda symbol, **kwargs: (_ for _ in ()).throw(RuntimeError("row boom"))  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        selector,
+        "_fundamental_filter",
+        lambda symbol, **kwargs: (_ for _ in ()).throw(RuntimeError("row boom")),
+    )
     assert selector._select_stable_stocks({}, trace_id="trace-stable-row-error") == []
     assert "处理股票 AAA 时发生错误 [trace_id=trace-stable-row-error]: row boom" in caplog.text
 
@@ -158,13 +184,18 @@ def test_stable_lane_logging_paths(
 
     caplog.clear()
     selector = _SelectorStub(["AAA"])
-    selector._get_as_of_yyyymmdd = lambda: (_ for _ in ()).throw(RuntimeError("stable top boom"))  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        selector,
+        "_get_as_of_yyyymmdd",
+        lambda: (_ for _ in ()).throw(RuntimeError("stable top boom")),
+    )
     assert selector._select_stable_stocks({}, trace_id="trace-stable-top-error") == []
     assert "选择稳健型股票时发生错误 [trace_id=trace-stable-top-error]: stable top boom" in caplog.text
 
 
 def test_trend_and_opportunistic_lane_logging_paths(
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     caplog.set_level(logging.INFO)
 
@@ -175,13 +206,21 @@ def test_trend_and_opportunistic_lane_logging_paths(
 
     caplog.clear()
     trend_selector = _SelectorStub(["AAA"])
-    trend_selector._fundamental_filter = lambda symbol, **kwargs: (_ for _ in ()).throw(RuntimeError("trend row boom"))  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        trend_selector,
+        "_fundamental_filter",
+        lambda symbol, **kwargs: (_ for _ in ()).throw(RuntimeError("trend row boom")),
+    )
     assert trend_selector._select_trend_stocks({}, trace_id="trace-trend-row-error") == []
     assert "计算股票 AAA 时出错 [trace_id=trace-trend-row-error]: trend row boom" in caplog.text
 
     caplog.clear()
     trend_selector = _SelectorStub(["AAA"])
-    trend_selector._get_as_of_yyyymmdd = lambda: (_ for _ in ()).throw(RuntimeError("trend top boom"))  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        trend_selector,
+        "_get_as_of_yyyymmdd",
+        lambda: (_ for _ in ()).throw(RuntimeError("trend top boom")),
+    )
     assert trend_selector._select_trend_stocks({}, trace_id="trace-trend-top-error") == []
     assert "选择趋势型股票时发生错误 [trace_id=trace-trend-top-error]: trend top boom" in caplog.text
 
@@ -193,12 +232,20 @@ def test_trend_and_opportunistic_lane_logging_paths(
 
     caplog.clear()
     opp_selector = _SelectorStub(["AAA"])
-    opp_selector._fundamental_filter = lambda symbol, **kwargs: (_ for _ in ()).throw(RuntimeError("opp row boom"))  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        opp_selector,
+        "_fundamental_filter",
+        lambda symbol, **kwargs: (_ for _ in ()).throw(RuntimeError("opp row boom")),
+    )
     assert opp_selector._select_opportunistic_stocks({}, trace_id="trace-opp-row-error") == []
     assert "分析股票 AAA 基本面时出错 [trace_id=trace-opp-row-error]: opp row boom" in caplog.text
 
     caplog.clear()
     opp_selector = _SelectorStub(["AAA"])
-    opp_selector._get_as_of_yyyymmdd = lambda: (_ for _ in ()).throw(RuntimeError("opp top boom"))  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        opp_selector,
+        "_get_as_of_yyyymmdd",
+        lambda: (_ for _ in ()).throw(RuntimeError("opp top boom")),
+    )
     assert opp_selector._select_opportunistic_stocks({}, trace_id="trace-opp-top-error") == []
     assert "选择机会型股票时发生错误 [trace_id=trace-opp-top-error]: opp top boom" in caplog.text

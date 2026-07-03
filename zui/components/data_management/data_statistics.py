@@ -3,6 +3,7 @@
 """
 
 from contextlib import nullcontext
+from contextlib import AbstractContextManager
 from typing import Any
 
 import pandas as pd
@@ -48,7 +49,7 @@ class DataStatisticsComponent(BaseUIComponent):
 
         # 使用父类的logger属性，不需要重新赋值
 
-    def _safe_tabs(self, count: int) -> list[object]:
+    def _safe_tabs(self, count: int) -> list[AbstractContextManager[object]]:
         """在打桩环境下提供可迭代的标签占位，避免解包错误。"""
         tabs_raw = st.tabs(
             [
@@ -68,7 +69,7 @@ class DataStatisticsComponent(BaseUIComponent):
         if len(tabs_list) < count:
             tabs_list.extend([nullcontext()] * (count - len(tabs_list)))
         # 确保每个 tab 都可用作上下文管理器
-        normalized = []
+        normalized: list[AbstractContextManager[object]] = []
         for idx in range(count):
             tab = tabs_list[idx] if idx < len(tabs_list) else nullcontext()
             if hasattr(tab, "__enter__"):
@@ -137,7 +138,7 @@ class DataStatisticsComponent(BaseUIComponent):
             st.error(f"数据统计组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 
-    def _render_data_statistics(self):
+    def _render_data_statistics(self) -> None:
         """渲染数据统计页面"""
         st.subheader("📈 数据统计分析")
 

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,10 +31,13 @@ from zservices.governance.manual_review_item_ids import (
     stock_selector_quality_repair_item_id,
 )
 
+_summarize_d1d2_evidence_chain_issues: Callable[[dict[str, Any]], dict[str, Any]] | None
 try:
-    from zservices.preflight.readout.index_service import summarize_d1d2_evidence_chain_issues
+    from zservices.preflight.readout.index_service import (
+        summarize_d1d2_evidence_chain_issues as _summarize_d1d2_evidence_chain_issues,
+    )
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    summarize_d1d2_evidence_chain_issues = None  # type: ignore[assignment]
+    _summarize_d1d2_evidence_chain_issues = None
 
 RUNTIME_DIR = Path("runtime_data")
 
@@ -613,10 +617,12 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
     d1d2 = _read_json(d1d2_last)
     if d1d2 is not None:
         try:
-            if summarize_d1d2_evidence_chain_issues is None:
+            if _summarize_d1d2_evidence_chain_issues is None:
                 raise RuntimeError("d1d2 evidence chain summarizer unavailable")
 
-            issues = summarize_d1d2_evidence_chain_issues(d1d2 if isinstance(d1d2, dict) else {})
+            issues = _summarize_d1d2_evidence_chain_issues(
+                d1d2 if isinstance(d1d2, dict) else {}
+            )
             hard_failed = bool(issues.get("hard_failed"))
             hard_missing = _list_or_empty(issues.get("hard_missing"))
             warnings = _list_or_empty(issues.get("warnings"))

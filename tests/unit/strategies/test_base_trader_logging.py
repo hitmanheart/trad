@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -80,7 +80,7 @@ def test_base_trader_decision_and_error_logging(caplog: pytest.LogCaptureFixture
 
     caplog.clear()
     with pytest.raises(TraderStatusError):
-        trader._transition_to("bad-status")  # type: ignore[arg-type]
+        trader._transition_to(cast(Any, "bad-status"))
     assert "Attempted to transition to an invalid status type: <class 'str'>" in caplog.text
 
     caplog.clear()

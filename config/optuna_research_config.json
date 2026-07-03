@@ -38,6 +38,7 @@
         "schedule_overrides_trend_hold_exec_prefix_narrow_nt54_v1": "schedule_overrides",
         "schedule_overrides_trend_risk_exit_repair_v1": "schedule_overrides",
         "schedule_overrides_trend_trend_capture_v1": "schedule_overrides",
+        "schedule_overrides_trend_churn_repair_v1": "schedule_overrides",
         "schedule_overrides_opportunistic_hold_exec_prefix_mid_stable_nt54_v1": "schedule_overrides"
     },
     "section_seed_trials": {
@@ -2136,6 +2137,60 @@
             "continue_lr_scale": {
                 "type": "categorical",
                 "values": [0.2, 0.24]
+            }
+        },
+        "schedule_overrides_trend_churn_repair_v1": {
+            "turnover_penalty_coef": {
+                "type": "categorical",
+                "values": [0.0006, 0.0008]
+            },
+            "invalid_action_penalty": {
+                "type": "categorical",
+                "values": [0.002]
+            },
+            "preferred_holding_count_min": {
+                "type": "int",
+                "low": 3,
+                "high": 4,
+                "step": 1
+            },
+            "preferred_holding_count_max": {
+                "type": "int",
+                "low": 4,
+                "high": 5,
+                "step": 1
+            },
+            "holding_count_penalty_coef": {
+                "type": "categorical",
+                "values": [0.008, 0.01]
+            },
+            "risk_pressure_reward_scale": {
+                "type": "categorical",
+                "values": [0.0, 0.15]
+            },
+            "fine_selection_priority_mode": {
+                "type": "categorical",
+                "values": ["candidate_order_prefix_then_seeded_backfill"]
+            },
+            "fine_selection_priority_ratio": {
+                "type": "categorical",
+                "values": [0.3, 0.35]
+            },
+            "fine_selection_min_ordered_count": {
+                "type": "categorical",
+                "values": [96, 128]
+            },
+            "fine_selection_backfill_shuffle": {
+                "type": "categorical",
+                "values": [false]
+            },
+            "max_position_size": {
+                "type": "categorical",
+                "values": [0.35, 0.45]
+            },
+            "action_space_family": {
+                "type": "categorical",
+                "values": ["continuous_target_position"]
             }
         },
         "schedule_overrides_opportunistic_hold_exec_prefix_mid_stable_nt54_v1": {

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import patch
 
 from trad_data.data_cache import DataCache
@@ -19,7 +20,7 @@ def test_data_cache_get_logs_parameterized_error(tmp_path: Path) -> None:
         def __contains__(self, key: object) -> bool:
             raise TypeError("bad kv store")
 
-    cache._kv_dict = _BrokenKV()  # type: ignore[assignment]
+    cast(Any, cache)._kv_dict = _BrokenKV()
 
     with patch("trad_data.data_cache.logger.error") as mock_error:
         out = cache.get("foo", default="fallback")

@@ -522,7 +522,7 @@ class WebPerformanceManager(IWebPerformanceManager):
 
     def _generate_recommendations(self, overall_score: float | None) -> list[str]:
         """生成优化建议"""
-        recommendations = []
+        recommendations: list[str] = []
 
         if overall_score is None:
             return recommendations

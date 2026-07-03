@@ -7,16 +7,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 _IMPORT_SURFACE_AUDIT_IMPORT_ERROR: BaseException | None = None
+_generate_import_surface_audit_report: Callable[..., object] | None
 try:
     from zservices.preflight.governance_inventory.index_service import (
-        generate_import_surface_audit_report,
+        generate_import_surface_audit_report as _generate_import_surface_audit_report,
     )
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
     _IMPORT_SURFACE_AUDIT_IMPORT_ERROR = exc
-    generate_import_surface_audit_report = None  # type: ignore[assignment]
+    _generate_import_surface_audit_report = None
 
 
 def _as_int(v: Any) -> int:
@@ -27,11 +29,11 @@ def _as_int(v: Any) -> int:
 
 
 def main() -> int:
-    if _IMPORT_SURFACE_AUDIT_IMPORT_ERROR is not None or generate_import_surface_audit_report is None:
+    if _IMPORT_SURFACE_AUDIT_IMPORT_ERROR is not None or _generate_import_surface_audit_report is None:
         print(f"[no_scripts_imports_gate] IMPORT_ERROR: {_IMPORT_SURFACE_AUDIT_IMPORT_ERROR}")
         return 2
 
-    report = generate_import_surface_audit_report(write=False)
+    report = _generate_import_surface_audit_report(write=False)
     if not isinstance(report, dict):
         print("[no_scripts_imports_gate] INVALID_REPORT: not a dict")
         return 2

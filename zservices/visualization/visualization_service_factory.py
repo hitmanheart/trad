@@ -97,6 +97,7 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
     """
 
     _instance: ClassVar["VisualizationServiceFactory | None"] = None
+    get_instance: ClassVar[_HybridGetInstance]
 
     def __init__(self) -> None:
         """初始化可视化服务工厂
@@ -121,7 +122,7 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
         return cls._instance
 
     # 注意：这里用 descriptor 覆盖 BaseFactory.get_instance(key, ...) 的含义，满足历史契约测试
-    get_instance = _HybridGetInstance()  # type: ignore[assignment]
+    get_instance = _HybridGetInstance()
 
     def get_or_create_service(
         self,

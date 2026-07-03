@@ -453,7 +453,7 @@ class EnhancedMoneyFlowProcessor(BaseFundDataProcessor):
 class FundDataProcessorFactory:
     """资金数据处理器工厂"""
 
-    _processors = {
+    _processors: dict[str, type[BaseFundDataProcessor]] = {
         "margin": MarginDataProcessor,
         "block_trade": BlockTradeDataProcessor,
         "moneyflow": MoneyFlowDataProcessor,
@@ -475,7 +475,7 @@ class FundDataProcessorFactory:
             raise ValueError(f"Unsupported data type: {data_type}")
 
         processor_class = cls._processors[data_type]
-        return processor_class(pro_api, rate_limiter, max_attempts)  # type: ignore[abstract]
+        return processor_class(pro_api, rate_limiter, max_attempts)
 
     @classmethod
     def get_supported_types(cls) -> list[str]:

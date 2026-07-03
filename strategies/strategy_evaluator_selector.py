@@ -52,6 +52,14 @@ class _StrategyEvaluatorLike(Protocol):
     ) -> dict[str, Any]: ...
 
 
+class _EvolutionaryFrameworkWithAiEvaluation(Protocol):
+    def evaluate_ai_strategy(
+        self,
+        strategy_name: str,
+        backtest_result: dict[str, Any],
+    ) -> dict[str, Any]: ...
+
+
 def _scalar_float(value: object) -> float:
     return float(cast(SupportsFloat, value))
 
@@ -399,7 +407,10 @@ class StrategySelector:
                 # 兼容：旧调用方期望有 evaluate_ai_strategy，但当前实现可能不存在。
                 if hasattr(evolutionary_framework, "evaluate_ai_strategy"):
                     try:
-                        ai_metrics = evolutionary_framework.evaluate_ai_strategy(  # type: ignore[attr-defined]
+                        ai_metrics = cast(
+                            _EvolutionaryFrameworkWithAiEvaluation,
+                            evolutionary_framework,
+                        ).evaluate_ai_strategy(
                             strategy_name,
                             backtest_result,
                         )

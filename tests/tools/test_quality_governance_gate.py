@@ -29,12 +29,12 @@ def test_quality_governance_report_matches_current_quality_gate_contract() -> No
     assert pyproject_coverage["fail_under"] == 85.0
 
 
-def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
+def test_quality_governance_report_marks_mypy_as_full_repo_checked_gate() -> None:
     report = gate.build_quality_governance_report(Path("."))
 
     mypy = report["mypy_governance"]
     assert isinstance(mypy, dict)
-    assert mypy["global_ignore_errors"] is True
+    assert mypy["global_ignore_errors"] is False
     assert (
         mypy["ci_mypy_command"]
         == "mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py"
@@ -433,7 +433,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     out = capsys.readouterr().out
     payload = json.loads(out)
     assert payload["coverage_ci_gate_mode"] == "baseline_no_regression"
-    assert payload["mypy_global_ignore_errors"] is True
+    assert payload["mypy_global_ignore_errors"] is False
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True

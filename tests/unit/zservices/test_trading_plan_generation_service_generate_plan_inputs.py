@@ -790,7 +790,7 @@ def test_attach_team_account_exposure_and_seat_budget_diagnostics_keeps_contract
 
     diagnostics = {"per_trader": {"stable": {"before": True}, "data_manager": {"skip": True}}}
     signals = [{"symbol": "000001.SZ", "target_position": 0.1}]
-    account_config = {"accounts": {"stable": {}}}
+    account_config: dict[str, object] = {"accounts": {"stable": {}}}
     cfg = object()
 
     gen._attach_team_account_exposure_and_seat_budget_diagnostics(

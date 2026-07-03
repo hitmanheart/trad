@@ -34,7 +34,7 @@ def test_check_rebalance_needed_logs_position_parse_warning(
 ) -> None:
     policy = RebalancePolicy()
     policy.last_rebalance_date = pd.Timestamp("2026-01-01")
-    portfolio = {"assets": {"AAA": []}}
+    portfolio: dict[str, object] = {"assets": {"AAA": []}}
     market_data = pd.DataFrame(index=pd.to_datetime(["2026-01-02"]))
 
     caplog.set_level(logging.WARNING)

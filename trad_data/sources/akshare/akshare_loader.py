@@ -3,18 +3,31 @@
 import akshare as ak
 import pandas as pd
 
+from zinfra.base import BaseDataLoader
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
 
-class AkshareLoader:
+class AkshareLoader(BaseDataLoader):
     """Data loader using Akshare library."""
 
     def __init__(self) -> None:
+        super().__init__(name=self.__class__.__name__)
         self.is_initialized = False
 
-    def initialize(self) -> bool:
+    def _load_from_source(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs: object,
+    ) -> pd.DataFrame:
+        _ = start_date, end_date
+        period = kwargs.get("period")
+        return self.fetch_stock_data(symbol, period=str(period or "daily"))
+
+    def initialize(self, **_kwargs: object) -> bool:
         """Initialize the Akshare loader.
 
         Returns:

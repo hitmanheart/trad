@@ -3,8 +3,10 @@
 """
 
 import datetime
+import importlib
 import logging
 from collections.abc import Callable
+from types import ModuleType
 from typing import Protocol, TypeGuard, cast
 
 import numpy as np
@@ -12,10 +14,10 @@ import pandas as pd
 
 # 条件导入
 try:
-    import gymnasium as gym  # noqa: F401
-
+    gym: ModuleType | None = importlib.import_module("gymnasium")
     GYM_AVAILABLE = True
 except ImportError:
+    gym = None
     GYM_AVAILABLE = False
 
 try:
@@ -66,6 +68,10 @@ class _RLModelLike(Protocol):
 
 class _RLTrainingEngineLike(Protocol):
     def get_trained_model(self) -> object: ...
+
+
+class _GymModuleLike(Protocol):
+    Env: type[object]
 
 
 def _is_env_like(value: object) -> TypeGuard[_RLEnvLike]:
@@ -137,7 +143,8 @@ def _is_gym_env(env: object) -> bool:
     if not GYM_AVAILABLE:
         return False
     try:
-        return isinstance(env, gym.Env)  # type: ignore[name-defined]
+        gym_module = cast(_GymModuleLike, gym)
+        return isinstance(env, gym_module.Env)
     except RL_ENHANCED_ENV_CHECK_EXCEPTIONS:
         return False
 

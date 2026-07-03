@@ -32,11 +32,11 @@ def test_map_akshare_fields_logs_mapped_columns() -> None:
     )
 
 
-def test_map_tushare_fields_logs_error_when_rename_fails() -> None:
+def test_map_tushare_fields_logs_error_when_rename_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     mapper = DataFieldMapper()
     df = Mock()
     error = TypeError("rename failed")
-    mapper._get_mapping_dict = Mock(side_effect=error)  # type: ignore[method-assign]
+    monkeypatch.setattr(mapper, "_get_mapping_dict", Mock(side_effect=error))
 
     with patch("zcore.mapping.data_field_mapper.logger.error") as mock_error:
         with pytest.raises(MappingError):

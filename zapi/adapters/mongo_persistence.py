@@ -30,7 +30,7 @@ class MongoPersistenceAdapter:
         collection_name: str = "generations",
     ) -> None:
         mongo_uri = connection_string or resolve_mongo_uri(default=DEFAULT_MONGO_URI)
-        self.client = MongoClient(mongo_uri)
+        self.client: MongoClient[dict[str, Any]] = MongoClient(mongo_uri)
         self.db = self.client[database_name]
         self.collection = self.db[collection_name]
 

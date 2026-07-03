@@ -390,7 +390,7 @@ def test_load_ohlcv_df_via_session_cache_reuses_loaded_window_without_rereading(
         "zservices.training.rl_training_runtime_data._get_rl_training_prepared_cache_dir",
         _cache_dir_factory(tmp_path),
     )
-    session_cache = {}
+    session_cache: dict[tuple[str, str, int, str, int], pd.DataFrame | None] = {}
 
     df1 = _load_ohlcv_df_via_session_cache(
         session_cache=session_cache,

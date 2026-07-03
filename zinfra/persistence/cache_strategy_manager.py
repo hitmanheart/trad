@@ -336,7 +336,7 @@ class UnifiedCacheManager(ICacheManager):
 
     def get_keys(self) -> list[str]:
         """获取所有缓存键"""
-        keys = set()
+        keys: set[str] = set()
 
         with self._lock:
             # 从内存缓存获取键

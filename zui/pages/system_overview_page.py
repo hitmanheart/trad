@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+import importlib
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from types import ModuleType
+from typing import Any, Protocol, cast
 
 import pandas as pd
 import streamlit as st
@@ -75,17 +78,18 @@ from zui.services.system_tools_data_service import (
     get_runtime_info,
 )
 
-try:
-    from zinfra.config import mongo_settings, path_settings, redis_settings
-except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    mongo_settings = None  # type: ignore[assignment]
-    path_settings = None  # type: ignore[assignment]
-    redis_settings = None  # type: ignore[assignment]
 
-try:
-    from zservices.preflight import redis_readout_cache_service as _redis_readout_cache_service
-except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    _redis_readout_cache_service = None  # type: ignore[assignment]
+def _optional_module(module_name: str) -> ModuleType | None:
+    try:
+        return importlib.import_module(module_name)
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+        return None
+
+
+mongo_settings = _optional_module("zinfra.config.mongo_settings")
+path_settings = _optional_module("zinfra.config.path_settings")
+redis_settings = _optional_module("zinfra.config.redis_settings")
+_redis_readout_cache_service = _optional_module("zservices.preflight.redis_readout_cache_service")
 
 logger = get_logger(__name__)
 
@@ -876,22 +880,25 @@ def _resolve_effective_stock_selector_config(*, env_tag: str = "global") -> dict
     return _stock_selection_resolve_effective_stock_selector_config(env_tag=env_tag)
 
 
-if TYPE_CHECKING:
-    from zservices.governance.service_factory import get_service_factory
-    from zservices.governance.service_orchestrator import ServiceOrchestrator
+class _ServiceOrchestratorLike(Protocol):
+    def get_orchestration_status(self) -> dict[str, Any]: ...
+
+
+class _ServiceOrchestratorClass(Protocol):
+    def __call__(self, *, service_factory: object) -> _ServiceOrchestratorLike: ...
+
+
+get_service_factory: Callable[[], object] | None
+ServiceOrchestrator: _ServiceOrchestratorClass | None
+try:
+    from zservices.governance.service_factory import get_service_factory as _imported_get_service_factory
+    from zservices.governance.service_orchestrator import ServiceOrchestrator as _ImportedServiceOrchestrator
+except (ImportError, RuntimeError, AttributeError):
+    get_service_factory = None
+    ServiceOrchestrator = None
 else:
-    try:
-        from zservices.governance.service_factory import get_service_factory
-        from zservices.governance.service_orchestrator import ServiceOrchestrator
-    except (ImportError, RuntimeError, AttributeError):
-        get_service_factory = None  # type: ignore[assignment]
-
-        class ServiceOrchestrator:  # type: ignore[no-redef]
-            def __init__(self, *args: object, **kwargs: object) -> None:
-                pass
-
-            def get_orchestration_status(self) -> dict[str, object]:
-                return {}
+    get_service_factory = _imported_get_service_factory
+    ServiceOrchestrator = cast(_ServiceOrchestratorClass, _ImportedServiceOrchestrator)
 
 
 class SystemOverviewPage(ZBasePage):
@@ -900,9 +907,9 @@ class SystemOverviewPage(ZBasePage):
     def __init__(self) -> None:
         super().__init__(page_name="system_overview", title="🖥️ 系统概览")
 
-        self.service_orchestrator: ServiceOrchestrator | None = None
+        self.service_orchestrator: _ServiceOrchestratorLike | None = None
         try:
-            if get_service_factory is not None:
+            if get_service_factory is not None and ServiceOrchestrator is not None:
                 self.service_orchestrator = ServiceOrchestrator(
                     service_factory=get_service_factory(),
                 )

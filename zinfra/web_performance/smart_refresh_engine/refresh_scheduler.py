@@ -176,7 +176,7 @@ class RefreshScheduler:
                     return True
         return False
 
-    def _scheduler_loop(self):
+    def _scheduler_loop(self) -> None:
         while self.is_running:
             try:
                 now = datetime.now()

@@ -314,7 +314,7 @@ class TestBaseTrader:
         trader = ConcreteTrader(self.config)
         trader.initialize()
 
-        empty_portfolio = {}
+        empty_portfolio: dict[str, float] = {}
         decision = trader.make_decision(self.market_data, portfolio=empty_portfolio)
 
         assert decision is not None

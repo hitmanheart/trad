@@ -248,12 +248,12 @@ class TimeWindowConfigManager:
     _instance: "TimeWindowConfigManager | None" = None
     _initialized: bool = False
 
-    def __new__(cls):
+    def __new__(cls) -> "TimeWindowConfigManager":
         if cls._instance is None:
             cls._instance = super().__new__(cls)
         return cls._instance
 
-    def __init__(self):
+    def __init__(self) -> None:
         if not self._initialized:
             self.logger = logging.getLogger(__name__)
             self._config_cache: dict[str, TimeWindowConfig] = {}

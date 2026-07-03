@@ -55,7 +55,7 @@ def test_enhanced_data_manager_open_methods_follow_object_contract() -> None:
 
 def test_enhanced_data_manager_get_stock_data_keeps_forwarding_behavior() -> None:
     enhanced_manager = _EnhancedManagerStub()
-    manager = EnhancedDataManagerImpl(enhanced_manager=enhanced_manager)  # type: ignore[arg-type]
+    manager = EnhancedDataManagerImpl(enhanced_manager=enhanced_manager)
 
     out = manager.get_stock_data(
         symbol="000001.SZ",

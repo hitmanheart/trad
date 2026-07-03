@@ -31,7 +31,7 @@ class GPTAssistant:
         self.timeout = self.config.get("timeout", 30)
         self.max_retries = self.config.get("max_retries", 3)
         self.prompts = self.config.get("prompts", {})
-        self.conversation_history = []
+        self.conversation_history: list[dict[str, str]] = []
 
         # 检查是否有API密钥和openai模块
         if self.api_key and OPENAI_AVAILABLE:

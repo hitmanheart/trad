@@ -9,14 +9,15 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from collections.abc import Iterator
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 try:
-    import redis
+    redis: object | None = importlib.import_module("redis")
 except ImportError:  # pragma: no cover - requirements 声明 redis，此处保留降级。
-    redis = None  # type: ignore[assignment]
+    redis = None
 try:  # pragma: no cover - depends on optional redis package internals.
     from redis.exceptions import RedisError as _ImportedRedisError
 except (ImportError, AttributeError):  # pragma: no cover
@@ -53,6 +54,19 @@ class _ReadoutRedisClient(Protocol):
     def scan_iter(self, match: str, count: int = 100) -> Iterator[object]: ...
 
 
+class _RedisModuleLike(Protocol):
+    def Redis(
+        self,
+        *,
+        host: str,
+        port: int,
+        db: int,
+        socket_connect_timeout: float,
+        socket_timeout: float,
+        decode_responses: bool,
+    ) -> _ReadoutRedisClient: ...
+
+
 def catalog_ui_model_key_pattern() -> str:
     return f"{CATALOG_UI_MODEL_KEY_PREFIX}:*"
 
@@ -61,7 +75,8 @@ def _client() -> _ReadoutRedisClient | None:
     if redis is None:
         return None
     try:
-        client: _ReadoutRedisClient = redis.Redis(
+        redis_module = cast(_RedisModuleLike, redis)
+        client: _ReadoutRedisClient = redis_module.Redis(
             host=resolve_redis_host(),
             port=resolve_redis_port(),
             db=resolve_redis_db(),

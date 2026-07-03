@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -23,6 +23,16 @@ RECOVERABLE_CANDIDATE_GENERATION_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+class _RankUniverseForTraderFn(Protocol):
+    def __call__(
+        self,
+        df: pd.DataFrame,
+        *,
+        trader_type: str,
+        policy_config: dict[str, Any] | None = None,
+    ) -> tuple[pd.DataFrame, object]: ...
 
 
 def _safe_float(value: object) -> float | None:
@@ -94,10 +104,11 @@ def generate_candidates_by_trader(
 
     base_ranked = work
 
+    rank_universe_for_trader: _RankUniverseForTraderFn | None
     try:
         from zservices.trading.trader_universe_policy import rank_universe_for_trader
     except (ImportError, ModuleNotFoundError):  # pragma: no cover
-        rank_universe_for_trader = None  # type: ignore[assignment]
+        rank_universe_for_trader = None
 
     candidate_symbols_by_trader: dict[str, list[str]] = {}
     candidate_scores_by_trader: dict[str, list[CandidateScoreDict]] = {}

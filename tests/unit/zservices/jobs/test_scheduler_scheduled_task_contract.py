@@ -68,7 +68,7 @@ def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_enqueues
 
     class _FakeDate(core_mixin.date):
         @classmethod
-        def today(cls):  # type: ignore[override]
+        def today(cls) -> _FakeDate:
             return cls(2026, 1, 19)
 
     monkeypatch.setattr(core_mixin, "is_daily_scheduler_enabled", lambda: True)
@@ -119,7 +119,7 @@ def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_skips_wh
 
     class _FakeDate(core_mixin.date):
         @classmethod
-        def today(cls):  # type: ignore[override]
+        def today(cls) -> _FakeDate:
             return cls(2026, 1, 19)
 
     monkeypatch.setattr(core_mixin, "is_daily_scheduler_enabled", lambda: True)
@@ -144,7 +144,7 @@ def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_skips_wh
 
     class _FakeDate(core_mixin.date):
         @classmethod
-        def today(cls):  # type: ignore[override]
+        def today(cls) -> _FakeDate:
             return cls(2026, 1, 19)
 
     monkeypatch.setattr(core_mixin, "is_daily_scheduler_enabled", lambda: True)

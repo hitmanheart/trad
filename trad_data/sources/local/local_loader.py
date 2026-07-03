@@ -433,21 +433,25 @@ class LocalLoader(BaseDataLoader):
             end_date=_norm_date(end_date),
         )
 
-    def load_index_data(  # type: ignore[override]
+    def load_index_data(
         self,
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
+        frequency: str = "daily",
         **kwargs: object,
     ) -> pd.DataFrame | None:
         """占位：本地 index 数据读取尚未纳入 SSOT（避免误用，显式返回 None）。"""
         # Local SSOT: index/daily/{symbol}_daily.csv (per-symbol).
         _ = kwargs
+        if frequency not in {"daily", "day", "d"}:
+            logger.warning("LocalLoader only supports daily frequency; got %s", frequency)
+            return None
         return self._load_index_from_source(symbol=str(symbol), start_date=start_date, end_date=end_date)
 
-    def get_index_data(  # type: ignore[override]
+    def get_index_data(
         self,
-        symbol: str,
+        symbol: str | object,
         start_date: str | datetime | None = None,
         end_date: str | datetime | None = None,
         frequency: str = "daily",

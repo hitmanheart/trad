@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from typing import cast
+from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -61,7 +61,7 @@ def test_trend_trader_component_methods_log_errors_and_fallback(
 
     trend_out = trader._calculate_trend_signals(pd.DataFrame({"volume": [1, 2, 3, 4, 5]}))
     momentum_out = trader._calculate_momentum_signals(pd.DataFrame({"foo": [1] * 10}))
-    macd_line, macd_signal = trader._calculate_macd(None)  # type: ignore[arg-type]
+    macd_line, macd_signal = trader._calculate_macd(cast(Any, None))
     combine_out = trader._combine_signals(cast(dict[str, float], {"bad": "x"}), {})
 
     assert trend_out == {"ma_trend": 0.0, "price_trend": 0.0}

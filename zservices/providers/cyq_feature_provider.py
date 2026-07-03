@@ -10,12 +10,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import cast
+from typing import Protocol, cast
 
 import numpy as np
 import pandas as pd
-
-from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 
 
 def _normalize_yyyymmdd(value: str | None) -> str | None:
@@ -37,10 +35,20 @@ class StockCyqFeatures:
     cyq_price_to_cost50: float | None
 
 
+class CyqPerfDataManagerLike(Protocol):
+    def load_cyq_perf(
+        self,
+        *,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame: ...
+
+
 class CyqFeatureProvider:
     """筹码特征提供器（股票 -> cyq_perf 历史 -> 只读特征聚合）。"""
 
-    def __init__(self, udm: IUnifiedDataManager) -> None:
+    def __init__(self, udm: CyqPerfDataManagerLike) -> None:
         self._udm = udm
         self._cached_symbol: str | None = None
         self._cached_start: str | None = None

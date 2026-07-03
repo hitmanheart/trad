@@ -60,7 +60,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
             # 注册AkShare加载器
             from trad_data.sources.akshare.akshare_loader import AkshareLoader
 
-            self.register_loader_class("akshare", AkshareLoader)  # type: ignore
+            self.register_loader_class("akshare", AkshareLoader)
         except ImportError:
             self.logger.debug("AkshareLoader不可用")
 

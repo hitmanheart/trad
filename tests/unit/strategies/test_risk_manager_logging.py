@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -83,7 +83,7 @@ def test_risk_manager_hard_limit_eval_and_cash_logging(
     assert "计算风控限制失败: hard boom" in caplog.text
 
     caplog.clear()
-    rm.update_with_evaluation_metrics("bad")  # type: ignore[arg-type]
+    rm.update_with_evaluation_metrics(cast(Any, "bad"))
     assert "接收到的评估指标不是字典格式，已跳过。类型: <class 'str'>" in caplog.text
 
     caplog.clear()
@@ -127,7 +127,7 @@ def test_risk_manager_institutional_flow_logging(
     assert "机构资金流风险评估完成，风险等级: high" in caplog.text
 
     caplog.clear()
-    assessment = rm.assess_institutional_flow_risk(None, {"AAA": 0.5})  # type: ignore[arg-type]
+    assessment = rm.assess_institutional_flow_risk(cast(Any, None), {"AAA": 0.5})
     assert assessment["risk_level"] == "unknown"
     assert "机构资金流风险评估失败:" in caplog.text
 

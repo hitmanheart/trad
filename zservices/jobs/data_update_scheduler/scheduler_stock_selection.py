@@ -4,6 +4,7 @@ import csv
 import math
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, Protocol, SupportsFloat, SupportsIndex, cast
 
 from share.utils.runtime_parse_utils import _TRADER_CANONICAL
@@ -636,10 +637,11 @@ def _resolve_effective_as_of_date_for_local_market_data(
             diagnostics["daily_basic_dir_missing"] = True
 
     def _market_data_non_empty(market_data: object) -> bool:
+        pd: ModuleType | None
         try:
             import pandas as pd  # local import to avoid module import side-effects
         except STOCK_SELECTION_PANDAS_IMPORT_EXCEPTIONS:
-            pd = None  # type: ignore[assignment]
+            pd = None
 
         if pd is not None and isinstance(market_data, pd.DataFrame):
             return bool(not market_data.empty)

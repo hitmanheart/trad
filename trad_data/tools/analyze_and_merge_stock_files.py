@@ -109,7 +109,7 @@ class StockFileAnalyzer:
             logger.info("多文件股票的平均文件数: %.2f", avg_files)
             logger.info("文件数最多的股票: %s (%s个文件)", max_files[0], max_files[1])
 
-            file_count_dist = defaultdict(int)
+            file_count_dist: defaultdict[int, int] = defaultdict(int)
             for count in stats["multi_file_details"].values():
                 file_count_dist[count] += 1
 

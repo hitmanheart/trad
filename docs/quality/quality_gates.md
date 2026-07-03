@@ -18,15 +18,15 @@
   - 低业务价值代码不为覆盖率硬补测试。
 - 只读治理入口：`python tools/checks/quality_governance_gate.py --summary-only`。
 
-## Mypy 迁移门禁（Mypy Migration Gate）
+## Mypy 类型门禁（Mypy Type Gate）
 
-- 当前口径：`mypy.ini` 仍保留全局 `ignore_errors=True`，CI 只验证已声明 strict island，不代表全仓已经 strict。
+- 当前口径：`mypy.ini` 已取消全局 `ignore_errors=True`，也不再全局禁用 `no-untyped-def/no-untyped-call/type-arg/no-any-return/var-annotated` 等迁移期错误码；默认全仓 mypy 扫描会真实检查这些错误。
 - 当前 CI strict island：`mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py`。
 - 生产核心 no-regression：`quality_governance_gate` 会单独统计生产代码 strict island，当前最低线为 `66` 个生产模块，避免只用 tests/tools strict 数量冒充生产类型治理进展。
-- 生产核心 true-strict：CI 另跑 `python tools/checks/quality_governance_gate.py --mypy-production-strict-command` 生成的命令；该命令绕开全局 `ignore_errors=True`，当前覆盖 626 个已验证的生产接口/契约/类型边界。
+- 生产核心 true-strict：CI 另跑 `python tools/checks/quality_governance_gate.py --mypy-production-strict-command` 生成的命令，当前覆盖 626 个已验证的生产接口/契约/类型边界。
 - 局部目录默认 strict：`share.contracts.*`、`zservices.preflight.*`、`zservices.training.*` 已在 `mypy.ini` 中显式保持 `ignore_errors=False`，目录级 mypy 会真实检查这些生产包，不再只依赖逐文件白名单。
 - 正式账户健康检查：`python tools/checks/accounting_health_check.py --json` 只读检查 `account_epoch` 初始资金、`account_events` 正式物理成交去重、`account_snapshot_last` 的现金/总资产/持仓市值自洽，以及 `seat_ledger_last` 是否保留正式 4 个 named seats。
-- 推进方式：继续扩大 `ignore_errors=False` 的 strict island，优先选择 `tools/checks`、`tools/diagnostics`、`share/contracts`、`share/interfaces`、DI 类型边界、纯函数 helper；每批只把已验证通过的模块纳入 CI 或白名单。
+- 推进方式：继续治理 `annotation-unchecked`、第三方边界、可空 JSON / dict 读取和未声明接口；strict island 仍用于跟踪更高强度 `--strict` 覆盖面，但不再作为默认 mypy 是否真实检查的替代。
 - 禁止事项：不得为了 mypy 通过而改业务语义、滥用 `Any`、新增无解释 ignore，或把全仓 strict 直接升级为当前硬门禁。
 
 ## Mutation Profile 门禁（Mutation Profile Gate）

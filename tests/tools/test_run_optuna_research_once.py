@@ -27,6 +27,60 @@ from tests.tools.optuna_research_test_helpers import (
 from tools import run_optuna_research_once as m
 
 
+class _SecondTrialFailsOutsideObjectiveStudy:
+    def __init__(self) -> None:
+        self.trials: list[dict[str, Any]] = []
+        self.enqueued_trials: list[dict[str, Any]] = []
+
+    def enqueue_trial(self, params: dict[str, Any]) -> None:
+        self.enqueued_trials.append(dict(params))
+
+    def optimize(self, objective, n_trials: int, timeout: int | None = None) -> None:
+        del timeout
+        for idx in range(int(n_trials)):
+            if idx == 1:
+                self.trials.append({"number": idx, "state": "FAIL"})
+                continue
+            fixed_params = self.enqueued_trials[idx] if idx < len(self.enqueued_trials) else None
+            trial = _SecondTrialFailsOutsideObjectiveTrial(idx, fixed_params=fixed_params)
+            value = float(objective(trial))
+            self.trials.append({"number": idx, "value": value, "state": "COMPLETE"})
+
+
+class _SecondTrialFailsOutsideObjectiveTrial:
+    def __init__(self, number: int, fixed_params: dict[str, Any] | None = None) -> None:
+        self.number = int(number)
+        self.fixed_params = dict(fixed_params or {})
+
+    def suggest_int(self, name: str, low: int, high: int, step: int = 1) -> int:
+        del high, step
+        return int(self.fixed_params.get(name, low))
+
+    def suggest_float(
+        self,
+        name: str,
+        low: float,
+        high: float,
+        *,
+        step: float | None = None,
+        log: bool = False,
+    ) -> float:
+        del high, step, log
+        return float(self.fixed_params.get(name, low))
+
+    def suggest_categorical(self, name: str, values: list[Any]) -> Any:
+        return self.fixed_params.get(name, values[0])
+
+
+class _SecondTrialFailsOutsideObjectiveOptunaModule:
+    class exceptions:
+        TrialPruned = RuntimeError
+
+    def create_study(self, **kwargs: Any) -> _SecondTrialFailsOutsideObjectiveStudy:
+        del kwargs
+        return _SecondTrialFailsOutsideObjectiveStudy()
+
+
 def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monkeypatch) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
@@ -256,6 +310,114 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     assert trials[0]["artifact_namespace"]["scope"] == "optuna_trial"
     assert trials[0]["compare_contract"]["money_secondary_metric"] == "25d_total_return"
     assert trials[0]["failure_breakdown"]["business_bucket"] == "accepted"
+
+
+def test_run_optuna_research_once_backfills_optuna_failed_trials(tmp_path: Path, monkeypatch) -> None:
+    repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
+    del repo_root
+
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(
+            learning_rate_high=1e-5,
+            batch_sizes=[32],
+            n_epochs_high=5,
+            n_epochs_step=1,
+        ),
+    )
+    _write_training_schedule_config(
+        config_root,
+        {"stable": _formal_training_schedule_entry()},
+    )
+
+    def _fake_training_runner(
+        *,
+        trader_type: str,
+        window_days: int | None = None,
+        as_of_date: str | None = None,
+        trigger_source: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del window_days, as_of_date, trigger_source
+        meta = dict(extra_metadata or {})
+        trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
+        run_id = f"rl_{trader_type}_completed"
+        return _write_training_run_artifacts(
+            trial_runtime_root,
+            run_id,
+            {
+                "run_id": run_id,
+                "metadata": {
+                    "algo_overrides_effective": dict(meta.get("algo_overrides") or {}),
+                    "training_mode": str(meta.get("schedule_mode") or ""),
+                },
+                "metrics": {
+                    "quality_gate": {"passed": True},
+                    "evidence_gate": {"passed": True},
+                    "compare": {
+                        "challenger_score": 1.0,
+                        "promotion_decision": {
+                            "challenger_compare_summary": {
+                                "rolling_20d_profitability_after_fee_p50": 0.12,
+                                "trader_window_band_eval_summaries": {
+                                    "band_20d": {
+                                        "min_window_days": 18,
+                                        "max_window_days": 22,
+                                        "profitability_after_fee": 0.08,
+                                    }
+                                },
+                                "position_holding_days": {"p50": 20.0, "mean": 20.5},
+                            }
+                        },
+                    },
+                },
+            },
+            eval_metrics={
+                "rolling_20d_profitability_after_fee": {
+                    "p50": 0.12,
+                }
+            },
+        )
+
+    monkeypatch.setattr(m, "_load_optuna_module", lambda: _SecondTrialFailsOutsideObjectiveOptunaModule())
+    monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
+    monkeypatch.setattr(m, "_TRAINING_SCHEDULE_PATH", config_root / "training_schedule.json")
+
+    summary = m.run_optuna_research_once(
+        config_path=config_root / "optuna_research_config.json",
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_type="stable",
+        section="ppo_train_config",
+        allowed_keys=["learning_rate"],
+        n_trials=2,
+        timeout_sec=None,
+        schedule_mode="smoke",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=90,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        objective_mode="formal_anchor_v1",
+        secondary_acceptance_mode="holding_band_guard_v1",
+        as_of_date="2026-06-22",
+    )
+
+    assert summary["completed_trial_count"] == 1
+    assert summary["failed_trial_count"] == 1
+    assert summary["trial_failure_breakdown_summary"]["status_counts"]["failed"] == 1
+    failed = [item for item in summary["trials"] if item["status"] == "failed"]
+    assert failed[0]["trial_number"] == 1
+    assert failed[0]["failure_breakdown"]["stage"] == "optuna_terminal_trial_backfill"
+
+    trials_path = Path(str(summary["artifacts"]["trials_path"]))
+    trials = json.loads(trials_path.read_text(encoding="utf-8"))
+    assert [item["status"] for item in trials] == ["completed", "failed"]
 
 
 def test_run_optuna_research_once_writes_running_summary_during_active_study(tmp_path: Path, monkeypatch) -> None:

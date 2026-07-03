@@ -127,10 +127,10 @@ class Portfolio:
         self.commission = commission
         self.slippage = slippage
         self.strategy_tag = strategy_tag
-        self.positions = {}  # 持仓, key symbol, value Position 对象
-        self.trades = []  # 交易记录
-        self.daily_equity = []  # 每日权益
-        self.history = []  # 历史记录
+        self.positions: dict[str, float] = {}  # 持仓, key symbol, value Position 对象
+        self.trades: list[object] = []  # 交易记录
+        self.daily_equity: list[object] = []  # 每日权益
+        self.history: list[object] = []  # 历史记录
         self.current_positions_value = 0.0  # 当前持仓值
         self.current_cash = initial_capital  # 当前现金
         self.current_total_value = initial_capital  # 当前总价值

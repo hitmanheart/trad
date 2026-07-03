@@ -9,7 +9,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Protocol, TypeVar
+from functools import wraps
+from typing import Any, ParamSpec, Protocol, TypeVar
 
 from zinfra.web_performance.unified_performance_engine.performance_monitor import MetricType
 
@@ -19,7 +20,8 @@ from zinfra.web_performance.unified_performance_engine.unified_performance_engin
 )
 
 logger = logging.getLogger(__name__)
-F = TypeVar("F", bound=Callable[..., object])
+P = ParamSpec("P")
+R = TypeVar("R")
 
 
 class _ContainerManagerLike(Protocol):
@@ -336,11 +338,12 @@ class ContainerOptimizer:
 
 
 # 装饰器：性能监控（更新为使用统一性能引擎）
-def monitor_performance(test_name: str | None = None) -> Callable[[F], F]:
+def monitor_performance(test_name: str | None = None) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """性能监控装饰器（已更新为使用统一性能引擎）"""
 
-    def decorator(func: F) -> F:
-        def wrapper(*args: object, **kwargs: object) -> object:
+    def decorator(func: Callable[P, R]) -> Callable[P, R]:
+        @wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
             name = test_name or func.__name__
             start_time = time.time()
             try:
@@ -358,6 +361,6 @@ def monitor_performance(test_name: str | None = None) -> Callable[[F], F]:
                         MetricType.TIMER,
                     )
 
-        return wrapper  # type: ignore[return-value]
+        return wrapper
 
     return decorator

@@ -669,9 +669,9 @@ class UnifiedMarketFeatureEngineer:
         volume_features = self.volume_extractor.extract_features(index_data)
 
         # Initialize feature variables
-        concept_features = {}
-        macro_features = {}
-        industry_features = {}
+        concept_features: dict[str, float] = {}
+        macro_features: dict[str, float] = {}
+        industry_features: dict[str, float] = {}
 
         # Extract concept features (if any)
         if sector_daily_data is not None and not sector_daily_data.empty:

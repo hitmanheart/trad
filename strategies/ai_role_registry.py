@@ -244,8 +244,8 @@ class AIRoleRegistry:
             Dict[str, Any]: 注册中心统计信息
         """
         total_roles = len(self._roles)
-        type_counts = {}
-        status_counts = {}
+        type_counts: dict[str, int] = {}
+        status_counts: dict[str, int] = {}
 
         for role in self._roles.values():
             # 统计类型

@@ -5,7 +5,7 @@ from collections import defaultdict
 from threading import Lock
 from typing import Any, ClassVar, Protocol, cast
 
-import psutil  # type: ignore[import-untyped]
+import psutil
 
 from trad_data.cache_decorators import (
     cache_exception_handler,

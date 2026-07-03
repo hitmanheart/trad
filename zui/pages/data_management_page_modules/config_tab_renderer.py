@@ -6,17 +6,38 @@
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
+from typing import Protocol, cast
 
 import pandas as pd
 import streamlit as st
 
+
+class _MongoSettingsLike(Protocol):
+    def resolve_mongo_uri(self) -> str: ...
+
+
+class _PathSettingsLike(Protocol):
+    def resolve_data_dir(self) -> Path: ...
+
+
+class _RedisSettingsLike(Protocol):
+    def resolve_redis_host(self) -> str: ...
+
+    def resolve_redis_port(self) -> int: ...
+
+    def resolve_redis_db(self) -> int: ...
+
+
 try:
-    from zinfra.config import mongo_settings, path_settings, redis_settings
+    mongo_settings: object | None = importlib.import_module("zinfra.config.mongo_settings")
+    path_settings: object | None = importlib.import_module("zinfra.config.path_settings")
+    redis_settings: object | None = importlib.import_module("zinfra.config.redis_settings")
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    mongo_settings = None  # type: ignore[assignment]
-    path_settings = None  # type: ignore[assignment]
-    redis_settings = None  # type: ignore[assignment]
+    mongo_settings = None
+    path_settings = None
+    redis_settings = None
 
 
 def render_config_tab(page_instance: object) -> None:  # noqa: ARG001
@@ -47,13 +68,16 @@ def render_config_tab(page_instance: object) -> None:  # noqa: ARG001
         if mongo_settings is None or path_settings is None or redis_settings is None:
             raise ImportError("zinfra.config unavailable")
 
+        path_module = cast(_PathSettingsLike, path_settings)
+        mongo_module = cast(_MongoSettingsLike, mongo_settings)
+        redis_module = cast(_RedisSettingsLike, redis_settings)
         rows.extend(
             [
-                {"key": "data_dir", "value": path_settings.resolve_data_dir()},
-                {"key": "mongo_uri", "value": _redact_uri(mongo_settings.resolve_mongo_uri())},
-                {"key": "redis_host", "value": redis_settings.resolve_redis_host()},
-                {"key": "redis_port", "value": redis_settings.resolve_redis_port()},
-                {"key": "redis_db", "value": redis_settings.resolve_redis_db()},
+                {"key": "data_dir", "value": path_module.resolve_data_dir()},
+                {"key": "mongo_uri", "value": _redact_uri(mongo_module.resolve_mongo_uri())},
+                {"key": "redis_host", "value": redis_module.resolve_redis_host()},
+                {"key": "redis_port", "value": redis_module.resolve_redis_port()},
+                {"key": "redis_db", "value": redis_module.resolve_redis_db()},
             ]
         )
     except (ImportError, AttributeError, OSError, ValueError) as e:

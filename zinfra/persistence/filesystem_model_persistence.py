@@ -9,9 +9,10 @@ import shutil
 import tempfile
 import zipfile
 from datetime import datetime
+from importlib import import_module
 from json import JSONDecodeError
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 from config.path_manager import get_path_manager
 from zinfra.logging.log_config import get_logger
@@ -19,6 +20,11 @@ from zinfra.logging.log_config import get_logger
 from .i_model_persistence import IModelPersistence, ModelNotFoundError, ModelPersistenceError
 
 logger = get_logger(__name__)
+
+
+class _SB3AlgoClassLike(Protocol):
+    @classmethod
+    def load(cls, path: str | Path, *, device: str) -> object: ...
 
 
 class FileSystemModelPersistence(IModelPersistence):
@@ -480,15 +486,15 @@ class FileSystemModelPersistence(IModelPersistence):
         return deleted_count
 
 
-def _resolve_sb3_algo_class(algo_name: str):
+def _resolve_sb3_algo_class(algo_name: str) -> _SB3AlgoClassLike:
     """将元数据中的 algo 字段映射到 stable-baselines3 的算法类。"""
     name = str(algo_name).upper()
-    from stable_baselines3 import A2C, DQN, PPO  # type: ignore
+    sb3 = import_module("stable_baselines3")
 
     mapping = {
-        "PPO": PPO,
-        "A2C": A2C,
-        "DQN": DQN,
+        "PPO": cast(_SB3AlgoClassLike, sb3.PPO),
+        "A2C": cast(_SB3AlgoClassLike, sb3.A2C),
+        "DQN": cast(_SB3AlgoClassLike, sb3.DQN),
     }
     if name not in mapping:
         raise ModelPersistenceError(f"unsupported SB3 algo: {algo_name!r}")

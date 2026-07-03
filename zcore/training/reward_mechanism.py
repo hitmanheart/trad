@@ -581,7 +581,7 @@ class RewardMechanism(UnifiedBaseManager):
         recent_signals = self._reward_history[-optimization_window:]
 
         # 计算各组件的贡献度
-        component_contributions = {}
+        component_contributions: dict[str, list[float]] = {}
         for signal in recent_signals:
             if "components" in signal.metadata:
                 for comp_name, comp_data in signal.metadata["components"].items():

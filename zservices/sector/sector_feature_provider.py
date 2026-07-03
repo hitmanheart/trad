@@ -14,13 +14,12 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
 
 from config.path_manager import get_path_manager
-from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -460,10 +459,23 @@ def _mean_metric(sector_codes: list[str], metrics: dict[str, dict[str, float]], 
     return float(np.mean(vals)) if vals else None
 
 
+class SectorFeatureDataManagerLike(Protocol):
+    def load_sector_index(self) -> pd.DataFrame: ...
+
+    def load_sector_member(self, date: str | None = None) -> pd.DataFrame: ...
+
+    def load_sector_daily(
+        self,
+        *,
+        ts_code: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame: ...
+
 class SectorFeatureProvider:
     """板块特征提供器（股票 -> 板块集合 -> 板块日行情聚合）。"""
 
-    def __init__(self, udm: IUnifiedDataManager, cache_root: Path | None = None) -> None:
+    def __init__(self, udm: SectorFeatureDataManagerLike, cache_root: Path | None = None) -> None:
         self._udm = udm
         self._cache_root = Path(cache_root) if cache_root is not None else _get_sector_feature_provider_cache_dir("default")
         self._cache_root.mkdir(parents=True, exist_ok=True)

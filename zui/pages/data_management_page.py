@@ -230,14 +230,14 @@ class DataManagementPage(BasePage, DownloadMixin):
     def _is_download_task_running(self) -> bool:
         return self._is_any_download_running()
 
-    def _refresh_download_caches(self) -> dict[str, Any]:  # type: ignore[override]
+    def _refresh_download_cache_summary(self) -> dict[str, Any]:
         results = DownloadMixin._refresh_download_caches(self)  # noqa: SLF001
         success_count = sum(1 for x in results if x)
         error_count = sum(1 for x in results if not x)
         return {"success_count": success_count, "error_count": error_count, "errors": []}
 
     def _refresh_all_caches(self) -> None:
-        results = self._refresh_download_caches()
+        results = self._refresh_download_cache_summary()
         total = int(results.get("success_count", 0)) + int(results.get("error_count", 0))
 
         st.progress(0)

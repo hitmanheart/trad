@@ -12,16 +12,31 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from logging import Logger
+from typing import Protocol, cast
 from unittest.mock import patch
 
 # Reuse project unified test base class, ensure singleton factory/configuration auto reset
 from ..base.base_test_case import BaseTestCase
 
+
 # Unified logging
+class _GetLogger(Protocol):
+    def __call__(self, name: str, log_file: str | None = None) -> Logger: ...
+
+
 try:
-    from zinfra.logging.log_config import get_logger
+    from zinfra.logging.log_config import get_logger as _project_get_logger
 except ImportError:  # Fallback, prevent CI environment path differences
-    import logging as get_logger  # type: ignore
+    from logging import getLogger as _stdlib_get_logger
+
+    def _fallback_get_logger(name: str, log_file: str | None = None) -> Logger:
+        _ = log_file
+        return _stdlib_get_logger(name)
+
+    get_logger: _GetLogger = _fallback_get_logger
+else:
+    get_logger = cast(_GetLogger, _project_get_logger)
 
 # Production code
 from aicommit.ai_commit_generator import AICommitGenerator

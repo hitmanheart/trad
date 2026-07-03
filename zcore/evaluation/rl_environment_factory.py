@@ -61,7 +61,7 @@ class RLEnvironmentFactory:
     def __init__(self) -> None:
         """初始化环境工厂"""
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
-        self._env_cache = {}
+        self._env_cache: dict[str, object] = {}
 
         if not HAS_GYM_SUPPORT:
             self.logger.warning("缺少gymnasium依赖，环境创建功能将受限")
@@ -373,7 +373,7 @@ class MockTradingEnv:
         """重置环境"""
         self.current_step = 0
         state = np.zeros(self.config.lookback_window * 5, dtype=np.float32)
-        info = {}
+        info: dict[str, Any] = {}
         return state, info
 
     def step(self, action: object) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:

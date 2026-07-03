@@ -283,9 +283,8 @@ class TestMarketEnvJudgeService(BaseTestCase):
             self.service.ml_model.is_trained = True
 
         self.service.config.model_feature_profile = "baseline_v1"
-        self.service.ml_model.load_model = _fake_load_model  # type: ignore[method-assign]
-
-        ok = self.service.load_model("dummy.pkl", version="legacy_v1")
+        with patch.object(self.service.ml_model, "load_model", _fake_load_model):
+            ok = self.service.load_model("dummy.pkl", version="legacy_v1")
 
         assert ok is True
         assert self.service.config.model_feature_profile == str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
@@ -299,9 +298,8 @@ class TestMarketEnvJudgeService(BaseTestCase):
             self.service.ml_model.scaler = _Scaler()
             self.service.ml_model.is_trained = True
 
-        self.service.ml_model.load_model = _fake_load_model  # type: ignore[method-assign]
-
-        ok = self.service.load_model("legacy_baseline.pkl", version="legacy_v1")
+        with patch.object(self.service.ml_model, "load_model", _fake_load_model):
+            ok = self.service.load_model("legacy_baseline.pkl", version="legacy_v1")
 
         assert ok is False
 
@@ -314,9 +312,8 @@ class TestMarketEnvJudgeService(BaseTestCase):
             self.service.ml_model.scaler = _Scaler()
             self.service.ml_model.is_trained = True
 
-        self.service.ml_model.load_model = _fake_load_model  # type: ignore[method-assign]
-
-        ok = self.service.load_model("legacy_v2.pkl", version="legacy_v2")
+        with patch.object(self.service.ml_model, "load_model", _fake_load_model):
+            ok = self.service.load_model("legacy_v2.pkl", version="legacy_v2")
 
         assert ok is True
         assert self.service.config.model_feature_profile == MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2
@@ -331,9 +328,8 @@ class TestMarketEnvJudgeService(BaseTestCase):
             self.service.ml_model.is_trained = True
 
         self.service.config.model_version = "v1.0"
-        self.service.ml_model.load_model = _fake_load_model  # type: ignore[method-assign]
-
-        ok = self.service.load_model("active.pkl", version="market_env_active_v20260412")
+        with patch.object(self.service.ml_model, "load_model", _fake_load_model):
+            ok = self.service.load_model("active.pkl", version="market_env_active_v20260412")
 
         assert ok is True
         assert self.service.config.model_version == "market_env_active_v20260412"

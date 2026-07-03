@@ -390,7 +390,7 @@
 - 正式默认验收：Docker/app 内 `pytest -q`，保留 `pytest.ini` 的 timeout / coverage / branch 统计；小改动可先跑目标 ruff、目标 pytest 子集与 diff-check，但不能把子集冒充全量质量闸门。
 - 分层快速反馈：Docker/app 内 `python tools/checks/run_test_profile.py --list` 查看可用 profile；`smoke / unit-core / unit-fast / service-heavy / full-collect / all-no-cov` 默认关闭 coverage，只用于提速定位和日常反馈，正式结论仍以 `pytest -q` 或明确的目标测试组合为准。
 - 代码卫生：语法、ruff、changed-files hygiene、mypy 迁移期口径和 coverage/shadow 细则以 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 为准；README 不再重复维护长命令。
-- mypy 当前仍是迁移期门禁：根目录 `mypy.ini` 仍设置 `ignore_errors = True` 并临时禁用部分错误码，CI 只验证已声明 strict island，不能视为全仓 strict 类型质量证明。
+- mypy 当前已取消全局 `ignore_errors` 和迁移期错误码屏蔽，默认全仓扫描会真实检查；strict island / production true-strict 统计继续作为 no-regression 读板，用于防止已治理模块回退。
 - 周末证据链快速自检是 facts-only，用于验证 `offline_eval -> promotion_evidence -> paper lane` 建议链路；具体入口看 `tools/readme-tools.md`。
 - RebalanceScheduler / 分批执行器的正式默认、diagnostics 字段、降级留痕和“只推进上游安全目标”的边界，统一看 `docs/architecture/PROJECT_CONTRACTS.md`；README 不再重复维护字段级验收清单。
 - TradeGate 离线对照快速自检（facts-only）

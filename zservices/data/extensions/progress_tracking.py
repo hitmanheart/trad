@@ -201,7 +201,7 @@ class ProgressTrackingExtension:
         print(f"成功率: {stats.success_rate:.1f}%")
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = get_logger(__name__)
         self._trackers: dict[str, ProgressTracker] = {}
 

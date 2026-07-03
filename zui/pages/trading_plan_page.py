@@ -24,7 +24,7 @@ import os
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex, cast
+from typing import Any, Protocol, SupportsFloat, SupportsIndex, cast
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -53,6 +53,23 @@ TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+class _TradingPlanMarketEnvJudge(Protocol):
+    def judge_market_state(
+        self,
+        index_data: pd.DataFrame,
+        *,
+        sector_daily_data: pd.DataFrame | None = None,
+        sector_index: pd.DataFrame | None = None,
+        sector_member: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        timestamp: datetime | None = None,
+    ) -> object: ...
+
+    def identify_market_environment(self, data: pd.DataFrame, window: int = 20) -> object: ...
+
+    def get_environment_features(self, data: pd.DataFrame, window: int = 20) -> dict[str, float]: ...
 
 
 def _as_dict(value: object) -> dict[str, Any]:
@@ -1349,7 +1366,7 @@ class TradingPlanPage(ZBasePage):
 
         # 延迟初始化服务
         self._services_initialized = False
-        self._market_env_judge = None
+        self._market_env_judge: _TradingPlanMarketEnvJudge | None = None
 
     def _init_services(self):
         """延迟初始化服务
@@ -1368,7 +1385,7 @@ class TradingPlanPage(ZBasePage):
 
             # Resolve optional services for display-only purposes.
             # Canonical DI key: interface type（避免 string-key 真值源脑裂）
-            self._market_env_judge = container.try_resolve(IMarketEnvJudge)
+            self._market_env_judge = cast(_TradingPlanMarketEnvJudge | None, container.try_resolve(IMarketEnvJudge))
 
             self._services_initialized = True
 
@@ -2118,7 +2135,7 @@ class TradingPlanPage(ZBasePage):
             udm = get_local_unified_data_manager()
             end = datetime.now().strftime("%Y-%m-%d")
             start = (datetime.now() - timedelta(days=60)).strftime("%Y-%m-%d")
-            index_data = udm.load_index_data(symbol=symbol, start_date=start, end_date=end)
+            index_data = udm.get_index_data(symbol=symbol, start_date=start, end_date=end)
         except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
             index_data = None
 
@@ -2142,19 +2159,19 @@ class TradingPlanPage(ZBasePage):
             # 支持两类实现（兼容 judge_market_state / identify_market_environment）：
             # - canonical: zservices.market_env.market_env_judge_service.MarketEnvJudgeService
             if hasattr(self._market_env_judge, "judge_market_state"):
-                score = self._market_env_judge.judge_market_state(  # type: ignore[attr-defined]
+                score = self._market_env_judge.judge_market_state(
                     index_data=df,
                     macro_data=None,
                     timestamp=ts,
                 )
                 market_env = getattr(score, "environment", None)
             else:
-                market_env = self._market_env_judge.identify_market_environment(  # type: ignore[attr-defined]
+                market_env = self._market_env_judge.identify_market_environment(
                     df,
                     window=20,
                 )
 
-            features = self._market_env_judge.get_environment_features(  # type: ignore[attr-defined]
+            features = self._market_env_judge.get_environment_features(
                 df,
                 window=20,
             )

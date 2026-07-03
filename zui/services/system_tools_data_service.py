@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import platform
@@ -15,7 +16,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import Any, Protocol, TypedDict, cast
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
@@ -26,8 +27,40 @@ from share.utils.structure_intent_runtime_resolver import (
     resolve_structure_intent_input_root_from_report_path,
 )
 
+
+class _ProcessLike(Protocol):
+    def create_time(self) -> float: ...
+
+    def num_threads(self) -> int: ...
+
+
+class _VirtualMemoryLike(Protocol):
+    percent: float
+    total: int
+    available: int
+
+
+class _DiskUsageLike(Protocol):
+    total: int
+    used: int
+    free: int
+
+
+class _PsutilLike(Protocol):
+    def Process(self) -> _ProcessLike: ...
+
+    def net_connections(self, kind: str) -> list[object]: ...
+
+    def cpu_percent(self, interval: float) -> float: ...
+
+    def virtual_memory(self) -> _VirtualMemoryLike: ...
+
+    def disk_usage(self, path: str) -> _DiskUsageLike: ...
+
+
+psutil: _PsutilLike | None
 try:
-    import psutil  # type: ignore[import-untyped]
+    psutil = cast(_PsutilLike, importlib.import_module("psutil"))
 except ImportError:
     psutil = None
 

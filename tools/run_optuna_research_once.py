@@ -1253,6 +1253,80 @@ def _select_best_trials(
     )
 
 
+def _backfill_terminal_optuna_trials(
+    *,
+    trial_records: list[dict[str, Any]],
+    study: Any,
+    param_target: str,
+    experiment_root: Path,
+    trader_type: str,
+    study_id: str,
+    as_of_date: str,
+) -> list[dict[str, Any]]:
+    records = list(trial_records)
+    recorded_numbers = {
+        int(item.get("trial_number") or 0)
+        for item in records
+        if isinstance(item, dict) and "trial_number" in item
+    }
+    for optuna_trial in list(getattr(study, "trials", []) or []):
+        number_raw = (
+            optuna_trial.get("number")
+            if isinstance(optuna_trial, dict)
+            else getattr(optuna_trial, "number", None)
+        )
+        if number_raw is None:
+            continue
+        try:
+            trial_number = int(number_raw)
+        except (TypeError, ValueError):
+            continue
+        if trial_number in recorded_numbers:
+            continue
+        state_raw = (
+            optuna_trial.get("state")
+            if isinstance(optuna_trial, dict)
+            else getattr(optuna_trial, "state", "")
+        )
+        state_name = str(getattr(state_raw, "name", state_raw) or "").strip().upper()
+        if state_name not in {"FAIL", "FAILED", "PRUNED"}:
+            continue
+        status = "pruned" if state_name == "PRUNED" else "failed"
+        error = f"optuna_trial_{state_name.lower()}_without_runtime_record"
+        trial_runtime_root = _build_trial_runtime_root(experiment_root, trial_number)
+        records.append(
+            {
+                "trial_number": int(trial_number),
+                "status": status,
+                "param_target": str(param_target),
+                "error": error,
+                "runtime_dir": _normalize_path(trial_runtime_root),
+                "artifact_namespace": _build_research_artifact_namespace(
+                    scope="optuna_trial",
+                    experiment_root=experiment_root,
+                    trader_type=str(trader_type),
+                    study_id=str(study_id),
+                    trial_number=int(trial_number),
+                    runtime_dir=_normalize_path(trial_runtime_root),
+                    as_of_date=str(as_of_date or ""),
+                ),
+                "compare_contract": _build_compare_contract(
+                    as_of_date=str(as_of_date or ""),
+                    compare_baseline_run_id="",
+                    compare_baseline_manifest_path="",
+                    compare_baseline_as_of_date="",
+                    compare_baseline_source="",
+                ),
+                "failure_breakdown": _build_runtime_failure_breakdown(
+                    error=error,
+                    stage="optuna_terminal_trial_backfill",
+                ),
+            }
+        )
+        recorded_numbers.add(trial_number)
+    return sorted(records, key=lambda item: int(item.get("trial_number") or 0))
+
+
 def _build_running_summary_payload(
     *,
     study_id: str,
@@ -2464,6 +2538,16 @@ def run_optuna_research_once(
         caught_error = str(exc)
     finally:
         _restore_abort_signal_handlers(previous_handlers)
+
+    trial_records = _backfill_terminal_optuna_trials(
+        trial_records=list(trial_records),
+        study=study,
+        param_target=str(param_target),
+        experiment_root=experiment_root,
+        trader_type=str(trader_type),
+        study_id=str(study_id),
+        as_of_date=str(normalized_as_of_date),
+    )
 
     summary = _build_running_summary_payload(
         study_id=str(study_id),

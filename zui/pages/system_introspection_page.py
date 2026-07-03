@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
+from typing import Protocol, cast
 
 import pandas as pd
 import streamlit as st
@@ -21,12 +23,31 @@ from zui.services.system_tools_data_service import (
     get_runtime_info,
 )
 
+
+class _MongoSettingsLike(Protocol):
+    def resolve_mongo_uri(self) -> str: ...
+
+
+class _PathSettingsLike(Protocol):
+    def resolve_data_dir(self) -> Path: ...
+
+
+class _RedisSettingsLike(Protocol):
+    def resolve_redis_host(self) -> str: ...
+
+    def resolve_redis_port(self) -> int: ...
+
+    def resolve_redis_db(self) -> int: ...
+
+
 try:
-    from zinfra.config import mongo_settings, path_settings, redis_settings
+    mongo_settings: object | None = importlib.import_module("zinfra.config.mongo_settings")
+    path_settings: object | None = importlib.import_module("zinfra.config.path_settings")
+    redis_settings: object | None = importlib.import_module("zinfra.config.redis_settings")
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    mongo_settings = None  # type: ignore[assignment]
-    path_settings = None  # type: ignore[assignment]
-    redis_settings = None  # type: ignore[assignment]
+    mongo_settings = None
+    path_settings = None
+    redis_settings = None
 
 logger = get_logger(__name__)
 
@@ -269,11 +290,14 @@ class SystemIntrospectionPage(ZBasePage):
             if mongo_settings is None or path_settings is None or redis_settings is None:
                 raise ImportError("zinfra.config unavailable")
 
-            data_dir = path_settings.resolve_data_dir()
-            mongo_uri = mongo_settings.resolve_mongo_uri()
-            redis_host = redis_settings.resolve_redis_host()
-            redis_port = redis_settings.resolve_redis_port()
-            redis_db = redis_settings.resolve_redis_db()
+            path_module = cast(_PathSettingsLike, path_settings)
+            mongo_module = cast(_MongoSettingsLike, mongo_settings)
+            redis_module = cast(_RedisSettingsLike, redis_settings)
+            data_dir = path_module.resolve_data_dir()
+            mongo_uri = mongo_module.resolve_mongo_uri()
+            redis_host = redis_module.resolve_redis_host()
+            redis_port = redis_module.resolve_redis_port()
+            redis_db = redis_module.resolve_redis_db()
 
             st.table(
                 pd.DataFrame(

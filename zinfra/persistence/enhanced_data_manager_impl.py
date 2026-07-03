@@ -31,6 +31,60 @@ class _ValidationServiceLike(Protocol):
     def validate_dataframe(self, data: pd.DataFrame, data_type: str) -> _ValidationResultLike: ...
 
 
+class _AvailableSymbolsManagerLike(Protocol):
+    def get_available_symbols(self, data_type: str = "stock") -> list[str]: ...
+
+
+class _DataInfoManagerLike(Protocol):
+    def get_data_info(self, symbol: str) -> dict[str, Any]: ...
+
+
+class _StockDataManagerLike(Protocol):
+    def load_stock_data(self, **kwargs: Any) -> object: ...
+
+
+class _IndexDataManagerLike(Protocol):
+    def load_index_data(self, **kwargs: Any) -> object: ...
+
+
+class _FundDataManagerLike(Protocol):
+    def get_fund_data(self, **kwargs: Any) -> pd.DataFrame | dict[str, pd.DataFrame] | None: ...
+
+
+class _StockPoolDataManagerLike(Protocol):
+    def load_stock_pool_data(self, **kwargs: Any) -> dict[str, pd.DataFrame]: ...
+
+
+@runtime_checkable
+class _BasePathManagerLike(Protocol):
+    base_path: str
+
+
+@runtime_checkable
+class _CacheClearableManagerLike(Protocol):
+    def clear_cache(self) -> object: ...
+
+
+@runtime_checkable
+class _CacheStatsManagerLike(Protocol):
+    def get_cache_stats(self) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class _HealthCheckManagerLike(Protocol):
+    def health_check(self) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class _GenericDataManagerLike(Protocol):
+    def get_data(self, symbol: str) -> object: ...
+
+
+@runtime_checkable
+class _DataSaveManagerLike(Protocol):
+    def save_data(self, *, data: pd.DataFrame, symbol: str, data_type: str, **kwargs: Any) -> object: ...
+
+
 class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
     """增强数据管理器实现
 
@@ -41,7 +95,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
 
     def __init__(
         self,
-        enhanced_manager: UnifiedDataManager | None = None,
+        enhanced_manager: object | None = None,
         cache_manager: ICacheManager | None = None,
         validation_provider: object | None = None,
         config_manager: object | None = None,
@@ -68,6 +122,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         self._config_manager = config_manager
         self.manager_name = self.name
         self._cache_manager: ICacheManager | None
+        self._enhanced_manager: object
         unified_kwargs = self._unified_manager_kwargs(kwargs)
 
         # 使用现有实例或通过DI容器获取新实例
@@ -167,7 +222,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
     def get_available_symbols(self, data_type: str = "stock") -> list[str]:
         """获取可用的股票/指数代码列表"""
         try:
-            return self._enhanced_manager.get_available_symbols(data_type)
+            manager = cast(_AvailableSymbolsManagerLike, self._enhanced_manager)
+            return manager.get_available_symbols(data_type)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 "获取可用代码列表失败: %s",
@@ -188,7 +244,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
     def get_data_range(self, symbol: str) -> dict[str, Any]:
         """获取数据时间范围"""
         try:
-            info = self._enhanced_manager.get_data_info(symbol)
+            manager = cast(_DataInfoManagerLike, self._enhanced_manager)
+            info = manager.get_data_info(symbol)
             if not info:
                 return {"status": "not_found", "symbol": symbol}
             return {"status": "ok", **info}
@@ -249,7 +306,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 end_date = end_date.strftime("%Y-%m-%d")
 
             load_kwargs = self._load_data_kwargs(kwargs)
-            return self._enhanced_manager.load_stock_data(
+            manager = cast(_StockDataManagerLike, self._enhanced_manager)
+            return manager.load_stock_data(
                 symbol=symbol,
                 start_date=start_date,
                 end_date=end_date,
@@ -300,12 +358,14 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
 
             # 统一走底层 UnifiedDataManager（避免直接访问可空 data_loader）
             load_kwargs = self._load_data_kwargs(kwargs)
-            return self._enhanced_manager.load_index_data(
+            manager = cast(_IndexDataManagerLike, self._enhanced_manager)
+            data = manager.load_index_data(
                 symbol=index_code,
                 start_date=start_date,
                 end_date=end_date,
                 **load_kwargs,
             )
+            return data if isinstance(data, pd.DataFrame) else None
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 "获取指数数据失败: %s",
@@ -341,7 +401,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         try:
             # 通过现有接口获取财务数据
             fund_kwargs = self._fund_data_kwargs(kwargs)
-            fund_data = self._enhanced_manager.get_fund_data(symbol=symbol, **fund_kwargs)
+            manager = cast(_FundDataManagerLike, self._enhanced_manager)
+            fund_data = manager.get_fund_data(symbol=symbol, **fund_kwargs)
             if fund_data is not None:
                 if isinstance(fund_data, dict):
                     return fund_data.get(report_type)
@@ -390,7 +451,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             if isinstance(end_date, datetime):
                 end_date = end_date.strftime("%Y-%m-%d")
 
-            return self._enhanced_manager.load_stock_pool_data(
+            manager = cast(_StockPoolDataManagerLike, self._enhanced_manager)
+            return manager.load_stock_pool_data(
                 symbols=symbols,
                 start_date=start_date,
                 end_date=end_date,
@@ -569,7 +631,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         try:
             _ = symbol
             _ = data_type
-            if hasattr(self._enhanced_manager, "clear_cache"):
+            if isinstance(self._enhanced_manager, _CacheClearableManagerLike):
                 return bool(self._enhanced_manager.clear_cache())
             return True
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
@@ -586,7 +648,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
     def get_cache_stats(self) -> dict[str, Any]:
         """获取缓存统计信息"""
         try:
-            if hasattr(self._enhanced_manager, "get_cache_stats"):
+            if isinstance(self._enhanced_manager, _CacheStatsManagerLike):
                 return self._enhanced_manager.get_cache_stats()
             return {"status": "not_supported"}
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
@@ -612,7 +674,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
 
             # 检查底层管理器状态
             if self._enhanced_manager:
-                if hasattr(self._enhanced_manager, "health_check"):
+                if isinstance(self._enhanced_manager, _HealthCheckManagerLike):
                     enhanced_health = self._enhanced_manager.health_check()
                     health_info["enhanced_manager_status"] = enhanced_health.get(
                         "status",
@@ -661,7 +723,11 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 import os
 
                 # 优先读取 store_data/save_data 落盘的文件（parquet 优先，csv 兜底）
-                base_path = getattr(self._enhanced_manager, "base_path", None)
+                base_path = (
+                    self._enhanced_manager.base_path
+                    if isinstance(self._enhanced_manager, _BasePathManagerLike)
+                    else None
+                )
                 if base_path:
                     parquet_path = os.path.join(base_path, data_type, f"{symbol}.parquet")
                     csv_path = os.path.join(base_path, data_type, f"{symbol}.csv")
@@ -671,7 +737,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                         return pd.read_csv(csv_path)
 
                 # 回退：走底层兼容接口（可能触发外部数据源）
-                if hasattr(self._enhanced_manager, "get_data"):
+                if isinstance(self._enhanced_manager, _GenericDataManagerLike):
                     data = self._enhanced_manager.get_data(symbol)
                     return data if isinstance(data, pd.DataFrame) else pd.DataFrame()
                 return pd.DataFrame()
@@ -763,7 +829,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         **kwargs: object,
     ) -> bool:
         """统一的落盘入口，便于测试/兼容 patch。"""
-        if not hasattr(self._enhanced_manager, "save_data"):
+        if not isinstance(self._enhanced_manager, _DataSaveManagerLike):
             return False
         # 迁移期兼容：底层 save_data 不接受 frequency/未知参数，过滤后再落盘
         sanitized_kwargs: dict[str, Any] = {

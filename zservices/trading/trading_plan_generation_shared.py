@@ -92,6 +92,71 @@ def safe_int(value: object, default: int = 0) -> int:
         return int(default)
 
 
+def try_float_or_none(value: object) -> float | None:
+    try:
+        if value is None:
+            return None
+        if isinstance(value, (str, int, float)):
+            return float(value)
+        return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def clamp01_or_none(value: object) -> float | None:
+    v = try_float_or_none(value)
+    if v is None:
+        return None
+    return float(max(0.0, min(1.0, v)))
+
+
+def select_dominant_counter_key(bucket: dict[str, int] | None) -> str | None:
+    raw = bucket if isinstance(bucket, dict) else {}
+    if not raw:
+        return None
+    ordered = sorted(
+        [(str(k), int(v or 0)) for k, v in raw.items() if str(k).strip() and int(v or 0) > 0],
+        key=lambda kv: (-int(kv[1]), str(kv[0])),
+    )
+    return ordered[0][0] if ordered else None
+
+
+def summarize_bucket_action_usage(bucket_usage: dict[str, Any] | None) -> dict[str, Any]:
+    """Summarize action bucket usage as facts-only training evidence."""
+    raw = bucket_usage if isinstance(bucket_usage, dict) else {}
+    configured_bucket_count = int(raw.get("configured_bucket_count") or 0)
+    distinct_bucket_count = int(raw.get("distinct_bucket_count") or 0)
+    edge_bucket_rate = clamp01_or_none(raw.get("edge_bucket_rate"))
+    non_edge_bucket_rate = clamp01_or_none(raw.get("non_edge_bucket_rate"))
+    avg_target_bucket_id = try_float_or_none(raw.get("avg_target_bucket_id"))
+    avg_target_position_ratio = clamp01_or_none(raw.get("avg_target_position_ratio"))
+    bucket_saturation_suspected = bool(raw.get("bucket_saturation_suspected"))
+    counts = raw.get("bucket_action_counts") if isinstance(raw.get("bucket_action_counts"), dict) else {}
+    dominant_bucket = select_dominant_counter_key(counts if isinstance(counts, dict) else {})
+    summary_line = None
+    if configured_bucket_count > 0 and distinct_bucket_count > 0:
+        edge_pct = f"{float(edge_bucket_rate or 0.0) * 100.0:.1f}%"
+        avg_ratio_pct = f"{float(avg_target_position_ratio or 0.0) * 100.0:.1f}%"
+        status_text = "疑似已贴边" if bucket_saturation_suspected else "暂未见明显贴边"
+        dominant_text = f"主用={dominant_bucket}" if dominant_bucket else "主用桶未识别"
+        summary_line = (
+            f"bucket={configured_bucket_count}档｜边缘桶占比={edge_pct}｜使用档位={distinct_bucket_count}｜"
+            f"平均目标仓位={avg_ratio_pct}｜{dominant_text}｜{status_text}"
+        )
+    return {
+        "bucket_action_usage_found": bool(configured_bucket_count > 0),
+        "bucket_configured_count": int(configured_bucket_count),
+        "bucket_distinct_bucket_count": int(distinct_bucket_count),
+        "bucket_edge_rate": edge_bucket_rate,
+        "bucket_non_edge_rate": non_edge_bucket_rate,
+        "bucket_avg_target_bucket_id": avg_target_bucket_id,
+        "bucket_avg_target_position_ratio": avg_target_position_ratio,
+        "bucket_dominant_bucket": dominant_bucket,
+        "bucket_saturation_suspected": bool(bucket_saturation_suspected),
+        "bucket_action_usage_summary_line": summary_line,
+    }
+
+
 @dataclass(frozen=True)
 class GenerationRuntimeHelpers:
     config_cls: type[Any]

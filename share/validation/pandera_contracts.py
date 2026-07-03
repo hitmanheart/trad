@@ -9,14 +9,15 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from collections.abc import Callable, Iterable
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 try:
-    import pandera.pandas as pa
+    pa: object | None = importlib.import_module("pandera.pandas")
 except ModuleNotFoundError:  # pragma: no cover - 依赖接入前允许模块存在但能力关闭
-    pa = None  # type: ignore[assignment]
+    pa = None
 
 
 class _StringAccessorLike(Protocol):
@@ -33,6 +34,50 @@ class _SeriesLike(Protocol):
 
 class _SchemaLike(Protocol):
     def validate(self, data: object, *, lazy: bool = False) -> object: ...
+
+
+class _DataFrameLike(Protocol):
+    def __getitem__(self, key: object) -> Any: ...
+
+
+class _CheckFactoryLike(Protocol):
+    def __call__(self, check_fn: Callable[[_DataFrameLike], object]) -> object: ...
+
+    def gt(self, min_value: object) -> object: ...
+
+    def ge(self, min_value: object) -> object: ...
+
+    def le(self, max_value: object) -> object: ...
+
+
+class _PanderaModuleLike(Protocol):
+    Check: _CheckFactoryLike
+
+    def Column(
+        self,
+        dtype: object,
+        *,
+        checks: object = None,
+        nullable: bool = False,
+        unique: bool = False,
+        coerce: bool = False,
+    ) -> object: ...
+
+    def DataFrameSchema(
+        self,
+        columns: dict[str, object],
+        *,
+        checks: object = None,
+        coerce: bool = False,
+        strict: bool = False,
+    ) -> _SchemaLike: ...
+
+
+def _pandera() -> _PanderaModuleLike | None:
+    return cast(_PanderaModuleLike, pa) if pa is not None else None
+
+
+_pa = _pandera()
 
 
 def _is_yyyymmdd_series(series: object) -> object:
@@ -73,20 +118,20 @@ def _is_probability_distribution_json_series(series: object) -> object:
 
 
 def _build_stock_ohlcv_schema() -> object:
-    if pa is None:
+    if _pa is None:
         return None
-    return pa.DataFrameSchema(
+    return _pa.DataFrameSchema(
         columns={
-            "open": pa.Column(float, checks=pa.Check.gt(0.0), nullable=False, coerce=True),
-            "high": pa.Column(float, checks=pa.Check.gt(0.0), nullable=False, coerce=True),
-            "low": pa.Column(float, checks=pa.Check.gt(0.0), nullable=False, coerce=True),
-            "close": pa.Column(float, checks=pa.Check.gt(0.0), nullable=False, coerce=True),
-            "volume": pa.Column(float, checks=pa.Check.ge(0.0), nullable=False, coerce=True),
+            "open": _pa.Column(float, checks=_pa.Check.gt(0.0), nullable=False, coerce=True),
+            "high": _pa.Column(float, checks=_pa.Check.gt(0.0), nullable=False, coerce=True),
+            "low": _pa.Column(float, checks=_pa.Check.gt(0.0), nullable=False, coerce=True),
+            "close": _pa.Column(float, checks=_pa.Check.gt(0.0), nullable=False, coerce=True),
+            "volume": _pa.Column(float, checks=_pa.Check.ge(0.0), nullable=False, coerce=True),
         },
         checks=[
-            pa.Check(lambda df: df["high"] >= df[["open", "close", "low"]].max(axis=1)),
-            pa.Check(lambda df: df["low"] <= df[["open", "close", "high"]].min(axis=1)),
-            pa.Check(lambda df: df["high"] >= df["low"]),
+            _pa.Check(lambda df: df["high"] >= df[["open", "close", "low"]].max(axis=1)),
+            _pa.Check(lambda df: df["low"] <= df[["open", "close", "high"]].min(axis=1)),
+            _pa.Check(lambda df: df["high"] >= df["low"]),
         ],
         strict=False,
         coerce=False,
@@ -94,18 +139,18 @@ def _build_stock_ohlcv_schema() -> object:
 
 
 def _build_fina_indicator_pit_schema() -> object:
-    if pa is None:
+    if _pa is None:
         return None
-    return pa.DataFrameSchema(
+    return _pa.DataFrameSchema(
         columns={
-            "symbol": pa.Column(str, nullable=False, unique=True, coerce=True),
-            "pit_date": pa.Column(str, checks=pa.Check(_is_yyyymmdd_series), nullable=False, coerce=True),
-            "ann_date": pa.Column(str, checks=pa.Check(_is_yyyymmdd_series), nullable=False, coerce=True),
-            "end_date": pa.Column(str, checks=pa.Check(_is_yyyymmdd_series), nullable=False, coerce=True),
+            "symbol": _pa.Column(str, nullable=False, unique=True, coerce=True),
+            "pit_date": _pa.Column(str, checks=_pa.Check(_is_yyyymmdd_series), nullable=False, coerce=True),
+            "ann_date": _pa.Column(str, checks=_pa.Check(_is_yyyymmdd_series), nullable=False, coerce=True),
+            "end_date": _pa.Column(str, checks=_pa.Check(_is_yyyymmdd_series), nullable=False, coerce=True),
         },
         checks=[
-            pa.Check(lambda df: df["ann_date"] <= df["pit_date"]),
-            pa.Check(lambda df: df["end_date"] <= df["pit_date"]),
+            _pa.Check(lambda df: df["ann_date"] <= df["pit_date"]),
+            _pa.Check(lambda df: df["end_date"] <= df["pit_date"]),
         ],
         strict=False,
         coerce=False,
@@ -113,37 +158,37 @@ def _build_fina_indicator_pit_schema() -> object:
 
 
 def _build_market_env_daily_facts_schema() -> object:
-    if pa is None:
+    if _pa is None:
         return None
-    return pa.DataFrameSchema(
+    return _pa.DataFrameSchema(
         columns={
-            "trade_date": pa.Column(str, checks=pa.Check(_is_iso_date_series), nullable=False, unique=True, coerce=True),
-            "market_env_model_version_id": pa.Column(str, nullable=False, coerce=True),
-            "market_env_confidence": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "market_env_confidence_semantics": pa.Column(str, nullable=False, coerce=True),
-            "market_env_legacy_cross_axis_confidence": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "market_env_direction_confidence": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "market_env_direction_top2_margin": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "market_env_volatility_confidence": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "market_env_volatility_top2_margin": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "market_env_axis_combined_state": pa.Column(str, nullable=False, coerce=True),
-            "market_env_axis_combined_confidence": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "market_env_axis_combined_margin": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "market_env_axis_uncertain_flag": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "market_env_prediction_source": pa.Column(str, nullable=False, coerce=True),
-            "market_env_probability_distribution_json": pa.Column(
+            "trade_date": _pa.Column(str, checks=_pa.Check(_is_iso_date_series), nullable=False, unique=True, coerce=True),
+            "market_env_model_version_id": _pa.Column(str, nullable=False, coerce=True),
+            "market_env_confidence": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "market_env_confidence_semantics": _pa.Column(str, nullable=False, coerce=True),
+            "market_env_legacy_cross_axis_confidence": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "market_env_direction_confidence": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "market_env_direction_top2_margin": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "market_env_volatility_confidence": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "market_env_volatility_top2_margin": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "market_env_axis_combined_state": _pa.Column(str, nullable=False, coerce=True),
+            "market_env_axis_combined_confidence": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "market_env_axis_combined_margin": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "market_env_axis_uncertain_flag": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "market_env_prediction_source": _pa.Column(str, nullable=False, coerce=True),
+            "market_env_probability_distribution_json": _pa.Column(
                 str,
-                checks=pa.Check(_is_probability_distribution_json_series),
+                checks=_pa.Check(_is_probability_distribution_json_series),
                 nullable=False,
                 coerce=True,
             ),
-            "market_trend_direction": pa.Column(str, nullable=False, coerce=True),
-            "market_trend_strength": pa.Column(float, nullable=False, coerce=True),
-            "market_volatility_state": pa.Column(str, nullable=False, coerce=True),
+            "market_trend_direction": _pa.Column(str, nullable=False, coerce=True),
+            "market_trend_strength": _pa.Column(float, nullable=False, coerce=True),
+            "market_volatility_state": _pa.Column(str, nullable=False, coerce=True),
         },
         checks=[
-            pa.Check(lambda df: df["market_env_axis_combined_confidence"] <= 1.0),
-            pa.Check(lambda df: df["market_env_confidence"] == df["market_env_axis_combined_confidence"]),
+            _pa.Check(lambda df: df["market_env_axis_combined_confidence"] <= 1.0),
+            _pa.Check(lambda df: df["market_env_confidence"] == df["market_env_axis_combined_confidence"]),
         ],
         strict=False,
         coerce=False,
@@ -151,17 +196,17 @@ def _build_market_env_daily_facts_schema() -> object:
 
 
 def build_stock_selection_feature_matrix_schema(feature_columns: Iterable[str]) -> object | None:
-    if pa is None:
+    if _pa is None:
         return None
     columns: dict[str, object] = {}
     for name in feature_columns:
         key = str(name).strip()
         if not key:
             continue
-        columns[key] = pa.Column(float, nullable=True, coerce=True)
+        columns[key] = _pa.Column(float, nullable=True, coerce=True)
     if not columns:
         return None
-    return pa.DataFrameSchema(
+    return _pa.DataFrameSchema(
         columns=columns,
         strict=True,
         coerce=False,
@@ -169,27 +214,27 @@ def build_stock_selection_feature_matrix_schema(feature_columns: Iterable[str]) 
 
 
 def _build_stock_selection_quality_regime_slice_rows_schema() -> object | None:
-    if pa is None:
+    if _pa is None:
         return None
-    return pa.DataFrameSchema(
+    return _pa.DataFrameSchema(
         columns={
-            "slice_kind": pa.Column(str, nullable=False, coerce=True),
-            "slice_kind_label": pa.Column(str, nullable=False, coerce=True),
-            "slice_value": pa.Column(str, nullable=False, coerce=True),
-            "trader_type": pa.Column(str, nullable=False, coerce=True),
-            "horizon": pa.Column(str, nullable=False, coerce=True),
-            "snapshot_count": pa.Column(int, checks=pa.Check.ge(1), nullable=False, coerce=True),
-            "sample_days_total": pa.Column(int, checks=pa.Check.ge(0), nullable=False, coerce=True),
-            "resolved_trade_day_count": pa.Column(int, checks=pa.Check.ge(0), nullable=False, coerce=True),
-            "rank_ic_mean": pa.Column(float, nullable=False, coerce=True),
-            "ic_ir": pa.Column(float, nullable=False, coerce=True),
-            "positive_rate": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "coverage": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "decile_spread": pa.Column(float, nullable=False, coerce=True),
-            "topk_avg_return": pa.Column(float, nullable=False, coerce=True),
-            "topk_q10_return": pa.Column(float, nullable=False, coerce=True),
-            "worst_topk_max_loss": pa.Column(float, nullable=False, coerce=True),
-            "latest_as_of_date": pa.Column(str, checks=pa.Check(_is_iso_date_series), nullable=False, coerce=True),
+            "slice_kind": _pa.Column(str, nullable=False, coerce=True),
+            "slice_kind_label": _pa.Column(str, nullable=False, coerce=True),
+            "slice_value": _pa.Column(str, nullable=False, coerce=True),
+            "trader_type": _pa.Column(str, nullable=False, coerce=True),
+            "horizon": _pa.Column(str, nullable=False, coerce=True),
+            "snapshot_count": _pa.Column(int, checks=_pa.Check.ge(1), nullable=False, coerce=True),
+            "sample_days_total": _pa.Column(int, checks=_pa.Check.ge(0), nullable=False, coerce=True),
+            "resolved_trade_day_count": _pa.Column(int, checks=_pa.Check.ge(0), nullable=False, coerce=True),
+            "rank_ic_mean": _pa.Column(float, nullable=False, coerce=True),
+            "ic_ir": _pa.Column(float, nullable=False, coerce=True),
+            "positive_rate": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "coverage": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "decile_spread": _pa.Column(float, nullable=False, coerce=True),
+            "topk_avg_return": _pa.Column(float, nullable=False, coerce=True),
+            "topk_q10_return": _pa.Column(float, nullable=False, coerce=True),
+            "worst_topk_max_loss": _pa.Column(float, nullable=False, coerce=True),
+            "latest_as_of_date": _pa.Column(str, checks=_pa.Check(_is_iso_date_series), nullable=False, coerce=True),
         },
         strict=True,
         coerce=False,
@@ -197,36 +242,36 @@ def _build_stock_selection_quality_regime_slice_rows_schema() -> object | None:
 
 
 def _build_stock_selection_quality_weekly_rollup_rows_schema() -> object | None:
-    if pa is None:
+    if _pa is None:
         return None
-    return pa.DataFrameSchema(
+    return _pa.DataFrameSchema(
         columns={
-            "lane": pa.Column(str, nullable=False, coerce=True),
-            "lane_label": pa.Column(str, nullable=False, coerce=True),
-            "iso_year": pa.Column(int, checks=pa.Check.ge(2000), nullable=False, coerce=True),
-            "iso_week": pa.Column(int, checks=[pa.Check.ge(1), pa.Check.le(53)], nullable=False, coerce=True),
-            "week_key": pa.Column(str, nullable=False, coerce=True),
-            "week_start": pa.Column(str, checks=pa.Check(_is_iso_date_series), nullable=False, coerce=True),
-            "week_end": pa.Column(str, checks=pa.Check(_is_iso_date_series), nullable=False, coerce=True),
-            "trader_type": pa.Column(str, nullable=False, coerce=True),
-            "horizon": pa.Column(str, nullable=False, coerce=True),
-            "snapshot_count": pa.Column(int, checks=pa.Check.ge(1), nullable=False, coerce=True),
-            "sample_days_total": pa.Column(int, checks=pa.Check.ge(0), nullable=False, coerce=True),
-            "rank_ic_mean": pa.Column(float, nullable=False, coerce=True),
-            "ic_ir": pa.Column(float, nullable=False, coerce=True),
-            "positive_rate": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "coverage": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "decile_spread": pa.Column(float, nullable=False, coerce=True),
-            "topk_avg_return": pa.Column(float, nullable=False, coerce=True),
-            "topk_q10_return": pa.Column(float, nullable=False, coerce=True),
-            "worst_topk_max_loss": pa.Column(float, nullable=False, coerce=True),
-            "latest_as_of_date": pa.Column(str, checks=pa.Check(_is_iso_date_series), nullable=False, coerce=True),
-            "sources": pa.Column(object, nullable=False, coerce=False),
+            "lane": _pa.Column(str, nullable=False, coerce=True),
+            "lane_label": _pa.Column(str, nullable=False, coerce=True),
+            "iso_year": _pa.Column(int, checks=_pa.Check.ge(2000), nullable=False, coerce=True),
+            "iso_week": _pa.Column(int, checks=[_pa.Check.ge(1), _pa.Check.le(53)], nullable=False, coerce=True),
+            "week_key": _pa.Column(str, nullable=False, coerce=True),
+            "week_start": _pa.Column(str, checks=_pa.Check(_is_iso_date_series), nullable=False, coerce=True),
+            "week_end": _pa.Column(str, checks=_pa.Check(_is_iso_date_series), nullable=False, coerce=True),
+            "trader_type": _pa.Column(str, nullable=False, coerce=True),
+            "horizon": _pa.Column(str, nullable=False, coerce=True),
+            "snapshot_count": _pa.Column(int, checks=_pa.Check.ge(1), nullable=False, coerce=True),
+            "sample_days_total": _pa.Column(int, checks=_pa.Check.ge(0), nullable=False, coerce=True),
+            "rank_ic_mean": _pa.Column(float, nullable=False, coerce=True),
+            "ic_ir": _pa.Column(float, nullable=False, coerce=True),
+            "positive_rate": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "coverage": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "decile_spread": _pa.Column(float, nullable=False, coerce=True),
+            "topk_avg_return": _pa.Column(float, nullable=False, coerce=True),
+            "topk_q10_return": _pa.Column(float, nullable=False, coerce=True),
+            "worst_topk_max_loss": _pa.Column(float, nullable=False, coerce=True),
+            "latest_as_of_date": _pa.Column(str, checks=_pa.Check(_is_iso_date_series), nullable=False, coerce=True),
+            "sources": _pa.Column(object, nullable=False, coerce=False),
         },
         checks=[
-            pa.Check(lambda df: df["week_start"] <= df["week_end"]),
-            pa.Check(lambda df: df["latest_as_of_date"] <= df["week_end"]),
-            pa.Check(lambda df: df["sources"].apply(lambda value: isinstance(value, list))),
+            _pa.Check(lambda df: df["week_start"] <= df["week_end"]),
+            _pa.Check(lambda df: df["latest_as_of_date"] <= df["week_end"]),
+            _pa.Check(lambda df: df["sources"].apply(lambda value: isinstance(value, list))),
         ],
         strict=True,
         coerce=False,
@@ -234,58 +279,58 @@ def _build_stock_selection_quality_weekly_rollup_rows_schema() -> object | None:
 
 
 def _build_stock_selection_quality_weekly_rollup_window_summaries_schema() -> object | None:
-    if pa is None:
+    if _pa is None:
         return None
-    return pa.DataFrameSchema(
+    return _pa.DataFrameSchema(
         columns={
-            "lane": pa.Column(str, nullable=False, coerce=True),
-            "lane_label": pa.Column(str, nullable=False, coerce=True),
-            "trader_type": pa.Column(str, nullable=False, coerce=True),
-            "horizon": pa.Column(str, nullable=False, coerce=True),
-            "weeks_requested": pa.Column(int, checks=pa.Check.ge(1), nullable=False, coerce=True),
-            "weeks_used": pa.Column(int, checks=pa.Check.ge(1), nullable=False, coerce=True),
-            "latest_week_end": pa.Column(str, checks=pa.Check(_is_iso_date_series), nullable=False, coerce=True),
-            "avg_rank_ic_mean": pa.Column(float, nullable=False, coerce=True),
-            "avg_ic_ir": pa.Column(float, nullable=False, coerce=True),
-            "avg_positive_rate": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "avg_coverage": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "avg_decile_spread": pa.Column(float, nullable=False, coerce=True),
-            "avg_topk_avg_return": pa.Column(float, nullable=False, coerce=True),
-            "avg_topk_q10_return": pa.Column(float, nullable=False, coerce=True),
-            "worst_topk_max_loss": pa.Column(float, nullable=False, coerce=True),
-            "total_sample_days": pa.Column(int, checks=pa.Check.ge(0), nullable=False, coerce=True),
+            "lane": _pa.Column(str, nullable=False, coerce=True),
+            "lane_label": _pa.Column(str, nullable=False, coerce=True),
+            "trader_type": _pa.Column(str, nullable=False, coerce=True),
+            "horizon": _pa.Column(str, nullable=False, coerce=True),
+            "weeks_requested": _pa.Column(int, checks=_pa.Check.ge(1), nullable=False, coerce=True),
+            "weeks_used": _pa.Column(int, checks=_pa.Check.ge(1), nullable=False, coerce=True),
+            "latest_week_end": _pa.Column(str, checks=_pa.Check(_is_iso_date_series), nullable=False, coerce=True),
+            "avg_rank_ic_mean": _pa.Column(float, nullable=False, coerce=True),
+            "avg_ic_ir": _pa.Column(float, nullable=False, coerce=True),
+            "avg_positive_rate": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "avg_coverage": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "avg_decile_spread": _pa.Column(float, nullable=False, coerce=True),
+            "avg_topk_avg_return": _pa.Column(float, nullable=False, coerce=True),
+            "avg_topk_q10_return": _pa.Column(float, nullable=False, coerce=True),
+            "worst_topk_max_loss": _pa.Column(float, nullable=False, coerce=True),
+            "total_sample_days": _pa.Column(int, checks=_pa.Check.ge(0), nullable=False, coerce=True),
         },
-        checks=[pa.Check(lambda df: df["weeks_used"] <= df["weeks_requested"])],
+        checks=[_pa.Check(lambda df: df["weeks_used"] <= df["weeks_requested"])],
         strict=True,
         coerce=False,
     )
 
 
 def _build_trading_plan_offline_eval_result_rows_schema() -> object | None:
-    if pa is None:
+    if _pa is None:
         return None
-    return pa.DataFrameSchema(
+    return _pa.DataFrameSchema(
         columns={
-            "result_key": pa.Column(str, nullable=False, coerce=True),
-            "trader_type": pa.Column(str, nullable=False, coerce=True),
-            "horizon": pa.Column(int, checks=pa.Check.ge(1), nullable=False, coerce=True),
-            "window_start": pa.Column(str, checks=pa.Check(_is_iso_date_series), nullable=False, coerce=True),
-            "window_end": pa.Column(str, checks=pa.Check(_is_iso_date_series), nullable=False, coerce=True),
-            "plan_days_expected": pa.Column(int, checks=pa.Check.ge(0), nullable=False, coerce=True),
-            "plan_days_present": pa.Column(int, checks=pa.Check.ge(0), nullable=False, coerce=True),
-            "plan_missing_days_count": pa.Column(int, checks=pa.Check.ge(0), nullable=False, coerce=True),
-            "plan_coverage_ratio": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "universe_size": pa.Column(int, checks=pa.Check.ge(0), nullable=False, coerce=True),
-            "universe_dropped_count": pa.Column(int, checks=pa.Check.ge(0), nullable=False, coerce=True),
-            "universe_drop_ratio": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=False, coerce=True),
-            "governed_days_present": pa.Column(int, checks=pa.Check.ge(0), nullable=False, coerce=True),
-            "held_add_experiment_days_present": pa.Column(int, checks=pa.Check.ge(0), nullable=False, coerce=True),
-            "held_add_experiment_coverage_ratio": pa.Column(float, checks=[pa.Check.ge(0.0), pa.Check.le(1.0)], nullable=True, coerce=True),
+            "result_key": _pa.Column(str, nullable=False, coerce=True),
+            "trader_type": _pa.Column(str, nullable=False, coerce=True),
+            "horizon": _pa.Column(int, checks=_pa.Check.ge(1), nullable=False, coerce=True),
+            "window_start": _pa.Column(str, checks=_pa.Check(_is_iso_date_series), nullable=False, coerce=True),
+            "window_end": _pa.Column(str, checks=_pa.Check(_is_iso_date_series), nullable=False, coerce=True),
+            "plan_days_expected": _pa.Column(int, checks=_pa.Check.ge(0), nullable=False, coerce=True),
+            "plan_days_present": _pa.Column(int, checks=_pa.Check.ge(0), nullable=False, coerce=True),
+            "plan_missing_days_count": _pa.Column(int, checks=_pa.Check.ge(0), nullable=False, coerce=True),
+            "plan_coverage_ratio": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "universe_size": _pa.Column(int, checks=_pa.Check.ge(0), nullable=False, coerce=True),
+            "universe_dropped_count": _pa.Column(int, checks=_pa.Check.ge(0), nullable=False, coerce=True),
+            "universe_drop_ratio": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "governed_days_present": _pa.Column(int, checks=_pa.Check.ge(0), nullable=False, coerce=True),
+            "held_add_experiment_days_present": _pa.Column(int, checks=_pa.Check.ge(0), nullable=False, coerce=True),
+            "held_add_experiment_coverage_ratio": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=True, coerce=True),
         },
         checks=[
-            pa.Check(lambda df: df["window_start"] <= df["window_end"]),
-            pa.Check(lambda df: df["plan_days_present"] <= df["plan_days_expected"]),
-            pa.Check(lambda df: df["plan_missing_days_count"] <= df["plan_days_expected"]),
+            _pa.Check(lambda df: df["window_start"] <= df["window_end"]),
+            _pa.Check(lambda df: df["plan_days_present"] <= df["plan_days_expected"]),
+            _pa.Check(lambda df: df["plan_missing_days_count"] <= df["plan_days_expected"]),
         ],
         strict=True,
         coerce=False,
@@ -316,3 +361,4 @@ def get_pandera_schema(contract_name: str) -> object | None:
     if builder is None:
         return None
     return builder()
+

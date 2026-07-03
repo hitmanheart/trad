@@ -309,38 +309,9 @@ def _build_optimization_summary_line(
 
 
 def _summarize_bucket_action_usage(bucket_usage: dict[str, Any] | None) -> dict[str, Any]:
-    raw = bucket_usage if isinstance(bucket_usage, dict) else {}
-    configured_bucket_count = int(raw.get("configured_bucket_count") or 0)
-    distinct_bucket_count = int(raw.get("distinct_bucket_count") or 0)
-    edge_bucket_rate = _clamp01_or_none(raw.get("edge_bucket_rate"))
-    non_edge_bucket_rate = _clamp01_or_none(raw.get("non_edge_bucket_rate"))
-    avg_target_bucket_id = _try_float_or_none(raw.get("avg_target_bucket_id"))
-    avg_target_position_ratio = _clamp01_or_none(raw.get("avg_target_position_ratio"))
-    bucket_saturation_suspected = bool(raw.get("bucket_saturation_suspected"))
-    counts = raw.get("bucket_action_counts") if isinstance(raw.get("bucket_action_counts"), dict) else {}
-    dominant_bucket = _select_dominant_counter_key(counts if isinstance(counts, dict) else {})
-    summary_line = None
-    if configured_bucket_count > 0 and distinct_bucket_count > 0:
-        edge_pct = f"{float(edge_bucket_rate or 0.0) * 100.0:.1f}%"
-        avg_ratio_pct = f"{float(avg_target_position_ratio or 0.0) * 100.0:.1f}%"
-        status_text = "疑似已贴边" if bucket_saturation_suspected else "暂未见明显贴边"
-        dominant_text = f"主用={dominant_bucket}" if dominant_bucket else "主用桶未识别"
-        summary_line = (
-            f"bucket={configured_bucket_count}档｜边缘桶占比={edge_pct}｜使用档位={distinct_bucket_count}｜"
-            f"平均目标仓位={avg_ratio_pct}｜{dominant_text}｜{status_text}"
-        )
-    return {
-        "bucket_action_usage_found": bool(configured_bucket_count > 0),
-        "bucket_configured_count": int(configured_bucket_count),
-        "bucket_distinct_bucket_count": int(distinct_bucket_count),
-        "bucket_edge_rate": edge_bucket_rate,
-        "bucket_non_edge_rate": non_edge_bucket_rate,
-        "bucket_avg_target_bucket_id": avg_target_bucket_id,
-        "bucket_avg_target_position_ratio": avg_target_position_ratio,
-        "bucket_dominant_bucket": dominant_bucket,
-        "bucket_saturation_suspected": bool(bucket_saturation_suspected),
-        "bucket_action_usage_summary_line": summary_line,
-    }
+    from zservices.trading.trading_plan_generation_shared import summarize_bucket_action_usage
+
+    return summarize_bucket_action_usage(bucket_usage)
 
 
 def _normalize_bucket_values(raw: object) -> list[float]:

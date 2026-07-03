@@ -9,24 +9,33 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 import pandas as pd
 import streamlit as st
 
 from zui.base import BasePage
 
-try:
-    import config.unified_config_v2 as _unified_config_v2
-except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    _unified_config_v2 = None  # type: ignore[assignment]
+
+class _UnifiedConfigV2Like(Protocol):
+    def get_data_source_config(self) -> object: ...
+
+
+class _StockPoolFactoryModuleLike(Protocol):
+    def get_configured_stock_pool_manager(self) -> object: ...
 
 try:
-    import trad_data.stock_pool_factory as _stock_pool_factory
+    _unified_config_v2: object | None = importlib.import_module("config.unified_config_v2")
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    _stock_pool_factory = None  # type: ignore[assignment]
+    _unified_config_v2 = None
+
+try:
+    _stock_pool_factory: object | None = importlib.import_module("trad_data.stock_pool_factory")
+except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+    _stock_pool_factory = None
 
 _FILTER_LABELS = {
     "st_filter": "ST/*ST 过滤",
@@ -203,7 +212,8 @@ class StockPoolStatsPage(BasePage):
             if _unified_config_v2 is None:
                 raise ImportError("config.unified_config_v2 unavailable")
 
-            dsc = _unified_config_v2.get_data_source_config()
+            config_module = cast(_UnifiedConfigV2Like, _unified_config_v2)
+            dsc = config_module.get_data_source_config()
             source_priority = getattr(dsc, "source_priority", None)
             if isinstance(source_priority, dict):
                 ctx["stock_basic_sources"] = list(source_priority.get("stock_basic") or [])

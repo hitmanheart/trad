@@ -282,13 +282,7 @@ def run_training_flow(
     )
     append_vector_env_note(f"stage2_env={type(env2).__name__}:num_envs={int(getattr(env2, 'num_envs', 1) or 1)}")
 
-    try:
-        from stable_baselines3.common.callbacks import BaseCallback
-    except diagnostic_exceptions:  # pragma: no cover
-        BaseCallback = object  # type: ignore
-
     progress_callback_factory = _build_progress_callback_factory(
-        base_callback_cls=BaseCallback,
         write_progress=write_progress,
         utc_now_iso_fn=utc_now_iso_fn,
         diagnostic_exceptions=diagnostic_exceptions,

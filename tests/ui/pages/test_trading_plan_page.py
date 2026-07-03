@@ -518,7 +518,10 @@ def test_trading_plan_page_market_env_multi_uses_local_index_data() -> None:
     assert isinstance(e2.get("features"), dict)
 
 
-def test_trading_plan_page_generate_submits_request_and_reads_plan(tmp_path: Path) -> None:
+def test_trading_plan_page_generate_submits_request_and_reads_plan(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
     """Plan B: UI only writes inbox request; scheduler is the only executor."""
 
     plan_root, snapshot_path = prepare_generation_case(tmp_path)
@@ -542,7 +545,7 @@ def test_trading_plan_page_generate_submits_request_and_reads_plan(tmp_path: Pat
                     },
                 ):
                     page = TradingPlanPage()
-                    page._workflow_plan_root = lambda: plan_root  # type: ignore[method-assign]
+                    monkeypatch.setattr(page, "_workflow_plan_root", lambda: plan_root)
 
                     with patch.object(page, "_render_plan") as mock_render_plan:
                         page._generate_and_display_plan(
@@ -569,6 +572,7 @@ def test_trading_plan_page_generate_submits_request_and_reads_plan(tmp_path: Pat
 
 def test_trading_plan_page_generate_waits_for_current_formal_plan_instead_of_baseline_only(
     tmp_path: Path,
+    monkeypatch,
 ) -> None:
     plan_root, snapshot_path = prepare_generation_case(tmp_path)
     day_dir = plan_root / "2026-01-07"
@@ -599,7 +603,7 @@ def test_trading_plan_page_generate_waits_for_current_formal_plan_instead_of_bas
                     },
                 ):
                     page = TradingPlanPage()
-                    page._workflow_plan_root = lambda: plan_root  # type: ignore[method-assign]
+                    monkeypatch.setattr(page, "_workflow_plan_root", lambda: plan_root)
 
                     with patch.object(page, "_render_plan") as mock_render_plan:
                         page._generate_and_display_plan(
@@ -619,7 +623,10 @@ def test_trading_plan_page_generate_waits_for_current_formal_plan_instead_of_bas
                         assert any("尚未发现落盘计划文件" in msg for msg in info_msgs)
 
 
-def test_trading_plan_page_generate_can_submit_distribution_t_track_controls(tmp_path: Path) -> None:
+def test_trading_plan_page_generate_can_submit_distribution_t_track_controls(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
     plan_root, snapshot_path = prepare_generation_case(tmp_path)
 
     with patch("zui.pages.trading_plan_page.st") as mock_st:
@@ -649,7 +656,7 @@ def test_trading_plan_page_generate_can_submit_distribution_t_track_controls(tmp
                     },
                 ):
                     page = TradingPlanPage()
-                    page._workflow_plan_root = lambda: plan_root  # type: ignore[method-assign]
+                    monkeypatch.setattr(page, "_workflow_plan_root", lambda: plan_root)
 
                     with patch.object(page, "_render_plan") as mock_render_plan:
                         page._generate_and_display_plan(
@@ -673,6 +680,7 @@ def test_trading_plan_page_generate_can_submit_distribution_t_track_controls(tmp
 
 def test_trading_plan_page_generate_can_submit_distribution_t_track_formal_active_signoff(
     tmp_path: Path,
+    monkeypatch,
 ) -> None:
     plan_root, snapshot_path = prepare_generation_case(tmp_path)
 
@@ -704,7 +712,7 @@ def test_trading_plan_page_generate_can_submit_distribution_t_track_formal_activ
                     },
                 ):
                     page = TradingPlanPage()
-                    page._workflow_plan_root = lambda: plan_root  # type: ignore[method-assign]
+                    monkeypatch.setattr(page, "_workflow_plan_root", lambda: plan_root)
 
                     with patch.object(page, "_render_plan") as mock_render_plan:
                         page._generate_and_display_plan(
@@ -725,7 +733,10 @@ def test_trading_plan_page_generate_can_submit_distribution_t_track_formal_activ
                         mock_render_plan.assert_called_once()
 
 
-def test_trading_plan_page_workflow_history_index_prioritizes_final_baseline_and_retired_sample_after_it(tmp_path: Path) -> None:
+def test_trading_plan_page_workflow_history_index_prioritizes_final_baseline_and_retired_sample_after_it(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
     plan_root = tmp_path / "reports" / "trader_plans" / "2026-05-30"
     plan_root.mkdir(parents=True, exist_ok=True)
     for file_name in [
@@ -739,7 +750,7 @@ def test_trading_plan_page_workflow_history_index_prioritizes_final_baseline_and
         write_text(plan_root / file_name, "{}")
 
     page = TradingPlanPage()
-    page._workflow_plan_root = lambda: tmp_path / "reports" / "trader_plans"  # type: ignore[method-assign]
+    monkeypatch.setattr(page, "_workflow_plan_root", lambda: tmp_path / "reports" / "trader_plans")
 
     out = page._load_workflow_plans_index()
     rows = [row for row in out if row.get("date") == "2026-05-30"]
@@ -1365,7 +1376,10 @@ def test_trading_plan_page_new_plan_tab_reads_t_track_formal_pre_review_for_form
     assert ("正式候选可用", "是") in metric_calls
 
 
-def test_trading_plan_page_workflow_history_index_keeps_near_one_year_only(tmp_path: Path) -> None:
+def test_trading_plan_page_workflow_history_index_keeps_near_one_year_only(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
     old_dir = tmp_path / "reports" / "trader_plans" / "2024-05-01"
     recent_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
     old_dir.mkdir(parents=True, exist_ok=True)
@@ -1374,8 +1388,8 @@ def test_trading_plan_page_workflow_history_index_keeps_near_one_year_only(tmp_p
     write_text(recent_dir / "trading_plan_final.json", "{}")
 
     page = TradingPlanPage()
-    page._workflow_plan_root = lambda: tmp_path / "reports" / "trader_plans"  # type: ignore[method-assign]
-    page._workflow_history_cutoff_date = lambda: date(2025, 5, 30)  # type: ignore[method-assign]
+    monkeypatch.setattr(page, "_workflow_plan_root", lambda: tmp_path / "reports" / "trader_plans")
+    monkeypatch.setattr(page, "_workflow_history_cutoff_date", lambda: date(2025, 5, 30))
 
     out = page._load_workflow_plans_index()
     dates = {str(row.get("date") or "") for row in out}

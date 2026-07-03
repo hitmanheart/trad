@@ -279,14 +279,15 @@ class BaseDataLoader(ABC):
         """新接口实现点（子类必须实现）。"""
         raise NotImplementedError("BaseDataLoader._load_from_source is not implemented")
 
-    def initialize(self, **kwargs: object) -> None:
+    def initialize(self, **kwargs: object) -> bool:
         """初始化加载器（可多次调用，幂等）。"""
         if self.is_initialized:
-            return
+            return True
         try:
             self._validate_config_impl()
             self._initialize(**kwargs)
             self.is_initialized = True
+            return True
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             raise DataLoaderError(f"初始化失败: {e}") from e
 

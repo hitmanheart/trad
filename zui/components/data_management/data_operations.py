@@ -2,6 +2,7 @@
 支持统一架构（qianyi-2迁移）
 """
 
+from collections.abc import Mapping
 from contextlib import nullcontext
 from datetime import date
 from typing import Protocol, cast
@@ -100,8 +101,8 @@ class DataOperationsComponent(BaseUIComponent):
             page_name = None
             if hasattr(context, "page_name"):
                 page_name = context.page_name
-            elif hasattr(context, "get"):
-                page_name = context.get("page_name", None)  # type: ignore[call-arg]
+            elif isinstance(context, Mapping):
+                page_name = context.get("page_name", None)
             page_name = page_name if isinstance(page_name, str) else "unknown"
             self.logger.info("使用上下文渲染数据操作组件: %s", page_name)
             self._render_data_operations()

@@ -11,18 +11,16 @@ from inspect import signature
 import pytest
 
 from zinfra.app_config import AppConfig, get_service
+from zinfra.di.container import Container
 
 
-class _ContainerStub:
+class _ContainerStub(Container):
     """AppConfig 测试用最小容器。"""
 
     def __init__(self) -> None:
+        super().__init__()
         self.service = {"name": "demo"}
-
-    def resolve(self, service_name: str) -> object:
-        if service_name != "demo":
-            raise KeyError(service_name)
-        return self.service
+        self.register_instance("demo", self.service)
 
 
 def test_app_config_get_service_returns_object_contract() -> None:
@@ -32,14 +30,14 @@ def test_app_config_get_service_returns_object_contract() -> None:
 
 def test_app_config_get_service_keeps_initialized_lookup_behavior() -> None:
     container = _ContainerStub()
-    app_config = AppConfig(container)  # type: ignore[arg-type]
+    app_config = AppConfig(container)
     app_config._initialized = True  # noqa: SLF001
 
     assert app_config.get_service("demo") is container.service
 
 
 def test_app_config_get_service_still_requires_initialization() -> None:
-    app_config = AppConfig(_ContainerStub())  # type: ignore[arg-type]
+    app_config = AppConfig(_ContainerStub())
 
     with pytest.raises(ValueError, match="应用程序未初始化"):
         app_config.get_service("demo")

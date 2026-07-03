@@ -81,7 +81,7 @@ class TushareDownloadHandler:
     - 复用TushareLoader的重试机制
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化Tushare下载处理器"""
         self.tushare_loader: TushareLoader | None = None
         self.initialize_tushare_loader()

@@ -4,6 +4,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import TypedDict
 
 import pandas as pd
 import tushare as ts
@@ -24,6 +25,12 @@ TUSHARE_EXPLORER_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+class ExplorationResult(TypedDict):
+    available_fields: list[str]
+    official_fields: list[str]
+    total_official_fields: int
+    error: str | None
 
 
 class TushareExplorer:
@@ -85,8 +92,8 @@ class TushareExplorer:
         else:
             self.custom_apis = []
 
-        self.all_apis = []
-        self.exploration_results = {}
+        self.all_apis: list[str] = []
+        self.exploration_results: dict[str, ExplorationResult] = {}
         self.official_fields_df: pd.DataFrame | None
 
         # Load official field table
@@ -277,7 +284,7 @@ class TushareExplorer:
             log_msg += "+ discovered interfaces"
         log_msg += ")..."
         logger.info(log_msg)
-        all_api_info = {}
+        all_api_info: dict[str, ExplorationResult] = {}
         for api_name in apis_to_explore:
             result = self.explore_api(api_name)
             if result:
@@ -296,7 +303,7 @@ class TushareExplorer:
         # Generate report
         self.generate_report()
 
-    def get_exploration_results(self) -> dict[str, dict[str, object]]:
+    def get_exploration_results(self) -> dict[str, ExplorationResult]:
         """Get the exploration results"""
         return self.exploration_results
 

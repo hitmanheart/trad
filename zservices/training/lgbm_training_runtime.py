@@ -1647,9 +1647,9 @@ def _train_supervised_baseline_models(
         return {"success": False, "error": "no_selection_samples", "models": []}
 
     try:
-        from sklearn.linear_model import Ridge  # type: ignore[import-untyped]
-        from sklearn.pipeline import Pipeline  # type: ignore[import-untyped]
-        from sklearn.preprocessing import StandardScaler  # type: ignore[import-untyped]
+        from sklearn.linear_model import Ridge
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import StandardScaler
     except LGBM_RUNTIME_OPTIONAL_IMPORT_EXCEPTIONS as exc:  # pragma: no cover
         return {"success": False, "error": f"sklearn_unavailable:{exc}", "models": []}
 

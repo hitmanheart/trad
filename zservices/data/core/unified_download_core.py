@@ -15,6 +15,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, SupportsFloat, SupportsIndex
 
+import pandas as pd
+
 from share.types import DataType
 from config.path_manager import PathManager
 from trad_data.stock_pool_manager import StockPoolManager
@@ -2071,7 +2073,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             self._write_dataframe_csv(df=df, full_path=full_path)
 
     @staticmethod
-    def _merge_symbol_based_data(*, existing_df, new_df):
+    def _merge_symbol_based_data(*, existing_df: pd.DataFrame, new_df: pd.DataFrame) -> pd.DataFrame:
         """symbol 文件增量合并策略：同日期以新数据覆盖旧记录，但不丢历史日期。"""
         import pandas as pd
 
@@ -2086,7 +2088,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 date_col = candidate
                 break
 
-        combined = pd.concat([existing_df, new_df], ignore_index=True)
+        combined: pd.DataFrame = pd.concat([existing_df, new_df], ignore_index=True)
 
         # 尽量保持原有列顺序（existing 优先，追加 new 的新列）
         columns: list[str] = list(existing_df.columns)

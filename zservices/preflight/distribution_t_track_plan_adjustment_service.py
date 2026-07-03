@@ -13,7 +13,7 @@ from __future__ import annotations
 import csv
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard
 
 from share.contracts.distribution_risk_contracts import (
     DistributionAdjustmentStatus,
@@ -59,6 +59,10 @@ _ADJUSTMENT_USAGE_BOUNDARIES = {"research_only", "formal_candidate", "formal_act
 DistributionAdjustmentUsageBoundary = Literal["research_only", "formal_candidate", "formal_active"]
 
 
+def _is_adjustment_usage_boundary(value: str) -> TypeGuard[DistributionAdjustmentUsageBoundary]:
+    return value in _ADJUSTMENT_USAGE_BOUNDARIES
+
+
 def _coerce_float(value: object, *, default: float = 0.0) -> float:
     try:
         if value is None or value == "":
@@ -92,8 +96,8 @@ def _resolve_plan_dir(plan_root: Path, as_of_date: str) -> Path:
 
 def _normalize_adjustment_usage_boundary(value: str | None) -> DistributionAdjustmentUsageBoundary:
     normalized = str(value or "research_only").strip().lower()
-    if normalized in _ADJUSTMENT_USAGE_BOUNDARIES:
-        return normalized  # type: ignore[return-value]
+    if _is_adjustment_usage_boundary(normalized):
+        return normalized
     return "research_only"
 
 

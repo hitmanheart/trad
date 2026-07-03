@@ -406,7 +406,8 @@ def test_execute_trader_plan_export_skips_distribution_t_track_adjustment_by_def
         lambda **kwargs: [str(plan_path)],
     )
 
-    def _boom(**kwargs):  # type: ignore[no-untyped-def]
+    def _boom(**kwargs: object) -> None:
+        _ = kwargs
         raise AssertionError("distribution_t_track adjustment should stay disabled by default")
 
     monkeypatch.setattr(

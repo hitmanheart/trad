@@ -9,8 +9,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-THIN_REEXPORT_SHIM_PATHS = (
-)
+THIN_REEXPORT_SHIM_PATHS: tuple[Path, ...] = ()
 RETIRED_INDEX_SHIM_PATHS = (
     Path("zservices/preflight/asset_manifest_index_service.py"),
     Path("zservices/preflight/context_hub_mongo_index_service.py"),

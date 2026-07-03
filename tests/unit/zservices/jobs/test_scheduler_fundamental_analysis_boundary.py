@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any, cast
 
 import pytest
 
@@ -54,7 +55,7 @@ def test_scheduler_fundamental_analysis_logs_failure_when_metadata_is_invalid(
         task_id="fa_invalid_meta",
         task_type=DataUpdateTaskType.FUNDAMENTAL_ANALYSIS,
         priority=TaskPriority.LOW,
-        metadata=None,  # type: ignore[arg-type]
+        metadata=cast(Any, None),
     )
 
     ok = _Host()._execute_fundamental_analysis(task, "trace-fa-err")

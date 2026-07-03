@@ -10,10 +10,11 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 import pandas as pd
 import streamlit as st
@@ -24,10 +25,16 @@ from zui.pages.trading_plan_page import (
     _build_formal_plan_status_for_as_of_date,
 )
 
+
+class _UnifiedConfigV2Like(Protocol):
+    def get_raw_config_data(self) -> object: ...
+
+    def get_config_value(self, key_path: str, default: object = None) -> object: ...
+
 try:
-    import config.unified_config_v2 as _unified_config_v2
+    _unified_config_v2: object | None = importlib.import_module("config.unified_config_v2")
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
-    _unified_config_v2 = None  # type: ignore[assignment]
+    _unified_config_v2 = None
 
 logger = get_logger(__name__)
 
@@ -51,7 +58,8 @@ def _get_raw_config() -> dict[str, Any]:
         if _unified_config_v2 is None:
             raise ImportError("config.unified_config_v2 unavailable")
 
-        raw = _unified_config_v2.get_raw_config_data()
+        config_module = cast(_UnifiedConfigV2Like, _unified_config_v2)
+        raw = config_module.get_raw_config_data()
         return raw if isinstance(raw, dict) else {}
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
         logger.warning("读取 raw config 失败: %s", exc)
@@ -63,7 +71,8 @@ def _get_config_value(key_path: str, default: object = None) -> object:
         if _unified_config_v2 is None:
             raise ImportError("config.unified_config_v2 unavailable")
 
-        return _unified_config_v2.get_config_value(key_path, default)
+        config_module = cast(_UnifiedConfigV2Like, _unified_config_v2)
+        return config_module.get_config_value(key_path, default)
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         return default
 

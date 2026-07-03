@@ -40,7 +40,7 @@ class _FakeUdm:
 
 
 def test_cyq_feature_provider_attaches_features_to_stock_df() -> None:
-    p = CyqFeatureProvider(_FakeUdm())  # type: ignore[arg-type]
+    p = CyqFeatureProvider(_FakeUdm())
     stock_df = pd.DataFrame(
         [{"close": 10.3, "volume": 10}, {"close": 10.8, "volume": 10}],
         index=pd.to_datetime(["2026-02-27", "2026-02-28"]),
@@ -57,7 +57,7 @@ def test_cyq_feature_provider_attaches_features_to_stock_df() -> None:
 
 
 def test_cyq_feature_provider_get_stock_cyq_features() -> None:
-    p = CyqFeatureProvider(_FakeUdm())  # type: ignore[arg-type]
+    p = CyqFeatureProvider(_FakeUdm())
     out = p.get_stock_cyq_features(symbol="000001.SZ", trade_date="20260228", last_close=10.8)
     assert out.cyq_winner_rate == 0.6
     assert out.cyq_cost_50pct == 10.2

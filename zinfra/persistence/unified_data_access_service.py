@@ -348,7 +348,7 @@ class UnifiedDataAccessService:
                         priority_stats[priority_value] += 1
 
             # 统计最受欢迎的数据类型
-            data_type_usage = {}
+            data_type_usage: dict[str, int] = {}
             for consumer in all_consumers:
                 for data_type in consumer.consumer.data_requirements.keys():
                     data_type_value = (

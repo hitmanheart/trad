@@ -11,7 +11,7 @@ import sys
 import types
 from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import pandas as pd
 import pytest
@@ -117,9 +117,10 @@ def test_helper_methods_log_warnings_on_bad_input(
     analyzer = FundBehaviorAnalyzer(data_manager=_DataManagerStub())
     caplog.set_level(logging.WARNING)
 
-    assert analyzer._analyze_margin_data(None)["error"] == "数据分析失败"  # type: ignore[arg-type]
-    assert analyzer._analyze_block_trade_data(None)["error"] == "数据分析失败"  # type: ignore[arg-type]
-    assert analyzer._analyze_hsgt_data(None)["error"] == "数据分析失败"  # type: ignore[arg-type]
+    invalid_frame = cast(Any, None)
+    assert analyzer._analyze_margin_data(invalid_frame)["error"] == "数据分析失败"
+    assert analyzer._analyze_block_trade_data(invalid_frame)["error"] == "数据分析失败"
+    assert analyzer._analyze_hsgt_data(invalid_frame)["error"] == "数据分析失败"
     assert "融资融券数据分析失败:" in caplog.text
     assert "大宗交易数据分析失败:" in caplog.text
     assert "沪深港通数据分析失败:" in caplog.text
@@ -176,7 +177,7 @@ def test_detect_behavior_pattern_and_lhb_paths_log_messages(
     assert "检测资金流行为模式失败: boom" in caplog.text
 
     caplog.clear()
-    assert analyzer._analyze_lhb_pattern(None)["lhb_error"] == "'NoneType' object has no attribute 'columns'"  # type: ignore[arg-type]
+    assert analyzer._analyze_lhb_pattern(cast(Any, None))["lhb_error"] == "'NoneType' object has no attribute 'columns'"
     assert "分析龙虎榜数据失败:" in caplog.text
 
 

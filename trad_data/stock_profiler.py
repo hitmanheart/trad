@@ -172,7 +172,7 @@ class StockProfiler:
             logger.warning("输入数据为空，无法生成股票画像。")
             return {}
 
-        profile = {"tags": [], "scores": {}}
+        profile: dict[str, list[str] | dict[str, float]] = {"tags": [], "scores": {}}
         profile = self._profile_volatility(stock_data, profile)
         profile = self._profile_trend_strength(stock_data, profile)
         profile = self._profile_momentum(stock_data, profile)

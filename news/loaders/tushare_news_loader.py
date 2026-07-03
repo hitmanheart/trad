@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 import pandas as pd
-import tushare as ts  # type: ignore[import-untyped]
+import tushare as ts
 
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
 from zinfra.config.secret_provider import get_secret_provider

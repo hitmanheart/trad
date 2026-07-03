@@ -5,7 +5,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any, Protocol, cast
 
-import feedparser  # type: ignore[import-untyped]
+import feedparser
 import requests
 from bs4 import BeautifulSoup
 

@@ -3,11 +3,12 @@
 Integrates all optimization functions, providing a unified optimization interface."""
 
 import functools
+import importlib
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, TypeVar
+from typing import Any, Protocol, TypeVar, cast
 
 import streamlit as st
 
@@ -35,6 +36,18 @@ from .performance_analyzer import PerformanceAnalyzer, PerformanceIssue
 # 类型变量
 T = TypeVar("T")
 R = TypeVar("R")
+
+
+class _VirtualMemoryLike(Protocol):
+    percent: float
+
+
+class _PsutilLike(Protocol):
+    def cpu_percent(self, interval: float | None = None) -> float: ...
+
+    def virtual_memory(self) -> _VirtualMemoryLike: ...
+
+
 OPTIMIZATION_ENGINE_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -495,7 +508,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         memory_usage = 0.0
 
         try:
-            import psutil  # type: ignore
+            psutil = cast(_PsutilLike, importlib.import_module("psutil"))
 
             cpu_usage = float(psutil.cpu_percent(interval=0.1))
             memory_usage = float(psutil.virtual_memory().percent)

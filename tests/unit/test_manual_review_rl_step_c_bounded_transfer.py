@@ -183,8 +183,8 @@ def test_manual_review_page_renders_rl_step_c_bounded_transfer_safety_copy(
     monkeypatch.setattr(page_mod, "st", streamlit_stub)
     monkeypatch.setattr(page_mod, "list_optional_review_snapshots", lambda: [])
 
-    page = SimpleNamespace()
-    page_mod.ManualReviewPage.render_content(page)  # type: ignore[arg-type]
+    page: Any = SimpleNamespace()
+    page_mod.ManualReviewPage.render_content(page)
 
     rendered_text = "\n".join(text for _, text in streamlit_stub.messages)
     assert "RL Step C：effective_scores 有界职责迁移评审" in rendered_text

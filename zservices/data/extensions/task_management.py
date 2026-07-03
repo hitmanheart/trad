@@ -36,7 +36,7 @@ class TaskManagementExtension:
     - 任务历史记录
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = get_logger(__name__)
         self._tasks: dict[str, TaskInfo] = {}  # 内存存储 (简化版)
 

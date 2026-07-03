@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Sequence
 
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
@@ -45,7 +46,13 @@ def test_execute_training_schedule_runner_task_runs_unified_batch(tmp_path, monk
 
     captured: dict[str, object] = {}
 
-    def _fake_run(command, capture_output, text, check):  # type: ignore[no-untyped-def]
+    def _fake_run(
+        command: Sequence[str],
+        capture_output: bool,
+        text: bool,
+        check: bool,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = capture_output, text, check
         captured["command"] = list(command)
         return subprocess.CompletedProcess(
             args=command,
@@ -130,7 +137,13 @@ def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud
 
     captured: dict[str, object] = {}
 
-    def _fake_run(command, capture_output, text, check):  # type: ignore[no-untyped-def]
+    def _fake_run(
+        command: Sequence[str],
+        capture_output: bool,
+        text: bool,
+        check: bool,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = capture_output, text, check
         return subprocess.CompletedProcess(
             args=command,
             returncode=0,
@@ -138,7 +151,7 @@ def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud
             stderr="",
         )
 
-    def _fake_cloud_review(**kwargs):  # type: ignore[no-untyped-def]
+    def _fake_cloud_review(**kwargs: object) -> dict[str, object]:
         captured.update(kwargs)
         return {"status": "ok", "review_scene": "training_post_eval"}
 
@@ -220,7 +233,13 @@ def test_execute_training_schedule_runner_task_dispatches_periodic_scratch_chall
 
     captured: dict[str, object] = {}
 
-    def _fake_run(command, capture_output, text, check):  # type: ignore[no-untyped-def]
+    def _fake_run(
+        command: Sequence[str],
+        capture_output: bool,
+        text: bool,
+        check: bool,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = capture_output, text, check
         captured["command"] = list(command)
         return subprocess.CompletedProcess(
             args=command,
@@ -229,7 +248,7 @@ def test_execute_training_schedule_runner_task_dispatches_periodic_scratch_chall
             stderr="",
         )
 
-    def _fake_cloud_review(**kwargs):  # type: ignore[no-untyped-def]
+    def _fake_cloud_review(**kwargs: object) -> dict[str, object]:
         captured["cloud_review"] = dict(kwargs)
         return {"status": "ok", "review_scene": "training_post_eval"}
 
@@ -297,7 +316,13 @@ def test_execute_training_schedule_runner_task_dispatches_periodic_scratch_chall
 def test_execute_training_schedule_runner_task_skips_periodic_scratch_challenger_when_not_due(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
-    def _fake_run(command, capture_output, text, check):  # type: ignore[no-untyped-def]
+    def _fake_run(
+        command: Sequence[str],
+        capture_output: bool,
+        text: bool,
+        check: bool,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = capture_output, text, check
         captured["called"] = True
         return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
 

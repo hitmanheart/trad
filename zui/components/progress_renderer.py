@@ -8,13 +8,17 @@ import time
 from datetime import datetime, timedelta
 from importlib import import_module
 from types import TracebackType
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import streamlit as st
 
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+class _ProgressBarLike(Protocol):
+    def progress(self, value: float) -> object: ...
 
 
 def _get_streamlit_callable(name: str):
@@ -35,8 +39,8 @@ class ProgressRenderer:
 
     def __init__(self) -> None:
         """初始化进度渲染器"""
-        self.progress_bars = {}  # 存储进度条引用
-        self.status_containers = {}  # 存储状态容器引用
+        self.progress_bars: dict[str, _ProgressBarLike] = {}  # 存储进度条引用
+        self.status_containers: dict[str, object] = {}  # 存储状态容器引用
 
     @staticmethod
     def render_single_progress(

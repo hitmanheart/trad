@@ -1017,7 +1017,9 @@ class FundBehaviorAnalyzer:
             from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, resolve_mongo_uri
 
             # 获取MongoDB连接
-            mongo_client = MongoClient(resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH))
+            mongo_client: MongoClient[dict[str, Any]] = MongoClient(
+                resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH)
+            )
             db = mongo_client["trad_db"]
             collection = db[MONGODB_COLLECTION_NAME]
 
@@ -1078,7 +1080,9 @@ class FundBehaviorAnalyzer:
 
             from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, resolve_mongo_uri
 
-            mongo_client = MongoClient(resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH))
+            mongo_client: MongoClient[dict[str, Any]] = MongoClient(
+                resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH)
+            )
             db = mongo_client["trad_db"]
             collection = db[MONGODB_COLLECTION_NAME]
 
@@ -1091,7 +1095,7 @@ class FundBehaviorAnalyzer:
                 # 移除MongoDB的_id字段
                 result.pop("_id", None)
                 logger.info("[%s] 从MongoDB获取最新分析结果: %s", symbol, result["analysis_date"])
-                return result
+                return cast(FundBehaviorAnalysisOutput, result)
             else:
                 logger.info("[%s] MongoDB中未找到分析结果", symbol)
                 return None

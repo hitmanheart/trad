@@ -27,7 +27,7 @@ class _StubMarketJudge:
             confidence = 0.9
             trend_direction = _Value("up")
             volatility_state = _Value("medium")
-            probability_distribution = {}
+            probability_distribution: dict[str, float] = {}
 
         return _Result()
 

@@ -400,7 +400,7 @@ class ServiceBootstrap:
 
         missing_services = []
         for service_name in required_services:
-            if hasattr(self.container, "has") and not self.container.has(service_name):  # type: ignore[arg-type]
+            if hasattr(self.container, "has") and not self.container.has(service_name):
                 missing_services.append(service_name)
 
         if missing_services:

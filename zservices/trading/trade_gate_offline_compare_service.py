@@ -305,8 +305,9 @@ def _join_days_internal(
         gov = ss.get("governance") or {}
         cap_factor: float | None = None
         if isinstance(gov, dict) and "cap_factor" in gov:
+            raw_cap_factor = gov.get("cap_factor")
             try:
-                cap_factor = float(gov.get("cap_factor"))  # type: ignore[arg-type]
+                cap_factor = float(raw_cap_factor) if isinstance(raw_cap_factor, (str, int, float)) else None
             except (TypeError, ValueError, OverflowError):
                 cap_factor = None
         post[(as_of, wid)] = (csv_path, str(p).replace("\\", "/"), cap_factor)

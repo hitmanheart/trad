@@ -36,7 +36,7 @@ def test_catalog_service_logs_snapshot_save_failure(
     service = CatalogService(cache_dir=tmp_path)
     snapshot = CatalogSnapshot()
 
-    def _boom(*args, **kwargs):  # type: ignore[no-untyped-def]
+    def _boom(*args: object, **kwargs: object) -> None:
         _ = args, kwargs
         raise OSError("disk boom")
 

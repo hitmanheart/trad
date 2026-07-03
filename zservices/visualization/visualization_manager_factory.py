@@ -86,6 +86,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
     _instance: ClassVar["VisualizationManagerFactory | None"] = None
     _instance_lock = RLock()
+    get_instance: ClassVar[_HybridManagerGetInstance]
 
     def __init__(
         self,
@@ -107,7 +108,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
                     cls._instance = cls()
         return cls._instance
 
-    get_instance = _HybridManagerGetInstance()  # type: ignore[assignment]
+    get_instance = _HybridManagerGetInstance()
 
     def get_or_create_instance(
         self,

@@ -10,9 +10,29 @@ import json
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
+
+if TYPE_CHECKING:
+
+    class _StableBaseCallback:
+        num_timesteps: int = 0
+
+        def __init__(self) -> None:
+            return None
+
+else:
+    try:
+        from stable_baselines3.common.callbacks import BaseCallback as _StableBaseCallback
+    except (ImportError, ModuleNotFoundError, RuntimeError, TypeError, ValueError):  # pragma: no cover
+
+        class _StableBaseCallback:
+            num_timesteps: int = 0
+
+            def __init__(self) -> None:
+                return None
+
 
 RL_RUNTIME_PROGRESS_EXCEPTIONS = (
     OSError,
@@ -281,13 +301,12 @@ def _run_training_stage_with_progress(
 
 def _build_progress_callback_factory(
     *,
-    base_callback_cls: type[object],
     write_progress: _ProgressWriter,
     utc_now_iso_fn: _UtcNowIsoFn,
     diagnostic_exceptions: tuple[type[BaseException], ...],
     write_every_steps: int = 256,
 ) -> _ProgressCallbackFactory:
-    class _ProgressCallback(base_callback_cls):  # type: ignore[misc, valid-type]
+    class _ProgressCallback(_StableBaseCallback):
         def __init__(self, *, stage: str, stage_total: int, overall_total: int, base_offset: int = 0) -> None:
             super().__init__()
             self._stage = str(stage)
