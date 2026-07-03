@@ -6,6 +6,7 @@
 import logging
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Sized
 from pathlib import Path
 from typing import Any
 
@@ -42,21 +43,25 @@ class EnhancedDataLoader(ABC):
         self._logger = logger or logging.getLogger(name)
         self._data: object = None
         self._loaded = False
-        self._source = None
+        self._source: str | None = None
 
         # 缓存管理器
+        cache_ttl = self._config.get("cache_ttl", 3600)
+        cache_max_size = self._config.get("cache_max_size", 1000)
         cache_strategy = CacheStrategy(
             name=f"{name}_cache",
-            ttl_seconds=self._config.get("cache_ttl", 3600),
+            ttl_seconds=cache_ttl if isinstance(cache_ttl, int) else 3600,
             level=CacheLevel.MEMORY_ONLY,
             priority=CachePriority.MEDIUM,
-            max_size=self._config.get("cache_max_size", 1000),
+            max_size=cache_max_size if isinstance(cache_max_size, int) else 1000,
         )
         self._cache_manager = UnifiedCacheManager(cache_strategy)
 
         # 重试配置
-        self._retry_attempts = self._config.get("retry_attempts", 3)
-        self._retry_delay = self._config.get("retry_delay", 1.0)
+        retry_attempts = self._config.get("retry_attempts", 3)
+        retry_delay = self._config.get("retry_delay", 1.0)
+        self._retry_attempts = retry_attempts if isinstance(retry_attempts, int) else 3
+        self._retry_delay = float(retry_delay) if isinstance(retry_delay, int | float) else 1.0
 
         # 统计信息
         self._stats = {
@@ -233,7 +238,11 @@ class EnhancedDataLoader(ABC):
             "data_size": self._get_data_size() if self._loaded else 0,
             "config": self._config.copy(),
             "stats": self._stats.copy(),
-            "cache_info": self._cache_manager.get_info(),
+            "cache_info": {
+                "strategy": self._cache_manager.strategy.name,
+                "size": self._cache_manager.get_size(),
+                "stats": self._cache_manager.get_stats(),
+            },
         }
 
     def update_config(self, config: dict[str, Any]) -> None:
@@ -246,16 +255,22 @@ class EnhancedDataLoader(ABC):
 
         # 更新缓存配置
         if "cache_max_size" in config:
-            self._cache_manager.set_max_size(config["cache_max_size"])
+            max_size = config["cache_max_size"]
+            if isinstance(max_size, int) and max_size > 0:
+                self._cache_manager.strategy.max_size = max_size
         if "cache_ttl" in config:
             # 注意：UnifiedCacheManager使用CacheStrategy配置TTL
             pass  # TTL在创建CacheStrategy时设置
 
         # 更新重试配置
         if "retry_attempts" in config:
-            self._retry_attempts = config["retry_attempts"]
+            retry_attempts = config["retry_attempts"]
+            if isinstance(retry_attempts, int):
+                self._retry_attempts = retry_attempts
         if "retry_delay" in config:
-            self._retry_delay = config["retry_delay"]
+            retry_delay = config["retry_delay"]
+            if isinstance(retry_delay, int | float):
+                self._retry_delay = float(retry_delay)
 
         self._logger.info("更新数据加载器 %s 的配置", self._name)
 
@@ -367,12 +382,13 @@ class EnhancedDataLoader(ABC):
 
         try:
             # 尝试获取数据长度
-            if hasattr(self._data, "__len__"):
+            if isinstance(self._data, Sized):
                 return len(self._data)
 
             # 尝试获取数据大小
             if hasattr(self._data, "size"):
-                return self._data.size
+                size = self._data.size
+                return size if isinstance(size, int) else 1
 
             # 默认返回1
             return 1

@@ -14,7 +14,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from zservices.governance.manual_review_ack_service import (
     acknowledge as _acknowledge,
@@ -96,6 +96,35 @@ def _clean_string_list(raw: object) -> list[str]:
     if not isinstance(raw, list):
         return []
     return [str(item).strip() for item in raw if str(item).strip()]
+
+
+def _dict_or_empty(raw: object) -> dict[str, Any]:
+    return cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
+
+
+def _list_or_empty(raw: object) -> list[Any]:
+    return raw if isinstance(raw, list) else []
+
+
+def _int_or_zero(raw: object) -> int:
+    if isinstance(raw, bool):
+        return int(raw)
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, float):
+        try:
+            return int(raw)
+        except (ValueError, OverflowError):
+            return 0
+    if not isinstance(raw, str):
+        return 0
+    value = raw.strip()
+    if not value:
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _label_distribution_track(track_id: object) -> str:
@@ -249,7 +278,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
     # 3) TradingPlan: 晋升/切换证据（facts-only；需要人工确认 ack，不触发自动切换）
     pe = _read_json(PROMOTION_EVIDENCE_LAST)
     if pe is not None:
-        rec = pe.get("recommendation") if isinstance(pe.get("recommendation"), dict) else {}
+        rec = _dict_or_empty(pe.get("recommendation"))
         status2 = str(rec.get("status") or "").strip().lower() or "unknown"
         decision2 = str(rec.get("decision") or "").strip().lower()
         if status2 in {"pending_review"} and decision2 in {
@@ -295,7 +324,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
     pae = _read_json(PAPER_AUTO_EVOLUTION_LAST)
     if isinstance(pae, dict) and pae:
         status = str(pae.get("status") or "").strip().lower() or "unknown"
-        decision = pae.get("decision") if isinstance(pae.get("decision"), dict) else {}
+        decision = _dict_or_empty(pae.get("decision"))
         if status in {"pending_review"} and str(decision.get("reason") or "") == "awaiting_manual_ack":
             window_end = str(pae.get("window_end") or "").strip() or "unknown"
             item_id = paper_auto_evolution_item_id(window_end=window_end)
@@ -317,11 +346,11 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
     # 6) LGBM 自动晋级通知（已生效，只要求已知悉）
     auto_promotion = _read_json(STOCK_SELECTOR_AUTO_PROMOTION_LAST)
     if isinstance(auto_promotion, dict) and auto_promotion:
-        decision = auto_promotion.get("decision") if isinstance(auto_promotion.get("decision"), dict) else {}
+        decision = _dict_or_empty(auto_promotion.get("decision"))
         if bool(decision.get("auto_adopted")) and bool(decision.get("notice_ack_required", True)):
             item_id = stock_selector_auto_promotion_item_id(auto_promotion)
             updated = str(auto_promotion.get("generated_at") or "").strip() or _safe_mtime_iso(STOCK_SELECTOR_AUTO_PROMOTION_LAST)
-            notice = auto_promotion.get("notice") if isinstance(auto_promotion.get("notice"), dict) else {}
+            notice = _dict_or_empty(auto_promotion.get("notice"))
             summary = str(notice.get("summary") or "").strip()
             if not summary:
                 summary = (
@@ -345,13 +374,9 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
     # 7) Selector quality repair：建议人工介入修 selector（只读编排报告）
     selector_quality_repair = _read_json(STOCK_SELECTOR_QUALITY_REPAIR_LAST)
     if isinstance(selector_quality_repair, dict) and selector_quality_repair:
-        decision = selector_quality_repair.get("decision") if isinstance(selector_quality_repair.get("decision"), dict) else {}
+        decision = _dict_or_empty(selector_quality_repair.get("decision"))
         if bool(decision.get("manual_review_required")):
-            intervention_summary = (
-                selector_quality_repair.get("intervention_summary")
-                if isinstance(selector_quality_repair.get("intervention_summary"), dict)
-                else {}
-            )
+            intervention_summary = _dict_or_empty(selector_quality_repair.get("intervention_summary"))
             item_id = stock_selector_quality_repair_item_id(selector_quality_repair)
             updated = str(selector_quality_repair.get("generated_at") or "").strip() or _safe_mtime_iso(STOCK_SELECTOR_QUALITY_REPAIR_LAST)
             summary = str(intervention_summary.get("summary") or "").strip()
@@ -377,11 +402,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
     # 8) RL Step C：effective_scores 有界职责迁移人工评审（只读，不等于正式删除）
     step_c_effective_scores_review = _read_json(RL_STEP_C_EFFECTIVE_SCORES_SYSTEM_REVIEW_LAST)
     if isinstance(step_c_effective_scores_review, dict) and step_c_effective_scores_review:
-        bounded_review = (
-            step_c_effective_scores_review.get("bounded_transfer_review")
-            if isinstance(step_c_effective_scores_review.get("bounded_transfer_review"), dict)
-            else {}
-        )
+        bounded_review = _dict_or_empty(step_c_effective_scores_review.get("bounded_transfer_review"))
         if (
             str(step_c_effective_scores_review.get("field") or "").strip() == "effective_scores"
             and str(step_c_effective_scores_review.get("apply_path") or "").strip()
@@ -392,19 +413,12 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
         ):
             policy = str(bounded_review.get("replacement_policy") or "").strip() or "unknown"
             source = str(bounded_review.get("replacement_source") or "").strip() or "unknown"
-            allowed = (
-                bounded_review.get("behavior_delta_scope", {}).get("allowed_changes")
-                if isinstance(bounded_review.get("behavior_delta_scope"), dict)
-                else []
-            )
+            behavior_delta_scope = _dict_or_empty(bounded_review.get("behavior_delta_scope"))
+            allowed = _list_or_empty(behavior_delta_scope.get("allowed_changes"))
             allowed_text = " / ".join([str(item) for item in allowed if str(item).strip()])
             if not allowed_text:
                 allowed_text = "confidence / raw_strength / effective_selection_score"
-            closure_contract = (
-                bounded_review.get("manual_review_closure_contract")
-                if isinstance(bounded_review.get("manual_review_closure_contract"), dict)
-                else {}
-            )
+            closure_contract = _dict_or_empty(bounded_review.get("manual_review_closure_contract"))
             ack_meaning = (
                 str(closure_contract.get("ack_meaning") or "").strip()
                 or "effective_scores_bounded_transfer_review_closed_not_deletion"
@@ -450,11 +464,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
     # 9) T轨 formal pre-review：09:00 自动入口已在生产链接线；这里只保留手动入口提示
     t_track_pre_review = _read_json(DISTRIBUTION_T_TRACK_FORMAL_PRE_REVIEW_LAST)
     if isinstance(t_track_pre_review, dict) and t_track_pre_review:
-        review = (
-            t_track_pre_review.get("review_summary")
-            if isinstance(t_track_pre_review.get("review_summary"), dict)
-            else {}
-        )
+        review = _dict_or_empty(t_track_pre_review.get("review_summary"))
         if (
             str(review.get("review_status") or "").strip()
             == "ready_for_manual_formal_candidate_review"
@@ -488,24 +498,19 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
     # 10) Phase 5 分轨门槛：已具备下一步人工研究复核条件的轨
     phase5_gate_review = _read_json(DISTRIBUTION_PHASE5_GATE_REVIEW_LAST)
     if isinstance(phase5_gate_review, dict) and phase5_gate_review:
-        summary = (
-            phase5_gate_review.get("summary")
-            if isinstance(phase5_gate_review.get("summary"), dict)
-            else {}
-        )
-        track_reviews = (
-            phase5_gate_review.get("track_reviews")
-            if isinstance(phase5_gate_review.get("track_reviews"), dict)
-            else {}
-        )
-        ready_tracks = _clean_string_list(summary.get("ready_for_manual_review_tracks"))
+        phase5_summary = _dict_or_empty(phase5_gate_review.get("summary"))
+        track_reviews = _dict_or_empty(phase5_gate_review.get("track_reviews"))
+        ready_tracks = _clean_string_list(phase5_summary.get("ready_for_manual_review_tracks"))
         for track_id in ready_tracks:
-            track_review = track_reviews.get(track_id) if isinstance(track_reviews.get(track_id), dict) else {}
+            track_review = _dict_or_empty(track_reviews.get(track_id))
             track_label = _label_distribution_track(track_id)
             updated = str(phase5_gate_review.get("generated_at") or "").strip() or _safe_mtime_iso(
                 DISTRIBUTION_PHASE5_GATE_REVIEW_LAST
             )
-            summary_line = str(track_review.get("summary_line") or "").strip() or str(summary.get("summary_line") or "").strip()
+            summary_line = (
+                str(track_review.get("summary_line") or "").strip()
+                or str(phase5_summary.get("summary_line") or "").strip()
+            )
             promotion_view = str(track_review.get("promotion_view") or "").strip()
             items.append(
                 ManualReviewItem(
@@ -535,29 +540,17 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
 
 def _summarize_team_seat_feedback_snapshot(payload: dict[str, Any] | None) -> str:
     obj = payload if isinstance(payload, dict) else {}
-    inputs = obj.get("inputs") if isinstance(obj.get("inputs"), dict) else {}
-    trader_evidence_window_end = (
-        inputs.get("trader_evidence_window_end")
-        if isinstance(inputs.get("trader_evidence_window_end"), dict)
-        else {}
-    )
-    default_trader_evidence = (
-        trader_evidence_window_end.get("default")
-        if isinstance(trader_evidence_window_end.get("default"), dict)
-        else {}
-    )
-    plan_diag = inputs.get("plan_diagnostics_window_end") if isinstance(inputs.get("plan_diagnostics_window_end"), dict) else {}
-    by_trader = plan_diag.get("by_trader") if isinstance(plan_diag.get("by_trader"), dict) else {}
-    default_node = by_trader.get("default") if isinstance(by_trader.get("default"), dict) else {}
-    diagnostics = default_node.get("diagnostics") if isinstance(default_node.get("diagnostics"), dict) else {}
-    team_budget = diagnostics.get("team_seat_budget_summary") if isinstance(diagnostics.get("team_seat_budget_summary"), dict) else {}
-    per_trader = (
-        default_trader_evidence.get("seat_state_snapshot_summary_by_trader")
-        if isinstance(default_trader_evidence.get("seat_state_snapshot_summary_by_trader"), dict)
-        else {}
-    )
-    limited = int(team_budget.get("limited_seat_count") or 0)
-    frozen = int(team_budget.get("frozen_seat_count") or 0)
+    inputs = _dict_or_empty(obj.get("inputs"))
+    trader_evidence_window_end = _dict_or_empty(inputs.get("trader_evidence_window_end"))
+    default_trader_evidence = _dict_or_empty(trader_evidence_window_end.get("default"))
+    plan_diag = _dict_or_empty(inputs.get("plan_diagnostics_window_end"))
+    by_trader = _dict_or_empty(plan_diag.get("by_trader"))
+    default_node = _dict_or_empty(by_trader.get("default"))
+    diagnostics = _dict_or_empty(default_node.get("diagnostics"))
+    team_budget = _dict_or_empty(diagnostics.get("team_seat_budget_summary"))
+    per_trader = _dict_or_empty(default_trader_evidence.get("seat_state_snapshot_summary_by_trader"))
+    limited = _int_or_zero(team_budget.get("limited_seat_count"))
+    frozen = _int_or_zero(team_budget.get("frozen_seat_count"))
     affected: list[str] = []
     for trader_key, info in per_trader.items():
         if not isinstance(info, dict):
@@ -582,28 +575,28 @@ def _summarize_team_seat_feedback_snapshot(payload: dict[str, Any] | None) -> st
 
 def _summarize_phase25_profitability_snapshot(payload: dict[str, Any] | None) -> str:
     obj = payload if isinstance(payload, dict) else {}
-    inputs = obj.get("inputs") if isinstance(obj.get("inputs"), dict) else {}
-    plan_diag = inputs.get("plan_diagnostics_window_end") if isinstance(inputs.get("plan_diagnostics_window_end"), dict) else {}
-    by_trader = plan_diag.get("by_trader") if isinstance(plan_diag.get("by_trader"), dict) else {}
-    default_node = by_trader.get("default") if isinstance(by_trader.get("default"), dict) else {}
-    diagnostics = default_node.get("diagnostics") if isinstance(default_node.get("diagnostics"), dict) else {}
-    phase25 = diagnostics.get("phase25_verify_summary") if isinstance(diagnostics.get("phase25_verify_summary"), dict) else {}
+    inputs = _dict_or_empty(obj.get("inputs"))
+    plan_diag = _dict_or_empty(inputs.get("plan_diagnostics_window_end"))
+    by_trader = _dict_or_empty(plan_diag.get("by_trader"))
+    default_node = _dict_or_empty(by_trader.get("default"))
+    diagnostics = _dict_or_empty(default_node.get("diagnostics"))
+    phase25 = _dict_or_empty(diagnostics.get("phase25_verify_summary"))
     if not phase25:
         return ""
-    offline = phase25.get("offline_eval_verify_summary") if isinstance(phase25.get("offline_eval_verify_summary"), dict) else {}
-    readout = phase25.get("business_readout") if isinstance(phase25.get("business_readout"), dict) else {}
+    offline = _dict_or_empty(phase25.get("offline_eval_verify_summary"))
+    readout = _dict_or_empty(phase25.get("business_readout"))
     bits: list[str] = []
     headline = str(readout.get("headline") or "").strip()
     if headline:
         bits.append(f"P2.5={headline}")
-    beat_eq = int(offline.get("traders_beating_equal_weight") or 0)
-    traders_total = int(offline.get("traders_total") or 0)
+    beat_eq = _int_or_zero(offline.get("traders_beating_equal_weight"))
+    traders_total = _int_or_zero(offline.get("traders_total"))
     if traders_total > 0:
         bits.append(f"跑赢基准={beat_eq}/{traders_total}")
-    by_trader_offline = offline.get("by_trader") if isinstance(offline.get("by_trader"), dict) else {}
+    by_trader_offline = _dict_or_empty(offline.get("by_trader"))
     winners: list[str] = []
     for trader_name in ["stable", "trend", "opportunistic", "explorer"]:
-        item = by_trader_offline.get(trader_name) if isinstance(by_trader_offline.get(trader_name), dict) else {}
+        item = _dict_or_empty(by_trader_offline.get(trader_name))
         decision = str(item.get("decision") or "").strip().lower()
         if decision == "pass":
             winners.append(str(trader_name))
@@ -625,8 +618,8 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
 
             issues = summarize_d1d2_evidence_chain_issues(d1d2 if isinstance(d1d2, dict) else {})
             hard_failed = bool(issues.get("hard_failed"))
-            hard_missing = list(issues.get("hard_missing") or [])
-            warnings = list(issues.get("warnings") or [])
+            hard_missing = _list_or_empty(issues.get("hard_missing"))
+            warnings = _list_or_empty(issues.get("warnings"))
             as_of = str(issues.get("as_of_date") or "").strip()
 
             item_id = f"d1d2_evidence_chain_last:{as_of or str(d1d2.get('generated_at') or 'last')}"
@@ -671,6 +664,8 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
     if cg is not None:
         as_of_date = str(cg.get("as_of_date") or "").strip()
         item_id = f"candidate_generation_governance_last:{as_of_date or 'last'}"
+        cg_decision = _dict_or_empty(cg.get("decision"))
+        cg_reason = str(cg_decision.get("reason") or "").strip()
         items.append(
             ManualReviewItem(
                 item_id=item_id,
@@ -680,9 +675,7 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
                 updated_at_utc=str(cg.get("generated_at") or "").strip() or _safe_mtime_iso(cg_last),
                 page_key="system_introspection",
                 summary=(
-                    f"原因={str((cg.get('decision') or {}).get('reason') or '').strip()}"
-                    if str((cg.get("decision") or {}).get("reason") or "").strip()
-                    else "最近一次 CandidateGeneration 治理快照"
+                    f"原因={cg_reason}" if cg_reason else "最近一次 CandidateGeneration 治理快照"
                 ),
                 detail_hint=str(cg_last).replace("\\", "/"),
             )
@@ -711,6 +704,7 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
     pae = _read_json(pae_last)
     if pae is not None:
         item_id = f"paper_auto_evolution_last:{str(pae.get('window_end') or 'last')}"
+        pae_decision = pae.get("decision")
         items.append(
             ManualReviewItem(
                 item_id=item_id,
@@ -723,8 +717,8 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
                     f"原因={str(pae.get('reason') or '').strip()}"
                     if str(pae.get("reason") or "").strip()
                     else (
-                        f"结论={str(pae.get('decision') or '').strip()}"
-                        if str(pae.get("decision") or "").strip()
+                        f"结论={str(pae_decision or '').strip()}"
+                        if str(pae_decision or "").strip()
                         else "paper 自动进化回执"
                     )
                 ),

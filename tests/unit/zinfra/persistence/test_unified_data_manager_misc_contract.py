@@ -26,12 +26,10 @@ class _MiscHarness(UnifiedDataManagerMiscMixin):
     def get_config_value(self, key: str, default: object = None) -> object:
         return self._config.get(key, default)
 
-    def _ensure_series(self, value: object) -> pd.Series:
-        if isinstance(value, pd.Series):
-            return value
-        if isinstance(value, pd.DataFrame):
-            return value.iloc[:, 0]
-        return pd.Series(value)
+    def _ensure_series(self, data: pd.DataFrame | pd.Series, column: str = "close") -> pd.Series:
+        if isinstance(data, pd.Series):
+            return data
+        return data[column] if column in data.columns else data.iloc[:, 0]
 
 
 def test_misc_methods_expose_object_contract() -> None:

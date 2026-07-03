@@ -210,7 +210,21 @@ def _load_quarterly_rows_for_symbols(quarterly_dir: Path, symbols: list[str]) ->
     out: dict[str, list[dict[str, Any]]] = {sym: [] for sym in symbols}
     for fp in sorted(quarterly_dir.glob("*_fina_indicator.csv")):
         try:
-            df = pd.read_csv(fp, usecols=lambda c: c in {"symbol", "ts_code", "ann_date", "end_date", "roe", "gross_margin", "debt_to_assets", "ocf_to_or", "current_ratio"})
+            df = pd.read_csv(
+                fp,
+                usecols=lambda c: c
+                in {
+                    "symbol",
+                    "ts_code",
+                    "ann_date",
+                    "end_date",
+                    "roe",
+                    "gross_margin",
+                    "debt_to_assets",
+                    "ocf_to_or",
+                    "current_ratio",
+                },
+            )
         except (OSError, ValueError, pd.errors.ParserError):
             continue
         if df.empty:
@@ -225,9 +239,10 @@ def _load_quarterly_rows_for_symbols(quarterly_dir: Path, symbols: list[str]) ->
             continue
         hit["_source_file"] = fp.name
         for row in hit.to_dict(orient="records"):
-            sym = str(row.get("symbol") or "")
+            normalized_row = {str(key): value for key, value in row.items()}
+            sym = str(normalized_row.get("symbol") or "")
             if sym in out:
-                out[sym].append(row)
+                out[sym].append(normalized_row)
     return out
 
 
@@ -242,7 +257,7 @@ def _build_symbol_report(
     if not pit_df.empty and "symbol" in pit_df.columns:
         hit = pit_df[pit_df["symbol"] == symbol]
         if not hit.empty:
-            pit_row = hit.iloc[-1].to_dict()
+            pit_row = {str(key): value for key, value in hit.iloc[-1].to_dict().items()}
 
     latest_quarter_row: dict[str, Any] | None = None
     if quarterly_rows:

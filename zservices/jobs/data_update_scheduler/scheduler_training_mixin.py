@@ -7,7 +7,7 @@
 """
 
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from zinfra.logging import get_logger
 
@@ -27,6 +27,12 @@ TRAINING_SKIPPED_ALERT_EXCEPTIONS = (
 
 if TYPE_CHECKING:
     from .scheduler_config import DataUpdateSchedulerConfig
+    from .scheduler_training_mixin_modules.scheduler_training_mixin_candidate_generation_governance import (
+        _CandidateGenerationGovernanceHost,
+    )
+    from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+        _TradingPlanOfflineEvalHost,
+    )
 
 
 class DataUpdateSchedulerTrainingMixin:
@@ -166,7 +172,7 @@ class DataUpdateSchedulerTrainingMixin:
             _execute_candidate_generation_governance as _impl,
         )
 
-        return _impl(self, task=task, trace_id=trace_id)
+        return _impl(cast("_CandidateGenerationGovernanceHost", self), task=task, trace_id=trace_id)
 
     def _execute_trade_gate_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
         """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_trade_gate_offline_compare.py (avoid drift)."""
@@ -230,7 +236,7 @@ class DataUpdateSchedulerTrainingMixin:
             _execute_trading_plan_offline_eval as _impl,
         )
 
-        return _impl(self, task=task, trace_id=trace_id)
+        return _impl(cast("_TradingPlanOfflineEvalHost", self), task=task, trace_id=trace_id)
 
     def _maybe_backfill_recent_trader_plans_for_offline_eval(
         self,

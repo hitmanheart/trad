@@ -65,9 +65,17 @@ def _list_stock_daily_snapshot_days(*, daily_dir: Path) -> list[str]:
     return sorted(set(days))
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
 def _resolve_latest_snapshot_window(*, lookback_trading_days: int) -> tuple[str, str, list[str]]:
     pm = get_path_manager()
-    daily_dir = pm.get_trad_data_dir() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    daily_dir = pm.get_trad_data_root() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     snapshot_days = _list_stock_daily_snapshot_days(daily_dir=daily_dir)
     if not snapshot_days:
         raise RuntimeError("stock_daily_snapshot_missing")
@@ -92,7 +100,7 @@ def _reconcile_trad_data_asset_index_best_effort() -> dict[str, Any]:
         try:
             result = reconcile_trad_data_asset_index(
                 collection=collection,
-                unified_root=pm.get_trad_data_dir() / "unified",
+                unified_root=pm.get_trad_data_root() / "unified",
                 include_raw=True,
                 include_derived=True,
             )
@@ -202,7 +210,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             risk_adjusted_label=bool(task.metadata.get("risk_adjusted_label", True)),
             industry_neutral_label=bool(task.metadata.get("industry_neutral_label", True)),
         )
-        models = result.get("models") if isinstance(result.get("models"), list) else []
+        models = _as_list(result.get("models"))
         success_trader_count = sum(1 for model in models if isinstance(model, dict) and bool(model.get("success")))
         train_meta = {
             "success": bool(result.get("success")),
@@ -224,7 +232,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             "style_fit_shadow_status": str(result.get("style_fit_shadow_status") or ""),
             "trader_count": int(len(models)),
             "success_trader_count": int(success_trader_count),
-            "stock_behavior_preflight": dict(result.get("stock_behavior_preflight") or {}),
+            "stock_behavior_preflight": _as_dict(result.get("stock_behavior_preflight")),
         }
         auto_promotion_meta: dict[str, Any] | None = None
         requested_trader_scope = sorted(trader_list) if trader_list else list(REQUIRED_TRADERS)
@@ -239,7 +247,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         ):
             registry = get_stock_selector_config_registry(bootstrap=True)
             current_registry = registry.get_current("global") or {}
-            current_meta = current_registry.get("metadata") if isinstance(current_registry.get("metadata"), dict) else {}
+            current_meta = _as_dict(current_registry.get("metadata"))
             shadow_result = train_style_fit_shadow_supervised(
                 runtime_dir=runtime_dir,
                 model_dir=model_dir,
@@ -248,12 +256,8 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                 job_id=str(job_id),
                 previous_registry_metadata=dict(current_meta or {}),
             )
-            style_fit_shadow_maintenance = dict(shadow_result.get("maintenance") or {})
-            resolved_shadow_metadata = (
-                shadow_result.get("resolved_shadow_metadata")
-                if isinstance(shadow_result.get("resolved_shadow_metadata"), dict)
-                else None
-            )
+            style_fit_shadow_maintenance = _as_dict(shadow_result.get("maintenance"))
+            resolved_shadow_metadata = _as_dict(shadow_result.get("resolved_shadow_metadata"))
             if isinstance(resolved_shadow_metadata, dict) and resolved_shadow_metadata:
                 try:
                     update_selector_manifest_style_fit_shadow_metadata(
@@ -317,7 +321,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             logger.error("[%s] LGBM 周训失败: %s", trace_id, task.error_message)
             return False
         if is_full_formal_scope and isinstance(auto_promotion_meta, dict):
-            decision = auto_promotion_meta.get("decision") if isinstance(auto_promotion_meta.get("decision"), dict) else {}
+            decision = _as_dict(auto_promotion_meta.get("decision"))
             if not bool(decision.get("auto_adopted")):
                 task.error_message = str(decision.get("reason") or auto_promotion_meta.get("reason") or "lgbm_auto_promotion_failed")
                 logger.error("[%s] LGBM 周训自动晋级失败: %s", trace_id, task.error_message)

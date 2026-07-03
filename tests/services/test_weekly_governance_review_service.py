@@ -329,12 +329,13 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert snap.get("status") == "ok"
     assert snap.get("facts_only") is True
 
-    ps = res.get("position_sizing_mode_offline_compare_batch") if isinstance(res, dict) else None
-    assert isinstance(ps, dict)
-    assert ps.get("facts_only") is True
-    assert ps.get("status") in {"ok", "partial", "partial_error", "missing", "error"}  # tolerate future expansions
-    assert (ps.get("usage_contract") or {}).get("result_usage_scope") == "historical_attribution_only"
-    rm = ps.get("reason_metrics") if isinstance(ps.get("reason_metrics"), dict) else {}
+    ps_result = res.get("position_sizing_mode_offline_compare_batch") if isinstance(res, dict) else None
+    assert isinstance(ps_result, dict)
+    assert ps_result.get("facts_only") is True
+    assert ps_result.get("status") in {"ok", "partial", "partial_error", "missing", "error"}  # tolerate future expansions
+    assert (ps_result.get("usage_contract") or {}).get("result_usage_scope") == "historical_attribution_only"
+    rm_obj = ps_result.get("reason_metrics")
+    rm = rm_obj if isinstance(rm_obj, dict) else {}
     assert int(rm.get("n_total") or 0) >= 0
 
     pol = res.get("position_sizing_mode_policy") if isinstance(res, dict) else None

@@ -17,9 +17,35 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 from tests.fixtures.common import write_json_test_file as _write_json
 from tools import write_rl_learning_fields_shadow_report as tool
+
+JsonDict = dict[str, object]
+
+
+def _as_json_dict(value: object) -> JsonDict:
+    assert isinstance(value, dict)
+    return cast(JsonDict, value)
+
+
+def _as_json_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return cast(list[object], value)
+
+
+def _as_floatable(value: object) -> float | int | str:
+    assert isinstance(value, (float, int, str))
+    return value
+
+
+def _json_dict_item(payload: JsonDict, key: str) -> JsonDict:
+    return _as_json_dict(payload[key])
+
+
+def _summary_for_trader(report: JsonDict, trader_type: str) -> JsonDict:
+    return _json_dict_item(_json_dict_item(report, 'summary_by_trader'), trader_type)
 
 
 def test_build_shadow_report_selects_latest_ready_run_and_cross_trader(tmp_path, monkeypatch) -> None:
@@ -184,37 +210,47 @@ def test_build_shadow_report_selects_latest_ready_run_and_cross_trader(tmp_path,
         max_runs_per_trader=5,
     )
 
-    stable = rep['summary_by_trader']['stable']
-    trend = rep['summary_by_trader']['trend']
-    cross = rep['cross_trader']['stable__trend']
+    stable = _summary_for_trader(rep, 'stable')
+    trend = _summary_for_trader(rep, 'trend')
+    cross = _json_dict_item(_json_dict_item(rep, 'cross_trader'), 'stable__trend')
+    stable_latest = _json_dict_item(stable, 'latest')
+    trend_latest = _json_dict_item(trend, 'latest')
+    trend_stability = _json_dict_item(trend, 'stability_vs_previous')
+    stable_biz = _json_dict_item(stable, 'business_acceptance_summary')
+    stable_biz_readout = _json_dict_item(stable_biz, 'business_readout')
+    overall_biz = _json_dict_item(rep, 'business_acceptance_summary')
+    overall_biz_readout = _json_dict_item(overall_biz, 'business_readout')
 
-    assert stable['latest']['run_id'] == 'rl_stable_latest'
-    assert stable['latest']['coverage_vs_fine'] == 0.1
-    assert trend['latest']['run_id'] == 'rl_trend_new'
-    assert trend['stability_vs_previous']['status'] == 'ok'
-    assert trend['stability_vs_previous']['latest_run_id'] == 'rl_trend_new'
-    assert stable['latest']['observation_summary'] == '输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260306'
-    assert bool((stable.get('business_acceptance_summary') or {}).get('bucket_saturation_suspected')) is True
-    assert '动作桶=5档' in str(((stable.get('business_acceptance_summary') or {}).get('business_readout') or {}).get('note') or '')
-    assert '止损响应=3次' in str(((stable.get('business_acceptance_summary') or {}).get('business_readout') or {}).get('note') or '')
-    assert '二次回填=1.0次' in str(((stable.get('business_acceptance_summary') or {}).get('business_readout') or {}).get('note') or '')
-    assert '现金保留提示=20.0%' in str(((stable.get('business_acceptance_summary') or {}).get('business_readout') or {}).get('note') or '')
-    assert '卖出执行=2.0笔' in str(((stable.get('business_acceptance_summary') or {}).get('business_readout') or {}).get('note') or '')
-    assert bool((stable.get('business_acceptance_summary') or {}).get('risk_response_observed')) is True
-    assert bool((stable.get('business_acceptance_summary') or {}).get('buy_reallocation_observed')) is True
-    assert bool((stable.get('business_acceptance_summary') or {}).get('cash_reserve_observed')) is True
-    assert bool((stable.get('business_acceptance_summary') or {}).get('sell_execution_observed')) is True
-    assert abs(float((stable.get('business_acceptance_summary') or {}).get('stop_loss_adding_risk_rate') or 0.0) - (1.0 / 3.0)) < 1e-6
-    assert '疑似桶位贴边的 trader=stable' in str((rep.get('business_acceptance_summary') or {}).get('business_readout', {}).get('note') or '')
-    assert '止损压力下仍出现逆势加仓的 trader=stable' in str((rep.get('business_acceptance_summary') or {}).get('business_readout', {}).get('note') or '')
-    assert list((rep.get('business_acceptance_summary') or {}).get('traders_with_risk_response_observed') or []) == ['stable']
-    assert list((rep.get('business_acceptance_summary') or {}).get('traders_with_buy_reallocation_observed') or []) == ['stable']
-    assert list((rep.get('business_acceptance_summary') or {}).get('traders_with_cash_reserve_observed') or []) == ['stable']
-    assert list((rep.get('business_acceptance_summary') or {}).get('traders_with_stop_loss_adding_risk') or []) == ['stable']
-    assert '输入配方出现 2 套' in str((rep.get('business_acceptance_summary') or {}).get('business_readout', {}).get('note') or '')
+    assert stable_latest['run_id'] == 'rl_stable_latest'
+    assert stable_latest['coverage_vs_fine'] == 0.1
+    assert trend_latest['run_id'] == 'rl_trend_new'
+    assert trend_stability['status'] == 'ok'
+    assert trend_stability['latest_run_id'] == 'rl_trend_new'
+    assert stable_latest['observation_summary'] == '输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260306'
+    assert bool(stable_biz['bucket_saturation_suspected']) is True
+    stable_note = str(stable_biz_readout.get('note') or '')
+    assert '动作桶=5档' in stable_note
+    assert '止损响应=3次' in stable_note
+    assert '二次回填=1.0次' in stable_note
+    assert '现金保留提示=20.0%' in stable_note
+    assert '卖出执行=2.0笔' in stable_note
+    assert bool(stable_biz['risk_response_observed']) is True
+    assert bool(stable_biz['buy_reallocation_observed']) is True
+    assert bool(stable_biz['cash_reserve_observed']) is True
+    assert bool(stable_biz['sell_execution_observed']) is True
+    assert abs(float(_as_floatable(stable_biz.get('stop_loss_adding_risk_rate') or 0.0)) - (1.0 / 3.0)) < 1e-6
+    overall_note = str(overall_biz_readout.get('note') or '')
+    assert '疑似桶位贴边的 trader=stable' in overall_note
+    assert '止损压力下仍出现逆势加仓的 trader=stable' in overall_note
+    assert _as_json_list(overall_biz.get('traders_with_risk_response_observed') or []) == ['stable']
+    assert _as_json_list(overall_biz.get('traders_with_buy_reallocation_observed') or []) == ['stable']
+    assert _as_json_list(overall_biz.get('traders_with_cash_reserve_observed') or []) == ['stable']
+    assert _as_json_list(overall_biz.get('traders_with_stop_loss_adding_risk') or []) == ['stable']
+    assert '输入配方出现 2 套' in overall_note
     assert cross['status'] == 'ok'
     assert cross['overlap_count'] == 2
-    assert 'buy__buy' in cross['action_pair_mix'] or 'buy__hold' in cross['action_pair_mix']
+    action_pair_mix = _json_dict_item(cross, 'action_pair_mix')
+    assert 'buy__buy' in action_pair_mix or 'buy__hold' in action_pair_mix
 
 
 def test_build_shadow_report_observation_summary_surfaces_suspend_exemption(tmp_path, monkeypatch) -> None:
@@ -263,8 +299,9 @@ def test_build_shadow_report_observation_summary_surfaces_suspend_exemption(tmp_
         max_runs_per_trader=5,
     )
 
-    stable = rep['summary_by_trader']['stable']
-    assert stable['latest']['observation_summary'] == '输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260306｜停牌豁免=1只（样本=600673.SH）'
+    stable = _summary_for_trader(rep, 'stable')
+    latest = _json_dict_item(stable, 'latest')
+    assert latest['observation_summary'] == '输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260306｜停牌豁免=1只（样本=600673.SH）'
 
 
 def test_build_shadow_report_surfaces_action_space_identity_note(tmp_path, monkeypatch) -> None:
@@ -321,11 +358,13 @@ def test_build_shadow_report_surfaces_action_space_identity_note(tmp_path, monke
         max_runs_per_trader=5,
     )
 
-    stable = rep['summary_by_trader']['stable']
-    note = str(((stable.get('business_acceptance_summary') or {}).get('business_readout') or {}).get('note') or '')
+    stable = _summary_for_trader(rep, 'stable')
+    stable_biz = _json_dict_item(stable, 'business_acceptance_summary')
+    stable_biz_readout = _json_dict_item(stable_biz, 'business_readout')
+    note = str(stable_biz_readout.get('note') or '')
     assert '动作空间=连续目标仓位(v1)' in note
-    assert bool((stable.get('business_acceptance_summary') or {}).get('action_space_found')) is True
-    assert '动作空间=连续目标仓位(v1)' in str((stable.get('business_acceptance_summary') or {}).get('action_space_summary_line') or '')
+    assert bool(stable_biz.get('action_space_found')) is True
+    assert '动作空间=连续目标仓位(v1)' in str(stable_biz.get('action_space_summary_line') or '')
 
 
 def test_build_shadow_report_skips_smoke_runs_by_default(tmp_path, monkeypatch) -> None:
@@ -381,10 +420,11 @@ def test_build_shadow_report_skips_smoke_runs_by_default(tmp_path, monkeypatch) 
         max_runs_per_trader=5,
     )
 
-    node = rep['summary_by_trader']['stable']
+    node = _summary_for_trader(rep, 'stable')
+    latest = _json_dict_item(node, 'latest')
     assert node['ready_run_count'] == 1
-    assert node['latest']['run_id'] == 'rl_stable_formal'
-    assert node['latest']['run_mode'] == 'formal'
+    assert latest['run_id'] == 'rl_stable_formal'
+    assert latest['run_mode'] == 'formal'
 
 
 def test_build_shadow_report_exposes_previous_distinct_as_of(tmp_path, monkeypatch) -> None:
@@ -439,10 +479,12 @@ def test_build_shadow_report_exposes_previous_distinct_as_of(tmp_path, monkeypat
         max_runs_per_trader=5,
     )
 
-    node = rep['summary_by_trader']['stable']
-    assert node['stability_vs_previous']['previous_run_id'] == 'rl_stable_prev_same_day'
-    assert node['stability_vs_previous_distinct_as_of']['previous_run_id'] == 'rl_stable_prev_window'
-    assert node['stability_vs_previous_distinct_as_of']['action_changed_count'] == 1
+    node = _summary_for_trader(rep, 'stable')
+    stability = _json_dict_item(node, 'stability_vs_previous')
+    stability_distinct_as_of = _json_dict_item(node, 'stability_vs_previous_distinct_as_of')
+    assert stability['previous_run_id'] == 'rl_stable_prev_same_day'
+    assert stability_distinct_as_of['previous_run_id'] == 'rl_stable_prev_window'
+    assert stability_distinct_as_of['action_changed_count'] == 1
 
 
 def test_build_shadow_report_exposes_same_input_and_design_flags(tmp_path, monkeypatch) -> None:
@@ -509,15 +551,17 @@ def test_build_shadow_report_exposes_same_input_and_design_flags(tmp_path, monke
         max_runs_per_trader=5,
     )
 
-    node = rep['summary_by_trader']['stable']
-    cross_seed = node['stability_vs_previous_distinct_seed']
+    node = _summary_for_trader(rep, 'stable')
+    cross_seed = _json_dict_item(node, 'stability_vs_previous_distinct_seed')
+    latest = _json_dict_item(node, 'latest')
     assert cross_seed['previous_run_id'] == 'rl_stable_seed42'
     assert cross_seed['same_seed'] is False
     assert cross_seed['same_selection_signature'] is True
     assert cross_seed['same_design_signature'] is True
-    assert 'same_selection_signature' in cross_seed['zero_diff_context_flags']
-    assert 'same_design_signature' in cross_seed['zero_diff_context_flags']
-    assert node['latest']['fundamental_runtime_summary'] == (
+    zero_diff_context_flags = _as_json_list(cross_seed['zero_diff_context_flags'])
+    assert 'same_selection_signature' in zero_diff_context_flags
+    assert 'same_design_signature' in zero_diff_context_flags
+    assert latest['fundamental_runtime_summary'] == (
         'req=0 eff=0 mode=disabled_by_request boundary=historical_optional_only dep=not_required'
     )
 
@@ -588,12 +632,16 @@ def test_build_shadow_report_exposes_eval_and_warm_start_profiles(tmp_path, monk
         max_runs_per_trader=5,
     )
 
-    latest = rep['summary_by_trader']['stable']['latest']
-    assert latest['eval_action_profile']['hold_rate'] == 0.55
-    assert latest['eval_action_profile']['trade_execution']['buy']['executed'] == 7
-    assert latest['warm_start_profile']['enabled'] is True
-    assert latest['warm_start_profile']['teacher_sell_rate'] == 0.02
-    assert latest['warm_start_profile']['pred_buy_rate'] == 0.52
+    latest = _json_dict_item(_summary_for_trader(rep, 'stable'), 'latest')
+    eval_action_profile = _json_dict_item(latest, 'eval_action_profile')
+    trade_execution = _json_dict_item(eval_action_profile, 'trade_execution')
+    buy_execution = _json_dict_item(trade_execution, 'buy')
+    warm_start_profile = _json_dict_item(latest, 'warm_start_profile')
+    assert eval_action_profile['hold_rate'] == 0.55
+    assert buy_execution['executed'] == 7
+    assert warm_start_profile['enabled'] is True
+    assert warm_start_profile['teacher_sell_rate'] == 0.02
+    assert warm_start_profile['pred_buy_rate'] == 0.52
 
 
 def test_build_shadow_report_exposes_cross_seed_transition_and_top_movers(tmp_path, monkeypatch) -> None:
@@ -671,16 +719,19 @@ def test_build_shadow_report_exposes_cross_seed_transition_and_top_movers(tmp_pa
         max_runs_per_trader=5,
     )
 
-    node = rep['summary_by_trader']['stable']
-    cross_seed = node['stability_vs_previous_distinct_seed']
-    assert cross_seed['action_transition_mix_previous_to_latest']['buy__hold'] == 1
-    assert cross_seed['action_transition_mix_previous_to_latest']['buy__buy'] == 1
-    assert cross_seed['top_delta_target_symbols'][0]['symbol'] == '000001.SZ'
-    assert cross_seed['top_delta_target_symbols'][0]['previous_action_name'] == 'buy'
-    assert cross_seed['top_delta_target_symbols'][0]['latest_action_name'] == 'hold'
-    assert abs(float(cross_seed['top_delta_target_symbols'][0]['abs_delta_target']) - 0.3) < 1e-9
-    assert cross_seed['top_delta_urgency_symbols'][0]['symbol'] == '000001.SZ'
-    assert abs(float(cross_seed['top_delta_urgency_symbols'][0]['abs_delta_urgency']) - 0.7) < 1e-9
+    node = _summary_for_trader(rep, 'stable')
+    cross_seed = _json_dict_item(node, 'stability_vs_previous_distinct_seed')
+    transition_mix = _json_dict_item(cross_seed, 'action_transition_mix_previous_to_latest')
+    top_delta_target = _as_json_dict(_as_json_list(cross_seed['top_delta_target_symbols'])[0])
+    top_delta_urgency = _as_json_dict(_as_json_list(cross_seed['top_delta_urgency_symbols'])[0])
+    assert transition_mix['buy__hold'] == 1
+    assert transition_mix['buy__buy'] == 1
+    assert top_delta_target['symbol'] == '000001.SZ'
+    assert top_delta_target['previous_action_name'] == 'buy'
+    assert top_delta_target['latest_action_name'] == 'hold'
+    assert abs(float(_as_floatable(top_delta_target['abs_delta_target'])) - 0.3) < 1e-9
+    assert top_delta_urgency['symbol'] == '000001.SZ'
+    assert abs(float(_as_floatable(top_delta_urgency['abs_delta_urgency'])) - 0.7) < 1e-9
 
 
 def test_build_shadow_report_includes_blocked_formal_runs(tmp_path, monkeypatch) -> None:
@@ -710,12 +761,14 @@ def test_build_shadow_report_includes_blocked_formal_runs(tmp_path, monkeypatch)
         max_runs_per_trader=5,
     )
 
-    node = rep['summary_by_trader']['stable']
+    node = _summary_for_trader(rep, 'stable')
+    blocked_run = _as_json_dict(_as_json_list(node['blocked_recent_runs'])[0])
+    blocked_reasons = _as_json_list(blocked_run['blocked_reasons'])
     assert node['blocked_run_count'] == 1
-    assert node['blocked_recent_runs'][0]['run_id'] == 'rl_stable_failed'
-    assert 'quality_gate_failed' in node['blocked_recent_runs'][0]['blocked_reasons']
-    assert 'profitability_below_min' in node['blocked_recent_runs'][0]['blocked_reasons']
-    assert node['blocked_recent_runs'][0]['seed'] == 7
+    assert blocked_run['run_id'] == 'rl_stable_failed'
+    assert 'quality_gate_failed' in blocked_reasons
+    assert 'profitability_below_min' in blocked_reasons
+    assert blocked_run['seed'] == 7
 
 
 def test_build_shadow_report_skips_unready_or_blocked_runs(tmp_path, monkeypatch) -> None:
@@ -748,10 +801,11 @@ def test_build_shadow_report_skips_unready_or_blocked_runs(tmp_path, monkeypatch
         max_runs_per_trader=3,
     )
 
-    node = rep['summary_by_trader']['stable']
+    node = _summary_for_trader(rep, 'stable')
+    stability = _json_dict_item(node, 'stability_vs_previous')
     assert node['ready_run_count'] == 0
     assert node['latest'] is None
-    assert node['stability_vs_previous']['status'] == 'insufficient_history'
+    assert stability['status'] == 'insufficient_history'
 
 
 
@@ -850,30 +904,34 @@ def test_build_shadow_report_exposes_business_acceptance_summary_for_min_shadow_
         max_runs_per_trader=5,
     )
 
-    node = rep['summary_by_trader']['stable']
-    biz = node['business_acceptance_summary']
-    overall = rep['business_acceptance_summary']
+    node = _summary_for_trader(rep, 'stable')
+    biz = _json_dict_item(node, 'business_acceptance_summary')
+    biz_readout = _json_dict_item(biz, 'business_readout')
+    latest = _json_dict_item(node, 'latest')
+    overall = _json_dict_item(rep, 'business_acceptance_summary')
+    overall_readout = _json_dict_item(overall, 'business_readout')
     assert biz['stage'] == 'shadow_target_position_only'
     assert biz['claim_boundary'] == 'minimum_shadow_closed_loop_only'
     assert biz['training_evidence_sufficient_for_shadow_verify'] is True
     assert biz['shadow_sell_distribution_observed'] is False
     assert biz['eval_sell_execution_observed'] is True
-    assert 'shadow_sell_distribution_missing' in biz['reasons']
-    assert str((biz.get('business_readout') or {}).get('headline') or '') == '最小目标仓位闭环已跑通，但卖出证据仍不足'
-    assert '不能宣称已具备成熟卖出或止盈止损能力' in str((biz.get('business_readout') or {}).get('claim_boundary') or '')
-    assert '空仓视角生成' in str((biz.get('business_readout') or {}).get('note') or '')
-    assert '输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260306' in str((biz.get('business_readout') or {}).get('note') or '')
-    assert '止损响应=2次' in str((biz.get('business_readout') or {}).get('note') or '')
-    assert '二次回填=1.0次' in str((biz.get('business_readout') or {}).get('note') or '')
-    assert '卖出执行=1.0笔' in str((biz.get('business_readout') or {}).get('note') or '')
-    assert node['latest']['observation_builder_id'] == 'stable_env_v4'
+    assert 'shadow_sell_distribution_missing' in _as_json_list(biz['reasons'])
+    biz_note = str(biz_readout.get('note') or '')
+    assert str(biz_readout.get('headline') or '') == '最小目标仓位闭环已跑通，但卖出证据仍不足'
+    assert '不能宣称已具备成熟卖出或止盈止损能力' in str(biz_readout.get('claim_boundary') or '')
+    assert '空仓视角生成' in biz_note
+    assert '输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260306' in biz_note
+    assert '止损响应=2次' in biz_note
+    assert '二次回填=1.0次' in biz_note
+    assert '卖出执行=1.0笔' in biz_note
+    assert latest['observation_builder_id'] == 'stable_env_v4'
     assert overall['traders_total'] == 1
     assert overall['traders_ready_for_min_shadow_verify'] == 1
     assert overall['traders_with_shadow_sell_path_observed'] == 0
     assert overall['traders_with_risk_response_observed_count'] == 1
     assert overall['traders_missing_sell_side_evidence'] == ['stable']
-    assert str((overall.get('business_readout') or {}).get('headline') or '') == '已有最小 shadow 闭环，但卖出路径证据整体仍不足'
-    assert '输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260306' in str((overall.get('business_readout') or {}).get('note') or '')
+    assert str(overall_readout.get('headline') or '') == '已有最小 shadow 闭环，但卖出路径证据整体仍不足'
+    assert '输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260306' in str(overall_readout.get('note') or '')
 
 
 
@@ -926,17 +984,19 @@ def test_build_shadow_report_exposes_business_acceptance_summary_for_shadow_sell
         max_runs_per_trader=5,
     )
 
-    biz = rep['summary_by_trader']['trend']['business_acceptance_summary']
-    overall = rep['business_acceptance_summary']
+    biz = _json_dict_item(_summary_for_trader(rep, 'trend'), 'business_acceptance_summary')
+    biz_readout = _json_dict_item(biz, 'business_readout')
+    overall = _json_dict_item(rep, 'business_acceptance_summary')
+    overall_readout = _json_dict_item(overall, 'business_readout')
     assert biz['stage'] == 'shadow_sell_path_observed'
     assert biz['claim_boundary'] == 'shadow_sell_path_observed_not_full_trader_acceptance'
     assert biz['training_evidence_sufficient_for_shadow_verify'] is True
     assert biz['shadow_sell_distribution_observed'] is True
     assert biz['eval_sell_execution_observed'] is True
-    assert str((biz.get('business_readout') or {}).get('headline') or '') == '已观察到卖出路径，但仍未到成熟交易员验收'
+    assert str(biz_readout.get('headline') or '') == '已观察到卖出路径，但仍未到成熟交易员验收'
     assert overall['traders_with_shadow_sell_path_observed'] == 1
     assert overall['traders_missing_sell_side_evidence'] == []
-    assert str((overall.get('business_readout') or {}).get('headline') or '') == '报告内 trader 均已观察到卖出路径'
+    assert str(overall_readout.get('headline') or '') == '报告内 trader 均已观察到卖出路径'
 
 
 

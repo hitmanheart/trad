@@ -11,6 +11,18 @@ from zservices.trading.trading_plan_generation_service import (
 )
 
 
+def _as_dict(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _as_int(value: object) -> int:
+    return int(value) if isinstance(value, str | int | float) else 0
+
+
 def _write_stock_selection_snapshot(
     *,
     path: Path,
@@ -223,20 +235,23 @@ def test_load_team_phase25_verify_summary_combines_shadow_offline_and_promotion(
         },
     )
 
-    training = out.get("training_sufficiency_summary") if isinstance(out.get("training_sufficiency_summary"), dict) else {}
-    offline = out.get("offline_eval_verify_summary") if isinstance(out.get("offline_eval_verify_summary"), dict) else {}
-    promotion = out.get("promotion_verify_summary") if isinstance(out.get("promotion_verify_summary"), dict) else {}
+    training = _as_dict(out.get("training_sufficiency_summary"))
+    offline = _as_dict(out.get("offline_eval_verify_summary"))
+    promotion = _as_dict(out.get("promotion_verify_summary"))
     assert str(training.get("status") or "") == "ok"
-    assert int(training.get("traders_with_repeat_ready_runs") or 0) == 2
-    assert int(training.get("traders_with_cross_seed_history") or 0) == 2
+    assert _as_int(training.get("traders_with_repeat_ready_runs")) == 2
+    assert _as_int(training.get("traders_with_cross_seed_history")) == 2
     assert str(offline.get("status") or "") == "ok"
-    assert int(offline.get("traders_with_candidate_success") or 0) == 2
-    assert int(offline.get("traders_beating_equal_weight") or 0) == 1
-    assert "stable" in list(offline.get("traders_lagging_equal_weight") or [])
-    stable_readout = ((offline.get("by_trader") or {}).get("stable") or {}).get("business_readout") if isinstance((offline.get("by_trader") or {}).get("stable"), dict) else {}
-    trend_readout = ((offline.get("by_trader") or {}).get("trend") or {}).get("business_readout") if isinstance((offline.get("by_trader") or {}).get("trend"), dict) else {}
-    stable_snapshot = ((offline.get("by_trader") or {}).get("stable") or {}).get("evidence_snapshot") if isinstance((offline.get("by_trader") or {}).get("stable"), dict) else {}
-    trend_snapshot = ((offline.get("by_trader") or {}).get("trend") or {}).get("evidence_snapshot") if isinstance((offline.get("by_trader") or {}).get("trend"), dict) else {}
+    assert _as_int(offline.get("traders_with_candidate_success")) == 2
+    assert _as_int(offline.get("traders_beating_equal_weight")) == 1
+    assert "stable" in _as_list(offline.get("traders_lagging_equal_weight"))
+    offline_by_trader = _as_dict(offline.get("by_trader"))
+    stable_offline = _as_dict(offline_by_trader.get("stable"))
+    trend_offline = _as_dict(offline_by_trader.get("trend"))
+    stable_readout = _as_dict(stable_offline.get("business_readout"))
+    trend_readout = _as_dict(trend_offline.get("business_readout"))
+    stable_snapshot = _as_dict(stable_offline.get("evidence_snapshot"))
+    trend_snapshot = _as_dict(trend_offline.get("evidence_snapshot"))
     assert str((stable_readout or {}).get("headline") or "") == "稳健席位 在 60 交易日窗口内仍未跑赢 equal_weight"
     assert "delta=-1.0%" in str((stable_readout or {}).get("note") or "")
     assert "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260306" in str((stable_readout or {}).get("note") or "")
@@ -248,23 +263,24 @@ def test_load_team_phase25_verify_summary_combines_shadow_offline_and_promotion(
     assert "动作桶=6档（trend_b6_even）" in str((trend_readout or {}).get("note") or "")
     assert "动作空间=连续目标仓位(v1)" in str((trend_readout or {}).get("note") or "")
     assert bool((stable_snapshot or {}).get("bucket_contract_found")) is True
-    assert int((stable_snapshot or {}).get("seat_target_bucket_count") or 0) == 5
+    assert _as_int(stable_snapshot.get("seat_target_bucket_count")) == 5
     assert str((stable_snapshot or {}).get("bucket_experiment_label") or "") == "stable_b5_default"
     assert str((stable_snapshot or {}).get("bucket_contract_summary_line") or "") == "动作桶=5档（stable_b5_default）"
     assert str((stable_snapshot or {}).get("action_space_family") or "") == "bucketed_target_position"
     assert "动作空间=目标仓位桶(v1)" in str((stable_snapshot or {}).get("action_space_summary_line") or "")
     assert bool((trend_snapshot or {}).get("bucket_contract_found")) is True
-    assert int((trend_snapshot or {}).get("seat_target_bucket_count") or 0) == 6
+    assert _as_int(trend_snapshot.get("seat_target_bucket_count")) == 6
     assert str((trend_snapshot or {}).get("action_space_family") or "") == "continuous_target_position"
     assert "动作空间=连续目标仓位(v1)" in str((trend_snapshot or {}).get("action_space_summary_line") or "")
     assert str((trend_snapshot or {}).get("bucket_experiment_label") or "") == "trend_b6_even"
     assert str((trend_snapshot or {}).get("bucket_contract_summary_line") or "") == "动作桶=6档（trend_b6_even）"
     assert str(promotion.get("decision") or "") == "propose_pause_and_investigate"
-    assert str(((out.get("business_readout") or {}).get("headline")) or "") == "P2.5 当前已有部分业务证据，但治理链仍建议暂停排查"
-    assert "不要把不同 observation 结果混读" in str(((out.get("business_readout") or {}).get("note")) or "")
-    shadow_verify = out.get("shadow_verify_summary") if isinstance(out.get("shadow_verify_summary"), dict) else {}
-    assert list((shadow_verify or {}).get("traders_with_bucket_saturation_suspected") or []) == ["stable"]
-    assert int((shadow_verify or {}).get("traders_with_bucket_saturation_suspected_count") or 0) == 1
+    business_readout = _as_dict(out.get("business_readout"))
+    assert str(business_readout.get("headline") or "") == "P2.5 当前已有部分业务证据，但治理链仍建议暂停排查"
+    assert "不要把不同 observation 结果混读" in str(business_readout.get("note") or "")
+    shadow_verify = _as_dict(out.get("shadow_verify_summary"))
+    assert _as_list(shadow_verify.get("traders_with_bucket_saturation_suspected")) == ["stable"]
+    assert _as_int(shadow_verify.get("traders_with_bucket_saturation_suspected_count")) == 1
 
 
 
@@ -377,7 +393,8 @@ def test_aggregate_team_learned_fields_summary_rolls_up_learning_counts() -> Non
     assert int(out.get("d1_observation_context_ready_count_total") or 0) == 1
     assert int(out.get("d1_preflight_success_count_total") or 0) == 1
     assert int(out.get("d1_preflight_blocked_count_total") or 0) == 1
-    assert int((out.get("d1_preflight_reason_counts_total") or {}).get("cyq_perf_not_aligned") or 0) == 1
+    preflight_reason_counts = _as_dict(out.get("d1_preflight_reason_counts_total"))
+    assert _as_int(preflight_reason_counts.get("cyq_perf_not_aligned")) == 1
     assert int(out.get("traders_with_observation_contract") or 0) == 2
     assert str(out.get("dominant_observation_schema_version") or "") == "d1_observation_v1"
     assert str(out.get("dominant_feature_set_id") or "") == "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5"
@@ -387,23 +404,25 @@ def test_aggregate_team_learned_fields_summary_rolls_up_learning_counts() -> Non
     assert str(out.get("dominant_optimization_pack_id") or "") == "stable_algo_tune_v1"
     assert str(out.get("dominant_compare_baseline_run_id") or "") == "rl_stable_baseline_001"
 
-    by_trader = out.get("by_trader") if isinstance(out.get("by_trader"), dict) else {}
-    assert int((by_trader.get("stable") or {}).get("local_intended_target_position_before_position_sizing_count") or 0) == 2
-    assert int((by_trader.get("trend") or {}).get("local_urgency_before_rebalance_scheduler_count") or 0) == 1
-    assert int((by_trader.get("stable") or {}).get("technical_feature_snapshot_count") or 0) == 2
-    assert int((by_trader.get("stable") or {}).get("sector_feature_snapshot_count") or 0) == 1
-    assert int((by_trader.get("stable") or {}).get("sector_feature_snapshot_missing_count") or 0) == 1
-    assert int((by_trader.get("stable") or {}).get("d1_sector_moneyflow_snapshot_count") or 0) == 1
-    assert int((by_trader.get("stable") or {}).get("d1_cyq_feature_snapshot_count") or 0) == 2
-    assert int((by_trader.get("stable") or {}).get("d1_observation_context_ready_count") or 0) == 1
-    assert int((by_trader.get("stable") or {}).get("d1_preflight_success_count") or 0) == 1
-    assert int((by_trader.get("trend") or {}).get("d1_preflight_blocked_count") or 0) == 1
-    assert str((by_trader.get("stable") or {}).get("dominant_observation_schema_version") or "") == "d1_observation_v1"
-    assert str((by_trader.get("stable") or {}).get("dominant_seat_target_bucket_count") or "") == "5"
-    assert str((by_trader.get("trend") or {}).get("dominant_bucket_experiment_label") or "") == "trend_b6_even"
-    assert str((by_trader.get("stable") or {}).get("dominant_optimization_lane") or "") == "algo_tune"
-    assert str((by_trader.get("stable") or {}).get("dominant_compare_baseline_run_id") or "") == "rl_stable_baseline_001"
-    assert "优化类型=算法调优" in str((by_trader.get("stable") or {}).get("dominant_optimization_summary_line") or "")
+    by_trader = _as_dict(out.get("by_trader"))
+    stable_rollup = _as_dict(by_trader.get("stable"))
+    trend_rollup = _as_dict(by_trader.get("trend"))
+    assert _as_int(stable_rollup.get("local_intended_target_position_before_position_sizing_count")) == 2
+    assert _as_int(trend_rollup.get("local_urgency_before_rebalance_scheduler_count")) == 1
+    assert _as_int(stable_rollup.get("technical_feature_snapshot_count")) == 2
+    assert _as_int(stable_rollup.get("sector_feature_snapshot_count")) == 1
+    assert _as_int(stable_rollup.get("sector_feature_snapshot_missing_count")) == 1
+    assert _as_int(stable_rollup.get("d1_sector_moneyflow_snapshot_count")) == 1
+    assert _as_int(stable_rollup.get("d1_cyq_feature_snapshot_count")) == 2
+    assert _as_int(stable_rollup.get("d1_observation_context_ready_count")) == 1
+    assert _as_int(stable_rollup.get("d1_preflight_success_count")) == 1
+    assert _as_int(trend_rollup.get("d1_preflight_blocked_count")) == 1
+    assert str(stable_rollup.get("dominant_observation_schema_version") or "") == "d1_observation_v1"
+    assert str(stable_rollup.get("dominant_seat_target_bucket_count") or "") == "5"
+    assert str(trend_rollup.get("dominant_bucket_experiment_label") or "") == "trend_b6_even"
+    assert str(stable_rollup.get("dominant_optimization_lane") or "") == "algo_tune"
+    assert str(stable_rollup.get("dominant_compare_baseline_run_id") or "") == "rl_stable_baseline_001"
+    assert "优化类型=算法调优" in str(stable_rollup.get("dominant_optimization_summary_line") or "")
 
 
 def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -915,10 +934,11 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
     assert float(first_signal.get("local_urgency_before_rebalance_scheduler") or 0.0) > 0.0
     assert str(first_signal.get("rl_manifest_path") or "").endswith("manifest.json")
 
-    pt = diag.get("per_trader") if isinstance(diag.get("per_trader"), dict) else {}
+    pt = _as_dict(diag.get("per_trader"))
     for tr in ("stable", "trend"):
-        trd = pt.get(tr) if isinstance(pt.get(tr), dict) else {}
-        assert str(((trd.get("rl_serving_summary") or {}).get("status")) or "") == "ready"
+        trd = _as_dict(pt.get(tr))
+        rl_serving_summary = _as_dict(trd.get("rl_serving_summary"))
+        assert str(rl_serving_summary.get("status") or "") == "ready"
 
     lft = diag.get("learned_fields_team_summary") if isinstance(diag.get("learned_fields_team_summary"), dict) else {}
     assert bool((lft or {}).get("facts_only")) is True

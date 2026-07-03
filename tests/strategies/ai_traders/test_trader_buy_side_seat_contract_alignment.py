@@ -7,16 +7,23 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Protocol
 
 import pandas as pd
 import pytest
 
 from strategies.ai_traders.trader_explorer import ExplorerTrader
 from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+from strategies.ai_traders.trader_runtime_support import TraderSignalPayload
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 
-TraderFactory = Callable[[], object]
+
+class _SignalTrader(Protocol):
+    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: object) -> TraderSignalPayload: ...
+
+
+TraderFactory = Callable[[], _SignalTrader]
 DataFactory = Callable[[], pd.DataFrame]
 
 
@@ -118,7 +125,8 @@ def test_buy_side_traders_block_buy_when_seat_frozen(
     assert bool(out.get("seat_state_applied")) is True
     assert str(out.get("seat_action_mode") or "") == "blocked"
     assert float(out.get("approved_buying_power") or 0.0) == 0.0
-    features = out.get("seat_state_features") if isinstance(out.get("seat_state_features"), dict) else {}
+    raw_features = out.get("seat_state_features")
+    features = raw_features if isinstance(raw_features, dict) else {}
     assert float(features.get("reserved_cash_ratio") or 0.0) >= 0.0
     assert float(features.get("approved_buying_power_ratio") or 0.0) == 0.0
     assert "seat_blocked(" in str(out.get("reasoning") or "")
@@ -156,7 +164,8 @@ def test_buy_side_traders_mark_active_buy_when_seat_is_open(
     assert bool(out.get("seat_state_applied")) is True
     assert str(out.get("seat_action_mode") or "") == "active_buy"
     assert float(out.get("approved_buying_power") or 0.0) == 100_000.0
-    features = out.get("seat_state_features") if isinstance(out.get("seat_state_features"), dict) else {}
+    raw_features = out.get("seat_state_features")
+    features = raw_features if isinstance(raw_features, dict) else {}
     assert float(features.get("deployable_cash_ratio") or 0.0) > 0.0
     assert float(features.get("approved_buying_power_ratio") or 0.0) > 0.0
     assert "seat_state(" in str(out.get("reasoning") or "")
@@ -201,7 +210,8 @@ def test_buy_side_traders_cap_position_when_seat_limited(
     assert bool(limited.get("seat_state_applied")) is True
     assert str(limited.get("seat_action_mode") or "") == "limited_buy"
     assert float(limited.get("approved_buying_power") or 0.0) == 2_000.0
-    features = limited.get("seat_state_features") if isinstance(limited.get("seat_state_features"), dict) else {}
+    raw_features = limited.get("seat_state_features")
+    features = raw_features if isinstance(raw_features, dict) else {}
     assert float(features.get("deployable_cash_ratio") or 0.0) > 0.0
     assert float(features.get("approved_buying_power_ratio") or 0.0) > 0.0
     assert int(features.get("symbol_count") or 0) >= 0

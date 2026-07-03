@@ -4,20 +4,36 @@
 
 import logging
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol, TypeGuard
 
-try:
+if TYPE_CHECKING:
     import pandas as pd
-except ImportError:
-    pd = None
+else:
+    try:
+        import pandas as pd
+    except ImportError:
+        pd = None
 
 from trad_data.loader.data_loader import DataLoader
 
-try:
+if TYPE_CHECKING:
     from share.interfaces.i_cache_manager import ICacheManager
-except ImportError:
-    ICacheManager = None
+else:
+    try:
+        from share.interfaces.i_cache_manager import ICacheManager
+    except ImportError:
+        ICacheManager = None
 from zinfra.interfaces.i_data_manager import IDataManager
+
+
+class _CacheManagerRuntime(Protocol):
+    def clear(self, pattern: str | None = None) -> int: ...
+
+    def get_stats(self) -> dict[str, Any]: ...
+
+
+def _is_cache_manager_runtime(value: object) -> TypeGuard[_CacheManagerRuntime]:
+    return callable(getattr(value, "clear", None)) and callable(getattr(value, "get_stats", None))
 
 
 class DataLoaderImpl(IDataManager):
@@ -28,7 +44,7 @@ class DataLoaderImpl(IDataManager):
     def __init__(
         self,
         data_loader: DataLoader | None = None,
-        cache_manager: object | None = None,
+        cache_manager: _CacheManagerRuntime | None = None,
         validation_provider: object | None = None,
         config_manager: object | None = None,
     ) -> None:
@@ -50,13 +66,15 @@ class DataLoaderImpl(IDataManager):
             self._data_loader = data_loader
 
         # 设置缓存管理器
-        self._cache_manager = cache_manager
+        self._cache_manager: _CacheManagerRuntime | None = cache_manager
         if self._cache_manager is None:
             try:
                 if ICacheManager is not None:
                     from zinfra.di.bootstrap import get_container
 
-                    self._cache_manager = get_container().try_resolve(ICacheManager)
+                    resolved = get_container().try_resolve(ICacheManager)
+                    if _is_cache_manager_runtime(resolved):
+                        self._cache_manager = resolved
                 else:
                     self._cache_manager = None
             except (ImportError, AttributeError, TypeError):
@@ -153,7 +171,7 @@ class DataLoaderImpl(IDataManager):
                 elif data_type:
                     pattern = f"{data_type}:*:*"
 
-                return self._cache_manager.clear_cache(pattern)
+                return self._cache_manager.clear(pattern) >= 0
             except (AttributeError, TypeError, ValueError) as e:
                 self._logger.error("清理缓存失败: %s", e)
                 return False
@@ -168,7 +186,7 @@ class DataLoaderImpl(IDataManager):
         """
         if self._cache_manager:
             try:
-                return self._cache_manager.get_cache_info()
+                return self._cache_manager.get_stats()
             except (AttributeError, TypeError, ValueError) as e:
                 self._logger.error("获取缓存统计信息失败: %s", e)
                 return {}

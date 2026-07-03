@@ -10,6 +10,32 @@ import json
 from pathlib import Path
 
 
+def _dict_from(value: object) -> dict[object, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _dict_get(src: object, key: object) -> dict[object, object]:
+    value = _dict_from(src).get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _list_get(src: object, key: object) -> list[object]:
+    value = _dict_from(src).get(key)
+    return value if isinstance(value, list) else []
+
+
+def _dict_rows_get(src: object, key: object) -> list[dict[object, object]]:
+    return [row for row in _list_get(src, key) if isinstance(row, dict)]
+
+
+def _num_or_zero(value: object) -> float:
+    return float(value) if isinstance(value, int | float | str) else 0.0
+
+
+def _int_or_zero(value: object) -> int:
+    return int(value) if isinstance(value, int | float | str) else 0
+
+
 def test_humanize_rejection_reason_category_labels_are_business_readable() -> None:
     from zservices.trading.promotion_evidence_service import humanize_rejection_reason_category
 
@@ -117,16 +143,16 @@ def test_promotion_evidence_ignores_research_replay_for_formal_profitability_gat
         _write_json(hist_dir / f"{day}_research_trading_plan_offline_eval.json", research)
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    gate = out.get("profitability_gate") if isinstance(out.get("profitability_gate"), dict) else {}
-    source_policy = ((gate.get("inputs") or {}).get("source_policy") or {})
-    formal_summary = source_policy.get("formal_reports_used") if isinstance(source_policy, dict) else {}
-    all_summary = source_policy.get("all_reports") if isinstance(source_policy, dict) else {}
+    gate = _dict_get(out, "profitability_gate")
+    source_policy = _dict_get(_dict_get(gate, "inputs"), "source_policy")
+    formal_summary = _dict_get(source_policy, "formal_reports_used")
+    all_summary = _dict_get(source_policy, "all_reports")
 
     assert gate.get("status") == "pass"
-    assert int((formal_summary or {}).get("formal_like_reports_total") or 0) >= 4
-    assert int((all_summary or {}).get("research_only_reports_total") or 0) == 4
-    assert "held_action_replay_sandbox" in ((all_summary or {}).get("source_lane_counts") or {})
-    assert ((out.get("inputs") or {}).get("offline_eval_history_source_policy") or {}).get(
+    assert _int_or_zero(formal_summary.get("formal_like_reports_total")) >= 4
+    assert _int_or_zero(all_summary.get("research_only_reports_total")) == 4
+    assert "held_action_replay_sandbox" in _dict_get(all_summary, "source_lane_counts")
+    assert _dict_get(_dict_get(out, "inputs"), "offline_eval_history_source_policy").get(
         "official_like_only_for_formal_gate"
     ) is True
 
@@ -171,19 +197,19 @@ def test_promotion_evidence_profitability_gate_surfaces_tail_weakest_traders_for
         _write_json(hist_dir / f"{day}_official_trading_plan_offline_eval.json", rep)
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    gate = out.get("profitability_gate") if isinstance(out.get("profitability_gate"), dict) else {}
-    by_horizon = gate.get("by_horizon") if isinstance(gate.get("by_horizon"), dict) else {}
-    sixty = by_horizon.get(60) if isinstance(by_horizon.get(60), dict) else {}
-    tail_diag = sixty.get("tail_diagnostics") if isinstance(sixty.get("tail_diagnostics"), dict) else {}
-    weakest = tail_diag.get("weakest_traders") if isinstance(tail_diag.get("weakest_traders"), list) else []
+    gate = _dict_get(out, "profitability_gate")
+    by_horizon = _dict_get(gate, "by_horizon")
+    sixty = _dict_get(by_horizon, 60)
+    tail_diag = _dict_get(sixty, "tail_diagnostics")
+    weakest = _dict_rows_get(tail_diag, "weakest_traders")
 
     assert gate.get("status") == "fail"
     assert gate.get("reason") == "candidate_worse_than_equal_weight: horizons=[60]"
     assert tail_diag.get("tail_window_ends") == ["2026-01-05", "2026-01-12", "2026-01-19", "2026-01-26"]
-    assert abs(float(tail_diag.get("tail_mean_cand_minus_eq_ret") or 0.0) - (-0.06)) < 1e-12
+    assert abs(_num_or_zero(tail_diag.get("tail_mean_cand_minus_eq_ret")) - (-0.06)) < 1e-12
     assert [row.get("trader_type") for row in weakest[:2]] == ["stable", "trend"]
-    assert abs(float(weakest[0].get("mean_cand_minus_eq_ret") or 0.0) - (-0.09)) < 1e-12
-    assert int(weakest[0].get("negative_weeks") or 0) == 4
+    assert abs(_num_or_zero(weakest[0].get("mean_cand_minus_eq_ret")) - (-0.09)) < 1e-12
+    assert _int_or_zero(weakest[0].get("negative_weeks")) == 4
 
 
 def _mk_opportunistic_held_add_compare_report(
@@ -278,7 +304,7 @@ def test_generate_promotion_evidence_smoke(tmp_path: Path, monkeypatch) -> None:
 
     assert Path(OUT_LAST).exists()
     assert out["profitability_gate"]["status"] == "pass"
-    rec = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+    rec = _dict_get(out, "recommendation")
     assert rec.get("status") == "pending_review"
     assert rec.get("decision") == "propose_enforce_governed"
     assert rec.get("profitability_gate_status") == "pass"
@@ -310,10 +336,10 @@ def test_promotion_evidence_pauses_when_offline_eval_reads_stale_plan_inputs(tmp
         _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    rec = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+    rec = _dict_get(out, "recommendation")
 
     assert rec.get("decision") == "propose_pause_and_investigate"
-    assert "stale_plan_inputs_detected" in list(rec.get("blockers") or [])
+    assert "stale_plan_inputs_detected" in _list_get(rec, "blockers")
     assert rec.get("stale_plan_input_traders") == ["default"]
 
 
@@ -346,7 +372,7 @@ def test_backfill_evidence_is_not_sufficient_for_publish_recommendation(tmp_path
         )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    rec = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+    rec = _dict_get(out, "recommendation")
     assert rec.get("status") == "pending_review"
     assert rec.get("publish_ready_real_weekly") is False
     assert rec.get("decision") == "propose_keep_default"
@@ -412,7 +438,7 @@ def test_profitability_gate_failure_without_exposure_only_warns(
         for item in (rep.get("results") or {}).values():
             if not isinstance(item, dict):
                 continue
-            metrics = ((item.get("candidate") or {}).get("metrics") or {})
+            metrics = _dict_get(_dict_get(item, "candidate"), "metrics")
             if isinstance(metrics, dict):
                 metrics["trade_count"] = 0
                 metrics["avg_invested_ratio"] = 0.0
@@ -596,7 +622,7 @@ def test_promotion_evidence_prefers_recent_60d_plan_coverage_for_paper_gate(tmp_
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
     rec = out["recommendation"]
-    paper_gate = ((out.get("inputs") or {}).get("paper_trading_feedback") or {})
+    paper_gate = _dict_get(_dict_get(out, "inputs"), "paper_trading_feedback")
     assert rec["decision"] != "propose_pause_and_investigate"
     assert paper_gate.get("plan_coverage_ratio_source") == "recent_60d"
     assert paper_gate.get("plan_coverage_ratio_used") == 1.0
@@ -654,14 +680,15 @@ def test_paper_equivalent_release_evidence_clears_insufficient_paper_days(tmp_pa
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
     rec = out["recommendation"]
-    paper_gate = ((out.get("inputs") or {}).get("paper_trading_feedback") or {})
+    paper_gate = _dict_get(_dict_get(out, "inputs"), "paper_trading_feedback")
+    equivalent_release_evidence = _dict_get(paper_gate, "equivalent_release_evidence")
 
     assert "paper_trading_feedback_insufficient_days" not in rec.get("blockers", [])
     assert rec.get("paper_trading_feedback_insufficient_days_cleared_by") == "paper_equivalent_release_evidence"
     assert rec.get("formal_capital_action_allowed") is True
     assert paper_gate.get("insufficient_days_cleared_by_equivalent_evidence") is True
-    assert paper_gate["equivalent_release_evidence"]["usable_for_paper_gate"] is True
-    assert paper_gate["equivalent_release_evidence"]["portfolio_days"] == 29
+    assert equivalent_release_evidence.get("usable_for_paper_gate") is True
+    assert equivalent_release_evidence.get("portfolio_days") == 29
 
 
 def test_promotion_evidence_does_not_block_on_historical_raw_snapshot_gaps_when_current_window_end_gap_repair_is_clean(
@@ -703,8 +730,8 @@ def test_promotion_evidence_does_not_block_on_historical_raw_snapshot_gaps_when_
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
     rec = out["recommendation"]
     assert "raw_snapshot_coverage_missing_required" not in list(rec.get("blockers") or [])
-    raw_gate = ((out.get("inputs") or {}).get("raw_snapshot_coverage_audit") or {})
-    tail_gate = raw_gate.get("required_open_day_gap_repair") if isinstance(raw_gate.get("required_open_day_gap_repair"), dict) else {}
+    raw_gate = _dict_get(_dict_get(out, "inputs"), "raw_snapshot_coverage_audit")
+    tail_gate = _dict_get(raw_gate, "required_open_day_gap_repair")
     assert tail_gate.get("window_end_matches") is True
     assert tail_gate.get("current_window_end_missing_required") is False
 
@@ -837,7 +864,7 @@ def test_promotion_evidence_does_not_recompute_metrics_from_portfolio_history(
         paper_feedback_enforce_missing=False,
         write=False,
     )
-    rec = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+    rec = _dict_get(out, "recommendation")
     assert rec.get("status") == "insufficient_data"
     assert rec.get("decision") == "no_action"
     assert rec.get("reason") == "insufficient_governed_metrics"
@@ -890,16 +917,16 @@ def test_promotion_evidence_emits_explorer_held_add_gate_defer_until_risk_baseli
         _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
-    gate = out.get("explorer_held_add_gate") if isinstance(out.get("explorer_held_add_gate"), dict) else {}
+    gate = _dict_get(out, "explorer_held_add_gate")
     assert gate.get("scope") == "explorer_held_add_c2"
     assert gate.get("sample_gate_status") == "project_level_ready"
     assert gate.get("risk_gate_status") == "baseline_compare_missing"
     assert gate.get("gate_decision") == "defer"
     assert gate.get("gate_headline") == "探索席位 当前可继续观察，不建议立即补 held_add"
     assert gate.get("compare_summary") == "实验对照缺失：还没有 held_add 基线风险对照"
-    assert abs(float(gate.get("delta_vs_equal_weight") or 0.0) - 0.05) < 1e-12
-    assert abs(float(gate.get("current_window_max_drawdown") or 0.0) - (-0.06)) < 1e-12
-    assert abs(float(gate.get("current_window_turnover") or 0.0) - 0.18) < 1e-12
+    assert abs(_num_or_zero(gate.get("delta_vs_equal_weight")) - 0.05) < 1e-12
+    assert abs(_num_or_zero(gate.get("current_window_max_drawdown")) - (-0.06)) < 1e-12
+    assert abs(_num_or_zero(gate.get("current_window_turnover")) - 0.18) < 1e-12
 
 
 
@@ -958,7 +985,7 @@ def test_promotion_evidence_emits_explorer_held_add_gate_defer_when_compare_inco
         _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
-    gate = out.get("explorer_held_add_gate") if isinstance(out.get("explorer_held_add_gate"), dict) else {}
+    gate = _dict_get(out, "explorer_held_add_gate")
     assert gate.get("scope") == "explorer_held_add_c2"
     assert gate.get("sample_gate_status") == "project_level_ready"
     assert gate.get("risk_gate_status") == "baseline_compare_incomplete"
@@ -1026,16 +1053,16 @@ def test_promotion_evidence_emits_explorer_held_add_gate_pass_when_compare_ready
         _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
-    gate = out.get("explorer_held_add_gate") if isinstance(out.get("explorer_held_add_gate"), dict) else {}
+    gate = _dict_get(out, "explorer_held_add_gate")
     assert gate.get("scope") == "explorer_held_add_c2"
     assert gate.get("risk_gate_status") == "risk_within_limits"
     assert gate.get("business_compare_status") == "better_or_equal"
     assert gate.get("gate_decision") == "pass"
     assert gate.get("gate_headline") == "探索席位 可进入最小 held_add 实验"
     assert gate.get("compare_summary") == "实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%"
-    assert abs(float(gate.get("delta_vs_current_explorer") or 0.0) - 0.01) < 1e-12
-    assert abs(float(gate.get("max_drawdown_worsen") or 0.0) - 0.01) < 1e-12
-    assert abs(float(gate.get("turnover_worsen") or 0.0) - 0.04) < 1e-12
+    assert abs(_num_or_zero(gate.get("delta_vs_current_explorer")) - 0.01) < 1e-12
+    assert abs(_num_or_zero(gate.get("max_drawdown_worsen")) - 0.01) < 1e-12
+    assert abs(_num_or_zero(gate.get("turnover_worsen")) - 0.04) < 1e-12
 
 
 
@@ -1094,7 +1121,7 @@ def test_promotion_evidence_emits_opportunistic_held_add_gate_defer_when_project
     _write_json(hist_dir / "2026-01-06_offline_eval.json", _mk_offline_eval_report(window_end="2026-01-06", cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
-    gate = out.get("opportunistic_held_add_gate") if isinstance(out.get("opportunistic_held_add_gate"), dict) else {}
+    gate = _dict_get(out, "opportunistic_held_add_gate")
     assert gate.get("scope") == "opportunistic_held_add_c2"
     assert gate.get("sample_gate_status") == "insufficient_project_windows"
     assert gate.get("observed_project_real_weekly_windows") == 2
@@ -1158,7 +1185,7 @@ def test_promotion_evidence_emits_opportunistic_held_add_gate_defer_when_project
         _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=20, write=False)
-    gate = out.get("opportunistic_held_add_gate") if isinstance(out.get("opportunistic_held_add_gate"), dict) else {}
+    gate = _dict_get(out, "opportunistic_held_add_gate")
     assert gate.get("scope") == "opportunistic_held_add_c2"
     assert gate.get("sample_gate_status") == "insufficient_project_horizon"
     assert gate.get("observed_project_real_weekly_windows") == 3
@@ -1223,7 +1250,7 @@ def test_promotion_evidence_emits_opportunistic_held_add_gate_defer_when_project
     _write_json(hist_dir / "2026-01-05_offline_eval.json", _mk_offline_eval_report(window_end="2026-01-05", cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
-    gate = out.get("opportunistic_held_add_gate") if isinstance(out.get("opportunistic_held_add_gate"), dict) else {}
+    gate = _dict_get(out, "opportunistic_held_add_gate")
     assert gate.get("sample_gate_status") == "project_level_ready"
     assert gate.get("project_compare_status") == "insufficient_compare_windows"
     assert gate.get("project_compare_ready_windows") == 1
@@ -1293,7 +1320,7 @@ def test_promotion_evidence_emits_opportunistic_held_add_gate_defer_when_project
     )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
-    gate = out.get("opportunistic_held_add_gate") if isinstance(out.get("opportunistic_held_add_gate"), dict) else {}
+    gate = _dict_get(out, "opportunistic_held_add_gate")
     assert gate.get("sample_gate_status") == "project_level_ready"
     assert gate.get("project_compare_status") == "insufficient_positive_windows"
     assert gate.get("project_compare_ready_windows") == 3
@@ -1363,7 +1390,7 @@ def test_promotion_evidence_emits_opportunistic_held_add_gate_pass_when_compare_
     )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
-    gate = out.get("opportunistic_held_add_gate") if isinstance(out.get("opportunistic_held_add_gate"), dict) else {}
+    gate = _dict_get(out, "opportunistic_held_add_gate")
     assert gate.get("scope") == "opportunistic_held_add_c2"
     assert gate.get("sample_gate_status") == "project_level_ready"
     assert gate.get("project_compare_status") == "ready"
@@ -1374,9 +1401,9 @@ def test_promotion_evidence_emits_opportunistic_held_add_gate_pass_when_compare_
     assert gate.get("gate_decision") == "pass"
     assert gate.get("gate_headline") == "机会席位 可进入最小 held_add 实验"
     assert gate.get("compare_summary") == "实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%"
-    assert abs(float(gate.get("delta_vs_current_trader") or 0.0) - 0.01) < 1e-12
-    assert abs(float(gate.get("max_drawdown_worsen") or 0.0) - 0.01) < 1e-12
-    assert abs(float(gate.get("turnover_worsen") or 0.0) - 0.04) < 1e-12
+    assert abs(_num_or_zero(gate.get("delta_vs_current_trader")) - 0.01) < 1e-12
+    assert abs(_num_or_zero(gate.get("max_drawdown_worsen")) - 0.01) < 1e-12
+    assert abs(_num_or_zero(gate.get("turnover_worsen")) - 0.04) < 1e-12
 
 def test_promotion_evidence_emits_trend_held_add_gate_pass_when_compare_ready(tmp_path: Path, monkeypatch) -> None:
     from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
@@ -1433,16 +1460,16 @@ def test_promotion_evidence_emits_trend_held_add_gate_pass_when_compare_ready(tm
         _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
-    gate = out.get("trend_held_add_gate") if isinstance(out.get("trend_held_add_gate"), dict) else {}
+    gate = _dict_get(out, "trend_held_add_gate")
     assert gate.get("scope") == "trend_held_add_c2"
     assert gate.get("risk_gate_status") == "risk_within_limits"
     assert gate.get("business_compare_status") == "better_or_equal"
     assert gate.get("gate_decision") == "pass"
     assert gate.get("gate_headline") == "趋势席位 可进入最小 held_add 实验"
     assert gate.get("compare_summary") == "实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%"
-    assert abs(float(gate.get("delta_vs_current_trader") or 0.0) - 0.01) < 1e-12
-    assert abs(float(gate.get("max_drawdown_worsen") or 0.0) - 0.01) < 1e-12
-    assert abs(float(gate.get("turnover_worsen") or 0.0) - 0.04) < 1e-12
+    assert abs(_num_or_zero(gate.get("delta_vs_current_trader")) - 0.01) < 1e-12
+    assert abs(_num_or_zero(gate.get("max_drawdown_worsen")) - 0.01) < 1e-12
+    assert abs(_num_or_zero(gate.get("turnover_worsen")) - 0.04) < 1e-12
 
 
 def test_promotion_evidence_surfaces_rl_registry_gate_summary_from_latest_batch(tmp_path: Path, monkeypatch) -> None:
@@ -1495,8 +1522,8 @@ def test_promotion_evidence_surfaces_rl_registry_gate_summary_from_latest_batch(
     )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    rl_gate = out.get("rl_registry_gate") if isinstance(out.get("rl_registry_gate"), dict) else {}
-    recommendation = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+    rl_gate = _dict_get(out, "rl_registry_gate")
+    recommendation = _dict_get(out, "recommendation")
 
     assert rl_gate.get("status") == "ready"
     assert rl_gate.get("blocked_traders") == ["stable"]
@@ -1554,8 +1581,8 @@ def test_promotion_evidence_reports_stale_baseline_window_registry_gate(tmp_path
     )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    rl_gate = out.get("rl_registry_gate") if isinstance(out.get("rl_registry_gate"), dict) else {}
-    recommendation = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+    rl_gate = _dict_get(out, "rl_registry_gate")
+    recommendation = _dict_get(out, "recommendation")
 
     assert rl_gate.get("status") == "ready"
     assert rl_gate.get("blocked_traders") == ["stable"]
@@ -1629,8 +1656,8 @@ def test_promotion_evidence_prefers_mainline_batch_over_evidence_latest(tmp_path
     )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    rl_gate = out.get("rl_registry_gate") if isinstance(out.get("rl_registry_gate"), dict) else {}
-    recommendation = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+    rl_gate = _dict_get(out, "rl_registry_gate")
+    recommendation = _dict_get(out, "recommendation")
 
     assert rl_gate.get("status") == "ready"
     assert rl_gate.get("blocked_traders") == ["stable"]
@@ -1722,30 +1749,34 @@ def test_promotion_evidence_reads_stock_selection_quality_reference_without_reco
     )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
-    ref = out.get("stock_selection_quality_reference") if isinstance(out.get("stock_selection_quality_reference"), dict) else {}
-    adopt_priority = out.get("stock_selection_adopt_priority") if isinstance(out.get("stock_selection_adopt_priority"), dict) else {}
-    ref_inputs = ((out.get("inputs") or {}).get("stock_selection_quality_reference") or {})
-    recommendation = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+    ref = _dict_get(out, "stock_selection_quality_reference")
+    adopt_priority = _dict_get(out, "stock_selection_adopt_priority")
+    ref_inputs = _dict_get(_dict_get(out, "inputs"), "stock_selection_quality_reference")
+    recommendation = _dict_get(out, "recommendation")
+    ref_snapshot = _dict_get(ref, "snapshot")
+    lane_snapshot_counts = _dict_get(_dict_get(ref, "weekly_rollup"), "lane_snapshot_counts")
+    stable_horizon = _dict_get(_dict_get(ref, "preferred_horizon_by_trader"), "stable")
+    stable_weights = _dict_get(_dict_get(adopt_priority, "window_weights_by_trader"), "stable")
+    core_horizons = _list_get(_dict_get(adopt_priority, "core_horizons_by_trader"), "opportunistic")
+    priority_rows = _dict_rows_get(adopt_priority, "by_trader")
 
     assert ref.get("status") == "ready"
-    assert ((ref.get("snapshot") or {}).get("window_match")) is True
-    assert ((ref.get("weekly_rollup") or {}).get("lane_snapshot_counts") or {}).get("replay_weekly") == 3
-    assert ((ref.get("preferred_horizon_by_trader") or {}).get("stable") or {}).get("rank_ic_mean") == pytest.approx(0.11)
-    assert ((ref.get("preferred_horizon_by_trader") or {}).get("stable") or {}).get("selected_horizon_key") == "60d"
+    assert ref_snapshot.get("window_match") is True
+    assert lane_snapshot_counts.get("replay_weekly") == 3
+    assert stable_horizon.get("rank_ic_mean") == pytest.approx(0.11)
+    assert stable_horizon.get("selected_horizon_key") == "60d"
     assert adopt_priority.get("policy_version") == "selector_money_first_v2"
     assert adopt_priority.get("status") == "positive_or_flat"
-    assert ((adopt_priority.get("window_weights_by_trader") or {}).get("stable") or {}).get("60d") == pytest.approx(0.40)
-    assert ((adopt_priority.get("core_horizons_by_trader") or {}).get("opportunistic") or []) == ["5d", "10d"]
+    assert stable_weights.get("60d") == pytest.approx(0.40)
+    assert core_horizons == ["5d", "10d"]
     assert adopt_priority.get("observation_only_horizons") == [1, 3]
     assert adopt_priority.get("profitability_gate_status") == "pass"
     assert "按 trader 风格权重看 5d/10d/20d/60d 真钱层" in str(adopt_priority.get("summary_line") or "")
     assert adopt_priority.get("repair_acceptance_status") == "candidate_only"
-    stable_priority = next(
-        row for row in (adopt_priority.get("by_trader") or []) if row.get("trader_type") == "stable"
-    )
+    stable_priority = next(row for row in priority_rows if row.get("trader_type") == "stable")
     assert stable_priority.get("weighted_top10_avg_return") == pytest.approx(0.08)
     assert stable_priority.get("weighted_rank_ic_mean") == pytest.approx(0.11)
-    assert ((stable_priority.get("top10_avg_return_by_horizon") or {}).get("60d")) == pytest.approx(0.08)
+    assert _dict_get(stable_priority, "top10_avg_return_by_horizon").get("60d") == pytest.approx(0.08)
     assert adopt_priority.get("ranking_by_weighted_top10") == ["stable"]
     assert ref_inputs.get("status") == "ready"
     assert str(ref_inputs.get("snapshot_path") or "").endswith("runtime_data/stock_selection_quality_last.json")

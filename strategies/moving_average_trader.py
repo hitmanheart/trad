@@ -4,7 +4,7 @@
 基于简单移动平均线交叉的交易策略实现
 """
 
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex, SupportsInt
 
 import pandas as pd
 
@@ -38,9 +38,9 @@ class MovingAverageTrader(BaseTrader):
         super().__init__(config)
 
         # 策略参数
-        self.short_window = self.config.get("short_window", 5)
-        self.long_window = self.config.get("long_window", 20)
-        self.position_size = self.config.get("position_size", 0.1)
+        self.short_window = self._config_int("short_window", 5)
+        self.long_window = self._config_int("long_window", 20)
+        self.position_size = self._config_float("position_size", 0.1)
 
         logger.info(
             "移动平均线交易策略初始化完成，短期窗口: %s天，长期窗口: %s天",
@@ -50,10 +50,11 @@ class MovingAverageTrader(BaseTrader):
 
     def _core_decision_logic(
         self,
-        data: pd.DataFrame,
+        data: object,
         market_data: Any = None,
         portfolio: Any = None,
         custom_params: dict[str, Any] | None = None,
+        context: dict[str, object] | None = None,
     ) -> dict[str, Any]:
         """核心决策逻辑：基于移动平均线交叉生成交易信号
 
@@ -71,6 +72,8 @@ class MovingAverageTrader(BaseTrader):
 
         """
         try:
+            if not isinstance(data, pd.DataFrame):
+                raise TypeError("data must be a pandas DataFrame")
             if data.empty or len(data) < self.long_window:
                 return {
                     "action": "hold",
@@ -143,6 +146,25 @@ class MovingAverageTrader(BaseTrader):
             "position_size": self.position_size,
             "status": self.status.name,
         }
+
+    def _config_int(self, key: str, default: int) -> int:
+        value = self.config.get(key, default)
+        if not isinstance(value, str | bytes | bytearray | SupportsInt | SupportsIndex):
+            return int(default)
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return int(default)
+        return parsed if parsed > 0 else int(default)
+
+    def _config_float(self, key: str, default: float) -> float:
+        value = self.config.get(key, default)
+        if not isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+            return float(default)
+        try:
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return float(default)
 
 
 def create_moving_average_trader(config: dict[str, Any] | None = None) -> MovingAverageTrader:

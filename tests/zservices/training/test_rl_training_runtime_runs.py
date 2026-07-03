@@ -7,11 +7,52 @@ Role: manifest, history, registry, and scheduled-run coverage for trader RL trai
 from __future__ import annotations
 
 # ruff: noqa: F403,F405,I001
-from tests.zservices.rl_training_runtime_test_support import *
+import json
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import pytest
+from tests.zservices.rl_training_runtime_test_support import (
+    _FastFakeAlgo,
+    _acquire_runtime_process_lock_with_retry,
+    _build_action_space_identity,
+    _build_bootstrap_incumbent_registry_lock_path,
+    _build_bootstrap_incumbent_registry_row,
+    _build_fallback_incumbent_candidate,
+    _build_formal_fallback_continue_blocked_metadata,
+    _build_incumbent_registry_lock_path,
+    _build_research_only_fallback_compare_metadata,
+    _build_smoke_continue_disabled_metadata,
+    _build_stable_shadow_reset_metadata,
+    _build_training_runtime_metadata,
+    _install_fallback_incumbent_candidate,
+    _install_fast_training_stub,
+    _install_raw_fallback_candidate,
+    _load_incumbent_registry_row,
+    _load_manifest_from_result,
+    _manifest_compare,
+    _manifest_metadata,
+    _prepare_training_runtime_fixture,
+    _resolve_forced_continue_candidate,
+    _resolve_incumbent_candidate,
+    _resolve_shadow_reset_policy,
+    _run_training_and_seed_incumbent_registry,
+    _run_training_runtime_job,
+    _select_algo,
+    _write_bootstrap_incumbent_registry,
+    _write_bootstrap_registry_candidate,
+    _write_formal_no_write_manifest,
+    _write_incumbent_registry,
+    _write_registry_incumbent_row,
+    run_scheduled_trader_rl_training_job,
+)
 from tests.zservices.training import rl_training_runtime_runs_extracted_tests as extracted_tests
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zservices.training.rl_training_runtime_metadata import (
     _resolve_optimization_context,
+    _resolve_trader_rl_training_basic_params,
     _remove_optimization_context_compare_baseline,
 )
 from zservices.training.rl_training_runtime_incumbent import (
@@ -24,6 +65,14 @@ RL_TRAINING_RUNTIME_RUNS_CALLBACK_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+
+
+def _dict_payload(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _fake_model_store() -> ModelArtifactStore:
+    return ModelArtifactStore(persistence_type="filesystem")
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +131,44 @@ def _assert_formal_observation_manifest_contract(meta: dict, eval_metrics: dict,
     assert isinstance(entries, list)
     assert len(entries) >= 3
     assert {str(item.get("stage") or "") for item in entries} >= {"stage1_train_env", "stage2_train_env", "eval_env"}
+
+
+def test_resolve_training_basic_params_defaults_to_latest_stock_selection_snapshot(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    snapshot_root = runtime_dir / "stock_selection_history"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    (snapshot_root / "2026-07-01_stock_selection_by_trader.json").write_text("{}\n", encoding="utf-8")
+    (snapshot_root / "2026-07-02_stock_selection_by_trader.json").write_text("{}\n", encoding="utf-8")
+    meta: dict[str, Any] = {"runtime_dir": str(runtime_dir)}
+
+    out = _resolve_trader_rl_training_basic_params(
+        meta=meta,
+        trader_type="trend",
+        window_days=None,
+        trigger_source=None,
+    )
+
+    assert str(out.get("as_of_date") or "") == "2026-07-02"
+    assert str(meta.get("as_of_date_source") or "") == "latest_stock_selection_history"
+    assert str(meta.get("as_of_date_fallback_snapshot_root") or "").endswith("stock_selection_history")
+
+
+def test_resolve_training_basic_params_keeps_explicit_as_of_date(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    snapshot_root = runtime_dir / "stock_selection_history"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    (snapshot_root / "2026-07-02_stock_selection_by_trader.json").write_text("{}\n", encoding="utf-8")
+    meta: dict[str, Any] = {"runtime_dir": str(runtime_dir), "as_of_date": "2026-07-03"}
+
+    out = _resolve_trader_rl_training_basic_params(
+        meta=meta,
+        trader_type="trend",
+        window_days=None,
+        trigger_source=None,
+    )
+
+    assert str(out.get("as_of_date") or "") == "2026-07-03"
+    assert str(meta.get("as_of_date_source") or "") == "explicit"
 
 
 def _assert_runtime_timing_contract(meta: dict) -> None:
@@ -147,7 +234,8 @@ def _assert_learning_fields_shadow_contract(*, shadow_path: Path, manifest: dict
     symbols_payload = shadow.get("symbols") if isinstance(shadow.get("symbols"), dict) else {}
     assert isinstance(symbols_payload, dict)
     assert symbols_payload
-    first = symbols_payload.get("000001.SZ") or next(iter(symbols_payload.values()))
+    symbols_dict = _dict_payload(symbols_payload)
+    first = symbols_dict.get("000001.SZ") or next(iter(symbols_dict.values()))
     assert isinstance(first, dict)
     assert "local_intended_target_position_before_position_sizing" in first
     assert "local_urgency_before_rebalance_scheduler" in first
@@ -305,7 +393,8 @@ def _load_shadow_artifact_from_manifest(manifest: dict) -> dict:
 def _load_first_shadow_symbol_from_manifest(manifest: dict) -> dict:
     shadow = _load_shadow_artifact_from_manifest(manifest)
     symbols_payload = shadow.get("symbols") if isinstance(shadow.get("symbols"), dict) else {}
-    first = symbols_payload.get("000001.SZ") or next(iter(symbols_payload.values()))
+    symbols_dict = _dict_payload(symbols_payload)
+    first = symbols_dict.get("000001.SZ") or next(iter(symbols_dict.values()))
     assert isinstance(first, dict)
     return first
 
@@ -357,9 +446,9 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     meta = _manifest_metadata(manifest)
-    metrics = manifest.get("metrics") if isinstance(manifest, dict) else {}
-    quality_gate = metrics.get("quality_gate") if isinstance(metrics, dict) else {}
-    eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
+    metrics = _dict_payload(manifest.get("metrics") if isinstance(manifest, dict) else {})
+    quality_gate = _dict_payload(metrics.get("quality_gate"))
+    eval_metrics = _dict_payload(metrics.get("eval"))
     shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
     assert shadow_path.exists()
     _assert_formal_observation_manifest_contract(meta, eval_metrics, quality_gate)
@@ -756,7 +845,7 @@ def test_runtime_registry_lock_paths_are_stable(tmp_path: Path) -> None:
 
 
 def test_acquire_runtime_process_lock_with_retry_retries_until_available(monkeypatch, tmp_path: Path) -> None:
-    from zservices.training import rl_training_runtime as mod
+    from zservices.training import rl_training_runtime_helpers as mod
 
     events: list[str] = []
 
@@ -774,10 +863,9 @@ def test_acquire_runtime_process_lock_with_retry_retries_until_available(monkeyp
         return _DummyLock()
 
     monkeypatch.setattr(mod, "try_acquire_process_lock", _fake_try_acquire_process_lock)
-    monkeypatch.setattr(mod.time, "sleep", lambda *_args, **_kwargs: None)
     lock = _acquire_runtime_process_lock_with_retry(
         path=tmp_path / "runtime_data" / "tmp" / "locks" / "x.lock",
-        timeout_seconds=0.01,
+        timeout_seconds=1.0,
         poll_seconds=0.0,
     )
 
@@ -1424,7 +1512,7 @@ def test_resolve_incumbent_candidate_ignores_bootstrap_and_uses_fallback_best(
     )
 
     candidate, source = _resolve_incumbent_candidate(
-        store=object(),
+        store=_fake_model_store(),
         runtime_dir=runtime_dir,
         trader_type="stable",
         required_signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
@@ -1478,7 +1566,7 @@ def test_resolve_incumbent_candidate_marks_registry_signature_mismatch_before_fa
     )
 
     candidate, source = _resolve_incumbent_candidate(
-        store=object(),
+        store=_fake_model_store(),
         runtime_dir=runtime_dir,
         trader_type="stable",
         required_signature={
@@ -1511,7 +1599,7 @@ def test_resolve_incumbent_candidate_filters_no_write_fallback_best(
     )
 
     candidate, source = _resolve_incumbent_candidate(
-        store=object(),
+        store=_fake_model_store(),
         runtime_dir=runtime_dir,
         trader_type="stable",
         required_signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
@@ -1777,7 +1865,7 @@ def test_resolve_incumbent_candidate_hydrates_registry_summary_from_manifest(tmp
     )
 
     candidate, source = _resolve_incumbent_candidate(
-        store=object(),
+        store=_fake_model_store(),
         runtime_dir=runtime_dir,
         trader_type="stable",
         required_signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
@@ -1785,12 +1873,14 @@ def test_resolve_incumbent_candidate_hydrates_registry_summary_from_manifest(tmp
     )
 
     assert str(source) == "registry"
-    summary = (candidate or {}).get("summary") if isinstance(candidate, dict) else {}
+    summary = _dict_payload(candidate.get("summary") if isinstance(candidate, dict) else {})
     assert isinstance(summary, dict)
-    windows = summary.get("trader_window_eval_summaries") if isinstance(summary.get("trader_window_eval_summaries"), dict) else {}
-    assert float(((windows.get("window_20d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.12)
-    bands = summary.get("trader_window_band_eval_summaries") if isinstance(summary.get("trader_window_band_eval_summaries"), dict) else {}
-    assert float(((bands.get("band_20d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.15)
+    windows = _dict_payload(summary.get("trader_window_eval_summaries"))
+    window_20d = _dict_payload(windows.get("window_20d"))
+    assert float(window_20d.get("profitability_after_fee") or 0.0) == pytest.approx(0.12)
+    bands = _dict_payload(summary.get("trader_window_band_eval_summaries"))
+    band_20d = _dict_payload(bands.get("band_20d"))
+    assert float(band_20d.get("profitability_after_fee") or 0.0) == pytest.approx(0.15)
     assert "fixed_window_profitability_after_fee_20d" not in summary
     assert float(summary.get("approx_window_profitability_after_fee_20d") or 0.0) == pytest.approx(0.15)
 
@@ -1864,7 +1954,7 @@ def test_resolve_incumbent_candidate_backfills_band_windows_from_raw_windows_onl
     )
 
     candidate, source = _resolve_incumbent_candidate(
-        store=object(),
+        store=_fake_model_store(),
         runtime_dir=runtime_dir,
         trader_type="stable",
         required_signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
@@ -1872,12 +1962,15 @@ def test_resolve_incumbent_candidate_backfills_band_windows_from_raw_windows_onl
     )
 
     assert str(source) == "registry"
-    summary = (candidate or {}).get("summary") if isinstance(candidate, dict) else {}
-    bands = summary.get("trader_window_band_eval_summaries") if isinstance(summary.get("trader_window_band_eval_summaries"), dict) else {}
-    assert float(((bands.get("band_10d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.08)
-    assert float(((bands.get("band_20d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.12)
-    assert float(((bands.get("band_60d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.18)
-    assert str(((bands.get("band_20d") or {}).get("profitability_after_fee_source")) or "") == "band_mean[20d]_manifest_backfill"
+    summary = _dict_payload(candidate.get("summary") if isinstance(candidate, dict) else {})
+    bands = _dict_payload(summary.get("trader_window_band_eval_summaries"))
+    band_10d = _dict_payload(bands.get("band_10d"))
+    band_20d = _dict_payload(bands.get("band_20d"))
+    band_60d = _dict_payload(bands.get("band_60d"))
+    assert float(band_10d.get("profitability_after_fee") or 0.0) == pytest.approx(0.08)
+    assert float(band_20d.get("profitability_after_fee") or 0.0) == pytest.approx(0.12)
+    assert float(band_60d.get("profitability_after_fee") or 0.0) == pytest.approx(0.18)
+    assert str(band_20d.get("profitability_after_fee_source") or "") == "band_mean[20d]_manifest_backfill"
 
 
 def test_resolve_forced_continue_candidate_reads_manifest_signature(tmp_path: Path) -> None:
@@ -1973,10 +2066,12 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
     assert int(algo_cfg2['n_epochs']) == 8
     assert int(algo_cfg2['n_steps']) == 1024
     assert int(algo_cfg2['batch_size']) == 128
-    contract2 = meta2.get("algo_override_contract") if isinstance(meta2.get("algo_override_contract"), dict) else {}
+    contract2 = _dict_payload(meta2.get("algo_override_contract"))
     assert str(contract2.get("status") or "") == "all_accepted"
-    assert "clip_range" in list(contract2.get("accepted_keys") or [])
-    assert "n_epochs" in list(contract2.get("accepted_keys") or [])
+    accepted_keys2 = contract2.get("accepted_keys")
+    assert isinstance(accepted_keys2, list)
+    assert "clip_range" in accepted_keys2
+    assert "n_epochs" in accepted_keys2
 
     meta3 = {
         'algo_overrides': {
@@ -2007,10 +2102,12 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
     assert 'n_epochs' not in algo_cfg3
     assert 'n_steps' not in algo_cfg3
     assert 'batch_size' not in algo_cfg3
-    contract3 = meta3.get("algo_override_contract") if isinstance(meta3.get("algo_override_contract"), dict) else {}
+    contract3 = _dict_payload(meta3.get("algo_override_contract"))
     assert str(contract3.get("status") or "") == "all_rejected"
-    assert "policy_kwargs" in dict(contract3.get("rejected_overrides") or {})
-    assert str(((contract3.get("rejected_overrides") or {}).get("policy_kwargs") or {}).get("reason") or "") == "not_in_formal_allowlist"
+    rejected_overrides3 = _dict_payload(contract3.get("rejected_overrides"))
+    policy_kwargs_rejection = _dict_payload(rejected_overrides3.get("policy_kwargs"))
+    assert "policy_kwargs" in rejected_overrides3
+    assert str(policy_kwargs_rejection.get("reason") or "") == "not_in_formal_allowlist"
 
     meta4 = {'algo_overrides': {'clip_range': 0.1, 'n_steps': 64, 'learning_rate': 0.0003}}
     algo_cls4, algo_cfg4 = _select_algo(
@@ -2021,9 +2118,11 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
     assert abs(float(algo_cfg4['clip_range']) - 0.1) < 1e-9
     assert int(algo_cfg4['n_steps']) == 64
     assert abs(float(algo_cfg4['learning_rate']) - 0.0003) < 1e-12
-    contract4 = meta4.get("algo_override_contract") if isinstance(meta4.get("algo_override_contract"), dict) else {}
+    contract4 = _dict_payload(meta4.get("algo_override_contract"))
     assert str(contract4.get("status") or "") == "all_accepted"
-    assert "clip_range" in list(contract4.get("accepted_keys") or [])
+    accepted_keys4 = contract4.get("accepted_keys")
+    assert isinstance(accepted_keys4, list)
+    assert "clip_range" in accepted_keys4
 
     meta5 = {"algo_family_override": "ppo"}
     algo_cls5, algo_cfg5 = _select_algo(
@@ -2079,15 +2178,16 @@ def test_rl_training_runtime_defaults_universe_to_stock_pool_and_restricts_candi
 
     assert res.get("success") is True
     manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
-    selection = manifest.get("selection") if isinstance(manifest, dict) else {}
-    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
-    filters = (meta.get("selection_pool_filters") or {}) if isinstance(meta, dict) else {}
+    selection = _dict_payload(manifest.get("selection") if isinstance(manifest, dict) else {})
+    meta = _dict_payload(manifest.get("metadata") if isinstance(manifest, dict) else {})
+    filters = _dict_payload(meta.get("selection_pool_filters"))
 
     assert selection.get("universe_source") == "stock_pool_manager"
     assert int(selection.get("universe_symbol_count") or 0) == 2
     assert set(selection.get("broad_symbols") or []) <= {"000001.SZ", "000002.SZ"}
     assert set(selection.get("fine_symbols") or []) <= {"000001.SZ", "000002.SZ"}
-    assert int((filters.get("candidate_formal_stock_pool") or {}).get("removed_count") or 0) == 1
+    candidate_formal_filter = _dict_payload(filters.get("candidate_formal_stock_pool"))
+    assert int(candidate_formal_filter.get("removed_count") or 0) == 1
 
 
 def test_rl_training_runtime_fails_when_fine_candidate_pool_empty(
@@ -2248,16 +2348,16 @@ def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(
     manifest_b = json.loads(Path(str(res_b.get("manifest_path"))).read_text(encoding="utf-8"))
     selection_b = manifest_b.get("selection") if isinstance(manifest_b.get("selection"), dict) else {}
     meta_b = manifest_b.get("metadata") if isinstance(manifest_b.get("metadata"), dict) else {}
-    compare_b = ((manifest_b.get("metrics") or {}).get("compare") or {}) if isinstance(manifest_b, dict) else {}
-    optimization_context_b = (
-        compare_b.get("optimization_context") if isinstance(compare_b.get("optimization_context"), dict) else {}
-    )
+    metrics_b = _dict_payload(manifest_b.get("metrics") if isinstance(manifest_b, dict) else {})
+    compare_b = _dict_payload(metrics_b.get("compare"))
+    optimization_context_b = _dict_payload(compare_b.get("optimization_context"))
 
     assert selection_a.get("broad_symbols_hash") == selection_b.get("broad_symbols_hash")
     assert selection_a.get("fine_symbols_hash") == selection_b.get("fine_symbols_hash")
     assert selection_b.get("selection_mode") == "reused_artifact"
     assert selection_b.get("selection_reuse_run_id") == run_id_a
-    assert (meta_b.get("selection_control") or {}).get("mode") == "reused_artifact"
+    selection_control_b = _dict_payload(meta_b.get("selection_control"))
+    assert selection_control_b.get("mode") == "reused_artifact"
     assert str(meta_b.get("selection_reuse_run_id") or "") == run_id_a
     assert bool(meta_b.get("selection_reuse_required")) is True
     assert "选股池=复用" in str(meta_b.get("selection_reuse_summary_line") or "")
@@ -2462,16 +2562,18 @@ def test_rl_training_runtime_prioritizes_trader_candidate_order_for_stage2(tmp_p
 
     assert res.get("success") is True
     manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
-    selection = manifest.get("selection") if isinstance(manifest, dict) else {}
-    fine_stats = selection.get("fine_data_stats") if isinstance(selection, dict) else {}
-    selection_artifact_path = Path(str((manifest.get("metadata") or {}).get("selection_artifact_path") or ""))
+    selection = _dict_payload(manifest.get("selection") if isinstance(manifest, dict) else {})
+    fine_stats = _dict_payload(selection.get("fine_data_stats"))
+    meta = _dict_payload(manifest.get("metadata") if isinstance(manifest, dict) else {})
+    selection_artifact_path = Path(str(meta.get("selection_artifact_path") or ""))
     artifact = json.loads(selection_artifact_path.read_text(encoding="utf-8"))
 
     assert artifact.get("fine_symbols") == ["000004.SZ", "000003.SZ"]
     assert str(fine_stats.get("priority_mode") or "") == "candidate_order_prefix_then_seeded_backfill"
     assert bool(fine_stats.get("preserve_candidate_order")) is True
     assert int(fine_stats.get("ordered_prefix_loaded") or 0) == 2
-    assert (selection.get("fine_selection_policy") or {}).get("mode") == "candidate_order_prefix_then_seeded_backfill"
+    fine_selection_policy = _dict_payload(selection.get("fine_selection_policy"))
+    assert fine_selection_policy.get("mode") == "candidate_order_prefix_then_seeded_backfill"
 
 
 def test_rl_training_runtime_manifest_records_candidate_snapshot_facts(tmp_path: Path) -> None:
@@ -2504,7 +2606,7 @@ def test_rl_training_runtime_manifest_records_candidate_snapshot_facts(tmp_path:
 
     assert res.get("success") is True
     manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
-    selection = manifest.get("selection") if isinstance(manifest, dict) else {}
+    selection = _dict_payload(manifest.get("selection") if isinstance(manifest, dict) else {})
     candidate_path = runtime_dir / "candidate_symbols_by_trader__partial_stable__demo.json"
 
     assert str(selection.get("candidate_snapshot_name") or "") == candidate_path.name
@@ -2512,7 +2614,8 @@ def test_rl_training_runtime_manifest_records_candidate_snapshot_facts(tmp_path:
     assert str(selection.get("candidate_generation_version_id") or "") == "baseline"
     assert bool(selection.get("candidate_snapshot_is_partial")) is True
     assert str(selection.get("candidate_snapshot_history_suffix") or "") == "partial_stable__demo"
-    assert (selection.get("candidate_snapshot_trader_counts") or {}).get("stable") == 2
+    candidate_snapshot_trader_counts = _dict_payload(selection.get("candidate_snapshot_trader_counts"))
+    assert candidate_snapshot_trader_counts.get("stable") == 2
 
 
 def test_rl_training_runtime_reused_selection_artifact_inherits_candidate_snapshot_facts(tmp_path: Path) -> None:
@@ -2594,8 +2697,9 @@ def test_rl_training_runtime_reused_selection_artifact_inherits_candidate_snapsh
 
     assert res.get("success") is True
     manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
-    selection = manifest.get("selection") if isinstance(manifest, dict) else {}
-    selection_artifact_path = Path(str((manifest.get("metadata") or {}).get("selection_artifact_path") or ""))
+    selection = _dict_payload(manifest.get("selection") if isinstance(manifest, dict) else {})
+    meta = _dict_payload(manifest.get("metadata") if isinstance(manifest, dict) else {})
+    selection_artifact_path = Path(str(meta.get("selection_artifact_path") or ""))
     artifact = json.loads(selection_artifact_path.read_text(encoding="utf-8"))
 
     assert str(selection.get("candidate_snapshot_as_of_date") or "") == "2026-03-26"
@@ -2798,19 +2902,20 @@ def test_rl_training_runtime_marks_action_diagnostics_degraded_when_action_space
         else {}
     )
     assert str((action_space_state or {}).get("status") or "") == "error"
-    reward_report = (manifest.get("metadata") or {}).get("reward_decomposition_report") if isinstance(manifest, dict) else {}
+    metadata_payload = _dict_payload(manifest.get("metadata") if isinstance(manifest, dict) else {})
+    reward_report = _dict_payload(metadata_payload.get("reward_decomposition_report"))
     assert str((reward_report or {}).get("status") or "") == "degraded"
-    reward_audit = (manifest.get("metadata") or {}).get("reward_knob_influence_audit") if isinstance(manifest, dict) else {}
+    reward_audit = _dict_payload(metadata_payload.get("reward_knob_influence_audit"))
     assert bool((reward_audit or {}).get("facts_only")) is True
     assert str((reward_audit or {}).get("status") or "") in {"ready", "degraded"}
-    knob_snapshot = (reward_audit or {}).get("knob_snapshot") if isinstance((reward_audit or {}).get("knob_snapshot"), dict) else {}
-    influence = (reward_audit or {}).get("influence_estimates") if isinstance((reward_audit or {}).get("influence_estimates"), dict) else {}
-    ratios = (reward_audit or {}).get("relative_ratio_vs_profitability_abs") if isinstance((reward_audit or {}).get("relative_ratio_vs_profitability_abs"), dict) else {}
+    knob_snapshot = _dict_payload(reward_audit.get("knob_snapshot"))
+    influence = _dict_payload(reward_audit.get("influence_estimates"))
+    ratios = _dict_payload(reward_audit.get("relative_ratio_vs_profitability_abs"))
     assert "ent_coef" in knob_snapshot
     assert "turnover_proxy_estimate" in influence
     assert "holding_count_penalty_last_mean_vs_profitability_abs" in ratios
     assert "近似影响占比审计" in " ".join(str(x) for x in ((reward_audit or {}).get("limitations") or []))
-    compare_summary = (manifest.get("metadata") or {}).get("compare_summary") if isinstance(manifest, dict) else {}
+    compare_summary = _dict_payload(metadata_payload.get("compare_summary"))
     assert str((compare_summary or {}).get("status") or "") == "degraded"
     compare = (manifest.get("metrics") or {}).get("compare") if isinstance(manifest, dict) else {}
     decision = (compare or {}).get("promotion_decision") if isinstance(compare, dict) else {}

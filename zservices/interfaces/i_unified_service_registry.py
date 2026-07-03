@@ -186,17 +186,17 @@ class IServiceRegistryFacade(ABC):
     """
 
     @abstractmethod
-    def register_data_service(self, service_id: str, service_instance: object, **kwargs) -> bool:
+    def register_data_service(self, service_id: str, service_instance: object, **kwargs: object) -> bool:
         """Register data service"""
         pass
 
     @abstractmethod
-    def register_ui_service(self, service_id: str, service_instance: object, **kwargs) -> bool:
+    def register_ui_service(self, service_id: str, service_instance: object, **kwargs: object) -> bool:
         """Register UI service"""
         pass
 
     @abstractmethod
-    def register_strategy_service(self, service_id: str, service_instance: object, **kwargs) -> bool:
+    def register_strategy_service(self, service_id: str, service_instance: object, **kwargs: object) -> bool:
         """Register strategy service"""
         pass
 
@@ -206,7 +206,7 @@ class IServiceRegistryFacade(ABC):
         pass
 
     @abstractmethod
-    def list_all_services(self) -> dict[ServiceType, list[ServiceRegistration]]:
+    def list_all_services(self) -> dict[ServiceType, list[ServiceRegistration[Any]]]:
         """List all services"""
         pass
 

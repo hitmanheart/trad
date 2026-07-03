@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-import akshare as ak
+import akshare as ak  # type: ignore[import-untyped]
 import pandas as pd
 
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
@@ -22,14 +22,14 @@ AKSHARE_NEWS_RECOVERABLE_EXCEPTIONS = (
 class AkShareNewsLoader(BaseNewsLoader):
     """AkShare新闻数据加载器，实现了NewsPolicyBaseLoader接口。"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化AkShare新闻加载器"""
 
     def fetch_latest_news(
         self,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs,
+        **kwargs: Any,
     ) -> list[dict[str, Any]]:
         """从AkShare获取新闻数据。
         注意：AkShare 的部分新闻接口不支持按日期范围精确查询，
@@ -41,7 +41,8 @@ class AkShareNewsLoader(BaseNewsLoader):
         """
         symbol = kwargs.get("symbol", "all")
         limit = kwargs.get("limit", 20)
-        news_list = []
+        _ = (start_date, end_date)
+        news_list: list[dict[str, Any]] = []
         try:
             if symbol == "all":
                 # 获取市场级新闻 - 使用东方财富新闻接口
@@ -121,7 +122,7 @@ class AkShareNewsLoader(BaseNewsLoader):
                 logger.warning("股票代码 %s 的东方财富新闻为空", symbol)
                 return []
 
-            news_list = []
+            news_list: list[dict[str, Any]] = []
             for _, row in stock_news_df.iterrows():
                 news_item = {
                     "date": row["pub_time"]

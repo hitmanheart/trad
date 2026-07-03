@@ -7,7 +7,7 @@
 from datetime import datetime
 from typing import Any
 
-import akshare as ak
+import akshare as ak  # type: ignore[import-untyped]
 import pandas as pd
 
 from news.loaders.base_news_loader import BaseNewsLoader
@@ -31,7 +31,7 @@ class EastMoneyNewsLoader(BaseNewsLoader):
     支持按股票代码获取相关新闻，或获取市场整体新闻。
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化东方财富新闻加载器"""
         super().__init__()
         self.source_name = "东方财富网"
@@ -136,7 +136,8 @@ class EastMoneyNewsLoader(BaseNewsLoader):
         """
         # 默认获取市场整体新闻，使用热门股票代码
         symbol = str(kwargs.get("symbol", "000001"))  # 默认使用平安银行
-        limit = kwargs.get("limit", 50)
+        limit = int(kwargs.pop("limit", 50))
+        kwargs.pop("symbol", None)
 
         return self.fetch_news_data(
             symbol=symbol,

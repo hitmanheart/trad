@@ -224,15 +224,35 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         )
 
         # 验证字段类型和范围
-        assert 0.0 <= metrics.accuracy <= 1.0
-        assert metrics.loss >= 0.0
-        assert metrics.std_reward >= 0.0
-        assert metrics.episode_length >= 0.0
-        assert 0.0 <= metrics.precision <= 1.0
-        assert 0.0 <= metrics.recall <= 1.0
-        assert 0.0 <= metrics.f1_score <= 1.0
-        assert metrics.training_time >= 0.0
-        assert metrics.convergence_epoch >= 0
+        accuracy = metrics.accuracy
+        loss = metrics.loss
+        std_reward = metrics.std_reward
+        episode_length = metrics.episode_length
+        precision = metrics.precision
+        recall = metrics.recall
+        f1_score = metrics.f1_score
+        training_time = metrics.training_time
+        convergence_epoch = metrics.convergence_epoch
+
+        assert accuracy is not None
+        assert loss is not None
+        assert std_reward is not None
+        assert episode_length is not None
+        assert precision is not None
+        assert recall is not None
+        assert f1_score is not None
+        assert training_time is not None
+        assert convergence_epoch is not None
+
+        assert 0.0 <= accuracy <= 1.0
+        assert loss >= 0.0
+        assert std_reward >= 0.0
+        assert episode_length >= 0.0
+        assert 0.0 <= precision <= 1.0
+        assert 0.0 <= recall <= 1.0
+        assert 0.0 <= f1_score <= 1.0
+        assert training_time >= 0.0
+        assert convergence_epoch >= 0
         assert metrics.sample_count >= 0
 
         # 验证审计字段

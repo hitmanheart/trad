@@ -10,7 +10,7 @@ import json
 import subprocess
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from zinfra.logging import get_logger
 
@@ -54,6 +54,24 @@ TRAINING_SCHEDULE_RUNNER_EXCEPTIONS = (
     RuntimeError,
     json.JSONDecodeError,
 )
+
+
+class _TrainingFailureHost(Protocol):
+    def _should_skip_training_failure(self, *, error_message: str) -> tuple[bool, str]: ...
+
+    def _emit_training_skipped_alert(
+        self,
+        *,
+        trace_id: str,
+        task: DataUpdateTask,
+        task_name: str,
+        error_message: str,
+        reason: str,
+    ) -> None: ...
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def _resolve_schedule_date(raw: Any) -> date:
@@ -230,7 +248,7 @@ def _execute_periodic_scratch_challenger_schedule_task(
                 report_payload = _read_json_dict(report_file)
             except RL_TRAINING_JSON_READ_EXCEPTIONS:
                 report_payload = {}
-    execution = report_payload.get("execution") if isinstance(report_payload.get("execution"), dict) else {}
+    execution = _as_dict(report_payload.get("execution"))
     execution_stdout = str(execution.get("stdout") or "").strip()
     execution_stdout_json = json.loads(execution_stdout) if execution_stdout else {}
     result_path = str(execution_stdout_json.get("result_path") or "").strip()
@@ -243,11 +261,7 @@ def _execute_periodic_scratch_challenger_schedule_task(
             except RL_TRAINING_JSON_READ_EXCEPTIONS:
                 batch_payload = {}
     batch_id = str(batch_payload.get("batch_id") or execution_stdout_json.get("batch_id") or "")
-    results_by_trader = (
-        batch_payload.get("results_by_trader_type")
-        if isinstance(batch_payload.get("results_by_trader_type"), dict)
-        else {}
-    )
+    results_by_trader = _as_dict(batch_payload.get("results_by_trader_type"))
     completed_traders = sorted(
         str(tt)
         for tt, node in results_by_trader.items()
@@ -318,7 +332,7 @@ def _execute_periodic_scratch_challenger_schedule_task(
     )
     return True
 
-def _execute_rl_training_task(self: object, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, trace_id: str) -> bool:
     """执行 Trader 级 RL 训练任务。
 
     当前版本:
@@ -458,12 +472,8 @@ def _execute_rl_training_task(self: object, task: DataUpdateTask, trace_id: str)
             repeat_reports=repeat_results,
         )
         if not ok:
-            failed_result = (
-                failed_repeat.get("result")
-                if isinstance(failed_repeat, dict) and isinstance(failed_repeat.get("result"), dict)
-                else {}
-            )
-            err = str(failed_result.get("error") or "") if isinstance(failed_result, dict) else ""
+            failed_result = _as_dict(failed_repeat.get("result") if isinstance(failed_repeat, dict) else None)
+            err = str(failed_result.get("error") or "")
             repeat_idx = int((failed_repeat or {}).get("repeat_index") or 0)
             repeat_total = int((failed_repeat or {}).get("repeat_total") or len(repeat_plan) or 0)
             msg = (
@@ -585,11 +595,7 @@ def _execute_training_schedule_runner_task(
             task.error_message = f"training_schedule_runner_{batch_status}:{reason}"
             return False
 
-        results_by_trader = (
-            batch_payload.get("results_by_trader_type")
-            if isinstance(batch_payload.get("results_by_trader_type"), dict)
-            else {}
-        )
+        results_by_trader = _as_dict(batch_payload.get("results_by_trader_type"))
         completed_traders = sorted(
             str(tt)
             for tt, node in results_by_trader.items()

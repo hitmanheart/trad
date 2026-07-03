@@ -17,7 +17,7 @@ import argparse
 import json
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from zservices.jobs.data_update_scheduler import (
     DataUpdateScheduler,
@@ -32,6 +32,8 @@ from zservices.preflight.distribution_t_track_plan_adjustment_service import (
 from zservices.preflight.trading_plan_briefing_service import (
     generate_trading_plan_briefing_report,
 )
+
+DistributionTTrackUsageBoundary = Literal["research_only", "formal_candidate", "formal_active"]
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -103,6 +105,19 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _usage_boundary(value: object) -> DistributionTTrackUsageBoundary:
+    text = str(value or "research_only")
+    if text == "formal_candidate":
+        return "formal_candidate"
+    if text == "formal_active":
+        return "formal_active"
+    return "research_only"
+
+
 def _resolve_adjustment_history_path(*, repo_root: Path, raw_path: str) -> Path:
     candidate = Path(str(raw_path or "").strip())
     if not candidate.is_absolute():
@@ -140,8 +155,8 @@ def _resolve_replay_inputs(
     if str(explicit_fact_path or "").strip():
         return resolved_as_of_date, str(explicit_fact_path or "").strip(), history_path.as_posix()
 
-    input_artifacts = payload.get("input_artifacts") if isinstance(payload.get("input_artifacts"), dict) else {}
-    input_sources = payload.get("input_sources") if isinstance(payload.get("input_sources"), dict) else {}
+    input_artifacts = _as_dict(payload.get("input_artifacts"))
+    input_sources = _as_dict(payload.get("input_sources"))
     snapshot_path = str(input_artifacts.get("distribution_risk_fact_snapshot") or "").strip()
     source_path = str(input_sources.get("distribution_risk_fact") or "").strip()
     resolved_fact_path = snapshot_path or source_path
@@ -209,23 +224,21 @@ def main(argv: list[str] | None = None) -> int:
         plan_root=str(args.plan_root),
         repo_root=str(args.repo_root),
         distribution_risk_fact_path=resolved_fact_path,
-        usage_boundary=str(args.usage_boundary),
+        usage_boundary=_usage_boundary(args.usage_boundary),
         write=True,
     )
-    adjustment = (
-        payload.get("distribution_plan_adjustment")
-        if isinstance(payload.get("distribution_plan_adjustment"), dict)
-        else {}
-    )
+    adjustment = _as_dict(payload.get("distribution_plan_adjustment"))
+    input_sources = _as_dict(payload.get("input_sources"))
+    input_artifacts = _as_dict(payload.get("input_artifacts"))
     status = str(payload.get("status") or "")
 
     print("distribution_t_track_adjustment_once ok")
     print(f"as_of_date {resolved_as_of_date}")
     print(f"usage_boundary {args.usage_boundary}")
     print(f"adjustment_history_path {resolved_adjustment_history_path}")
-    print(f"distribution_risk_fact_path {str((payload.get('input_sources') or {}).get('distribution_risk_fact') or '')}")
+    print(f"distribution_risk_fact_path {str(input_sources.get('distribution_risk_fact') or '')}")
     print(
-        f"distribution_risk_fact_snapshot_path {str((payload.get('input_artifacts') or {}).get('distribution_risk_fact_snapshot') or '')}"
+        f"distribution_risk_fact_snapshot_path {str(input_artifacts.get('distribution_risk_fact_snapshot') or '')}"
     )
     print(f"status {status or 'unknown'}")
     print(f"adjustment_status {str(adjustment.get('adjustment_status') or '')}")

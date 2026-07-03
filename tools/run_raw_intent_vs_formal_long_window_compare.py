@@ -91,11 +91,13 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
 def _extract_current_incumbents_snapshot(payload: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(payload, dict) or not payload:
         return None
-    if isinstance(payload.get("current_incumbents_snapshot"), dict):
-        return dict(payload.get("current_incumbents_snapshot") or {})
-    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-    if isinstance(results.get("current_incumbents_snapshot"), dict):
-        return dict(results.get("current_incumbents_snapshot") or {})
+    current_snapshot = _dict_or_empty(payload.get("current_incumbents_snapshot"))
+    if current_snapshot:
+        return dict(current_snapshot)
+    results = _dict_or_empty(payload.get("results"))
+    result_snapshot = _dict_or_empty(results.get("current_incumbents_snapshot"))
+    if result_snapshot:
+        return dict(result_snapshot)
     if isinstance(payload.get("stock_selector"), dict) and isinstance(payload.get("rl_incumbents"), dict):
         return dict(payload)
     return None
@@ -128,8 +130,8 @@ def _materialize_auto_bootstrap_current_incumbents_source(
 def _build_frozen_incumbent_registry_from_snapshot(
     snapshot: dict[str, Any],
 ) -> dict[str, Any]:
-    rl_incumbents = snapshot.get("rl_incumbents") if isinstance(snapshot.get("rl_incumbents"), dict) else {}
-    by_trader = rl_incumbents.get("by_trader") if isinstance(rl_incumbents.get("by_trader"), dict) else {}
+    rl_incumbents = _dict_or_empty(snapshot.get("rl_incumbents"))
+    by_trader = _dict_or_empty(rl_incumbents.get("by_trader"))
     incumbents: dict[str, Any] = {}
     for trader_type, row in by_trader.items():
         if not isinstance(row, dict):
@@ -177,7 +179,7 @@ def _bootstrap_frozen_current_incumbents(
     if not isinstance(snapshot, dict) or not snapshot:
         raise RuntimeError(f"bootstrap_current_incumbents_source_invalid:{source_path.as_posix()}")
     registry_payload = _build_frozen_incumbent_registry_from_snapshot(snapshot)
-    registry_incumbents = registry_payload.get("incumbents") if isinstance(registry_payload.get("incumbents"), dict) else {}
+    registry_incumbents = _dict_or_empty(registry_payload.get("incumbents"))
     if not registry_incumbents:
         raise RuntimeError(f"bootstrap_current_incumbents_registry_empty:{source_path.as_posix()}")
     frozen_dir = sandbox_root / "_frozen_incumbents"
@@ -774,7 +776,7 @@ def _summarize_replay_positions(report: dict[str, Any]) -> dict[str, Any]:
     ordered_days = [str(row.get("date") or "").strip() for row in portfolio_history if isinstance(row, dict)]
     zero_position_days: list[str] = []
     for row in portfolio_history:
-        positions = row.get("positions") if isinstance(row.get("positions"), dict) else {}
+        positions = _dict_or_empty(row.get("positions"))
         has_position = any(_to_float(qty) and float(_to_float(qty) or 0.0) > 0.0 for qty in positions.values())
         if not has_position:
             zero_position_days.append(str(row.get("date") or ""))
@@ -789,7 +791,7 @@ def _summarize_replay_positions(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def _extract_position_qty_map(row: dict[str, Any]) -> dict[str, float]:
-    positions = row.get("positions") if isinstance(row.get("positions"), dict) else {}
+    positions = _dict_or_empty(row.get("positions"))
     out: dict[str, float] = {}
     for symbol, qty in positions.items():
         value = _to_float(qty)
@@ -802,7 +804,7 @@ def _extract_position_qty_map(row: dict[str, Any]) -> dict[str, float]:
 
 
 def _extract_snapshot_position_qty_map(snapshot: dict[str, Any]) -> dict[str, float]:
-    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    positions = _dict_or_empty(snapshot.get("positions"))
     out: dict[str, float] = {}
     for symbol, payload in positions.items():
         raw_qty = (payload or {}).get("shares") if isinstance(payload, dict) else payload
@@ -1112,33 +1114,22 @@ def _summarize_formal_generation_blockers(*, plan_root: Path, trading_days: list
             days_with_missing_plan.append(str(day))
             continue
         try:
-            payload = json.loads(plan_path.read_text(encoding="utf-8"))
+            raw_payload = json.loads(plan_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             days_with_missing_plan.append(str(day))
             continue
-        trading_plan = payload.get("trading_plan") if isinstance(payload.get("trading_plan"), dict) else {}
+        payload = _dict_or_empty(raw_payload)
+        trading_plan = _dict_or_empty(payload.get("trading_plan"))
         status_text = str(trading_plan.get("status") or "").strip()
         if status_text:
             status_counts[status_text] += 1
-        diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+        diagnostics = _dict_or_empty(payload.get("diagnostics"))
         reason_text = str(diagnostics.get("reason") or "").strip()
         if reason_text:
             diagnostics_reason_counts[reason_text] += 1
-        team_budget = (
-            diagnostics.get("team_seat_budget")
-            if isinstance(diagnostics.get("team_seat_budget"), dict)
-            else {}
-        )
-        evidence_source_summary = (
-            team_budget.get("evidence_source_summary")
-            if isinstance(team_budget.get("evidence_source_summary"), dict)
-            else {}
-        )
-        risk_hard_limits = (
-            evidence_source_summary.get("risk_hard_limits")
-            if isinstance(evidence_source_summary.get("risk_hard_limits"), dict)
-            else {}
-        )
+        team_budget = _dict_or_empty(diagnostics.get("team_seat_budget"))
+        evidence_source_summary = _dict_or_empty(team_budget.get("evidence_source_summary"))
+        risk_hard_limits = _dict_or_empty(evidence_source_summary.get("risk_hard_limits"))
         permission_mode = str(risk_hard_limits.get("permission_mode") or "").strip()
         if permission_mode:
             permission_mode_counts[permission_mode] += 1
@@ -1148,16 +1139,8 @@ def _summarize_formal_generation_blockers(*, plan_root: Path, trading_days: list
         if bool(risk_hard_limits.get("global_risk_blocked")):
             blocked_days.append(str(day))
 
-        change_reason_summary = (
-            team_budget.get("change_reason_summary")
-            if isinstance(team_budget.get("change_reason_summary"), dict)
-            else {}
-        )
-        top_constraint_reasons = (
-            change_reason_summary.get("top_constraint_reasons")
-            if isinstance(change_reason_summary.get("top_constraint_reasons"), list)
-            else []
-        )
+        change_reason_summary = _dict_or_empty(team_budget.get("change_reason_summary"))
+        top_constraint_reasons = _list_or_empty(change_reason_summary.get("top_constraint_reasons"))
         for row in top_constraint_reasons:
             if not isinstance(row, dict):
                 continue
@@ -2377,12 +2360,12 @@ def main(argv: list[str] | None = None) -> int:
                 "reason": "resume_compare_only",
                 "results": {"effective_plan_root": round2_plan_root.as_posix()},
             }
-            round2_snapshot_build = {
+            round2_snapshot_build: dict[str, Any] = {
                 "status": "reused",
                 "reason": "resume_compare_only",
                 "snapshot_root": round2_snapshot_root.as_posix(),
             }
-            research_accounts = {
+            research_accounts: dict[str, Any] = {
                 "status": "reused",
                 "reason": "resume_compare_only",
                 "account_snapshot_root": "",

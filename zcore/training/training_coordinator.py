@@ -70,6 +70,8 @@ class TrainingCoordinator(UnifiedBaseManager):
         config: dict[str, Any] | None = None,
         config_manager: object | None = None,
         logger: logging.Logger | None = None,
+        logger_name: str | None = None,
+        auto_initialize: bool = True,
         **kwargs: object,
     ) -> None:
         """初始化训练协调器
@@ -86,7 +88,8 @@ class TrainingCoordinator(UnifiedBaseManager):
             config=config,
             config_manager=config_manager,
             logger=logger,
-            **kwargs,
+            logger_name=logger_name,
+            auto_initialize=False,
         )
 
         # 训练任务管理
@@ -103,6 +106,9 @@ class TrainingCoordinator(UnifiedBaseManager):
         self._progress_update_interval = self._config.get("progress_update_interval", 30)
         self._enable_auto_checkpoint = self._config.get("enable_auto_checkpoint", True)
         self._checkpoint_interval = self._config.get("checkpoint_interval", 300)
+
+        if auto_initialize:
+            self.initialize(**kwargs)
 
     def _initialize(self, **kwargs) -> None:
         """初始化训练协调器"""

@@ -203,6 +203,29 @@ FACTOR_MATRIX_SCHEMA_VERSION = "stock_selector_factor_matrix_v1"
 DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS = 6
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return list(value) if isinstance(value, (list, tuple)) else []
+
+
+def _dict_child(payload: dict[str, Any], key: str) -> dict[str, Any]:
+    value = payload.get(key)
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_child(payload: dict[str, Any], key: str) -> list[Any]:
+    return _as_list(payload.get(key))
+
+
+def _int_or_none(value: Any) -> int | None:
+    if value is None:
+        return None
+    return int(value)
+
+
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
@@ -236,6 +259,18 @@ def _proxy_main_callable(name: str):
         return getattr(_MAIN_MODULE, name)(*args, **kwargs)
 
     return _call
+
+
+SCHEMA_VERSION = "stock_selector_quality_repair_v1"
+SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD = 0.002
+SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD = 0.001
+_build_reference_classification = _proxy_main_callable("_build_reference_classification")
+_resolve_shared_label_domain_experiment = _proxy_main_callable("_resolve_shared_label_domain_experiment")
+_resolve_trader_label_domain_experiment = _proxy_main_callable("_resolve_trader_label_domain_experiment")
+_resolve_research_trader_label_domain_experiment = _proxy_main_callable("_resolve_research_trader_label_domain_experiment")
+_resolve_feature_set_experiment = _proxy_main_callable("_resolve_feature_set_experiment")
+_resolve_feature_scope_experiment = _proxy_main_callable("_resolve_feature_scope_experiment")
+_update_stock_selector_factor_matrix = _proxy_main_callable("_update_stock_selector_factor_matrix")
 
 
 def configure_main_module(main_module: object) -> None:
@@ -566,10 +601,10 @@ def _build_experiment_accounting(
     feature_groups = [str(x) for x in list(retrain_exclude_feature_groups or []) if str(x).strip()]
     feature_names = [str(x) for x in list(retrain_exclude_features or []) if str(x).strip()]
 
-    raw_scope_spec = dict(merged_feature_scope_spec or {})
-    effective_scope = dict(effective_feature_scope_spec or {})
-    raw_by_trader = raw_scope_spec.get("by_trader") if isinstance(raw_scope_spec.get("by_trader"), dict) else {}
-    effective_by_trader = effective_scope.get("by_trader") if isinstance(effective_scope.get("by_trader"), dict) else {}
+    raw_scope_spec = _as_dict(merged_feature_scope_spec)
+    effective_scope = _as_dict(effective_feature_scope_spec)
+    raw_by_trader = _dict_child(raw_scope_spec, "by_trader")
+    effective_by_trader = _dict_child(effective_scope, "by_trader")
 
     raw_scope_delta_traders = _collect_scope_delta_traders(dict(raw_by_trader))
     effective_scope_delta_traders = _collect_scope_delta_traders(dict(effective_by_trader))
@@ -1079,9 +1114,9 @@ def _resolve_latest_manifest_path(runtime_dir: Path) -> Path | None:
 
 
 def _load_report_manifest_for_factor_matrix(*, runtime_dir: Path, report: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    adopt_result = report.get("adopt_result") if isinstance(report.get("adopt_result"), dict) else {}
-    retrain_result = report.get("retrain_result") if isinstance(report.get("retrain_result"), dict) else {}
-    inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
+    adopt_result = _dict_child(report, "adopt_result")
+    retrain_result = _dict_child(report, "retrain_result")
+    inputs = _dict_child(report, "inputs")
     raw_candidates = [
         str(adopt_result.get("manifest_path") or ""),
         str(retrain_result.get("manifest_path") or ""),
@@ -1120,12 +1155,11 @@ def _extract_scope_details_by_trader(
         for trader_type, signature in raw_current_signature_by_trader.items():
             signature_by_trader.setdefault(str(trader_type), str(signature or ""))
 
-    raw_details_by_trader = manifest_payload.get("feature_scope_details_by_trader")
-    details_by_trader = raw_details_by_trader if isinstance(raw_details_by_trader, dict) else {}
+    details_by_trader = _dict_child(manifest_payload, "feature_scope_details_by_trader")
     out: dict[str, dict[str, Any]] = {}
     for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
         trader_key = str(trader_type)
-        details = details_by_trader.get(trader_key) if isinstance(details_by_trader.get(trader_key), dict) else {}
+        details = _dict_child(details_by_trader, trader_key)
         scope_id = str(details.get("scope_id") or scope_by_trader.get(trader_key) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
         signature = str(
             details.get("feature_scope_signature")
@@ -1159,17 +1193,17 @@ def _normalize_alignment_mode(raw: str | None) -> str:
 
 
 def _pick_horizon_payload(trader_payload: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any]]:
-    rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
-    topk_map = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
-    decile_map = trader_payload.get("decile_spread_by_horizon") if isinstance(trader_payload.get("decile_spread_by_horizon"), dict) else {}
+    rank_map = _dict_child(trader_payload, "rank_ic_by_horizon")
+    topk_map = _dict_child(trader_payload, "topk_quality_by_horizon")
+    decile_map = _dict_child(trader_payload, "decile_spread_by_horizon")
     for horizon in ("20d", "10d", "5d", "60d"):
-        rank_payload = rank_map.get(horizon) if isinstance(rank_map.get(horizon), dict) else {}
+        rank_payload = _dict_child(rank_map, horizon)
         if int(rank_payload.get("sample_days") or 0) > 0:
             return (
                 str(horizon),
                 rank_payload,
-                topk_map.get(horizon) if isinstance(topk_map.get(horizon), dict) else {},
-                decile_map.get(horizon) if isinstance(decile_map.get(horizon), dict) else {},
+                _dict_child(topk_map, horizon),
+                _dict_child(decile_map, horizon),
             )
     return "", {}, {}, {}
 
@@ -1187,13 +1221,13 @@ def _extract_topk_payload_by_horizon(
     trader_payload: dict[str, Any],
     horizon: str,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
-    topk_map = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
-    decile_map = trader_payload.get("decile_spread_by_horizon") if isinstance(trader_payload.get("decile_spread_by_horizon"), dict) else {}
+    rank_map = _dict_child(trader_payload, "rank_ic_by_horizon")
+    topk_map = _dict_child(trader_payload, "topk_quality_by_horizon")
+    decile_map = _dict_child(trader_payload, "decile_spread_by_horizon")
     return (
-        rank_map.get(horizon) if isinstance(rank_map.get(horizon), dict) else {},
-        topk_map.get(horizon) if isinstance(topk_map.get(horizon), dict) else {},
-        decile_map.get(horizon) if isinstance(decile_map.get(horizon), dict) else {},
+        _dict_child(rank_map, horizon),
+        _dict_child(topk_map, horizon),
+        _dict_child(decile_map, horizon),
     )
 
 
@@ -1352,7 +1386,7 @@ def _build_top20_future_diag_summary(
     by_horizon: dict[str, Any] = {}
     metric_map: dict[str, float] = {}
     for horizon in ("5d", "10d", "20d", "60d"):
-        node = payload.get(horizon) if isinstance(payload.get(horizon), dict) else {}
+        node = _dict_child(payload, horizon)
         value = _safe_float_or_none(node.get("future_excess_return_vs_equal_weight_mean"))
         by_horizon[horizon] = {
             "future_excess_return_vs_equal_weight_mean": value,
@@ -1394,8 +1428,8 @@ def _read_manifest_future_diag_by_trader(
     for trader_type, node in raw.items():
         if not isinstance(node, dict):
             continue
-        val_node = node.get("val") if isinstance(node.get("val"), dict) else {}
-        out[_normalize_trader_key(str(trader_type))] = dict(val_node)
+        val_node = _dict_child(node, "val")
+        out[_normalize_trader_key(str(trader_type))] = val_node
     return out
 
 
@@ -1524,22 +1558,15 @@ def _build_factor_matrix_experiment_record(
     manifest_payload: dict[str, Any],
     manifest_path: str,
 ) -> dict[str, Any]:
-    inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
-    retrain_result = report.get("retrain_result") if isinstance(report.get("retrain_result"), dict) else {}
-    adopt_result = report.get("adopt_result") if isinstance(report.get("adopt_result"), dict) else {}
-    experiment_accounting = report.get("experiment_accounting") if isinstance(report.get("experiment_accounting"), dict) else {}
-    feature_delta_summary = (
-        experiment_accounting.get("feature_delta_summary")
-        if isinstance(experiment_accounting.get("feature_delta_summary"), dict)
-        else {}
-    )
-    paired_control_plan = report.get("paired_control_plan") if isinstance(report.get("paired_control_plan"), dict) else {}
-    acceptance_summary = report.get("acceptance_summary") if isinstance(report.get("acceptance_summary"), dict) else {}
-    final_score_layer = (
-        acceptance_summary.get("final_score_layer")
-        if isinstance(acceptance_summary.get("final_score_layer"), dict)
-        else {}
-    )
+    inputs = _dict_child(report, "inputs")
+    retrain_result = _dict_child(report, "retrain_result")
+    adopt_result = _dict_child(report, "adopt_result")
+    experiment_accounting = _dict_child(report, "experiment_accounting")
+    feature_delta_summary = _dict_child(experiment_accounting, "feature_delta_summary")
+    paired_control_plan = _dict_child(report, "paired_control_plan")
+    acceptance_summary = _dict_child(report, "acceptance_summary")
+    final_score_layer = _dict_child(acceptance_summary, "final_score_layer")
+    reference_classification = _dict_child(report, "reference_classification")
     has_factor_or_label_delta = _factor_matrix_record_has_factor_or_label_delta(
         experiment_accounting=experiment_accounting,
         feature_delta_summary=feature_delta_summary,
@@ -1572,8 +1599,8 @@ def _build_factor_matrix_experiment_record(
         "record_status": record_status,
         "experiment_domain": str(experiment_accounting.get("experiment_domain") or ""),
         "evidence_strength": str(experiment_accounting.get("evidence_strength") or ""),
-        "reference_kind": str((report.get("reference_classification") or {}).get("reference_kind") or ""),
-        "can_support_formal_adopt": bool((report.get("reference_classification") or {}).get("can_support_formal_adopt")),
+        "reference_kind": str(reference_classification.get("reference_kind") or ""),
+        "can_support_formal_adopt": bool(reference_classification.get("can_support_formal_adopt")),
         "label_domain_experiment": str(experiment_accounting.get("label_domain_experiment") or ""),
         "label_domain_experiment_kind": str(experiment_accounting.get("label_domain_experiment_kind") or ""),
         "feature_scope_experiment": str(experiment_accounting.get("feature_scope_experiment") or ""),
@@ -1633,7 +1660,7 @@ def _apply_factor_matrix_experiment_record(
 
 
 def _extract_matrix_trader_final_score(record: dict[str, Any], trader_type: str) -> dict[str, Any]:
-    final_score_layer = record.get("final_score_layer") if isinstance(record.get("final_score_layer"), dict) else {}
+    final_score_layer = _dict_child(record, "final_score_layer")
     for row in list(final_score_layer.get("by_trader") or []):
         if isinstance(row, dict) and str(row.get("trader_type") or "") == str(trader_type):
             return row
@@ -1658,16 +1685,8 @@ def _matrix_record_matches_current_production(
     targets = [str(item) for item in list(record.get("target_traders") or []) if str(item or "").strip()]
     if not targets:
         return False
-    label_by_trader = (
-        current_production.get("label_version_by_trader")
-        if isinstance(current_production.get("label_version_by_trader"), dict)
-        else {}
-    )
-    scope_by_trader = (
-        current_production.get("feature_scope_by_trader")
-        if isinstance(current_production.get("feature_scope_by_trader"), dict)
-        else {}
-    )
+    label_by_trader = _dict_child(current_production, "label_version_by_trader")
+    scope_by_trader = _dict_child(current_production, "feature_scope_by_trader")
     label_code = str(
         record.get("trader_label_domain_experiment")
         or record.get("label_domain_experiment")
@@ -1757,9 +1776,7 @@ def _matrix_review_record(
 def _refresh_factor_matrix_experiment_buckets(matrix: dict[str, Any]) -> None:
     records = [row for row in list(matrix.get("experiment_records") or []) if isinstance(row, dict)]
     records_by_pair_role = _matrix_pair_record_map(records)
-    current_production = (
-        matrix.get("current_production") if isinstance(matrix.get("current_production"), dict) else {}
-    )
+    current_production = _dict_child(matrix, "current_production")
     pending_rows: list[dict[str, Any]] = []
     rejected_rows: list[dict[str, Any]] = []
     for row in records:
@@ -1797,14 +1814,13 @@ def _sync_factor_matrix_current_production_from_registry(
     registry_payload = _safe_read_json(runtime_dir / "stock_selector_registry__global.json")
     if not isinstance(registry_payload, dict):
         return
-    current = registry_payload.get("current") if isinstance(registry_payload.get("current"), dict) else {}
-    current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    current = _dict_child(registry_payload, "current")
+    current_metadata = _dict_child(current, "metadata")
     if not current or not current_metadata:
         return
     manifest_path = str(current_metadata.get("manifest_path") or "").strip()
-    manifest_payload = _safe_read_json(Path(manifest_path)) if manifest_path else {}
-    if not isinstance(manifest_payload, dict):
-        manifest_payload = {}
+    raw_manifest_payload = _safe_read_json(Path(manifest_path)) if manifest_path else {}
+    manifest_payload = _as_dict(raw_manifest_payload)
     _apply_factor_matrix_current_production(
         matrix=matrix,
         adopt_result={"success": True, "current": current, "version_id_after": str(current.get("version_id") or "")},
@@ -1841,7 +1857,7 @@ def _build_factor_matrix_update_result(
         "path": matrix_path.as_posix(),
         "record_status": str(record.get("record_status") or ""),
         "experiment_record_count": len(list(matrix.get("experiment_records") or [])),
-        "current_production_version_id": str((matrix.get("current_production") or {}).get("version_id") or ""),
+        "current_production_version_id": str(_dict_child(matrix, "current_production").get("version_id") or ""),
     }
 
 
@@ -1854,9 +1870,9 @@ def _collect_factor_matrix_update_context(
     existing = _safe_read_json(matrix_path)
     matrix = existing if isinstance(existing, dict) else {}
     manifest_payload, manifest_path = _load_report_manifest_for_factor_matrix(runtime_dir=runtime_dir, report=report)
-    adopt_result = report.get("adopt_result") if isinstance(report.get("adopt_result"), dict) else {}
-    current = adopt_result.get("current") if isinstance(adopt_result.get("current"), dict) else {}
-    current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    adopt_result = _dict_child(report, "adopt_result")
+    current = _dict_child(adopt_result, "current")
+    current_metadata = _dict_child(current, "metadata")
     return {
         "matrix": matrix,
         "manifest_payload": manifest_payload,
@@ -1947,11 +1963,7 @@ def _resolve_paired_control_target_traders(pair_plan: dict[str, Any]) -> list[st
         return [_normalize_trader_key(single_target)]
     role = str(pair_plan.get("paired_control_role") or "").strip()
     if role in PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES or role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES:
-        effective_scope_ids = (
-            pair_plan.get("effective_scope_ids_by_trader")
-            if isinstance(pair_plan.get("effective_scope_ids_by_trader"), dict)
-            else {}
-        )
+        effective_scope_ids = _dict_child(pair_plan, "effective_scope_ids_by_trader")
         return [
             _normalize_trader_key(str(trader_type))
             for trader_type in effective_scope_ids.keys()
@@ -2185,13 +2197,10 @@ def _find_report_adopt_readiness_baseline_record(
     factor_matrix_payload: dict[str, Any] | None,
     pair_id: str,
 ) -> dict[str, Any] | None:
+    factor_matrix = _as_dict(factor_matrix_payload)
     experiment_rows = [
         dict(item)
-        for item in (
-            factor_matrix_payload.get("experiment_records")
-            if isinstance(factor_matrix_payload, dict) and isinstance(factor_matrix_payload.get("experiment_records"), list)
-            else []
-        )
+        for item in _list_child(factor_matrix, "experiment_records")
         if isinstance(item, dict)
     ]
     baseline_record = _find_paired_control_record(
@@ -2252,16 +2261,8 @@ def _build_report_adopt_readiness_by_trader(
     acceptance_summary: dict[str, Any] | None,
 ) -> tuple[list[dict[str, Any]], str]:
     baseline_quality = _load_quality_payload_from_record(baseline_record)
-    baseline_final_layer = (
-        baseline_record.get("final_score_layer")
-        if isinstance(baseline_record.get("final_score_layer"), dict)
-        else {}
-    )
-    candidate_final_layer = (
-        acceptance_summary.get("final_score_layer")
-        if isinstance(acceptance_summary, dict) and isinstance(acceptance_summary.get("final_score_layer"), dict)
-        else {}
-    )
+    baseline_final_layer = _dict_child(baseline_record, "final_score_layer")
+    candidate_final_layer = _dict_child(_as_dict(acceptance_summary), "final_score_layer")
     by_trader = [
         _build_report_adopt_readiness_delta_row(
             trader_type=trader_type,
@@ -2385,11 +2386,7 @@ def _build_paired_control_baseline_guard_details(
             raw_path=baseline_quality_path,
         ) is None:
             blockers.append("baseline_quality_snapshot_missing")
-        final_score_layer = (
-            baseline_record.get("final_score_layer")
-            if isinstance(baseline_record.get("final_score_layer"), dict)
-            else {}
-        )
+        final_score_layer = _dict_child(baseline_record, "final_score_layer")
         if not list(final_score_layer.get("ranking") or []):
             blockers.append("baseline_final_score_missing")
 
@@ -2471,22 +2468,22 @@ def _build_pool_gate_status(
     gate_status = str(gate.get("status") or "missing")
     gate_reason = str(gate.get("reason") or "").strip()
     core_horizons = [str(x) for x in (_TRADER_CORE_HORIZONS.get(_normalize_trader_key(trader_type)) or ["20d", "60d"])]
-    by_horizon = gate.get("by_horizon") if isinstance(gate.get("by_horizon"), dict) else {}
+    by_horizon = _dict_child(gate, "by_horizon")
     core_values: list[float] = []
     core_missing: list[str] = []
     for horizon in core_horizons:
         digits = "".join(ch for ch in str(horizon) if ch.isdigit())
         try:
-            node = by_horizon.get(int(digits)) if digits else None
+            node = by_horizon.get(str(int(digits))) if digits else None
         except (TypeError, ValueError, KeyError, AttributeError):
             node = None
-        weeks = node.get("weeks") if isinstance(node, dict) else []
-        valid = [
+        weeks = _list_child(node, "weeks") if isinstance(node, dict) else []
+        raw_valid = [
             _safe_float_or_none(item.get("mean_cand_minus_eq_ret"))
             for item in weeks
             if isinstance(item, dict) and item.get("mean_cand_minus_eq_ret") is not None
         ]
-        valid = [float(x) for x in valid if x is not None]
+        valid = [float(x) for x in raw_valid if x is not None]
         if not valid:
             core_missing.append(str(horizon))
             continue
@@ -2592,10 +2589,9 @@ def _build_selector_acceptance_weighted_total_score(
 
 
 def _build_selector_acceptance_drawdown_tiebreak(trader_payload: dict[str, Any]) -> dict[str, Any]:
-    topk_quality = trader_payload.get("topk_quality_by_horizon")
-    topk_quality = topk_quality if isinstance(topk_quality, dict) else {}
-    topk_20d = topk_quality.get("20d") if isinstance(topk_quality.get("20d"), dict) else {}
-    topk_60d = topk_quality.get("60d") if isinstance(topk_quality.get("60d"), dict) else {}
+    topk_quality = _dict_child(trader_payload, "topk_quality_by_horizon")
+    topk_20d = _dict_child(topk_quality, "20d")
+    topk_60d = _dict_child(topk_quality, "60d")
     avg_mdd = _safe_float_or_none(topk_20d.get("avg_max_drawdown"))
     worst_mdd = _safe_float_or_none(topk_60d.get("worst_max_drawdown"))
     return {
@@ -2653,9 +2649,9 @@ def _build_selector_acceptance_trader_row(
 
 def _build_selector_acceptance_compact_score_row(row: dict[str, Any]) -> dict[str, Any]:
     trader_type = str(row.get("trader_type") or "").strip()
-    weighted_money_layer = row.get("weighted_money_layer") if isinstance(row.get("weighted_money_layer"), dict) else {}
-    breadth_layer = row.get("breadth_layer") if isinstance(row.get("breadth_layer"), dict) else {}
-    pool_health_layer = row.get("pool_health_layer") if isinstance(row.get("pool_health_layer"), dict) else {}
+    weighted_money_layer = _dict_child(row, "weighted_money_layer")
+    breadth_layer = _dict_child(row, "breadth_layer")
+    pool_health_layer = _dict_child(row, "pool_health_layer")
     return {
         "trader_type": trader_type,
         "weighted_total_score": _safe_float_or_none(row.get("weighted_total_score")),
@@ -2779,10 +2775,8 @@ def _collect_selector_acceptance_trader_rows(
             future_diag_by_trader=future_diag_by_trader,
             profitability_gate=profitability_gate,
         )
-        drawdown_tiebreak = (
-            trader_row.get("drawdown_tiebreak") if isinstance(trader_row.get("drawdown_tiebreak"), dict) else {}
-        )
-        pool_gate = trader_row.get("pool_health_layer") if isinstance(trader_row.get("pool_health_layer"), dict) else {}
+        drawdown_tiebreak = _dict_child(trader_row, "drawdown_tiebreak")
+        pool_gate = _dict_child(trader_row, "pool_health_layer")
         avg_mdd = _safe_float_or_none(drawdown_tiebreak.get("avg_max_drawdown"))
         worst_mdd = _safe_float_or_none(drawdown_tiebreak.get("worst_max_drawdown"))
         if avg_mdd is not None or worst_mdd is not None:
@@ -2802,8 +2796,8 @@ def _build_selector_acceptance_summary(
     quality_payload: dict[str, Any] | None,
     profitability_gate: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    payload = quality_payload if isinstance(quality_payload, dict) else {}
-    by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    payload = _as_dict(quality_payload)
+    by_trader = _dict_child(payload, "by_trader")
     future_diag_by_trader = _read_manifest_future_diag_by_trader(runtime_dir, manifest_path)
     trader_rows, any_redline, any_soft_penalty, any_drawdown_available = (
         _collect_selector_acceptance_trader_rows(
@@ -2926,8 +2920,8 @@ def _build_training_failed_acceptance_summary(
 
 
 def _collect_weak_traders(quality_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
-    payload = quality_payload if isinstance(quality_payload, dict) else {}
-    by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    payload = _as_dict(quality_payload)
+    by_trader = _dict_child(payload, "by_trader")
     out: list[dict[str, Any]] = []
     for trader_type, trader_payload in by_trader.items():
         if not isinstance(trader_payload, dict):
@@ -3013,29 +3007,25 @@ def _find_reusable_training_snapshot(
         source = str(payload.get("source") or "")
         if source not in {"training_manifest_full_features", "ssot_cross_section_ranker_groups"}:
             continue
-        by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+        by_trader = _dict_child(payload, "by_trader")
         has_feature_groups = any(
             isinstance(trader_payload, dict)
             and any(
                 isinstance(group_payload, dict) and bool(group_payload)
-                for group_payload in list((trader_payload.get("feature_group_ic_by_horizon") or {}).values())
+                for group_payload in list(_dict_child(trader_payload, "feature_group_ic_by_horizon").values())
             )
             for trader_payload in by_trader.values()
         )
         if not has_feature_groups:
             continue
-        meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        meta = _dict_child(payload, "metadata")
         source_manifest_name = str(meta.get("source_manifest_name") or "")
         group_names: set[str] = set()
         non_ungrouped_names: set[str] = set()
         for trader_payload in by_trader.values():
             if not isinstance(trader_payload, dict):
                 continue
-            feature_group_map = (
-                trader_payload.get("feature_group_ic_by_horizon")
-                if isinstance(trader_payload.get("feature_group_ic_by_horizon"), dict)
-                else {}
-            )
+            feature_group_map = _dict_child(trader_payload, "feature_group_ic_by_horizon")
             for group_payload in feature_group_map.values():
                 if not isinstance(group_payload, dict):
                     continue
@@ -3074,8 +3064,8 @@ def _collect_group_candidates_from_training_snapshot(
     *,
     trader_types: list[str],
 ) -> dict[str, list[dict[str, Any]]]:
-    payload = training_snapshot_payload if isinstance(training_snapshot_payload, dict) else {}
-    by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    payload = _as_dict(training_snapshot_payload)
+    by_trader = _dict_child(payload, "by_trader")
     trader_filter = {str(item).strip().lower() for item in list(trader_types or []) if str(item).strip()}
     bucket: dict[str, dict[str, Any]] = {}
     for trader_type, trader_payload in by_trader.items():
@@ -3084,11 +3074,7 @@ def _collect_group_candidates_from_training_snapshot(
             continue
         if not isinstance(trader_payload, dict):
             continue
-        feature_group_map = (
-            trader_payload.get("feature_group_ic_by_horizon")
-            if isinstance(trader_payload.get("feature_group_ic_by_horizon"), dict)
-            else {}
-        )
+        feature_group_map = _dict_child(trader_payload, "feature_group_ic_by_horizon")
         for horizon_key, group_payload in feature_group_map.items():
             if not isinstance(group_payload, dict):
                 continue
@@ -3399,7 +3385,7 @@ def _refresh_training_manifest_snapshot(
         quality_run_id=f"selector_quality_repair__{job_id}",
     )
     artifact_paths = persist_stock_selection_quality_snapshot(runtime_dir=runtime_dir, snapshot=snapshot, update_last=False)
-    payload = snapshot.to_dict()
+    payload = _as_dict(snapshot.to_dict())
     summary_by_trader = {
         str(trader_key): build_trader_quality_manifest_summary(
             payload,
@@ -3494,7 +3480,7 @@ def _run_lgbm_retrain(
         max_date_yyyymmdd_override=(str(max_date_yyyymmdd_override or "").strip() or None),
         sample_time_decay_half_life_days=(
             int(sample_time_decay_half_life_days)
-            if int(sample_time_decay_half_life_days or 0) > 0
+            if sample_time_decay_half_life_days is not None and int(sample_time_decay_half_life_days) > 0
             else 84
         ),
         feature_set_version_override=(str(feature_set_version or "").strip() or None),
@@ -3960,10 +3946,8 @@ def _build_selector_report_label_domain_input_fields(
         "retrain_allow_experimental_research_label_families": bool(
             resolved_label_domain.get("allow_experimental_research_label_families", False)
         ),
-        "retrain_sample_time_decay_half_life_days": (
-            int(resolved_label_domain.get("sample_time_decay_half_life_days"))
-            if resolved_label_domain.get("sample_time_decay_half_life_days") is not None
-            else None
+        "retrain_sample_time_decay_half_life_days": _int_or_none(
+            resolved_label_domain.get("sample_time_decay_half_life_days"),
         ),
     }
 
@@ -4219,7 +4203,7 @@ def _resolve_selector_quality_repair_acceptance_evidence_paths(
     run_retrain: bool,
 ) -> dict[str, str]:
     return _resolve_report_quality_evidence_paths(
-        refresh_result=refresh_result,
+        refresh_result=_as_dict(refresh_result),
         retrain_result=retrain_result,
     )
 
@@ -4327,17 +4311,13 @@ def _build_selector_quality_repair_adopt_section(
 
 
 def _build_recent_success_index_entry(report: dict[str, Any] | None) -> dict[str, Any] | None:
-    payload = report if isinstance(report, dict) else {}
-    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
+    payload = _as_dict(report)
+    retrain_result = _dict_child(payload, "retrain_result")
     if not bool(retrain_result.get("success")):
         return None
-    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
-    experiment_accounting = payload.get("experiment_accounting") if isinstance(payload.get("experiment_accounting"), dict) else {}
-    feature_delta_summary = (
-        experiment_accounting.get("feature_delta_summary")
-        if isinstance(experiment_accounting.get("feature_delta_summary"), dict)
-        else {}
-    )
+    inputs = _dict_child(payload, "inputs")
+    experiment_accounting = _dict_child(payload, "experiment_accounting")
+    feature_delta_summary = _dict_child(experiment_accounting, "feature_delta_summary")
     return {
         "run_id": str(payload.get("run_id") or "").strip(),
         "generated_at": str(payload.get("generated_at") or "").strip(),
@@ -4456,7 +4436,7 @@ def _apply_selector_quality_repair_request_context(
     normalized_request_source = str(request_source or "cli").strip() or "cli"
     report["alignment_mode"] = normalized_alignment_mode
     report["request_source"] = normalized_request_source
-    inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
+    inputs = _dict_child(report, "inputs")
     inputs["alignment_mode"] = normalized_alignment_mode
     inputs["request_source"] = normalized_request_source
     report["inputs"] = inputs
@@ -4745,7 +4725,7 @@ def _run_stock_selector_quality_repair_with_hooks(
         paired_control_history_keep_runs=int(paired_control_history_keep_runs),
         retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
         retrain_context=retrain_context,
-        refresh_result=refresh_result,
+        refresh_result=_as_dict(refresh_result),
         retrain_result=retrain_result,
         adopt_result=adopt_result,
         quality_payload=report_context["quality_payload"],

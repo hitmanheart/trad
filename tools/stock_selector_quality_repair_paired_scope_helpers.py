@@ -23,23 +23,23 @@ from tools.stock_selector_quality_repair_presets import (
 )
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
 def _extract_paired_control_identity(report: dict[str, Any] | None) -> tuple[str, str]:
-    payload = report if isinstance(report, dict) else {}
-    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
-    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
+    payload = _as_dict(report)
+    inputs = _as_dict(payload.get("inputs"))
+    retrain_result = _as_dict(payload.get("retrain_result"))
     run_id = str(retrain_result.get("paired_control_run_id") or inputs.get("retrain_paired_control_run_id") or "").strip()
     role = str(retrain_result.get("paired_control_role") or inputs.get("retrain_paired_control_role") or "").strip()
     return run_id, role
 
 
 def _collect_report_frozen_snapshot_paths(report: dict[str, Any] | None) -> list[str]:
-    payload = report if isinstance(report, dict) else {}
-    refresh_result = (
-        payload.get("refresh_training_manifest_snapshot_result")
-        if isinstance(payload.get("refresh_training_manifest_snapshot_result"), dict)
-        else {}
-    )
-    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
+    payload = _as_dict(report)
+    refresh_result = _as_dict(payload.get("refresh_training_manifest_snapshot_result"))
+    retrain_result = _as_dict(payload.get("retrain_result"))
     candidates = [
         str(refresh_result.get("stock_selection_quality_history_path") or "").strip(),
         str(retrain_result.get("stock_selection_quality_frozen_snapshot_path") or "").strip(),
@@ -192,7 +192,7 @@ def _build_effective_paired_control_scope_spec(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     normalized_traders = _normalize_trader_types(trader_types)
     payload = dict(feature_scope_spec_by_trader or {})
-    raw_by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    raw_by_trader = _as_dict(payload.get("by_trader"))
     raw_by_trader = {
         str(trader_type).strip().lower(): dict(node)
         for trader_type, node in raw_by_trader.items()

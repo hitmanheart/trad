@@ -7,11 +7,13 @@
 from __future__ import annotations
 
 import logging
+from typing import cast
 from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
 import pytest
+from numpy.typing import NDArray
 
 import strategies.ai_traders.evaluators.supervised_enhanced as supervised_enhanced
 from share.contracts.evaluation_contracts import (
@@ -144,7 +146,10 @@ def test_supervised_trading_simple_metrics_and_safe_to_dict_logging(
     assert "交易模拟失败: float division by zero" in caplog.text
 
     caplog.clear()
-    metrics = supervised_enhanced._calculate_simple_metrics("bad", np.array([1.0]))
+    metrics = supervised_enhanced._calculate_simple_metrics(
+        cast(NDArray[np.float64], "bad"),
+        np.array([1.0]),
+    )
     assert metrics["accuracy"] == 0.0
     assert "简化指标计算失败:" in caplog.text
 
@@ -157,5 +162,5 @@ def test_supervised_trading_simple_metrics_and_safe_to_dict_logging(
             _ = orient
             raise TypeError("to_dict boom")
 
-    assert supervised_enhanced._safe_to_dict(_BrokenFrame()) == []
+    assert supervised_enhanced._safe_to_dict(cast(pd.DataFrame, _BrokenFrame())) == []
     assert "DataFrame转换失败: to_dict boom" in caplog.text

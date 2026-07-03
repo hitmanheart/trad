@@ -6,6 +6,7 @@ Test core functionality of trader base class: status management, initialization,
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
@@ -18,8 +19,8 @@ from strategies.base_trader import BaseTrader, TraderStatus
 class ConcreteTrader(BaseTrader):
     """Concrete trader implementation for testing"""
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
+        super().__init__(dict(config) if config is not None else None)
         self.test_decisions: list[dict[str, object]] = []
 
     def _core_decision_logic(
@@ -27,6 +28,8 @@ class ConcreteTrader(BaseTrader):
         data: object,
         market_data: object = None,
         portfolio: object = None,
+        custom_params: dict[str, object] | None = None,
+        context: dict[str, object] | None = None,
     ) -> dict[str, object]:
         """Test decision implementation"""
         decision = {"action": "hold", "confidence": 0.5, "timestamp": datetime.now()}
@@ -185,6 +188,8 @@ class TestBaseTrader:
                 data: object,
                 market_data: object = None,
                 portfolio: object = None,
+                custom_params: dict[str, object] | None = None,
+                context: dict[str, object] | None = None,
             ) -> dict[str, object]:
                 raise RuntimeError("Test error")
 
@@ -289,7 +294,7 @@ class TestBaseTrader:
         trader.initialize()
 
         # Test with custom parameters
-        custom_params = {"timeframe": "1h", "strategy": "momentum"}
+        custom_params: dict[str, object] = {"timeframe": "1h", "strategy": "momentum"}
         decision = trader.make_decision(self.market_data, custom_params=custom_params)
 
         assert decision is not None
@@ -328,7 +333,7 @@ class TestBaseTrader:
         trader = ConcreteTrader(self.config)
         trader.initialize()
 
-        context = {"market_condition": "volatile", "economic_indicators": {"gdp_growth": 0.03}}
+        context: dict[str, object] = {"market_condition": "volatile", "economic_indicators": {"gdp_growth": 0.03}}
         decision = trader.make_decision(self.market_data, context=context)
 
         assert decision is not None
@@ -365,6 +370,8 @@ class TestBaseTrader:
                 data: object,
                 market_data: object = None,
                 portfolio: object = None,
+                custom_params: dict[str, object] | None = None,
+                context: dict[str, object] | None = None,
             ) -> dict[str, object]:
                 return {"action": "hold", "confidence": 0.0, "timestamp": datetime.now()}
 
@@ -388,6 +395,8 @@ class TestBaseTrader:
                 data: object,
                 market_data: object = None,
                 portfolio: object = None,
+                custom_params: dict[str, object] | None = None,
+                context: dict[str, object] | None = None,
             ) -> dict[str, object]:
                 return {"action": "hold", "confidence": 0.0, "timestamp": datetime.now()}
 
@@ -413,6 +422,8 @@ class TestBaseTrader:
                 data: object,
                 market_data: object = None,
                 portfolio: object = None,
+                custom_params: dict[str, object] | None = None,
+                context: dict[str, object] | None = None,
             ) -> dict[str, object]:
                 return {"action": "hold", "confidence": 0.0, "timestamp": datetime.now()}
 

@@ -4,11 +4,20 @@
 
 from contextlib import nullcontext
 from datetime import date
+from typing import Protocol, cast
 
 import streamlit as st
 
 from share.types.ui_types import ComponentMetadata, RenderContext
 from zui.base.ui_base import BaseUIComponent
+
+
+class _StockDataQueryAdapter(Protocol):
+    def query_stock_data(self, symbol: str) -> object: ...
+
+
+class _RefreshDataManager(Protocol):
+    def refresh_data(self, symbol: str) -> object: ...
 
 
 class DataOperationsComponent(BaseUIComponent):
@@ -405,16 +414,21 @@ class DataOperationsComponent(BaseUIComponent):
 
         try:
             with st.spinner(f"正在查询 {symbol} ..."):
-                result = data_adapter.query_stock_data(symbol)
+                if not callable(getattr(data_adapter, "query_stock_data", None)):
+                    st.error("数据适配器未提供 query_stock_data 接口")
+                    return
+                query_adapter = cast(_StockDataQueryAdapter, data_adapter)
+                result = query_adapter.query_stock_data(symbol)
 
             if result:
                 st.success(f"查询成功: {symbol}")
                 st.json(result)
                 # 可选刷新通知
                 refresh_mgr = self._services.get("refresh_manager")
-                if refresh_mgr and hasattr(refresh_mgr, "refresh_data"):
+                if refresh_mgr and callable(getattr(refresh_mgr, "refresh_data", None)):
+                    refresh_data_manager = cast(_RefreshDataManager, refresh_mgr)
                     try:
-                        refresh_mgr.refresh_data(symbol)
+                        refresh_data_manager.refresh_data(symbol)
                     except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                         pass
             else:

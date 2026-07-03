@@ -8,26 +8,39 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from types import ModuleType
-from typing import cast
+from typing import Protocol, cast
 
 import pytest
 
 
-def _load_module() -> ModuleType:
+class _QueryContextHubModule(Protocol):
+    def main(self, argv: list[str] | None = None) -> int: ...
+
+    def generate_context_hub_manifest(self, **kwargs: object) -> dict[str, object]: ...
+
+    def get_context_hub_mongo_collection(self, **kwargs: object) -> tuple[object, object]: ...
+
+    def query_context_hub_mongo_index(self, **kwargs: object) -> list[dict[str, object]]: ...
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _load_module() -> _QueryContextHubModule:
     path = Path("tools/diagnostics/query_context_hub_index.py")
     spec = importlib.util.spec_from_file_location("query_context_hub_index", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module
+    return cast(_QueryContextHubModule, module)
 
 
 def test_query_context_hub_index_cli_uses_mongo_when_rows_exist(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(object, _load_module())
+    module = _load_module()
     calls: dict[str, object] = {}
 
     class _FakeClient:
@@ -68,9 +81,10 @@ def test_query_context_hub_index_cli_uses_mongo_when_rows_exist(
     captured = capsys.readouterr().out
 
     assert code == 0
-    assert calls["query"]["collection"] is collection
-    assert calls["query"]["topic"] == "review"
-    assert calls["query"]["limit"] == 5
+    query_call = _as_dict(calls["query"])
+    assert query_call["collection"] is collection
+    assert query_call["topic"] == "review"
+    assert query_call["limit"] == 5
     assert client.closed is True
     assert "source mongo" in captured
     assert "review review_case_pack exists required" in captured
@@ -80,7 +94,7 @@ def test_query_context_hub_index_cli_falls_back_to_file_when_mongo_empty(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(object, _load_module())
+    module = _load_module()
     calls: dict[str, object] = {}
 
     class _FakeClient:
@@ -117,7 +131,7 @@ def test_query_context_hub_index_cli_falls_back_to_file_when_mongo_empty(
     captured = capsys.readouterr().out
 
     assert code == 0
-    assert calls["generate"]["write"] is False
+    assert _as_dict(calls["generate"])["write"] is False
     assert calls["closed"] is True
     assert "source file" in captured
     assert "evaluation promotion_evidence missing required" in captured
@@ -127,7 +141,7 @@ def test_query_context_hub_index_cli_file_only_skips_mongo(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(object, _load_module())
+    module = _load_module()
 
     def _fake_get_collection(**_kwargs: object) -> None:
         raise AssertionError("Mongo should be skipped in file-only mode")

@@ -7,8 +7,8 @@ import tools.run_rl_periodic_scratch_challenger as m
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools.run_rl_periodic_scratch_challenger import (
     _build_compare_baseline_completion_payload,
-    _build_curriculum_schedule_override_forbidden_payload,
     _build_compare_baseline_mismatch_payload,
+    _build_curriculum_schedule_override_forbidden_payload,
     _build_explicit_compare_baseline_forbidden_payload,
     _build_periodic_scratch_challenger_schedule,
     _build_selection_artifact_preflight_payload,
@@ -1080,7 +1080,9 @@ def test_main_real_run_invokes_training_schedule_as_module_from_repo_root(tmp_pa
     rc = m.main()
 
     assert rc == 0
-    assert seen["command"][:3] == [sys.executable, "-m", "tools.run_rl_training_from_schedule"]
+    command = seen["command"]
+    assert isinstance(command, list)
+    assert command[:3] == [sys.executable, "-m", "tools.run_rl_training_from_schedule"]
     assert seen["cwd"] == repo_root
 
 

@@ -15,6 +15,7 @@ import pytest
 from zservices.jobs.data_update_scheduler.scheduler_task_registry import (
     SchedulerTaskRegistry,
 )
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
 
@@ -204,15 +205,17 @@ def test_scheduler_readout_handler_import_surface_stays_allowlisted() -> None:
     )
 
 
-def test_task_registry_business_handler_raises_when_execute_returns_false() -> None:
-    class _FailHost(_Host):
-        def _execute_stock_selection(self, task: object, trace_id: str) -> bool:
+class _FailStockSelectionHost(_Host):
+    def _execute_stock_selection(self, task: object, trace_id: str) -> bool:
+        if isinstance(task, DataUpdateTask):
             task.error_message = "selection failed"
-            return False
+        return False
 
-    registry = SchedulerTaskRegistry(host=_FailHost())
+
+def test_task_registry_business_handler_raises_when_execute_returns_false() -> None:
+    registry = SchedulerTaskRegistry(host=_FailStockSelectionHost())
     handlers = registry.build_task_handlers()
-    task = SimpleNamespace(error_message=None)
+    task = DataUpdateTask(task_id="stock-selection-fail", task_type=DataUpdateTaskType.STOCK_SELECTION)
     context = SimpleNamespace(metadata={"trace_id": "trace-1"})
 
     with pytest.raises(RuntimeError, match="selection failed"):

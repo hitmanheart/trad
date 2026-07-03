@@ -578,7 +578,8 @@ def _assert_stable_label_domain_delta(
     experiment_code: str,
     expected_label_family: str,
 ) -> None:
-    overrides = dict(captured["label_spec_overrides_by_trader"] or {})
+    raw_overrides = captured.get("label_spec_overrides_by_trader")
+    overrides = dict(raw_overrides) if isinstance(raw_overrides, dict) else {}
     assert list(overrides.keys()) == ["stable"]
     assert overrides["stable"]["label_family"] == expected_label_family
     assert out["inputs"]["retrain_paired_control_role"] == "stable_label_only_delta"

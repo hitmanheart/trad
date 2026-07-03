@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import pandas as pd
 
@@ -121,16 +121,37 @@ def _to_float_or_none(value: object) -> float | None:
     try:
         if value is None:
             return None
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return None
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _to_int_or_default(value: object, default: int = 0) -> int:
+    try:
+        if value is None:
+            return int(default)
+        if not isinstance(value, (str, bytes, bytearray, SupportsIndex)):
+            return int(default)
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
 
 
 def _read_plan_generated_at_for_status(path: Path) -> str:
     payload = _try_read_json_dict(path)
     if not isinstance(payload, dict):
         return "生成时间缺失"
-    plan_metadata = payload.get("plan_metadata") if isinstance(payload.get("plan_metadata"), dict) else {}
+    plan_metadata = _dict_or_empty(payload.get("plan_metadata"))
     generated_at = str(plan_metadata.get("generated_at") or "").strip()
     return generated_at or "生成时间缺失"
 
@@ -469,17 +490,13 @@ def _build_distribution_plan_adjustment_readout(
         }
 
     adjustment_raw = payload.get("distribution_plan_adjustment")
-    adjustment = adjustment_raw if isinstance(adjustment_raw, dict) else {}
-    diff_summary = adjustment.get("diff_summary") if isinstance(adjustment.get("diff_summary"), dict) else {}
-    blocked_rows = diff_summary.get("blocked_buy_rows") if isinstance(diff_summary.get("blocked_buy_rows"), list) else []
-    reduced_rows = diff_summary.get("reduced_held_rows") if isinstance(diff_summary.get("reduced_held_rows"), list) else []
-    removed_order_symbols = (
-        diff_summary.get("removed_order_symbols")
-        if isinstance(diff_summary.get("removed_order_symbols"), list)
-        else []
-    )
-    reason_summary = adjustment.get("reason_summary") if isinstance(adjustment.get("reason_summary"), list) else []
-    plan_paths = payload.get("plan_paths") if isinstance(payload.get("plan_paths"), dict) else {}
+    adjustment = _dict_or_empty(adjustment_raw)
+    diff_summary = _dict_or_empty(adjustment.get("diff_summary"))
+    blocked_rows = _list_or_empty(diff_summary.get("blocked_buy_rows"))
+    reduced_rows = _list_or_empty(diff_summary.get("reduced_held_rows"))
+    removed_order_symbols = _list_or_empty(diff_summary.get("removed_order_symbols"))
+    reason_summary = _list_or_empty(adjustment.get("reason_summary"))
+    plan_paths = _dict_or_empty(payload.get("plan_paths"))
     status = str(adjustment.get("adjustment_status") or payload.get("status") or "unknown").strip()
     usage_boundary = str(adjustment.get("usage_boundary") or payload.get("usage_boundary") or "research_only").strip()
     status_label_map = {
@@ -495,8 +512,8 @@ def _build_distribution_plan_adjustment_readout(
         "status": status,
         "status_label": status_label_map.get(status, status or "未知"),
         "status_reason": "；".join(str(item) for item in reason_summary if str(item).strip()) or "无额外原因摘要",
-        "adjusted_count": int(len(adjustment.get("adjusted_symbols") or [])),
-        "blocked_count": int(len(adjustment.get("blocked_symbols") or [])),
+        "adjusted_count": int(len(_list_or_empty(adjustment.get("adjusted_symbols")))),
+        "blocked_count": int(len(_list_or_empty(adjustment.get("blocked_symbols")))),
         "reduced_held_count": int(len(reduced_rows)),
         "removed_order_count": int(len(removed_order_symbols)),
         "generated_at": str(adjustment.get("generated_at") or payload.get("generated_at") or "生成时间缺失"),
@@ -537,21 +554,13 @@ def _build_distribution_t_track_formal_pre_review_readout(
             "status_reason": f"当前这张手动入口预检卡属于 {as_of_date}，不是 {plan_date}，今天不拿它做手动补跑判断。",
         }
 
-    review_summary = payload.get("review_summary") if isinstance(payload.get("review_summary"), dict) else {}
-    readiness_checks = payload.get("readiness_checks") if isinstance(payload.get("readiness_checks"), dict) else {}
-    candidate_preview = (
-        readiness_checks.get("formal_candidate_preview")
-        if isinstance(readiness_checks.get("formal_candidate_preview"), dict)
-        else {}
-    )
-    active_preview = (
-        readiness_checks.get("formal_active_preview")
-        if isinstance(readiness_checks.get("formal_active_preview"), dict)
-        else {}
-    )
+    review_summary = _dict_or_empty(payload.get("review_summary"))
+    readiness_checks = _dict_or_empty(payload.get("readiness_checks"))
+    candidate_preview = _dict_or_empty(readiness_checks.get("formal_candidate_preview"))
+    active_preview = _dict_or_empty(readiness_checks.get("formal_active_preview"))
     blocking_reasons = [
         str(item).strip()
-        for item in (review_summary.get("blocking_reasons") if isinstance(review_summary.get("blocking_reasons"), list) else [])
+        for item in _list_or_empty(review_summary.get("blocking_reasons"))
         if str(item).strip()
     ]
     return {
@@ -576,17 +585,17 @@ def _build_distribution_t_track_formal_pre_review_readout(
 
 def _load_current_holdings_readout() -> dict[str, Any]:
     snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
-    snap = _try_read_json_dict(snap_path) or {}
+    snap = _dict_or_empty(_try_read_json_dict(snap_path))
     status = str(snap.get("status") or "missing").strip().lower()
-    positions = snap.get("positions") if isinstance(snap.get("positions"), dict) else {}
+    positions = _dict_or_empty(snap.get("positions"))
     name_map = _load_stock_name_map_for_ui()
 
     rows: list[dict[str, Any]] = []
     for symbol, payload in positions.items():
         if not isinstance(payload, dict):
             continue
-        seat_holdings = payload.get("seat_holdings") if isinstance(payload.get("seat_holdings"), list) else []
-        primary = seat_holdings[0] if seat_holdings and isinstance(seat_holdings[0], dict) else {}
+        seat_holdings = _list_or_empty(payload.get("seat_holdings"))
+        primary = _dict_or_empty(seat_holdings[0]) if seat_holdings else {}
         rows.append(
             {
                 "symbol": str(symbol or "").strip(),
@@ -613,15 +622,11 @@ def _load_current_holdings_readout() -> dict[str, Any]:
 
 def _load_account_snapshot_summary_readout() -> dict[str, Any]:
     snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
-    snap = _try_read_json_dict(snap_path) or {}
+    snap = _dict_or_empty(_try_read_json_dict(snap_path))
     status = str(snap.get("status") or "missing").strip().lower()
-    positions = snap.get("positions") if isinstance(snap.get("positions"), dict) else {}
-    evidence = snap.get("evidence") if isinstance(snap.get("evidence"), dict) else {}
-    seat_symbols = (
-        evidence.get("seat_holdings_symbols")
-        if isinstance(evidence.get("seat_holdings_symbols"), list)
-        else []
-    )
+    positions = _dict_or_empty(snap.get("positions"))
+    evidence = _dict_or_empty(snap.get("evidence"))
+    seat_symbols = _list_or_empty(evidence.get("seat_holdings_symbols"))
 
     try:
         cash_value = float(snap.get("cash") or 0.0)
@@ -665,9 +670,9 @@ def _load_account_snapshot_summary_readout() -> dict[str, Any]:
 
 
 def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, Any]]:
-    trading_plan = full_plan.get("trading_plan") if isinstance(full_plan.get("trading_plan"), dict) else {}
-    signals = full_plan.get("signals") if isinstance(full_plan.get("signals"), list) else []
-    orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+    trading_plan = _dict_or_empty(full_plan.get("trading_plan"))
+    signals = _list_or_empty(full_plan.get("signals"))
+    orders = _list_or_empty(trading_plan.get("orders"))
     name_map = _load_stock_name_map_for_ui()
 
     signal_map: dict[str, dict[str, Any]] = {}
@@ -691,8 +696,8 @@ def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, 
     symbols = sorted(set(signal_map.keys()) | set(order_map.keys()))
     rows: list[dict[str, Any]] = []
     for symbol in symbols:
-        signal = signal_map.get(symbol) if isinstance(signal_map.get(symbol), dict) else {}
-        order = order_map.get(symbol) if isinstance(order_map.get(symbol), dict) else {}
+        signal = _dict_or_empty(signal_map.get(symbol))
+        order = _dict_or_empty(order_map.get(symbol))
         action = _humanize_plan_action(order.get("action_type") or order.get("action"))
         if action == "待定":
             action = _infer_signal_action_for_display(signal)
@@ -749,9 +754,9 @@ def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, 
 
 
 def _build_executable_order_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, Any]]:
-    trading_plan = full_plan.get("trading_plan") if isinstance(full_plan.get("trading_plan"), dict) else {}
-    signals = full_plan.get("signals") if isinstance(full_plan.get("signals"), list) else []
-    orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+    trading_plan = _dict_or_empty(full_plan.get("trading_plan"))
+    signals = _list_or_empty(full_plan.get("signals"))
+    orders = _list_or_empty(trading_plan.get("orders"))
     name_map = _load_stock_name_map_for_ui()
     signal_map: dict[str, dict[str, Any]] = {}
     for row in signals:
@@ -768,7 +773,7 @@ def _build_executable_order_summary_rows(full_plan: dict[str, Any]) -> list[dict
         symbol = str(order.get("symbol") or "").strip()
         if not symbol:
             continue
-        signal = signal_map.get(symbol) if isinstance(signal_map.get(symbol), dict) else {}
+        signal = _dict_or_empty(signal_map.get(symbol))
         rows.append(
             {
                 "symbol": symbol,
@@ -801,9 +806,9 @@ def _build_same_day_plan_file_row(
     raw_plan: dict[str, Any],
 ) -> dict[str, Any]:
     desc = describe_workflow_plan_file(file_name)
-    plan_metadata = raw_plan.get("plan_metadata") if isinstance(raw_plan.get("plan_metadata"), dict) else {}
-    signals = raw_plan.get("signals") if isinstance(raw_plan.get("signals"), list) else []
-    trading_plan = raw_plan.get("trading_plan") if isinstance(raw_plan.get("trading_plan"), dict) else {}
+    plan_metadata = _dict_or_empty(raw_plan.get("plan_metadata"))
+    signals = _list_or_empty(raw_plan.get("signals"))
+    trading_plan = _dict_or_empty(raw_plan.get("trading_plan"))
     positive_signal_count = 0
     for row in signals:
         if not isinstance(row, dict):
@@ -811,7 +816,7 @@ def _build_same_day_plan_file_row(
         target_position = _to_float_or_none(row.get("target_position"))
         if target_position is not None and target_position > 0.0:
             positive_signal_count += 1
-    orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+    orders = _list_or_empty(trading_plan.get("orders"))
     return {
         "date": str(plan_date),
         "role": str(desc.get("role") or ""),
@@ -833,7 +838,7 @@ def _build_same_day_plan_file_row(
 def _build_signal_target_map(raw_plan: dict[str, Any] | None) -> dict[str, float]:
     if not isinstance(raw_plan, dict):
         return {}
-    signals = raw_plan.get("signals") if isinstance(raw_plan.get("signals"), list) else []
+    signals = _list_or_empty(raw_plan.get("signals"))
     out: dict[str, float] = {}
     for row in signals:
         if not isinstance(row, dict):
@@ -927,10 +932,9 @@ def _build_same_day_workflow_plan_compare_readout(
 
     file_rows.sort(
         key=lambda item: (
-            int(
-                describe_workflow_plan_file(str(item.get("file_name") or "")).get("sort_priority")
-                if describe_workflow_plan_file(str(item.get("file_name") or "")).get("sort_priority") is not None
-                else 99
+            _to_int_or_default(
+                describe_workflow_plan_file(str(item.get("file_name") or "")).get("sort_priority"),
+                99,
             ),
             str(item.get("file_name") or ""),
         )
@@ -938,20 +942,12 @@ def _build_same_day_workflow_plan_compare_readout(
 
     diff_rows: list[dict[str, Any]] = []
     seen_keys: set[tuple[str, str]] = set()
-    adjustment = (
-        adjustment_payload.get("distribution_plan_adjustment")
-        if isinstance(adjustment_payload, dict)
-        and isinstance(adjustment_payload.get("distribution_plan_adjustment"), dict)
-        else {}
-    )
-    diff_summary = adjustment.get("diff_summary") if isinstance(adjustment.get("diff_summary"), dict) else {}
-    blocked_rows = diff_summary.get("blocked_buy_rows") if isinstance(diff_summary.get("blocked_buy_rows"), list) else []
-    reduced_rows = diff_summary.get("reduced_held_rows") if isinstance(diff_summary.get("reduced_held_rows"), list) else []
-    removed_order_symbols = (
-        diff_summary.get("removed_order_symbols")
-        if isinstance(diff_summary.get("removed_order_symbols"), list)
-        else []
-    )
+    adjustment_payload_dict = _dict_or_empty(adjustment_payload)
+    adjustment = _dict_or_empty(adjustment_payload_dict.get("distribution_plan_adjustment"))
+    diff_summary = _dict_or_empty(adjustment.get("diff_summary"))
+    blocked_rows = _list_or_empty(diff_summary.get("blocked_buy_rows"))
+    reduced_rows = _list_or_empty(diff_summary.get("reduced_held_rows"))
+    removed_order_symbols = _list_or_empty(diff_summary.get("removed_order_symbols"))
     covered_symbols: set[str] = set()
 
     for row in blocked_rows:

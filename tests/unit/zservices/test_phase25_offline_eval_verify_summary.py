@@ -7,17 +7,59 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
+
 from zservices.trading.trading_plan_generation_service import (
+    TradingPlanGenerationConfig,
     load_team_offline_eval_verify_summary,
 )
 
 
-class _Cfg:
-    def __init__(self, report_path: Path, *, horizon: int = 60) -> None:
-        self.offline_eval_report_path = str(report_path)
-        self.offline_eval_horizon = int(horizon)
+def _cfg(report_path: Path, *, horizon: int = 60) -> TradingPlanGenerationConfig:
+    return TradingPlanGenerationConfig(
+        offline_eval_report_path=str(report_path),
+        offline_eval_horizon=int(horizon),
+    )
+
+
+def _dict_value(payload: Mapping[str, object], key: str) -> dict[str, object]:
+    value = payload.get(key)
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): v for k, v in value.items()}
+
+
+def _trader_item(out: Mapping[str, object], trader_type: str) -> dict[str, object]:
+    return _dict_value(_dict_value(out, "by_trader"), trader_type)
+
+
+def _readout(item: Mapping[str, object]) -> dict[str, object]:
+    return _dict_value(item, "business_readout")
+
+
+def _snapshot(item: Mapping[str, object]) -> dict[str, object]:
+    return _dict_value(item, "evidence_snapshot")
+
+
+def _note(item: Mapping[str, object]) -> str:
+    return str(_readout(item).get("note") or "")
+
+
+def _float_value(payload: Mapping[str, object], key: str) -> float:
+    value = payload.get(key)
+    if isinstance(value, (int, float, str)):
+        return float(value)
+    return 0.0
+
+
+def _int_value(payload: Mapping[str, object], key: str) -> int:
+    value = payload.get(key)
+    if isinstance(value, (int, str)):
+        return int(value)
+    return 0
 
 
 def _write_report(path: Path, *, total_return: float | None, eq_return: float | None, success: bool = True, reason: str = "", max_drawdown: float | None = None, turnover: float | None = None, sharpe_ratio: float | None = None, win_rate: float | None = None, profit_factor: float | None = None, held_add_compare_preview: list[dict[str, object]] | None = None) -> None:
@@ -119,10 +161,10 @@ def test_offline_eval_verify_summary_emits_formal_profitability_metrics_for_core
             profit_factor=1.42,
         )
 
-        out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={trader_type: {}})
-        item = (out.get("by_trader") or {}).get(trader_type) or {}
+        out = load_team_offline_eval_verify_summary(cfg=_cfg(report), per_trader_diag={trader_type: {}})
+        item = _trader_item(out, trader_type)
         assert item.get("decision") == "pass", trader_type
-        readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}
+        readout = _readout(item)
         assert str(readout.get("headline") or "") == f"{trader_label} 在 60 交易日窗口内暂时跑赢 equal_weight", trader_type
         note = str(readout.get("note") or "")
         assert "sharpe=1.15" in note, trader_type
@@ -130,13 +172,13 @@ def test_offline_eval_verify_summary_emits_formal_profitability_metrics_for_core
         assert "profit_factor=1.42" in note, trader_type
         assert "C2结论=" not in note, trader_type
         assert "C2对照=" not in note, trader_type
-        snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
+        snap = _snapshot(item)
         assert snap.get("preferred_horizon") == 60, trader_type
         assert snap.get("window_end") == "2026-03-07", trader_type
-        assert abs(float(snap.get("delta_vs_equal_weight") or 0.0) - 0.05) < 1e-12, trader_type
-        assert abs(float(snap.get("sharpe_ratio") or 0.0) - 1.15) < 1e-12, trader_type
-        assert abs(float(snap.get("win_rate") or 0.0) - 0.57) < 1e-12, trader_type
-        assert abs(float(snap.get("profit_factor") or 0.0) - 1.42) < 1e-12, trader_type
+        assert abs(_float_value(snap, "delta_vs_equal_weight") - 0.05) < 1e-12, trader_type
+        assert abs(_float_value(snap, "sharpe_ratio") - 1.15) < 1e-12, trader_type
+        assert abs(_float_value(snap, "win_rate") - 0.57) < 1e-12, trader_type
+        assert abs(_float_value(snap, "profit_factor") - 1.42) < 1e-12, trader_type
         assert snap.get("c2_eval_scope") is None, trader_type
 
 
@@ -156,7 +198,7 @@ def test_offline_eval_verify_summary_attaches_bucket_contract_identity_to_note_a
     )
 
     out = load_team_offline_eval_verify_summary(
-        cfg=_Cfg(report),
+        cfg=_cfg(report),
         per_trader_diag={
             "stable": {
                 "learned_fields_summary": {
@@ -166,13 +208,13 @@ def test_offline_eval_verify_summary_attaches_bucket_contract_identity_to_note_a
             }
         },
     )
-    item = (out.get("by_trader") or {}).get("stable") or {}
-    readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}
+    item = _trader_item(out, "stable")
+    readout = _readout(item)
     note = str(readout.get("note") or "")
     assert "动作桶=5档（stable_b5_default）" in note
-    snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
+    snap = _snapshot(item)
     assert bool(snap.get("bucket_contract_found")) is True
-    assert int(snap.get("seat_target_bucket_count") or 0) == 5
+    assert _int_value(snap, "seat_target_bucket_count") == 5
     assert str(snap.get("bucket_experiment_label") or "") == "stable_b5_default"
     assert str(snap.get("bucket_contract_summary_line") or "") == "动作桶=5档（stable_b5_default）"
     assert str(snap.get("d1_v2_gate_decision") or "") == "default_bucket_keep"
@@ -196,7 +238,7 @@ def test_offline_eval_verify_summary_attaches_action_space_identity_to_note_and_
     )
 
     out = load_team_offline_eval_verify_summary(
-        cfg=_Cfg(report),
+        cfg=_cfg(report),
         per_trader_diag={
             "trend": {
                 "learned_fields_summary": {
@@ -208,11 +250,11 @@ def test_offline_eval_verify_summary_attaches_action_space_identity_to_note_and_
             }
         },
     )
-    item = (out.get("by_trader") or {}).get("trend") or {}
-    readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}
+    item = _trader_item(out, "trend")
+    readout = _readout(item)
     note = str(readout.get("note") or "")
     assert "动作空间=连续目标仓位(v1)" in note
-    snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
+    snap = _snapshot(item)
     assert bool(snap.get("action_space_found")) is True
     assert str(snap.get("action_space_family") or "") == "continuous_target_position"
     assert str(snap.get("action_space_version") or "") == "v1"
@@ -236,7 +278,7 @@ def test_offline_eval_verify_summary_attaches_optimization_context_to_note_and_s
     )
 
     out = load_team_offline_eval_verify_summary(
-        cfg=_Cfg(report),
+        cfg=_cfg(report),
         per_trader_diag={
             "stable": {
                 "learned_fields_summary": {
@@ -248,11 +290,11 @@ def test_offline_eval_verify_summary_attaches_optimization_context_to_note_and_s
             }
         },
     )
-    item = (out.get("by_trader") or {}).get("stable") or {}
-    readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}
+    item = _trader_item(out, "stable")
+    readout = _readout(item)
     note = str(readout.get("note") or "")
     assert "优化类型=算法调优｜优化包=stable_algo_tune_v1｜对照基线=rl_stable_baseline_001" in note
-    snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
+    snap = _snapshot(item)
     assert bool(snap.get("optimization_context_found")) is True
     assert str(snap.get("optimization_lane") or "") == "algo_tune"
     assert str(snap.get("optimization_pack_id") or "") == "stable_algo_tune_v1"
@@ -276,7 +318,7 @@ def test_offline_eval_verify_summary_emits_d1_v2_stop_note_for_finer_bucket_with
     )
 
     out = load_team_offline_eval_verify_summary(
-        cfg=_Cfg(report),
+        cfg=_cfg(report),
         per_trader_diag={
             "trend": {
                 "learned_fields_summary": {
@@ -286,18 +328,18 @@ def test_offline_eval_verify_summary_emits_d1_v2_stop_note_for_finer_bucket_with
             }
         },
     )
-    item = (out.get("by_trader") or {}).get("trend") or {}
-    readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}
+    item = _trader_item(out, "trend")
+    readout = _readout(item)
     note = str(readout.get("note") or "")
     assert "动作桶=7档（trend_b7_trader_like）" in note
     assert "D1-V2结论=7档（trend_b7_trader_like） 当前未证明更值钱，不建议继续长期细桶，可转 D2 评估" in note
-    snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
+    snap = _snapshot(item)
     assert bool(snap.get("d1_v2_gate_found")) is True
     assert str(snap.get("d1_v2_gate_decision") or "") == "finer_bucket_stop_and_consider_d2"
     assert "不建议继续长期细桶，可转 D2 评估" in str(snap.get("d1_v2_gate_summary_line") or "")
 
 
-def test_offline_eval_verify_summary_emits_pass_decision_for_explorer(tmp_path: Path, monkeypatch) -> None:
+def test_offline_eval_verify_summary_emits_pass_decision_for_explorer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -349,31 +391,32 @@ def test_offline_eval_verify_summary_emits_pass_decision_for_explorer(tmp_path: 
         ],
     )
 
-    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
-    item = (out.get("by_trader") or {}).get("explorer") or {}
+    out = load_team_offline_eval_verify_summary(cfg=_cfg(report), per_trader_diag={"explorer": {}})
+    item = _trader_item(out, "explorer")
     assert item.get("decision") == "pass"
-    assert ((item.get("business_readout") or {}).get("headline") or "") == "探索席位 在 60 交易日窗口内暂时跑赢 equal_weight，可继续推进 held_add 准入评估"
-    snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
+    readout = _readout(item)
+    assert (readout.get("headline") or "") == "探索席位 在 60 交易日窗口内暂时跑赢 equal_weight，可继续推进 held_add 准入评估"
+    snap = _snapshot(item)
     assert snap.get("preferred_horizon") == 60
     assert snap.get("window_end") == "2026-03-07"
-    assert abs(float(snap.get("delta_vs_equal_weight") or 0.0) - 0.05) < 1e-12
-    assert abs(float(snap.get("max_drawdown") or 0.0) - (-0.08)) < 1e-12
-    assert abs(float(snap.get("turnover") or 0.0) - 0.35) < 1e-12
-    assert abs(float(snap.get("sharpe_ratio") or 0.0) - 1.25) < 1e-12
-    assert abs(float(snap.get("win_rate") or 0.0) - 0.60) < 1e-12
-    assert abs(float(snap.get("profit_factor") or 0.0) - 1.70) < 1e-12
-    note = str((item.get("business_readout") or {}).get("note") or "")
+    assert abs(_float_value(snap, "delta_vs_equal_weight") - 0.05) < 1e-12
+    assert abs(_float_value(snap, "max_drawdown") - (-0.08)) < 1e-12
+    assert abs(_float_value(snap, "turnover") - 0.35) < 1e-12
+    assert abs(_float_value(snap, "sharpe_ratio") - 1.25) < 1e-12
+    assert abs(_float_value(snap, "win_rate") - 0.60) < 1e-12
+    assert abs(_float_value(snap, "profit_factor") - 1.70) < 1e-12
+    note = str(readout.get("note") or "")
     assert "sharpe=1.25" in note
     assert "win_rate=60.0%" in note
     assert "profit_factor=1.70" in note
     assert "实验对照=000004.SZ：基线继续观察/0.0%，实验保守加仓/5.0%，差值=+5.0%" in note
     assert snap.get("c2_eval_scope") == "held_add_gate"
-    note = str((item.get("business_readout") or {}).get("note") or "")
+    note = str(readout.get("note") or "")
     assert "C2结论=当前可继续观察，不建议立即补 held_add" in note
     assert "C2样本(项目级)=5/3" in note
 
 
-def test_offline_eval_verify_summary_emits_c2_defer_for_explorer_when_compare_incomplete(tmp_path: Path, monkeypatch) -> None:
+def test_offline_eval_verify_summary_emits_c2_defer_for_explorer_when_compare_incomplete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -420,27 +463,28 @@ def test_offline_eval_verify_summary_emits_c2_defer_for_explorer_when_compare_in
     report = tmp_path / "offline_eval.json"
     _write_report(report, total_return=0.07, eq_return=0.02, success=True, max_drawdown=-0.08, turnover=0.35)
 
-    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
-    item = (out.get("by_trader") or {}).get("explorer") or {}
-    snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
+    out = load_team_offline_eval_verify_summary(cfg=_cfg(report), per_trader_diag={"explorer": {}})
+    item = _trader_item(out, "explorer")
+    snap = _snapshot(item)
     assert snap.get("preferred_horizon") == 60
     assert snap.get("window_end") == "2026-03-07"
-    assert abs(float(snap.get("delta_vs_equal_weight") or 0.0) - 0.05) < 1e-12
-    assert "C2结论=当前可继续观察，不建议立即补 held_add" in str((item.get("business_readout") or {}).get("note") or "")
+    assert abs(_float_value(snap, "delta_vs_equal_weight") - 0.05) < 1e-12
+    assert "C2结论=当前可继续观察，不建议立即补 held_add" in _note(item)
 
 
 def test_offline_eval_verify_summary_emits_defer_decision_for_explorer_when_underperforming(tmp_path: Path) -> None:
     report = tmp_path / "offline_eval.json"
     _write_report(report, total_return=0.01, eq_return=0.03, success=True, max_drawdown=-0.05, turnover=0.12)
 
-    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
-    item = (out.get("by_trader") or {}).get("explorer") or {}
+    out = load_team_offline_eval_verify_summary(cfg=_cfg(report), per_trader_diag={"explorer": {}})
+    item = _trader_item(out, "explorer")
     assert item.get("decision") == "defer"
-    assert ((item.get("business_readout") or {}).get("headline") or "") == "探索席位 在 60 交易日窗口内仍未跑赢 equal_weight，当前不建议立即补 held_add"
-    snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
+    readout = _readout(item)
+    assert (readout.get("headline") or "") == "探索席位 在 60 交易日窗口内仍未跑赢 equal_weight，当前不建议立即补 held_add"
+    snap = _snapshot(item)
     assert snap.get("preferred_horizon") == 60
     assert snap.get("window_end") == "2026-03-07"
-    assert abs(float(snap.get("delta_vs_equal_weight") or 0.0) - (-0.02)) < 1e-12
+    assert abs(_float_value(snap, "delta_vs_equal_weight") - (-0.02)) < 1e-12
     assert snap.get("c2_eval_scope") == "held_add_gate"
 
 
@@ -448,17 +492,17 @@ def test_offline_eval_verify_summary_emits_fail_decision_for_explorer_when_empty
     report = tmp_path / "offline_eval.json"
     _write_report(report, total_return=None, eq_return=0.02, success=False, reason="empty_universe", max_drawdown=None, turnover=None)
 
-    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
-    item = (out.get("by_trader") or {}).get("explorer") or {}
+    out = load_team_offline_eval_verify_summary(cfg=_cfg(report), per_trader_diag={"explorer": {}})
+    item = _trader_item(out, "explorer")
     assert item.get("decision") == "fail"
-    readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}
+    readout = _readout(item)
     assert readout.get("headline") == "探索席位 当前先卡在本地数据覆盖，当前不建议补 held_add"
     assert "empty_universe" in str(readout.get("claim_boundary") or "")
-    snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
+    snap = _snapshot(item)
     assert snap.get("c2_eval_scope") == "held_add_gate"
 
 
-def test_offline_eval_verify_summary_emits_c2_pass_for_explorer_when_risk_compare_ready(tmp_path: Path, monkeypatch) -> None:
+def test_offline_eval_verify_summary_emits_c2_pass_for_explorer_when_risk_compare_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -504,16 +548,16 @@ def test_offline_eval_verify_summary_emits_c2_pass_for_explorer_when_risk_compar
     report = tmp_path / "offline_eval.json"
     _write_report(report, total_return=0.07, eq_return=0.02, success=True, max_drawdown=-0.08, turnover=0.35)
 
-    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
-    item = (out.get("by_trader") or {}).get("explorer") or {}
-    note = str((item.get("business_readout") or {}).get("note") or "")
+    out = load_team_offline_eval_verify_summary(cfg=_cfg(report), per_trader_diag={"explorer": {}})
+    item = _trader_item(out, "explorer")
+    note = _note(item)
     assert "C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%" in note
     assert "C2结论=可进入最小 held_add 实验" in note
 
 
 
 
-def test_offline_eval_verify_summary_prefers_formal_c2_gate_headline_over_local_recompute(tmp_path: Path, monkeypatch) -> None:
+def test_offline_eval_verify_summary_prefers_formal_c2_gate_headline_over_local_recompute(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -557,13 +601,13 @@ def test_offline_eval_verify_summary_prefers_formal_c2_gate_headline_over_local_
     report = tmp_path / "offline_eval.json"
     _write_report(report, total_return=0.07, eq_return=0.02, success=True, max_drawdown=-0.08, turnover=0.35)
 
-    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
-    item = (out.get("by_trader") or {}).get("explorer") or {}
-    note = str((item.get("business_readout") or {}).get("note") or "")
+    out = load_team_offline_eval_verify_summary(cfg=_cfg(report), per_trader_diag={"explorer": {}})
+    item = _trader_item(out, "explorer")
+    note = _note(item)
     assert "C2结论=正式 gate 结论优先" in note
 
 
-def test_offline_eval_verify_summary_emits_trend_formal_c2_note_when_gate_present(tmp_path: Path, monkeypatch) -> None:
+def test_offline_eval_verify_summary_emits_trend_formal_c2_note_when_gate_present(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -618,17 +662,17 @@ def test_offline_eval_verify_summary_emits_trend_formal_c2_note_when_gate_presen
         profit_factor=1.42,
     )
 
-    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"trend": {}})
-    item = (out.get("by_trader") or {}).get("trend") or {}
-    note = str((item.get("business_readout") or {}).get("note") or "")
+    out = load_team_offline_eval_verify_summary(cfg=_cfg(report), per_trader_diag={"trend": {}})
+    item = _trader_item(out, "trend")
+    note = _note(item)
     assert "C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%" in note
     assert "C2结论=可进入最小 held_add 实验" in note
-    snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
+    snap = _snapshot(item)
     assert snap.get("c2_eval_scope") == "held_add_gate"
 
 
 
-def test_offline_eval_verify_summary_emits_project_compare_note_for_opportunistic_when_not_ready(tmp_path: Path, monkeypatch) -> None:
+def test_offline_eval_verify_summary_emits_project_compare_note_for_opportunistic_when_not_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -689,15 +733,15 @@ def test_offline_eval_verify_summary_emits_project_compare_note_for_opportunisti
         profit_factor=1.36,
     )
 
-    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"opportunistic": {}})
-    item = (out.get("by_trader") or {}).get("opportunistic") or {}
-    note = str((item.get("business_readout") or {}).get("note") or "")
+    out = load_team_offline_eval_verify_summary(cfg=_cfg(report), per_trader_diag={"opportunistic": {}})
+    item = _trader_item(out, "opportunistic")
+    note = _note(item)
     assert "C2结论=当前可继续观察，不建议立即补 held_add" in note
     assert "C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%" in note
     assert "C2多窗=多窗口对照仍不足：完整窗口 1/3" in note
 
 
-def test_offline_eval_verify_summary_emits_c2_pass_note_for_opportunistic_when_gate_present(tmp_path: Path, monkeypatch) -> None:
+def test_offline_eval_verify_summary_emits_c2_pass_note_for_opportunistic_when_gate_present(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -752,15 +796,15 @@ def test_offline_eval_verify_summary_emits_c2_pass_note_for_opportunistic_when_g
         profit_factor=1.36,
     )
 
-    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"opportunistic": {}})
-    item = (out.get("by_trader") or {}).get("opportunistic") or {}
-    note = str((item.get("business_readout") or {}).get("note") or "")
+    out = load_team_offline_eval_verify_summary(cfg=_cfg(report), per_trader_diag={"opportunistic": {}})
+    item = _trader_item(out, "opportunistic")
+    note = _note(item)
     assert "C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%" in note
     assert "C2结论=可进入最小 held_add 实验" in note
-    snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
+    snap = _snapshot(item)
     assert snap.get("c2_eval_scope") == "held_add_gate"
 
-def test_offline_eval_verify_summary_downgrades_pass_when_window_end_missing(tmp_path: Path, monkeypatch) -> None:
+def test_offline_eval_verify_summary_downgrades_pass_when_window_end_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     report = tmp_path / "offline_eval.json"
     payload = {
@@ -791,10 +835,10 @@ def test_offline_eval_verify_summary_downgrades_pass_when_window_end_missing(tmp
     }
     report.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
-    item = (out.get("by_trader") or {}).get("explorer") or {}
+    out = load_team_offline_eval_verify_summary(cfg=_cfg(report), per_trader_diag={"explorer": {}})
+    item = _trader_item(out, "explorer")
     assert item.get("decision") == "defer"
-    readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}
+    readout = _readout(item)
     assert readout.get("headline") == "探索席位 当前证据窗口信息还不完整，先继续观察"
     assert readout.get("claim_boundary") == "当前缺少完整 window_end 或收益差摘要，不能宣称已通过赚钱验收"
     assert readout.get("next_focus") == "先补齐 window_end 与 delta_vs_equal_weight，再决定是否继续推进"

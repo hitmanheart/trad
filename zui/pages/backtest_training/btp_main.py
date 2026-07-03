@@ -32,7 +32,10 @@ class BacktestTrainingPage(UnifiedBaseManager):
         Args:
             config_manager: Configuration manager instance
         """
-        super().__init__("backtest_training_page", config_manager or unified_config_manager)
+        super().__init__(
+            "backtest_training_page",
+            config_manager=config_manager or unified_config_manager,
+        )
 
         # Initialize component renderers
         self.strategy_config_renderer = StrategyConfigRenderer(self.logger)

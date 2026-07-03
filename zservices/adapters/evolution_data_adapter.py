@@ -6,8 +6,9 @@ This module provides an adapter for evolution data operations, including
 performance data retrieval, fitness trend analysis, and data refresh management.
 """
 
+from dataclasses import asdict
 from datetime import datetime, timedelta
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import pandas as pd
 
@@ -72,7 +73,7 @@ class EvolutionDataAdapter:
             cache_ttl_seconds: Cache time-to-live in seconds
         """
         self.evolution_monitor = evolution_monitor
-        self.refresh_manager = refresh_manager or get_unified_refresh_manager()
+        self.refresh_manager = refresh_manager or cast(_RefreshManager, get_unified_refresh_manager())
         self._cache_ttl = timedelta(seconds=cache_ttl_seconds)
         self._cache: dict[str, Any] = {}
         self._cache_timestamps: dict[str, datetime] = {}
@@ -136,7 +137,8 @@ class EvolutionDataAdapter:
 
             kpis: list[EvolutionTribeKPI] = []
             for row in kpi_df.to_dict(orient="records"):
-                kpis.append(EvolutionTribeKPI(**row))
+                row_data = {str(key): value for key, value in row.items()}
+                kpis.append(EvolutionTribeKPI(**row_data))
             return kpis
         except (AttributeError, TypeError, ValueError) as e:
             self.logger.error("Failed to get tribe KPIs: %s", e)
@@ -223,7 +225,7 @@ class EvolutionDataAdapter:
 
             # Convert to DataFrame
             if records:
-                df = pd.DataFrame([record.dict() for record in records])
+                df = pd.DataFrame([asdict(record) for record in records])
             else:
                 df = pd.DataFrame()
 
@@ -462,7 +464,7 @@ class EvolutionDataAdapter:
                     if not isinstance(rec, dict):
                         continue
                     trader_id = str(rec.get("strategy_name") or f"{tt}_{idx}")
-                    merged = dict(rec)
+                    merged = {str(key): value for key, value in rec.items()}
                     merged.setdefault("generation", gen)
                     merged.setdefault("trader_type", tt)
                     out[f"{tt}:{trader_id}:{idx}"] = merged

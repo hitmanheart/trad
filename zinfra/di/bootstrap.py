@@ -14,6 +14,7 @@ class _ContainerBootstrapState:
 
 
 _CONTAINER_BOOTSTRAP_STATE = _ContainerBootstrapState()
+_container_cache = _CONTAINER_BOOTSTRAP_STATE.cache
 
 
 def bootstrap_container() -> Container:

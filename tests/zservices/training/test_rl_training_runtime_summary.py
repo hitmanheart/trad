@@ -6,6 +6,9 @@ Role: evidence-summary and report-facing coverage for trader RL training runtime
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 # ruff: noqa: F403,F405
 from tests.zservices.rl_training_runtime_test_support import *
 
@@ -629,4 +632,5 @@ def test_summarize_training_evidence_surfaces_quality_gate_reasons(tmp_path: Pat
         cache={},
     )
 
+    assert isinstance(out, dict)
     assert list(out.get("quality_gate_reasons") or []) == ["profitability_below_min", "win_rate_below_min"]

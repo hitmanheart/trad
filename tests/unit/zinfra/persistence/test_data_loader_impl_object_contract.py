@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 from datetime import datetime
+from typing import Protocol, cast
 
 import pandas as pd
 
@@ -34,6 +35,10 @@ class _MarketDataSource:
         ]
 
 
+class _DataLoaderWithMarketDataSource(Protocol):
+    _data_source: _MarketDataSource
+
+
 def test_data_loader_impl_open_data_methods_follow_object_contract() -> None:
     init_sig = inspect.signature(DataLoaderImpl)
     assert init_sig.parameters["cache_manager"].annotation == object | None
@@ -58,8 +63,8 @@ def test_data_loader_impl_validation_service_returns_injected_provider() -> None
 
 
 def test_data_loader_impl_load_stock_data_keeps_dataframe_wrapper_behavior() -> None:
-    loader = DataLoaderImpl(data_loader=object())  # type: ignore[arg-type]
-    loader._data_source = _MarketDataSource()  # noqa: SLF001
+    loader = DataLoaderImpl()
+    cast(_DataLoaderWithMarketDataSource, loader)._data_source = _MarketDataSource()
 
     out = loader.load_stock_data(
         "000001.SZ",

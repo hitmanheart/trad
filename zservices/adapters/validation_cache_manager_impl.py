@@ -36,6 +36,8 @@ class _ValidationCacheBackend(Protocol):
         rules: list[str],
     ) -> object | None: ...
 
+    def get_cache_stats(self) -> dict[str, Any]: ...
+
 
 class ValidationCacheManagerImpl(IValidationCacheManager):
     """验证缓存管理器实现类

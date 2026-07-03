@@ -3,7 +3,7 @@ from __future__ import annotations
 import queue
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, Protocol
 
 import pandas as pd
 
@@ -21,6 +21,12 @@ class Position:
 
     asset_id: str
     quantity: float
+
+
+class SignalEventLike(Protocol):
+    symbol: str
+    quantity: float
+    price: float
 
 
 class MarketData:
@@ -128,9 +134,12 @@ class Portfolio:
         self.current_positions_value = 0.0  # 当前持仓值
         self.current_cash = initial_capital  # 当前现金
         self.current_total_value = initial_capital  # 当前总价值
+        self.position_sizer: object | None = None
+        self.holdings_value = 0.0
+        self.total_value = initial_capital
 
     # ---------- 交易与事件处理 ----------
-    def process_signal(self, signal_event: object) -> None:
+    def process_signal(self, signal_event: SignalEventLike) -> None:
         """处理交易信号, 交由 position_sizer 计算订单规模载入。
         保持事件/字段契约, 仅最小实现。
         """

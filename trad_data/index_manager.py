@@ -22,18 +22,27 @@ def _record_fallback(counter_name: str) -> int:
     return _FALLBACK_COUNTERS[counter_name]
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _symbol_from_path(path: Path) -> str | None:
+    stem = path.stem
+    for suffix in ("_stock_daily", "_daily", "_index_daily"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    stem = stem.strip()
+    return stem or None
+
+
 class IndexManager(UnifiedBaseManager):
     """管理股票数据索引
 
     继承BaseManager以统一配置管理和初始化模式
     """
 
-    def _initialize(
-        self,
-        index_file_path: str = "/app/trad_data/unified/index.json",
-        alias_file_path: str = "/app/trad_data/unified/symbol_aliases.json",
-        **kwargs,
-    ) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """索引管理器特定的初始化逻辑
 
         Args:
@@ -43,7 +52,11 @@ class IndexManager(UnifiedBaseManager):
 
         """
         # 从配置中获取文件路径，如果配置中没有则使用默认值
-        index_config = self.get_config_value("index_manager", {})
+        index_config = _as_dict(self.get_config_value("index_manager", {}))
+        index_file_path = str(kwargs.get("index_file_path") or "/app/trad_data/unified/index.json")
+        alias_file_path = str(
+            kwargs.get("alias_file_path") or "/app/trad_data/unified/symbol_aliases.json"
+        )
 
         self.index_file_path = Path(index_config.get("index_file_path", index_file_path))
         self.alias_file_path = Path(index_config.get("alias_file_path", alias_file_path))
@@ -320,7 +333,7 @@ class IndexManager(UnifiedBaseManager):
 
             for file in csv_files:
                 try:
-                    symbol = UnifiedDataManager.get_symbol_from_path(file)
+                    symbol = _symbol_from_path(file)
                     if not symbol:
                         continue
 

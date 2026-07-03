@@ -262,11 +262,11 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         """兼容入口：保留历史接口别名，内部复用主入口渲染逻辑。"""
         st = self._refresh_streamlit_module()
         trader_types = trader_types or list(TraderType)
-        time_range = time_range or EvolutionTimeRange(start_generation=0, end_generation=100)
+        resolved_time_range = time_range or EvolutionTimeRange.LAST_100_GENERATIONS
         try:
             self.render_fitness_trend(
                 trader_types=trader_types,
-                time_range=time_range,
+                time_range=resolved_time_range,
                 show_smoothed=show_smoothed,
             )
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:

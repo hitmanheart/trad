@@ -9,7 +9,7 @@ SSOT: zinfra.di.container.Container（主 DI）。
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from zinfra.di.container import Container
 from zinfra.logging import get_logger
@@ -26,6 +26,27 @@ logger = get_logger(__name__)
 _REGISTRY_KEY_PREFIX = "zservices.services.unified_service_registry:"
 
 
+def _optional_str(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value)
+    return text if text else None
+
+
+def _string_list_or_none(value: object) -> list[str] | None:
+    if not isinstance(value, list | tuple | set):
+        return None
+    items = [str(item) for item in value if str(item)]
+    return items or None
+
+
+def _dict_or_none(value: object) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    payload = dict(value)
+    return payload or None
+
+
 class ServiceRegistryFacade:
     """Unified facade (SSOT: zinfra.di.container.Container)."""
 
@@ -37,14 +58,14 @@ class ServiceRegistryFacade:
 
     def _get_or_create_registry(self, service_type: ServiceType) -> UnifiedServiceRegistry:
         key = self._registry_key(service_type)
-        if self._container.has(key):  # type: ignore[arg-type]
-            reg = self._container.resolve(key)  # type: ignore[arg-type]
+        if self._container.has(key):
+            reg: object = self._container.resolve(key)
             if isinstance(reg, UnifiedServiceRegistry):
                 return reg
             raise TypeError(f"global registry key already used: {key} -> {type(reg)}")
 
         reg = UnifiedServiceRegistry(registry_name=key)
-        self._container.register_instance(key, reg, allow_override=True)  # type: ignore[arg-type]
+        self._container.register_instance(key, reg, allow_override=True)
         return reg
 
     def register_data_service(self, service_id: str, service_instance: object, **kwargs: object) -> bool:
@@ -77,9 +98,9 @@ class ServiceRegistryFacade:
             service_id=service_id,
             service_type=service_type,
             name=str(kwargs.get("name") or service_id),
-            description=kwargs.get("description"),
-            version=kwargs.get("version"),
-            tags=list(kwargs.get("tags") or []) or None,
+            description=_optional_str(kwargs.get("description")),
+            version=_optional_str(kwargs.get("version")),
+            tags=_string_list_or_none(kwargs.get("tags")),
             created_at=now,
             updated_at=now,
         )
@@ -87,9 +108,9 @@ class ServiceRegistryFacade:
             metadata=metadata,
             service_instance=service_instance,
             state=ServiceLifecycleState.INITIALIZING,
-            health_check_url=kwargs.get("health_check_url"),
-            dependencies=list(kwargs.get("dependencies") or []) or None,
-            properties=dict(kwargs.get("properties") or {}) or None,
+            health_check_url=_optional_str(kwargs.get("health_check_url")),
+            dependencies=_string_list_or_none(kwargs.get("dependencies")),
+            properties=_dict_or_none(kwargs.get("properties")),
         )
         return bool(reg.register_service(registration))
 
@@ -106,23 +127,23 @@ class ServiceRegistryFacade:
         # Compatibility: search across existing registries when service_type is unknown.
         for service_type in ServiceType:
             key = self._registry_key(service_type)
-            if not self._container.has(key):  # type: ignore[arg-type]
+            if not self._container.has(key):
                 continue
-            reg = self._container.resolve(key)  # type: ignore[arg-type]
+            reg: object = self._container.resolve(key)
             if not isinstance(reg, UnifiedServiceRegistry):
                 continue
             found = reg.get_service(service_id)
             if found is not None:
-                return found.service_instance
+                return cast(object, found.service_instance)
         return None
 
     def list_all_services(self) -> dict[ServiceType, list[ServiceRegistration[Any]]]:
         grouped: dict[ServiceType, list[ServiceRegistration[Any]]] = {}
         for service_type in ServiceType:
             key = self._registry_key(service_type)
-            if not self._container.has(key):  # type: ignore[arg-type]
+            if not self._container.has(key):
                 continue
-            reg = self._container.resolve(key)  # type: ignore[arg-type]
+            reg: object = self._container.resolve(key)
             if not isinstance(reg, UnifiedServiceRegistry):
                 continue
             grouped[service_type] = list(reg.list_services())
@@ -151,9 +172,9 @@ class ServiceRegistryFacade:
         ok = True
         for service_type in ServiceType:
             key = self._registry_key(service_type)
-            if not self._container.has(key):  # type: ignore[arg-type]
+            if not self._container.has(key):
                 continue
-            reg = self._container.resolve(key)  # type: ignore[arg-type]
+            reg: object = self._container.resolve(key)
             if isinstance(reg, UnifiedServiceRegistry):
                 ok = bool(reg.clear_all()) and ok
         return ok

@@ -47,6 +47,14 @@ def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
+def _as_int(value: object, default: int = 0) -> int:
+    if value is None:
+        return default
+    if isinstance(value, (str, int, float)):
+        return int(value)
+    return default
+
+
 def _host_path_from_container_path(s: str) -> Path:
     p = str(s or "").strip()
     if p.startswith("/app/"):
@@ -58,6 +66,8 @@ def _fmt_float(v: object, nd: int = 6) -> str:
     try:
         if v is None:
             return "-"
+        if not isinstance(v, (str, int, float)):
+            return "-"
         return f"{float(v):.{nd}f}"
     except (TypeError, ValueError, OverflowError):
         return "-"
@@ -66,6 +76,8 @@ def _fmt_float(v: object, nd: int = 6) -> str:
 def _fmt_int(v: object) -> str:
     try:
         if v is None:
+            return "-"
+        if not isinstance(v, (str, int, float)):
             return "-"
         return str(int(v))
     except (TypeError, ValueError, OverflowError):
@@ -124,10 +136,10 @@ def _build_observation_summary(
         summary += f"｜齐日={latest_trade_date}"
     latest_date_based_trade_date = str(latest_date_based_complete_trade_date or "").strip()
     resolution_status = str(observation_latest_complete_trade_date_resolution_status or "").strip().lower()
-    suspend_exempt_count = int(observation_cyq_suspend_exempt_symbol_count or 0)
+    suspend_exempt_count = _as_int(observation_cyq_suspend_exempt_symbol_count or 0)
     suspend_exempt_sample = [
         str(x).strip()
-        for x in (observation_cyq_suspend_exempt_symbols_sample or [])
+        for x in _as_list(observation_cyq_suspend_exempt_symbols_sample)
         if str(x).strip()
     ]
     notes: list[str] = []
@@ -193,25 +205,25 @@ def _build_role_behavior_summary(meta: dict[str, object]) -> tuple[str, str, str
 def _build_market_env_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "unknown"
-    market_node = meta.get("market_env_features") if isinstance(meta.get("market_env_features"), dict) else {}
-    enabled_effective = bool((market_node or {}).get("enabled_effective"))
+    market_node = _as_dict(meta.get("market_env_features"))
+    enabled_effective = bool(market_node.get("enabled_effective"))
     if not enabled_effective:
         return "未启用"
-    preflight = (market_node or {}).get("preflight") if isinstance((market_node or {}).get("preflight"), dict) else {}
-    ready = bool((preflight or {}).get("ready"))
-    model_version_id = str(meta.get("market_env_model_version_id") or (preflight or {}).get("model_version_id") or "-")
-    trade_date_max = str(meta.get("market_env_daily_facts_trade_date_max") or (preflight or {}).get("cache_trade_date_max") or "-")
-    feature_profile = str(meta.get("market_env_feature_profile") or (preflight or {}).get("feature_profile") or "-")
-    feature_count = int(meta.get("market_env_feature_count") or (preflight or {}).get("feature_count") or 0)
-    source = "daily_facts" if ready else str((preflight or {}).get("effective_source") or (preflight or {}).get("status") or "degraded")
+    preflight = _as_dict(market_node.get("preflight"))
+    ready = bool(preflight.get("ready"))
+    model_version_id = str(meta.get("market_env_model_version_id") or preflight.get("model_version_id") or "-")
+    trade_date_max = str(meta.get("market_env_daily_facts_trade_date_max") or preflight.get("cache_trade_date_max") or "-")
+    feature_profile = str(meta.get("market_env_feature_profile") or preflight.get("feature_profile") or "-")
+    feature_count = _as_int(meta.get("market_env_feature_count") or preflight.get("feature_count") or 0)
+    source = "daily_facts" if ready else str(preflight.get("effective_source") or preflight.get("status") or "degraded")
     return f"{'ready' if ready else 'degraded'}｜v={model_version_id}｜date={trade_date_max}｜profile={feature_profile}/{feature_count}｜src={source}"
 
 
 def _build_sector_env_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "unknown"
-    sector_node = meta.get("sector_features") if isinstance(meta.get("sector_features"), dict) else {}
-    enabled_effective = bool((sector_node or {}).get("enabled_effective"))
+    sector_node = _as_dict(meta.get("sector_features"))
+    enabled_effective = bool(sector_node.get("enabled_effective"))
     if not enabled_effective:
         return "未启用"
     ready = bool(meta.get("sector_env_calibration_ready"))
@@ -224,7 +236,7 @@ def _build_sector_env_summary(meta: dict[str, object]) -> str:
 def _build_fundamental_runtime_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "unknown"
-    node = meta.get("fundamental") if isinstance(meta.get("fundamental"), dict) else {}
+    node = _as_dict(meta.get("fundamental"))
     if not node:
         enabled = bool(meta.get("enable_fundamental"))
         return f"req={1 if enabled else 0} eff={1 if enabled else 0}"
@@ -279,7 +291,7 @@ def _build_registry_write_gate_summary(meta: dict[str, object]) -> str:
 def _build_reward_knob_audit_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "-"
-    audit = meta.get("reward_knob_influence_audit") if isinstance(meta.get("reward_knob_influence_audit"), dict) else {}
+    audit = _as_dict(meta.get("reward_knob_influence_audit"))
     if not audit:
         return "-"
     status = str(audit.get("status") or "-").strip() or "-"
@@ -292,7 +304,7 @@ def _build_reward_knob_audit_summary(meta: dict[str, object]) -> str:
 def _build_observation_fit_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "-"
-    audit = meta.get("role_observation_fit_audit") if isinstance(meta.get("role_observation_fit_audit"), dict) else {}
+    audit = _as_dict(meta.get("role_observation_fit_audit"))
     if not audit:
         return "-"
     status = str(audit.get("status") or "-").strip() or "-"
@@ -305,7 +317,7 @@ def _build_observation_fit_summary(meta: dict[str, object]) -> str:
 def _build_reward_candidate_pack_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "-"
-    pack = meta.get("reward_candidate_pack_summary") if isinstance(meta.get("reward_candidate_pack_summary"), dict) else {}
+    pack = _as_dict(meta.get("reward_candidate_pack_summary"))
     if not pack:
         return "-"
     pack_id = str(pack.get("pack_id") or "-").strip() or "-"
@@ -334,7 +346,7 @@ def _build_new_standard_precheck_summary(meta: dict[str, object]) -> str:
 def _build_execution_friction_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "-"
-    summary = meta.get("execution_friction_summary") if isinstance(meta.get("execution_friction_summary"), dict) else {}
+    summary = _as_dict(meta.get("execution_friction_summary"))
     if not summary:
         return "-"
     status = str(summary.get("status") or "-").strip() or "-"
@@ -360,8 +372,10 @@ def _infer_batch_duration_from_receipts(batch_id: str) -> tuple[str, str, str]:
     if not start or not finish:
         return "-", "-", "-"
     try:
-        a = _read_json(start).get("receipt", {}).get("written_at_utc")
-        b = _read_json(finish).get("receipt", {}).get("written_at_utc")
+        start_receipt = _as_dict(_read_json(start).get("receipt"))
+        finish_receipt = _as_dict(_read_json(finish).get("receipt"))
+        a = start_receipt.get("written_at_utc")
+        b = finish_receipt.get("written_at_utc")
         if not (isinstance(a, str) and isinstance(b, str) and a and b):
             return "-", "-", "-"
         ta = datetime.fromisoformat(a.replace("Z", "+00:00"))

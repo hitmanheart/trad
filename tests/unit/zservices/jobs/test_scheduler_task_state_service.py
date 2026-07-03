@@ -9,34 +9,49 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from collections import deque
+from contextlib import AbstractContextManager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import cast
 
 from zservices.jobs.data_update_scheduler.scheduler_task_state_service import (
     SchedulerTaskStateService,
+    _SchedulerTaskStateHost,
 )
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+
+
+class _SchedulerConfig(SimpleNamespace):
+    history_dir: str
+    history_retention_days: int
 
 
 class _Host:
     def __init__(self, tmp_path: Path) -> None:
         self.logger = logging.getLogger(__name__)
-        self.lock = threading.Lock()
-        self.config = SimpleNamespace(
+        self.lock: AbstractContextManager[object] = threading.Lock()
+        self.config = _SchedulerConfig(
             history_dir=str(tmp_path / "history"),
             history_retention_days=30,
         )
-        self.task_queues: dict[TaskPriority, list[Any]] = {}
-        self.running_tasks: dict[str, Any] = {}
-        self.completed_tasks: dict[str, Any] = {}
-        self.pending_workflow_tasks: dict[str, Any] = {}
+        self.task_queues: dict[TaskPriority, deque[DataUpdateTask]] = {}
+        self.running_tasks: dict[str, DataUpdateTask] = {}
+        self.completed_tasks: dict[str, DataUpdateTask] = {}
+        self.pending_workflow_tasks: dict[str, DataUpdateTask] = {}
+        self.scheduler_boot_id = "test-boot"
+        self.scheduler_started_at_utc = "2026-01-01T00:00:00Z"
         Path(self.config.history_dir).mkdir(parents=True, exist_ok=True)
+
+
+def _service(host: _Host) -> SchedulerTaskStateService:
+    return SchedulerTaskStateService(host=cast(_SchedulerTaskStateHost, host))
 
 
 def test_task_state_service_initializes_compatibility_aliases(tmp_path: Path) -> None:
     host = _Host(tmp_path)
-    service = SchedulerTaskStateService(host=host)
+    service = _service(host)
 
     service.initialize_state()
 
@@ -54,7 +69,7 @@ def test_task_state_service_initializes_compatibility_aliases(tmp_path: Path) ->
 
 def test_task_state_service_create_task_enqueues_and_persists_history(tmp_path: Path) -> None:
     host = _Host(tmp_path)
-    service = SchedulerTaskStateService(host=host)
+    service = _service(host)
     service.initialize_state()
 
     task_id = service.create_task(
@@ -78,7 +93,7 @@ def test_task_state_service_create_task_enqueues_and_persists_history(tmp_path: 
 
 def test_task_state_service_cancel_task_removes_queued_task(tmp_path: Path) -> None:
     host = _Host(tmp_path)
-    service = SchedulerTaskStateService(host=host)
+    service = _service(host)
     service.initialize_state()
 
     task_id = service.create_task(
@@ -95,7 +110,7 @@ def test_task_state_service_merges_task_type_params_into_metadata_and_supports_t
     tmp_path: Path,
 ) -> None:
     host = _Host(tmp_path)
-    service = SchedulerTaskStateService(host=host)
+    service = _service(host)
     service.initialize_state()
 
     task_id = service.create_task(

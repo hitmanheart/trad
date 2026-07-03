@@ -24,6 +24,12 @@ STOCK_POOL_FACTORY_RECOVERABLE_EXCEPTIONS = (
 )
 
 
+def _require_data_loader(value: object) -> DataLoader:
+    if isinstance(value, DataLoader):
+        return value
+    raise TypeError(f"Expected DataLoader, got {type(value).__name__}")
+
+
 class StockPoolManagerFactory:
     """股票池管理器工厂类
 
@@ -170,18 +176,18 @@ class StockPoolManagerFactory:
             self.logger.info("使用数据源: %s，优先级: %s", preferred_source, stock_basic_sources)
 
             # 创建DataLoader实例
-            return (
+            loader = (
                 get_unified_data_manager_factory()
-                .get_instance(
-                    source=preferred_source,
-                )
+                .get_instance(source=preferred_source)
                 .get_loader()
             )
+            return _require_data_loader(loader)
 
         except STOCK_POOL_FACTORY_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning("从配置获取数据源失败，使用默认tushare: %s", e)
             # 降级到默认的tushare数据源
-            return get_unified_data_manager_factory().get_instance(source="tushare").get_loader()
+            loader = get_unified_data_manager_factory().get_instance(source="tushare").get_loader()
+            return _require_data_loader(loader)
 
     def get_data_loader(self) -> DataLoader | None:
         """获取DataLoader实例

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import importlib
-from typing import Protocol
+from typing import Protocol, cast
 
 import numpy as np
 import pandas as pd
@@ -81,7 +81,7 @@ class _FallbackSignalEvent:
 
 def _new_order_event(**kwargs: object) -> OrderEventLike:
     if _ORDER_EVENT_CLS is not None:
-        return _ORDER_EVENT_CLS(**kwargs)
+        return cast(OrderEventLike, _ORDER_EVENT_CLS(**kwargs))
     return _FallbackOrderEvent(**kwargs)
 
 
@@ -111,12 +111,13 @@ class AbstractPositionSizer:
     @staticmethod
     def _coerce_to_order(order_like: OrderEventLike | SignalEventLike) -> OrderEventLike:
         if _is_order_event(order_like):
-            return order_like
+            return cast(OrderEventLike, order_like)
         if _is_signal_event(order_like) or isinstance(order_like, _FallbackSignalEvent):
-            direction = "BUY" if str(order_like.signal_type).upper() in {"BUY", "LONG"} else "SELL"
+            signal = cast(SignalEventLike, order_like)
+            direction = "BUY" if str(signal.signal_type).upper() in {"BUY", "LONG"} else "SELL"
             return _new_order_event(
-                strategy_tag=order_like.strategy_tag,
-                symbol=order_like.symbol,
+                strategy_tag=signal.strategy_tag,
+                symbol=signal.symbol,
                 order_type="MARKET",
                 quantity=0,
                 direction=direction,
@@ -320,14 +321,15 @@ class RiskParityPositionSizer(AbstractPositionSizer):
         weights = self._risk_parity_weights(market_data, date)
         if weights.size == 0:
             return self._clone_with(order, quantity=0)
+        symbol = str(order.symbol)
         try:
-            idx = market_data.assets.index(order.symbol)
+            idx = market_data.assets.index(symbol)
         except ValueError:
             return self._clone_with(order, quantity=0)
         w = float(weights[idx]) if idx < len(weights) else 0.0
         w = max(0.0, min(1.0, w))
         # 计算可买数量
-        price = self._get_price(market_data, order.symbol, date)
+        price = self._get_price(market_data, symbol, date)
         if price is None or price <= 0:
             return self._clone_with(order, quantity=0)
         budget = (

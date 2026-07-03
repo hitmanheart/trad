@@ -6,7 +6,7 @@ import os
 from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .snapshot_utils import get_runtime_dir, write_json
@@ -45,6 +45,10 @@ TRADER_PLAN_EXPORT_TASK_EXCEPTIONS = (
     json.JSONDecodeError,
 )
 
+JsonDict = dict[str, Any]
+JsonList = list[Any]
+DistributionTTrackUsageBoundary = Literal["research_only", "formal_candidate", "formal_active"]
+
 
 class _LoggerLike(Protocol):
     def info(self, msg: str, *args: object, **kwargs: object) -> object: ...
@@ -61,6 +65,7 @@ class _SchedulerConfigLike(Protocol):
 class _SchedulerLike(Protocol):
     logger: _LoggerLike
     config: _SchedulerConfigLike
+    completed_tasks: dict[Any, Any]
 
     def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> object: ...
 
@@ -76,6 +81,14 @@ class _GenerateTradingPlanForDateFn(Protocol):
         plan_inputs: dict[str, Any] | None,
         prefer_governed_output: bool,
     ) -> object: ...
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> JsonList:
+    return list(value) if isinstance(value, list) else []
 
 
 def _execute_signal_generation(scheduler: _SchedulerLike, task: DataUpdateTask, trace_id: str) -> bool:
@@ -156,7 +169,10 @@ def _resolve_trade_executability_snapshot_gate_required_keys(
 
 def _safe_int(raw: object, default: int = 0) -> int:
     try:
-        return int(raw if raw is not None else default)
+        value = raw if raw is not None else default
+        if not isinstance(value, (str, bytes, bytearray, int, float)):
+            return int(default)
+        return int(value)
     except (TypeError, ValueError, OverflowError):
         return int(default)
 
@@ -166,7 +182,7 @@ def _summarize_trade_executability_snapshot_gate_report(
     rep: dict[str, Any],
     required_keys: set[str],
 ) -> dict[str, Any]:
-    summ = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+    summ = _dict_or_empty(rep.get("summary"))
     missing_required_total = _safe_int(summ.get("missing_required_total"))
     missing_latest_total = _safe_int(
         summ.get("missing_required_latest_expected_total"),
@@ -187,32 +203,31 @@ def _summarize_trade_executability_snapshot_gate_report(
 
     dataset_diag_by_key: dict[str, dict] = {}
     try:
-        ds = rep.get("datasets") if isinstance(rep, dict) else []
-        if isinstance(ds, list):
-            for r in ds:
-                if not isinstance(r, dict):
-                    continue
-                k = str(r.get("key") or "")
-                if not k:
-                    continue
-                if bool(r.get("missing_latest_expected_open_day")):
-                    missing_latest_keys.append(k)
-                if r.get("missing_trailing_open_days"):
-                    missing_tail5_keys.append(k)
-                dataset_diag_by_key[k] = {
-                    "latest_expected_open_day": r.get("latest_expected_open_day"),
-                    "latest_present_day": r.get("latest_present_day"),
-                    "missing_latest_expected_open_day": r.get("missing_latest_expected_open_day"),
-                    "trailing_expected_open_days": r.get("trailing_expected_open_days"),
-                    "missing_trailing_open_days": r.get("missing_trailing_open_days"),
-                    "open_days_in_window": r.get("open_days_in_window"),
-                    "present_in_window": r.get("present_in_window"),
-                    "missing_in_window": r.get("missing_in_window"),
-                    "missing_sample": r.get("missing_sample"),
-                    "missing_tail_sample": r.get("missing_tail_sample"),
-                    "dir": r.get("dir"),
-                    "note": r.get("note"),
-                }
+        ds = _list_or_empty(rep.get("datasets"))
+        for r in ds:
+            if not isinstance(r, dict):
+                continue
+            k = str(r.get("key") or "")
+            if not k:
+                continue
+            if bool(r.get("missing_latest_expected_open_day")):
+                missing_latest_keys.append(k)
+            if r.get("missing_trailing_open_days"):
+                missing_tail5_keys.append(k)
+            dataset_diag_by_key[k] = {
+                "latest_expected_open_day": r.get("latest_expected_open_day"),
+                "latest_present_day": r.get("latest_present_day"),
+                "missing_latest_expected_open_day": r.get("missing_latest_expected_open_day"),
+                "trailing_expected_open_days": r.get("trailing_expected_open_days"),
+                "missing_trailing_open_days": r.get("missing_trailing_open_days"),
+                "open_days_in_window": r.get("open_days_in_window"),
+                "present_in_window": r.get("present_in_window"),
+                "missing_in_window": r.get("missing_in_window"),
+                "missing_sample": r.get("missing_sample"),
+                "missing_tail_sample": r.get("missing_tail_sample"),
+                "dir": r.get("dir"),
+                "note": r.get("note"),
+            }
     except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS:
         missing_latest_keys = []
         missing_tail5_keys = []
@@ -244,8 +259,8 @@ def _resolve_accounting_health_gate_enabled(metadata: dict[str, Any]) -> bool:
 
 
 def _summarize_accounting_health_report(report: dict[str, Any], *, as_of_date: str) -> dict[str, Any]:
-    summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
-    paths = report.get("paths") if isinstance(report.get("paths"), dict) else {}
+    summary = _dict_or_empty(report.get("summary"))
+    paths = _dict_or_empty(report.get("paths"))
     return {
         "enabled": True,
         "status": str(report.get("status") or "fail"),
@@ -296,10 +311,16 @@ def _resolve_distribution_t_track_adjustment_enabled(metadata: dict[str, Any]) -
     return False if raw is None else bool(raw)
 
 
-def _resolve_distribution_t_track_usage_boundary(metadata: dict[str, Any]) -> str:
+def _resolve_distribution_t_track_usage_boundary(
+    metadata: dict[str, Any],
+) -> DistributionTTrackUsageBoundary:
     raw = str(metadata.get("distribution_t_track_usage_boundary") or "research_only").strip().lower()
-    if raw in {"research_only", "formal_candidate", "formal_active"}:
-        return raw
+    if raw == "research_only":
+        return "research_only"
+    if raw == "formal_candidate":
+        return "formal_candidate"
+    if raw == "formal_active":
+        return "formal_active"
     return "research_only"
 
 
@@ -325,10 +346,10 @@ def _resolve_distribution_t_track_formal_active_auto_signoff(metadata: dict[str,
 
 def _resolve_distribution_t_track_effective_usage_boundary(
     *,
-    requested_usage_boundary: str,
+    requested_usage_boundary: DistributionTTrackUsageBoundary,
     runtime_dir: Path,
     metadata: dict[str, Any],
-) -> tuple[str, dict[str, Any]]:
+) -> tuple[DistributionTTrackUsageBoundary, dict[str, Any]]:
     if requested_usage_boundary != "formal_active":
         return requested_usage_boundary, {
             "requested_usage_boundary": requested_usage_boundary,
@@ -346,11 +367,7 @@ def _resolve_distribution_t_track_effective_usage_boundary(
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         pre_review_payload = {}
 
-    review_summary = (
-        pre_review_payload.get("review_summary")
-        if isinstance(pre_review_payload.get("review_summary"), dict)
-        else {}
-    )
+    review_summary = _dict_or_empty(pre_review_payload.get("review_summary"))
     manual_signoff_approved = _resolve_distribution_t_track_formal_active_signoff(metadata)
     auto_signoff_approved = _resolve_distribution_t_track_formal_active_auto_signoff(metadata)
     signoff_approved = bool(manual_signoff_approved or auto_signoff_approved)
@@ -360,7 +377,7 @@ def _resolve_distribution_t_track_effective_usage_boundary(
         and bool(review_summary.get("formal_candidate_ready"))
     )
     allowed = bool(signoff_approved and pre_review_ready)
-    effective = "formal_active" if allowed else "formal_candidate"
+    effective: DistributionTTrackUsageBoundary = "formal_active" if allowed else "formal_candidate"
     blockers: list[str] = []
     if not signoff_approved:
         blockers.append("formal_active_manual_signoff_missing")
@@ -425,11 +442,7 @@ def _refresh_distribution_t_track_adjustment_after_plan_export(
             usage_boundary=usage_boundary,
             write=True,
         )
-        adjustment = (
-            payload.get("distribution_plan_adjustment")
-            if isinstance(payload.get("distribution_plan_adjustment"), dict)
-            else {}
-        )
+        adjustment = _dict_or_empty(payload.get("distribution_plan_adjustment"))
         refresh_meta: dict[str, Any] = {
             "status": str(payload.get("status") or ""),
             "trigger_reason": trigger_reason,
@@ -449,8 +462,8 @@ def _refresh_distribution_t_track_adjustment_after_plan_export(
                 or adjustment.get("default_plan_path_after_apply")
                 or ""
             ),
-            "adjusted_symbol_count": int(len(list(adjustment.get("adjusted_symbols") or []))),
-            "blocked_symbol_count": int(len(list(adjustment.get("blocked_symbols") or []))),
+            "adjusted_symbol_count": int(len(_list_or_empty(adjustment.get("adjusted_symbols")))),
+            "blocked_symbol_count": int(len(_list_or_empty(adjustment.get("blocked_symbols")))),
         }
         if refresh_brief:
             brief = generate_trading_plan_briefing_report(
@@ -621,10 +634,10 @@ def _refresh_held_action_formal_candidate_evidence_after_plan_export(
             history_keep=10,
             example_limit=20,
         )
-        summary = evidence.get("summary") if isinstance(evidence.get("summary"), dict) else {}
-        totals = evidence.get("totals") if isinstance(evidence.get("totals"), dict) else {}
-        artifacts = evidence.get("artifacts") if isinstance(evidence.get("artifacts"), dict) else {}
-        by_root = evidence.get("by_root") if isinstance(evidence.get("by_root"), list) else []
+        summary = _dict_or_empty(evidence.get("summary"))
+        totals = _dict_or_empty(evidence.get("totals"))
+        artifacts = _dict_or_empty(evidence.get("artifacts"))
+        by_root = _list_or_empty(evidence.get("by_root"))
         source_kind_counts: dict[str, int] = {}
         for row in by_root:
             if not isinstance(row, dict):
@@ -688,10 +701,11 @@ def _load_default_plan_inputs_payload(plan_dir: str) -> dict[str, Any] | None:
         return None
     if not isinstance(payload, dict):
         return None
-    plan_inputs = payload.get("plan_inputs") if isinstance(payload.get("plan_inputs"), dict) else {}
-    default_payload = plan_inputs.get("default") if isinstance(plan_inputs.get("default"), dict) else None
-    if not isinstance(default_payload, dict):
+    plan_inputs = _dict_or_empty(payload.get("plan_inputs"))
+    default_payload_obj = plan_inputs.get("default")
+    if not isinstance(default_payload_obj, dict):
         return None
+    default_payload = dict(default_payload_obj)
     return json.loads(json.dumps(default_payload, ensure_ascii=False))
 
 
@@ -879,8 +893,8 @@ def _collect_plan_files(
             _ensure_exists(path)
         return plan_files
 
-    path = _resolve_current_formal_team_plan_file(plan_dir)
-    if mode == "force_regenerate" or not path:
+    canonical_path = _resolve_current_formal_team_plan_file(plan_dir)
+    if mode == "force_regenerate" or not canonical_path:
         logger.info(
             "[%s] 调用 generate_trading_plan_for_date 生成计划 "
             "[mode=%s, trader_type=default, canonical_path=%s]",
@@ -904,9 +918,9 @@ def _collect_plan_files(
             plan_inputs=plan_inputs,
             prefer_governed_output=bool(prefer_governed_output),
         )
-        path = _resolve_current_formal_team_plan_file(plan_dir)
-    if path:
-        _ensure_exists(path)
+        canonical_path = _resolve_current_formal_team_plan_file(plan_dir)
+    if canonical_path:
+        _ensure_exists(canonical_path)
     return plan_files
 
 
@@ -1014,12 +1028,13 @@ def _aggregate_orders(
             "value",
             "unknown",
         )
-        key = (trader_type_label, action)
+        action_label = str(action or "unknown")
+        key = (trader_type_label, action_label)
         grp = groups.setdefault(
             key,
             {
                 "trader_type": trader_type_label,
-                "action_type": action,
+                "action_type": action_label,
                 "orders_count": 0,
                 "total_value": 0.0,
             },
@@ -1294,7 +1309,7 @@ def _persist_trader_plan_summary_snapshot(
         )
 
 
-def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id: str) -> bool:
+def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, trace_id: str) -> bool:
     """执行 Trader 计划导出任务。
 
     当前版本实现:
@@ -1350,7 +1365,7 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
         # prefer them and avoid inferring workflow_id/as_of_date from in-memory completed_tasks.
         explicit_snapshot_paths = task.metadata.get("stock_selection_snapshot_paths")
         has_explicit_snapshot_paths = bool(isinstance(explicit_snapshot_paths, dict) and explicit_snapshot_paths)
-        if has_explicit_snapshot_paths:
+        if isinstance(explicit_snapshot_paths, dict) and explicit_snapshot_paths:
             stock_selection_snapshot_paths = {
                 str(k): str(v) for k, v in explicit_snapshot_paths.items() if str(v)
             }
@@ -1597,15 +1612,15 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
                     datasets_default=DATASETS_DEFAULT,
                 )
                 specs: list[DatasetSpec] = []
-                for s in DATASETS_DEFAULT:
-                    if str(getattr(s, "key", "")) in required_keys:
+                for dataset_spec in DATASETS_DEFAULT:
+                    if str(getattr(dataset_spec, "key", "")) in required_keys:
                         specs.append(
                             DatasetSpec(
-                                key=str(s.key),
-                                rel_dir=str(s.rel_dir),
-                                filename_regex=str(s.filename_regex),
+                                key=str(dataset_spec.key),
+                                rel_dir=str(dataset_spec.rel_dir),
+                                filename_regex=str(dataset_spec.filename_regex),
                                 required_each_open_day=True,
-                                note=str(s.note),
+                                note=str(dataset_spec.note),
                             )
                         )
                 out_last = Path("runtime_data") / "trade_executability_snapshot_gate_last.json"
@@ -1854,7 +1869,9 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
                 task.metadata["paper_trading_refresh_skipped"] = {
                     "reason": "reset_day_clean_account_seed",
                     "as_of_date": str(as_of_date),
-                    "account_epoch_reset_at": reset_day.isoformat(),
+                    "account_epoch_reset_at": reset_day.isoformat()
+                    if reset_day is not None
+                    else "",
                 }
             try:
                 materialized_account_config = AccountSnapshotService().try_build_account_config(
@@ -1976,9 +1993,9 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
                 workflow_id=str(workflow_id) if workflow_id else None,
             )
             plan_summary_for_gate = _build_plan_summary_for_gate(plan_files=plan_files)
-            svc = TradeGateService(gate_version_id=gate_version_id)
+            trade_gate_service = TradeGateService(gate_version_id=gate_version_id)
             resolved_team_plan_path = _resolve_current_formal_team_plan_file(plan_dir)
-            decision = svc.decide(
+            decision = trade_gate_service.decide(
                 as_of_date=str(as_of_date),
                 trader_type=(
                     "default"

@@ -6,9 +6,12 @@ Role: Test find_latest_rl_model utility function.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import MagicMock
 
 from zinfra.persistence.model_artifact_utils import find_best_incumbent_model, find_latest_rl_model
+
+ModelMetadata = dict[str, object]
 
 
 def _make_model_entry(
@@ -23,10 +26,10 @@ def _make_model_entry(
     max_drawdown_mean: float | None = None,
     win_rate_mean: float | None = None,
     turnover_cost_ratio: float | None = None,
-    signature: dict | None = None,
+    signature: dict[str, object] | None = None,
     manifest_path: str | None = None,
-) -> dict:
-    meta = {
+) -> dict[str, object]:
+    meta: ModelMetadata = {
         "trader_type": trader_type,
         "as_of_date": as_of_date,
     }
@@ -107,7 +110,7 @@ def test_legacy_missing_quality_gate_is_allowed() -> None:
     assert result == "m_old"
 
 
-def test_find_best_incumbent_model_prefers_higher_compare_score(tmp_path) -> None:
+def test_find_best_incumbent_model_prefers_higher_compare_score(tmp_path: Path) -> None:
     store = MagicMock()
     sig = {
         "trader_type": "stable",
@@ -214,7 +217,9 @@ def test_find_best_incumbent_model_filters_signature_and_evidence() -> None:
     assert result.get("artifact_id") == "good_one"
 
 
-def test_find_best_incumbent_model_prefers_profitability_after_fee_when_available(tmp_path) -> None:
+def test_find_best_incumbent_model_prefers_profitability_after_fee_when_available(
+    tmp_path: Path,
+) -> None:
     store = MagicMock()
     sig = {
         "trader_type": "stable",

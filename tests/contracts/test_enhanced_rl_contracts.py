@@ -8,6 +8,7 @@ import pytest
 from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType, RLEvaluationConfig
 from share.contracts.rl_environment_contracts import (
     EnhancedRLModelConfig,
+    RLAlgorithmType,
 )
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
@@ -121,7 +122,11 @@ class TestRLModelManagerContracts:
         assert callable(getattr(manager, "create_enhanced_model", None))
 
         # 测试基本调用（不需要实际创建模型）
-        config = EnhancedRLModelConfig(algorithm="PPO", policy="MlpPolicy", learning_rate=3e-4)
+        config = EnhancedRLModelConfig(
+            algorithm=RLAlgorithmType.PPO,
+            policy="MlpPolicy",
+            learning_rate=3e-4,
+        )
 
         try:
             # 这里可能会因为缺少环境而失败，但至少验证了方法签名
@@ -140,13 +145,15 @@ class TestRLModelManagerContracts:
         assert callable(getattr(manager, "create_model_comparison", None))
 
         # 测试基本调用
-        configs = [
-            EnhancedRLModelConfig(algorithm="PPO", policy="MlpPolicy"),
-            EnhancedRLModelConfig(algorithm="DQN", policy="MlpPolicy"),
-        ]
+        config = EnhancedRLModelConfig(
+            algorithm=RLAlgorithmType.PPO,
+            policy="MlpPolicy",
+            model_comparison=True,
+            comparison_models=[{"policy": "MlpPolicy"}],
+        )
 
         try:
-            result = manager.create_model_comparison(configs, env=None)
+            result = manager.create_model_comparison(config, env=None)
             assert isinstance(result, dict) or result is None
         except (ValueError, ImportError, AttributeError) as e:
             assert isinstance(e, (ValueError, ImportError, AttributeError))
@@ -178,11 +185,13 @@ class TestUnifiedTrainingEvaluatorContracts:
         config = TrainingConfig(
             algorithm=TrainingAlgorithm.PPO,
             training_mode=TrainingMode.REINFORCEMENT_LEARNING,
-            symbol="AAPL",
-            start_date="2023-01-01",
-            end_date="2023-12-31",
             epochs=1,
             learning_rate=3e-4,
+            env_params={
+                "symbol": "AAPL",
+                "start_date": "2023-01-01",
+                "end_date": "2023-12-31",
+            },
         )
 
         # 测试方法调用（使用模拟模型和环境）

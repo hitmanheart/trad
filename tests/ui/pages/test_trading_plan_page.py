@@ -4,6 +4,7 @@ import json
 from contextlib import nullcontext
 from datetime import date
 from pathlib import Path
+from typing import Protocol, cast
 from unittest.mock import patch
 
 from tests.ui.pages.trading_plan_page_test_helpers import (
@@ -35,6 +36,10 @@ from zui.pages.trading_plan_page import (
     _resolve_next_trading_day_for_display,
     export_trading_plan_as_csv,
 )
+
+
+class _TradingPlanPageMarketEnvCache(Protocol):
+    _market_env_judge: object
 
 
 def test_trading_plan_page_no_ui_signal_generation_methods() -> None:
@@ -472,7 +477,7 @@ def test_trading_plan_page_market_env_multi_uses_local_index_data() -> None:
             return None
 
     page = TradingPlanPage()
-    page._market_env_judge = MarketEnvJudgeService()
+    cast(_TradingPlanPageMarketEnvCache, page)._market_env_judge = MarketEnvJudgeService()
 
     with patch("zinfra.persistence.unified_data_manager.get_local_unified_data_manager", return_value=_StubUDM()):
         envs = page._get_market_environment_multi()

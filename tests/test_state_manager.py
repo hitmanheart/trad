@@ -7,7 +7,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Optional, Protocol
+from typing import Any, Optional, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS = (
@@ -43,6 +43,11 @@ class SingletonResetter(Protocol):
     """Singleton resetter protocol"""
 
     def reset_instance(self) -> None: ...
+
+
+@runtime_checkable
+class _ClearInstancesFactory(Protocol):
+    def clear_instances(self) -> None: ...
 
 
 class TestStateManager:
@@ -146,7 +151,9 @@ class TestStateManager:
                 get_unified_data_manager_factory,
             )
 
-            get_unified_data_manager_factory().clear_instances()
+            factory = get_unified_data_manager_factory()
+            if isinstance(factory, _ClearInstancesFactory):
+                factory.clear_instances()
             reset_list.append("UnifiedDataManagerFactory")
         except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.debug("Failed to reset UnifiedDataManagerFactory: %s", e)

@@ -69,7 +69,6 @@ def _execute_trading_plan_briefing(self: object, task: DataUpdateTask, trace_id:
 
         report = generate_trading_plan_briefing_report(
             as_of_date=str(task.metadata.get("as_of_date") or "") or None,
-            top_n=int(task.metadata.get("top_n", 3) or 3),
             write=True,
         )
         task.metadata["trading_plan_briefing"] = {

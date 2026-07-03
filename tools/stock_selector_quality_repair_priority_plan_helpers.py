@@ -34,6 +34,14 @@ SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD = 0.002
 SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD = 0.001
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _priority_repair_record_targets_trader(record: dict[str, Any], trader_type: str) -> bool:
     return trader_type in [str(item).strip() for item in list(record.get("target_traders") or [])]
 
@@ -106,31 +114,16 @@ def _build_priority_repair_plan(
     rootcause_payload: dict[str, Any] | None,
     factor_matrix_payload: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    quality_section = (
-        rootcause_payload.get("quality_section")
-        if isinstance(rootcause_payload, dict) and isinstance(rootcause_payload.get("quality_section"), dict)
-        else {}
-    )
-    priority_payload = (
-        quality_section.get("upstream_selection_repair_priority")
-        if isinstance(quality_section.get("upstream_selection_repair_priority"), dict)
-        else {}
-    )
-    priority_rows = priority_payload.get("priority_rows") if isinstance(priority_payload.get("priority_rows"), list) else []
+    quality_section = _as_dict(_as_dict(rootcause_payload).get("quality_section"))
+    priority_payload = _as_dict(quality_section.get("upstream_selection_repair_priority"))
+    priority_rows = _as_list(priority_payload.get("priority_rows"))
     current_scopes, current_label_versions = _resolve_priority_repair_current_production(
         runtime_dir=runtime_dir,
         factor_matrix_payload=factor_matrix_payload,
     )
-    pending_rows = (
-        factor_matrix_payload.get("pending_review_experiments")
-        if isinstance(factor_matrix_payload, dict) and isinstance(factor_matrix_payload.get("pending_review_experiments"), list)
-        else []
-    )
-    raw_experiment_rows = (
-        factor_matrix_payload.get("experiment_records")
-        if isinstance(factor_matrix_payload, dict) and isinstance(factor_matrix_payload.get("experiment_records"), list)
-        else []
-    )
+    factor_matrix = _as_dict(factor_matrix_payload)
+    pending_rows = [item for item in _as_list(factor_matrix.get("pending_review_experiments")) if isinstance(item, dict)]
+    raw_experiment_rows = _as_list(factor_matrix.get("experiment_records"))
     experiment_rows = [item for item in raw_experiment_rows if isinstance(item, dict)]
     recommendations: list[dict[str, Any]] = []
     focus_order: list[str] = []
@@ -228,8 +221,8 @@ def _build_priority_repair_paired_delta_summary(
         "candidate_research_only_label_domain_experiment": str(
             candidate_record.get("research_only_label_domain_experiment") or ""
         ),
-        "baseline_by_horizon": dict(baseline_score.get("top10_avg_return_by_horizon") or {}),
-        "candidate_by_horizon": dict(candidate_score.get("top10_avg_return_by_horizon") or {}),
+        "baseline_by_horizon": _as_dict(baseline_score.get("top10_avg_return_by_horizon")),
+        "candidate_by_horizon": _as_dict(candidate_score.get("top10_avg_return_by_horizon")),
     }
 
 
@@ -301,15 +294,23 @@ def _resolve_priority_repair_status_from_context(
     label_context: dict[str, Any],
     review_context: dict[str, Any],
 ) -> tuple[str, str, list[dict[str, Any]]]:
-    matching_pending = list(review_context.get("matching_pending") or [])
-    matching_label_domain_pending = list(review_context.get("matching_label_domain_pending") or [])
-    latest_scope_summary = dict(review_context.get("latest_scope_summary") or {})
-    review_state = dict(review_context.get("review_state") or {})
+    matching_pending = [item for item in _as_list(review_context.get("matching_pending")) if isinstance(item, dict)]
+    matching_label_domain_pending = [
+        item for item in _as_list(review_context.get("matching_label_domain_pending")) if isinstance(item, dict)
+    ]
+    latest_scope_summary = _as_dict(review_context.get("latest_scope_summary"))
+    review_state = _as_dict(review_context.get("review_state"))
     old_scope_evidence_insufficient = bool(review_state.get("old_scope_evidence_insufficient"))
-    weak_or_noise_label_pending = list(review_state.get("weak_or_noise_label_pending") or [])
-    research_positive_pending = list(review_state.get("research_positive_pending") or [])
-    production_candidate_pending = list(review_state.get("production_candidate_pending") or [])
-    positive_pending = list(review_state.get("positive_pending") or [])
+    weak_or_noise_label_pending = [
+        item for item in _as_list(review_state.get("weak_or_noise_label_pending")) if isinstance(item, dict)
+    ]
+    research_positive_pending = [
+        item for item in _as_list(review_state.get("research_positive_pending")) if isinstance(item, dict)
+    ]
+    production_candidate_pending = [
+        item for item in _as_list(review_state.get("production_candidate_pending")) if isinstance(item, dict)
+    ]
+    positive_pending = [item for item in _as_list(review_state.get("positive_pending")) if isinstance(item, dict)]
     recommendation_status = _resolve_priority_repair_recommendation_status(
         active_scope_match=bool(target_scope_id and current_scope_id == target_scope_id),
         active_label_match=bool(label_context.get("active_label_match")),
@@ -335,45 +336,17 @@ def _resolve_priority_repair_current_production(
     runtime_dir: Path,
     factor_matrix_payload: dict[str, Any] | None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    current_prod = (
-        factor_matrix_payload.get("current_production")
-        if isinstance(factor_matrix_payload, dict) and isinstance(factor_matrix_payload.get("current_production"), dict)
-        else {}
-    )
-    current_scopes = (
-        current_prod.get("feature_scope_by_trader")
-        if isinstance(current_prod.get("feature_scope_by_trader"), dict)
-        else {}
-    )
-    current_label_versions = (
-        current_prod.get("label_version_by_trader")
-        if isinstance(current_prod.get("label_version_by_trader"), dict)
-        else {}
-    )
+    current_prod = _as_dict(_as_dict(factor_matrix_payload).get("current_production"))
+    current_scopes = _as_dict(current_prod.get("feature_scope_by_trader"))
+    current_label_versions = _as_dict(current_prod.get("label_version_by_trader"))
     if current_label_versions:
         return current_scopes, current_label_versions
     registry_payload = _safe_read_json(runtime_dir / "stock_selector_registry__global.json")
-    registry_current = (
-        registry_payload.get("current")
-        if isinstance(registry_payload, dict) and isinstance(registry_payload.get("current"), dict)
-        else {}
-    )
-    registry_metadata = (
-        registry_current.get("metadata")
-        if isinstance(registry_current.get("metadata"), dict)
-        else {}
-    )
-    current_label_versions = (
-        registry_metadata.get("label_version_by_trader")
-        if isinstance(registry_metadata.get("label_version_by_trader"), dict)
-        else {}
-    )
+    registry_current = _as_dict(_as_dict(registry_payload).get("current"))
+    registry_metadata = _as_dict(registry_current.get("metadata"))
+    current_label_versions = _as_dict(registry_metadata.get("label_version_by_trader"))
     if not current_scopes:
-        current_scopes = (
-            registry_metadata.get("feature_scope_by_trader")
-            if isinstance(registry_metadata.get("feature_scope_by_trader"), dict)
-            else {}
-        )
+        current_scopes = _as_dict(registry_metadata.get("feature_scope_by_trader"))
     return current_scopes, current_label_versions
 
 

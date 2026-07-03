@@ -8,6 +8,7 @@ from bson.objectid import ObjectId
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
+from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
 from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, resolve_mongo_uri
 
 RECOVERABLE_PERSISTENCE_EXCEPTIONS = (
@@ -33,10 +34,10 @@ class MongoPersistenceAdapter:
         self.db = self.client[database_name]
         self.collection = self.db[collection_name]
 
-    def get_all_runs(self) -> list[dict[str, Any]]:
+    def get_all_runs(self) -> list[EvolutionRun]:
         """获取进化运行记录,返回API格式数据"""
         try:
-            pipeline = [
+            pipeline: list[dict[str, Any]] = [
                 {"$match": {"run_id": {"$ne": None}}},
                 {"$sort": {"saved_at": 1}},
                 {
@@ -57,39 +58,43 @@ class MongoPersistenceAdapter:
             ]
             runs = list(self.collection.aggregate(pipeline))
             # 转换为API期望格式
-            api_runs = []
+            api_runs: list[EvolutionRun] = []
             for run in runs:
-                api_run = {
-                    "run_id": run.get("run_id", ""),
-                    "start_time": run.get("start_time", datetime.utcnow()),
-                    "end_time": None,
-                    "status": "completed",
-                    "generations": [],
-                }
-                api_runs.append(api_run)
+                api_runs.append(
+                    EvolutionRun(
+                        run_id=str(run.get("run_id", "")),
+                        start_time=run.get("start_time", datetime.utcnow()),
+                        end_time=None,
+                        status="completed",
+                        generations=[],
+                    )
+                )
             return api_runs
         except RECOVERABLE_PERSISTENCE_EXCEPTIONS:
             return []
 
-    def get_generations_by_run_id(self, run_id: str) -> list[dict[str, Any]]:
+    def get_generations_by_run_id(self, run_id: str) -> list[Generation]:
         """根据run_id获取世代,返回API格式数据"""
         try:
             generations = list(self.collection.find({"run_id": run_id}))
-            api_generations = []
+            api_generations: list[Generation] = []
             for gen in generations:
                 generation_id = gen.get("_id")
-                api_run = {
-                    "generation_id": str(generation_id) if generation_id is not None else "",
-                    "run_id": gen.get("run_id", run_id),
-                    "generation_number": gen.get("generation", 0),
-                    "strategies": gen.get("strategies", []),
-                }
-                api_generations.append(api_run)
+                api_generations.append(
+                    Generation(
+                        generation_id=str(generation_id) if generation_id is not None else "",
+                        run_id=str(gen.get("run_id", run_id)),
+                        generation_number=int(gen.get("generation", 0)),
+                        strategies=[
+                            Strategy.model_validate(item) for item in gen.get("strategies", [])
+                        ],
+                    )
+                )
             return api_generations
         except RECOVERABLE_PERSISTENCE_EXCEPTIONS:
             return []
 
-    def get_best_strategy_by_generation_id(self, generation_id: str) -> dict[str, Any] | None:
+    def get_best_strategy_by_generation_id(self, generation_id: str) -> Strategy | None:
         """根据generation_id获取最佳策略,返回API格式数据"""
         try:
             object_id = ObjectId(generation_id)
@@ -97,12 +102,12 @@ class MongoPersistenceAdapter:
             strategy = generation.get("best_strategy") if generation else None
             if not strategy:
                 return None
-            return {
-                "strategy_id": strategy.get("strategy_id", ""),
-                "code": strategy.get("code", ""),
-                "fitness": strategy.get("fitness", 0.0),
-                "metrics": strategy.get("metrics", {}),
-            }
+            return Strategy(
+                strategy_id=str(strategy.get("strategy_id", "")),
+                code=str(strategy.get("code", "")),
+                fitness=float(strategy.get("fitness", 0.0)),
+                metrics=dict(strategy.get("metrics", {})),
+            )
         except (InvalidId, *RECOVERABLE_PERSISTENCE_EXCEPTIONS):
             return None
 

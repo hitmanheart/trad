@@ -174,7 +174,9 @@ def test_generate_paper_trading_last_report_forwards_initial_account_snapshot(
     seed = captured.get("initial_account_snapshot")
     assert isinstance(seed, dict)
     assert float(seed.get("cash") or 0.0) == 60000.0
-    assert "AAA" in (captured.get("universe") or [])
+    universe = captured.get("universe")
+    assert isinstance(universe, list)
+    assert "AAA" in universe
     assert out["inputs"]["initial_account_snapshot_loaded"] is True
     assert out["inputs"]["initial_account_snapshot_position_symbols"] == ["AAA"]
 

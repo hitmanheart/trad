@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 from tests.fixtures.moe_boundary_samples import (
@@ -54,6 +55,7 @@ def _read_top_level_literal(path: str, symbol: str):
                 if isinstance(target, ast.Name) and target.id == symbol:
                     return ast.literal_eval(node.value)
         if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == symbol:
+            assert node.value is not None
             return ast.literal_eval(node.value)
     raise AssertionError(f"missing top-level symbol: {path} -> {symbol}")
 
@@ -229,7 +231,11 @@ def test_moe_config_surfaces_stay_removed() -> None:
     assert "moe" not in config_obj
     assert "moe_detailed" not in config_obj
     assert "moe_selector" not in feature_flags
-    assert "use_moe" not in ((daily_workflow.get("task_execution_config") or {}).get("stock_selection") or {})
+    task_execution_config = daily_workflow.get("task_execution_config")
+    assert isinstance(task_execution_config, Mapping)
+    stock_selection_config = task_execution_config.get("stock_selection")
+    assert isinstance(stock_selection_config, Mapping)
+    assert "use_moe" not in stock_selection_config
     assert "def get_moe_config(" not in unified_src
     assert "def get_moe_detailed_config(" not in unified_src
     assert "def update_moe_role_config(" not in unified_src
@@ -378,7 +384,7 @@ def test_opportunistic_rl_mainline_is_locked_to_ppo() -> None:
     fn_src = _read_function_source("zservices/training/rl_training_runtime.py", "_select_algo")
 
     assert 'if tt == "opportunistic":' in fn_src
-    assert 'algo_cls = PPO' in fn_src
+    assert ("algo_cls = PPO" in fn_src) or ("algo_cls: type[BaseAlgorithm] = PPO" in fn_src)
     assert '"ent_coef": 0.02' in fn_src
     assert 'algo_family_override != "ppo"' in fn_src
     assert 'reason="opportunistic_locked_to_ppo"' in fn_src

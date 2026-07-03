@@ -100,6 +100,10 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     data_root.mkdir(parents=True, exist_ok=True)
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text("{}\n", encoding="utf-8")
+    snapshot_root = runtime_root / "stock_selection_history"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    (snapshot_root / "2026-06-21_stock_selection_by_trader.json").write_text("{}\n", encoding="utf-8")
+    (snapshot_root / "2026-06-22_stock_selection_by_trader.json").write_text("{}\n", encoding="utf-8")
 
     def _fake_run_trader_batches(**kwargs):
         assert kwargs["trader_arg"] == "--trader-type"
@@ -117,11 +121,14 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
             base_command[base_command.index("--secondary-acceptance-mode") + 1]
             == "formal_quality_guard_v2_wide_v1"
         )
+        assert base_command[base_command.index("--as-of-date") + 1] == "2026-06-22"
         batch_dirs = list((runtime_root / "experiments" / "optuna_batch").glob("optuna_batch_*"))
         assert len(batch_dirs) == 1
         running_summary = json.loads((batch_dirs[0] / "summary.json").read_text(encoding="utf-8"))
         running_manifest = json.loads((batch_dirs[0] / "manifest.json").read_text(encoding="utf-8"))
         assert running_summary["status"] == "running"
+        assert running_summary["as_of_date"] == "2026-06-22"
+        assert running_summary["compare_contract"]["window_end"] == "2026-06-22"
         assert running_summary["n_trials_requested"] == 3
         assert running_summary["curriculum_alignment"]["status"] == "diverged_from_base_schedule"
         assert running_summary["curriculum_alignment"]["by_trader"]["stable"]["requested_window_days"] == 120
@@ -180,6 +187,8 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     )
 
     assert summary["status"] == "completed"
+    assert summary["as_of_date"] == "2026-06-22"
+    assert summary["compare_contract"]["window_end"] == "2026-06-22"
     assert summary["param_section_resolution"]["status"] == "not_applicable"
     assert summary["completed_trader_count"] == 2
     assert summary["failed_trader_count"] == 0

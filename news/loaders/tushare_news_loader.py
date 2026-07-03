@@ -1,14 +1,18 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol
 
 import pandas as pd
-import tushare as ts
+import tushare as ts  # type: ignore[import-untyped]
 
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
 from zinfra.config.secret_provider import get_secret_provider
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
+
+
+class _TushareProApi(Protocol):
+    def news(self, **kwargs: Any) -> pd.DataFrame | None: ...
 
 TUSHARE_NEWS_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -32,7 +36,7 @@ class TushareNewsLoader(BaseNewsLoader):
     必须拥有Tushare Pro API token。
     """
 
-    def __init__(self, token: str | None = None):
+    def __init__(self, token: str | None = None) -> None:
         """初始化Tushare新闻爬虫
         :param token: Tushare Pro API token，如果为None则尝试从统一 Secret Provider 获取
         """
@@ -43,10 +47,10 @@ class TushareNewsLoader(BaseNewsLoader):
             if not self.token:
                 raise ValueError("未找到 tushare token（请设置环境变量 TUSHARE_TOKEN）")
 
-        self.pro = None
+        self.pro: _TushareProApi | None = None
         self._initialize_api()
 
-    def _initialize_api(self):
+    def _initialize_api(self) -> None:
         """初始化Tushare Pro API客户端"""
         try:
             if self.token:
@@ -61,7 +65,7 @@ class TushareNewsLoader(BaseNewsLoader):
         self,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs,
+        **kwargs: Any,
     ) -> list[dict[str, Any]]:
         """从Tushare Pro获取新闻数据
         :param start_date: 开始时间，格式 YYYY-MM-DD HH:MM:SS
@@ -75,7 +79,7 @@ class TushareNewsLoader(BaseNewsLoader):
 
         src = kwargs.get("src", "sina")  # 默认来源为sina
         limit = kwargs.get("limit", 100)
-        news_list = []
+        news_list: list[dict[str, Any]] = []
 
         try:
             # 构建查询参数

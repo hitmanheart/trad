@@ -16,7 +16,11 @@ from typing import Any, Protocol
 import docker
 import pymongo
 import redis
+from docker.client import DockerClient
 from docker.errors import DockerException
+from docker.models.containers import Container
+from pymongo import MongoClient
+from redis import Redis
 
 from zinfra.config.mongo_settings import mongo_uri_from_env
 from zinfra.config.redis_settings import resolve_redis_db, resolve_redis_host, resolve_redis_port
@@ -70,10 +74,10 @@ class BaseTestContainerManager:
     def __init__(self, project_root: Path | None = None):
         self.logger = logging.getLogger(self.__class__.__name__)
         self.project_root = project_root or Path.cwd()
-        self._docker_client = None
-        self._mongo_client = None
-        self._redis_client = None
-        self._containers = {}
+        self._docker_client: DockerClient | None = None
+        self._mongo_client: MongoClient[Any] | None = None
+        self._redis_client: Redis | None = None
+        self._containers: dict[str, Container] = {}
         self._is_in_container = self._detect_container_environment()
 
     def _detect_container_environment(self) -> bool:
@@ -139,6 +143,7 @@ class BaseTestContainerManager:
         try:
             self._docker_client = docker.from_env()
 
+            assert self._docker_client is not None
             mongo_container = self._docker_client.containers.run(
                 "mongo:latest",
                 detach=True,
@@ -264,7 +269,7 @@ def create_isolated_container(test_name: str) -> Iterator[ContainerContext]:
 
 
 # Global instance
-_container_manager_instance = None
+_container_manager_instance: BaseTestContainerManager | None = None
 
 
 def get_test_container_manager() -> BaseTestContainerManager:

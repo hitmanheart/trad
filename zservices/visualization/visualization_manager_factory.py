@@ -4,19 +4,75 @@
 """
 
 import logging
+from collections.abc import Callable
 from threading import RLock
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, overload
 
 if TYPE_CHECKING:
     from zinfra.base.factory_base import SingletonFactory
-    from zinfra.base.unified_base_manager import ConfigManagerProtocol
 
     from .visualization_manager import VisualizationManager
 else:
     from zinfra.base.factory_base import SingletonFactory
 
-    ConfigManagerProtocol = None
     VisualizationManager = None
+
+
+class _ConfigManagerLike(Protocol):
+    def get_config(self, key: str = "", default: object | None = None) -> object: ...
+
+
+class _VisualizationManagerLike(Protocol):
+    manager_name: str
+
+    def cleanup(self) -> None: ...
+
+
+class _HybridManagerGetInstance:
+    @overload
+    def __get__(
+        self,
+        obj: None,
+        objtype: type["VisualizationManagerFactory"],
+    ) -> Callable[..., "VisualizationManagerFactory"]: ...
+
+    @overload
+    def __get__(
+        self,
+        obj: "VisualizationManagerFactory",
+        objtype: type["VisualizationManagerFactory"] | None = None,
+    ) -> Callable[..., "VisualizationManager | None"]: ...
+
+    def __get__(
+        self,
+        obj: "VisualizationManagerFactory | None",
+        objtype: type["VisualizationManagerFactory"] | None = None,
+    ) -> Callable[..., "VisualizationManagerFactory"] | Callable[..., "VisualizationManager | None"]:
+        if obj is None:
+
+            def _get_factory_singleton(
+                key: str | None = None,
+                create_if_not_exists: bool = True,
+                **kwargs: object,
+            ) -> "VisualizationManagerFactory":
+                cls = objtype
+                if cls is None:
+                    raise TypeError("get_instance descriptor requires owner class")
+                factory = cls._get_factory_singleton()
+                if key is not None:
+                    return cast("VisualizationManagerFactory", factory.get_or_create_instance(key, create_if_not_exists, **kwargs))
+                return factory
+
+            return _get_factory_singleton
+
+        def _get_manager_instance(
+            key: str = "default",
+            create_if_not_exists: bool = True,
+            **kwargs: object,
+        ) -> "VisualizationManager | None":
+            return obj.get_or_create_instance(key, create_if_not_exists, **kwargs)
+
+        return _get_manager_instance
 
 
 class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
@@ -28,7 +84,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
     - 管理器实例的生命周期管理
     """
 
-    _instance: "VisualizationManagerFactory | None" = None
+    _instance: ClassVar["VisualizationManagerFactory | None"] = None
     _instance_lock = RLock()
 
     def __init__(
@@ -43,35 +99,15 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
         self.register("default", VisualizationManager)
 
-        # 兼容：实例调用 get_instance() 返回管理器实例（默认 key="default"）
-        def _instance_get_instance(
-            key: str = "default",
-            create_if_not_exists: bool = True,
-            **kwargs: object,
-        ):
-            return self.get_or_create_instance(key, create_if_not_exists, **kwargs)
-
-        self.get_instance = _instance_get_instance  # type: ignore[assignment]
-
     @classmethod
-    def get_instance(
-        cls,
-        key: str | None = None,
-        create_if_not_exists: bool = True,
-        **kwargs: object,
-    ):
-        """类级入口：无 self 调用。
-
-        - 不传 key：返回工厂单例本身（契约：SingletonFactory 行为）。
-        - 传 key：返回对应的 VisualizationManager 实例。
-        """
+    def _get_factory_singleton(cls) -> "VisualizationManagerFactory":
         if cls._instance is None:
             with cls._instance_lock:
                 if cls._instance is None:
                     cls._instance = cls()
-        if key is None:
-            return cls._instance
-        return cls._instance.get_or_create_instance(key, create_if_not_exists, **kwargs)
+        return cls._instance
+
+    get_instance = _HybridManagerGetInstance()  # type: ignore[assignment]
 
     def get_or_create_instance(
         self,
@@ -91,16 +127,17 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
     def _get_or_create_instance(
         self, key: str, create_if_not_exists: bool = True, **kwargs: object
-    ):
+    ) -> "VisualizationManager | None":
         """Backward-compatible private alias for legacy callers."""
         return self.get_or_create_instance(key, create_if_not_exists, **kwargs)
 
-    def create(self, key: str, *args, **kwargs) -> "VisualizationManager":
+    def create(self, key: str, *args: object, **kwargs: object) -> "VisualizationManager":
         if key != "default":
             raise ValueError(f"Unsupported instance key: {key}")
 
-        provided_config = kwargs.get("config")
-        loaded_config = None
+        raw_provided_config = kwargs.get("config")
+        provided_config = raw_provided_config if isinstance(raw_provided_config, dict) else None
+        loaded_config: dict[str, Any] | None = None
         if provided_config is None:
             loaded_config = self.get_manager_config()
             config_for_validation = loaded_config or self._get_default_manager_config()
@@ -146,8 +183,10 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
         try:
             # 获取配置
-            config = kwargs.get("config")
-            config_manager = kwargs.get("config_manager")
+            raw_config = kwargs.get("config")
+            config = raw_config if isinstance(raw_config, dict) else None
+            raw_config_manager = kwargs.get("config_manager")
+            config_manager = cast(_ConfigManagerLike | None, raw_config_manager)
 
             # 如果有外部配置管理器且未显式提供配置，优先向配置管理器拉取
             if (
@@ -156,7 +195,8 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
                 and hasattr(config_manager, "get_config")
             ):
                 try:
-                    config = config_manager.get_config("visualization_manager", None)
+                    loaded = config_manager.get_config("visualization_manager", None)
+                    config = loaded if isinstance(loaded, dict) else None
                 except (RuntimeError, TypeError, ValueError, AttributeError):
                     config = None
             # 如果仍然没有配置，尝试从工厂配置获取
@@ -164,7 +204,8 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
                 config = self.get_manager_config()
 
             # 创建可视化管理器实例
-            manager = VisualizationManager(
+            manager_ctor = cast(Callable[..., VisualizationManager], VisualizationManager)
+            manager = manager_ctor(
                 config=config,
                 config_manager=config_manager,
                 **{k: v for k, v in kwargs.items() if k not in ["config", "config_manager"]},
@@ -352,4 +393,6 @@ def get_visualization_manager(
     # 确保返回正确的类型
     if VisualizationManager is not None and not isinstance(manager, VisualizationManager):
         raise TypeError(f"Expected VisualizationManager, got {type(manager)}")
+    if manager is None:
+        raise RuntimeError("VisualizationManagerFactory returned None for default manager")
     return manager

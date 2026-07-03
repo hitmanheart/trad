@@ -179,15 +179,17 @@ class TestValidationRegistry:
         """测试注册服务契约"""
         registry = ValidationRegistry()
 
-        # 创建模拟契约
-        contract = Mock(spec=ServiceContract)
-        contract.name = "test_service"
-        contract.version = "1.0"
+        contract = ServiceContract(
+            service_name="test_service",
+            method_name="execute",
+            version="1.0",
+        )
 
         registry.register_service_contract(contract)
 
         contracts = registry.list_contracts()
-        assert "test_service:1.0" in contracts["service_contracts"]
+        assert "test_service.execute:1.0" in contracts["service_contracts"]
+        assert registry.get_service_contract("test_service.execute", "1.0") == contract
 
     def test_get_data_contract_by_version(self) -> None:
         """测试按版本获取数据契约"""
@@ -220,11 +222,11 @@ class TestValidationRegistry:
         """测试获取不存在的契约"""
         registry = ValidationRegistry()
 
-        result = registry.get_data_contract("nonexistent", "1.0")
-        assert result is None
+        data_result = registry.get_data_contract("nonexistent", "1.0")
+        assert data_result is None
 
-        result = registry.get_service_contract("nonexistent", "1.0")
-        assert result is None
+        service_result = registry.get_service_contract("nonexistent", "1.0")
+        assert service_result is None
 
     def test_validate_data_with_cache_success(self) -> None:
         """测试带缓存的数据验证（成功情况）"""

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 # ruff: noqa: F403,F405
 from tests.zservices.rl_training_runtime_test_support import *
 from tests.zservices.training import test_rl_training_runtime as main_tests

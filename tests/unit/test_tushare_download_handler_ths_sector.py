@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import pandas as pd
 
 from share.types import DataType
+from trad_data.sources.tushare.tushare_loader import TushareLoader
 from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
 
 
@@ -151,6 +154,10 @@ class _FakeLoader:
         return None
 
 
+def _as_tushare_loader(loader: _FakeLoader) -> TushareLoader:
+    return cast(TushareLoader, loader)
+
+
 def test_tushare_download_handler_supports_ths_sector_types(monkeypatch) -> None:
     # Avoid real init (token/config/network).
     monkeypatch.setattr(TushareDownloadHandler, "initialize_tushare_loader", lambda self: None)
@@ -161,7 +168,7 @@ def test_tushare_download_handler_supports_ths_sector_types(monkeypatch) -> None
     monkeypatch.setattr(mod.time, "sleep", lambda _x: None)
 
     h = TushareDownloadHandler()
-    h.tushare_loader = _FakeLoader()
+    h.tushare_loader = _as_tushare_loader(_FakeLoader())
 
     df_index = h.download(DataType.THS_INDEX)
     assert isinstance(df_index, pd.DataFrame) and not df_index.empty
@@ -187,7 +194,7 @@ def test_tushare_download_handler_cyq_perf_reuses_shared_rate_limit_and_retry(mo
 
     h = TushareDownloadHandler()
     loader = _FakeLoader()
-    h.tushare_loader = loader
+    h.tushare_loader = _as_tushare_loader(loader)
 
     df = h.download(
         DataType.CYQ_PERF,
@@ -208,7 +215,7 @@ def test_tushare_download_handler_cyq_perf_supports_trade_date_snapshot(monkeypa
 
     h = TushareDownloadHandler()
     loader = _FakeLoader()
-    h.tushare_loader = loader
+    h.tushare_loader = _as_tushare_loader(loader)
 
     df = h.download(DataType.CYQ_PERF, trade_date="20260615")
 
@@ -232,8 +239,8 @@ def test_tushare_download_handler_daily_basic_rate_limit_is_shared_across_instan
     h2 = TushareDownloadHandler()
     loader1 = _FakeLoader()
     loader2 = _FakeLoader()
-    h1.tushare_loader = loader1
-    h2.tushare_loader = loader2
+    h1.tushare_loader = _as_tushare_loader(loader1)
+    h2.tushare_loader = _as_tushare_loader(loader2)
 
     df1 = h1.download(
         DataType.STOCK_FUNDAMENTAL,
@@ -265,7 +272,7 @@ def test_tushare_download_handler_margin_empty_result_retries_then_succeeds(monk
 
     h = TushareDownloadHandler()
     loader = _FakeLoader()
-    h.tushare_loader = loader
+    h.tushare_loader = _as_tushare_loader(loader)
 
     df = h.download(DataType.MARGIN, trade_date="20260407")
 

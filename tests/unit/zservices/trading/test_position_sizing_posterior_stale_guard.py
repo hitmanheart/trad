@@ -14,6 +14,10 @@ from pathlib import Path
 from typing import Any
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _recent_window_days(count: int) -> list[str]:
     end = datetime.now(tz=timezone.utc).date() - timedelta(days=7)
     start = end - timedelta(days=max(0, int(count) - 1))
@@ -519,9 +523,13 @@ def test_position_sizing_posterior_ignores_research_replay_for_governed_samples(
         write=False,
     )
 
-    source_policy = (out.get("inputs") or {}).get("offline_eval_history_source_policy") or {}
-    edge = (((out.get("governed") or {}).get("posteriors") or {}).get("stable") or {}).get("20") or {}
-    edge_stats = edge.get("edge") if isinstance(edge.get("edge"), dict) else {}
+    inputs = _dict_or_empty(out.get("inputs"))
+    source_policy = _dict_or_empty(inputs.get("offline_eval_history_source_policy"))
+    governed = _dict_or_empty(out.get("governed"))
+    posteriors = _dict_or_empty(governed.get("posteriors"))
+    stable_posterior = _dict_or_empty(posteriors.get("stable"))
+    horizon_posterior = _dict_or_empty(stable_posterior.get("20"))
+    edge_stats = _dict_or_empty(horizon_posterior.get("edge"))
 
     assert source_policy.get("official_like_only_for_governed") is True
     assert int(source_policy.get("research_only_reports_total") or 0) == 2

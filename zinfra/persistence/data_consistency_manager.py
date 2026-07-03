@@ -165,7 +165,7 @@ class DataConsistencyManager:
         if trace_id is None:
             trace_id = generate_trace_id()
 
-        report = {
+        report: dict[str, Any] = {
             "timestamp": datetime.now().isoformat(),
             "registered_standards": len(self._data_standards),
             "service_mappings": len(self._service_type_mappings),

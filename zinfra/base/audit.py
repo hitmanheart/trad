@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from share.interfaces.i_audit_service import (
     AuditAction as ShareAuditAction,
@@ -564,9 +564,8 @@ class AuditService(IAuditService):
         self,
         action: ShareAuditAction,
         resource: str,
-        user_id: str | None = None,
         level: ShareAuditLevel = ShareAuditLevel.MEDIUM,
-        details: dict[str, object] | None = None,
+        user_id: str | None = None,
         trace_id: str | None = None,
         **kwargs: object,
     ) -> None:
@@ -586,8 +585,10 @@ class AuditService(IAuditService):
         }
 
         audit_details = {**self._audit_context}
+        raw_details = kwargs.pop("details", None)
+        details = raw_details if isinstance(raw_details, dict) else None
         if details:
-            audit_details.update(details)
+            audit_details.update(cast(dict[str, object], details))
         if kwargs:
             audit_details.update(kwargs)
         if trace_id:
@@ -603,7 +604,7 @@ class AuditService(IAuditService):
 
     def start_audit_session(self, session_id: str, user_id: str | None = None) -> str:
         trace_id = self.generate_trace_id()
-        session_info = {
+        session_info: dict[str, object] = {
             "session_id": session_id,
             "user_id": user_id,
             "start_time": datetime.now().isoformat(),
@@ -625,10 +626,11 @@ class AuditService(IAuditService):
             session_info = self._active_sessions[trace_id]
             session_info["end_time"] = datetime.now().isoformat()
             session_info["status"] = status
+            session_user_id = session_info.get("user_id")
             self.log_audit(
                 action=ShareAuditAction.ACCESS,
                 resource=f"session:{session_info['session_id']}",
-                user_id=session_info.get("user_id"),
+                user_id=session_user_id if isinstance(session_user_id, str) else None,
                 level=ShareAuditLevel.LOW,
                 trace_id=trace_id,
                 event="session_end",
@@ -639,14 +641,13 @@ class AuditService(IAuditService):
     def log_performance_audit(
         self, operation: str, duration_ms: float, trace_id: str | None = None, **kwargs: object
     ) -> None:
+        details: dict[str, object] = {"duration_ms": duration_ms, "event_type": "performance", **kwargs}
         self.log_audit(
             action=ShareAuditAction.EXECUTE,
             resource=f"performance:{operation}",
             level=ShareAuditLevel.LOW,
             trace_id=trace_id,
-            duration_ms=duration_ms,
-            event_type="performance",
-            **kwargs,
+            details=details,
         )
 
     def log_security_audit(
@@ -658,7 +659,7 @@ class AuditService(IAuditService):
         trace_id: str | None = None,
         **kwargs: object,
     ) -> None:
-        audit_details = {"event_type": "security", "security_event": event}
+        audit_details: dict[str, object] = {"event_type": "security", "security_event": event}
         if ip_address:
             audit_details["ip_address"] = ip_address
         audit_details.update(kwargs)

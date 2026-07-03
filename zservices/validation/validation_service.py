@@ -24,6 +24,10 @@ from share.validation import validate_dataframe_contract
 from zinfra.logging import get_logger
 
 
+def _optional_bool(value: object) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
 class UnifiedDataValidationService(IUnifiedDataValidationService):
     """统一数据验证服务(迁移期实现)。
 
@@ -80,7 +84,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
                 pandera_report = validate_dataframe_contract(
                     data,
                     data_type,
-                    enabled=kwargs.get("pandera_enabled"),
+                    enabled=_optional_bool(kwargs.get("pandera_enabled")),
                 )
                 if pandera_report is not None:
                     report = pandera_report
@@ -170,7 +174,10 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
         """把输入收敛成可供规则逐条执行的记录列表。"""
         records: list[dict[str, Any]]
         if isinstance(data, pd.DataFrame):
-            records = [dict(row) for row in data.to_dict(orient="records")]
+            records = [
+                {str(key): value for key, value in row.items()}
+                for row in data.to_dict(orient="records")
+            ]
         elif isinstance(data, dict):
             records = [dict(data)]
         elif isinstance(data, list):

@@ -23,6 +23,13 @@ SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
 )
 
 
+def _metadata_float(value: object, default: float) -> float:
+    text = "" if value is None else str(value).strip()
+    if text == "":
+        return float(default)
+    return float(text)
+
+
 def _execute_max_position_size_offline_compare(
     self: object, task: DataUpdateTask, trace_id: str
 ) -> bool:
@@ -45,7 +52,7 @@ def _execute_max_position_size_offline_compare(
                 or None
             ),
             research_initial_cash=(
-                float(task.metadata.get("research_initial_cash"))
+                _metadata_float(task.metadata.get("research_initial_cash"), 0.0)
                 if task.metadata.get("research_initial_cash") is not None
                 and str(task.metadata.get("research_initial_cash")).strip()
                 else None
@@ -58,7 +65,9 @@ def _execute_max_position_size_offline_compare(
             skip_plan_generation=bool(task.metadata.get("skip_plan_generation", False)),
             resume=bool(task.metadata.get("resume", False)),
             continue_on_error=bool(task.metadata.get("continue_on_error", False)),
-            max_trade_fraction_per_day=float(task.metadata.get("max_trade_fraction_per_day", 0.5) or 0.5),
+            max_trade_fraction_per_day=_metadata_float(
+                task.metadata.get("max_trade_fraction_per_day"), 0.5
+            ),
             plan_generation_workers=int(task.metadata.get("plan_generation_workers", 1) or 1),
             require_evidence=bool(task.metadata.get("require_evidence", False)),
             print_json=False,

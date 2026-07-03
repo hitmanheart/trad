@@ -16,6 +16,9 @@ from typing import Any
 from tools.diagnostics.show_capability_status import build_capability_status
 from tools.diagnostics.show_pandera_alert_summary import summarize_pandera_alerts
 
+JsonDict = dict[str, Any]
+JsonList = list[Any]
+
 _RL_SIGNATURE_KEYS = (
     "observation_schema_version",
     "feature_set_id",
@@ -48,6 +51,14 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
     return payload if isinstance(payload, dict) else {}
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> JsonList:
+    return list(value) if isinstance(value, list) else []
 
 
 def _normalize_path(path: Path) -> str:
@@ -86,18 +97,12 @@ def _read_training_manifest(path_str: str, *, repo_root: Path) -> dict[str, Any]
 def _load_rl_incumbent_registry(runtime_root: Path) -> dict[str, Any]:
     registry_path = runtime_root / "trader_rl_incumbent_registry.json"
     payload = _read_json_dict(registry_path)
-    incumbents = payload.get("incumbents") if isinstance(payload.get("incumbents"), dict) else {}
-    return incumbents if isinstance(incumbents, dict) else {}
+    return _dict_or_empty(payload.get("incumbents"))
 
 
 def _extract_rl_signature_from_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
-    meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    raw = (
-        meta.get("model_compatibility_signature")
-        if isinstance(meta.get("model_compatibility_signature"), dict)
-        else {}
-    )
-    return dict(raw)
+    meta = _dict_or_empty(manifest.get("metadata"))
+    return _dict_or_empty(meta.get("model_compatibility_signature"))
 
 
 def _build_rl_optuna_incumbent_alignment(
@@ -117,13 +122,13 @@ def _build_rl_optuna_incumbent_alignment(
             "mismatch_keys": [],
         }
 
-    meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+    meta = _dict_or_empty(manifest.get("metadata"))
     training_sig = _extract_rl_signature_from_manifest(manifest)
     registry = _load_rl_incumbent_registry(runtime_root)
-    registry_node = registry.get(raw_trader) if isinstance(registry.get(raw_trader), dict) else {}
-    registry_sig = registry_node.get("signature") if isinstance(registry_node.get("signature"), dict) else {}
+    registry_node = _dict_or_empty(registry.get(raw_trader))
+    registry_sig = _dict_or_empty(registry_node.get("signature"))
     registry_manifest = _read_training_manifest(str(registry_node.get("manifest_path") or ""), repo_root=repo_root)
-    registry_meta = registry_manifest.get("metadata") if isinstance(registry_manifest.get("metadata"), dict) else {}
+    registry_meta = _dict_or_empty(registry_manifest.get("metadata"))
     incumbent_source = str(meta.get("incumbent_candidate_source") or "").strip()
 
     mismatch_keys: list[str] = []
@@ -192,7 +197,7 @@ def _build_rl_optuna_incumbent_alignment(
 
 def _build_capability_rows(summary: dict[str, Any]) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
-    for item in list(summary.get("capabilities") or []):
+    for item in _list_or_empty(summary.get("capabilities")):
         if not isinstance(item, dict):
             continue
         rows.append(
@@ -210,14 +215,10 @@ def _build_capability_rows(summary: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def _build_legacy_hpo_view(summary: dict[str, Any]) -> dict[str, Any]:
-    audit = summary.get("legacy_hpo_audit") if isinstance(summary.get("legacy_hpo_audit"), dict) else {}
-    facts = audit.get("facts") if isinstance(audit.get("facts"), dict) else {}
-    classification = audit.get("classification") if isinstance(audit.get("classification"), dict) else {}
-    delete_candidates = (
-        audit.get("physical_delete_candidates")
-        if isinstance(audit.get("physical_delete_candidates"), dict)
-        else {}
-    )
+    audit = _dict_or_empty(summary.get("legacy_hpo_audit"))
+    facts = _dict_or_empty(audit.get("facts"))
+    classification = _dict_or_empty(audit.get("classification"))
+    delete_candidates = _dict_or_empty(audit.get("physical_delete_candidates"))
     return {
         "status": str(audit.get("status") or "missing"),
         "guidance": str(audit.get("guidance") or "").strip(),
@@ -226,23 +227,23 @@ def _build_legacy_hpo_view(summary: dict[str, Any]) -> dict[str, Any]:
         "hpo_config_declared": bool(facts.get("hpo_config_declared")),
         "hpo_config_merged_into_unified_config": bool(facts.get("hpo_config_merged_into_unified_config")),
         "optuna_declared_in_requirements": bool(facts.get("optuna_declared_in_requirements")),
-        "still_referenced": [str(x) for x in list(classification.get("still_referenced") or []) if str(x).strip()],
-        "retired_but_retained": [str(x) for x in list(classification.get("retired_but_retained") or []) if str(x).strip()],
+        "still_referenced": [str(x) for x in _list_or_empty(classification.get("still_referenced")) if str(x).strip()],
+        "retired_but_retained": [str(x) for x in _list_or_empty(classification.get("retired_but_retained")) if str(x).strip()],
         "retained_for_research_reuse": [
-            str(x) for x in list(classification.get("retained_for_research_reuse") or []) if str(x).strip()
+            str(x) for x in _list_or_empty(classification.get("retained_for_research_reuse")) if str(x).strip()
         ],
         "physical_delete_keep_for_research_reuse": [
-            str(x) for x in list(delete_candidates.get("keep_for_research_reuse") or []) if str(x).strip()
+            str(x) for x in _list_or_empty(delete_candidates.get("keep_for_research_reuse")) if str(x).strip()
         ],
         "physical_delete_keep_as_retired_compat_surface": [
-            str(x) for x in list(delete_candidates.get("keep_as_retired_compat_surface") or []) if str(x).strip()
+            str(x) for x in _list_or_empty(delete_candidates.get("keep_as_retired_compat_surface")) if str(x).strip()
         ],
         "physical_delete_candidate_config_field_cleanup": [
-            str(x) for x in list(delete_candidates.get("candidate_config_field_cleanup") or []) if str(x).strip()
+            str(x) for x in _list_or_empty(delete_candidates.get("candidate_config_field_cleanup")) if str(x).strip()
         ],
         "physical_delete_candidate_cli_cleanup_after_confirmation": [
             str(x)
-            for x in list(delete_candidates.get("candidate_cli_cleanup_after_confirmation") or [])
+            for x in _list_or_empty(delete_candidates.get("candidate_cli_cleanup_after_confirmation"))
             if str(x).strip()
         ],
     }
@@ -257,9 +258,10 @@ def _build_latest_optuna_summary(runtime_root: Path, *, repo_root: Path) -> dict
             "last_path": _normalize_path(last_path),
             "headline": "当前还没有 Optuna research-only 结果。",
         }
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
-    best_trial = payload.get("best_trial") if isinstance(payload.get("best_trial"), dict) else {}
-    holding_alignment = best_trial.get("holding_alignment") if isinstance(best_trial.get("holding_alignment"), dict) else {}
+    artifacts = _dict_or_empty(payload.get("artifacts"))
+    best_trial = _dict_or_empty(payload.get("best_trial"))
+    holding_alignment = _dict_or_empty(best_trial.get("holding_alignment"))
+    secondary_acceptance = _dict_or_empty(best_trial.get("secondary_acceptance"))
     incumbent_alignment = _build_rl_optuna_incumbent_alignment(
         runtime_root=runtime_root,
         trader_type=str(payload.get("trader_type") or ""),
@@ -275,7 +277,7 @@ def _build_latest_optuna_summary(runtime_root: Path, *, repo_root: Path) -> dict
         "completed_trial_count": int(payload.get("completed_trial_count") or 0),
         "failed_trial_count": int(payload.get("failed_trial_count") or 0),
         "best_value": payload.get("best_value"),
-        "best_params": dict(payload.get("best_params") or {}),
+        "best_params": _dict_or_empty(payload.get("best_params")),
         "generated_at_utc": str(payload.get("generated_at_utc") or ""),
         "summary_path": str(artifacts.get("summary_path") or ""),
         "manifest_path": str(artifacts.get("manifest_path") or ""),
@@ -292,7 +294,7 @@ def _build_latest_optuna_summary(runtime_root: Path, *, repo_root: Path) -> dict
             "stage1_timesteps": int(payload.get("stage1_timesteps") or 0),
             "stage2_timesteps": int(payload.get("stage2_timesteps") or 0),
             "eval_episodes": int(payload.get("eval_episodes") or 0),
-            "symbol_count": int(len(list(payload.get("symbols") or []))),
+            "symbol_count": int(len(_list_or_empty(payload.get("symbols")))),
             "objective_source": str(best_trial.get("objective_source") or ""),
             "quality_gate_passed": best_trial.get("quality_gate_passed"),
             "evidence_gate_passed": best_trial.get("evidence_gate_passed"),
@@ -303,8 +305,8 @@ def _build_latest_optuna_summary(runtime_root: Path, *, repo_root: Path) -> dict
             "holding_alignment_band": str(holding_alignment.get("primary_style_band") or ""),
             "holding_alignment_p50": holding_alignment.get("position_holding_days_p50"),
             "holding_alignment_mean": holding_alignment.get("position_holding_days_mean"),
-            "secondary_acceptance_status": str(((best_trial.get("secondary_acceptance") or {}).get("status")) or ""),
-            "secondary_acceptance_accepted": (best_trial.get("secondary_acceptance") or {}).get("accepted"),
+            "secondary_acceptance_status": str(secondary_acceptance.get("status") or ""),
+            "secondary_acceptance_accepted": secondary_acceptance.get("accepted"),
             "best_trial_selection_reason": str(payload.get("best_trial_selection_reason") or ""),
             "caught_error": str(payload.get("caught_error") or ""),
             "incumbent_alignment": incumbent_alignment,
@@ -338,9 +340,9 @@ def _build_latest_optuna_batch_summary(
                 else "当前还没有成功完成的 RL Optuna 批量研究结果。"
             ),
         }
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
-    aggregate = payload.get("aggregate") if isinstance(payload.get("aggregate"), dict) else {}
-    trader_runs = [item for item in list(payload.get("trader_runs") or []) if isinstance(item, dict)]
+    artifacts = _dict_or_empty(payload.get("artifacts"))
+    aggregate = _dict_or_empty(payload.get("aggregate"))
+    trader_runs = [item for item in _list_or_empty(payload.get("trader_runs")) if isinstance(item, dict)]
     failed_traders = [
         str(item.get("trader_type") or "")
         for item in trader_runs
@@ -351,7 +353,7 @@ def _build_latest_optuna_batch_summary(
         child_summary_path = str(item.get("summary_path") or "")
         child_summary_resolved = _resolve_repo_local_path(child_summary_path, repo_root=repo_root)
         child_summary = _read_json_dict(child_summary_resolved) if child_summary_resolved is not None else {}
-        best_trial = child_summary.get("best_trial") if isinstance(child_summary.get("best_trial"), dict) else {}
+        best_trial = _dict_or_empty(child_summary.get("best_trial"))
         trader_alignment_rows.append(
             _build_rl_optuna_incumbent_alignment(
                 runtime_root=runtime_root,
@@ -373,7 +375,7 @@ def _build_latest_optuna_batch_summary(
         "trace_id": str(payload.get("trace_id") or ""),
         "request_fingerprint": str(payload.get("request_fingerprint") or ""),
         "study_tag": str(payload.get("study_tag") or ""),
-        "trader_types": list(payload.get("trader_types") or []),
+        "trader_types": _list_or_empty(payload.get("trader_types")),
         "completed_trader_count": int(payload.get("completed_trader_count") or 0),
         "failed_trader_count": int(payload.get("failed_trader_count") or 0),
         "generated_at_utc": str(payload.get("generated_at_utc") or ""),
@@ -419,31 +421,27 @@ def _build_latest_optuna_lgbm_summary(runtime_root: Path, *, repo_root: Path) ->
             "last_path": _normalize_path(last_path),
             "headline": "当前还没有 LGBM Optuna research-only 结果。",
         }
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
-    best_trial = payload.get("best_trial") if isinstance(payload.get("best_trial"), dict) else {}
+    artifacts = _dict_or_empty(payload.get("artifacts"))
+    best_trial = _dict_or_empty(payload.get("best_trial"))
     training_manifest = _read_training_manifest(str(best_trial.get("manifest_path") or ""), repo_root=repo_root)
-    models = [item for item in list(training_manifest.get("models") or []) if isinstance(item, dict)]
+    models = [item for item in _list_or_empty(training_manifest.get("models")) if isinstance(item, dict)]
     best_model = dict(models[0]) if models else {}
     trader_key = str(best_model.get("trader_type") or "")
-    stats_by_trader = (
-        training_manifest.get("dataset_stats_by_trader")
-        if isinstance(training_manifest.get("dataset_stats_by_trader"), dict)
-        else {}
-    )
-    trader_stats = dict(stats_by_trader.get(trader_key) or {}) if trader_key else {}
-    trader_splits = dict(trader_stats.get("splits") or {})
-    dropped_groups = dict(trader_stats.get("dropped_groups") or {})
-    secondary_acceptance = best_trial.get("secondary_acceptance") if isinstance(best_trial.get("secondary_acceptance"), dict) else {}
+    stats_by_trader = _dict_or_empty(training_manifest.get("dataset_stats_by_trader"))
+    trader_stats = _dict_or_empty(stats_by_trader.get(trader_key)) if trader_key else {}
+    trader_splits = _dict_or_empty(trader_stats.get("splits"))
+    dropped_groups = _dict_or_empty(trader_stats.get("dropped_groups"))
+    secondary_acceptance = _dict_or_empty(best_trial.get("secondary_acceptance"))
     return {
         "status": str(payload.get("status") or "unknown"),
         "study_id": str(payload.get("study_id") or ""),
-        "trader_types": list(payload.get("trader_types") or []),
+        "trader_types": _list_or_empty(payload.get("trader_types")),
         "as_of_date": str(payload.get("as_of_date") or ""),
         "param_section": str(payload.get("param_section") or ""),
         "completed_trial_count": int(payload.get("completed_trial_count") or 0),
         "failed_trial_count": int(payload.get("failed_trial_count") or 0),
         "best_value": payload.get("best_value"),
-        "best_params": dict(payload.get("best_params") or {}),
+        "best_params": _dict_or_empty(payload.get("best_params")),
         "generated_at_utc": str(payload.get("generated_at_utc") or ""),
         "summary_path": str(artifacts.get("summary_path") or ""),
         "manifest_path": str(artifacts.get("manifest_path") or ""),
@@ -499,7 +497,7 @@ def _build_latest_quantstats_summary(runtime_root: Path) -> dict[str, Any]:
             "last_path": _normalize_path(last_path),
             "headline": "当前还没有 QuantStats 只读报告。",
         }
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    artifacts = _dict_or_empty(payload.get("artifacts"))
     return {
         "status": str(payload.get("status") or "unknown"),
         "report_id": str(payload.get("report_id") or ""),
@@ -533,18 +531,10 @@ def _build_rl_optuna_batch_readiness(runtime_root: Path) -> dict[str, Any]:
             "path": _normalize_path(last_path),
             "headline": "当前还没有 RL Optuna 较重批次 readiness 摘要。",
         }
-    latest_batch = payload.get("latest_optuna_batch") if isinstance(payload.get("latest_optuna_batch"), dict) else {}
-    last_completed_batch = (
-        payload.get("last_completed_optuna_batch")
-        if isinstance(payload.get("last_completed_optuna_batch"), dict)
-        else {}
-    )
-    batch_used_for_readiness = (
-        payload.get("batch_used_for_readiness")
-        if isinstance(payload.get("batch_used_for_readiness"), dict)
-        else {}
-    )
-    scan = payload.get("scheduler_iofast_scan") if isinstance(payload.get("scheduler_iofast_scan"), dict) else {}
+    latest_batch = _dict_or_empty(payload.get("latest_optuna_batch"))
+    last_completed_batch = _dict_or_empty(payload.get("last_completed_optuna_batch"))
+    batch_used_for_readiness = _dict_or_empty(payload.get("batch_used_for_readiness"))
+    scan = _dict_or_empty(payload.get("scheduler_iofast_scan"))
     return {
         "status": str(payload.get("status") or "unknown"),
         "path": _normalize_path(last_path),
@@ -559,8 +549,8 @@ def _build_rl_optuna_batch_readiness(runtime_root: Path) -> dict[str, Any]:
         "last_completed_optuna_batch": last_completed_batch,
         "batch_used_for_readiness": batch_used_for_readiness,
         "scheduler_iofast_scan": scan,
-        "blockers": [str(x) for x in list(payload.get("blockers") or []) if str(x).strip()],
-        "warnings": [str(x) for x in list(payload.get("warnings") or []) if str(x).strip()],
+        "blockers": [str(x) for x in _list_or_empty(payload.get("blockers")) if str(x).strip()],
+        "warnings": [str(x) for x in _list_or_empty(payload.get("warnings")) if str(x).strip()],
     }
 
 

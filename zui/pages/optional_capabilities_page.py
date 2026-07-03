@@ -99,6 +99,16 @@ def _fmt_bool_text(value: object) -> str:
     return "是" if bool(value) else "否"
 
 
+def _dict_or_empty(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): val for key, val in value.items()}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
 def _humanize_status(value: object) -> str:
     key = str(value or "").strip().lower()
     if not key:
@@ -107,7 +117,7 @@ def _humanize_status(value: object) -> str:
 
 
 def _fmt_list_text(value: object, *, default: str = "-") -> str:
-    items = [str(item) for item in list(value or []) if str(item).strip()]
+    items = [str(item) for item in _list_or_empty(value) if str(item).strip()]
     return "，".join(items) if items else default
 
 
@@ -144,7 +154,7 @@ class OptionalCapabilitiesPage(ZBasePage):
 
     def _render_capability_status(self, view: dict[str, object]) -> None:
         st.markdown("### 当前能力状态")
-        rows = list(view.get("capability_rows") or [])
+        rows = _list_or_empty(view.get("capability_rows"))
         if rows:
             display_df = pd.DataFrame(rows)
             if "状态" in display_df.columns:
@@ -155,7 +165,7 @@ class OptionalCapabilitiesPage(ZBasePage):
 
     def _render_legacy_hpo(self, view: dict[str, object]) -> None:
         st.markdown("### 旧 HPO 退役状态")
-        legacy_hpo = view.get("legacy_hpo") if isinstance(view.get("legacy_hpo"), dict) else {}
+        legacy_hpo = _dict_or_empty(view.get("legacy_hpo"))
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             st.metric("状态", _humanize_status(legacy_hpo.get("status")))
@@ -179,7 +189,7 @@ class OptionalCapabilitiesPage(ZBasePage):
             ("配置侧物理删除候选", legacy_hpo.get("physical_delete_candidate_config_field_cleanup")),
             ("CLI 侧待确认后删除候选", legacy_hpo.get("physical_delete_candidate_cli_cleanup_after_confirmation")),
         ):
-            entries = [str(x) for x in list(items or []) if str(x).strip()]
+            entries = [str(x) for x in _list_or_empty(items) if str(x).strip()]
             if not entries:
                 continue
             st.write(f"**{title}**")
@@ -189,20 +199,12 @@ class OptionalCapabilitiesPage(ZBasePage):
     def _render_rl_optuna_batch_readiness(self, view: dict[str, object]) -> None:
         st.markdown("### RL Optuna 较重批次 Readiness")
         st.caption("人话：这是开较重的 4-trader research-only 批次前的只读预检。先看 ready 不 ready，再看卡在 scheduler_iofast 还是签名对齐。")
-        node = view.get("rl_optuna_batch_readiness") if isinstance(view.get("rl_optuna_batch_readiness"), dict) else {}
+        node = _dict_or_empty(view.get("rl_optuna_batch_readiness"))
         c1, c2, c3 = st.columns(3)
-        latest_batch = node.get("latest_optuna_batch") if isinstance(node.get("latest_optuna_batch"), dict) else {}
-        last_completed_batch = (
-            node.get("last_completed_optuna_batch")
-            if isinstance(node.get("last_completed_optuna_batch"), dict)
-            else {}
-        )
-        batch_used_for_readiness = (
-            node.get("batch_used_for_readiness")
-            if isinstance(node.get("batch_used_for_readiness"), dict)
-            else {}
-        )
-        scan = node.get("scheduler_iofast_scan") if isinstance(node.get("scheduler_iofast_scan"), dict) else {}
+        latest_batch = _dict_or_empty(node.get("latest_optuna_batch"))
+        last_completed_batch = _dict_or_empty(node.get("last_completed_optuna_batch"))
+        batch_used_for_readiness = _dict_or_empty(node.get("batch_used_for_readiness"))
+        scan = _dict_or_empty(node.get("scheduler_iofast_scan"))
         with c1:
             st.metric("状态", _humanize_status(node.get("status")))
         with c2:
@@ -227,8 +229,8 @@ class OptionalCapabilitiesPage(ZBasePage):
                 f"｜状态=`{_humanize_status(batch_used_for_readiness.get('status'))}`"
             )
 
-        blockers = [str(x) for x in list(node.get("blockers") or []) if str(x).strip()]
-        warnings = [str(x) for x in list(node.get("warnings") or []) if str(x).strip()]
+        blockers = [str(x) for x in _list_or_empty(node.get("blockers")) if str(x).strip()]
+        warnings = [str(x) for x in _list_or_empty(node.get("warnings")) if str(x).strip()]
         if blockers:
             st.write("**当前阻塞项**")
             for item in blockers:
@@ -240,7 +242,7 @@ class OptionalCapabilitiesPage(ZBasePage):
 
         conflicting = [
             str(x)
-            for x in list(scan.get("conflicting_processes") or [])
+            for x in _list_or_empty(scan.get("conflicting_processes"))
             if str(x).strip() and not _is_retired_raw_formal_ui_item(x)
         ]
         if conflicting:
@@ -251,7 +253,7 @@ class OptionalCapabilitiesPage(ZBasePage):
     def _render_optuna(self, view: dict[str, object]) -> None:
         st.markdown("### 最近一次 Optuna 研究")
         st.caption("人话：这是单个 Trader 的 RL Optuna 调参结果，先看有没有跑完、有没有最优参数，再看门禁和持仓对齐。")
-        node = view.get("optuna_latest") if isinstance(view.get("optuna_latest"), dict) else {}
+        node = _dict_or_empty(view.get("optuna_latest"))
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             st.metric("状态", _humanize_status(node.get("status")))
@@ -272,7 +274,7 @@ class OptionalCapabilitiesPage(ZBasePage):
         st.write(f"- **摘要文件**：`{_fmt_text(node.get('summary_path'))}`")
         st.write(f"- **清单文件**：`{_fmt_text(node.get('manifest_path'))}`")
         st.write(f"- **试验明细**：`{_fmt_text(node.get('trials_path'))}`")
-        diagnostics = node.get("diagnostics") if isinstance(node.get("diagnostics"), dict) else {}
+        diagnostics = _dict_or_empty(node.get("diagnostics"))
         if diagnostics:
             st.write("**固定诊断口径（底层字段对照）**")
             st.write(f"- **研究主目标（objective_mode）**：`{_fmt_humanized(diagnostics.get('objective_mode'), _OBJECTIVE_MODE_LABELS)}`")
@@ -308,11 +310,7 @@ class OptionalCapabilitiesPage(ZBasePage):
                 f"`/`"
                 f"`{_fmt_number(diagnostics.get('holding_alignment_mean'))}`"
             )
-            incumbent_alignment = (
-                diagnostics.get("incumbent_alignment")
-                if isinstance(diagnostics.get("incumbent_alignment"), dict)
-                else {}
-            )
+            incumbent_alignment = _dict_or_empty(diagnostics.get("incumbent_alignment"))
             if incumbent_alignment:
                 st.write(
                     f"- **冠军对照对齐（status/source/mismatch）**：`{_humanize_status(incumbent_alignment.get('status'))}`"
@@ -344,12 +342,8 @@ class OptionalCapabilitiesPage(ZBasePage):
     def _render_optuna_batch(self, view: dict[str, object]) -> None:
         st.markdown("### 最近一次 RL Optuna 批量研究")
         st.caption("人话：这是多 Trader 并行调参批次；latest 可能只是最近一次尝试，真正可复用的默认候选要额外确认最近成功完成的 last_completed。")
-        node = view.get("optuna_batch_latest") if isinstance(view.get("optuna_batch_latest"), dict) else {}
-        last_completed_node = (
-            view.get("optuna_batch_last_completed")
-            if isinstance(view.get("optuna_batch_last_completed"), dict)
-            else {}
-        )
+        node = _dict_or_empty(view.get("optuna_batch_latest"))
+        last_completed_node = _dict_or_empty(view.get("optuna_batch_last_completed"))
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             st.metric("状态", _humanize_status(node.get("status")))
@@ -358,7 +352,7 @@ class OptionalCapabilitiesPage(ZBasePage):
         with c3:
             st.metric("失败 trader 数", _fmt_number(node.get("failed_trader_count")))
         with c4:
-            diagnostics = node.get("diagnostics") if isinstance(node.get("diagnostics"), dict) else {}
+            diagnostics = _dict_or_empty(node.get("diagnostics"))
             st.metric("并行度", _fmt_number(diagnostics.get("effective_max_parallel_traders")))
 
         headline = _fmt_text(node.get("headline"), default="")
@@ -416,7 +410,7 @@ class OptionalCapabilitiesPage(ZBasePage):
             st.write(f"- **失败 Trader**：`{_fmt_list_text(diagnostics.get('failed_traders'))}`")
             alignment_rows = [
                 item
-                for item in list(diagnostics.get("incumbent_alignment_rows") or [])
+                for item in _list_or_empty(diagnostics.get("incumbent_alignment_rows"))
                 if isinstance(item, dict)
             ]
             if alignment_rows:
@@ -431,7 +425,7 @@ class OptionalCapabilitiesPage(ZBasePage):
                         f"；hint={_fmt_list_text(item.get('root_cause_hints'))}"
                     )
 
-        trader_runs = [item for item in list(node.get("trader_runs") or []) if isinstance(item, dict)]
+        trader_runs = [item for item in _list_or_empty(node.get("trader_runs")) if isinstance(item, dict)]
         if trader_runs:
             st.write("**按 Trader 摘要**")
             for item in trader_runs:
@@ -447,7 +441,7 @@ class OptionalCapabilitiesPage(ZBasePage):
     def _render_quantstats(self, view: dict[str, object]) -> None:
         st.markdown("### 最近一次 QuantStats 报告")
         st.caption("人话：这是只读绩效报告入口，先看收益序列来自哪里、样本够不够，再决定要不要打开 HTML 细看。")
-        node = view.get("quantstats_latest") if isinstance(view.get("quantstats_latest"), dict) else {}
+        node = _dict_or_empty(view.get("quantstats_latest"))
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             st.metric("状态", _humanize_status(node.get("status")))
@@ -470,7 +464,7 @@ class OptionalCapabilitiesPage(ZBasePage):
     def _render_optuna_lgbm(self, view: dict[str, object]) -> None:
         st.markdown("### 最近一次 LGBM Optuna 研究")
         st.caption("人话：这是选股模型的 Optuna 调参结果，重点看样本窗口、分组数量、二级验收和最终产物路径。")
-        node = view.get("optuna_lgbm_latest") if isinstance(view.get("optuna_lgbm_latest"), dict) else {}
+        node = _dict_or_empty(view.get("optuna_lgbm_latest"))
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             st.metric("状态", _humanize_status(node.get("status")))
@@ -492,7 +486,7 @@ class OptionalCapabilitiesPage(ZBasePage):
         st.write(f"- **摘要文件**：`{_fmt_text(node.get('summary_path'))}`")
         st.write(f"- **清单文件**：`{_fmt_text(node.get('manifest_path'))}`")
         st.write(f"- **试验明细**：`{_fmt_text(node.get('trials_path'))}`")
-        diagnostics = node.get("diagnostics") if isinstance(node.get("diagnostics"), dict) else {}
+        diagnostics = _dict_or_empty(node.get("diagnostics"))
         if diagnostics:
             st.write("**固定诊断口径（底层字段对照）**")
             st.write(f"- **研究主目标（objective_mode）**：`{_fmt_humanized(diagnostics.get('objective_mode'), _OBJECTIVE_MODE_LABELS)}`")
@@ -536,7 +530,7 @@ class OptionalCapabilitiesPage(ZBasePage):
     def _render_pandera(self, view: dict[str, object]) -> None:
         st.markdown("### Pandera 告警摘要")
         st.caption("人话：这里看的是数据质量告警，不是交易信号结果。先看最近是否有错，再决定要不要下钻。")
-        node = view.get("pandera_alert_summary") if isinstance(view.get("pandera_alert_summary"), dict) else {}
+        node = _dict_or_empty(view.get("pandera_alert_summary"))
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             st.metric("状态", _humanize_status(node.get("status")))
@@ -552,7 +546,7 @@ class OptionalCapabilitiesPage(ZBasePage):
             return
 
         st.write(f"- **告警文件**：`{_fmt_text(node.get('path'))}`")
-        recent_entries = list(node.get("recent_entries") or [])
+        recent_entries = _list_or_empty(node.get("recent_entries"))
         if recent_entries:
             st.write("**最近告警**")
             for item in recent_entries:

@@ -13,20 +13,20 @@ from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_post_eval_gate_and_compare_payloads,
 )
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
-    _build_formal_reference_eval_sidecar_contract,
-    _build_formal_reference_compare_summary,
     _build_formal_reference_compare_candidate,
+    _build_formal_reference_compare_summary,
+    _build_formal_reference_eval_sidecar_contract,
     _execute_formal_reference_eval_sidecar,
-)
-from zservices.training.rl_training_runtime_promotion import (
-    _evaluate_promotion_decision,
-    _evaluate_registry_write_gate,
 )
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
     _build_artifact_save_metadata_payload,
 )
-from zservices.training.rl_training_runtime_promotion import _build_eval_compare_summary
+from zservices.training.rl_training_runtime_promotion import (
+    _build_eval_compare_summary,
+    _evaluate_promotion_decision,
+    _evaluate_registry_write_gate,
+)
 
 
 def test_post_eval_compare_summary_marks_engine_family_and_formal_reference_pending() -> None:
@@ -282,6 +282,72 @@ def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_
 
     request_payload = json.loads(Path(str(result["request_path"])).read_text(encoding="utf-8"))
     assert request_payload["account_snapshot_root"] == "runtime_data/research_accounts/demo"
+
+
+def test_formal_reference_sidecar_contract_reuses_global_fair_account_snapshot_root_for_isolated_trial(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    global_runtime_dir = tmp_path / "runtime_data"
+    trial_runtime_dir = (
+        global_runtime_dir
+        / "experiments"
+        / "optuna"
+        / "study_demo"
+        / "trial_runtime"
+        / "trial_000"
+    )
+    run_dir = trial_runtime_dir / "training_runs" / "demo_run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    registry_path = trial_runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "incumbents": {
+                    "stable": {"artifact_id": "stable_old"},
+                    "trend": {"artifact_id": "trend_old"},
+                    "opportunistic": {"artifact_id": "opp_old"},
+                    "explorer": {"artifact_id": "explorer_old"},
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (
+        global_runtime_dir
+        / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260626.json"
+    ).write_text(
+        json.dumps(
+            {
+                "request": {
+                    "account_snapshot_root": "runtime_data/research_accounts/global_demo",
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    result = _build_formal_reference_eval_sidecar_contract(
+        run_dir=run_dir,
+        run_id="demo_run",
+        trader_type="trend",
+        as_of_date="2026-06-26",
+        artifact_id="trend_candidate_artifact",
+        challenger_compare_summary={"profitability_after_fee": 0.1},
+        challenger_compare_score=0.9,
+        promotion_decision={"decision": "keep_incumbent"},
+        compatibility_signature={"observation": "v1"},
+    )
+
+    request_payload = json.loads(Path(str(result["request_path"])).read_text(encoding="utf-8"))
+    assert request_payload["account_snapshot_root"] == "runtime_data/research_accounts/global_demo"
 
 
 def test_formal_reference_sidecar_contract_runtime_channel_is_unique_per_run_id(tmp_path: Path) -> None:

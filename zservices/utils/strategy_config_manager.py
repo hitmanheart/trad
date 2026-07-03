@@ -23,7 +23,8 @@ class StrategyConfigManager:
         try:
             config_file = Path(self.config_path)
             with config_file.open(encoding="utf-8") as f:
-                return yaml.safe_load(f)
+                payload = yaml.safe_load(f)
+                return dict(payload) if isinstance(payload, dict) else {}
         except FileNotFoundError:
             return {}
 

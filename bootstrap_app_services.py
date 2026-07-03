@@ -7,9 +7,12 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from zinfra.di.container import Container
+
 logger = logging.getLogger(__name__)
 
-def register_zoned_evolution_runner(container: object) -> None:
+
+def register_zoned_evolution_runner(container: Container) -> None:
     """Register the zoned evolution runner into the zinfra DI container.
 
     This must NOT live in zinfra because it needs to import zservices.
@@ -33,7 +36,7 @@ def register_zoned_evolution_runner(container: object) -> None:
         allow_override=True,
     )
 
-def register_market_env_judge(container: object) -> None:
+def register_market_env_judge(container: Container) -> None:
     """Register MarketEnvJudge into the primary DI container (zinfra.di.container).
 
     约束：主 DI（SSOT）= zinfra.di.container.Container。
@@ -63,7 +66,7 @@ def register_market_env_judge(container: object) -> None:
     )
 
 
-def register_indicator_calculator(container: object, config: dict[str, Any] | None = None) -> None:
+def register_indicator_calculator(container: Container, config: dict[str, Any] | None = None) -> None:
     """Register `IIndicatorCalculator` factory into zinfra DI container.
 
     This preserves the legacy behavior of zinfra.app_config without letting zinfra import zcore.
@@ -117,7 +120,7 @@ def register_indicator_calculator(container: object, config: dict[str, Any] | No
     )
 
 
-def register_zservices_adapters(container: object) -> None:
+def register_zservices_adapters(container: Container) -> None:
     """Register zservices adapter implementations into zinfra DI container."""
 
     from zservices.bootstrap.service_registration import ZServicesRegistration
@@ -125,7 +128,9 @@ def register_zservices_adapters(container: object) -> None:
     ZServicesRegistration(container).register_zservices_adapters()
 
 
-def register_all_cross_layer_services(container: object, *, indicator_config: dict[str, Any] | None = None) -> None:
+def register_all_cross_layer_services(
+    container: Container, *, indicator_config: dict[str, Any] | None = None
+) -> None:
     """One-shot helper used by bootstraps/tests."""
 
     register_zservices_adapters(container)

@@ -8,26 +8,39 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from types import ModuleType
-from typing import cast
+from typing import Protocol, cast
 
 import pytest
 
 
-def _load_module() -> ModuleType:
+class _MirrorContextHubModule(Protocol):
+    def main(self, argv: list[str] | None = None) -> int: ...
+
+    def generate_context_hub_manifest(self, **kwargs: object) -> dict[str, object]: ...
+
+    def get_context_hub_mongo_collection(self, **kwargs: object) -> tuple[object, object]: ...
+
+    def mirror_context_hub_manifest_to_mongo(self, **kwargs: object) -> dict[str, object]: ...
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _load_module() -> _MirrorContextHubModule:
     path = Path("tools/diagnostics/mirror_context_hub_to_mongo.py")
     spec = importlib.util.spec_from_file_location("mirror_context_hub_to_mongo", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module
+    return cast(_MirrorContextHubModule, module)
 
 
 def test_mirror_context_hub_to_mongo_cli_defaults_to_dry_run(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(object, _load_module())
+    module = _load_module()
     calls: dict[str, object] = {}
 
     def _fake_generate(**kwargs: object) -> dict[str, object]:
@@ -51,8 +64,8 @@ def test_mirror_context_hub_to_mongo_cli_defaults_to_dry_run(
     captured = capsys.readouterr().out
 
     assert code == 0
-    assert calls["generate"]["write"] is False
-    assert calls["mirror"]["dry_run"] is True
+    assert _as_dict(calls["generate"])["write"] is False
+    assert _as_dict(calls["mirror"])["dry_run"] is True
     assert "dry_run True" in captured
     assert "upserted_count 0" in captured
     assert "Mongo 只保存可重建索引元数据" in captured
@@ -62,7 +75,7 @@ def test_mirror_context_hub_to_mongo_cli_write_mongo_uses_collection(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(object, _load_module())
+    module = _load_module()
     calls: dict[str, object] = {}
 
     class _FakeClient:
@@ -101,10 +114,10 @@ def test_mirror_context_hub_to_mongo_cli_write_mongo_uses_collection(
     captured = capsys.readouterr().out
 
     assert code == 0
-    assert calls["generate"]["write"] is True
-    assert calls["get_collection"]["collection_name"] == "demo_index"
-    assert calls["mirror"]["collection"] is collection
-    assert calls["mirror"]["dry_run"] is False
+    assert _as_dict(calls["generate"])["write"] is True
+    assert _as_dict(calls["get_collection"])["collection_name"] == "demo_index"
+    assert _as_dict(calls["mirror"])["collection"] is collection
+    assert _as_dict(calls["mirror"])["dry_run"] is False
     assert client.closed is True
     assert "collection demo_index" in captured
     assert "dry_run False" in captured

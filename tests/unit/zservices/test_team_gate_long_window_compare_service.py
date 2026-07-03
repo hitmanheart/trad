@@ -3,8 +3,40 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Protocol, TypeGuard
 
 import pytest
+
+
+class _ResearchPolicyGateConfigLike(Protocol):
+    market_env_weight_policy_mode: str
+    market_env_weight_policy_min_samples: int
+    offline_eval_min_evidence_quality: float
+    offline_eval_min_data_quality: float
+    offline_eval_min_plan_coverage: float
+    offline_eval_max_low_quality_traders: int
+    arbitration_weights_last_path_override: str | None
+    arbitration_weights_history_dir_override: str | None
+
+
+def _dict_value(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _is_research_policy_gate_config_like(value: object) -> TypeGuard[_ResearchPolicyGateConfigLike]:
+    return all(
+        hasattr(value, attr)
+        for attr in (
+            "market_env_weight_policy_mode",
+            "market_env_weight_policy_min_samples",
+            "offline_eval_min_evidence_quality",
+            "offline_eval_min_data_quality",
+            "offline_eval_min_plan_coverage",
+            "offline_eval_max_low_quality_traders",
+            "arbitration_weights_last_path_override",
+            "arbitration_weights_history_dir_override",
+        )
+    )
 
 
 def _write_default_plan_with_order(path: Path) -> None:
@@ -232,11 +264,14 @@ def test_team_gate_long_window_compare_per_trader_plans_use_historical_account_c
         "positions": {},
     }
     plan_inputs = captured[0]["plan_inputs"]
-    seat_snapshot = (((plan_inputs.get("default") or {}).get("portfolio_context") or {}).get("seat_state_snapshot") or {})
-    seats = seat_snapshot.get("seats") if isinstance(seat_snapshot.get("seats"), dict) else {}
-    stable = seats.get("stable") if isinstance(seats.get("stable"), dict) else {}
+    assert isinstance(plan_inputs, dict)
+    default_inputs = _dict_value(plan_inputs.get("default"))
+    portfolio_context = _dict_value(default_inputs.get("portfolio_context"))
+    seat_snapshot = _dict_value(portfolio_context.get("seat_state_snapshot"))
+    seats = _dict_value(seat_snapshot.get("seats"))
+    stable = _dict_value(seats.get("stable"))
     assert seat_snapshot.get("as_of_date") == "2026-03-05"
-    assert (seat_snapshot.get("source_versions") or {}).get("budget_version") == "team_gate_long_window_research_account_equal_cash_v1"
+    assert _dict_value(seat_snapshot.get("source_versions")).get("budget_version") == "team_gate_long_window_research_account_equal_cash_v1"
     assert float(stable.get("deployable_cash") or 0.0) == 100000.0
     assert float(stable.get("approved_buying_power") or 0.0) == 100000.0
 
@@ -249,7 +284,7 @@ def test_team_gate_long_window_compare_default_plans_use_research_policy_gate_ov
     snapshot_dir = tmp_path / "snapshots"
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     (snapshot_dir / "2026-03-05_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
-    captured: dict[str, object] = {}
+    captured: dict[str, _ResearchPolicyGateConfigLike] = {}
 
     monkeypatch.setattr(
         replay,
@@ -258,7 +293,9 @@ def test_team_gate_long_window_compare_default_plans_use_research_policy_gate_ov
     )
 
     def _fake_generate(**kwargs):
-        captured["config"] = kwargs["config"]
+        config = kwargs["config"]
+        assert _is_research_policy_gate_config_like(config)
+        captured["config"] = config
         out_dir = Path(kwargs["output_dir"])
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "trading_plan_final.json").write_text("{}", encoding="utf-8")
@@ -285,9 +322,11 @@ def test_team_gate_long_window_compare_default_plans_use_research_policy_gate_ov
     assert cfg.offline_eval_min_data_quality == 0.0
     assert cfg.offline_eval_min_plan_coverage == 0.0
     assert cfg.offline_eval_max_low_quality_traders == 9999
+    assert cfg.arbitration_weights_last_path_override is not None
     assert cfg.arbitration_weights_last_path_override.endswith(
         "plans/runtime_data/trading_plan_arbitration_weights_last.json"
     )
+    assert cfg.arbitration_weights_history_dir_override is not None
     assert cfg.arbitration_weights_history_dir_override.endswith(
         "plans/runtime_data/trading_plan_arbitration_weights_history"
     )
@@ -834,17 +873,17 @@ def test_team_gate_long_window_compare_service_capability_profile_runs_apply_onl
     monkeypatch.setattr(m, "_migrate_snapshots_to_v2", lambda **kwargs: {"status": "ok"})
     monkeypatch.setattr(m, "_replay_stock_selection_history_for_days", lambda **kwargs: {"status": "ok", "days": len(kwargs.get("trading_days") or [])})
     plan_calls: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        m,
-        "_generate_per_trader_plans",
-        lambda **kwargs: plan_calls.append({"trader_types": list(kwargs.get("trader_types") or [])}) or {"status": "ok", "written_days": 4},
-    )
+    def _fake_generate_per_trader_plans(**kwargs):
+        plan_calls.append({"trader_types": list(kwargs.get("trader_types") or [])})
+        return {"status": "ok", "written_days": 4}
+
+    monkeypatch.setattr(m, "_generate_per_trader_plans", _fake_generate_per_trader_plans)
     window_calls: list[str] = []
-    monkeypatch.setattr(
-        m,
-        "_generate_offline_eval_and_policy",
-        lambda **kwargs: window_calls.append(str(kwargs.get("window_end"))) or (tmp_path / "offline_eval_last.json", tmp_path / "policy_last.json"),
-    )
+    def _fake_generate_offline_eval_and_policy(**kwargs):
+        window_calls.append(str(kwargs.get("window_end")))
+        return tmp_path / "offline_eval_last.json", tmp_path / "policy_last.json"
+
+    monkeypatch.setattr(m, "_generate_offline_eval_and_policy", _fake_generate_offline_eval_and_policy)
     default_modes: list[str] = []
 
     def _fake_default_with_order(**kwargs):

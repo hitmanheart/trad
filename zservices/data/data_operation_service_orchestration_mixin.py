@@ -14,7 +14,8 @@ from zinfra.logging import get_logger
 
 import logging
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, Protocol, TypeGuard, cast
 
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 from trad_data.stock_pool_manager import StockPoolManager
@@ -60,6 +61,54 @@ from zinfra.config.mongo_settings import (
 )
 
 logger = get_logger(__name__)
+
+
+class _GapInfoLike(Protocol):
+    metadata: dict[str, Any]
+
+
+class _GapAnalysisResultLike(Protocol):
+    gaps: Sequence[_GapInfoLike]
+    total_gaps: int
+
+
+class _BucketStatsLike(Protocol):
+    @property
+    def total_gaps(self) -> int: ...
+
+
+class _StatusGapAnalysisResultLike(Protocol):
+    @property
+    def gaps(self) -> Sequence[object]: ...
+
+    @property
+    def bucket_stats(self) -> _BucketStatsLike | None: ...
+
+
+class _StatusGapAnalysisResultWithTotalGaps(_StatusGapAnalysisResultLike, Protocol):
+    total_gaps: int
+
+
+class _UnifiedTypeManagerLike(Protocol):
+    def get_storage_key(self, data_type: object) -> str: ...
+
+
+def _is_gap_analysis_result_like(result: object, gap_analysis_result_cls: type) -> TypeGuard[_GapAnalysisResultLike]:
+    return isinstance(result, gap_analysis_result_cls)
+
+
+def _count_status_total_gaps(result: _StatusGapAnalysisResultLike) -> int:
+    bucket_stats = result.bucket_stats
+    if bucket_stats is not None:
+        return bucket_stats.total_gaps
+    return len(result.gaps)
+
+
+def _with_status_total_gaps(
+    result: _StatusGapAnalysisResultLike,
+) -> _StatusGapAnalysisResultWithTotalGaps:
+    setattr(result, "total_gaps", _count_status_total_gaps(result))
+    return cast(_StatusGapAnalysisResultWithTotalGaps, result)
 
 
 def _append_metadata_unavailable_recommendation(
@@ -157,11 +206,11 @@ def _collect_recommendation_inputs(
     high_gap_types: list[tuple[str, int]] = []
 
     for data_type, result in analysis_results.items():
-        if not isinstance(result, gap_analysis_result_cls):
+        if not _is_gap_analysis_result_like(result, gap_analysis_result_cls):
             continue
 
         unknown_gaps = sum(
-            1 for gap in result.gaps if gap.metadata.get("status") == "metadata_unavailable"
+            gap.metadata.get("status") == "metadata_unavailable" for gap in result.gaps
         )
         if unknown_gaps > 0:
             unknown_count += 1
@@ -653,7 +702,7 @@ class DataOperationServiceOrchestrationMixin:
         """
         try:
             from share.types import DataType
-            from zinfra.config.unified_data_type_manager import unified_data_type_manager
+            from zinfra.config.unified_data_type_manager import get_unified_data_type_manager
             from zservices.data.unified_data_status_service import get_unified_data_status_service
 
             logger.info(
@@ -661,7 +710,7 @@ class DataOperationServiceOrchestrationMixin:
             )
 
             # 使用统一类型管理器实例
-            unified_type_manager = unified_data_type_manager
+            unified_type_manager: _UnifiedTypeManagerLike = get_unified_data_type_manager()
             unified_data_status_service = get_unified_data_status_service()
 
             # 获取对应的数据类型字符串
@@ -670,34 +719,43 @@ class DataOperationServiceOrchestrationMixin:
             index_type = unified_type_manager.get_storage_key(DataType.INDEX_DAILY)
 
             # 统一分析各类数据状态（复用现有3个窗口检测逻辑）
-            stock_analysis = unified_data_status_service.analyze_data_status_and_gaps(
-                symbols=stock_symbols,
-                data_type=stock_type,
-                enable_integrity_check=enable_integrity_check,
-                use_cache=use_cache,
+            stock_analysis = _with_status_total_gaps(
+                unified_data_status_service.analyze_data_status_and_gaps(
+                    symbols=stock_symbols,
+                    data_type=stock_type,
+                    enable_integrity_check=enable_integrity_check,
+                    use_cache=use_cache,
+                )
             )
 
-            fund_analysis = unified_data_status_service.analyze_data_status_and_gaps(
-                symbols=stock_symbols,  # 资金数据使用相同的股票代码
-                data_type=fund_type,
-                enable_integrity_check=enable_integrity_check,
-                use_cache=use_cache,
+            fund_analysis = _with_status_total_gaps(
+                unified_data_status_service.analyze_data_status_and_gaps(
+                    symbols=stock_symbols,  # 资金数据使用相同的股票代码
+                    data_type=fund_type,
+                    enable_integrity_check=enable_integrity_check,
+                    use_cache=use_cache,
+                )
             )
 
-            index_analysis = unified_data_status_service.analyze_data_status_and_gaps(
-                symbols=index_symbols,
-                data_type=index_type,
-                enable_integrity_check=enable_integrity_check,
-                use_cache=use_cache,
+            index_analysis = _with_status_total_gaps(
+                unified_data_status_service.analyze_data_status_and_gaps(
+                    symbols=index_symbols,
+                    data_type=index_type,
+                    enable_integrity_check=enable_integrity_check,
+                    use_cache=use_cache,
+                )
             )
 
             # 统计缺口总数
-            stock_needs_download = stock_analysis.total_gaps > 0
-            fund_needs_download = fund_analysis.total_gaps > 0
-            index_needs_download = index_analysis.total_gaps > 0
+            stock_total_gaps = stock_analysis.total_gaps
+            fund_total_gaps = fund_analysis.total_gaps
+            index_total_gaps = index_analysis.total_gaps
+            stock_needs_download = stock_total_gaps > 0
+            fund_needs_download = fund_total_gaps > 0
+            index_needs_download = index_total_gaps > 0
 
             total_gaps = (
-                stock_analysis.total_gaps + fund_analysis.total_gaps + index_analysis.total_gaps
+                stock_total_gaps + fund_total_gaps + index_total_gaps
             )
 
             result = {

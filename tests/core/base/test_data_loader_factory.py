@@ -8,8 +8,10 @@ Test core functionality of data loader factory pattern:
 - Thread safety
 """
 
+import logging
 import threading
 import unittest
+from typing import Protocol, cast
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -22,11 +24,31 @@ from zinfra.persistence.data_loader_factory import (
 )
 
 
+class _DataLoaderFactoryHolderProtocol(Protocol):
+    factory: DataLoaderFactory | None
+
+
+def _reset_data_loader_factory_singleton() -> None:
+    import zinfra.persistence.data_loader_factory as factory_module
+
+    holder = cast(
+        _DataLoaderFactoryHolderProtocol,
+        factory_module._DATA_LOADER_FACTORY_HOLDER,
+    )
+    holder.factory = None
+
+
 class MockDataLoader(BaseDataLoader):
     """Mock data loader for testing"""
 
     def __init__(self, config: dict[str, object] | None = None, **kwargs: object) -> None:
-        super().__init__(config=config, **kwargs)
+        name = kwargs.get("name")
+        logger = kwargs.get("logger")
+        super().__init__(
+            config=config,
+            name=name if isinstance(name, str) else None,
+            logger=logger if isinstance(logger, logging.Logger) else None,
+        )
         self.init_config = config
         self.init_kwargs = kwargs
 
@@ -61,7 +83,13 @@ class AnotherMockDataLoader(BaseDataLoader):
     """Another mock data loader for testing multi-type registration"""
 
     def __init__(self, config: dict[str, object] | None = None, **kwargs: object) -> None:
-        super().__init__(config=config, **kwargs)
+        name = kwargs.get("name")
+        logger = kwargs.get("logger")
+        super().__init__(
+            config=config,
+            name=name if isinstance(name, str) else None,
+            logger=logger if isinstance(logger, logging.Logger) else None,
+        )
         self.init_config = config
         self.init_kwargs = kwargs
 
@@ -98,12 +126,7 @@ class TestDataLoaderFactory(unittest.TestCase):
     def setUp(self) -> None:
         """Test setup"""
         # Reset factory instance to ensure test isolation
-        DataLoaderFactory._instance = None
-
-        # Clear global instance
-        import zinfra.persistence.data_loader_factory as factory_module
-
-        factory_module._factory_instance = None
+        _reset_data_loader_factory_singleton()
 
         # Get factory instance and clear internal state
         factory = get_data_loader_factory()
@@ -127,12 +150,7 @@ class TestDataLoaderFactory(unittest.TestCase):
             pass
 
         # Reset factory instance
-        DataLoaderFactory._instance = None
-
-        # Clear global instance
-        import zinfra.persistence.data_loader_factory as factory_module
-
-        factory_module._factory_instance = None
+        _reset_data_loader_factory_singleton()
 
     def test_singleton_pattern(self) -> None:
         """Test singleton pattern"""
@@ -411,7 +429,7 @@ class TestDataLoaderFactory(unittest.TestCase):
             """Loader that fails during creation"""
 
             def __init__(self, config: dict[str, object] | None = None) -> None:
-                super().__init__(config or {})
+                super().__init__(config=config or {})
                 raise ValueError("Creation failed")
 
             def _load_from_source(

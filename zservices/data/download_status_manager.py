@@ -10,12 +10,28 @@ import sqlite3
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from share.types import DataType
 from config.path_manager import PathManager
 
 logger = get_logger(__name__)
+
+
+def _json_list(raw: object) -> list[Any]:
+    try:
+        payload = json.loads(str(raw or "[]"))
+    except (TypeError, ValueError):
+        return []
+    return payload if isinstance(payload, list) else []
+
+
+def _as_dict(raw: object) -> dict[str, Any]:
+    return raw if isinstance(raw, dict) else {}
+
+
+def _string_values(rows: list[dict[str, Any]], key: str) -> list[str]:
+    return sorted({value for row in rows if isinstance((value := row.get(key)), str) and value})
 
 
 class UpdateStatus(Enum):
@@ -30,7 +46,7 @@ class UpdateStatus(Enum):
 class DownloadStatusManager:
     """下载状态管理器"""
 
-    def __init__(self, db_path: str | None = None, *, retention_days: int | None = 90):
+    def __init__(self, db_path: str | None = None, *, retention_days: int | None = 90) -> None:
         """初始化
 
         Args:
@@ -51,7 +67,7 @@ class DownloadStatusManager:
             except (sqlite3.Error, OSError, TypeError, ValueError) as e:
                 logger.warning(f"下载状态清理失败（忽略，不影响主流程）: {e}")
 
-    def _init_database(self):
+    def _init_database(self) -> None:
         """初始化数据库"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
@@ -129,11 +145,11 @@ class DownloadStatusManager:
         date: str,
         data_type: DataType,
         status: str,
-        error_msg: Optional[str] = None,
-        record_count: Optional[int] = None,
-        file_size_kb: Optional[float] = None,
-        download_duration: Optional[float] = None
-    ):
+        error_msg: str | None = None,
+        record_count: int | None = None,
+        file_size_kb: float | None = None,
+        download_duration: float | None = None
+    ) -> None:
         """记录下载尝试
 
         Args:
@@ -174,7 +190,7 @@ class DownloadStatusManager:
         finally:
             conn.close()
 
-    def get_last_success_date(self, data_type: DataType) -> Optional[str]:
+    def get_last_success_date(self, data_type: DataType) -> str | None:
         """获取指定数据类型的最后成功日期
 
         Args:
@@ -198,8 +214,8 @@ class DownloadStatusManager:
 
     def get_overall_last_success_date(
         self,
-        data_types: List[DataType]
-    ) -> Optional[str]:
+        data_types: list[DataType]
+    ) -> str | None:
         """获取所有数据类型都成功的最后日期
 
         Args:
@@ -317,7 +333,7 @@ class DownloadStatusManager:
                 lookback_years=0.02,
                 write=False,
             )
-            summary = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+            summary = _as_dict(rep.get("summary"))
             latest_expected = str(summary.get("latest_expected_open_day") or "")
             missing_latest = int(summary.get("missing_required_latest_expected_total", 0) or 0)
             complete = (
@@ -404,7 +420,7 @@ class DownloadStatusManager:
             rows = cursor.fetchall()
             out: list[dict[str, Any]] = []
             for r in rows:
-                details = json.loads(r["data_types_json"] or "[]")
+                details = _json_list(r["data_types_json"])
                 row = {
                     "date": r["update_date"],
                     "status": r["status"] or "unknown",
@@ -425,8 +441,8 @@ class DownloadStatusManager:
         self,
         start_date: str,
         end_date: str,
-        data_types: List[DataType]
-    ) -> Dict:
+        data_types: list[DataType]
+    ) -> dict[str, dict[str, Any]]:
         """获取下载摘要
 
         Args:
@@ -440,7 +456,7 @@ class DownloadStatusManager:
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
 
-        summary = {}
+        summary: dict[str, dict[str, Any]] = {}
 
         for data_type in data_types:
             cursor.execute("""
@@ -514,8 +530,8 @@ class DownloadStatusManager:
                 "by_type": {},
             }
 
-        dates = sorted({r.get("date") for r in rows if r.get("date")})
-        data_types = sorted({r.get("data_type") for r in rows if r.get("data_type")})
+        dates = _string_values(rows, "date")
+        data_types = _string_values(rows, "data_type")
         by_type: dict[str, dict[str, Any]] = {}
         failed_rows = 0
 
@@ -587,7 +603,7 @@ class DownloadStatusManager:
         self,
         date: str,
         trigger_type: str = 'manual',
-        data_types: List[DataType] = None
+        data_types: list[DataType] | None = None
     ) -> int:
         """开始当日数据更新
 
@@ -618,7 +634,7 @@ class DownloadStatusManager:
             datetime.now().isoformat()
         ))
 
-        update_id = cursor.lastrowid
+        update_id = int(cursor.lastrowid or 0)
         conn.commit()
         conn.close()
 
@@ -630,8 +646,8 @@ class DownloadStatusManager:
         update_id: int,
         data_type: DataType,
         status: str,
-        **kwargs
-    ):
+        **kwargs: object
+    ) -> None:
         """更新当日进度
 
         Args:
@@ -655,7 +671,7 @@ class DownloadStatusManager:
             conn.close()
             return
 
-        data_types_json = json.loads(result[0] or '[]')
+        data_types_json = _json_list(result[0])
         success_types = result[1] or 0
         failed_types = result[2] or 0
 
@@ -691,7 +707,7 @@ class DownloadStatusManager:
         self,
         update_id: int,
         status: str = 'completed'
-    ):
+    ) -> None:
         """完成当日更新
 
         Args:
@@ -712,7 +728,7 @@ class DownloadStatusManager:
 
         logger.info(f"完成当日更新: ID {update_id}, 状态: {status}")
 
-    def get_today_status(self, date: str, *, include_raw_audit: bool = False) -> Dict:
+    def get_today_status(self, date: str, *, include_raw_audit: bool = False) -> dict[str, Any]:
         """获取今日更新状态
 
         Args:
@@ -752,6 +768,6 @@ class DownloadStatusManager:
             "success_types": result['success_types'],
             "failed_types": result['failed_types'],
             "total_types": result['total_types'],
-            "details": json.loads(result['data_types_json'] or '[]')
+            "details": _json_list(result["data_types_json"])
         }
         return self._attach_effective_status(row, include_raw_audit=include_raw_audit)

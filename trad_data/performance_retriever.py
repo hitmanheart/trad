@@ -1,5 +1,7 @@
 import pandas as pd
 from pymongo import MongoClient
+from pymongo.collection import Collection
+from pymongo.database import Database
 from pymongo.errors import PyMongoError
 
 from zinfra.logging.log_config import get_logger
@@ -20,8 +22,8 @@ class PerformanceRetriever:
         """
         self.db_config = db_config
         self.client: MongoClient | None = None
-        self.db = None
-        self.collection = None
+        self.db: Database | None = None
+        self.collection: Collection | None = None
         if self.db_config:
             self._connect()
         else:
@@ -73,7 +75,7 @@ class PerformanceRetriever:
             logger.error("数据库未连接，无法获取性能数据。")
             return pd.DataFrame()
 
-        query = {"strategy_id": strategy_id}
+        query: dict[str, object] = {"strategy_id": strategy_id}
         if start_date and end_date:
             query["date"] = {"$gte": start_date, "$lte": end_date}
         elif start_date:

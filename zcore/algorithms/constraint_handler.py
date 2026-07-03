@@ -332,7 +332,9 @@ class ConstraintHandler:
 
         # 找出最常见的违规
         most_common_violation = (
-            max(violation_counts, key=violation_counts.get) if violation_counts else None
+            max(violation_counts, key=lambda violation: violation_counts[violation])
+            if violation_counts
+            else None
         )
 
         return {

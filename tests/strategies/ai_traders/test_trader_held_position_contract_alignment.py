@@ -7,16 +7,23 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Protocol
 
 import pandas as pd
 import pytest
 
 from strategies.ai_traders.trader_explorer import ExplorerTrader
 from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+from strategies.ai_traders.trader_runtime_support import TraderSignalPayload
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 
-TraderFactory = Callable[[], object]
+
+class _SignalTrader(Protocol):
+    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: object) -> TraderSignalPayload: ...
+
+
+TraderFactory = Callable[[], _SignalTrader]
 
 
 def _make_rows(close_values: list[float], *, open_offset: float = 0.01, high_offset: float = 0.03, low_offset: float = 0.03) -> pd.DataFrame:
@@ -290,9 +297,11 @@ def test_held_position_traders_emit_shared_core_contract(
     if expected_action == "buy":
         assert "approved_buying_power=" in reasoning
         assert "deployable_cash=" in reasoning
-    snapshot = out.get("held_reasoning_snapshot") if isinstance(out.get("held_reasoning_snapshot"), dict) else {}
+    raw_snapshot = out.get("held_reasoning_snapshot")
+    snapshot = raw_snapshot if isinstance(raw_snapshot, dict) else {}
     assert str(snapshot.get("reasoning_key") or "") == f"{expected_reason_prefix}_minimal"
-    style_metrics = snapshot.get("style_metrics") if isinstance(snapshot.get("style_metrics"), dict) else {}
+    raw_style_metrics = snapshot.get("style_metrics")
+    style_metrics = raw_style_metrics if isinstance(raw_style_metrics, dict) else {}
     assert style_metrics
     assert float(snapshot.get("sellable_shares") or 0.0) >= 0.0
     assert float(snapshot.get("locked_shares_today") or 0.0) >= 0.0
@@ -307,8 +316,10 @@ def test_held_position_traders_emit_shared_core_contract(
         assert float(snapshot.get("approved_buying_power") or 0.0) >= 0.0
         assert float(snapshot.get("deployable_cash") or 0.0) >= 0.0
 
-    pos = out.get("current_symbol_position") if isinstance(out.get("current_symbol_position"), dict) else {}
-    expected_pos = context.get("current_symbol_position") if isinstance(context.get("current_symbol_position"), dict) else {}
+    raw_pos = out.get("current_symbol_position")
+    pos = raw_pos if isinstance(raw_pos, dict) else {}
+    raw_expected_pos = context.get("current_symbol_position")
+    expected_pos = raw_expected_pos if isinstance(raw_expected_pos, dict) else {}
     assert str(pos.get("symbol") or "") == str(expected_pos.get("symbol") or "")
     assert str(pos.get("owner_trader") or "") == str(expected_pos.get("owner_trader") or "")
     assert str(pos.get("seat_id") or "") == str(expected_pos.get("seat_id") or "")
@@ -326,7 +337,8 @@ def test_held_position_traders_emit_shared_core_contract(
     else:
         assert intended_value == 0.0
 
-    features = out.get("seat_state_features") if isinstance(out.get("seat_state_features"), dict) else {}
+    raw_features = out.get("seat_state_features")
+    features = raw_features if isinstance(raw_features, dict) else {}
     assert float(features.get("total_capital_estimate") or 0.0) > 0.0
     assert float(features.get("deployable_cash_ratio") or 0.0) > 0.0
     assert float(features.get("reserved_cash_ratio") or 0.0) > 0.0

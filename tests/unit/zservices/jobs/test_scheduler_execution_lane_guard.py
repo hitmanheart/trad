@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import deque
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -17,6 +18,9 @@ from zservices.jobs.data_update_scheduler import runner
 from zservices.jobs.data_update_scheduler.runner import execute_task, expire_timed_out_running_tasks, get_runnable_tasks
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+
+if TYPE_CHECKING:
+    from zservices.jobs.data_update_scheduler.runner import _LegacySchedulerRunnerHost
 
 
 class _Logger:
@@ -45,9 +49,14 @@ class _Scheduler:
         self.completed_tasks: dict[str, DataUpdateTask] = {}
         self.logger = _Logger()
         self.persisted = 0
+        self._task_handlers: dict[DataUpdateTaskType, object] = {}
 
     def _persist_task_history(self, _task: DataUpdateTask) -> None:
         self.persisted += 1
+
+
+def _runner_host(scheduler: _Scheduler) -> _LegacySchedulerRunnerHost:
+    return cast("_LegacySchedulerRunnerHost", scheduler)
 
 
 def test_get_runnable_tasks_defers_research_iofast_task_on_formal_lane(
@@ -65,7 +74,7 @@ def test_get_runnable_tasks_defers_research_iofast_task_on_formal_lane(
     )
     scheduler = _Scheduler(task)
 
-    runnable = get_runnable_tasks(scheduler)
+    runnable = get_runnable_tasks(_runner_host(scheduler))
 
     assert runnable == []
     assert list(scheduler.task_queues[TaskPriority.LOW]) == [task]
@@ -88,7 +97,7 @@ def test_get_runnable_tasks_allows_research_iofast_task_on_matching_lane(
     )
     scheduler = _Scheduler(task)
 
-    runnable = get_runnable_tasks(scheduler)
+    runnable = get_runnable_tasks(_runner_host(scheduler))
 
     assert runnable == [task]
     assert list(scheduler.task_queues[TaskPriority.LOW]) == []
@@ -113,7 +122,7 @@ def test_expire_timed_out_running_tasks_fails_closed_without_downstream(
     scheduler.running_tasks[task.task_id] = task
     scheduler.task_queues[TaskPriority.LOW].clear()
 
-    expired = expire_timed_out_running_tasks(scheduler)
+    expired = expire_timed_out_running_tasks(_runner_host(scheduler))
 
     assert expired == [task]
     assert task.task_id not in scheduler.running_tasks
@@ -143,7 +152,7 @@ def test_expire_timed_out_running_tasks_uses_task_timeout_override(
     scheduler.running_tasks[task.task_id] = task
     scheduler.task_queues[TaskPriority.LOW].clear()
 
-    expired = expire_timed_out_running_tasks(scheduler)
+    expired = expire_timed_out_running_tasks(_runner_host(scheduler))
 
     assert expired == [task]
     assert task.metadata["scheduler_timeout"]["timeout_seconds"] == 120
@@ -167,7 +176,7 @@ def test_execute_task_does_not_mark_late_timeout_result_completed(
     scheduler.task_queues[TaskPriority.LOW].clear()
     scheduler._task_handlers = {DataUpdateTaskType.STOCK_PRICE: lambda _task, _context: None}
 
-    execute_task(scheduler, task)
+    execute_task(_runner_host(scheduler), task)
 
     assert task.status == TaskStatus.FAILED
     assert scheduler.completed_tasks == {}

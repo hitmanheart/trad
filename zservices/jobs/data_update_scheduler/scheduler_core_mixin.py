@@ -16,7 +16,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.schedulers.base import SchedulerAlreadyRunningError
 from apscheduler.triggers.cron import CronTrigger
 
-from share.tasks.task_scheduler import BaseTaskScheduler
+from share.tasks.task_scheduler import BaseTaskScheduler, TaskContext
 from zinfra.logging import get_logger
 from zservices.governance.service_orchestrator import ServiceOrchestrator
 from zservices.trading.trading_plan_generation_shared import (
@@ -34,6 +34,10 @@ from .scheduler_workflow_factory import SchedulerWorkflowFactory
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
 
+if TYPE_CHECKING:
+    from .scheduler_task_state_service import _SchedulerTaskStateHost
+    from .scheduler_workflow_factory import _WorkflowFactoryHost
+
 logger = get_logger(__name__)
 
 _FORMAL_TRADER_TYPES = ["stable", "trend", "opportunistic", "explorer"]
@@ -47,6 +51,10 @@ _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS = (
     RuntimeError,
     TypeError,
     ValueError,
+)
+SCHEDULER_APSCHEDULER_EXCEPTIONS = (
+    *_RECOVERABLE_READONLY_STARTUP_EXCEPTIONS,
+    SchedulerAlreadyRunningError,
 )
 
 
@@ -369,7 +377,7 @@ class DataUpdateSchedulerCoreMixin:
     def _get_task_state_service(self) -> SchedulerTaskStateService:
         service = getattr(self, "_task_state_service", None)
         if service is None:
-            service = SchedulerTaskStateService(host=self)
+            service = SchedulerTaskStateService(host=cast("_SchedulerTaskStateHost", self))
             self._task_state_service = service
         return service
 
@@ -383,7 +391,7 @@ class DataUpdateSchedulerCoreMixin:
     def _get_workflow_factory(self) -> SchedulerWorkflowFactory:
         factory = getattr(self, "_workflow_factory", None)
         if factory is None:
-            factory = SchedulerWorkflowFactory(host=self)
+            factory = SchedulerWorkflowFactory(host=cast("_WorkflowFactoryHost", self))
             self._workflow_factory = factory
         return factory
 
@@ -467,13 +475,13 @@ class DataUpdateSchedulerCoreMixin:
         logger.info("数据更新调度器初始化完成, 最大并发任务数: %s", self.config.max_concurrent_tasks)
 
     if TYPE_CHECKING:
-        def _handle_stock_price_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
-        def _handle_share_capital_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
-        def _handle_news_data_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
-        def _handle_index_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
-        def _handle_financial_data_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
-        def _handle_trading_calendar_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
-        def _handle_daily_basic_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _handle_stock_price_update(self, task: DataUpdateTask, context: TaskContext) -> None: ...
+        def _handle_share_capital_update(self, task: DataUpdateTask, context: TaskContext) -> None: ...
+        def _handle_news_data_update(self, task: DataUpdateTask, context: TaskContext) -> None: ...
+        def _handle_index_update(self, task: DataUpdateTask, context: TaskContext) -> None: ...
+        def _handle_financial_data_update(self, task: DataUpdateTask, context: TaskContext) -> None: ...
+        def _handle_trading_calendar_update(self, task: DataUpdateTask, context: TaskContext) -> None: ...
+        def _handle_daily_basic_update(self, task: DataUpdateTask, context: TaskContext) -> None: ...
 
         def _execute_stock_pool_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> bool: ...
@@ -507,7 +515,7 @@ class DataUpdateSchedulerCoreMixin:
 
     def _build_task_handlers(self) -> dict[DataUpdateTaskType, TaskHandler]:
         """构建任务类型到处理函数的映射。"""
-        return self._get_task_registry().build_task_handlers()
+        return cast(dict[DataUpdateTaskType, TaskHandler], self._get_task_registry().build_task_handlers())
 
     def get_task_handler(self, task_type: DataUpdateTaskType) -> TaskHandler | None:
         """返回指定任务类型的处理器，供拆分后的 runner 使用。"""
@@ -557,7 +565,7 @@ class DataUpdateSchedulerCoreMixin:
         try:
             self.scheduler.start()
             logger.info("调度器启动成功")
-        except (_RECOVERABLE_READONLY_STARTUP_EXCEPTIONS, SchedulerAlreadyRunningError) as e:
+        except SCHEDULER_APSCHEDULER_EXCEPTIONS as e:
             logger.error("调度器启动失败: %s", e)
         threading.Thread(target=self._monitor_queues, daemon=True).start()
 

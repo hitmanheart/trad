@@ -238,7 +238,8 @@ class StockBasicInfoService(IStockBasicInfoService):
         if cache_key in self._memory_cache:
             cache_time = self._cache_timestamp.get(cache_key)
             if cache_time and datetime.now() - cache_time < self._memory_ttl:
-                return self._memory_cache[cache_key]
+                cached = self._memory_cache[cache_key]
+                return cached if isinstance(cached, pd.DataFrame) else None
 
         return None
 

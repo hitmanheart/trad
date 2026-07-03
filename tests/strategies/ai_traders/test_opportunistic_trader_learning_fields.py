@@ -28,6 +28,10 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _dict_or_empty(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
 def test_generate_learning_fields_reads_latest_ready_opportunistic_shadow(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -108,7 +112,7 @@ def test_generate_learning_fields_reads_latest_ready_opportunistic_shadow(tmp_pa
     assert abs(float(out["local_urgency_before_rebalance_scheduler"]) - 0.58) < 1e-9
     assert out["training_run_id"] == "rl_opportunistic_new"
     assert out["training_manifest_path"].endswith("manifest.json")
-    tech = out.get("technical_feature_snapshot") if isinstance(out.get("technical_feature_snapshot"), dict) else {}
+    tech = _dict_or_empty(out.get("technical_feature_snapshot"))
     assert str(tech.get("feature_version") or "") == "technical_feature_snapshot_v1"
     assert float(tech.get("ma5") or 0.0) > 0.0
 
@@ -167,6 +171,6 @@ def test_generate_learning_fields_skips_blocked_or_mismatched_opportunistic_runs
     assert "urgency" not in out
     assert "training_run_id" not in out
     assert "training_manifest_path" not in out
-    tech = out.get("technical_feature_snapshot") if isinstance(out.get("technical_feature_snapshot"), dict) else {}
+    tech = _dict_or_empty(out.get("technical_feature_snapshot"))
     assert str(tech.get("feature_version") or "") == "technical_feature_snapshot_v1"
     assert float(tech.get("ma5") or 0.0) > 0.0

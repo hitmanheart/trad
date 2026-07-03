@@ -14,6 +14,15 @@ from typing import Any
 from tests.unit.zservices.production_aligned_replay_test_helpers import write_plan_file
 
 
+def _write_replay_plan_file(plan_root: Path, day: str, trader_type: str) -> None:
+    write_plan_file(plan_root, day, trader_type)
+    if trader_type == "default":
+        day_dir = plan_root / day
+        default_path = day_dir / "trading_plan_default.json"
+        final_path = day_dir / "trading_plan_final.json"
+        final_path.write_text(default_path.read_text(encoding="utf-8"), encoding="utf-8")
+
+
 def test_production_aligned_replay_account_snapshot_root_accepts_accounting_dir(
     tmp_path: Path,
 ) -> None:
@@ -89,8 +98,8 @@ def test_production_aligned_replay_resume_reuses_previous_window_result(tmp_path
 
     plan_root = tmp_path / "plans"
     for day in ["2026-01-05", "2026-01-06"]:
-        write_plan_file(plan_root, day, "default")
-        write_plan_file(plan_root, day, "stable")
+        _write_replay_plan_file(plan_root, day, "default")
+        _write_replay_plan_file(plan_root, day, "stable")
 
     class _Calendar:
         def get_trading_days(self, *, start_date: str, end_date: str):
@@ -146,8 +155,8 @@ def test_production_aligned_replay_writes_replay_profit_diagnostics_when_reports
 
     plan_root = tmp_path / "plans"
     for day in ["2026-01-05", "2026-01-06"]:
-        write_plan_file(plan_root, day, "default")
-        write_plan_file(plan_root, day, "stable")
+        _write_replay_plan_file(plan_root, day, "default")
+        _write_replay_plan_file(plan_root, day, "stable")
 
     class _Calendar:
         def get_trading_days(self, *, start_date: str, end_date: str):
@@ -173,15 +182,18 @@ def test_production_aligned_replay_writes_replay_profit_diagnostics_when_reports
     monkeypatch.setattr(svc, "_refresh_derived_reports", lambda: {"status": "ok"})
     diag_calls: list[dict] = []
 
-    monkeypatch.setattr(
-        "zservices.preflight.profit_path_diagnostics_service.generate_profit_path_diagnostics",
-        lambda **kwargs: diag_calls.append(dict(kwargs))
-        or {
+    def _fake_profit_path_diagnostics(**kwargs):
+        diag_calls.append(dict(kwargs))
+        return {
             "status": "ok",
             "artifacts": {
                 "scene_last_path": "runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json"
             },
-        },
+        }
+
+    monkeypatch.setattr(
+        "zservices.preflight.profit_path_diagnostics_service.generate_profit_path_diagnostics",
+        _fake_profit_path_diagnostics,
     )
 
     report = svc.generate_production_aligned_replay_report(
@@ -209,8 +221,8 @@ def test_production_aligned_replay_research_channel_keeps_profit_diagnostics_off
 
     plan_root = tmp_path / "plans"
     for day in ["2026-01-05", "2026-01-06"]:
-        write_plan_file(plan_root, day, "default")
-        write_plan_file(plan_root, day, "stable")
+        _write_replay_plan_file(plan_root, day, "default")
+        _write_replay_plan_file(plan_root, day, "stable")
 
     class _Calendar:
         def get_trading_days(self, *, start_date: str, end_date: str):
@@ -234,16 +246,20 @@ def test_production_aligned_replay_research_channel_keeps_profit_diagnostics_off
     )
 
     diag_calls: list[dict] = []
-    monkeypatch.setattr(
-        "zservices.preflight.profit_path_diagnostics_service.generate_profit_path_diagnostics",
-        lambda **kwargs: diag_calls.append(dict(kwargs))
-        or {
+
+    def _fake_profit_path_diagnostics(**kwargs):
+        diag_calls.append(dict(kwargs))
+        return {
             "status": "ok",
             "artifacts": {
                 "scene_last_path": "runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json",
                 "global_last_written": False,
             },
-        },
+        }
+
+    monkeypatch.setattr(
+        "zservices.preflight.profit_path_diagnostics_service.generate_profit_path_diagnostics",
+        _fake_profit_path_diagnostics,
     )
 
     report = svc.generate_production_aligned_replay_report(
@@ -271,8 +287,8 @@ def test_production_aligned_replay_research_channel_cannot_refresh_official_late
 
     plan_root = tmp_path / "plans"
     for day in ["2026-01-05", "2026-01-06"]:
-        write_plan_file(plan_root, day, "default")
-        write_plan_file(plan_root, day, "stable")
+        _write_replay_plan_file(plan_root, day, "default")
+        _write_replay_plan_file(plan_root, day, "stable")
 
     class _Calendar:
         def get_trading_days(self, *, start_date: str, end_date: str):
@@ -298,10 +314,15 @@ def test_production_aligned_replay_research_channel_cannot_refresh_official_late
 
     monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", _fake_eval)
     refresh_calls = {"count": 0}
+
+    def _fake_refresh_derived_reports():
+        refresh_calls["count"] += 1
+        return {"status": "ok"}
+
     monkeypatch.setattr(
         svc,
         "_refresh_derived_reports",
-        lambda: refresh_calls.__setitem__("count", refresh_calls["count"] + 1) or {"status": "ok"},
+        _fake_refresh_derived_reports,
     )
     monkeypatch.setattr(
         "zservices.preflight.profit_path_diagnostics_service.generate_profit_path_diagnostics",
@@ -335,8 +356,8 @@ def test_production_aligned_replay_research_channel_uses_isolated_runtime_paths(
 
     plan_root = tmp_path / "plans"
     for day in ["2026-01-05", "2026-01-06"]:
-        write_plan_file(plan_root, day, "default")
-        write_plan_file(plan_root, day, "stable")
+        _write_replay_plan_file(plan_root, day, "default")
+        _write_replay_plan_file(plan_root, day, "stable")
 
     class _Calendar:
         def get_trading_days(self, *, start_date: str, end_date: str):

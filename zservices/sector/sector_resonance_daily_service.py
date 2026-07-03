@@ -39,9 +39,9 @@ def _normalize_date(value: str | None) -> str | None:
 
 
 def _safe_float(value: object) -> float | None:
+    if not isinstance(value, (str, int, float)):
+        return None
     try:
-        if value is None:
-            return None
         out = float(value)
     except (TypeError, ValueError):
         return None
@@ -114,7 +114,7 @@ def generate_sector_resonance_daily_report(*, as_of_date: str | None = None, wri
         "start_date": str(frame.index.min().date()) if len(frame.index) else "",
         "end_date": str(frame.index.max().date()) if len(frame.index) else "",
     }
-    payload = {
+    payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ready",
@@ -164,7 +164,8 @@ def generate_sector_resonance_daily_report(*, as_of_date: str | None = None, wri
         _safe_write_json(OUT_LAST, payload)
         _safe_write_json(hist_path, payload)
         _safe_write_json(OUT_MANIFEST_LAST, manifest)
-        payload["artifacts"] = manifest["artifacts"]
+        artifacts = manifest.get("artifacts")
+        payload["artifacts"] = artifacts if isinstance(artifacts, dict) else {}
     return payload
 
 

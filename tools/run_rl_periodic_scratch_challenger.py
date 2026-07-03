@@ -94,6 +94,20 @@ def _try_int_list(value: object) -> list[int]:
     return out
 
 
+def _dict_node(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _dict_node_map(value: object) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    if not isinstance(value, dict):
+        return out
+    for key, node in value.items():
+        if isinstance(key, str) and isinstance(node, dict):
+            out[str(key).strip()] = dict(node)
+    return out
+
+
 def _looks_like_completed_research_fairness_baseline(
     *,
     manifest: dict[str, Any],
@@ -101,13 +115,9 @@ def _looks_like_completed_research_fairness_baseline(
 ) -> bool:
     run_id = str(manifest.get("run_id") or "").strip()
     as_of_date = str(manifest.get("as_of_date") or "").strip()
-    metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    formal_reference_eval = (
-        metadata.get("formal_reference_eval") if isinstance(metadata.get("formal_reference_eval"), dict) else {}
-    )
-    registry_override_path = _normalize_repo_relative_path(
-        formal_reference_eval.get("registry_override_path") if isinstance(formal_reference_eval, dict) else ""
-    )
+    metadata = _dict_node(manifest.get("metadata"))
+    formal_reference_eval = _dict_node(metadata.get("formal_reference_eval"))
+    registry_override_path = _normalize_repo_relative_path(formal_reference_eval.get("registry_override_path"))
     if not run_id or not as_of_date or not registry_override_path:
         return False
 
@@ -115,7 +125,7 @@ def _looks_like_completed_research_fairness_baseline(
     runtime_candidates = sorted(runtime_root.glob("production_aligned_replay_runtime__research_formal_reference*.json"))
     for runtime_path in runtime_candidates:
         runtime_payload = _read_json(runtime_path)
-        request = runtime_payload.get("request") if isinstance(runtime_payload.get("request"), dict) else {}
+        request = _dict_node(runtime_payload.get("request"))
         runtime_status = str(runtime_payload.get("status") or "").strip().lower()
         runtime_phase = str(runtime_payload.get("phase") or "").strip().lower()
         result_status = str(runtime_payload.get("result_status") or "").strip().lower()
@@ -148,33 +158,25 @@ def _looks_like_completed_research_fairness_baseline(
         label = f"{str(trader_type).strip()}__25"
         for offline_eval_path in sorted(offline_eval_dir.glob("*.json")):
             report = _read_json(offline_eval_path)
-            inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
-            config = report.get("config") if isinstance(report.get("config"), dict) else {}
-            results = report.get("results") if isinstance(report.get("results"), dict) else {}
-            plan_root = _normalize_repo_relative_path(
-                inputs.get("plan_root") if isinstance(inputs, dict) else report.get("plan_root")
-            )
+            inputs = _dict_node(report.get("inputs"))
+            config = _dict_node(report.get("config"))
+            results = _dict_node(report.get("results"))
+            plan_root = _normalize_repo_relative_path(inputs.get("plan_root") or report.get("plan_root"))
             if plan_root != effective_plan_root:
                 continue
             if str(report.get("window_end") or "").strip() != as_of_date:
                 continue
             if _try_int_list(report.get("horizons") or inputs.get("horizons") or config.get("horizons")) != [25]:
                 continue
-            result_node = results.get(label) if isinstance(results.get(label), dict) else {}
+            result_node = _dict_node(results.get(label))
             try:
-                coverage = (
-                    result_node.get("plan_coverage_ratio")
-                    if isinstance(result_node, dict)
-                    else report.get("plan_coverage_ratio")
-                )
+                coverage = result_node.get("plan_coverage_ratio") or report.get("plan_coverage_ratio")
                 if float(coverage or 0.0) != 1.0:
                     continue
             except (TypeError, ValueError):
                 continue
-            summary_by_label = (
-                report.get("summary_by_label") if isinstance(report.get("summary_by_label"), dict) else {}
-            )
-            if not isinstance(summary_by_label.get(label), dict) and not isinstance(result_node, dict):
+            summary_by_label = _dict_node(report.get("summary_by_label"))
+            if not isinstance(summary_by_label.get(label), dict) and not result_node:
                 continue
             return True
     return False
@@ -269,19 +271,17 @@ def _resolve_algo_overrides_input(
         summary_path=batch_summary_path,
         required_traders=list(traders),
     )
-    algo_overrides = export_payload.get("algo_overrides_by_trader")
-    artifacts = export_payload.get("artifacts") if isinstance(export_payload.get("artifacts"), dict) else {}
+    algo_overrides = _dict_node_map(export_payload.get("algo_overrides_by_trader"))
+    artifacts = _dict_node(export_payload.get("artifacts"))
     out: dict[str, dict[str, Any]] = {}
     schedule_out: dict[str, dict[str, Any]] = {}
-    if isinstance(algo_overrides, dict):
-        for trader_type, node in algo_overrides.items():
-            if isinstance(trader_type, str) and isinstance(node, dict) and node:
-                out[str(trader_type).strip()] = dict(node)
-    schedule_overrides = export_payload.get("schedule_overrides_by_trader")
-    if isinstance(schedule_overrides, dict):
-        for trader_type, node in schedule_overrides.items():
-            if isinstance(trader_type, str) and isinstance(node, dict) and node:
-                schedule_out[str(trader_type).strip()] = dict(node)
+    for trader_type, node in algo_overrides.items():
+        if node:
+            out[str(trader_type).strip()] = dict(node)
+    schedule_overrides = _dict_node_map(export_payload.get("schedule_overrides_by_trader"))
+    for trader_type, node in schedule_overrides.items():
+        if node:
+            schedule_out[str(trader_type).strip()] = dict(node)
     return out, schedule_out, {
         "source_type": "optuna_batch_summary",
         "optuna_batch_summary_path": str(batch_summary_path.as_posix()),
@@ -304,11 +304,7 @@ def _resolve_selection_artifact_path_by_trader(
     if batch_summary_path is None:
         return {}
     batch_summary = _read_json(batch_summary_path)
-    raw_map = (
-        batch_summary.get("selection_artifact_path_by_trader")
-        if isinstance(batch_summary.get("selection_artifact_path_by_trader"), dict)
-        else {}
-    )
+    raw_map = _dict_node(batch_summary.get("selection_artifact_path_by_trader"))
     out: dict[str, str] = {}
     for trader in traders:
         path_text = str(raw_map.get(str(trader)) or "").strip()
@@ -329,12 +325,13 @@ def _resolve_selection_artifact_path_from_run_id_by_trader(
     if not items:
         return {}
 
+    selection_run_id_by_trader: dict[str, str]
     if "=" not in text:
         if len(traders) != 1:
             raise ValueError("selection_artifact_from_run_id_by_trader_requires_mapping_for_multi_trader")
-        parsed = {str(traders[0]): text}
+        selection_run_id_by_trader = {str(traders[0]): text}
     else:
-        parsed: dict[str, str] = {}
+        selection_run_id_by_trader = {}
         for item in items:
             if "=" not in item:
                 raise ValueError(f"invalid_selection_artifact_from_run_id_by_trader_entry:{item}")
@@ -343,11 +340,11 @@ def _resolve_selection_artifact_path_from_run_id_by_trader(
             run_id = str(run_id_raw).strip()
             if not trader or not run_id:
                 raise ValueError(f"invalid_selection_artifact_from_run_id_by_trader_entry:{item}")
-            parsed[trader] = run_id
+            selection_run_id_by_trader[trader] = run_id
 
     out: dict[str, str] = {}
     for trader in traders:
-        run_id = str(parsed.get(str(trader)) or "").strip()
+        run_id = str(selection_run_id_by_trader.get(str(trader)) or "").strip()
         if not run_id:
             continue
         selection_path = Path("runtime_data") / "training_runs" / run_id / "selection_symbols.json"
@@ -369,12 +366,13 @@ def _resolve_continue_overrides_from_run_id_by_trader(
     if not items:
         return {}
 
+    continue_run_id_by_trader: dict[str, str]
     if "=" not in text:
         if len(traders) != 1:
             raise ValueError("continue_from_run_id_by_trader_requires_mapping_for_multi_trader")
-        parsed = {str(traders[0]): text}
+        continue_run_id_by_trader = {str(traders[0]): text}
     else:
-        parsed: dict[str, str] = {}
+        continue_run_id_by_trader = {}
         for item in items:
             if "=" not in item:
                 raise ValueError(f"invalid_continue_from_run_id_by_trader_entry:{item}")
@@ -383,18 +381,20 @@ def _resolve_continue_overrides_from_run_id_by_trader(
             run_id = str(run_id_raw).strip()
             if not trader or not run_id:
                 raise ValueError(f"invalid_continue_from_run_id_by_trader_entry:{item}")
-            parsed[trader] = run_id
+            continue_run_id_by_trader[trader] = run_id
 
     out: dict[str, dict[str, str]] = {}
     for trader in traders:
-        run_id = str(parsed.get(str(trader)) or "").strip()
+        run_id = str(continue_run_id_by_trader.get(str(trader)) or "").strip()
         if not run_id:
             continue
         manifest_path = Path("runtime_data") / "training_runs" / run_id / "manifest.json"
         if not manifest_path.exists():
             raise ValueError(f"continue_manifest_not_found:{trader}:{run_id}")
         manifest = _read_json(manifest_path)
-        artifact_id = str((manifest.get("stages") or {}).get("artifact", {}).get("artifact_id") or "").strip()
+        stages = _dict_node(manifest.get("stages"))
+        artifact = _dict_node(stages.get("artifact"))
+        artifact_id = str(artifact.get("artifact_id") or "").strip()
         if not artifact_id:
             raise ValueError(f"continue_artifact_id_missing:{trader}:{run_id}")
         out[str(trader)] = {
@@ -412,7 +412,7 @@ def _resolve_compare_baseline_by_trader(
     if not _INCUMBENT_REGISTRY_PATH.exists():
         return {}, {}, {}, {}, {}
     payload = _read_json(_INCUMBENT_REGISTRY_PATH)
-    incumbents = payload.get("incumbents") if isinstance(payload.get("incumbents"), dict) else {}
+    incumbents = _dict_node(payload.get("incumbents"))
     run_id_map: dict[str, str] = {}
     manifest_path_map: dict[str, str] = {}
     artifact_id_map: dict[str, str] = {}
@@ -472,7 +472,7 @@ def _resolve_completed_same_day_evidence_baseline_by_trader(
             continue
         if str(manifest.get("as_of_date") or "").strip() != target_date:
             continue
-        metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+        metadata = _dict_node(manifest.get("metadata"))
         request_purpose = str(metadata.get("request_purpose") or "").strip().lower()
         if request_purpose != f"{trader}_same_day_current_formal_baseline_evidence":
             continue
@@ -486,7 +486,9 @@ def _resolve_completed_same_day_evidence_baseline_by_trader(
         trader = str(manifest.get("trader_type") or "").strip()
         if trader in run_id_map:
             continue
-        artifact_id = str((manifest.get("stages") or {}).get("artifact", {}).get("artifact_id") or "").strip()
+        stages = _dict_node(manifest.get("stages"))
+        artifact = _dict_node(stages.get("artifact"))
+        artifact_id = str(artifact.get("artifact_id") or "").strip()
         run_id = str(manifest.get("run_id") or manifest_path.parent.name).strip()
         run_id_map[trader] = run_id
         manifest_path_map[trader] = f"/app/{manifest_path.as_posix()}"
@@ -509,12 +511,13 @@ def _resolve_explicit_compare_baseline_by_trader(
     if not items:
         return {}, {}, {}, {}, {}
 
+    baseline_run_id_by_trader: dict[str, str]
     if "=" not in text:
         if len(traders) != 1:
             raise ValueError("compare_baseline_run_id_by_trader_requires_mapping_for_multi_trader")
-        parsed = {str(traders[0]): text}
+        baseline_run_id_by_trader = {str(traders[0]): text}
     else:
-        parsed: dict[str, str] = {}
+        baseline_run_id_by_trader = {}
         for item in items:
             if "=" not in item:
                 raise ValueError(f"invalid_compare_baseline_run_id_by_trader_entry:{item}")
@@ -523,7 +526,7 @@ def _resolve_explicit_compare_baseline_by_trader(
             run_id = str(run_id_raw).strip()
             if not trader or not run_id:
                 raise ValueError(f"invalid_compare_baseline_run_id_by_trader_entry:{item}")
-            parsed[trader] = run_id
+            baseline_run_id_by_trader[trader] = run_id
 
     run_id_map: dict[str, str] = {}
     manifest_path_map: dict[str, str] = {}
@@ -531,14 +534,16 @@ def _resolve_explicit_compare_baseline_by_trader(
     as_of_date_map: dict[str, str] = {}
     source_map: dict[str, str] = {}
     for trader in traders:
-        run_id = str(parsed.get(str(trader)) or "").strip()
+        run_id = str(baseline_run_id_by_trader.get(str(trader)) or "").strip()
         if not run_id:
             continue
         manifest_path = Path("runtime_data") / "training_runs" / run_id / "manifest.json"
         if not manifest_path.exists():
             raise ValueError(f"compare_baseline_manifest_not_found:{trader}:{run_id}")
         manifest = _read_json(manifest_path)
-        artifact_id = str((manifest.get("stages") or {}).get("artifact", {}).get("artifact_id") or "").strip()
+        stages = _dict_node(manifest.get("stages"))
+        artifact = _dict_node(stages.get("artifact"))
+        artifact_id = str(artifact.get("artifact_id") or "").strip()
         as_of_date = str(manifest.get("as_of_date") or "").strip()
         run_id_map[str(trader)] = run_id
         manifest_path_map[str(trader)] = f"/app/{manifest_path.as_posix()}"
@@ -690,7 +695,7 @@ def _build_explicit_compare_baseline_forbidden_payload(
             )
             continue
         manifest = _read_json(resolved)
-        metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+        metadata = _dict_node(manifest.get("metadata"))
         request_purpose = str(metadata.get("request_purpose") or "").strip().lower()
         if request_purpose.endswith("_same_day_current_formal_baseline_evidence"):
             continue
@@ -730,12 +735,8 @@ def _build_curriculum_schedule_override_forbidden_payload(
     forbidden: list[dict[str, Any]] = []
     for trader in traders:
         trader_key = str(trader)
-        base_node = base_schedule.get(trader_key) if isinstance(base_schedule.get(trader_key), dict) else {}
-        override_node = (
-            schedule_overrides_by_trader.get(trader_key)
-            if isinstance(schedule_overrides_by_trader.get(trader_key), dict)
-            else {}
-        )
+        base_node = _dict_node(base_schedule.get(trader_key))
+        override_node = _dict_node(schedule_overrides_by_trader.get(trader_key))
         if not isinstance(base_node, dict) or not isinstance(override_node, dict) or not override_node:
             continue
         conflicting_keys: list[dict[str, Any]] = []

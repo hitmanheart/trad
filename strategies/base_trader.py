@@ -73,9 +73,14 @@ class BaseTrader(ABC):
                 raise TraderConfigError("Config must be a dictionary or None.")
 
             self.config: dict[str, object] = config or {}
-            self.name: str = self.config.get("name", self.__class__.__name__)
-            self.version: str = self.config.get("version", "1.0.0")
-            self.parameters: dict[str, object] = self.config.get("parameters", {})
+            name_value = self.config.get("name")
+            version_value = self.config.get("version")
+            parameters_value = self.config.get("parameters")
+            self.name: str = name_value if isinstance(name_value, str) else self.__class__.__name__
+            self.version: str = version_value if isinstance(version_value, str) else "1.0.0"
+            self.parameters: dict[str, object] = (
+                parameters_value if isinstance(parameters_value, dict) else {}
+            )
             self.logger = get_logger(self.name)
 
             self.status: TraderStatus = TraderStatus.CREATED
@@ -255,6 +260,7 @@ class BaseTrader(ABC):
         market_data: object = None,
         portfolio: object = None,
         custom_params: dict[str, object] | None = None,
+        context: dict[str, object] | None = None,
     ) -> dict[str, object]:
         """核心决策逻辑，必须由子类实现"""
         raise NotImplementedError("Subclasses must implement the _core_decision_logic method")
@@ -284,7 +290,7 @@ class BaseTrader(ABC):
 
     def _update_decision_stats(self, decision: dict[str, object]) -> None:
         """更新决策统计"""
-        action = decision.get("action", "hold").lower()
+        action = str(decision.get("action", "hold") or "hold").lower()
         if action == "buy":
             self._decision_stats["buy_decisions"] += 1
         elif action == "sell":

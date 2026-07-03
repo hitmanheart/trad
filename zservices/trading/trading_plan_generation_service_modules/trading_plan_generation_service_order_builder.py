@@ -166,6 +166,7 @@ class ExecutableOrdersDiagnostics(TypedDict, total=False):
     decision_value: float
     buy_order_count: int
     sell_order_count: int
+    h3_formal_apply_contract_order_count: int
     buy_value_total: float
     sell_value_total: float
     transaction_cost_estimate_total: float

@@ -10,7 +10,7 @@
 
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol, cast
 
 import streamlit as st
 
@@ -23,6 +23,7 @@ from share.interfaces.i_ui_component import IUIComponent
 from share.types.ui_types import ComponentMetadata, ComponentStatus, RenderContext
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.web_performance import get_web_performance_manager
+from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
 
 UI_BASE_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -54,6 +55,16 @@ class _StatusProxy:
         return f"<ComponentStatus.{self.value.upper()}: '{self.value}'>"
 
 
+class _RenderContextLike(Protocol):
+    page_name: str
+    session_data: object
+
+
+class _RefreshManagerLike(Protocol):
+    def should_refresh(self, component_id: str, trigger: object) -> bool: ...
+    def refresh_component(self, component_id: str, force: bool = False) -> bool: ...
+
+
 class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
     """UI组件基类
 
@@ -68,7 +79,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
     def __init__(
         self,
-        component_name: str = None,
+        component_name: str | RenderContext | ContractRenderContext | None = None,
         config_manager: object | None = None,
         metadata: ComponentMetadata | None = None,
     ) -> None:
@@ -87,10 +98,10 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             return obj is not None and hasattr(obj, "page_name") and hasattr(obj, "session_data")
 
         if _is_render_context(component_name):
-            injected_context = component_name  # type: ignore[assignment]
+            injected_context = cast(RenderContext, component_name)
             component_name = None
         if _is_render_context(metadata):
-            injected_context = metadata  # type: ignore[assignment]
+            injected_context = cast(RenderContext, metadata)
             metadata = None
 
         def _coerce_metadata(meta: object) -> ComponentMetadata | None:
@@ -107,13 +118,16 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             return None
 
         # 处理统一架构的metadata参数
+        self._metadata: ComponentMetadata | None
         normalized_metadata = _coerce_metadata(metadata)
         if normalized_metadata is not None:
             self._metadata = normalized_metadata
             effective_component_name = normalized_metadata.name
         else:
             # 向后兼容：使用传统的component_name参数
-            effective_component_name = component_name or self.__class__.__name__
+            effective_component_name = (
+                component_name if isinstance(component_name, str) and component_name else self.__class__.__name__
+            )
             self._metadata = None
 
         # UnifiedBaseManager(=UnifiedManager) 的契约是 (name, config, logger)，
@@ -129,7 +143,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             # 但 WebPerformanceManager 可能尚未 initialize。
             self.web_performance_manager.initialize()
             self.refresh_manager = self.web_performance_manager.get_refresh_manager()
-        self._last_render_time = None
+        self._last_render_time: datetime | None = None
         self._render_count = 0
         # 同步维护状态值（字符串）+ types/contract 枚举缓存
         self._status_value = ComponentStatus.INACTIVE.value
@@ -246,9 +260,9 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         return self._metadata
 
     @property
-    def status(self) -> _StatusProxy:
-        """组件状态（值比对，兼容 contracts/types 两侧枚举）"""
-        return _StatusProxy(self._status_value)
+    def status(self) -> ComponentStatus:
+        """组件状态。"""
+        return self._status
 
     def activate(self) -> bool:
         """激活组件
@@ -283,11 +297,13 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             bool: 是否需要刷新
 
         """
-        return self.refresh_manager.should_refresh_component(self.component_name)
+        refresh_manager = cast(_RefreshManagerLike, self.refresh_manager)
+        return bool(refresh_manager.should_refresh(self.component_name, trigger=RefreshTrigger.MANUAL))
 
     def mark_refreshed(self) -> None:
         """标记组件已刷新"""
-        self.refresh_manager.mark_component_refreshed(self.component_name)
+        refresh_manager = cast(_RefreshManagerLike, self.refresh_manager)
+        refresh_manager.refresh_component(self.component_name, force=True)
         self._last_render_time = datetime.now()
         self._render_count += 1
 
@@ -322,7 +338,8 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
     def force_refresh(self) -> None:
         """强制刷新组件"""
-        self.refresh_manager.force_refresh_component(self.component_name)
+        refresh_manager = cast(_RefreshManagerLike, self.refresh_manager)
+        refresh_manager.refresh_component(self.component_name, force=True)
         self.invalidate_cache()
 
     def invalidate_cache(self) -> None:

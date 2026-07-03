@@ -4,7 +4,7 @@
 """
 
 import logging
-from typing import Any
+from typing import Any, Protocol, cast
 
 import numpy as np
 import pandas as pd
@@ -18,6 +18,28 @@ READONLY_MARKET_STATE_EXCEPTIONS = (
 )
 
 
+class _MarketEnvJudgeLike(Protocol):
+    def judge_market_state(
+        self,
+        *,
+        index_data: pd.DataFrame,
+        macro_data: pd.DataFrame | None,
+        timestamp: pd.Timestamp,
+    ) -> "_MarketStateResultLike": ...
+
+
+class _EnumValueLike(Protocol):
+    value: str
+
+
+class _MarketStateResultLike(Protocol):
+    environment: _EnumValueLike
+    trend_strength: float
+    volatility_state: _EnumValueLike
+    confidence: float
+    trend_direction: _EnumValueLike
+
+
 class MarketStateProvider:
     """统一市场状态提供器, 封装市场环境官的调用"""
 
@@ -28,10 +50,14 @@ class MarketStateProvider:
             market_env_judge: 市场环境官实例, 如果为None则创建新实例
 
         """
-        self.market_env_judge = market_env_judge or self._create_market_env_judge()
+        self.market_env_judge: _MarketEnvJudgeLike | None = (
+            cast(_MarketEnvJudgeLike, market_env_judge)
+            if market_env_judge is not None
+            else self._create_market_env_judge()
+        )
         self._cache: dict[str, Any] = {}
 
-    def _create_market_env_judge(self):
+    def _create_market_env_judge(self) -> "_MarketEnvJudgeLike | None":
         """从 DI 中解析市场环境判断服务；不直接依赖 zservices 实现。"""
         try:
             from share.interfaces import IMarketEnvJudge
@@ -41,7 +67,7 @@ class MarketStateProvider:
             # Canonical DI key: interface type
             mj = container.try_resolve(IMarketEnvJudge)
             if mj is not None:
-                return mj
+                return cast(_MarketEnvJudgeLike, mj)
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logging.warning("无法获取市场环境判断服务: %s", e)
 
@@ -76,13 +102,13 @@ class MarketStateProvider:
 
         # 假设DataFrame包含价格数据, 取收盘价列
         if "close" in index_data.columns:
-            return index_data["close"].values
+            return index_data["close"].to_numpy()
         if "Close" in index_data.columns:
-            return index_data["Close"].values
+            return index_data["Close"].to_numpy()
         # 如果没有明确的价格列, 取第一个数值列
         numeric_cols = index_data.select_dtypes(include=[np.number]).columns
         if len(numeric_cols) > 0:
-            return index_data[numeric_cols[0]].values
+            return index_data[numeric_cols[0]].to_numpy()
         return np.array([])
 
     def get_current_market_state(

@@ -12,7 +12,7 @@
 import json
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import streamlit as st
 
@@ -21,18 +21,24 @@ from zservices.data.data_download_web_service import DataDownloadWebService, get
 
 try:
     from config.data_download_config import (
-        D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
-        D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
-        DAILY_UPDATE_DATA_TYPES,
-        MONTHLY_UPDATE_DATA_TYPES,
-        QUARTERLY_UPDATE_DATA_TYPES,
+        D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES as _imported_initial_download_optional_types,
+        D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES as _imported_initial_download_safe_types,
+        DAILY_UPDATE_DATA_TYPES as _imported_daily_update_data_types,
+        MONTHLY_UPDATE_DATA_TYPES as _imported_monthly_update_data_types,
+        QUARTERLY_UPDATE_DATA_TYPES as _imported_quarterly_update_data_types,
     )
 except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
-    D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES = None  # type: ignore[assignment]
-    D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES = None  # type: ignore[assignment]
-    DAILY_UPDATE_DATA_TYPES = None  # type: ignore[assignment]
-    MONTHLY_UPDATE_DATA_TYPES = None  # type: ignore[assignment]
-    QUARTERLY_UPDATE_DATA_TYPES = None  # type: ignore[assignment]
+    _INITIAL_DOWNLOAD_OPTIONAL_TYPES: object = None
+    _INITIAL_DOWNLOAD_SAFE_TYPES: object = None
+    _DAILY_UPDATE_DATA_TYPES: object = None
+    _MONTHLY_UPDATE_DATA_TYPES: object = None
+    _QUARTERLY_UPDATE_DATA_TYPES: object = None
+else:
+    _INITIAL_DOWNLOAD_OPTIONAL_TYPES = _imported_initial_download_optional_types
+    _INITIAL_DOWNLOAD_SAFE_TYPES = _imported_initial_download_safe_types
+    _DAILY_UPDATE_DATA_TYPES = _imported_daily_update_data_types
+    _MONTHLY_UPDATE_DATA_TYPES = _imported_monthly_update_data_types
+    _QUARTERLY_UPDATE_DATA_TYPES = _imported_quarterly_update_data_types
 
 logger = get_logger(__name__)
 _INITIAL_DOWNLOAD_PENDING_KEY = "initial_download_submit_pending"
@@ -48,6 +54,14 @@ SIMPLIFIED_DOWNLOAD_UI_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 _RETIRED_DOWNLOAD_UI_DATA_TYPES = {"index_minute_30m"}
+
+
+class _DownloadSummaryRow(TypedDict):
+    data_type: str
+    success: int
+    failed: int
+    partial: int
+    total: int
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -91,7 +105,12 @@ def _format_list(items: object, *, limit: int = 8) -> str:
     return ", ".join(values[:limit]) + f", ...(+{remain})"
 
 
-def _format_active_download_hint(status: dict) -> str:
+def _data_type_value(data_type: object) -> str:
+    value = getattr(data_type, "value", data_type)
+    return str(value)
+
+
+def _format_active_download_hint(status: dict[str, Any]) -> str:
     modes = _format_list(status.get("modes") or [], limit=4)
     data_types = _format_list(status.get("data_types") or [], limit=6)
     task_count = int(status.get("task_count") or 0)
@@ -122,7 +141,8 @@ def _filter_retired_download_summary(summary: dict[str, Any]) -> dict[str, Any]:
     if isinstance(data_types, list):
         out["data_types"] = [dt for dt in data_types if not _is_retired_download_ui_data_type(dt)]
 
-    by_type = out.get("by_type") if isinstance(out.get("by_type"), dict) else {}
+    raw_by_type = out.get("by_type")
+    by_type = raw_by_type if isinstance(raw_by_type, dict) else {}
     filtered_by_type = {
         str(data_type): dict(counts)
         for data_type, counts in by_type.items()
@@ -130,8 +150,8 @@ def _filter_retired_download_summary(summary: dict[str, Any]) -> dict[str, Any]:
     }
     if filtered_by_type:
         out["by_type"] = filtered_by_type
-        out["total_rows"] = sum(int((counts or {}).get("total") or 0) for counts in filtered_by_type.values())
-        out["failed_rows"] = sum(int((counts or {}).get("failed") or 0) for counts in filtered_by_type.values())
+        out["total_rows"] = sum(int(counts.get("total") or 0) for counts in filtered_by_type.values())
+        out["failed_rows"] = sum(int(counts.get("failed") or 0) for counts in filtered_by_type.values())
     elif by_type:
         out["by_type"] = {}
         out["total_rows"] = 0
@@ -271,17 +291,19 @@ def _render_download_batch_summary(*, title: str, summary: dict, show_window_anc
 
     by_type = summary.get("by_type") or {}
     if isinstance(by_type, dict) and by_type:
-        rows = []
+        rows: list[_DownloadSummaryRow] = []
         for data_type, counts in by_type.items():
             if not isinstance(counts, dict):
                 continue
-            rows.append({
-                "data_type": str(data_type),
-                "success": int(counts.get("success") or 0),
-                "failed": int(counts.get("failed") or 0),
-                "partial": int(counts.get("partial") or 0),
-                "total": int(counts.get("total") or 0),
-            })
+            rows.append(
+                {
+                    "data_type": str(data_type),
+                    "success": int(counts.get("success") or 0),
+                    "failed": int(counts.get("failed") or 0),
+                    "partial": int(counts.get("partial") or 0),
+                    "total": int(counts.get("total") or 0),
+                }
+            )
         rows.sort(key=lambda r: (r["failed"], r["partial"], -r["success"]), reverse=True)
         if rows:
             st.table(rows)
@@ -683,24 +705,35 @@ def render_simplified_download_tab() -> None:
 
             # 数据类型选择（可选，用于精确补齐缺口）
             try:
-                if (
-                    D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES is None
-                    or D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES is None
-                    or DAILY_UPDATE_DATA_TYPES is None
-                    or MONTHLY_UPDATE_DATA_TYPES is None
-                    or QUARTERLY_UPDATE_DATA_TYPES is None
-                ):
+                optional_types = _INITIAL_DOWNLOAD_OPTIONAL_TYPES
+                safe_types = _INITIAL_DOWNLOAD_SAFE_TYPES
+                daily_types = _DAILY_UPDATE_DATA_TYPES
+                monthly_types = _MONTHLY_UPDATE_DATA_TYPES
+                quarterly_types = _QUARTERLY_UPDATE_DATA_TYPES
+                if not isinstance(optional_types, list):
+                    raise ImportError("config.data_download_config unavailable")
+                if not isinstance(safe_types, list):
+                    raise ImportError("config.data_download_config unavailable")
+                if not isinstance(daily_types, list):
+                    raise ImportError("config.data_download_config unavailable")
+                if not isinstance(monthly_types, list):
+                    raise ImportError("config.data_download_config unavailable")
+                if not isinstance(quarterly_types, list):
                     raise ImportError("config.data_download_config unavailable")
 
                 default_types = (
-                    [dt for dt in DAILY_UPDATE_DATA_TYPES if dt not in D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES]
-                    + MONTHLY_UPDATE_DATA_TYPES
-                    + QUARTERLY_UPDATE_DATA_TYPES
-                    + D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES
+                    [
+                        dt
+                        for dt in daily_types
+                        if dt not in optional_types
+                    ]
+                    + monthly_types
+                    + quarterly_types
+                    + safe_types
                 )
-                all_types = default_types + D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES
-                all_type_values = list(dict.fromkeys([dt.value for dt in all_types]))
-                default_type_values = list(dict.fromkeys([dt.value for dt in default_types]))
+                all_types = default_types + optional_types
+                all_type_values = list(dict.fromkeys([_data_type_value(dt) for dt in all_types]))
+                default_type_values = list(dict.fromkeys([_data_type_value(dt) for dt in default_types]))
                 selected_type_values = st.multiselect(
                     "选择要下载的数据类型（可选）",
                     options=all_type_values,

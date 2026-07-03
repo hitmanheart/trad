@@ -9,6 +9,7 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import Any
 
 import pandas as pd
@@ -86,7 +87,7 @@ class IIndicatorCalculator(ABC):
     def register_indicator(
         self,
         name: str,
-        calculator_func: callable,
+        calculator_func: Callable[..., Any],
         description: str = "",
         default_params: dict[str, Any] | None = None,
     ) -> bool:

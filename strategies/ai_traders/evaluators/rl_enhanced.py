@@ -4,6 +4,8 @@
 
 import datetime
 import logging
+from collections.abc import Callable
+from typing import Protocol, TypeGuard, cast
 
 import numpy as np
 import pandas as pd
@@ -49,6 +51,56 @@ RL_ENHANCED_COLLECTION_EXCEPTIONS = (
     AttributeError,
 )
 RL_ENHANCED_DF_TO_DICT_EXCEPTIONS = (TypeError, ValueError, AttributeError)
+RL_ENHANCED_NUMERIC_EXCEPTIONS = (TypeError, ValueError, OverflowError)
+
+
+class _RLEnvLike(Protocol):
+    def reset(self) -> object: ...
+
+    def step(self, action: object) -> object: ...
+
+
+class _RLModelLike(Protocol):
+    def predict(self, observation: object, *, deterministic: bool = True) -> tuple[object, object]: ...
+
+
+class _RLTrainingEngineLike(Protocol):
+    def get_trained_model(self) -> object: ...
+
+
+def _is_env_like(value: object) -> TypeGuard[_RLEnvLike]:
+    return callable(getattr(value, "reset", None)) and callable(getattr(value, "step", None))
+
+
+def _is_model_like(value: object) -> TypeGuard[_RLModelLike]:
+    return callable(getattr(value, "predict", None))
+
+
+def _is_training_engine_like(value: object) -> TypeGuard[_RLTrainingEngineLike]:
+    return callable(getattr(value, "get_trained_model", None))
+
+
+def _safe_int(value: object, default: int) -> int:
+    if not isinstance(value, (str, bytes, int, float, np.integer, np.floating)):
+        return int(default)
+    try:
+        return int(value)
+    except RL_ENHANCED_NUMERIC_EXCEPTIONS:
+        return int(default)
+
+
+def _safe_float(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, (str, bytes, int, float, np.integer, np.floating)):
+        return float(default)
+    try:
+        return float(value)
+    except RL_ENHANCED_NUMERIC_EXCEPTIONS:
+        return float(default)
+
+
+def _predict_action(model: _RLModelLike, observation: object) -> object:
+    action, _state = model.predict(observation, deterministic=True)
+    return action
 
 
 def _extract_metric_overrides(
@@ -90,7 +142,7 @@ def _is_gym_env(env: object) -> bool:
         return False
 
 
-def _reset_env_safe(env: object) -> object:
+def _reset_env_safe(env: _RLEnvLike) -> object:
     r = env.reset()
     if isinstance(r, tuple) and len(r) == 2:
         return r[0]
@@ -98,7 +150,7 @@ def _reset_env_safe(env: object) -> object:
 
 
 def _step_env_safe(
-    env: object,
+    env: _RLEnvLike,
     action: object,
 ) -> tuple[object, float, bool, bool, dict[str, object]]:
     r = env.step(action)
@@ -114,8 +166,8 @@ def _step_env_safe(
 
 
 def _evaluate_policy_fallback_loop(
-    model: object,
-    env: object,
+    model: _RLModelLike,
+    env: _RLEnvLike,
     *,
     n_episodes: int,
     max_steps_per_episode: int,
@@ -129,7 +181,7 @@ def _evaluate_policy_fallback_loop(
         ep_reward = 0.0
         steps = 0
         while not (done or truncated) and steps < int(max_steps_per_episode):
-            action, _ = model.predict(obs, deterministic=True)
+            action = _predict_action(model, obs)
             obs, reward, done, truncated, _info = _step_env_safe(env, action)
             ep_reward += float(reward)
             steps += 1
@@ -164,7 +216,7 @@ def evaluate_rl_enhanced(
         enhanced_config = {}
 
     # 环境健壮性检查
-    if test_env is None or not hasattr(test_env, "reset") or not hasattr(test_env, "step"):
+    if not _is_env_like(test_env):
         logger.warning("测试环境缺失或不符合 Gym 接口，返回失败结果")
         return _create_fallback_result(config, model_or_engine, "invalid evaluation environment")
 
@@ -183,15 +235,18 @@ def evaluate_rl_enhanced(
     try:
         # 处理模型或训练引擎
         model = _extract_model(model_or_engine)
-        if not hasattr(model, "predict"):
+        if not _is_model_like(model):
             return _create_fallback_result(config, model_or_engine, "rl model missing predict()")
 
         # 执行策略评估
-        n_episodes = enhanced_config.get(
+        n_episodes = _safe_int(
+            enhanced_config.get(
             "n_episodes",
             config.evaluator_specific_config.get("n_episodes", 10),
+            ),
+            10,
         )
-        max_steps = int(enhanced_config.get("max_steps_per_episode", 1000))
+        max_steps = _safe_int(enhanced_config.get("max_steps_per_episode", 1000), 1000)
         if SB3_AVAILABLE and _is_gym_env(test_env):
             mean_reward, std_reward = _evaluate_policy_safe(model, test_env, int(n_episodes))
         else:
@@ -255,10 +310,10 @@ def _extract_model(model_or_engine: object) -> object:
     # Prefer treating inputs as a *model* when it already has predict().
     # This avoids unittest.mock.Mock (tests) being mis-detected as an "engine"
     # via dynamic attribute access.
-    if hasattr(model_or_engine, "predict"):
+    if _is_model_like(model_or_engine):
         return model_or_engine
 
-    if hasattr(model_or_engine, "get_trained_model"):
+    if _is_training_engine_like(model_or_engine):
         model = model_or_engine.get_trained_model()
         if model is None:
             raise ValueError("训练引擎中没有可用的模型")
@@ -266,7 +321,7 @@ def _extract_model(model_or_engine: object) -> object:
     return model_or_engine
 
 
-def _evaluate_policy_safe(model: object, test_env: object, n_episodes: int) -> tuple[float, float]:
+def _evaluate_policy_safe(model: _RLModelLike, test_env: _RLEnvLike, n_episodes: int) -> tuple[float, float]:
     """安全的策略评估"""
     # Hard constraint: do not fabricate "0.0,0.0" as a valid evaluation result.
     # If SB3 evaluation is unavailable, fail-fast so upstream can surface a clear
@@ -274,7 +329,8 @@ def _evaluate_policy_safe(model: object, test_env: object, n_episodes: int) -> t
     if not SB3_AVAILABLE:
         raise RuntimeError("stable_baselines3 dependency missing")
 
-    result = evaluate_policy(model, test_env, n_eval_episodes=n_episodes)
+    evaluate_policy_fn = cast(Callable[..., object], evaluate_policy)
+    result = evaluate_policy_fn(model, test_env, n_eval_episodes=n_episodes)
     # evaluate_policy可能返回不同类型，确保返回tuple[float, float]
     if not (isinstance(result, tuple) and len(result) == 2):
         raise ValueError(f"evaluate_policy returned unexpected type: {type(result)}")
@@ -297,8 +353,8 @@ def _evaluate_policy_safe(model: object, test_env: object, n_episodes: int) -> t
 
 
 def _collect_episode_data_enhanced(
-    model: object,
-    env: object,
+    model: _RLModelLike,
+    env: _RLEnvLike,
     n_episodes: int,
     enhanced_config: dict[str, object],
 ) -> tuple[pd.DataFrame, list[dict[str, object]]]:
@@ -316,13 +372,11 @@ def _collect_episode_data_enhanced(
             done = False
             truncated = False
             step = 0
-            max_steps = enhanced_config.get("max_steps_per_episode", 1000)
+            max_steps = _safe_int(enhanced_config.get("max_steps_per_episode", 1000), 1000)
 
             while not (done or truncated) and step < max_steps:
                 # 获取动作
-                if not hasattr(model, "predict"):
-                    raise ValueError("rl model missing predict() (no random fallback allowed)")
-                action, _ = model.predict(obs, deterministic=True)
+                action = _predict_action(model, obs)
 
                 # 执行动作
                 obs, reward, done, truncated, info = _step_env_safe(env, action)
@@ -372,7 +426,7 @@ def _collect_episode_data_enhanced(
                 step += 1
 
                 # 检查是否被截断
-                if hasattr(env, "truncated") and env.truncated:
+                if bool(getattr(env, "truncated", False)):
                     truncated = True
 
             portfolio_values.extend(episode_portfolio)
@@ -399,6 +453,7 @@ def _calculate_rl_enhanced_metrics(
 
     使用MetricType驱动的分类逻辑，确保指标按类型组织生成
     """
+    metric_overrides = metric_overrides or {}
     # 分类初始化指标 - 按MetricType组织
 
     # RETURN类指标计算
@@ -454,13 +509,13 @@ def _calculate_rl_enhanced_metrics(
         # RISK类指标
         returns = portfolio_history["portfolio_value"].pct_change().dropna()
         if len(returns) > 1:
-            volatility = returns.std() * np.sqrt(252)
+            volatility = float(returns.std() * np.sqrt(252))
 
             # 计算最大回撤
             cumulative = (1 + returns).cumprod()
             running_max = cumulative.expanding().max()
             drawdown = (cumulative - running_max) / running_max
-            max_drawdown = drawdown.min()
+            max_drawdown = float(drawdown.min())
 
             # VaR和CVaR
             var_95 = float(returns.quantile(0.05))
@@ -468,15 +523,15 @@ def _calculate_rl_enhanced_metrics(
 
             # 下行偏差
             negative_returns = returns[returns < 0]
-            downside_deviation = (
+            downside_deviation = float(
                 negative_returns.std() * np.sqrt(252) if len(negative_returns) > 0 else 0.0
             )
 
             # EFFICIENCY类指标
-            sharpe_ratio = (
+            sharpe_ratio = float(
                 returns.mean() / returns.std() * np.sqrt(252) if returns.std() > 0 else 0.0
             )
-            sortino_ratio = (
+            sortino_ratio = float(
                 returns.mean() / downside_deviation * np.sqrt(252)
                 if downside_deviation > 0
                 else 0.0
@@ -486,8 +541,8 @@ def _calculate_rl_enhanced_metrics(
 
     # 从交易历史计算BEHAVIORAL和STABILITY指标
     if trade_history:
-        profitable_trades = [t for t in trade_history if t.get("profit", 0) > 0]
-        loss_trades = [t for t in trade_history if t.get("profit", 0) < 0]
+        profitable_trades = [t for t in trade_history if _safe_float(t.get("profit"), 0.0) > 0]
+        loss_trades = [t for t in trade_history if _safe_float(t.get("profit"), 0.0) < 0]
 
         # STABILITY类指标
         winning_trades = len(profitable_trades)
@@ -495,16 +550,16 @@ def _calculate_rl_enhanced_metrics(
         win_rate = winning_trades / len(trade_history)
 
         if profitable_trades and loss_trades:
-            avg_profit = np.mean([t["profit"] for t in profitable_trades])
-            avg_loss = np.mean([t["profit"] for t in loss_trades])
+            avg_profit = float(np.mean([_safe_float(t.get("profit"), 0.0) for t in profitable_trades]))
+            avg_loss = float(np.mean([_safe_float(t.get("profit"), 0.0) for t in loss_trades]))
             profit_factor = abs(avg_profit / avg_loss) if avg_loss != 0 else 0.0
 
         # BEHAVIORAL类指标
         trade_frequency = len(trade_history) / max(len(portfolio_history), 1) * 252  # 年化交易频率
 
         if trade_history:
-            durations = [t.get("duration", 1) for t in trade_history]
-            avg_trade_duration = np.mean(durations)
+            durations = [_safe_float(t.get("duration"), 1.0) for t in trade_history]
+            avg_trade_duration = float(np.mean(durations))
             avg_holding_period = avg_trade_duration
 
     # RL特定指标

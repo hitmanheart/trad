@@ -12,6 +12,30 @@ import json
 from tests.unit.zservices.trading_plan_generation_rl_serving_switch_test_helpers import build_df
 
 
+def _dict_or_empty(value: object) -> dict[str, object]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _nested_dict(parent: object, key: str) -> dict[str, object]:
+    return _dict_or_empty(_dict_or_empty(parent).get(key))
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _as_int(value: object) -> int:
+    if not isinstance(value, int | float | str):
+        raise AssertionError(f"Expected integer-like value, got {type(value).__name__}")
+    return int(value)
+
+
+def _as_float(value: object) -> float:
+    if not isinstance(value, int | float | str):
+        raise AssertionError(f"Expected numeric value, got {type(value).__name__}")
+    return float(value)
+
+
 def test_trader_rl_serving_formal_path_bypasses_legacy_rule_prediction(monkeypatch) -> None:
     import zservices.trading.trading_plan_generation_service as svc
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -812,8 +836,8 @@ def test_trader_rl_serving_can_attach_selection_scores_raw_step_c_shadow_summary
         owned_symbol_positions={},
     )
 
-    top_level = diag.get("rl_step_c_shadow_summary") if isinstance(diag.get("rl_step_c_shadow_summary"), dict) else {}
-    nested = ((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary")) if isinstance((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary"), dict) else {}
+    top_level = _dict_or_empty(diag.get("rl_step_c_shadow_summary"))
+    nested = _nested_dict(diag.get("rl_serving_summary"), "step_c_shadow_summary")
     assert str(top_level.get("field_under_test") or "") == "selection_scores_raw"
     assert top_level.get("local_shadow_passed") is True
     assert str(nested.get("field_under_test") or "") == "selection_scores_raw"
@@ -899,11 +923,11 @@ def test_trader_rl_serving_can_attach_effective_scores_step_c_shadow_summary(mon
         owned_symbol_positions={},
     )
 
-    top_level = diag.get("rl_step_c_shadow_summary") if isinstance(diag.get("rl_step_c_shadow_summary"), dict) else {}
-    nested = ((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary")) if isinstance((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary"), dict) else {}
+    top_level = _dict_or_empty(diag.get("rl_step_c_shadow_summary"))
+    nested = _nested_dict(diag.get("rl_serving_summary"), "step_c_shadow_summary")
     assert str(top_level.get("field_under_test") or "") == "effective_scores"
     assert top_level.get("local_shadow_passed") is True
-    assert int(top_level.get("allowed_difference_symbol_count") or 0) == 1
+    assert _as_int(top_level.get("allowed_difference_symbol_count") or 0) == 1
     assert str(nested.get("field_under_test") or "") == "effective_scores"
 
 
@@ -986,8 +1010,8 @@ def test_trader_rl_serving_can_attach_rank_based_effective_scores_shadow_summary
         owned_symbol_positions={},
     )
 
-    top_level = diag.get("rl_step_c_shadow_summary") if isinstance(diag.get("rl_step_c_shadow_summary"), dict) else {}
-    nested = ((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary")) if isinstance((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary"), dict) else {}
+    top_level = _dict_or_empty(diag.get("rl_step_c_shadow_summary"))
+    nested = _nested_dict(diag.get("rl_serving_summary"), "step_c_shadow_summary")
     assert str(top_level.get("field_under_test") or "") == "effective_scores"
     assert str(top_level.get("effective_scores_replacement_policy") or "") == "rank_based_effective_score_v1"
     assert str(nested.get("shadow_effective_scores_source") or "") == "rank_based_effective_score_v1"
@@ -1077,8 +1101,9 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
 
     assert captured["formal_effective_scores"] == {"AAA.SZ": 0.2, "BBB.SZ": 0.9}
     assert captured["shadow_builder_effective_scores"] == {"AAA.SZ": 0.2, "BBB.SZ": 0.9}
-    baseline_rows = list(dict(captured["shadow_builder_baseline"]).get("rows") or [])
-    assert float(baseline_rows[0]["effective_selection_score"]) == 0.2
+    baseline_rows = _list_or_empty(_dict_or_empty(captured["shadow_builder_baseline"]).get("rows"))
+    baseline_row = _dict_or_empty(baseline_rows[0])
+    assert _as_float(baseline_row["effective_selection_score"]) == 0.2
     assert float(signals["AAA.SZ"]["effective_selection_score"]) == 1.0
     assert float(signals["AAA.SZ"]["raw_strength"]) == 1.0
     assert float(signals["AAA.SZ"]["confidence"]) == 1.0
@@ -1099,15 +1124,10 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
     )
     assert signals["AAA.SZ"]["strength_explanation_source"] == "rank_based_effective_score_v1"
     assert "rl_step_c_shadow_summary" in diag
-    preview_payload = (
-        diag.get("rl_rank_based_effective_scores_preview")
-        if isinstance(diag.get("rl_rank_based_effective_scores_preview"), dict)
-        else {}
-    )
-    nested_preview_payload = (
-        (diag.get("rl_serving_summary") or {}).get("effective_scores_rank_based_candidate_preview")
-        if isinstance((diag.get("rl_serving_summary") or {}).get("effective_scores_rank_based_candidate_preview"), dict)
-        else {}
+    preview_payload = _dict_or_empty(diag.get("rl_rank_based_effective_scores_preview"))
+    nested_preview_payload = _nested_dict(
+        diag.get("rl_serving_summary"),
+        "effective_scores_rank_based_candidate_preview",
     )
     assert preview_payload["status"] == "applied_rank_based_effective_scores_formal_wiring"
     assert preview_payload["formal_apply_allowed"] is True
@@ -1116,45 +1136,41 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
     assert preview_payload["legacy_adapter_payload_retired_from_serving_path"] is True
     assert preview_payload["candidate_effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
     assert nested_preview_payload["candidate_effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
-    assert preview_payload["formal_wiring_apply_result"]["applied_fields"] == [
+    formal_wiring_apply_result = _dict_or_empty(preview_payload.get("formal_wiring_apply_result"))
+    assert formal_wiring_apply_result["applied_fields"] == [
         "confidence",
         "raw_strength",
         "effective_selection_score",
     ]
-    assert preview_payload["formal_wiring_apply_result"]["behavior_backing_fields"] == [
+    assert formal_wiring_apply_result["behavior_backing_fields"] == [
         "team_behavior_confidence",
         "team_behavior_strength",
     ]
-    assert preview_payload["formal_wiring_apply_result"]["consumer_read_fields"] == [
+    assert formal_wiring_apply_result["consumer_read_fields"] == [
         "effective_scores_strength_consumer_source",
         "effective_scores_strength_consumer_status",
     ]
-    assert preview_payload["formal_wiring_apply_result"]["owner_read_fields"] == [
+    assert formal_wiring_apply_result["owner_read_fields"] == [
         "strength_explanation_owner",
         "strength_explanation_owner_status",
         "strength_explanation_source",
     ]
-    assert preview_payload["formal_wiring_apply_result"]["consumer_migration_scope"] == (
+    assert formal_wiring_apply_result["consumer_migration_scope"] == (
         "strength_explanation_fields_only"
     )
-    assert preview_payload["formal_wiring_apply_result"]["field_owner_migration"] == (
+    assert formal_wiring_apply_result["field_owner_migration"] == (
         "confidence_raw_strength_effective_selection_score_replacement_strength_supplier_fields_retained"
     )
-    pollution_check = (
-        diag.get("candidate_payload_signal_pollution_check")
-        if isinstance(diag.get("candidate_payload_signal_pollution_check"), dict)
-        else {}
-    )
-    nested_pollution_check = (
-        (diag.get("rl_serving_summary") or {}).get("candidate_payload_signal_pollution_check")
-        if isinstance((diag.get("rl_serving_summary") or {}).get("candidate_payload_signal_pollution_check"), dict)
-        else {}
+    pollution_check = _dict_or_empty(diag.get("candidate_payload_signal_pollution_check"))
+    nested_pollution_check = _nested_dict(
+        diag.get("rl_serving_summary"),
+        "candidate_payload_signal_pollution_check",
     )
     assert pollution_check["status"] == "pass"
     assert pollution_check["diagnostics_only"] is True
     assert pollution_check["polluted_symbols"] == []
     assert nested_pollution_check["status"] == "pass"
-    assert preview_payload["signal_pollution_check"]["status"] == "pass"
+    assert _nested_dict(preview_payload, "signal_pollution_check")["status"] == "pass"
     assert "candidate_effective_scores" not in signals["AAA.SZ"]
     assert "rl_candidate_adapter_payload" not in signals["AAA.SZ"]
     assert "rl_rank_based_effective_scores_preview" not in signals["AAA.SZ"]

@@ -6,6 +6,9 @@ This module tests `zinfra.base.enhanced_data_loader.EnhancedDataLoader`.
 
 import unittest
 from inspect import signature
+from logging import Logger
+from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -19,9 +22,9 @@ class ConcreteEnhancedDataLoader(EnhancedDataLoader):
 
     def __init__(
         self,
-        config: dict[str, object] | None = None,
+        config: dict[str, Any] | None = None,
         config_manager: object | None = None,
-        logger: object | None = None,
+        logger: Logger | None = None,
     ) -> None:
         # Keep a legacy-friendly signature for tests, but map to the current
         # EnhancedDataLoader API (requires a `name`).
@@ -29,10 +32,10 @@ class ConcreteEnhancedDataLoader(EnhancedDataLoader):
         super().__init__(name="test_enhanced_loader", config=config, logger=logger)
         self.load_count = 0
 
-    def _load_data(self, source: str, **kwargs: object) -> pd.DataFrame:
+    def _load_data(self, source: str | Path, **kwargs: object) -> pd.DataFrame:
         """Implement abstract method: load data from source"""
         _ = kwargs
-        if not source:
+        if not str(source):
             raise DataLoaderError("数据源不能为空")
         self.load_count += 1
         # Mock data loading
@@ -46,7 +49,7 @@ class ConcreteEnhancedDataLoader(EnhancedDataLoader):
     def _custom_validate_data(self, data: object) -> None:
         """Implement abstract method: custom validation logic"""
         # Keep validation minimal but meaningful: ensure the expected columns exist.
-        if not hasattr(data, "columns"):
+        if not isinstance(data, pd.DataFrame):
             raise DataLoaderError("加载的数据类型不支持 columns")
         required_columns = {"date", "price", "volume"}
         missing = required_columns.difference(set(data.columns))
@@ -59,7 +62,11 @@ class TestEnhancedDataLoader(unittest.TestCase):
 
     def setUp(self) -> None:
         """Set up test environment"""
-        self.config = {"cache_enabled": True, "cache_ttl_hours": 24, "max_retries": 3}
+        self.config: dict[str, Any] = {
+            "cache_enabled": True,
+            "cache_ttl_hours": 24,
+            "max_retries": 3,
+        }
         # Clear cache to ensure test isolation
         self._clear_test_cache()
 
@@ -112,8 +119,9 @@ class TestEnhancedDataLoader(unittest.TestCase):
 
     def test_abstract_class_cannot_be_instantiated(self) -> None:
         """Test abstract class cannot be instantiated directly"""
+        abstract_loader_class: type = EnhancedDataLoader
         with self.assertRaises(TypeError):
-            EnhancedDataLoader(name="abstract_loader")
+            abstract_loader_class(name="abstract_loader")
 
     def test_load_data_functionality(self) -> None:
         """Test data loading functionality"""
@@ -124,6 +132,7 @@ class TestEnhancedDataLoader(unittest.TestCase):
 
         # Verify results
         self.assertIsInstance(data, pd.DataFrame)
+        assert isinstance(data, pd.DataFrame)
         self.assertEqual(len(data), 3)  # ConcreteEnhancedDataLoader returns 3 rows
         self.assertIn("price", data.columns)
         self.assertEqual(loader.load_count, 1)
@@ -136,10 +145,12 @@ class TestEnhancedDataLoader(unittest.TestCase):
 
         # First load
         data1 = loader.load(source="TEST001", start_date="2023-01-01")
+        assert isinstance(data1, pd.DataFrame)
         self.assertEqual(loader.load_count, 1)
 
         # Second load should be served from cache for the same source+kwargs
         data2 = loader.load(source="TEST001", start_date="2023-01-01")
+        assert isinstance(data2, pd.DataFrame)
         self.assertEqual(loader.load_count, 1)
 
         # Verify data consistency
@@ -152,7 +163,7 @@ class TestEnhancedDataLoader(unittest.TestCase):
                 super().__init__(name="flaky_loader", config={"retry_attempts": 2, "retry_delay": 0.0})
                 self.load_count = 0
 
-            def _load_data(self, source: str, **kwargs: object) -> pd.DataFrame:
+            def _load_data(self, source: str | Path, **kwargs: object) -> pd.DataFrame:
                 _ = kwargs
                 self.load_count += 1
                 if self.load_count == 1:
@@ -160,7 +171,7 @@ class TestEnhancedDataLoader(unittest.TestCase):
                 return pd.DataFrame({"x": [1]})
 
             def _custom_validate_data(self, data: object) -> None:
-                if data is None or len(data) == 0:
+                if not isinstance(data, pd.DataFrame) or len(data) == 0:
                     raise DataLoaderError("empty")
 
         loader = FlakyLoader()

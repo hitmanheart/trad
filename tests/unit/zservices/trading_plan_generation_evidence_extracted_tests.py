@@ -7,11 +7,16 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from typing import TypeAlias
+
+import pytest
 
 from tests.unit.zservices.test_trading_plan_generation_evidence import (
     _FakeUnifiedDataManager,
     _install_held_add_flag_fake_builder,
     _patch_static_ohlcv_data_manager,
+    _patch_trading_plan_signal_builder_for_downstream_tests,
     _plan_orders,
     _signal_rows,
     _trader_action_summary,
@@ -27,8 +32,82 @@ from tests.unit.zservices.trading_plan_generation_evidence_test_helpers import (
     _write_stock_selection_snapshot,
 )
 
+JsonDict: TypeAlias = dict[str, object]
 
-def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_path, monkeypatch) -> None:
+# Keep the imported autouse fixture in this module's globals for direct-path pytest collection.
+_IMPORTED_AUTOUSE_FIXTURES = (_patch_trading_plan_signal_builder_for_downstream_tests,)
+
+
+def _as_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _as_list(value: object) -> list[object]:
+    if not isinstance(value, list):
+        return []
+    return list(value)
+
+
+def _float_value(value: object, default: float = 0.0) -> float:
+    if value is None:
+        return default
+    if isinstance(value, int | float | str):
+        return float(value)
+    return default
+
+
+def _int_value(value: object, default: int = 0) -> int:
+    if value is None:
+        return default
+    if isinstance(value, int | float | str):
+        return int(value)
+    return default
+
+
+def _dict_at(mapping: JsonDict, key: str) -> JsonDict:
+    return _as_dict(mapping.get(key))
+
+
+def _list_at(mapping: JsonDict, key: str) -> list[object]:
+    return _as_list(mapping.get(key))
+
+
+def _json_file_dict(path: Path) -> JsonDict:
+    return _as_dict(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _signal_dicts(payload: JsonDict) -> list[JsonDict]:
+    return [_as_dict(row) for row in _list_at(payload, "signals") if isinstance(row, dict)]
+
+
+def _first_dict(rows: list[JsonDict]) -> JsonDict:
+    assert rows
+    return rows[0]
+
+
+def _summary_count(summary: JsonDict, key: str) -> int:
+    return _int_value(summary.get(key))
+
+
+def _nested_summary_count(summary: JsonDict, key: str, nested_key: str) -> int:
+    return _int_value(_dict_at(summary, key).get(nested_key))
+
+
+def _plan_inputs_with_experiment_flag(plan_inputs: JsonDict, flag_name: str) -> JsonDict:
+    payload = _as_dict(json.loads(json.dumps(plan_inputs, ensure_ascii=False)))
+    default_inputs = _dict_at(payload, "default")
+    portfolio_context = _dict_at(default_inputs, "portfolio_context")
+    portfolio_context["experiment_flags"] = {str(flag_name): True}
+    default_inputs["portfolio_context"] = portfolio_context
+    payload["default"] = default_inputs
+    return payload
+
+
+def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(
@@ -65,36 +144,30 @@ def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp
 
     reduce_rows = _signal_rows(payload, "reduce")
     assert reduce_rows
-    row = reduce_rows[0]
+    row = _first_dict(reduce_rows)
     assert str(row.get("symbol") or "") == "000001.SZ"
-    assert 0.0 < float(row.get("target_position") or 0.0) < float((200.0 * 11.22) / 10000.0)
-    assert float(row.get("local_intended_target_position_before_position_sizing") or 0.0) == float(
-        row.get("target_position") or 0.0
-    )
+    assert 0.0 < _float_value(row.get("target_position")) < float((200.0 * 11.22) / 10000.0)
+    assert _float_value(row.get("local_intended_target_position_before_position_sizing")) == _float_value(row.get("target_position"))
     assert "trader_intended_target_position" not in row
     assert "held_reduce_minimal" in str(row.get("reasoning") or "")
 
     assert _plan_orders(payload, "sell")
 
     summary = _trader_action_summary(payload)
-    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
-    assert int((summary.get("non_buy_reason_counts") or {}).get("held_reduce_minimal") or 0) >= 1
+    assert _summary_count(summary, "sell_signal_symbol_count") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "held_reduce") >= 1
+    assert _nested_summary_count(summary, "non_buy_reason_counts", "held_reduce_minimal") >= 1
 
-    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    ev_trader = (
-        ((trader_evidence.get("diagnostics") or {}).get("trader"))
-        if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict)
-        else {}
-    )
-    ev_summary = (
-        ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
-    )
-    assert int(ev_summary.get("sell_signal_symbol_count") or 0) >= 1
-    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
+    trader_evidence = _dict_at(payload, "trader_evidence")
+    ev_trader = _dict_at(_dict_at(trader_evidence, "diagnostics"), "trader")
+    ev_summary = _dict_at(ev_trader, "seat_state_action_summary")
+    assert _summary_count(ev_summary, "sell_signal_symbol_count") >= 1
+    assert _nested_summary_count(ev_summary, "seat_action_mode_counts", "held_reduce") >= 1
 
 
-def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tmp_path, monkeypatch) -> None:
+def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(
@@ -132,32 +205,33 @@ def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tm
         plan_inputs=plan_inputs,
     )
 
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
-    buy_rows = [row for row in signals if isinstance(row, dict) and str(row.get("symbol") or "") == "000001.SZ"]
+    buy_rows = [row for row in _signal_dicts(payload) if str(row.get("symbol") or "") == "000001.SZ"]
     assert buy_rows
-    row = buy_rows[0]
-    assert float(row.get("target_position") or 0.0) > 0.0
-    assert float(row.get("local_intended_target_position_before_position_sizing") or 0.0) > 0.0
+    row = _first_dict(buy_rows)
+    assert _float_value(row.get("target_position")) > 0.0
+    assert _float_value(row.get("local_intended_target_position_before_position_sizing")) > 0.0
     assert "trader_intended_target_position" not in row
     assert str(row.get("seat_action_mode") or "") == "active_buy"
     assert "held_add_minimal" in str(row.get("reasoning") or "")
-    signal_snapshot = row.get("held_reasoning_snapshot") if isinstance(row.get("held_reasoning_snapshot"), dict) else {}
+    signal_snapshot = _dict_at(row, "held_reasoning_snapshot")
     assert str(signal_snapshot.get("reasoning_key") or "") == "held_add_minimal"
-    assert float(signal_snapshot.get("target_position") or 0.0) > 0.0
+    assert _float_value(signal_snapshot.get("target_position")) > 0.0
 
     assert _plan_orders(payload, "buy")
 
     summary = _trader_action_summary(payload)
-    assert int(summary.get("held_add_count") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("active_buy") or 0) >= 1
-    assert int((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_add_minimal") or 0) >= 1
+    assert _summary_count(summary, "held_add_count") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "active_buy") >= 1
+    assert _nested_summary_count(summary, "held_reasoning_snapshot_reason_counts", "held_add_minimal") >= 1
 
     ev_summary = _trader_evidence_action_summary(payload)
-    assert int(ev_summary.get("held_add_count") or 0) >= 1
-    assert int((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_add_minimal") or 0) >= 1
+    assert _summary_count(ev_summary, "held_add_count") >= 1
+    assert _nested_summary_count(ev_summary, "held_reasoning_snapshot_reason_counts", "held_add_minimal") >= 1
 
 
-def test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_sufficient(tmp_path, monkeypatch) -> None:
+def test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_sufficient(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(
@@ -193,23 +267,25 @@ def test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_suff
         plan_inputs=plan_inputs,
     )
 
-    assert str((payload.get("trading_plan") or {}).get("status") or "") == "no_signals"
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    assert str(_dict_at(payload, "trading_plan").get("status") or "") == "no_signals"
+    signals = _list_at(payload, "signals")
     assert signals == []
 
     summary = _trader_action_summary(payload)
-    assert int((summary.get("action_counts") or {}).get("hold") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
-    assert int(summary.get("sell_signal_symbol_count") or 0) == 0
-    assert int((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_keep_minimal") or 0) >= 1
+    assert _nested_summary_count(summary, "action_counts", "hold") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "held_keep") >= 1
+    assert _summary_count(summary, "sell_signal_symbol_count") == 0
+    assert _nested_summary_count(summary, "held_reasoning_snapshot_reason_counts", "held_keep_minimal") >= 1
 
     ev_summary = _trader_evidence_action_summary(payload)
-    assert int((ev_summary.get("action_counts") or {}).get("hold") or 0) >= 1
-    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
-    assert int((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_keep_minimal") or 0) >= 1
+    assert _nested_summary_count(ev_summary, "action_counts", "hold") >= 1
+    assert _nested_summary_count(ev_summary, "seat_action_mode_counts", "held_keep") >= 1
+    assert _nested_summary_count(ev_summary, "held_reasoning_snapshot_reason_counts", "held_keep_minimal") >= 1
 
 
-def test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_path, monkeypatch) -> None:
+def test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(
@@ -234,12 +310,12 @@ def test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_
 
     reduce_rows = _signal_rows(payload, "reduce")
     assert reduce_rows
-    row = reduce_rows[0]
+    row = _first_dict(reduce_rows)
     assert str(row.get("symbol") or "") == "000001.SZ"
-    assert 0.0 < float(row.get("target_position") or 0.0) < float((600.0 * 11.00) / 100000.0)
+    assert 0.0 < _float_value(row.get("target_position")) < float((600.0 * 11.00) / 100000.0)
     assert abs(
-        float(row.get("local_intended_target_position_before_position_sizing") or 0.0)
-        - float(row.get("target_position") or 0.0)
+        _float_value(row.get("local_intended_target_position_before_position_sizing"))
+        - _float_value(row.get("target_position"))
     ) < 1e-9
     assert "trader_intended_target_position" not in row
     assert "held_reduce_minimal" in str(row.get("reasoning") or "")
@@ -247,15 +323,17 @@ def test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_
     assert _plan_orders(payload, "sell")
 
     summary = _trader_action_summary(payload)
-    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
+    assert _summary_count(summary, "sell_signal_symbol_count") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "held_reduce") >= 1
 
     ev_summary = _trader_evidence_action_summary(payload)
-    assert int(ev_summary.get("sell_signal_symbol_count") or 0) >= 1
-    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
+    assert _summary_count(ev_summary, "sell_signal_symbol_count") >= 1
+    assert _nested_summary_count(ev_summary, "seat_action_mode_counts", "held_reduce") >= 1
 
 
-def test_trend_plan_emits_sell_order_for_owned_holding_when_trend_breaks_hard(tmp_path, monkeypatch) -> None:
+def test_trend_plan_emits_sell_order_for_owned_holding_when_trend_breaks_hard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(
@@ -280,23 +358,22 @@ def test_trend_plan_emits_sell_order_for_owned_holding_when_trend_breaks_hard(tm
 
     sell_rows = _signal_rows(payload, "sell")
     assert sell_rows
-    assert float(sell_rows[0].get("target_position") if sell_rows[0].get("target_position") is not None else 1.0) == 0.0
-    assert float(
-        sell_rows[0].get("local_intended_target_position_before_position_sizing")
-        if sell_rows[0].get("local_intended_target_position_before_position_sizing") is not None
-        else 1.0
-    ) == 0.0
-    assert "trader_intended_target_position" not in sell_rows[0]
-    assert "held_exit_minimal" in str(sell_rows[0].get("reasoning") or "")
+    row = _first_dict(sell_rows)
+    assert _float_value(row.get("target_position"), 1.0) == 0.0
+    assert _float_value(row.get("local_intended_target_position_before_position_sizing"), 1.0) == 0.0
+    assert "trader_intended_target_position" not in row
+    assert "held_exit_minimal" in str(row.get("reasoning") or "")
 
     assert _plan_orders(payload, "sell")
 
     summary = _trader_action_summary(payload)
-    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
+    assert _summary_count(summary, "sell_signal_symbol_count") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "held_exit") >= 1
 
 
-def test_trend_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tmp_path, monkeypatch) -> None:
+def test_trend_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(monkeypatch, [10.0 + i * 0.05 for i in range(40)])
@@ -321,12 +398,11 @@ def test_trend_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tmp
         plan_inputs=plan_inputs,
         as_of_date="2026-01-23",
     )
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
-    buy_rows = [row for row in signals if isinstance(row, dict) and str(row.get("symbol") or "") == "000001.SZ"]
+    buy_rows = [row for row in _signal_dicts(payload) if str(row.get("symbol") or "") == "000001.SZ"]
     assert buy_rows
-    row = buy_rows[0]
-    assert float(row.get("target_position") or 0.0) > 0.0
-    assert float(row.get("local_intended_target_position_before_position_sizing") or 0.0) > 0.0
+    row = _first_dict(buy_rows)
+    assert _float_value(row.get("target_position")) > 0.0
+    assert _float_value(row.get("local_intended_target_position_before_position_sizing")) > 0.0
     assert "trader_intended_target_position" not in row
     assert str(row.get("seat_action_mode") or "") == "active_buy"
     assert "held_add_minimal" in str(row.get("reasoning") or "")
@@ -334,14 +410,14 @@ def test_trend_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tmp
     assert _plan_orders(payload, "buy")
 
     summary = _trader_action_summary(payload)
-    assert int(summary.get("held_add_count") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("active_buy") or 0) >= 1
+    assert _summary_count(summary, "held_add_count") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "active_buy") >= 1
 
     ev_summary = _trader_evidence_action_summary(payload)
-    assert int(ev_summary.get("held_add_count") or 0) >= 1
+    assert _summary_count(ev_summary, "held_add_count") >= 1
 
 
-def test_trend_plan_keeps_holding_when_trend_stays_strong(tmp_path, monkeypatch) -> None:
+def test_trend_plan_keeps_holding_when_trend_stays_strong(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(
@@ -363,20 +439,22 @@ def test_trend_plan_keeps_holding_when_trend_stays_strong(tmp_path, monkeypatch)
         plan_inputs=plan_inputs,
         as_of_date="2026-01-23",
     )
-    assert str((payload.get("trading_plan") or {}).get("status") or "") == "no_signals"
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    assert str(_dict_at(payload, "trading_plan").get("status") or "") == "no_signals"
+    signals = _list_at(payload, "signals")
     assert signals == []
 
     summary = _trader_action_summary(payload)
-    assert int((summary.get("action_counts") or {}).get("hold") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
+    assert _nested_summary_count(summary, "action_counts", "hold") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "held_keep") >= 1
 
     ev_summary = _trader_evidence_action_summary(payload)
-    assert int((ev_summary.get("action_counts") or {}).get("hold") or 0) >= 1
-    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
+    assert _nested_summary_count(ev_summary, "action_counts", "hold") >= 1
+    assert _nested_summary_count(ev_summary, "seat_action_mode_counts", "held_keep") >= 1
 
 
-def test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term_edge_weakens(tmp_path, monkeypatch) -> None:
+def test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term_edge_weakens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(
@@ -401,12 +479,12 @@ def test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term
 
     reduce_rows = _signal_rows(payload, "reduce")
     assert reduce_rows
-    row = reduce_rows[0]
+    row = _first_dict(reduce_rows)
     assert str(row.get("symbol") or "") == "000001.SZ"
-    assert 0.0 < float(row.get("target_position") or 0.0) < float((600.0 * 11.49) / 100000.0)
+    assert 0.0 < _float_value(row.get("target_position")) < float((600.0 * 11.49) / 100000.0)
     assert abs(
-        float(row.get("local_intended_target_position_before_position_sizing") or 0.0)
-        - float(row.get("target_position") or 0.0)
+        _float_value(row.get("local_intended_target_position_before_position_sizing"))
+        - _float_value(row.get("target_position"))
     ) < 1e-9
     assert "trader_intended_target_position" not in row
     assert "held_reduce_minimal" in str(row.get("reasoning") or "")
@@ -414,15 +492,17 @@ def test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term
     assert _plan_orders(payload, "sell")
 
     summary = _trader_action_summary(payload)
-    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
+    assert _summary_count(summary, "sell_signal_symbol_count") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "held_reduce") >= 1
 
     ev_summary = _trader_evidence_action_summary(payload)
-    assert int(ev_summary.get("sell_signal_symbol_count") or 0) >= 1
-    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
+    assert _summary_count(ev_summary, "sell_signal_symbol_count") >= 1
+    assert _nested_summary_count(ev_summary, "seat_action_mode_counts", "held_reduce") >= 1
 
 
-def test_opportunistic_plan_emits_sell_order_for_owned_holding_when_short_term_breaks_hard(tmp_path, monkeypatch) -> None:
+def test_opportunistic_plan_emits_sell_order_for_owned_holding_when_short_term_breaks_hard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(
@@ -447,23 +527,22 @@ def test_opportunistic_plan_emits_sell_order_for_owned_holding_when_short_term_b
 
     sell_rows = _signal_rows(payload, "sell")
     assert sell_rows
-    assert float(sell_rows[0].get("target_position") if sell_rows[0].get("target_position") is not None else 1.0) == 0.0
-    assert float(
-        sell_rows[0].get("local_intended_target_position_before_position_sizing")
-        if sell_rows[0].get("local_intended_target_position_before_position_sizing") is not None
-        else 1.0
-    ) == 0.0
-    assert "trader_intended_target_position" not in sell_rows[0]
-    assert "held_exit_minimal" in str(sell_rows[0].get("reasoning") or "")
+    row = _first_dict(sell_rows)
+    assert _float_value(row.get("target_position"), 1.0) == 0.0
+    assert _float_value(row.get("local_intended_target_position_before_position_sizing"), 1.0) == 0.0
+    assert "trader_intended_target_position" not in row
+    assert "held_exit_minimal" in str(row.get("reasoning") or "")
 
     assert _plan_orders(payload, "sell")
 
     summary = _trader_action_summary(payload)
-    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
+    assert _summary_count(summary, "sell_signal_symbol_count") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "held_exit") >= 1
 
 
-def test_opportunistic_plan_keeps_holding_when_short_term_edge_stays_good(tmp_path, monkeypatch) -> None:
+def test_opportunistic_plan_keeps_holding_when_short_term_edge_stays_good(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(
@@ -485,20 +564,22 @@ def test_opportunistic_plan_keeps_holding_when_short_term_edge_stays_good(tmp_pa
         plan_inputs=plan_inputs,
         as_of_date="2026-01-23",
     )
-    assert str((payload.get("trading_plan") or {}).get("status") or "") == "no_signals"
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    assert str(_dict_at(payload, "trading_plan").get("status") or "") == "no_signals"
+    signals = _list_at(payload, "signals")
     assert signals == []
 
     summary = _trader_action_summary(payload)
-    assert int((summary.get("action_counts") or {}).get("hold") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
+    assert _nested_summary_count(summary, "action_counts", "hold") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "held_keep") >= 1
 
     ev_summary = _trader_evidence_action_summary(payload)
-    assert int((ev_summary.get("action_counts") or {}).get("hold") or 0) >= 1
-    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
+    assert _nested_summary_count(ev_summary, "action_counts", "hold") >= 1
+    assert _nested_summary_count(ev_summary, "seat_action_mode_counts", "held_keep") >= 1
 
 
-def test_explorer_plan_emits_reduce_order_for_owned_holding_when_anomaly_fades(tmp_path, monkeypatch) -> None:
+def test_explorer_plan_emits_reduce_order_for_owned_holding_when_anomaly_fades(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(
@@ -523,23 +604,22 @@ def test_explorer_plan_emits_reduce_order_for_owned_holding_when_anomaly_fades(t
 
     sell_rows = _signal_rows(payload, "reduce")
     assert sell_rows
-    assert float(sell_rows[0].get("target_position") if sell_rows[0].get("target_position") is not None else 0.0) > 0.0
-    assert float(
-        sell_rows[0].get("local_intended_target_position_before_position_sizing")
-        if sell_rows[0].get("local_intended_target_position_before_position_sizing") is not None
-        else 0.0
-    ) > 0.0
-    assert "trader_intended_target_position" not in sell_rows[0]
-    assert "held_reduce_minimal" in str(sell_rows[0].get("reasoning") or "")
+    row = _first_dict(sell_rows)
+    assert _float_value(row.get("target_position")) > 0.0
+    assert _float_value(row.get("local_intended_target_position_before_position_sizing")) > 0.0
+    assert "trader_intended_target_position" not in row
+    assert "held_reduce_minimal" in str(row.get("reasoning") or "")
 
     assert _plan_orders(payload, "sell")
 
     summary = _trader_action_summary(payload)
-    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
+    assert _summary_count(summary, "sell_signal_symbol_count") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "held_reduce") >= 1
 
 
-def test_explorer_plan_emits_exit_order_for_owned_holding_when_anomaly_breaks_down(tmp_path, monkeypatch) -> None:
+def test_explorer_plan_emits_exit_order_for_owned_holding_when_anomaly_breaks_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(
@@ -564,23 +644,20 @@ def test_explorer_plan_emits_exit_order_for_owned_holding_when_anomaly_breaks_do
 
     sell_rows = _signal_rows(payload, "sell")
     assert sell_rows
-    assert float(sell_rows[0].get("target_position") if sell_rows[0].get("target_position") is not None else 1.0) == 0.0
-    assert float(
-        sell_rows[0].get("local_intended_target_position_before_position_sizing")
-        if sell_rows[0].get("local_intended_target_position_before_position_sizing") is not None
-        else 1.0
-    ) == 0.0
-    assert "trader_intended_target_position" not in sell_rows[0]
-    assert "held_exit_minimal" in str(sell_rows[0].get("reasoning") or "")
+    row = _first_dict(sell_rows)
+    assert _float_value(row.get("target_position"), 1.0) == 0.0
+    assert _float_value(row.get("local_intended_target_position_before_position_sizing"), 1.0) == 0.0
+    assert "trader_intended_target_position" not in row
+    assert "held_exit_minimal" in str(row.get("reasoning") or "")
 
     assert _plan_orders(payload, "sell")
 
     summary = _trader_action_summary(payload)
-    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
+    assert _summary_count(summary, "sell_signal_symbol_count") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "held_exit") >= 1
 
 
-def test_explorer_plan_keeps_holding_when_anomaly_stays_alive(tmp_path, monkeypatch) -> None:
+def test_explorer_plan_keeps_holding_when_anomaly_stays_alive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     _patch_static_ohlcv_data_manager(
@@ -602,20 +679,20 @@ def test_explorer_plan_keeps_holding_when_anomaly_stays_alive(tmp_path, monkeypa
         plan_inputs=plan_inputs,
         as_of_date="2026-01-23",
     )
-    assert str((payload.get("trading_plan") or {}).get("status") or "") == "no_signals"
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    assert str(_dict_at(payload, "trading_plan").get("status") or "") == "no_signals"
+    signals = _list_at(payload, "signals")
     assert signals == []
 
     summary = _trader_action_summary(payload)
-    assert int((summary.get("action_counts") or {}).get("hold") or 0) >= 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
+    assert _nested_summary_count(summary, "action_counts", "hold") >= 1
+    assert _nested_summary_count(summary, "seat_action_mode_counts", "held_keep") >= 1
 
     ev_summary = _trader_evidence_action_summary(payload)
-    assert int((ev_summary.get("action_counts") or {}).get("hold") or 0) >= 1
-    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
+    assert _nested_summary_count(ev_summary, "action_counts", "hold") >= 1
+    assert _nested_summary_count(ev_summary, "seat_action_mode_counts", "held_keep") >= 1
 
 
-def test_explorer_plan_writes_held_add_experiment_artifact(tmp_path, monkeypatch) -> None:
+def test_explorer_plan_writes_held_add_experiment_artifact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
@@ -694,50 +771,46 @@ def test_explorer_plan_writes_held_add_experiment_artifact(tmp_path, monkeypatch
         prefer_governed_output=False,
     )
 
-    canonical = json.loads((out_dir / "trading_plan_explorer.json").read_text(encoding="utf-8"))
+    canonical = _json_file_dict(out_dir / "trading_plan_explorer.json")
     experiment_path = out_dir / "trading_plan_held_add_experiment_explorer.json"
     assert experiment_path.exists()
-    experiment = json.loads(experiment_path.read_text(encoding="utf-8"))
+    experiment = _json_file_dict(experiment_path)
 
-    exp_meta = experiment.get("plan_metadata") or {}
+    exp_meta = _dict_at(experiment, "plan_metadata")
     assert exp_meta.get("trader_type") == "explorer"
     assert exp_meta.get("held_add_experiment") is True
-    exp_diag = experiment.get("diagnostics") or {}
-    held_add_diag = exp_diag.get("held_add_experiment") if isinstance(exp_diag.get("held_add_experiment"), dict) else {}
+    exp_diag = _dict_at(experiment, "diagnostics")
+    held_add_diag = _dict_at(exp_diag, "held_add_experiment")
     assert held_add_diag.get("enabled") is True
     assert held_add_diag.get("scope") == "explorer_minimal_held_add"
     assert held_add_diag.get("baseline_plan_path") == str((out_dir / "trading_plan_explorer.json").as_posix())
     assert held_add_diag.get("purpose") == "offline_eval_and_promotion_evidence_only"
     assert held_add_diag.get("production_execution_allowed") is False
-    compare_preview = (
-        held_add_diag.get("target_position_compare_preview")
-        if isinstance(held_add_diag.get("target_position_compare_preview"), list)
-        else []
-    )
+    compare_preview = _list_at(held_add_diag, "target_position_compare_preview")
     assert compare_preview
-    first_compare = compare_preview[0] if isinstance(compare_preview[0], dict) else {}
+    first_compare = _as_dict(compare_preview[0])
     assert first_compare.get("symbol") == "000004.SZ"
     assert first_compare.get("baseline_action") == "hold"
     assert first_compare.get("experiment_action") == "buy"
-    assert abs(float(first_compare.get("baseline_target_position") or 0.0) - 0.0) < 1e-12
-    assert float(first_compare.get("experiment_target_position") or 0.0) > 0.0
-    assert float(first_compare.get("delta_target_position") or 0.0) > 0.0
+    assert abs(_float_value(first_compare.get("baseline_target_position")) - 0.0) < 1e-12
+    assert _float_value(first_compare.get("experiment_target_position")) > 0.0
+    assert _float_value(first_compare.get("delta_target_position")) > 0.0
 
-    exp_signals = experiment.get("signals") or []
-    assert isinstance(exp_signals, list)
+    exp_signals = _list_at(experiment, "signals")
     assert exp_signals
-    first_signal = exp_signals[0] if isinstance(exp_signals[0], dict) else {}
+    first_signal = _as_dict(exp_signals[0])
     reasoning = str(first_signal.get("reasoning") or "")
     assert "held_add_minimal(" in reasoning
     assert first_signal.get("has_position") is True
-    assert float(first_signal.get("sellable_shares") or 0.0) == 1000.0
+    assert _float_value(first_signal.get("sellable_shares")) == 1000.0
 
-    canonical_signals = canonical.get("signals") or []
-    assert isinstance(canonical_signals, list)
+    canonical_signals = _list_at(canonical, "signals")
     assert canonical_signals == []
 
 
-def test_opportunistic_plan_writes_held_add_experiment_artifact_only_when_flag_enabled(tmp_path, monkeypatch) -> None:
+def test_opportunistic_plan_writes_held_add_experiment_artifact_only_when_flag_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
@@ -780,8 +853,7 @@ def test_opportunistic_plan_writes_held_add_experiment_artifact_only_when_flag_e
     )
     assert not (out_dir_no_flag / "trading_plan_held_add_experiment_opportunistic.json").exists()
 
-    plan_inputs_with_flag = json.loads(json.dumps(base_plan_inputs, ensure_ascii=False))
-    plan_inputs_with_flag["default"]["portfolio_context"]["experiment_flags"] = {"opportunistic_held_add": True}
+    plan_inputs_with_flag = _plan_inputs_with_experiment_flag(base_plan_inputs, "opportunistic_held_add")
 
     out_dir = tmp_path / "plans_with_flag_opp"
     canonical = _generate_single_trader_plan(
@@ -794,65 +866,51 @@ def test_opportunistic_plan_writes_held_add_experiment_artifact_only_when_flag_e
         out_dir_name="plans_with_flag_opp",
     )
 
-    canonical_signals = canonical.get("signals") or []
-    assert isinstance(canonical_signals, list)
+    canonical_signals = _list_at(canonical, "signals")
     assert canonical_signals
-    assert canonical_signals[0].get("action") == "hold"
-    canonical_plan_inputs = canonical.get("plan_inputs") or {}
-    canonical_portfolio_context = (
-        ((canonical_plan_inputs.get("default") or {}).get("portfolio_context"))
-        if isinstance(canonical_plan_inputs.get("default"), dict)
-        else {}
-    )
-    assert isinstance(canonical_portfolio_context, dict)
+    assert _as_dict(canonical_signals[0]).get("action") == "hold"
+    canonical_plan_inputs = _dict_at(canonical, "plan_inputs")
+    canonical_portfolio_context = _dict_at(_dict_at(canonical_plan_inputs, "default"), "portfolio_context")
     assert "experiment_flags" not in canonical_portfolio_context
 
     experiment_path = out_dir / "trading_plan_held_add_experiment_opportunistic.json"
     assert experiment_path.exists()
-    experiment = json.loads(experiment_path.read_text(encoding="utf-8"))
+    experiment = _json_file_dict(experiment_path)
 
-    exp_meta = experiment.get("plan_metadata") or {}
+    exp_meta = _dict_at(experiment, "plan_metadata")
     assert exp_meta.get("trader_type") == "opportunistic"
     assert exp_meta.get("held_add_experiment") is True
-    exp_diag = experiment.get("diagnostics") or {}
-    held_add_diag = exp_diag.get("held_add_experiment") if isinstance(exp_diag.get("held_add_experiment"), dict) else {}
+    exp_diag = _dict_at(experiment, "diagnostics")
+    held_add_diag = _dict_at(exp_diag, "held_add_experiment")
     assert held_add_diag.get("enabled") is True
     assert held_add_diag.get("scope") == "opportunistic_minimal_held_add"
     assert held_add_diag.get("baseline_plan_path") == str((out_dir / "trading_plan_opportunistic.json").as_posix())
     assert held_add_diag.get("purpose") == "offline_eval_and_promotion_evidence_only"
     assert held_add_diag.get("production_execution_allowed") is False
-    compare_preview = (
-        held_add_diag.get("target_position_compare_preview")
-        if isinstance(held_add_diag.get("target_position_compare_preview"), list)
-        else []
-    )
+    compare_preview = _list_at(held_add_diag, "target_position_compare_preview")
     assert compare_preview
-    first_compare = compare_preview[0] if isinstance(compare_preview[0], dict) else {}
+    first_compare = _as_dict(compare_preview[0])
     assert first_compare.get("symbol") == "000003.SZ"
     assert first_compare.get("baseline_action") == "hold"
     assert first_compare.get("experiment_action") == "buy"
-    assert abs(float(first_compare.get("baseline_target_position") or 0.0) - 0.09) < 1e-12
-    assert abs(float(first_compare.get("experiment_target_position") or 0.0) - 0.12) < 1e-12
-    assert abs(float(first_compare.get("delta_target_position") or 0.0) - 0.03) < 1e-12
+    assert abs(_float_value(first_compare.get("baseline_target_position")) - 0.09) < 1e-12
+    assert abs(_float_value(first_compare.get("experiment_target_position")) - 0.12) < 1e-12
+    assert abs(_float_value(first_compare.get("delta_target_position")) - 0.03) < 1e-12
 
-    exp_signals = experiment.get("signals") or []
-    assert isinstance(exp_signals, list)
+    exp_signals = _list_at(experiment, "signals")
     assert exp_signals
-    first_signal = exp_signals[0] if isinstance(exp_signals[0], dict) else {}
+    first_signal = _as_dict(exp_signals[0])
     assert first_signal.get("action") == "buy"
     assert first_signal.get("seat_action_mode") == "held_add"
-    exp_plan_inputs = experiment.get("plan_inputs") or {}
-    exp_portfolio_context = (
-        ((exp_plan_inputs.get("default") or {}).get("portfolio_context"))
-        if isinstance(exp_plan_inputs.get("default"), dict)
-        else {}
-    )
-    exp_flags = exp_portfolio_context.get("experiment_flags") if isinstance(exp_portfolio_context, dict) else {}
-    assert isinstance(exp_flags, dict)
+    exp_plan_inputs = _dict_at(experiment, "plan_inputs")
+    exp_portfolio_context = _dict_at(_dict_at(exp_plan_inputs, "default"), "portfolio_context")
+    exp_flags = _dict_at(exp_portfolio_context, "experiment_flags")
     assert exp_flags.get("opportunistic_held_add") is True
 
 
-def test_trend_plan_writes_held_add_experiment_artifact_only_when_flag_enabled(tmp_path, monkeypatch) -> None:
+def test_trend_plan_writes_held_add_experiment_artifact_only_when_flag_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
@@ -895,8 +953,7 @@ def test_trend_plan_writes_held_add_experiment_artifact_only_when_flag_enabled(t
     )
     assert not (out_dir_no_flag / "trading_plan_held_add_experiment_trend.json").exists()
 
-    plan_inputs_with_flag = json.loads(json.dumps(base_plan_inputs, ensure_ascii=False))
-    plan_inputs_with_flag["default"]["portfolio_context"]["experiment_flags"] = {"trend_held_add": True}
+    plan_inputs_with_flag = _plan_inputs_with_experiment_flag(base_plan_inputs, "trend_held_add")
 
     out_dir = tmp_path / "plans_with_flag"
     canonical = _generate_single_trader_plan(
@@ -909,59 +966,43 @@ def test_trend_plan_writes_held_add_experiment_artifact_only_when_flag_enabled(t
         out_dir_name="plans_with_flag",
     )
 
-    canonical_signals = canonical.get("signals") or []
-    assert isinstance(canonical_signals, list)
+    canonical_signals = _list_at(canonical, "signals")
     assert canonical_signals
-    assert canonical_signals[0].get("action") == "hold"
-    canonical_plan_inputs = canonical.get("plan_inputs") or {}
-    canonical_portfolio_context = (
-        ((canonical_plan_inputs.get("default") or {}).get("portfolio_context"))
-        if isinstance(canonical_plan_inputs.get("default"), dict)
-        else {}
-    )
-    assert isinstance(canonical_portfolio_context, dict)
+    assert _as_dict(canonical_signals[0]).get("action") == "hold"
+    canonical_plan_inputs = _dict_at(canonical, "plan_inputs")
+    canonical_portfolio_context = _dict_at(_dict_at(canonical_plan_inputs, "default"), "portfolio_context")
     assert "experiment_flags" not in canonical_portfolio_context
 
     experiment_path = out_dir / "trading_plan_held_add_experiment_trend.json"
     assert experiment_path.exists()
-    experiment = json.loads(experiment_path.read_text(encoding="utf-8"))
+    experiment = _json_file_dict(experiment_path)
 
-    exp_meta = experiment.get("plan_metadata") or {}
+    exp_meta = _dict_at(experiment, "plan_metadata")
     assert exp_meta.get("trader_type") == "trend"
     assert exp_meta.get("held_add_experiment") is True
-    exp_diag = experiment.get("diagnostics") or {}
-    held_add_diag = exp_diag.get("held_add_experiment") if isinstance(exp_diag.get("held_add_experiment"), dict) else {}
+    exp_diag = _dict_at(experiment, "diagnostics")
+    held_add_diag = _dict_at(exp_diag, "held_add_experiment")
     assert held_add_diag.get("enabled") is True
     assert held_add_diag.get("scope") == "trend_minimal_held_add"
     assert held_add_diag.get("baseline_plan_path") == str((out_dir / "trading_plan_trend.json").as_posix())
     assert held_add_diag.get("purpose") == "offline_eval_and_promotion_evidence_only"
     assert held_add_diag.get("production_execution_allowed") is False
-    compare_preview = (
-        held_add_diag.get("target_position_compare_preview")
-        if isinstance(held_add_diag.get("target_position_compare_preview"), list)
-        else []
-    )
+    compare_preview = _list_at(held_add_diag, "target_position_compare_preview")
     assert compare_preview
-    first_compare = compare_preview[0] if isinstance(compare_preview[0], dict) else {}
+    first_compare = _as_dict(compare_preview[0])
     assert first_compare.get("symbol") == "000002.SZ"
     assert first_compare.get("baseline_action") == "hold"
     assert first_compare.get("experiment_action") == "buy"
-    assert abs(float(first_compare.get("baseline_target_position") or 0.0) - 0.31) < 1e-12
-    assert abs(float(first_compare.get("experiment_target_position") or 0.0) - 0.36) < 1e-12
-    assert abs(float(first_compare.get("delta_target_position") or 0.0) - 0.05) < 1e-12
+    assert abs(_float_value(first_compare.get("baseline_target_position")) - 0.31) < 1e-12
+    assert abs(_float_value(first_compare.get("experiment_target_position")) - 0.36) < 1e-12
+    assert abs(_float_value(first_compare.get("delta_target_position")) - 0.05) < 1e-12
 
-    exp_signals = experiment.get("signals") or []
-    assert isinstance(exp_signals, list)
+    exp_signals = _list_at(experiment, "signals")
     assert exp_signals
-    first_signal = exp_signals[0] if isinstance(exp_signals[0], dict) else {}
+    first_signal = _as_dict(exp_signals[0])
     assert first_signal.get("action") == "buy"
     assert first_signal.get("seat_action_mode") == "held_add"
-    exp_plan_inputs = experiment.get("plan_inputs") or {}
-    exp_portfolio_context = (
-        ((exp_plan_inputs.get("default") or {}).get("portfolio_context"))
-        if isinstance(exp_plan_inputs.get("default"), dict)
-        else {}
-    )
-    exp_flags = exp_portfolio_context.get("experiment_flags") if isinstance(exp_portfolio_context, dict) else {}
-    assert isinstance(exp_flags, dict)
+    exp_plan_inputs = _dict_at(experiment, "plan_inputs")
+    exp_portfolio_context = _dict_at(_dict_at(exp_plan_inputs, "default"), "portfolio_context")
+    exp_flags = _dict_at(exp_portfolio_context, "experiment_flags")
     assert exp_flags.get("trend_held_add") is True

@@ -1,8 +1,14 @@
 """Page instance registry and caching utilities."""
 
 from functools import cache
+from typing import Protocol, cast
 
 from zui.base.base_page import BasePage
+
+
+class _InitializablePage(Protocol):
+    def ensure_initialized(self) -> None: ...
+    def render(self) -> None: ...
 
 
 @cache
@@ -22,6 +28,6 @@ def clear_page_instance_cache() -> None:
 
 def render_page(page_cls: type[BasePage]) -> None:
     """Ensure the page is initialized once and render it."""
-    page = get_page_instance(page_cls)
+    page = cast(_InitializablePage, get_page_instance(page_cls))
     page.ensure_initialized()
     page.render()

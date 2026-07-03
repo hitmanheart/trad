@@ -7,10 +7,14 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from typing import Any, cast
 
 import pytest
+from stable_baselines3.common.base_class import BaseAlgorithm
 
 import strategies.ai_traders.ai_base_trader as trader_module
+from share.interfaces import IModelArtifactStore
 from strategies.ai_traders.ai_base_trader import (
     BaseEnvTrader,
     EvaluationMetrics,
@@ -21,7 +25,7 @@ from strategies.ai_traders.expert_contracts import PerformanceFeedback
 
 
 class _DummyTrader(BaseEnvTrader):
-    def __init__(self, evaluations: dict[object, EvaluationMetrics] | None = None) -> None:
+    def __init__(self, evaluations: dict[object, EvaluationMetrics | Exception] | None = None) -> None:
         super().__init__({"trader_id": "dummy", "version": "1.0.0"})
         self._evaluations = evaluations or {}
 
@@ -49,11 +53,11 @@ class _DummyTrader(BaseEnvTrader):
         return super().evaluate_training_result(model, validation_data)
 
 
-class _StoreStub:
+class _StoreStub(IModelArtifactStore):
     def __init__(self) -> None:
         self.saved: list[dict[str, object]] = []
         self.load_result: object = None
-        self.list_result: list[dict[str, object]] = []
+        self.list_result: list[dict[str, Any]] = []
         self.save_error: Exception | None = None
         self.load_error: Exception | None = None
         self.list_error: Exception | None = None
@@ -63,11 +67,11 @@ class _StoreStub:
         *,
         model_key: str,
         model_obj: object,
-        metadata: dict[str, object],
+        metadata: dict[str, object] | None = None,
     ) -> str:
         if self.save_error is not None:
             raise self.save_error
-        self.saved.append({"model_key": model_key, "model_obj": model_obj, "metadata": metadata})
+        self.saved.append({"model_key": model_key, "model_obj": model_obj, "metadata": metadata or {}})
         return f"saved:{model_key}"
 
     def load_model(self, *, artifact_id: str) -> object:
@@ -76,7 +80,7 @@ class _StoreStub:
             raise self.load_error
         return self.load_result
 
-    def list_models(self, *, prefix: str) -> list[dict[str, object]]:
+    def list_models(self, *, prefix: str | None = None) -> list[dict[str, Any]]:
         _ = prefix
         if self.list_error is not None:
             raise self.list_error
@@ -169,7 +173,7 @@ def test_ai_base_trader_evaluation_and_selection_logging(
 
     caplog.clear()
     class _BrokenModelList(list[object]):
-        def __iter__(self) -> object:
+        def __iter__(self) -> Iterator[object]:
             raise RuntimeError("iterate boom")
 
     best_model, details = trader.select_best_model(_BrokenModelList([m1, m2]))
@@ -197,7 +201,7 @@ def test_ai_base_trader_artifact_logging(
 
     caplog.clear()
     trader = _DummyTrader()
-    trader.model = object()
+    trader.model = cast(BaseAlgorithm, object())
     store = _StoreStub()
     trader.set_model_artifact_store(store)
     result = trader.save_model()

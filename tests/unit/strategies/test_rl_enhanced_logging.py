@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+from typing import cast
 from unittest.mock import Mock
 
 import pandas as pd
@@ -88,7 +89,7 @@ def test_calculate_rl_enhanced_metrics_and_safe_to_dict_logging(
             {"portfolio_value": 105.0},
         ]
     )
-    trade_history = [
+    trade_history: list[dict[str, object]] = [
         {"profit": 10.0, "duration": 2},
         {"profit": -5.0, "duration": 1},
     ]
@@ -118,5 +119,5 @@ def test_calculate_rl_enhanced_metrics_and_safe_to_dict_logging(
             _ = orient
             raise TypeError("to_dict boom")
 
-    assert rl_enhanced._safe_to_dict(_BrokenFrame()) == []
+    assert rl_enhanced._safe_to_dict(cast(pd.DataFrame, _BrokenFrame())) == []
     assert "DataFrame转换失败: to_dict boom" in caplog.text

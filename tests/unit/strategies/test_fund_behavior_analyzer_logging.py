@@ -9,13 +9,16 @@ from __future__ import annotations
 import logging
 import sys
 import types
+from collections.abc import Callable
 from types import SimpleNamespace
+from typing import Protocol, cast
 
 import pandas as pd
 import pytest
 
 import config.time_window_config as time_window_config
 import strategies.fund_behavior_analyzer as analyzer_module
+from share.contracts.fund_behavior_analysis_contract import FundBehaviorAnalysisOutput
 from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
 
 
@@ -30,6 +33,21 @@ class _DataManagerStub:
         return self._payload
 
 
+class _PyMongoModuleLike(Protocol):
+    ASCENDING: int
+    DESCENDING: int
+    MongoClient: type
+
+
+class _PyMongoErrorsModuleLike(Protocol):
+    PyMongoError: type[Exception]
+
+
+class _MongoSettingsModuleLike(Protocol):
+    DEFAULT_MONGO_URI_SLASH: str
+    resolve_mongo_uri: Callable[[str | None], str]
+
+
 def _install_fake_mongo(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -40,9 +58,9 @@ def _install_fake_mongo(
     find_one_result: dict | None = None,
     find_error: Exception | None = None,
 ):
-    pymongo_mod = types.ModuleType("pymongo")
-    pymongo_errors_mod = types.ModuleType("pymongo.errors")
-    mongo_settings_mod = types.ModuleType("zinfra.config.mongo_settings")
+    pymongo_mod = cast(_PyMongoModuleLike, types.ModuleType("pymongo"))
+    pymongo_errors_mod = cast(_PyMongoErrorsModuleLike, types.ModuleType("pymongo.errors"))
+    mongo_settings_mod = cast(_MongoSettingsModuleLike, types.ModuleType("zinfra.config.mongo_settings"))
 
     class _PyMongoError(Exception):
         pass
@@ -77,12 +95,15 @@ def _install_fake_mongo(
         def __getitem__(self, name: str) -> _Database:
             return _Database()
 
+    def _resolve_mongo_uri(default: str | None = None) -> str:
+        return default or "mongodb://fake/"
+
     pymongo_mod.ASCENDING = 1
     pymongo_mod.DESCENDING = -1
     pymongo_mod.MongoClient = _MongoClient
     pymongo_errors_mod.PyMongoError = _PyMongoError
     mongo_settings_mod.DEFAULT_MONGO_URI_SLASH = "mongodb://fake/"
-    mongo_settings_mod.resolve_mongo_uri = lambda default=None: default or "mongodb://fake/"
+    mongo_settings_mod.resolve_mongo_uri = _resolve_mongo_uri
 
     monkeypatch.setitem(sys.modules, "pymongo", pymongo_mod)
     monkeypatch.setitem(sys.modules, "pymongo.errors", pymongo_errors_mod)
@@ -185,7 +206,7 @@ def test_mongodb_paths_log_insert_update_lookup_and_failures(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     analyzer = FundBehaviorAnalyzer(data_manager=_DataManagerStub())
-    output = {
+    output: FundBehaviorAnalysisOutput = {
         "symbol": "000001.SZ",
         "analysis_date": "2026-01-10",
         "data_status": "success",

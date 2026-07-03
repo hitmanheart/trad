@@ -4,7 +4,7 @@ import csv
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, SupportsFloat, SupportsIndex, cast
 
 from share.utils.runtime_parse_utils import _TRADER_CANONICAL
 
@@ -80,7 +80,7 @@ class _MarketDataManagerLike(Protocol):
         self,
         *,
         as_of_date: str,
-        universe: list[str] | None = None,
+        universe: list[str],
     ) -> object: ...
 
 
@@ -89,6 +89,7 @@ class _SelectionResultLike(Protocol):
     scores: object
     trace_id: object
     diagnostics: object
+    used_moe: object
 
 
 class _SelectorLike(Protocol):
@@ -100,11 +101,13 @@ class _WriteCandidateGenerationSnapshotFn(Protocol):
 
 
 class _GenerateCandidatesByTraderFn(Protocol):
-    def __call__(self, request: object, *, stock_pool: object, config: dict[str, Any]) -> dict[str, Any]: ...
+    def __call__(self, request: object, *, stock_pool: object, config: dict[str, Any]) -> object: ...
 
 
 class _CandidateGenerationConfigRegistryLike(Protocol):
     def ensure_bootstrap_defaults(self, *, env_tag: str) -> object: ...
+
+    def get_challenger(self, env_tag: str) -> object: ...
 
 
 class _GetCandidateGenerationConfigRegistryFn(Protocol):
@@ -112,7 +115,7 @@ class _GetCandidateGenerationConfigRegistryFn(Protocol):
 
 
 class _LoadEffectiveCandidateGenerationConfigFn(Protocol):
-    def __call__(self, config: dict[str, Any], *, env_tag: str) -> tuple[dict[str, Any], object]: ...
+    def __call__(self, base_config: dict[str, Any], *, env_tag: str) -> tuple[dict[str, Any], object]: ...
 
 
 class _BuildStockSelectionRequestFn(Protocol):
@@ -122,15 +125,45 @@ class _BuildStockSelectionRequestFn(Protocol):
         trader_type: str,
         as_of_date: str,
         risk_profile: str,
-        market_context: object,
-        symbol_config: object,
-        universe: list[str],
-        trace_id: str,
+        market_context: dict[str, Any] | None = None,
+        symbol_config: dict[str, Any] | None = None,
+        universe: list[str] | None = None,
+        trace_id: str | None = None,
     ) -> object: ...
 
 
 class _RunStockSelectionFn(Protocol):
     def __call__(self, selector: object, request: object, market_data: object) -> _SelectionResultLike: ...
+
+
+class _CandidateGenerationResultLike(Protocol):
+    candidate_symbols_by_trader: dict[str, list[str]]
+
+    def to_dict(self) -> dict[str, Any]: ...
+
+
+class _CandidateGenerationConfigLike(Protocol):
+    version_id: object
+
+    def to_dict(self) -> dict[str, Any]: ...
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _safe_float(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _candidate_generation_result(value: object) -> _CandidateGenerationResultLike:
+    return cast(_CandidateGenerationResultLike, value)
 
 
 def _persist_stock_selection_snapshot(scheduler: _SchedulerLike, **kwargs: object) -> dict[str, str]:
@@ -151,6 +184,8 @@ def _normalize_trader_types(metadata: dict[str, Any]) -> tuple[list[str], str]:
 
 
 def _score_return_blend_safe_float(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return None
     try:
         result = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -218,7 +253,8 @@ def _score_return_blend_expected_bucket_map(
     valid = [
         row
         for row in rows
-        if math.isfinite(float(row["raw_score"])) and math.isfinite(float(row["return"]))
+        if _safe_float(row.get("raw_score")) is not None
+        and _safe_float(row.get("return")) is not None
     ]
     if not valid:
         return []
@@ -411,8 +447,7 @@ def _apply_score_return_blend_to_by_trader(
             for idx, symbol in enumerate(symbols)
             if idx >= len(new_symbols) or str(new_symbols[idx]) != str(symbol)
         )
-        diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-        diagnostics = dict(diagnostics)
+        diagnostics = _dict_or_empty(payload.get("diagnostics"))
         diagnostics["score_return_blend"] = {
             "status": "applied",
             "version": SCORE_RETURN_BLEND_VERSION,
@@ -950,7 +985,9 @@ def _try_run_candidate_generation(
             market_env=None,
             trace_id=trace_id,
         )
-        cg_res = generate_candidates_by_trader(cg_req, stock_pool=stock_pool, config=cg_cfg)
+        cg_res = _candidate_generation_result(
+            generate_candidates_by_trader(cg_req, stock_pool=stock_pool, config=cg_cfg)
+        )
         universe_by_trader = cg_res.candidate_symbols_by_trader
         result = cg_res.to_dict()
 
@@ -982,8 +1019,8 @@ def _try_run_candidate_generation(
         challenger_result = None
         challenger_version_id = None
 
-        challenger = cg_registry.get_challenger(str(env_tag))
-        if challenger and isinstance(challenger.get("config"), dict):
+        challenger = _dict_or_empty(cg_registry.get_challenger(str(env_tag)))
+        if isinstance(challenger.get("config"), dict):
             challenger_cfg = dict(challenger["config"])
             challenger_version_id = str(challenger.get("version_id"))
             challenger_cfg["config_version_id"] = challenger_version_id
@@ -995,10 +1032,12 @@ def _try_run_candidate_generation(
                 market_env=None,
                 trace_id=trace_id,
             )
-            challenger_res = generate_candidates_by_trader(
-                challenger_req,
-                stock_pool=stock_pool,
-                config=challenger_cfg,
+            challenger_res = _candidate_generation_result(
+                generate_candidates_by_trader(
+                    challenger_req,
+                    stock_pool=stock_pool,
+                    config=challenger_cfg,
+                )
             )
             challenger_universe_by_trader = challenger_res.candidate_symbols_by_trader
             challenger_result = challenger_res.to_dict()
@@ -1122,7 +1161,7 @@ def _run_selection_for_traders(
 
         selected: list[str] = []
         scores: list[float] = []
-        diag = result.diagnostics if isinstance(getattr(result, "diagnostics", None), dict) else {}
+        diag = _dict_or_empty(getattr(result, "diagnostics", None))
         mode = diag.get("mode")
         selection_mode = str(mode) if isinstance(mode, str) and mode else "unknown"
 
@@ -1333,38 +1372,38 @@ def _run_selection_for_traders(
                         if str(x)
                     )
 
-                    kept_syms: list[str] = []
-                    kept_scores: list[float] = []
+                    shadow_kept_syms: list[str] = []
+                    shadow_kept_scores: list[float] = []
                     if shadow_excluded2:
                         for i, sym in enumerate(candidate_symbols):
                             if sym in shadow_excluded2:
                                 continue
-                            kept_syms.append(sym)
+                            shadow_kept_syms.append(sym)
                             if candidate_scores and i < len(candidate_scores):
-                                kept_scores.append(float(candidate_scores[i]))
+                                shadow_kept_scores.append(float(candidate_scores[i]))
                     else:
-                        kept_syms = candidate_symbols
+                        shadow_kept_syms = candidate_symbols
                         if candidate_scores:
-                            kept_scores = [
+                            shadow_kept_scores = [
                                 float(x)
-                                for x in candidate_scores[: len(kept_syms)]
+                                for x in candidate_scores[: len(shadow_kept_syms)]
                             ]
 
                     if shadow_fill_target <= 0:
                         shadow_selected, shadow_scores = [], []
                         break
 
-                    if len(kept_syms) >= shadow_fill_target:
-                        shadow_selected = kept_syms[:shadow_fill_target]
+                    if len(shadow_kept_syms) >= shadow_fill_target:
+                        shadow_selected = shadow_kept_syms[:shadow_fill_target]
                         shadow_scores = (
-                            kept_scores[:shadow_fill_target] if kept_scores else []
+                            shadow_kept_scores[:shadow_fill_target] if shadow_kept_scores else []
                         )
                         break
 
                     cap = min(len(shadow_ranked_symbols), int(shadow_fill_max_scan))
                     if shadow_fill_scanned >= cap:
-                        shadow_selected = kept_syms
-                        shadow_scores = kept_scores if kept_scores else []
+                        shadow_selected = shadow_kept_syms
+                        shadow_scores = shadow_kept_scores if shadow_kept_scores else []
                         break
                     shadow_fill_scanned = min(
                         cap,
@@ -1386,11 +1425,7 @@ def _run_selection_for_traders(
                     shadow_scores = [
                         float(x) for x in shadow_ranked_scores[: len(shadow_selected)]
                     ]
-            shadow_diag = (
-                shadow_res.diagnostics
-                if isinstance(getattr(shadow_res, "diagnostics", None), dict)
-                else {}
-            )
+            shadow_diag = _dict_or_empty(getattr(shadow_res, "diagnostics", None))
             shadow_mode = shadow_diag.get("mode")
             shadow_selection_mode = (
                 str(shadow_mode) if isinstance(shadow_mode, str) and shadow_mode else "unknown"
@@ -1482,10 +1517,10 @@ def _persist_stock_selection_snapshots(
                         sym = str(row.get("symbol") or row.get("ts_code") or row.get("code") or "")
                         if not sym:
                             continue
-                        try:
-                            score_by_symbol[sym] = float(row.get("score"))
-                        except STOCK_SELECTION_SCORE_PARSE_EXCEPTIONS:
+                        parsed_score = _safe_float(row.get("score"))
+                        if parsed_score is None:
                             continue
+                        score_by_symbol[sym] = float(parsed_score)
                     payload["scores"] = [float(score_by_symbol.get(sym, 0.0)) for sym in selected_symbols]
                 elif all(isinstance(x, (int, float)) for x in scores_obj):
                     aligned_scores = [float(x) for x in scores_obj[: len(selected_symbols)]]
@@ -1518,16 +1553,8 @@ def _persist_stock_selection_snapshots(
         requested_trader_types=list(requested_trader_types or []),
     )
     report = selector.get_performance_report()
-    selector_config_meta = (
-        task.metadata.get("stock_selector_config")
-        if isinstance(task.metadata.get("stock_selector_config"), dict)
-        else {}
-    )
-    feature_scope_by_trader = (
-        dict(selector_config_meta.get("feature_scope_by_trader") or {})
-        if isinstance(selector_config_meta.get("feature_scope_by_trader"), dict)
-        else {}
-    )
+    selector_config_meta = _dict_or_empty(task.metadata.get("stock_selector_config"))
+    feature_scope_by_trader = _dict_or_empty(selector_config_meta.get("feature_scope_by_trader"))
     feature_set_version = str(selector_config_meta.get("feature_set_version") or "")
     if feature_set_version or feature_scope_by_trader:
         for trader_type, payload in list(by_trader_v2.items()):
@@ -1648,7 +1675,7 @@ def _persist_stock_selection_snapshots(
                 producer_trace_id=str(trace_id or ""),
             )
             fullscope_summary = build_structure_intent_refresh_summary(fullscope_report)
-            fullscope_artifacts = fullscope_report.get("artifacts") if isinstance(fullscope_report.get("artifacts"), dict) else {}
+            fullscope_artifacts = _dict_or_empty(fullscope_report.get("artifacts"))
             structure_summary = {
                 **fullscope_summary,
                 "trigger_reason": "canonical_stock_selection_snapshot_persisted",
@@ -1728,7 +1755,8 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
       获取股票 universe，不得在此处手写 symbol 列表或绕过选股官；
     - 如需在特定任务中覆盖 universe，必须通过上游配置/contract 显式传入。
     """
-    logger = scheduler.logger
+    scheduler_host = cast(_SchedulerLike, scheduler)
+    logger = scheduler_host.logger
     try:
         from datetime import datetime as _dt
 
@@ -1772,20 +1800,15 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
                     get_stock_selector_config_registry(bootstrap=True).get_current(str(env_tag or "global"))
                     or {}
                 )
-                current_metadata = (
-                    current_entry.get("metadata")
-                    if isinstance(current_entry.get("metadata"), dict)
-                    else {}
-                )
+                current_metadata = _dict_or_empty(current_entry.get("metadata"))
                 task.metadata.setdefault("stock_selector_config", {})
                 task.metadata["stock_selector_config"]["version_id"] = selector_version_id
                 task.metadata["stock_selector_config"]["feature_set_version"] = str(
                     current_metadata.get("feature_set_version") or ""
                 )
-                if isinstance(current_metadata.get("feature_scope_by_trader"), dict):
-                    task.metadata["stock_selector_config"]["feature_scope_by_trader"] = dict(
-                        current_metadata.get("feature_scope_by_trader") or {}
-                    )
+                feature_scope_by_trader = _dict_or_empty(current_metadata.get("feature_scope_by_trader"))
+                if feature_scope_by_trader:
+                    task.metadata["stock_selector_config"]["feature_scope_by_trader"] = feature_scope_by_trader
                 task.metadata["stock_selector_config"]["manifest_path"] = str(
                     current_metadata.get("manifest_path") or ""
                 )
@@ -1798,7 +1821,14 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
 
         # Local-only (SSOT) data manager: MUST NOT trigger implicit downloads.
         data_manager = get_local_unified_data_manager()
+        data_manager_like = cast(_MarketDataManagerLike, data_manager)
         selector = create_stock_selector(selector_cfg, data_manager=data_manager)
+        generate_candidates_by_trader_fn = cast(_GenerateCandidatesByTraderFn, generate_candidates_by_trader)
+        write_candidate_generation_snapshot_fn = cast(
+            _WriteCandidateGenerationSnapshotFn,
+            write_candidate_generation_snapshot,
+        )
+        run_stock_selection_fn = cast(_RunStockSelectionFn, run_stock_selection)
 
         # 构造选股请求：日期取当前日期（允许上游覆盖），universe 默认来自股票池 SSOT
         as_of_date = task.metadata.get("as_of_date") or _dt.now().strftime("%Y-%m-%d")
@@ -1849,7 +1879,7 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
         effective_as_of_date, as_of_diag = _resolve_effective_as_of_date_for_local_market_data(
             requested_as_of_date=requested_as_of_date,
             universe_sample=universe,
-            data_manager=data_manager,
+            data_manager=data_manager_like,
             trace_id=trace_id,
             logger=logger,
         )
@@ -1875,15 +1905,15 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
 
         # Layer-1：候选预收敛（Candidate Generation，按 trader_type 产出候选集合）
         cg_outputs = _try_run_candidate_generation(
-            scheduler=scheduler,
+            scheduler=scheduler_host,
             task=task,
             trace_id=trace_id,
             logger=logger,
             as_of_date=as_of_date,
             universe=universe,
             normalized_trader_types=normalized_trader_types,
-            generate_candidates_by_trader=generate_candidates_by_trader,
-            write_candidate_generation_snapshot=write_candidate_generation_snapshot,
+            generate_candidates_by_trader=generate_candidates_by_trader_fn,
+            write_candidate_generation_snapshot=write_candidate_generation_snapshot_fn,
             get_candidate_generation_config_registry=get_candidate_generation_config_registry,
             load_effective_candidate_generation_config=load_effective_candidate_generation_config,
         )
@@ -1989,7 +2019,7 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
             challenger_candidate_universe_by_trader=challenger_candidate_universe_by_trader,
             selector=selector,
             build_stock_selection_request=build_stock_selection_request,
-            run_stock_selection=run_stock_selection,
+            run_stock_selection=run_stock_selection_fn,
             as_of_date=as_of_date,
             risk_profile=risk_profile,
             trace_id=trace_id,
@@ -2048,7 +2078,7 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
         # 记录选股器性能统计的快照，供 System Introspection 消费
         try:
             _persist_stock_selection_snapshots(
-                scheduler,
+                scheduler_host,
                 task=task,
                 trace_id=trace_id,
                 as_of_date=as_of_date,

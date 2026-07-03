@@ -52,6 +52,7 @@ class GapAnalysisInitConfigMixin:
     data_baseline_service: DataBaselineService | None
     data_consistency_manager: Any | None
     cache_manager: Any | None
+    metadata_manager: Any | None
     # B2（元数据统一 SSOT）后：不再支持 legacy MetaManagerFactory。
     # 为避免脑裂，保留该字段名但固定为 None，方便旧调用点快速暴露问题（fail-fast）。
     meta_factory: Any | None

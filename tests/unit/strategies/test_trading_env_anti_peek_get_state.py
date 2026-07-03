@@ -86,6 +86,13 @@ def _manual_raw_state(
     return np.nan_to_num(row, nan=0.0, posinf=0.0, neginf=0.0)
 
 
+def _column_pos(data: pd.DataFrame, column: str) -> int:
+    pos = data.columns.get_loc(column)
+    if not isinstance(pos, int):
+        raise AssertionError(f"Expected single column position for {column}")
+    return pos
+
+
 def test_symbol_market_observation_view_is_not_affected_by_future_data_window_mode() -> None:
     """Anti-peek（防偷窥，人话：不能偷看未来数据作弊）。"""
 
@@ -97,11 +104,11 @@ def test_symbol_market_observation_view_is_not_affected_by_future_data_window_mo
     future_start = int(current_step + window_size + 5)
 
     # Drastically change only the future tail outside the active observation window.
-    df2.iloc[future_start:, df2.columns.get_loc("close")] = df2["close"].iloc[future_start:] * 10.0
-    df2.iloc[future_start:, df2.columns.get_loc("open")] = df2["open"].iloc[future_start:] * 10.0
-    df2.iloc[future_start:, df2.columns.get_loc("high")] = df2["high"].iloc[future_start:] * 10.0
-    df2.iloc[future_start:, df2.columns.get_loc("low")] = df2["low"].iloc[future_start:] * 10.0
-    df2.iloc[future_start:, df2.columns.get_loc("volume")] = df2["volume"].iloc[future_start:] * 0.1
+    df2.iloc[future_start:, _column_pos(df2, "close")] = df2["close"].iloc[future_start:] * 10.0
+    df2.iloc[future_start:, _column_pos(df2, "open")] = df2["open"].iloc[future_start:] * 10.0
+    df2.iloc[future_start:, _column_pos(df2, "high")] = df2["high"].iloc[future_start:] * 10.0
+    df2.iloc[future_start:, _column_pos(df2, "low")] = df2["low"].iloc[future_start:] * 10.0
+    df2.iloc[future_start:, _column_pos(df2, "volume")] = df2["volume"].iloc[future_start:] * 0.1
 
     view1 = build_symbol_market_observation_view(
         data=df1,

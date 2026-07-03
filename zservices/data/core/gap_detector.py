@@ -9,7 +9,7 @@ from zinfra.logging import get_logger
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from share.types.business.data_types import DataType
 from zservices.data.core.metadata_manager import MetadataManager
@@ -62,7 +62,7 @@ class DataGap:
     reason: str  # 缺口原因
     suggestion: str  # 建议操作
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "data_type": self.data_type,
             "symbol": self.symbol,
@@ -148,7 +148,7 @@ class GapDetector:
     ) -> GapAnalysisResult:
         """检测Symbol-based数据缺口（策略A）"""
         all_gaps = []
-        metadata_index: dict[str, dict] = {}
+        metadata_index: dict[str, dict[str, Any]] = {}
         try:
             metadata_index = self.metadata_manager.get_index_mapping(data_type)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
@@ -194,7 +194,7 @@ class GapDetector:
         start_date: str,
         end_date: str,
         *,
-        metadata_index: dict[str, dict] | None = None,
+        metadata_index: dict[str, dict[str, Any]] | None = None,
     ) -> List[DataGap]:
         """检测单个标的的缺口"""
         gaps = []
@@ -347,7 +347,7 @@ class GapDetector:
         time_ms = 125  # 0.125秒 = 125毫秒
         return round(time_ms / 60000, 3)
 
-    def _make_gate_decision(self, result: GapAnalysisResult) -> tuple:
+    def _make_gate_decision(self, result: GapAnalysisResult) -> tuple[GateDecision, str]:
         """做出Gate决策"""
         # 简化版本的Gate决策
         if result.total_gaps == 0:

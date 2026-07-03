@@ -16,9 +16,13 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from share.interfaces.i_unified_data_validation_service import ValidationRule
 from share.types import ValidationIssue, ValidationReport, ValidationSeverity
 from share.types.validation_types import ValidationResult
-from share.validation.pandera_observability import append_pandera_readonly_alert, get_pandera_readonly_alerts_path
+from share.validation.pandera_observability import (
+    append_pandera_readonly_alert,
+    get_pandera_readonly_alerts_path,
+)
 from share.validation.pandera_report_adapter import validate_dataframe_contract, validate_feature_matrix_contract
 from share.validation.pandera_runtime import is_pandera_validation_enabled
 from zservices.validation.validation_service import UnifiedDataValidationService
@@ -68,7 +72,7 @@ def _invalid_report() -> ValidationReport:
     )
 
 
-class _StubValidationRule:
+class _StubValidationRule(ValidationRule):
     def __init__(
         self,
         *,
@@ -92,7 +96,7 @@ class _StubValidationRule:
         return self._name
 
 
-class _LegacyUnnamedValidationRule:
+class _LegacyUnnamedValidationRule(ValidationRule):
     def validate(self, data: dict[str, object]) -> ValidationResult:
         return ValidationResult.create_valid()
 

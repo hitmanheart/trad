@@ -25,6 +25,8 @@ from typing import Any, Protocol
 
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
+from .task_defs import DataUpdateTaskType, TaskPriority
+
 
 @dataclass(frozen=True)
 class TaskRequestPaths:
@@ -85,18 +87,12 @@ TASK_REQUEST_INBOX_PROCESS_EXCEPTIONS = (
 class _TaskRequestScheduler(Protocol):
     def create_task(
         self,
-        task_type: object,
+        task_type: DataUpdateTaskType,
         *,
-        priority: object,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        depends_on: list[str] | None = None,
         metadata: dict[str, Any] | None = None,
-        **kwargs: object,
-    ) -> str: ...
-
-    def create_daily_workflow(
-        self,
-        *,
-        as_of_date: str | None = None,
-        workflow_id: str | None = None,
+        **kwargs: Any,
     ) -> str: ...
 
     def _create_daily_workflow(
@@ -544,7 +540,8 @@ def process_task_request_inbox(
         norm, issues = _normalize_request(raw)
         rid = str(norm["request_id"])
         rtype = str(norm["request_type"])
-        payload = norm.get("payload") if isinstance(norm.get("payload"), dict) else {}
+        payload_raw = norm.get("payload")
+        payload: dict[str, Any] = dict(payload_raw) if isinstance(payload_raw, dict) else {}
         payload_hash = str(norm.get("payload_hash") or "")
         not_before_dt = _parse_iso_datetime(norm.get("not_before"))
 
@@ -689,12 +686,12 @@ def process_task_request_inbox(
                     )
 
                 active_downloads = list_active_data_download_tasks(limit=50)
-                conflicting_downloads: list[dict[str, Any]] = []
+                daily_conflicting_downloads: list[dict[str, Any]] = []
                 for active in active_downloads:
                     active_md = active.get("metadata")
                     if not isinstance(active_md, dict):
                         active_md = {}
-                    conflicting_downloads.append(
+                    daily_conflicting_downloads.append(
                         {
                             "task_id": str(active.get("task_id") or ""),
                             "status": str(active.get("status") or ""),
@@ -703,7 +700,7 @@ def process_task_request_inbox(
                         }
                     )
 
-                if conflicting_downloads:
+                if daily_conflicting_downloads:
                     skipped += 1
                     _write_receipt(
                         p,
@@ -714,7 +711,7 @@ def process_task_request_inbox(
                             "reasons": ["active_data_download_conflict"],
                             "resolved": {
                                 "as_of_date": as_of_date,
-                                "active_conflicts": conflicting_downloads,
+                                "active_conflicts": daily_conflicting_downloads,
                             },
                             "processed_at": _utc_now_iso(),
                             "processed_at_ts": now_ts,
@@ -898,7 +895,7 @@ def process_task_request_inbox(
                 )
 
             elif rtype == "team_gate_long_window_compare":
-                md5: dict[str, Any] = {
+                team_gate_metadata: dict[str, Any] = {
                     **RESEARCH_IOFAST_TASK_METADATA,
                     "sandbox_root": str(payload.get("sandbox_root") or "temp/team_gate_apply_18m"),
                     "months": int(payload.get("months", 18) or 18),
@@ -913,31 +910,31 @@ def process_task_request_inbox(
                 request_purpose = str(payload.get("request_purpose") or "").strip()
                 request_preset = str(payload.get("request_preset") or "").strip()
                 if request_purpose:
-                    md5["request_purpose"] = request_purpose
+                    team_gate_metadata["request_purpose"] = request_purpose
                 if request_preset:
-                    md5["request_preset"] = request_preset
+                    team_gate_metadata["request_preset"] = request_preset
                 end_date = payload.get("end_date")
                 if end_date is not None and str(end_date).strip():
-                    md5["end_date"] = str(end_date).strip()
+                    team_gate_metadata["end_date"] = str(end_date).strip()
                 start_date = payload.get("start_date")
                 if start_date is not None and str(start_date).strip():
-                    md5["start_date"] = str(start_date).strip()
+                    team_gate_metadata["start_date"] = str(start_date).strip()
                 stop_after_stage = payload.get("stop_after_stage")
                 if stop_after_stage is not None and str(stop_after_stage).strip():
-                    md5["stop_after_stage"] = str(stop_after_stage).strip()
+                    team_gate_metadata["stop_after_stage"] = str(stop_after_stage).strip()
                 trader_types = payload.get("trader_types")
                 if isinstance(trader_types, list) and trader_types:
-                    md5["trader_types"] = [str(x) for x in trader_types if str(x).strip()]
+                    team_gate_metadata["trader_types"] = [str(x) for x in trader_types if str(x).strip()]
                 created_task_ids.append(
                     scheduler.create_task(
                         DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
                         priority=TaskPriority.LOW,
-                        metadata=md5,
+                        metadata=team_gate_metadata,
                     )
                 )
 
             elif rtype == "position_sizing_mode_offline_compare":
-                md5: dict[str, Any] = {
+                position_sizing_metadata: dict[str, Any] = {
                     **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
@@ -961,19 +958,22 @@ def process_task_request_inbox(
                 window_ends = payload.get("window_ends")
                 window_ends_file = payload.get("window_ends_file")
                 if window_end is not None and str(window_end).strip():
-                    md5["window_end"] = str(window_end).strip()
+                    position_sizing_metadata["window_end"] = str(window_end).strip()
                 if window_ends is not None and str(window_ends).strip():
-                    md5["window_ends"] = str(window_ends).strip()
+                    position_sizing_metadata["window_ends"] = str(window_ends).strip()
                 if window_ends_file is not None and str(window_ends_file).strip():
-                    md5["window_ends_file"] = str(window_ends_file).strip()
-                if not any(md5.get(k) for k in ("window_end", "window_ends", "window_ends_file")):
+                    position_sizing_metadata["window_ends_file"] = str(window_ends_file).strip()
+                if not any(
+                    position_sizing_metadata.get(k)
+                    for k in ("window_end", "window_ends", "window_ends_file")
+                ):
                     raise RuntimeError("position_sizing_mode_offline_compare_requires_window_selector")
 
                 created_task_ids.append(
                     scheduler.create_task(
                         DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE,
                         priority=TaskPriority.LOW,
-                        metadata=md5,
+                        metadata=position_sizing_metadata,
                     )
                 )
 
@@ -986,7 +986,7 @@ def process_task_request_inbox(
                 else:
                     position_sizes = ["0.10", "0.15", "0.20", "0.25", "0.30"]
 
-                md5: dict[str, Any] = {
+                max_position_metadata: dict[str, Any] = {
                     **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
@@ -1006,32 +1006,35 @@ def process_task_request_inbox(
                 }
                 account_snapshot_root = payload.get("account_snapshot_root")
                 if account_snapshot_root is not None and str(account_snapshot_root).strip():
-                    md5["account_snapshot_root"] = str(account_snapshot_root).strip()
+                    max_position_metadata["account_snapshot_root"] = str(account_snapshot_root).strip()
                 research_initial_cash = payload.get("research_initial_cash")
                 if research_initial_cash is not None and str(research_initial_cash).strip():
-                    md5["research_initial_cash"] = float(research_initial_cash)
+                    max_position_metadata["research_initial_cash"] = float(research_initial_cash)
                 window_end = payload.get("window_end")
                 if window_end is not None and str(window_end).strip():
-                    md5["window_end"] = str(window_end).strip()
+                    max_position_metadata["window_end"] = str(window_end).strip()
                 window_ends = payload.get("window_ends")
                 if window_ends is not None and str(window_ends).strip():
-                    md5["window_ends"] = str(window_ends).strip()
+                    max_position_metadata["window_ends"] = str(window_ends).strip()
                 window_ends_file = payload.get("window_ends_file")
                 if window_ends_file is not None and str(window_ends_file).strip():
-                    md5["window_ends_file"] = str(window_ends_file).strip()
-                if not any(md5.get(k) for k in ("window_end", "window_ends", "window_ends_file")):
+                    max_position_metadata["window_ends_file"] = str(window_ends_file).strip()
+                if not any(
+                    max_position_metadata.get(k)
+                    for k in ("window_end", "window_ends", "window_ends_file")
+                ):
                     raise RuntimeError("max_position_size_offline_compare_requires_window_selector")
 
                 created_task_ids.append(
                     scheduler.create_task(
                         DataUpdateTaskType.MAX_POSITION_SIZE_OFFLINE_COMPARE,
                         priority=TaskPriority.LOW,
-                        metadata=md5,
+                        metadata=max_position_metadata,
                     )
                 )
 
             elif rtype == "exit_policy_offline_compare":
-                md5: dict[str, Any] = {
+                exit_policy_metadata: dict[str, Any] = {
                     **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
@@ -1049,24 +1052,27 @@ def process_task_request_inbox(
                 window_ends = payload.get("window_ends")
                 window_ends_file = payload.get("window_ends_file")
                 if window_end is not None and str(window_end).strip():
-                    md5["window_end"] = str(window_end).strip()
+                    exit_policy_metadata["window_end"] = str(window_end).strip()
                 if window_ends is not None and str(window_ends).strip():
-                    md5["window_ends"] = str(window_ends).strip()
+                    exit_policy_metadata["window_ends"] = str(window_ends).strip()
                 if window_ends_file is not None and str(window_ends_file).strip():
-                    md5["window_ends_file"] = str(window_ends_file).strip()
-                if not any(md5.get(k) for k in ("window_end", "window_ends", "window_ends_file")):
+                    exit_policy_metadata["window_ends_file"] = str(window_ends_file).strip()
+                if not any(
+                    exit_policy_metadata.get(k)
+                    for k in ("window_end", "window_ends", "window_ends_file")
+                ):
                     raise RuntimeError("exit_policy_offline_compare_requires_window_selector")
 
                 created_task_ids.append(
                     scheduler.create_task(
                         DataUpdateTaskType.EXIT_POLICY_OFFLINE_COMPARE,
                         priority=TaskPriority.LOW,
-                        metadata=md5,
+                        metadata=exit_policy_metadata,
                     )
                 )
 
             elif rtype == "phase0_offline_compare":
-                md5: dict[str, Any] = {
+                phase0_metadata: dict[str, Any] = {
                     **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
@@ -1094,19 +1100,19 @@ def process_task_request_inbox(
                 ):
                     value = payload.get(key)
                     if value is not None and str(value).strip():
-                        md5[key] = str(value).strip()
-                if not md5["window_end"]:
+                        phase0_metadata[key] = str(value).strip()
+                if not phase0_metadata["window_end"]:
                     raise RuntimeError("phase0_offline_compare_requires_window_end")
                 created_task_ids.append(
                     scheduler.create_task(
                         DataUpdateTaskType.PHASE0_OFFLINE_COMPARE,
                         priority=TaskPriority.LOW,
-                        metadata=md5,
+                        metadata=phase0_metadata,
                     )
                 )
 
             elif rtype == "trading_policy_tuning_batch":
-                md5: dict[str, Any] = {
+                policy_tuning_metadata: dict[str, Any] = {
                     **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
@@ -1123,31 +1129,31 @@ def process_task_request_inbox(
                     "resume": bool(payload.get("resume", False)),
                     "continue_on_error": bool(payload.get("continue_on_error", False)),
                 }
-                if not md5["window_ends_file"]:
+                if not policy_tuning_metadata["window_ends_file"]:
                     raise RuntimeError("trading_policy_tuning_batch_requires_window_ends_file")
                 created_task_ids.append(
                     scheduler.create_task(
                         DataUpdateTaskType.TRADING_POLICY_TUNING_BATCH,
                         priority=TaskPriority.LOW,
-                        metadata=md5,
+                        metadata=policy_tuning_metadata,
                     )
                 )
 
             elif rtype == "weekly_governance_review":
                 hz = payload.get("policy_tuning_horizon_trading_days")
                 max_files = payload.get("walk_forward_max_files")
-                md5: dict[str, Any] = {
+                weekly_governance_metadata: dict[str, Any] = {
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                 }
                 try:
                     if hz is not None:
-                        md5["policy_tuning_horizon_trading_days"] = int(hz)
+                        weekly_governance_metadata["policy_tuning_horizon_trading_days"] = int(hz)
                 except (TypeError, ValueError, OverflowError):
                     pass
                 try:
                     if max_files is not None:
-                        md5["walk_forward_max_files"] = int(max_files)
+                        weekly_governance_metadata["walk_forward_max_files"] = int(max_files)
                 except (TypeError, ValueError, OverflowError):
                     pass
 
@@ -1155,7 +1161,7 @@ def process_task_request_inbox(
                     scheduler.create_task(
                         DataUpdateTaskType.WEEKLY_GOVERNANCE_REVIEW,
                         priority=TaskPriority.LOW,
-                        metadata=md5,
+                        metadata=weekly_governance_metadata,
                     )
                 )
 

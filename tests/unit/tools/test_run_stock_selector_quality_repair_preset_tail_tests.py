@@ -20,6 +20,11 @@ from tests.unit.tools.stock_selector_quality_repair_test_helpers import (
 )
 
 
+def _as_object_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return {str(key): item for key, item in value.items()}
+
+
 def test_run_stock_selector_quality_repair_applies_stable_compounding_quality_floor_label_domain_experiment(
     tmp_path: Path,
     monkeypatch,
@@ -154,10 +159,12 @@ def test_run_stock_selector_quality_repair_applies_shared_label_domain_experimen
     )
 
     assert captured["sample_time_decay_half_life_days"] == 84
-    overrides = dict(captured["label_spec_overrides_by_trader"] or {})
-    assert overrides["stable"]["label_family"] == "raw_return_v1"
-    assert overrides["stable"]["industry_neutral_label"] is False
-    assert overrides["explorer"]["label_family"] == "raw_return_v1"
+    overrides = _as_object_dict(captured["label_spec_overrides_by_trader"])
+    stable_overrides = _as_object_dict(overrides["stable"])
+    explorer_overrides = _as_object_dict(overrides["explorer"])
+    assert stable_overrides["label_family"] == "raw_return_v1"
+    assert stable_overrides["industry_neutral_label"] is False
+    assert explorer_overrides["label_family"] == "raw_return_v1"
     assert out["inputs"]["retrain_shared_label_domain_experiment"] == "l4_raw_return_plus_no_industry_neutral"
     assert out["inputs"]["retrain_paired_control_role"] == "shared_raw_return_no_industry_neutral_delta"
     assert out["reference_classification"]["reference_kind"] == "paired_control_formal_reference"
@@ -188,10 +195,11 @@ def test_run_stock_selector_quality_repair_applies_trader_label_domain_experimen
     )
 
     assert captured["sample_time_decay_half_life_days"] == 84
-    overrides = dict(captured["label_spec_overrides_by_trader"] or {})
+    overrides = _as_object_dict(captured["label_spec_overrides_by_trader"])
+    explorer_overrides = _as_object_dict(overrides["explorer"])
     assert list(overrides.keys()) == ["explorer"]
-    assert overrides["explorer"]["label_family"] == "structural_repair_v1"
-    assert overrides["explorer"]["tail_risk_threshold"] == 0.08
+    assert explorer_overrides["label_family"] == "structural_repair_v1"
+    assert explorer_overrides["tail_risk_threshold"] == 0.08
     assert out["inputs"]["retrain_label_domain_experiment"] == "label_e_repair_tail_guard_008"
     assert out["inputs"]["retrain_shared_label_domain_experiment"] == ""
     assert out["inputs"]["retrain_trader_label_domain_experiment"] == "label_e_repair_tail_guard_008"
@@ -231,20 +239,22 @@ def test_run_stock_selector_quality_repair_applies_next_selector_hypothesis_pres
         training_profile_id="profile_demo__next_selector_hypothesis",
     )
 
-    explorer_overrides = dict(explorer_captured["label_spec_overrides_by_trader"] or {})
+    explorer_overrides = _as_object_dict(explorer_captured["label_spec_overrides_by_trader"])
+    explorer_override = _as_object_dict(explorer_overrides["explorer"])
     assert list(explorer_overrides.keys()) == ["explorer"]
-    assert explorer_overrides["explorer"]["label_family"] == "explorer_repair_horizon_confirmation_v1"
+    assert explorer_override["label_family"] == "explorer_repair_horizon_confirmation_v1"
     assert explorer_out["inputs"]["retrain_paired_control_role"] == "explorer_label_only_delta"
     assert explorer_out["experiment_accounting"]["trader_label_domain_experiment"] == (
         "selector_explorer_repair_horizon_confirmation_v1"
     )
     assert explorer_out["paired_control_plan"]["target_traders"] == ["explorer"]
 
-    opportunistic_overrides = dict(opportunistic_captured["label_spec_overrides_by_trader"] or {})
+    opportunistic_overrides = _as_object_dict(opportunistic_captured["label_spec_overrides_by_trader"])
+    opportunistic_override = _as_object_dict(opportunistic_overrides["opportunistic"])
     assert list(opportunistic_overrides.keys()) == ["opportunistic"]
-    assert opportunistic_overrides["opportunistic"]["label_family"] == "front_row_drawdown_guard_v1"
-    assert opportunistic_overrides["opportunistic"]["label_epsilon"] == 0.007
-    assert opportunistic_overrides["opportunistic"]["tail_risk_threshold"] == 0.08
+    assert opportunistic_override["label_family"] == "front_row_drawdown_guard_v1"
+    assert opportunistic_override["label_epsilon"] == 0.007
+    assert opportunistic_override["tail_risk_threshold"] == 0.08
     assert opportunistic_out["inputs"]["retrain_paired_control_role"] == "opportunistic_label_only_delta"
     assert opportunistic_out["experiment_accounting"]["trader_label_domain_experiment"] == (
         "selector_opportunistic_front_row_drawdown_guard_v1"
@@ -268,9 +278,10 @@ def test_run_stock_selector_quality_repair_applies_research_only_trader_label_do
         training_profile_id="profile_demo__research_only_trader_label_domain",
     )
 
-    overrides = dict(captured["label_spec_overrides_by_trader"] or {})
+    overrides = _as_object_dict(captured["label_spec_overrides_by_trader"])
+    opportunistic_overrides = _as_object_dict(overrides["opportunistic"])
     assert list(overrides.keys()) == ["opportunistic"]
-    assert overrides["opportunistic"]["label_family"] == "opportunistic_style_horizon_weighting_v1"
+    assert opportunistic_overrides["label_family"] == "opportunistic_style_horizon_weighting_v1"
     assert captured["allow_experimental_research_label_families"] is True
     assert out["inputs"]["retrain_research_trader_label_domain_experiment"] == (
         "selector_opportunistic_style_horizon_weighting_v1"
@@ -352,9 +363,11 @@ def test_run_stock_selector_quality_repair_applies_feature_scope_experiment_pres
         retrain_paired_control_run_id="pair_demo_fscope_s_001",
     )
 
-    effective_scope = dict(captured["feature_scope_spec_by_trader"] or {})
-    assert effective_scope["by_trader"]["stable"]["scope_id"] == "stable_minus_crash_tail_v2"
-    assert effective_scope["by_trader"]["stable"]["excluded_features"] == ["crash_tail_ratio_20d"]
+    effective_scope = _as_object_dict(captured["feature_scope_spec_by_trader"])
+    effective_scope_by_trader = _as_object_dict(effective_scope["by_trader"])
+    stable_effective_scope = _as_object_dict(effective_scope_by_trader["stable"])
+    assert stable_effective_scope["scope_id"] == "stable_minus_crash_tail_v2"
+    assert stable_effective_scope["excluded_features"] == ["crash_tail_ratio_20d"]
     assert effective_scope["scope_evidence_run_ids"] == [
         "selector_quality_repair__moe_train_20260413_225238",
         "selector_quality_repair__moe_train_20260414_001206",
@@ -404,7 +417,8 @@ def test_run_stock_selector_quality_repair_applies_feature_set_experiment_preset
     )
 
     assert captured["feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
-    assert captured["feature_scope_spec_by_trader"]["paired_control_role"] == "shared_feature_set_delta"
+    feature_scope_spec = _as_object_dict(captured["feature_scope_spec_by_trader"])
+    assert feature_scope_spec["paired_control_role"] == "shared_feature_set_delta"
     assert out["inputs"]["retrain_feature_set_experiment"] == "v7_sector_resonance_candidate"
     assert out["inputs"]["retrain_feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
     assert out["inputs"]["retrain_paired_control_role"] == "shared_feature_set_delta"

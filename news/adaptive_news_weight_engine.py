@@ -8,6 +8,7 @@
 """
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -18,7 +19,7 @@ import pandas as pd
 from loguru import logger
 
 # Default configuration for the engine
-DEFAULT_CONFIG = {
+DEFAULT_CONFIG: dict[str, str | float | int] = {
     "data_dir": "temp/news_weights",
     "alpha": 0.5,  # Learning rate for Bayesian update
     "beta": 1.0,  # Confidence parameter
@@ -61,14 +62,20 @@ class AdaptiveNewsWeightEngine:
     4. 平滑处理：避免权重剧烈变化
     """
 
-    def __init__(self, config: dict | None = None):
-        self.config = {**DEFAULT_CONFIG, **(config or {})}
-        self.data_dir = Path(self.config["data_dir"])
+    def __init__(self, config: Mapping[str, Any] | None = None) -> None:
+        self.config: dict[str, Any] = {**DEFAULT_CONFIG, **dict(config or {})}
+        self.data_dir = Path(str(self.config["data_dir"]))
         self.weights_file = self.data_dir / "source_weights.json"
         self.history_file = self.data_dir / "update_history.jsonl"
         self.weights = self._load_weights()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         logger.info("自适应新闻权重引擎已启动")
+
+    def _config_float(self, key: str) -> float:
+        return float(self.config[key])
+
+    def _config_int(self, key: str) -> int:
+        return int(self.config[key])
 
     def _load_weights(self) -> dict[str, float]:
         """加载权重文件，如果不存在则创建"""
@@ -77,12 +84,26 @@ class AdaptiveNewsWeightEngine:
             return {}
         try:
             with open(self.weights_file, encoding="utf-8") as f:
-                return json.load(f)
+                payload = json.load(f)
         except (OSError, json.JSONDecodeError) as e:
             logger.error(f"加载权重文件失败: {e}，将使用默认权重")
             return {}
+        if not isinstance(payload, dict):
+            logger.error(f"权重文件 {self.weights_file} 不是JSON对象，将使用默认权重")
+            return {}
 
-    def _save_weights(self):
+        weights: dict[str, float] = {}
+        for source, raw_weight in payload.items():
+            if not isinstance(source, str):
+                logger.warning(f"忽略非字符串来源权重: {source!r}")
+                continue
+            try:
+                weights[source] = float(raw_weight)
+            except (TypeError, ValueError):
+                logger.warning(f"忽略非法来源权重: {source}={raw_weight!r}")
+        return weights
+
+    def _save_weights(self) -> None:
         """保存权重到文件"""
         try:
             with open(self.weights_file, "w", encoding="utf-8") as f:
@@ -92,8 +113,9 @@ class AdaptiveNewsWeightEngine:
 
     def get_weight(self, source: str) -> float:
         """获取来源的权重，如果不存在则返回默认值"""
-        weight = self.weights.get(source, self.config["default_weight"])
-        return float(weight) if weight is not None else self.config["default_weight"]
+        default_weight = self._config_float("default_weight")
+        weight = self.weights.get(source, default_weight)
+        return float(weight) if weight is not None else default_weight
 
     def update_weights_from_performance(self, performance_data: pd.DataFrame) -> None:
         """根据策略表现数据更新权重
@@ -103,7 +125,7 @@ class AdaptiveNewsWeightEngine:
         logger.info("开始根据策略表现更新权重...")
         performance_data = performance_data[
             performance_data["timestamp"]
-            >= datetime.utcnow() - timedelta(days=self.config["performance_window"])
+            >= datetime.utcnow() - timedelta(days=self._config_int("performance_window"))
         ]
 
         if performance_data.empty:
@@ -129,8 +151,9 @@ class AdaptiveNewsWeightEngine:
 
             # Bayesian update logic
             # Prior belief (current weight)
-            prior_alpha = self.get_weight(source) * self.config["beta"]
-            prior_beta = (1 - self.get_weight(source)) * self.config["beta"]
+            beta = self._config_float("beta")
+            prior_alpha = self.get_weight(source) * beta
+            prior_beta = (1 - self.get_weight(source)) * beta
 
             # Posterior belief after observing new data
             posterior_alpha = prior_alpha + successes
@@ -142,29 +165,32 @@ class AdaptiveNewsWeightEngine:
             old_weight = self.get_weight(source)
 
             # Apply smoothing and bounds
-            smoothed_weight = (1 - self.config["smoothing_factor"]) * old_weight + self.config[
-                "smoothing_factor"
-            ] * new_weight
-            final_weight = np.clip(
-                smoothed_weight,
-                self.config["min_weight"],
-                self.config["max_weight"],
+            smoothing_factor = self._config_float("smoothing_factor")
+            smoothed_weight = (1 - smoothing_factor) * old_weight + smoothing_factor * new_weight
+            final_weight = float(
+                np.clip(
+                    smoothed_weight,
+                    self._config_float("min_weight"),
+                    self._config_float("max_weight"),
+                )
             )
 
             # Anomaly detection
-            if abs(final_weight - old_weight) > self.config["anomaly_threshold"]:
+            anomaly_threshold = self._config_float("anomaly_threshold")
+            if abs(final_weight - old_weight) > anomaly_threshold:
                 logger.warning(
                     f"来源 '{source}' 的权重变化异常: "
                     f"{old_weight:.3f} -> {final_weight:.3f}。将限制变化幅度",
                 )
-                final_weight = (
-                    old_weight
-                    + np.sign(final_weight - old_weight) * self.config["anomaly_threshold"]
+                final_weight = old_weight + float(
+                    np.sign(final_weight - old_weight) * anomaly_threshold
                 )
-                final_weight = np.clip(
-                    final_weight,
-                    self.config["min_weight"],
-                    self.config["max_weight"],
+                final_weight = float(
+                    np.clip(
+                        final_weight,
+                        self._config_float("min_weight"),
+                        self._config_float("max_weight"),
+                    )
                 )
 
             if final_weight != old_weight:
@@ -185,7 +211,7 @@ class AdaptiveNewsWeightEngine:
         else:
             logger.info("没有权重需要更新")
 
-    def _log_update(self, record: WeightUpdateRecord):
+    def _log_update(self, record: WeightUpdateRecord) -> None:
         """记录权重更新历史"""
         try:
             with open(self.history_file, "a", encoding="utf-8") as f:

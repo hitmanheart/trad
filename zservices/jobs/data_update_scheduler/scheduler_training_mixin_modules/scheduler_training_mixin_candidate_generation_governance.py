@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from typing import Protocol
 
 from zinfra.logging import get_logger
 
@@ -33,8 +34,16 @@ CANDIDATE_GENERATION_GOVERNANCE_EXCEPTIONS = (
 )
 
 
+class _CandidateGenerationGovernanceConfigLike(Protocol):
+    history_dir: str
+
+
+class _CandidateGenerationGovernanceHost(Protocol):
+    config: _CandidateGenerationGovernanceConfigLike
+
+
 def _execute_candidate_generation_governance(
-    self: object, task: DataUpdateTask, trace_id: str
+    self: _CandidateGenerationGovernanceHost, task: DataUpdateTask, trace_id: str
 ) -> bool:
     """每周 CandidateGeneration shadow 治理评估任务。
 

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,9 +15,24 @@ from typing import Any
 
 import pandas as pd
 
+from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 from zservices.trading.trading_plan_offline_evaluation_service import (
     _build_window_end_plan_diagnostics_snapshot,
 )
+
+
+def _as_dict(value: object) -> Mapping[object, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_float(value: object, default: float = 0.0) -> float:
+    if isinstance(value, (int, float, str)):
+        return float(value)
+    return default
+
+
+def _as_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
 
 
 class _FakeUnifiedDataManager:
@@ -642,49 +658,57 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_p
         prefer_governed_output=False,
     )
 
-    payload = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
-    diag = payload.get("diagnostics") or {}
-    exposure = diag.get("team_account_exposure") or {}
-    budget = diag.get("team_seat_budget") or {}
+    plan_path = resolve_current_formal_team_plan_path(out_dir)
+    assert plan_path is not None
+    payload = json.loads(plan_path.read_text(encoding="utf-8"))
+    diag = _as_dict(payload.get("diagnostics"))
+    exposure = _as_dict(diag.get("team_account_exposure"))
+    budget = _as_dict(diag.get("team_seat_budget"))
     assert exposure.get("exposure_version") == "team_account_exposure_v1"
-    assert exposure.get("industry_exposure", {}).get("status") == "ok"
-    assert exposure.get("theme_exposure", {}).get("status") == "ok"
+    assert _as_dict(exposure.get("industry_exposure")).get("status") == "ok"
+    assert _as_dict(exposure.get("theme_exposure")).get("status") == "ok"
     assert budget.get("budget_version") == "team_seat_budget_v1"
     assert budget.get("apply_mode_effective") == "preview"
-    assert (budget.get("performance_evidence") or {}).get("window_end") == "2026-01-08"
-    assert (((budget.get("seats") or {}).get("stable") or {}).get("performance_evidence") or {}).get("available_horizons") == [5]
-    assert set((budget.get("seats") or {}).keys()) >= {"stable", "trend", "opportunistic", "explorer"}
-    per_trader = diag.get("per_trader") if isinstance(diag.get("per_trader"), dict) else {}
-    stable_diag = per_trader.get("stable") if isinstance(per_trader.get("stable"), dict) else {}
-    trend_diag = per_trader.get("trend") if isinstance(per_trader.get("trend"), dict) else {}
+    budget_seats = _as_dict(budget.get("seats"))
+    stable_budget = _as_dict(budget_seats.get("stable"))
+    assert _as_dict(budget.get("performance_evidence")).get("window_end") == "2026-01-08"
+    assert _as_dict(stable_budget.get("performance_evidence")).get("available_horizons") == [5]
+    assert set(budget_seats.keys()) >= {"stable", "trend", "opportunistic", "explorer"}
+    per_trader = _as_dict(diag.get("per_trader"))
+    stable_diag = _as_dict(per_trader.get("stable"))
+    trend_diag = _as_dict(per_trader.get("trend"))
     assert isinstance(stable_diag, dict)
     assert isinstance(trend_diag, dict)
-    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    seat_state_snapshot_summary = trader_evidence.get("seat_state_snapshot_summary") if isinstance(trader_evidence.get("seat_state_snapshot_summary"), dict) else {}
-    seat_state_snapshot_by_trader = trader_evidence.get("seat_state_snapshot_summary_by_trader") if isinstance(trader_evidence.get("seat_state_snapshot_summary_by_trader"), dict) else {}
+    trader_evidence = _as_dict(payload.get("trader_evidence"))
+    seat_state_snapshot_summary = _as_dict(trader_evidence.get("seat_state_snapshot_summary"))
+    seat_state_snapshot_by_trader = _as_dict(trader_evidence.get("seat_state_snapshot_summary_by_trader"))
+    stable_seat_state_snapshot = _as_dict(seat_state_snapshot_by_trader.get("stable"))
     assert seat_state_snapshot_summary.get("seat_count") == 4
-    assert (seat_state_snapshot_summary.get("source_versions") or {}).get("budget_version") == "team_seat_budget_v1"
-    assert ((seat_state_snapshot_by_trader.get("stable") or {}).get("seat_id")) == "stable"
-    assert isinstance(((seat_state_snapshot_by_trader.get("stable") or {}).get("assigned_signal_count")), int)
-    assert ((seat_state_snapshot_by_trader.get("stable") or {}).get("assigned_signal_count")) == 0
-    assert ((seat_state_snapshot_by_trader.get("stable") or {}).get("positions_summary") or {}).get("symbol_count") == 1
-    assert Path(str((exposure.get("artifacts") or {}).get("last_path") or "")).exists()
-    assert Path(str((budget.get("artifacts") or {}).get("last_path") or "")).exists()
-    plan_inputs_out = payload.get("plan_inputs") if isinstance(payload.get("plan_inputs"), dict) else {}
-    seat_state_snapshot = ((((plan_inputs_out.get("default") or {}).get("portfolio_context") or {}).get("seat_state_snapshot")) if isinstance((plan_inputs_out.get("default") or {}).get("portfolio_context"), dict) else {}) or {}
+    assert _as_dict(seat_state_snapshot_summary.get("source_versions")).get("budget_version") == "team_seat_budget_v1"
+    assert stable_seat_state_snapshot.get("seat_id") == "stable"
+    assert isinstance(stable_seat_state_snapshot.get("assigned_signal_count"), int)
+    assert stable_seat_state_snapshot.get("assigned_signal_count") == 0
+    assert _as_dict(stable_seat_state_snapshot.get("positions_summary")).get("symbol_count") == 1
+    assert Path(str(_as_dict(exposure.get("artifacts")).get("last_path") or "")).exists()
+    assert Path(str(_as_dict(budget.get("artifacts")).get("last_path") or "")).exists()
+    plan_inputs_out = _as_dict(payload.get("plan_inputs"))
+    default_plan_inputs = _as_dict(plan_inputs_out.get("default"))
+    portfolio_context = _as_dict(default_plan_inputs.get("portfolio_context"))
+    seat_state_snapshot = _as_dict(portfolio_context.get("seat_state_snapshot"))
     assert seat_state_snapshot.get("facts_only") is True
     assert seat_state_snapshot.get("read_only") is True
     assert seat_state_snapshot.get("as_of_date") == "2026-01-08"
-    assert (seat_state_snapshot.get("source_versions") or {}).get("budget_version") == "team_seat_budget_v1"
-    assert (seat_state_snapshot.get("source_versions") or {}).get("exposure_version") == "team_account_exposure_v1"
-    assert Path(str((seat_state_snapshot.get("artifacts") or {}).get("seat_ledger_last_path") or "")).exists()
-    stable_snapshot = ((seat_state_snapshot.get("seats") or {}).get("stable") if isinstance(seat_state_snapshot.get("seats"), dict) else {}) or {}
+    seat_state_source_versions = _as_dict(seat_state_snapshot.get("source_versions"))
+    assert seat_state_source_versions.get("budget_version") == "team_seat_budget_v1"
+    assert seat_state_source_versions.get("exposure_version") == "team_account_exposure_v1"
+    assert Path(str(_as_dict(seat_state_snapshot.get("artifacts")).get("seat_ledger_last_path") or "")).exists()
+    stable_snapshot = _as_dict(_as_dict(seat_state_snapshot.get("seats")).get("stable"))
     assert stable_snapshot.get("owner_trader") == "stable"
     assert stable_snapshot.get("status") in {"active", "limited", "frozen"}
     assert isinstance(stable_snapshot.get("constraints_applied"), list)
     assert isinstance(stable_snapshot.get("positions_summary"), dict)
     assert "approved_buying_power" in stable_snapshot
-    cv = diag.get("contract_validation") or {}
+    cv = _as_dict(diag.get("contract_validation"))
     assert cv.get("ok") is True
     assert cv.get("issues") == []
 
@@ -948,12 +972,12 @@ def test_default_plan_preseeds_named_seat_snapshot_before_team_build(tmp_path: P
         prefer_governed_output=False,
     )
 
-    seat_state_snapshot = captured.get("seat_state_snapshot") if isinstance(captured.get("seat_state_snapshot"), dict) else {}
-    seats = seat_state_snapshot.get("seats") if isinstance(seat_state_snapshot.get("seats"), dict) else {}
-    assert float(((seats.get("stable") or {}).get("approved_buying_power")) or 0.0) > 0.0
-    assert float(((seats.get("trend") or {}).get("approved_buying_power")) or 0.0) > 0.0
-    assert float(((seats.get("opportunistic") or {}).get("approved_buying_power")) or 0.0) > 0.0
-    assert float(((seats.get("explorer") or {}).get("approved_buying_power")) or 0.0) > 0.0
+    seat_state_snapshot = _as_dict(captured.get("seat_state_snapshot"))
+    seats = _as_dict(seat_state_snapshot.get("seats"))
+    assert _as_float(_as_dict(seats.get("stable")).get("approved_buying_power")) > 0.0
+    assert _as_float(_as_dict(seats.get("trend")).get("approved_buying_power")) > 0.0
+    assert _as_float(_as_dict(seats.get("opportunistic")).get("approved_buying_power")) > 0.0
+    assert _as_float(_as_dict(seats.get("explorer")).get("approved_buying_power")) > 0.0
 
 
 def test_default_order_builder_uses_live_team_budget_snapshot(tmp_path: Path, monkeypatch) -> None:
@@ -1081,13 +1105,13 @@ def test_default_order_builder_uses_live_team_budget_snapshot(tmp_path: Path, mo
         prefer_governed_output=False,
     )
 
-    seat_state_snapshot = captured.get("seat_state_snapshot") if isinstance(captured.get("seat_state_snapshot"), dict) else {}
-    seats = seat_state_snapshot.get("seats") if isinstance(seat_state_snapshot.get("seats"), dict) else {}
-    trend_row = (seats.get("trend") if isinstance(seats, dict) else {}) or {}
-    explorer_row = (seats.get("explorer") if isinstance(seats, dict) else {}) or {}
+    seat_state_snapshot = _as_dict(captured.get("seat_state_snapshot"))
+    seats = _as_dict(seat_state_snapshot.get("seats"))
+    trend_row = _as_dict(seats.get("trend"))
+    explorer_row = _as_dict(seats.get("explorer"))
     assert trend_row.get("status") == "active"
-    assert "no_owned_signals_today" not in list(trend_row.get("constraints_applied") or [])
-    assert float(trend_row.get("approved_buying_power") or 0.0) > 0.0
+    assert "no_owned_signals_today" not in _as_list(trend_row.get("constraints_applied"))
+    assert _as_float(trend_row.get("approved_buying_power")) > 0.0
     assert explorer_row.get("status") == "active"
 
 
@@ -1120,10 +1144,11 @@ def test_team_seat_budget_shared_only_team_opportunity_keeps_new_risk_budget(tmp
         account_exposure={},
     )
 
-    seats = out.get("seats") if isinstance(out.get("seats"), dict) else {}
-    trend_row = seats.get("trend") if isinstance(seats.get("trend"), dict) else {}
+    seats = _as_dict(out.get("seats"))
+    trend_row = _as_dict(seats.get("trend"))
 
     assert trend_row.get("status") == "limited"
-    assert "no_owned_signals_today" in list(trend_row.get("constraints_applied") or [])
-    assert "shared_only_team_opportunity" in list(trend_row.get("constraints_applied") or [])
-    assert float(trend_row.get("max_new_risk_this_cycle") or 0.0) > 0.0
+    constraints_applied = _as_list(trend_row.get("constraints_applied"))
+    assert "no_owned_signals_today" in constraints_applied
+    assert "shared_only_team_opportunity" in constraints_applied
+    assert _as_float(trend_row.get("max_new_risk_this_cycle")) > 0.0

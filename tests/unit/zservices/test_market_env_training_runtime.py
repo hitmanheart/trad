@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from share.types.market_environment_types import MarketStateFeatures
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V5_NO_RSI_5D_CHANGE_SHADOW,
@@ -742,19 +744,40 @@ def test_market_env_daily_fact_prediction_fails_closed_without_loaded_model() ->
     import pytest
 
     from zservices.market_env import daily_facts_runtime as runtime
+    from zservices.market_env.daily_facts_runtime import _MarketEnvDailyFactsServiceProtocol
 
     class _DummyMarketEnvService:
         _is_model_loaded = False
+        config = object()
 
         def is_model_trained(self) -> bool:
             return False
 
-        def extract_market_features(self, **_kwargs):  # noqa: ANN202
-            return object()
+        def extract_market_features(
+            self,
+            *,
+            index_data: pd.DataFrame,
+            timestamp: datetime,
+        ) -> MarketStateFeatures:
+            del index_data, timestamp
+            return MarketStateFeatures()
+
+        def _predict_with_model(self, features: MarketStateFeatures) -> object:
+            del features
+            return {}
+
+        def _normalize_probability_distribution(
+            self,
+            probability_distribution: object,
+            *,
+            preferred_env: object | None = None,
+        ) -> dict[object, float]:
+            del probability_distribution, preferred_env
+            return {}
 
     with pytest.raises(RuntimeError, match="market_env_model_not_ready_for_daily_facts"):
         runtime._predict_market_env_daily_fact_row(
-            market_env_service=_DummyMarketEnvService(),
+            market_env_service=cast(_MarketEnvDailyFactsServiceProtocol, _DummyMarketEnvService()),
             index_window=pd.DataFrame({"trade_date": ["2026-01-01"], "close": [100.0]}),
             timestamp=datetime(2026, 1, 1),
         )

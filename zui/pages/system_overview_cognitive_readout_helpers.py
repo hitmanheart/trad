@@ -11,6 +11,24 @@ from typing import Any
 from zservices.preflight.readout.index_service import describe_cloud_review_scene
 
 
+def _dict_value(source: dict[str, Any] | None, key: str) -> dict[str, Any]:
+    if not isinstance(source, dict):
+        return {}
+    value = source.get(key)
+    if isinstance(value, dict):
+        return value
+    return {}
+
+
+def _list_value(source: dict[str, Any] | None, key: str) -> list[Any]:
+    if not isinstance(source, dict):
+        return []
+    value = source.get(key)
+    if isinstance(value, list):
+        return value
+    return []
+
+
 def build_cognitive_readout_summary(
     *,
     review_memory: dict[str, Any] | None,
@@ -18,35 +36,36 @@ def build_cognitive_readout_summary(
     cloud_review: dict[str, Any] | None = None,
     rl_attribution: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    warnings = (
-        list(review_memory.get("active_experience_warnings") or [])[:3]
-        if isinstance(review_memory, dict)
-        else []
+    warnings = _list_value(review_memory, "active_experience_warnings")[:3]
+    quality_summary = _dict_value(strategy_quality, "summary")
+    memory_summary = _dict_value(review_memory, "summary")
+    primary_cause = _dict_value(cloud_review, "primary_cause")
+    rl_global_summary = _dict_value(rl_attribution, "global_summary")
+    memory_lane_priority_order = _list_value(
+        memory_summary,
+        "source_lane_priority_order",
     )
-    quality_summary = (
-        strategy_quality.get("summary")
-        if isinstance(strategy_quality, dict)
-        and isinstance(strategy_quality.get("summary"), dict)
-        else {}
+    has_memory_lane_priority_order = isinstance(
+        memory_summary.get("source_lane_priority_order"),
+        list,
     )
-    memory_summary = (
-        review_memory.get("summary")
-        if isinstance(review_memory, dict)
-        and isinstance(review_memory.get("summary"), dict)
-        else {}
+    quality_lane_priority_order = _list_value(
+        quality_summary,
+        "source_lane_priority_order",
     )
-    primary_cause = (
-        cloud_review.get("primary_cause")
-        if isinstance(cloud_review, dict)
-        and isinstance(cloud_review.get("primary_cause"), dict)
-        else {}
-    )
-    rl_global_summary = (
-        rl_attribution.get("global_summary")
-        if isinstance(rl_attribution, dict)
-        and isinstance(rl_attribution.get("global_summary"), dict)
-        else {}
-    )
+    cloud_attribution_breakdown = _list_value(
+        cloud_review,
+        "attribution_breakdown",
+    )[:3]
+    cloud_recommendations = [
+        str(item) for item in _list_value(cloud_review, "recommendations") if str(item)
+    ][:3]
+    rl_root_cause_priority = [
+        item
+        for item in _list_value(rl_attribution, "root_cause_priority")[:3]
+        if isinstance(item, dict)
+    ]
+    rl_by_trader = _dict_value(rl_attribution, "by_trader")
     return {
         "warning_count": int(len(warnings)),
         "warnings": warnings,
@@ -57,9 +76,9 @@ def build_cognitive_readout_summary(
             quality_summary.get("primary_focus_summary") or ""
         ),
         "source_lane_priority_order": (
-            list(memory_summary.get("source_lane_priority_order") or [])
-            if isinstance(memory_summary.get("source_lane_priority_order"), list)
-            else list(quality_summary.get("source_lane_priority_order") or [])
+            memory_lane_priority_order
+            if has_memory_lane_priority_order
+            else quality_lane_priority_order
         ),
         "cloud_guard_grade": (
             str(cloud_review.get("guard_grade") or "")
@@ -83,17 +102,8 @@ def build_cognitive_readout_summary(
         ),
         "cloud_primary_cause_code": str(primary_cause.get("code") or ""),
         "cloud_primary_cause_summary": str(primary_cause.get("summary") or ""),
-        "cloud_attribution_breakdown": (
-            list(cloud_review.get("attribution_breakdown") or [])[:3]
-            if isinstance(cloud_review, dict)
-            and isinstance(cloud_review.get("attribution_breakdown"), list)
-            else []
-        ),
-        "cloud_recommendations": (
-            [str(x) for x in (cloud_review.get("recommendations") or []) if str(x)][:3]
-            if isinstance(cloud_review, dict)
-            else []
-        ),
+        "cloud_attribution_breakdown": cloud_attribution_breakdown,
+        "cloud_recommendations": cloud_recommendations,
         "rl_attribution_status": (
             str(rl_attribution.get("status") or "")
             if isinstance(rl_attribution, dict)
@@ -104,21 +114,8 @@ def build_cognitive_readout_summary(
             rl_global_summary.get("claim_boundary") or ""
         ),
         "rl_attribution_next_focus": str(rl_global_summary.get("next_focus") or ""),
-        "rl_attribution_root_cause_priority": (
-            [
-                item
-                for item in list(rl_attribution.get("root_cause_priority") or [])[:3]
-                if isinstance(item, dict)
-            ]
-            if isinstance(rl_attribution, dict)
-            else []
-        ),
-        "rl_attribution_by_trader": (
-            rl_attribution.get("by_trader")
-            if isinstance(rl_attribution, dict)
-            and isinstance(rl_attribution.get("by_trader"), dict)
-            else {}
-        ),
+        "rl_attribution_root_cause_priority": rl_root_cause_priority,
+        "rl_attribution_by_trader": rl_by_trader,
         "review_memory_path": (
             str(review_memory.get("_snapshot_path") or "")
             if isinstance(review_memory, dict)
@@ -213,7 +210,7 @@ def build_rl_attribution_trader_lines(
 ) -> list[str]:
     ordered: list[str] = []
     for item in priority_items[:2]:
-        refs = item.get("evidence_refs") if isinstance(item.get("evidence_refs"), list) else []
+        refs = _list_value(item, "evidence_refs")
         for ref in refs:
             trader_type = str(ref).split(".")[-1].strip().lower()
             if trader_type and trader_type in by_trader and trader_type not in ordered:
@@ -227,7 +224,7 @@ def build_rl_attribution_trader_lines(
 
     lines: list[str] = []
     for trader_type in ordered[:2]:
-        row = by_trader.get(trader_type) if isinstance(by_trader.get(trader_type), dict) else {}
+        row = _dict_value(by_trader, trader_type)
         if not row:
             continue
         root_cause_code = str(row.get("root_cause_code") or "")
@@ -251,35 +248,17 @@ def build_cognitive_readout_display_blocks(
     cloud_scene_desc = describe_cloud_review_scene_text(cloud_scene)
     cloud_evidence = str(cognitive.get("cloud_evidence_level") or "").strip()
     cloud_window_end = str(cognitive.get("cloud_window_end") or "").strip()
-    warnings = (
-        cognitive.get("warnings") if isinstance(cognitive.get("warnings"), list) else []
-    )
-    cloud_recommendations = (
-        cognitive.get("cloud_recommendations")
-        if isinstance(cognitive.get("cloud_recommendations"), list)
-        else []
-    )
-    cloud_attribution_breakdown = (
-        cognitive.get("cloud_attribution_breakdown")
-        if isinstance(cognitive.get("cloud_attribution_breakdown"), list)
-        else []
-    )
+    warnings = _list_value(cognitive, "warnings")
+    cloud_recommendations = _list_value(cognitive, "cloud_recommendations")
+    cloud_attribution_breakdown = _list_value(cognitive, "cloud_attribution_breakdown")
     rl_headline = str(cognitive.get("rl_attribution_headline") or "").strip()
     rl_claim_boundary = str(
         cognitive.get("rl_attribution_claim_boundary") or ""
     ).strip()
     rl_next_focus = str(cognitive.get("rl_attribution_next_focus") or "").strip()
-    rl_root_cause_priority = (
-        cognitive.get("rl_attribution_root_cause_priority")
-        if isinstance(cognitive.get("rl_attribution_root_cause_priority"), list)
-        else []
-    )
-    rl_by_trader = (
-        cognitive.get("rl_attribution_by_trader")
-        if isinstance(cognitive.get("rl_attribution_by_trader"), dict)
-        else {}
-    )
-    rl_priority_lines = []
+    rl_root_cause_priority = _list_value(cognitive, "rl_attribution_root_cause_priority")
+    rl_by_trader = _dict_value(cognitive, "rl_attribution_by_trader")
+    rl_priority_lines: list[str] = []
     for item in rl_root_cause_priority[:3]:
         if not isinstance(item, dict):
             continue
@@ -296,12 +275,14 @@ def build_cognitive_readout_display_blocks(
         priority_items=[item for item in rl_root_cause_priority if isinstance(item, dict)],
         by_trader=rl_by_trader,
     )
+    source_lane_priority_order = [
+        str(item)
+        for item in _list_value(cognitive, "source_lane_priority_order")
+    ]
 
     blocks: dict[str, Any] = {
         "lane_priority_line": build_cognitive_lane_priority_line(
-            cognitive.get("source_lane_priority_order")
-            if isinstance(cognitive.get("source_lane_priority_order"), list)
-            else []
+            source_lane_priority_order
         ),
         "primary_focus_line": (
             f"- 当前最该优先修： {primary_focus_summary}"

@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from share.tasks.task_scheduler import TaskContext
 from share.types import DataType
 from zservices.jobs.data_update_scheduler.scheduler_handlers_mixin import (
     DataUpdateSchedulerHandlersMixin,
@@ -70,6 +71,10 @@ class _Handlers(DataUpdateSchedulerHandlersMixin):
     pass
 
 
+def _task_context(task: DataUpdateTask) -> TaskContext:
+    return TaskContext(task_id=task.task_id, metadata={"trace_id": task.task_id})
+
+
 @pytest.fixture(autouse=True)
 def _stub_post_stock_price_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
@@ -113,7 +118,7 @@ def test_daily_stock_price_skips_non_trading_day(monkeypatch: pytest.MonkeyPatch
     )
 
     task = _make_task(mode="daily", date="2026-01-18")  # weekend (non-trading in stub)
-    _Handlers()._handle_stock_price_update(task, context=None)
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     assert calls == []
     dc = task.metadata.get("data_collection") or {}
@@ -155,7 +160,7 @@ def test_daily_stock_price_retries_prev_trading_day_when_failed(monkeypatch: pyt
     )
 
     task = _make_task(mode="daily", date="2026-01-20")
-    _Handlers()._handle_stock_price_update(task, context=None)
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     assert [c["date"] for c in calls] == ["2026-01-19", "2026-01-20"]
     assert calls[0]["force"] is True
@@ -204,7 +209,7 @@ def test_daily_stock_price_skips_prev_retry_when_raw_snapshot_complete(
     )
 
     task = _make_task(mode="daily", date="2026-01-20")
-    _Handlers()._handle_stock_price_update(task, context=None)
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     assert [c["date"] for c in calls] == ["2026-01-20"]
     assert calls[0]["force"] is False
@@ -269,7 +274,7 @@ def test_daily_stock_price_auto_weekly_redownload_after_two_consecutive_failures
     )
 
     task = _make_task(mode="daily", date="2026-01-20")
-    _Handlers()._handle_stock_price_update(task, context=None)
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     assert [c["date"] for c in calls] == [
         "2026-01-13",
@@ -337,11 +342,16 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
     import zservices.data.download_status_manager as status_mod
 
     submitted: list[dict[str, Any]] = []
+
+    def _submit_margin_retry_request(**kwargs: Any) -> dict[str, str]:
+        submitted.append(dict(kwargs))
+        return {"request_id": "req_margin_retry_1"}
+
     monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
     monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
-        lambda **kwargs: submitted.append(dict(kwargs)) or {"request_id": "req_margin_retry_1"},
+        _submit_margin_retry_request,
     )
     monkeypatch.setattr(
         _Handlers,
@@ -357,7 +367,7 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
     )
 
     task = _make_task(mode="daily", date=today)
-    _Handlers()._handle_stock_price_update(task, context=None)
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     assert [c["date"] for c in calls] == [today]
     assert submitted and submitted[0]["payload"]["data_types"] == [DataType.MARGIN.value]
@@ -406,7 +416,7 @@ def test_daily_stock_price_default_daily_excludes_index_minute_30m(
     )
 
     task = _make_task(mode="daily", date="2026-04-08")
-    _Handlers()._handle_stock_price_update(task, context=None)
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     dc = task.metadata.get("data_collection") or {}
     assert dc.get("success") is True
@@ -466,7 +476,7 @@ def test_daily_stock_price_non_margin_blocking_failure_fails_closed(
 
     task = _make_task(mode="daily", date="2026-04-08")
     with pytest.raises(RuntimeError, match="daily_data_collection_incomplete"):
-        _Handlers()._handle_stock_price_update(task, context=None)
+        _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     dc = task.metadata.get("data_collection") or {}
     assert dc.get("success") is False
@@ -521,11 +531,16 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
     import zservices.data.download_status_manager as status_mod
 
     submitted: list[dict[str, Any]] = []
+
+    def _submit_margin_retry_request(**kwargs: Any) -> dict[str, str]:
+        submitted.append(dict(kwargs))
+        return {"request_id": "req_margin_retry_2"}
+
     monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
     monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
-        lambda **kwargs: submitted.append(dict(kwargs)) or {"request_id": "req_margin_retry_2"},
+        _submit_margin_retry_request,
     )
 
     task = DataUpdateTask(
@@ -539,7 +554,7 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
             "margin_retry_attempt": 1,
         },
     )
-    _Handlers()._handle_stock_price_update(task, context=None)
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     assert len(calls) == 1
     assert calls[0]["data_types"] == [DataType.MARGIN]
@@ -579,5 +594,5 @@ def test_daily_stock_price_rejects_read_only_write_env(
 
     task = _make_task(mode="daily", date="2026-04-08")
     with pytest.raises(RuntimeError, match="writable_scheduler_container"):
-        _Handlers()._handle_stock_price_update(task, context=None)
+        _Handlers()._handle_stock_price_update(task, context=_task_context(task))
     assert calls == []

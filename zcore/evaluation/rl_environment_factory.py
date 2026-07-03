@@ -5,7 +5,8 @@
 """
 
 import logging
-from typing import Any
+from collections.abc import Callable
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -24,7 +25,7 @@ RL_ENVIRONMENT_FACTORY_CREATE_EXCEPTIONS = (
 
 # 检查gymnasium依赖
 try:
-    from gymnasium import spaces
+    from gymnasium import Env, spaces
 
     HAS_GYM_SUPPORT = True
 except ImportError:
@@ -42,6 +43,12 @@ except ImportError:
 
 # 旧单票 TradingEnv 已从正式/评估创建路径退役；真实训练入口见 rl_training_runtime.py。
 HAS_TRADING_ENV = False
+
+GymEnvFactory = Callable[[], "Env[Any, Any]"]
+
+
+def _as_gym_env(env: object) -> "Env[Any, Any]":
+    return cast("Env[Any, Any]", env)
 
 
 class RLEnvironmentFactory:
@@ -113,7 +120,10 @@ class RLEnvironmentFactory:
             # 3. 环境包装与向量化
             if hasattr(config, "vectorize") and config.vectorize and HAS_SB3_SUPPORT:
                 try:
-                    env = DummyVecEnv([lambda: env])
+                    def env_factory(env=env) -> "Env[Any, Any]":
+                        return _as_gym_env(env)
+
+                    env = DummyVecEnv([env_factory])
                     self.logger.info("成功创建向量化环境")
                 except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                     self.logger.warning("向量化失败: %s，使用原始环境", e)
@@ -289,7 +299,7 @@ class RLEnvironmentFactory:
             验证结果
 
         """
-        validation_result = {
+        validation_result: dict[str, Any] = {
             "valid": True,
             "errors": [],
             "warnings": [],
@@ -330,6 +340,8 @@ class MockTradingEnv:
         self.config = config
         self.current_step = 0
         self.max_steps = len(config.market_data) if not config.market_data.empty else 100
+        self.observation_space: object
+        self.action_space: object
 
         # 定义观察空间和动作空间
         if HAS_GYM_SUPPORT:
@@ -388,7 +400,7 @@ class MockTradingEnv:
 
     def render(self, mode: str = "human") -> None:
         """渲染环境"""
-        if self.config.render:
+        if bool(self.config.custom_params.get("render", False)):
             self.logger.info("Step: %s/%s", self.current_step, self.max_steps)
 
     def close(self) -> None:

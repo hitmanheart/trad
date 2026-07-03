@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from tools.rl_training_schedule_audit_helpers import (
     _apply_style_divergence_manifest_metadata,
@@ -94,6 +94,18 @@ _RL_TRAINING_HOMOGENEITY_DIR = Path("runtime_data/tmp/rl_training_homogeneity")
 _RL_TRAINING_HOMOGENEITY_LAST_PATH = Path("runtime_data/tmp/rl_training_homogeneity_last.json")
 
 
+class _PublishActiveTrainingTaskUpdateFn(Protocol):
+    def __call__(
+        self,
+        *,
+        status: str,
+        completed_units: int,
+        active_traders: list[str],
+        last_event: str,
+        last_event_detail: dict[str, Any] | None = None,
+    ) -> None: ...
+
+
 def _utc_now_iso() -> str:
     return ""
 
@@ -119,7 +131,9 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 def _safe_float(v: object) -> float | None:
     try:
-        return float(v)
+        if isinstance(v, (str, bytes, bytearray, int, float)):
+            return float(v)
+        return float(str(v))
     except (TypeError, ValueError, OverflowError):
         return None
 
@@ -148,8 +162,8 @@ def _build_training_preflight_or_blocked(*args: Any, **kwargs: Any) -> tuple[dic
     return {}, None
 
 
-def _schedule_requires_explicit_allow(*, sched_path: Path, sched: dict[str, Any]) -> tuple[bool, list[str]]:
-    return False, []
+def _schedule_requires_explicit_allow(*, sched_path: Path, sched: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+    return False, {}
 
 
 def _split_csv(raw: str) -> list[str]:
@@ -158,6 +172,28 @@ def _split_csv(raw: str) -> list[str]:
 
 def _acquire_trader_locks(*, traders: list[str]) -> tuple[list[Any], dict[str, str], str | None]:
     return [], {}, None
+
+
+def _build_trader_plan_context(
+    *,
+    trader_type: str,
+    cfg: dict[str, Any],
+    args: argparse.Namespace,
+    mode: str,
+    batch_id: str,
+    as_of_date: str,
+    reuse_selection_map: dict[str, str],
+    compare_baseline_map: dict[str, str],
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    return {}, {}, []
+
+
+def _summarize_training_repeat_results(
+    *,
+    repeat_plan: list[dict[str, Any]],
+    repeat_results: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {}
 
 
 def _build_compare_score_weight_audit(*, sched: dict[str, Any], traders: list[str]) -> dict[str, Any]:
@@ -263,7 +299,8 @@ def _resolve_batch_input_context(
     receipts_dir = Path("runtime_data/tmp/run_receipts")
     auto_ymd = _latest_snapshot_trade_date_ymd_from_receipts(receipts_dir=receipts_dir)
     auto_iso = _ymd_to_iso(auto_ymd) if auto_ymd else None
-    as_of_date = str(args.as_of_date or "").strip() or str(auto_iso or date.today().isoformat())
+    stock_selection_iso = _latest_stock_selection_history_as_of_date()
+    as_of_date = str(args.as_of_date or "").strip() or str(auto_iso or stock_selection_iso or date.today().isoformat())
     reuse_selection_map = _parse_reuse_selection_mapping(str(args.reuse_selection_from_run_id or ""), traders)
     compare_baseline_map = _parse_run_id_mapping(
         str(args.compare_baseline_run_id or ""),
@@ -291,12 +328,27 @@ def _resolve_batch_input_context(
     )
     return {
         "auto_ymd": auto_ymd,
+        "auto_stock_selection_as_of_date": stock_selection_iso,
         "as_of_date": str(as_of_date),
         "reuse_selection_map": reuse_selection_map,
         "compare_baseline_map": compare_baseline_map,
         "training_preflight": training_preflight,
         "blocked_preflight_payload": blocked_preflight_payload,
     }
+
+
+def _latest_stock_selection_history_as_of_date(*, snapshot_root: Path | None = None) -> str:
+    root = Path(snapshot_root) if snapshot_root is not None else Path("runtime_data") / "stock_selection_history"
+    latest = ""
+    try:
+        for path in root.glob("*_stock_selection_by_trader.json"):
+            name = str(path.name)
+            candidate = name[:10]
+            if len(candidate) == 10 and candidate[4] == "-" and candidate[7] == "-":
+                latest = max(latest, candidate)
+    except OSError:
+        latest = ""
+    return latest
 
 
 def _load_schedule_and_selected_traders(
@@ -471,7 +523,8 @@ def _select_canonical_repeat_result(
         for item in repeat_results:
             if not isinstance(item, dict):
                 continue
-            result = item.get("result") if isinstance(item.get("result"), dict) else {}
+            raw_result = item.get("result")
+            result = raw_result if isinstance(raw_result, dict) else {}
             if str(result.get("run_id") or "").strip() == best_repeat_run_id:
                 return dict(result)
     if isinstance(primary_result, dict):
@@ -486,13 +539,16 @@ def _run_serial_trader_training_batches(
     args: argparse.Namespace,
     results: dict[str, Any],
     write_results: Callable[[], None],
-    publish_active_training_task_update: Callable[[str, int, list[str], str, dict[str, Any] | None], None] | None = None,
+    publish_active_training_task_update: _PublishActiveTrainingTaskUpdateFn | None = None,
 ) -> None:
     completed_traders: list[str] = []
     for tt in traders:
-        context = trader_plan_contexts.get(str(tt)) if isinstance(trader_plan_contexts.get(str(tt)), dict) else {}
-        planned = context.get("planned") if isinstance(context.get("planned"), dict) else {}
-        repeat_plan = context.get("repeat_plan") if isinstance(context.get("repeat_plan"), list) else []
+        raw_context = trader_plan_contexts.get(str(tt))
+        context = raw_context if isinstance(raw_context, dict) else {}
+        raw_planned = context.get("planned")
+        planned = raw_planned if isinstance(raw_planned, dict) else {}
+        raw_repeat_plan = context.get("repeat_plan")
+        repeat_plan = [item for item in raw_repeat_plan if isinstance(item, dict)] if isinstance(raw_repeat_plan, list) else []
         if bool(args.dry_run):
             continue
         if callable(publish_active_training_task_update):
@@ -513,7 +569,8 @@ def _run_serial_trader_training_batches(
         best_repeat_candidate_reports: dict[str, dict[str, Any]] = {}
         primary_result: dict[str, Any] | None = None
         for repeat_item in repeat_plan:
-            repeat_meta = dict(repeat_item.get("extra_metadata") or {})
+            raw_repeat_meta = repeat_item.get("extra_metadata")
+            repeat_meta = dict(raw_repeat_meta) if isinstance(raw_repeat_meta, dict) else {}
             repeat_index = int(repeat_item.get("repeat_index") or 0)
             if callable(publish_active_training_task_update):
                 publish_active_training_task_update(
@@ -747,6 +804,8 @@ def _build_batch_start_receipt_payload(
     auto_ymd: str,
     training_preflight: dict[str, Any],
 ) -> dict[str, Any]:
+    raw_summary = training_preflight.get("summary")
+    summary = raw_summary if isinstance(raw_summary, dict) else {}
     return {
         "batch_id": bid,
         "mode": str(mode),
@@ -756,9 +815,7 @@ def _build_batch_start_receipt_payload(
         "as_of_date": str(as_of_date),
         "schedule_path": str(sched_path.as_posix()),
         "snapshot_latest_stock_daily_ymd": str(auto_ymd or ""),
-        "training_preflight_summary": dict(
-            training_preflight.get("summary") if isinstance(training_preflight.get("summary"), dict) else {}
-        ),
+        "training_preflight_summary": dict(summary),
     }
 
 
@@ -875,16 +932,20 @@ def _extract_regression_metrics_from_result(res: dict[str, Any]) -> dict[str, An
         "executed_total": None,
     }
     try:
-        eg = res.get("evidence_gate") if isinstance(res.get("evidence_gate"), dict) else {}
+        raw_eg = res.get("evidence_gate")
+        eg = raw_eg if isinstance(raw_eg, dict) else {}
         out["evidence_gate_passed"] = eg.get("passed") if isinstance(eg.get("passed"), bool) else None
     except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
         pass
 
-    m = res.get("metrics") if isinstance(res.get("metrics"), dict) else {}
-    evalm = m.get("eval") if isinstance(m.get("eval"), dict) else {}
+    raw_metrics = res.get("metrics")
+    m = raw_metrics if isinstance(raw_metrics, dict) else {}
+    raw_evalm = m.get("eval")
+    evalm = raw_evalm if isinstance(raw_evalm, dict) else {}
     out["profitability_mean"] = _safe_float(evalm.get("profitability_mean"))
     try:
-        pae = evalm.get("profitability_after_fee_estimate") if isinstance(evalm.get("profitability_after_fee_estimate"), dict) else {}
+        raw_pae = evalm.get("profitability_after_fee_estimate")
+        pae = raw_pae if isinstance(raw_pae, dict) else {}
         out["profitability_after_fee_estimate"] = {
             "net0": _safe_float(pae.get("rate_only_min0")),
             "net5": _safe_float(pae.get("realistic_with_min_commission")),
@@ -892,14 +953,19 @@ def _extract_regression_metrics_from_result(res: dict[str, Any]) -> dict[str, An
     except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
         pass
 
-    ad = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
-    ar = ad.get("action_rates") if isinstance(ad.get("action_rates"), dict) else {}
+    raw_ad = evalm.get("action_diagnostics")
+    ad = raw_ad if isinstance(raw_ad, dict) else {}
+    raw_ar = ad.get("action_rates")
+    ar = raw_ar if isinstance(raw_ar, dict) else {}
     out["buy_rate"] = _safe_float(ar.get("buy"))
     out["sell_rate"] = _safe_float(ar.get("sell"))
 
-    te = ad.get("trade_execution") if isinstance(ad.get("trade_execution"), dict) else {}
-    buy = te.get("buy") if isinstance(te.get("buy"), dict) else {}
-    sell = te.get("sell") if isinstance(te.get("sell"), dict) else {}
+    raw_te = ad.get("trade_execution")
+    te = raw_te if isinstance(raw_te, dict) else {}
+    raw_buy = te.get("buy")
+    buy = raw_buy if isinstance(raw_buy, dict) else {}
+    raw_sell = te.get("sell")
+    sell = raw_sell if isinstance(raw_sell, dict) else {}
     try:
         eb = int(buy.get("executed") or 0)
         es = int(sell.get("executed") or 0)
@@ -1022,8 +1088,10 @@ def _merge_parallel_child_batch_results(
     results_by_trader = results_by_trader if isinstance(results_by_trader, dict) else {}
     execution_results_by_trader = execution.get("results_by_trader") or {}
     execution_results_by_trader = execution_results_by_trader if isinstance(execution_results_by_trader, dict) else {}
-    execution_node = results.get("execution") if isinstance(results.get("execution"), dict) else {}
-    child_batches = execution_node.get("child_batches") if isinstance(execution_node.get("child_batches"), list) else []
+    raw_execution_node = results.get("execution")
+    execution_node = raw_execution_node if isinstance(raw_execution_node, dict) else {}
+    raw_child_batches = execution_node.get("child_batches")
+    child_batches = list(raw_child_batches) if isinstance(raw_child_batches, list) else []
     execution_node["child_batches"] = child_batches
     results["execution"] = execution_node
 
@@ -1035,12 +1103,14 @@ def _merge_parallel_child_batch_results(
             failed_children[str(tt)] = dict(child_node)
         try:
             batch_obj, batch_result_path = _extract_child_batch_payload(child_node)
-            batch_nodes = batch_obj.get("results_by_trader_type") if isinstance(batch_obj.get("results_by_trader_type"), dict) else {}
+            raw_batch_nodes = batch_obj.get("results_by_trader_type")
+            batch_nodes = raw_batch_nodes if isinstance(raw_batch_nodes, dict) else {}
             child_record["child_batch_id"] = str(batch_obj.get("batch_id") or "")
             child_record["child_result_path"] = str(batch_result_path.as_posix()) if isinstance(batch_result_path, Path) else ""
+            raw_batch_node = batch_nodes.get(str(tt))
             results_by_trader[str(tt)] = (
-                batch_nodes.get(str(tt))
-                if isinstance(batch_nodes.get(str(tt)), dict)
+                raw_batch_node
+                if isinstance(raw_batch_node, dict)
                 else results_by_trader.get(str(tt), {})
             )
         except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS as exc:
@@ -1131,7 +1201,8 @@ def _build_batch_started_active_event_detail(
     mode: str,
     training_preflight: dict[str, Any],
 ) -> dict[str, Any]:
-    summary = training_preflight.get("summary") if isinstance(training_preflight.get("summary"), dict) else {}
+    raw_summary = training_preflight.get("summary")
+    summary = raw_summary if isinstance(raw_summary, dict) else {}
     return {
         "mode": str(mode),
         "training_preflight_summary": dict(summary),
@@ -1149,9 +1220,12 @@ def _build_active_training_profile_by_trader(
     for tt in traders:
         node = results_by_trader.get(str(tt))
         node = node if isinstance(node, dict) else {}
-        planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
-        meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
-        repeat_summary = node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {}
+        raw_planned = node.get("planned")
+        planned = raw_planned if isinstance(raw_planned, dict) else {}
+        raw_meta = planned.get("meta")
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        raw_repeat_summary = node.get("repeat_summary")
+        repeat_summary = raw_repeat_summary if isinstance(raw_repeat_summary, dict) else {}
         profile_by_trader[str(tt)] = {
             "window_days": int(planned.get("window_days") or 0),
             "formal_repeat_runs": int(repeat_summary.get("repeat_runs_planned") or 0),
@@ -1318,27 +1392,33 @@ def _write_style_divergence_manifest_metadata(
     training_schedule_profile_audit: dict[str, Any],
     results: dict[str, Any],
 ) -> None:
-    by_tt = homo_report.get("by_trader") if isinstance(homo_report.get("by_trader"), dict) else {}
-    tts = [str(x) for x in (homo_report.get("traders") or []) if str(x).strip()]
-    pairs = homo_report.get("pairwise") if isinstance(homo_report.get("pairwise"), list) else []
-    research_gate = (
-        homo_report.get("research_divergence_gate")
-        if isinstance(homo_report.get("research_divergence_gate"), dict)
-        else {}
-    )
-    results_by_trader = results.get("results_by_trader_type") if isinstance(results.get("results_by_trader_type"), dict) else {}
-    schedule_profiles = (
-        training_schedule_profile_audit.get("by_trader")
-        if isinstance(training_schedule_profile_audit.get("by_trader"), dict)
-        else {}
-    )
+    raw_traders = homo_report.get("traders")
+    trader_items = raw_traders if isinstance(raw_traders, list) else []
+    tts = [str(x) for x in trader_items if str(x).strip()]
+    raw_results_by_trader = results.get("results_by_trader_type")
+    results_by_trader = raw_results_by_trader if isinstance(raw_results_by_trader, dict) else {}
+    raw_by_tt = homo_report.get("by_trader")
+    by_tt = raw_by_tt if isinstance(raw_by_tt, dict) else {}
+    raw_pairs = homo_report.get("pairwise")
+    pairs = [item for item in raw_pairs if isinstance(item, dict)] if isinstance(raw_pairs, list) else []
+    raw_research_gate = homo_report.get("research_divergence_gate")
+    research_gate = raw_research_gate if isinstance(raw_research_gate, dict) else {}
+    raw_schedule_profiles = training_schedule_profile_audit.get("by_trader")
+    schedule_profiles = raw_schedule_profiles if isinstance(raw_schedule_profiles, dict) else {}
     for tt in tts:
-        own_metrics = dict(by_tt.get(tt) or {})
+        raw_own_metrics = by_tt.get(tt)
+        own_metrics = dict(raw_own_metrics) if isinstance(raw_own_metrics, dict) else {}
         mp0 = str(own_metrics.get("manifest_path") or "")
         if not mp0:
             continue
-        result_node = results_by_trader.get(str(tt)) if isinstance(results_by_trader.get(str(tt)), dict) else {}
-        schedule_node = schedule_profiles.get(str(tt)) if isinstance(schedule_profiles.get(str(tt)), dict) else {}
+        raw_result_node = results_by_trader.get(str(tt))
+        result_node = raw_result_node if isinstance(raw_result_node, dict) else {}
+        raw_schedule_node = schedule_profiles.get(str(tt))
+        schedule_node = raw_schedule_node if isinstance(raw_schedule_node, dict) else {}
+        raw_schedule_profile = schedule_node.get("profile")
+        schedule_profile = raw_schedule_profile if isinstance(raw_schedule_profile, dict) else {}
+        raw_result = result_node.get("result")
+        result = raw_result if isinstance(raw_result, dict) else {}
         _apply_style_divergence_manifest_metadata(
             manifest_path=_host_path_from_container_path(mp0),
             trader_type=str(tt),
@@ -1348,11 +1428,9 @@ def _write_style_divergence_manifest_metadata(
             homo_path=homo_path,
             own_metrics=own_metrics,
             pairs=pairs,
-            research_gate=dict(research_gate or {}),
-            training_schedule_profile=(
-                schedule_node.get("profile") if isinstance(schedule_node.get("profile"), dict) else {}
-            ),
-            result_node=(result_node.get("result") if isinstance(result_node.get("result"), dict) else {}),
+            research_gate=dict(research_gate),
+            training_schedule_profile=schedule_profile,
+            result_node=result,
         )
 
 
@@ -1839,14 +1917,18 @@ def _build_finish_receipt_results_by_trader(
             node = node if isinstance(node, dict) else {}
             if node.get("status") != "done":
                 continue
-            r = node.get("result") if isinstance(node.get("result"), dict) else {}
-            eg = r.get("evidence_gate") if isinstance(r.get("evidence_gate"), dict) else {}
+            raw_result = node.get("result")
+            r = raw_result if isinstance(raw_result, dict) else {}
+            raw_evidence_gate = r.get("evidence_gate")
+            eg = raw_evidence_gate if isinstance(raw_evidence_gate, dict) else {}
+            raw_repeat_summary = node.get("repeat_summary")
+            repeat_summary = raw_repeat_summary if isinstance(raw_repeat_summary, dict) else {}
             receipt_results[str(tt)] = {
                 "run_id": r.get("run_id"),
                 "manifest_path": r.get("manifest_path"),
                 "success": r.get("success"),
                 "evidence_gate_passed": eg.get("passed"),
-                "repeat_summary": node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {},
+                "repeat_summary": repeat_summary,
             }
     except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
         return {}
@@ -1863,6 +1945,14 @@ def _write_finish_receipt_for_batch(
     traders: list[str],
     publish_last: bool,
 ) -> None:
+    raw_training_preflight = results.get("training_preflight")
+    training_preflight = raw_training_preflight if isinstance(raw_training_preflight, dict) else {}
+    raw_training_preflight_summary = training_preflight.get("summary")
+    training_preflight_summary = (
+        raw_training_preflight_summary if isinstance(raw_training_preflight_summary, dict) else {}
+    )
+    raw_cloud_review = results.get("cloud_review_training_post_eval")
+    cloud_review = raw_cloud_review if isinstance(raw_cloud_review, dict) else {}
     payload = {
         "batch_id": bid,
         "status": "finished",
@@ -1875,20 +1965,12 @@ def _write_finish_receipt_for_batch(
         "last_path": (str(_RL_TRAINING_BATCH_LAST_PATH.as_posix()) if bool(publish_last) else ""),
         "homogeneity_report_last_path": results.get("homogeneity_report_last_path"),
         "published_last": bool(publish_last),
-        "training_preflight_summary": dict(
-            ((results.get("training_preflight") or {}).get("summary") or {})
-            if isinstance(results.get("training_preflight"), dict)
-            else {}
-        ),
+        "training_preflight_summary": dict(training_preflight_summary),
         "results_by_trader_type": _build_finish_receipt_results_by_trader(
             results=results,
             traders=traders,
         ),
-        "cloud_review_training_post_eval": (
-            dict(results.get("cloud_review_training_post_eval"))
-            if isinstance(results.get("cloud_review_training_post_eval"), dict)
-            else {}
-        ),
+        "cloud_review_training_post_eval": dict(cloud_review),
     }
     best_effort_write_run_receipt(
         tool="run_rl_training_from_schedule",
@@ -1908,19 +1990,14 @@ def _build_regression_delta_summary_by_trader(
 ) -> dict[str, Any]:
     deltas: dict[str, Any] = {}
     for tt in traders:
-        cur = new_sum.get(str(tt), {}) if isinstance(new_sum.get(str(tt)), dict) else {}
-        base = (baseline_sum or {}).get(str(tt), {}) if baseline_ok else {}
-        base = base if isinstance(base, dict) else {}
-        cur_fee = (
-            cur.get("profitability_after_fee_estimate")
-            if isinstance(cur.get("profitability_after_fee_estimate"), dict)
-            else {}
-        )
-        base_fee = (
-            base.get("profitability_after_fee_estimate")
-            if isinstance(base.get("profitability_after_fee_estimate"), dict)
-            else {}
-        )
+        raw_cur = new_sum.get(str(tt))
+        cur = raw_cur if isinstance(raw_cur, dict) else {}
+        raw_base = baseline_sum.get(str(tt)) if isinstance(baseline_sum, dict) and baseline_ok else {}
+        base = raw_base if isinstance(raw_base, dict) else {}
+        raw_cur_fee = cur.get("profitability_after_fee_estimate")
+        cur_fee = raw_cur_fee if isinstance(raw_cur_fee, dict) else {}
+        raw_base_fee = base.get("profitability_after_fee_estimate")
+        base_fee = raw_base_fee if isinstance(raw_base_fee, dict) else {}
         deltas[str(tt)] = {
             "profitability_mean": _diff_num(
                 cur.get("profitability_mean"),

@@ -6,15 +6,37 @@
 
 import traceback
 from datetime import datetime, timedelta
+from typing import Protocol, cast
 
+import pandas as pd
 import streamlit as st
 
 from zinfra.logging import get_logger
 
+
+class _StockPoolManager(Protocol):
+    is_initialized: bool
+    data_loader: object
+
+    def initialize(self) -> None: ...
+    def get_stock_pool(self) -> object: ...
+
+
+class _StockPoolManagerFactoryInstance(Protocol):
+    def get_status(self) -> object: ...
+    def get_stock_pool_manager(self, config_manager: object | None = None) -> _StockPoolManager: ...
+
+
+class _StockPoolManagerFactoryClass(Protocol):
+    def get_instance(self) -> _StockPoolManagerFactoryInstance: ...
+
+
 try:
-    from trad_data.stock_pool_factory import StockPoolManagerFactory
+    from trad_data.stock_pool_factory import StockPoolManagerFactory as _RuntimeStockPoolManagerFactory
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    StockPoolManagerFactory = None  # type: ignore[assignment]
+    _STOCK_POOL_MANAGER_FACTORY: object = None
+else:
+    _STOCK_POOL_MANAGER_FACTORY = _RuntimeStockPoolManagerFactory
 
 _module_logger = get_logger(__name__)
 DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS = (
@@ -35,11 +57,12 @@ def get_stock_symbols_for_download() -> list[str]:
         股票代码列表
     """
     try:
-        if StockPoolManagerFactory is None:
+        if _STOCK_POOL_MANAGER_FACTORY is None:
             raise ImportError("trad_data.stock_pool_factory unavailable")
 
         _module_logger.info("🔍 开始获取股票代码...")
-        factory = StockPoolManagerFactory.get_instance()
+        factory_cls = cast(_StockPoolManagerFactoryClass, _STOCK_POOL_MANAGER_FACTORY)
+        factory = factory_cls.get_instance()
         _module_logger.info("✅ 工厂状态 = %s", factory.get_status())
 
         spm = factory.get_stock_pool_manager(config_manager=None)
@@ -51,7 +74,8 @@ def get_stock_symbols_for_download() -> list[str]:
             spm.initialize()
             _module_logger.info("✅ 初始化完成，data_loader = %s", spm.data_loader)
 
-        stock_pool = spm.get_stock_pool()
+        stock_pool_obj = spm.get_stock_pool()
+        stock_pool = stock_pool_obj if isinstance(stock_pool_obj, pd.DataFrame) else None
         _module_logger.info(
             "✅ 获取股票池，行数 = %s",
             len(stock_pool) if stock_pool is not None else 0,

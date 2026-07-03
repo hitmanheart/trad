@@ -70,6 +70,25 @@ _SOURCE_LABELS = {
 }
 
 
+def _to_float_or_none(value: object) -> float | None:
+    try:
+        if value is None:
+            return None
+        if isinstance(value, (str, bytes, int, float)):
+            return float(value)
+        return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 class StockPoolStatsPage(BasePage):
     """基础股票池（Universe）页面（真实数据）"""
 
@@ -262,10 +281,10 @@ class StockPoolStatsPage(BasePage):
         return mapping.get(str(key), str(key))
 
     def _format_percent(self, value: object) -> str:
-        try:
-            return f"{float(value) * 100:.1f}%"
-        except (TypeError, ValueError, OverflowError):
+        number = _to_float_or_none(value)
+        if number is None:
             return str(value)
+        return f"{number * 100:.1f}%"
 
     def _format_skip_reason(self, reason: object) -> str:
         text = str(reason or "")
@@ -367,14 +386,14 @@ class StockPoolStatsPage(BasePage):
         if snapshot_path:
             st.caption(f"来源文件：`{snapshot_path}`")
 
-        request = snapshot.get("request") if isinstance(snapshot.get("request"), dict) else {}
+        request = _dict_or_empty(snapshot.get("request"))
         as_of_date = request.get("as_of_date") or snapshot.get("base_trade_date") or "unknown"
         st.write(f"交易日期 / 快照日期：`{as_of_date}`")
 
-        universe_symbols = request.get("universe_symbols") if isinstance(request.get("universe_symbols"), list) else []
+        universe_symbols = _list_or_empty(request.get("universe_symbols"))
         st.metric("候选生成输入股票数（request.universe_symbols）", str(len(universe_symbols)))
 
-        by_trader = snapshot.get("candidate_symbols_by_trader") if isinstance(snapshot.get("candidate_symbols_by_trader"), dict) else {}
+        by_trader = _dict_or_empty(snapshot.get("candidate_symbols_by_trader"))
         if not by_trader:
             st.info("快照中未包含 `candidate_symbols_by_trader`。人话：可能当天还没生成按 Trader 分组的候选结果。")
             return
@@ -411,8 +430,8 @@ class StockPoolStatsPage(BasePage):
 """).strip())
 
         ctx = self._get_stock_pool_context()
-        sp_cfg = ctx.get("stock_pool_config") if isinstance(ctx.get("stock_pool_config"), dict) else {}
-        sources = ctx.get("stock_basic_sources") if isinstance(ctx.get("stock_basic_sources"), list) else []
+        sp_cfg = _dict_or_empty(ctx.get("stock_pool_config"))
+        sources = _list_or_empty(ctx.get("stock_basic_sources"))
 
         st.markdown("### 整体概览")
         meta = self._try_load_stock_pool_last_meta() or {}

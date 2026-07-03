@@ -12,7 +12,7 @@
 
 import time
 import uuid
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 from zcore.rules.governance.service_base import ServiceGovernanceBase
 from zinfra.logging import get_logger
@@ -419,7 +419,9 @@ class VisualizationService(ServiceGovernanceBase):
         else:
             logger.info("性能缓存已禁用")
 
-    def render_chart(self, chart_type: str, data: object, **kwargs: object) -> dict[str, object]:
+    def render_chart(
+        self, chart_type: str, data: object, **kwargs: object
+    ) -> dict[str, object] | None:
         """渲染图表
 
         Args:
@@ -660,7 +662,7 @@ class VisualizationService(ServiceGovernanceBase):
 # 便捷函数
 def get_visualization_service(
     config: dict[str, Any] | None = None,
-    config_manager: object = None,
+    config_manager: Optional["UnifiedConfigManagerV2"] = None,
     **kwargs: object,
 ) -> "VisualizationService":
     """获取可视化服务实例
@@ -682,4 +684,4 @@ def get_visualization_service(
         get_visualization_service_factory,
     )
 
-    return get_visualization_service_factory().create_service()
+    return cast("VisualizationService", get_visualization_service_factory().create_service())

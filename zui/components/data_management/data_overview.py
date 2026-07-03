@@ -4,6 +4,7 @@
 
 from contextlib import nullcontext
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import streamlit as st
 
@@ -11,11 +12,20 @@ from share.types.ui_types import ComponentMetadata, RenderContext
 from zui.base.ui_base import BaseUIComponent
 from zui.services.catalog_cache import get_catalog_ui_model
 
-try:
+if TYPE_CHECKING:
     from zui.components.readiness_gate import ReadinessCheck, render_readiness_gate
-except ImportError:
-    ReadinessCheck = None
-    render_readiness_gate = None
+else:
+    try:
+        from zui.components.readiness_gate import (
+            ReadinessCheck as _RuntimeReadinessCheck,
+            render_readiness_gate as _runtime_render_readiness_gate,
+        )
+    except ImportError:
+        ReadinessCheck = None
+        render_readiness_gate = None
+    else:
+        ReadinessCheck = _RuntimeReadinessCheck
+        render_readiness_gate = _runtime_render_readiness_gate
 
 
 class DataOverviewComponent(BaseUIComponent):

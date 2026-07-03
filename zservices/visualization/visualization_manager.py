@@ -12,13 +12,62 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from zinfra.base.unified_base_manager import UnifiedManager
 from zinfra.logging import get_logger
 
 if TYPE_CHECKING:
-    from zinfra.base.unified_base_manager import ConfigManagerProtocol
+    from config.unified_config_v2 import UnifiedConfigManagerV2
+
+
+class ConfigManagerProtocol(Protocol):
+    def get_config(self, key: str = "", default: object | None = None) -> object: ...
+
+
+class _VisualizationServiceProtocol(Protocol):
+    def render_evolution_chart(
+        self, evolution_data: object | None = None, chart_type: str = "timeline", **kwargs: object
+    ) -> object | None: ...
+
+    def render_system_dashboard(
+        self, system_metrics: object = None, metrics: object = None
+    ) -> object | None: ...
+
+    def export_chart(
+        self,
+        chart_data: object,
+        export_format: str = "png",
+        file_path: str | None = None,
+        output_path: str | None = None,
+    ) -> bool: ...
+
+    def clear_cache(self, cache_type: str | None = None) -> bool: ...
+
+    def get_service_status(self) -> dict[str, Any]: ...
+
+    def render_chart(self, chart_type: str, data: object, **kwargs: object) -> object | None: ...
+
+
+class _ExportChartFormatProtocol(Protocol):
+    def export_chart(
+        self,
+        *,
+        chart_data: object,
+        file_path: str,
+        format: str,
+    ) -> bool: ...
+
+
+class _VisualizationManagerFactoryProtocol(Protocol):
+    def get_instance(
+        self,
+        key: str = "default",
+        create_if_not_exists: bool = True,
+        config: dict[str, Any] | None = None,
+        config_manager: object | None = None,
+        **kwargs: object,
+    ) -> VisualizationManager: ...
 
 
 class VisualizationManager(UnifiedManager):
@@ -71,7 +120,7 @@ class VisualizationManager(UnifiedManager):
         self._config_manager = config_manager
         self._service_components: dict[str, object] = {}
 
-        self._visualization_service = None
+        self._visualization_service: _VisualizationServiceProtocol | None = None
         self._evolution_visualization_factory = kwargs.pop(
             "evolution_visualization_factory", None
         )
@@ -126,9 +175,14 @@ class VisualizationManager(UnifiedManager):
 
     def _resolve_effective_config(
         self,
-        config: dict[str, Any] | None,
-        config_manager: ConfigManagerProtocol | None,
+        *,
+        config: dict[str, Any] | str | None,
+        config_manager: object | None,
     ) -> dict[str, Any]:
+        if isinstance(config, str):
+            return super()._resolve_effective_config(
+                config=config, config_manager=config_manager
+            )
         if config is not None:
             return self._merge_config_with_default(config)
         if config_manager is None:
@@ -237,14 +291,16 @@ class VisualizationManager(UnifiedManager):
 
             self._visualization_service = VisualizationService(
                 config=self._config.get("service_config", {}),
-                config_manager=self._config_manager,  # 仅作为依赖显式传递，不塞给 BaseManager
+                config_manager=cast(
+                    "UnifiedConfigManagerV2 | None", self._config_manager
+                ),  # 仅作为依赖显式传递，不塞给 BaseManager
                 evolution_visualization_factory=self._evolution_visualization_factory,
             )
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self._visualization_service = None
             self._logger.error("初始化可视化服务失败: %s", e)
 
-    def get_visualization_service(self) -> object | None:
+    def get_visualization_service(self) -> _VisualizationServiceProtocol | None:
         """获取可视化服务实例（契约：服务不可用时返回 None）"""
         return self._visualization_service
 
@@ -285,7 +341,9 @@ class VisualizationManager(UnifiedManager):
             return False
         try:
             return bool(
-                service.export_chart(chart_data=chart_data, file_path=file_path, format=format)
+                cast(_ExportChartFormatProtocol, service).export_chart(
+                    chart_data=chart_data, file_path=file_path, format=format
+                )
             )
         except TypeError:
             # 兼容：部分实现使用 (export_format, output_path)
@@ -426,6 +484,12 @@ def get_visualization_manager(
     """
     from .visualization_manager_factory import get_visualization_manager_factory
 
-    factory = get_visualization_manager_factory()
-    manager = factory.get_instance(config=config, config_manager=config_manager, **kwargs)
+    factory = cast(_VisualizationManagerFactoryProtocol, get_visualization_manager_factory())
+    manager = factory.get_instance(
+        "default",
+        True,
+        config=config,
+        config_manager=config_manager,
+        **kwargs,
+    )
     return manager

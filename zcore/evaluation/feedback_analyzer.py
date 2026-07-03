@@ -60,7 +60,7 @@ class FeedbackAnalyzer:
 
         """
         all_logs = self.load_logs()
-        trace_ids = {log.get("trace_id") for log in all_logs if log.get("trace_id")}
+        trace_ids = {trace_id for log in all_logs if isinstance((trace_id := log.get("trace_id")), str)}
         return sorted(list(trace_ids))
 
     def get_rebalance_cycles(
@@ -281,11 +281,11 @@ class FeedbackAnalyzer:
                     continue
 
                 # 计算加权平均决策
-                weighted_avg_pos = 0
-                total_weight = 0
+                weighted_avg_pos = 0.0
+                total_weight = 0.0
                 for dec in symbol_decisions:
-                    pos = dec.get("position", 0)
-                    strategy_weight = dec.get("weight", 1)  # 假设默认为1
+                    pos = float(dec.get("position", 0.0))
+                    strategy_weight = float(dec.get("weight", 1.0))  # 假设默认为1
                     weighted_avg_pos += pos * strategy_weight
                     total_weight += strategy_weight
 

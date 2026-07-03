@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
 import pandas as pd
 
 from .trader_runtime_contracts import (
@@ -56,12 +57,18 @@ TRADER_RUNTIME_READONLY_EXCEPTIONS = (
 
 
 def _seat_safe_float(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, (str, bytes, int, float, np.integer, np.floating)):
+        return float(default)
     try:
         if value in {None, ""}:
             return float(default)
         return float(value)
     except TRADER_RUNTIME_NUMERIC_EXCEPTIONS:
         return float(default)
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
 def _seat_parse_probability_distribution(value: object) -> dict[str, float]:
@@ -85,17 +92,16 @@ def _seat_parse_probability_distribution(value: object) -> dict[str, float]:
 
 def extract_named_seat_state(portfolio_context: dict[str, Any] | None, seat_id: str) -> dict[str, Any]:
     payload = portfolio_context if isinstance(portfolio_context, dict) else {}
-    snapshot = payload.get("seat_state_snapshot") if isinstance(payload.get("seat_state_snapshot"), dict) else {}
-    seats = snapshot.get("seats") if isinstance(snapshot.get("seats"), dict) else {}
-    row = seats.get(str(seat_id)) if isinstance(seats.get(str(seat_id)), dict) else {}
-    return dict(row) if isinstance(row, dict) else {}
+    snapshot = _dict_or_empty(payload.get("seat_state_snapshot"))
+    seats = _dict_or_empty(snapshot.get("seats"))
+    return _dict_or_empty(seats.get(str(seat_id)))
 
 
 def build_seat_state_feature_snapshot(seat_state: dict[str, Any] | None) -> dict[str, Any]:
     payload = seat_state if isinstance(seat_state, dict) else {}
     if not payload:
         return {}
-    positions_summary = payload.get("positions_summary") if isinstance(payload.get("positions_summary"), dict) else {}
+    positions_summary = _dict_or_empty(payload.get("positions_summary"))
     deployable_cash = float(max(0.0, _seat_safe_float(payload.get("deployable_cash"), 0.0)))
     reserved_cash = float(max(0.0, _seat_safe_float(payload.get("reserved_cash"), 0.0)))
     committed_capital = float(max(0.0, _seat_safe_float(payload.get("committed_capital"), 0.0)))
@@ -118,28 +124,20 @@ def extract_named_seat_feature_snapshot(portfolio_context: dict[str, Any] | None
     seat_state = extract_named_seat_state(portfolio_context, seat_id)
     if not seat_state:
         return {}
-    row = seat_state.get("feature_snapshot") if isinstance(seat_state.get("feature_snapshot"), dict) else {}
+    row = _dict_or_empty(seat_state.get("feature_snapshot"))
     if isinstance(row, dict) and row:
         return dict(row)
     return build_seat_state_feature_snapshot(seat_state)
 
 
 def compute_named_seat_current_position_ratio(*, current_symbol_position: dict[str, Any] | None, seat_state: dict[str, Any] | None, last_price: float) -> float:
-    def _safe_float(value: object, default: float = 0.0) -> float:
-        try:
-            if value in {None, ""}:
-                return float(default)
-            return float(value)
-        except TRADER_RUNTIME_NUMERIC_EXCEPTIONS:
-            return float(default)
-
     pos = current_symbol_position if isinstance(current_symbol_position, dict) else {}
     seat = seat_state if isinstance(seat_state, dict) else {}
-    shares_total = float(max(0.0, _safe_float(pos.get("shares_total"), 0.0)))
-    deployable_cash = float(max(0.0, _safe_float(seat.get("deployable_cash"), 0.0)))
-    reserved_cash = float(max(0.0, _safe_float(seat.get("reserved_cash"), 0.0)))
-    committed_capital = float(max(0.0, _safe_float(seat.get("committed_capital"), 0.0)))
-    approved_buying_power = float(max(0.0, _safe_float(seat.get("approved_buying_power"), 0.0)))
+    shares_total = float(max(0.0, _seat_safe_float(pos.get("shares_total"), 0.0)))
+    deployable_cash = float(max(0.0, _seat_safe_float(seat.get("deployable_cash"), 0.0)))
+    reserved_cash = float(max(0.0, _seat_safe_float(seat.get("reserved_cash"), 0.0)))
+    committed_capital = float(max(0.0, _seat_safe_float(seat.get("committed_capital"), 0.0)))
+    approved_buying_power = float(max(0.0, _seat_safe_float(seat.get("approved_buying_power"), 0.0)))
     current_market_value = float(max(0.0, shares_total * max(0.0, float(last_price or 0.0))))
     total_seat_capital = float(max(1.0, committed_capital + deployable_cash + reserved_cash, approved_buying_power, current_market_value))
     return float(min(1.0, max(0.0, current_market_value / total_seat_capital)))
@@ -178,7 +176,7 @@ def apply_buy_side_seat_state(signal: dict[str, Any], *, portfolio_context: dict
     if features:
         out["seat_state_features"] = dict(features)
     reason_prefix = str(out.get("reasoning") or out.get("reason") or "").strip()
-    positions_summary = seat_state.get("positions_summary") if isinstance(seat_state.get("positions_summary"), dict) else {}
+    positions_summary = _dict_or_empty(seat_state.get("positions_summary"))
     sellable_symbol_count = int(_seat_safe_float(positions_summary.get("sellable_symbol_count"), 0.0))
     locked_symbol_count = int(_seat_safe_float(positions_summary.get("locked_symbol_count"), 0.0))
     cash_reserve_ratio = float(min(1.0, max(0.0, reserved_cash / total_seat_capital)))
@@ -289,10 +287,14 @@ def build_technical_feature_snapshot(
         return {}
 
     df = payload.copy()
-    close = pd.to_numeric(df.get("close"), errors="coerce")
+    close = pd.to_numeric(df["close"], errors="coerce")
     if close.dropna().empty:
         return {}
-    volume = pd.to_numeric(df.get("volume"), errors="coerce") if "volume" in df.columns else pd.Series([0.0] * len(df), index=df.index, dtype=float)
+    volume = (
+        pd.to_numeric(df["volume"], errors="coerce")
+        if "volume" in df.columns
+        else pd.Series([0.0] * len(df), index=df.index, dtype=float)
+    )
     volume = volume.fillna(0.0)
 
     ma5 = close.rolling(window=5, min_periods=1).mean()
@@ -388,7 +390,7 @@ def build_technical_feature_snapshot(
             out["cyq_price_to_cost50"] = float(_seat_safe_float(last_row.get("cyq_price_to_cost50"), 0.0))
 
     ctx = portfolio_context if isinstance(portfolio_context, dict) else {}
-    market_env_snapshot = ctx.get("market_env_snapshot") if isinstance(ctx.get("market_env_snapshot"), dict) else {}
+    market_env_snapshot = _dict_or_empty(ctx.get("market_env_snapshot"))
     if market_env_snapshot:
         out["market_env_status"] = str(market_env_snapshot.get("status") or "missing")
         probability_distribution = _seat_parse_probability_distribution(
@@ -470,21 +472,21 @@ def resolve_learning_fields_candidate(*, trader_type: str, required_algo: str | 
             continue
 
         if required_algo_upper:
-            metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-            signature = metadata.get("model_compatibility_signature") if isinstance(metadata.get("model_compatibility_signature"), dict) else {}
+            metadata = _dict_or_empty(manifest.get("metadata"))
+            signature = _dict_or_empty(metadata.get("model_compatibility_signature"))
             algo = str(signature.get("algo") or "").strip().upper()
             if algo != required_algo_upper:
                 continue
 
-        metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-        quality_gate = metrics.get("quality_gate") if isinstance(metrics.get("quality_gate"), dict) else {}
-        evidence_gate = metrics.get("evidence_gate") if isinstance(metrics.get("evidence_gate"), dict) else {}
+        metrics = _dict_or_empty(manifest.get("metrics"))
+        quality_gate = _dict_or_empty(metrics.get("quality_gate"))
+        evidence_gate = _dict_or_empty(metrics.get("evidence_gate"))
         if not bool(quality_gate.get("passed")):
             continue
         if not bool(evidence_gate.get("passed")):
             continue
 
-        metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+        metadata = _dict_or_empty(manifest.get("metadata"))
         artifact_hint = str(metadata.get("learned_fields_artifact_path") or "").strip()
         artifact_path = _resolve_learning_fields_artifact_path(
             manifest_path=manifest_path,
@@ -546,8 +548,8 @@ def build_learning_fields_output(
     if str(artifact.get("trader_type") or "").strip().lower() not in {"", str(trader_type or "").strip().lower()}:
         return cast(TraderLearningFieldsPayload, out)
 
-    by_symbol = artifact.get("symbols") if isinstance(artifact.get("symbols"), dict) else {}
-    row = by_symbol.get(str(symbol)) if isinstance(by_symbol, dict) else None
+    by_symbol = _dict_or_empty(artifact.get("symbols"))
+    row = by_symbol.get(str(symbol))
     if not isinstance(row, dict):
         return cast(TraderLearningFieldsPayload, out)
 

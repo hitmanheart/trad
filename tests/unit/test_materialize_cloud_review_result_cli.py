@@ -7,9 +7,9 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 from types import ModuleType
-from typing import cast
 
 import pytest
 
@@ -27,7 +27,7 @@ def test_materialize_cloud_review_result_cli_success(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(object, _load_module())
+    module = _load_module()
     calls: list[tuple[str, str, str, bool]] = []
 
     def _fake_materialize(
@@ -38,6 +38,9 @@ def test_materialize_cloud_review_result_cli_success(
         write: bool = False,
         **_kwargs: object,
     ) -> dict[str, object]:
+        assert isinstance(response_json_path, str | os.PathLike)
+        assert isinstance(payload_json_path, str | os.PathLike)
+        assert isinstance(output_root, str | os.PathLike)
         calls.append(
             (
                 Path(response_json_path).as_posix(),
@@ -67,7 +70,7 @@ def test_materialize_cloud_review_result_cli_returns_nonzero_when_invalid(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(object, _load_module())
+    module = _load_module()
 
     def _fake_materialize(**_kwargs: object) -> dict[str, object]:
         return {"status": "invalid_cloud_review_response", "as_of_date": "", "validation": {"issues": ["read_only_must_be_true"]}}

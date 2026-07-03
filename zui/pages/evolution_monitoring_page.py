@@ -10,7 +10,7 @@
 - 它们在当前项目中的正式含义，都是 `EvolutionMonitorService` 对应的策略监控只读链。
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import streamlit as st
 
@@ -21,11 +21,20 @@ from share.types.business_types import TraderType
 from zinfra.logging import get_logger
 from zui.base import ZBasePage
 
-try:
+if TYPE_CHECKING:
     from zui.components.readiness_gate import ReadinessCheck, render_readiness_gate
-except ImportError:
-    ReadinessCheck = None
-    render_readiness_gate = None
+else:
+    try:
+        from zui.components.readiness_gate import (
+            ReadinessCheck as _RuntimeReadinessCheck,
+            render_readiness_gate as _runtime_render_readiness_gate,
+        )
+    except ImportError:
+        ReadinessCheck = None
+        render_readiness_gate = None
+    else:
+        ReadinessCheck = _RuntimeReadinessCheck
+        render_readiness_gate = _runtime_render_readiness_gate
 
 # 延迟导入避免循环依赖
 try:

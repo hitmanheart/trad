@@ -296,10 +296,12 @@ class LogConfig:
         suffix = path.suffix.lower()
         if suffix == ".json":
             with open(path, encoding="utf-8") as fh:
-                return json.load(fh)
+                payload = json.load(fh)
+                return dict(payload) if isinstance(payload, dict) else {}
         if suffix in {".yaml", ".yml"}:
             with open(path, encoding="utf-8") as fh:
-                return yaml.safe_load(fh)
+                payload = yaml.safe_load(fh)
+                return dict(payload) if isinstance(payload, dict) else {}
         raise ConfigurationError(f"不支持的配置文件格式: {suffix}")
 
 

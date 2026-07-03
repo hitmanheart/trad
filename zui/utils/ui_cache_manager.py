@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from typing import Any, TypeVar, cast
+from typing import Any, Protocol, TypeVar, cast
 
 from zinfra.logging import get_logger
 from zinfra.web_performance import get_web_performance_manager
@@ -29,7 +29,10 @@ class UICacheManager:
         self._lock = threading.RLock()
 
         self._web_performance_manager = get_web_performance_manager()
-        self._unified_cache_manager = self._web_performance_manager.get_cache_manager()
+        self._unified_cache_manager = cast(
+            "_UIUnifiedCacheManager",
+            self._web_performance_manager.get_cache_manager(),
+        )
 
         if self._unified_cache_manager is None:
             raise RuntimeError('无法获取统一缓存管理器，请检查Web性能管理器初始化')
@@ -125,7 +128,7 @@ class UICacheManager:
 
     def get_cache_stats(self) -> dict[str, dict[str, Any]]:
         with self._lock:
-            cache_info = cast(dict[str, Any], self._unified_cache_manager.get_cache_info())
+            cache_info = self._unified_cache_manager.get_cache_info()
 
             stats: dict[str, dict[str, Any]] = {
                 'service_status': {'hit_count': 0, 'miss_count': 0, 'hit_rate': 0.0, 'size': 0},
@@ -156,6 +159,14 @@ class UICacheManager:
                         stats[cache_type]['hit_rate'] = float(stats[cache_type]['hit_count']) / float(total)
 
             return stats
+
+
+class _UIUnifiedCacheManager(Protocol):
+    def get(self, key: str, default: object = None) -> object: ...
+    def set(self, key: str, value: object, ttl: int | None = None) -> bool: ...
+    def delete(self, key: str) -> bool: ...
+    def invalidate_pattern(self, pattern: str) -> int: ...
+    def get_cache_info(self) -> dict[str, Any]: ...
 
 
 _ui_cache_manager: UICacheManager | None = None

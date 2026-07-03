@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from tests.fixtures.common import write_json_test_file
 from tools import run_optuna_lgbm_research_once as m
@@ -89,7 +90,8 @@ def test_run_optuna_lgbm_research_once_writes_isolated_artifacts(tmp_path: Path,
     def _fake_training_runner(**kwargs: object) -> dict[str, object]:
         runtime_dir = Path(str(kwargs.get("runtime_dir")))
         recorded_runtime_dirs.append(runtime_dir.as_posix())
-        recorded_overrides.append(dict(kwargs.get("lgbm_ranker_overrides") or {}))
+        overrides_raw = kwargs.get("lgbm_ranker_overrides")
+        recorded_overrides.append(dict(overrides_raw) if isinstance(overrides_raw, dict) else {})
         trial_job_id = str(kwargs.get("job_id") or "")
         manifest_path = runtime_dir / "stock_selection_lgbm_ranker" / f"{kwargs.get('as_of_date')}_lgbm_ranker_manifest__{trial_job_id}.json"
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -215,11 +217,16 @@ def test_run_optuna_lgbm_research_once_readonly_minimal_smoke_excludes_stock_beh
     captured: dict[str, object] = {}
 
     def _fake_training_runner(**kwargs: object) -> dict[str, object]:
-        captured["excluded_feature_groups"] = list(kwargs.get("excluded_feature_groups") or [])
-        captured["excluded_features"] = list(kwargs.get("excluded_features") or [])
-        captured["train_window_months"] = int(kwargs.get("train_window_months") or 0)
-        captured["val_window_months"] = int(kwargs.get("val_window_months") or 0)
-        captured["test_window_months"] = int(kwargs.get("test_window_months") or 0)
+        excluded_feature_groups_raw = kwargs.get("excluded_feature_groups")
+        excluded_features_raw = kwargs.get("excluded_features")
+        train_window_months_raw = kwargs.get("train_window_months")
+        val_window_months_raw = kwargs.get("val_window_months")
+        test_window_months_raw = kwargs.get("test_window_months")
+        captured["excluded_feature_groups"] = list(excluded_feature_groups_raw) if isinstance(excluded_feature_groups_raw, list) else []
+        captured["excluded_features"] = list(excluded_features_raw) if isinstance(excluded_features_raw, list) else []
+        captured["train_window_months"] = int(train_window_months_raw) if isinstance(train_window_months_raw, (int, float, str)) else 0
+        captured["val_window_months"] = int(val_window_months_raw) if isinstance(val_window_months_raw, (int, float, str)) else 0
+        captured["test_window_months"] = int(test_window_months_raw) if isinstance(test_window_months_raw, (int, float, str)) else 0
         manifest_path = Path(str(kwargs.get("runtime_dir"))) / "stock_selection_lgbm_ranker" / "manifest.json"
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text("{}\n", encoding="utf-8")
@@ -290,7 +297,7 @@ def test_main_supports_json_output(monkeypatch, capsys) -> None:
     }
     captured: dict[str, object] = {}
 
-    def _fake_run_optuna_lgbm_research_once(**kwargs):
+    def _fake_run_optuna_lgbm_research_once(**kwargs: object) -> dict[str, object]:
         captured.update(kwargs)
         return out_payload
 

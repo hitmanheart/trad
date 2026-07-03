@@ -233,7 +233,9 @@ class UnifiedRefreshManager(IRefreshManager):
             decision = component.strategy.should_refresh(context)
             return decision.should_refresh
 
-    def refresh_component(self, component_id: str, force: bool = False) -> bool:
+    def refresh_component(
+        self, component_id: str, force: bool | RefreshTrigger = False
+    ) -> bool:
         """Schedule a refresh task for a component.
 
         兼容：

@@ -14,6 +14,15 @@ from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPath
 from zservices.trading.trading_plan_offline_evaluation_service import generate_paper_trading_last_report
 
 
+def _dict_value(payload: object, key: str) -> dict[object, object]:
+    if not isinstance(payload, dict):
+        return {}
+    value = payload.get(key)
+    if not isinstance(value, dict):
+        return {}
+    return value
+
+
 class _DummyCalendarResult:
     def __init__(self, trading_days: list[str]) -> None:
         self.trading_days = list(trading_days)
@@ -150,10 +159,11 @@ def test_generate_paper_trading_last_report_skips_account_ledger_write_by_defaul
         write=True,
     )
 
-    ingest = (out.get("accounting") or {}).get("paper_fill_ingest") if isinstance(out.get("accounting"), dict) else {}
+    accounting = _dict_value(out, "accounting")
+    ingest = _dict_value(accounting, "paper_fill_ingest")
     assert ingest.get("status") == "skipped"
     assert ingest.get("reason") == "account_ledger_write_not_explicitly_allowed"
-    source = (out.get("accounting") or {}).get("paper_fill_source") if isinstance(out.get("accounting"), dict) else {}
+    source = _dict_value(accounting, "paper_fill_source")
     assert source.get("source_scope") == "official_team_plan"
     assert source.get("allow_account_ledger_write") is False
 
@@ -232,11 +242,12 @@ def test_generate_paper_trading_last_report_writes_fill_into_account_ledger_when
         allow_account_ledger_write=True,
     )
 
-    ingest = (out.get("accounting") or {}).get("paper_fill_ingest") if isinstance(out.get("accounting"), dict) else {}
+    accounting = _dict_value(out, "accounting")
+    ingest = _dict_value(accounting, "paper_fill_ingest")
     assert ingest.get("status") == "ok"
     assert ingest.get("appended") == 1
     assert ingest.get("skipped_existing") == 0
-    source = (out.get("accounting") or {}).get("paper_fill_source") if isinstance(out.get("accounting"), dict) else {}
+    source = _dict_value(accounting, "paper_fill_source")
     assert source.get("source_scope") == "official_team_plan"
     assert source.get("allow_account_ledger_write") is True
 
@@ -368,7 +379,8 @@ def test_generate_paper_trading_last_report_official_replay_ingest_uses_replay_t
         allow_account_ledger_write=True,
     )
 
-    ingest = (out.get("accounting") or {}).get("paper_fill_ingest") if isinstance(out.get("accounting"), dict) else {}
+    accounting = _dict_value(out, "accounting")
+    ingest = _dict_value(accounting, "paper_fill_ingest")
     assert ingest.get("status") == "ok"
     assert ingest.get("appended") == 1
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
@@ -474,7 +486,8 @@ def test_generate_paper_trading_last_report_official_replay_ingest_respects_exec
         allow_account_ledger_write=True,
     )
 
-    ingest = (out.get("accounting") or {}).get("paper_fill_ingest") if isinstance(out.get("accounting"), dict) else {}
+    accounting = _dict_value(out, "accounting")
+    ingest = _dict_value(accounting, "paper_fill_ingest")
     assert ingest.get("status") == "ok"
     assert ingest.get("appended") == 1
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
@@ -524,7 +537,7 @@ def test_official_paper_fill_ingest_blocks_implicit_seat_cash_overdraft(tmp_path
 
     assert out["status"] == "ok"
     assert out["appended"] == 0
-    guard = out.get("seat_cash_guard") if isinstance(out.get("seat_cash_guard"), dict) else {}
+    guard = _dict_value(out, "seat_cash_guard")
     assert guard.get("enabled") is True
     assert guard.get("blocked_count") == 1
     assert AccountLedger(paths=ledger_paths).load_events() == []
@@ -574,8 +587,9 @@ def test_generate_paper_trading_last_report_skips_non_official_plan_ingest(tmp_p
         write=True,
     )
 
-    source = (out.get("accounting") or {}).get("paper_fill_source") if isinstance(out.get("accounting"), dict) else {}
-    ingest = (out.get("accounting") or {}).get("paper_fill_ingest") if isinstance(out.get("accounting"), dict) else {}
+    accounting = _dict_value(out, "accounting")
+    source = _dict_value(accounting, "paper_fill_source")
+    ingest = _dict_value(accounting, "paper_fill_ingest")
     assert source.get("source_scope") == "evidence_only_plan"
     assert source.get("allow_account_ledger_write") is False
     assert ingest.get("status") == "skipped"

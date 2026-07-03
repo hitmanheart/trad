@@ -591,7 +591,7 @@ class TechnicalIndicators:
 
                 # 创建时间序列索引（0, 1, 2, ...）
                 x = np.arange(len(window_data))
-                y = window_data.values
+                y = window_data.to_numpy(dtype=float)
 
                 # 处理常数序列
                 if np.std(y) < 1e-10:
@@ -600,7 +600,7 @@ class TechnicalIndicators:
                 # 线性回归计算
                 try:
                     # 使用numpy的最小二乘法
-                    A = np.vstack([x, np.ones(len(x))]).T
+                    A = np.vstack([x, np.ones(len(x))]).T.astype(float)
                     coeffs, residuals, rank, s = np.linalg.lstsq(A, y, rcond=None)
 
                     # 计算R²

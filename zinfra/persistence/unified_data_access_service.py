@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from zinfra.base.audit import audit_logger
+from zinfra.base.audit import AuditAction, audit_logger
 from zinfra.logging.log_config import get_logger
 
 # 创建标准logger用于错误日志
@@ -120,6 +120,7 @@ class UnifiedDataAccessService:
             匹配的条目列表
 
         """
+        return self.get_registered_data_types()
 
     def get_coverage_info(self, data_type: str, symbols: list[str] | None = None) -> dict[str, Any]:
         """获取数据覆盖信息
@@ -180,19 +181,22 @@ class UnifiedDataAccessService:
 
             # 获取消费者信息
             consumers = governance_manager.get_consumers_by_data_type(dt)
-            consumer_info = [
-                {
-                    "consumer_id": consumer.consumer.consumer_id,
-                    "consumer_name": consumer.consumer.consumer_name,
-                    "consumer_type": consumer.consumer.consumer_type.value,
-                    "priority": consumer.consumer.data_requirements.get(dt, "unknown").value
-                    if hasattr(consumer.consumer.data_requirements.get(dt, "unknown"), "value")
-                    else str(consumer.consumer.data_requirements.get(dt, "unknown")),
-                    "usage_pattern": consumer.usage_pattern,
-                    # 修正：使用usage_pattern而不是usage_patterns
-                }
-                for consumer in consumers
-            ]
+            consumer_info = []
+            for consumer in consumers:
+                requirement = consumer.consumer.data_requirements.get(dt.value)
+                requirement_value = getattr(requirement, "value", None)
+                consumer_info.append(
+                    {
+                        "consumer_id": consumer.consumer.consumer_id,
+                        "consumer_name": consumer.consumer.consumer_name,
+                        "consumer_type": consumer.consumer.consumer_type.value,
+                        "priority": str(
+                            requirement_value if requirement_value is not None else requirement or "unknown"
+                        ),
+                        "usage_pattern": consumer.usage_pattern,
+                        # 修正：使用usage_pattern而不是usage_patterns
+                    }
+                )
 
             # 构建覆盖信息
             coverage_info = {
@@ -397,9 +401,10 @@ class UnifiedDataAccessService:
         trace_id = str(uuid.uuid4())
         try:
             audit_logger.log(
+                AuditAction.ACCESS,
                 "data_access",
-                "refresh_data_index_start",
                 trace_id=trace_id,
+                event="refresh_data_index_start",
             )
             # TODO: 实现获取符号数据状态的逻辑
             return SymbolDataStatus(

@@ -375,10 +375,10 @@ class ConfigurationManager:
                 config_data = asdict(self.current_config)
 
             # 处理datetime序列化
-            config_data = self._prepare_for_json(config_data)
+            prepared_config_data = self._prepare_for_json(config_data)
 
             with open(self.config_path, "w", encoding="utf-8") as f:
-                json.dump(config_data, f, indent=2, ensure_ascii=False)
+                json.dump(prepared_config_data, f, indent=2, ensure_ascii=False)
 
             self.logger.info("配置已保存到文件: %s", self.config_path)
             return True
@@ -478,10 +478,10 @@ class ConfigurationManager:
             with self.config_lock:
                 config_data = asdict(self.current_config)
 
-            config_data = self._prepare_for_json(config_data)
+            prepared_config_data = self._prepare_for_json(config_data)
 
             with open(export_file, "w", encoding="utf-8") as f:
-                json.dump(config_data, f, indent=2, ensure_ascii=False)
+                json.dump(prepared_config_data, f, indent=2, ensure_ascii=False)
 
             self.logger.info("配置已导出到: %s", export_path)
             return True

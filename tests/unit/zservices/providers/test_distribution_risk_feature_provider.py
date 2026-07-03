@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import SupportsFloat, SupportsIndex, SupportsInt
 
 import pandas as pd
 
@@ -18,6 +19,21 @@ from zservices.providers.distribution_risk_feature_provider import (
     DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS,
     DistributionRiskFeatureProvider,
 )
+
+
+def _datetime_index(index: object) -> pd.DatetimeIndex:
+    assert isinstance(index, pd.DatetimeIndex)
+    return index
+
+
+def _scalar_float(value: object) -> float:
+    assert isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex)
+    return float(value)
+
+
+def _scalar_int(value: object) -> int:
+    assert isinstance(value, str | bytes | bytearray | SupportsInt | SupportsIndex)
+    return int(value)
 
 
 def _write_fact(path: Path, *, trade_date: str, symbol: str, risk_score: float, confidence_score: float, risk_level: str) -> None:
@@ -86,10 +102,10 @@ def test_distribution_risk_feature_provider_attaches_history_features(tmp_path: 
         symbol="AAA.SZ",
     )
 
-    assert list(out.index.strftime("%Y-%m-%d")) == ["2026-05-27", "2026-05-28", "2026-05-29"]
-    assert float(out.loc[pd.Timestamp("2026-05-27"), "distribution_risk_score"]) == 40.0
-    assert float(out.loc[pd.Timestamp("2026-05-28"), "rolling_3d_distribution_risk_score_mean"]) == 55.0
-    assert float(out.loc[pd.Timestamp("2026-05-29"), "rolling_3d_distribution_risk_score_mean"]) == 200.0 / 3.0
-    assert float(out.loc[pd.Timestamp("2026-05-29"), "rolling_3d_distribution_risk_score_max"]) == 90.0
-    assert float(out.loc[pd.Timestamp("2026-05-29"), "rolling_3d_confidence_score_mean"]) == 50.0
-    assert int(out.loc[pd.Timestamp("2026-05-29"), "rolling_3d_high_or_critical_days"]) == 2
+    assert list(_datetime_index(out.index).strftime("%Y-%m-%d")) == ["2026-05-27", "2026-05-28", "2026-05-29"]
+    assert _scalar_float(out.loc[pd.Timestamp("2026-05-27"), "distribution_risk_score"]) == 40.0
+    assert _scalar_float(out.loc[pd.Timestamp("2026-05-28"), "rolling_3d_distribution_risk_score_mean"]) == 55.0
+    assert _scalar_float(out.loc[pd.Timestamp("2026-05-29"), "rolling_3d_distribution_risk_score_mean"]) == 200.0 / 3.0
+    assert _scalar_float(out.loc[pd.Timestamp("2026-05-29"), "rolling_3d_distribution_risk_score_max"]) == 90.0
+    assert _scalar_float(out.loc[pd.Timestamp("2026-05-29"), "rolling_3d_confidence_score_mean"]) == 50.0
+    assert _scalar_int(out.loc[pd.Timestamp("2026-05-29"), "rolling_3d_high_or_critical_days"]) == 2

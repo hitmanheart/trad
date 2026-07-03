@@ -17,7 +17,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from datetime import datetime
 from functools import wraps
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from config.unified_config_v2 import _unified_config_manager
 from share.interfaces import AuditLevel, IAuditService
@@ -99,7 +99,7 @@ def _resolve_audit_service() -> _AuditServiceLike:
     if audit is not None and all(
         hasattr(audit, name) for name in ("generate_trace_id", "log", "log_exception")
     ):
-        return audit
+        return cast(_AuditServiceLike, audit)
 
     logger = logging.getLogger(__name__)
     if os.getenv("PYTEST_CURRENT_TEST"):
@@ -131,7 +131,7 @@ class ServiceGovernanceBase(ABC):
         self.config_manager = config_manager or _unified_config_manager
         self.logger = logging.getLogger(f"{service_name}")
         self._health_status = ServiceHealthStatus.UNKNOWN
-        self._last_health_check = None
+        self._last_health_check: datetime | None = None
         self._service_start_time = datetime.now()
         self._audit_service = _resolve_audit_service()
         # 初始化审计

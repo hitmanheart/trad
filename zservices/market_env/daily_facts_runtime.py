@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol, SupportsFloat, SupportsIndex, SupportsInt
@@ -29,6 +30,7 @@ from share.types.market_environment_types import (
 )
 from share.validation import append_pandera_readonly_alert, validate_dataframe_contract
 from zinfra.logging import get_logger
+from zservices.market_env.market_env_judge_service_heavy_mixin import _MarketEnvPredictionResult
 from zservices.market_env.model_feature_contract import MARKET_ENV_ACTIVE_FEATURE_PROFILE, get_market_env_model_feature_names
 
 MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION = "market_env_daily_facts_v2"
@@ -47,8 +49,10 @@ logger = get_logger(__name__)
 
 
 class _MarketEnvDailyFactsServiceProtocol(Protocol):
-    config: object
     _is_model_loaded: bool
+
+    @property
+    def config(self) -> object: ...
 
     def extract_market_features(
         self,
@@ -59,12 +63,13 @@ class _MarketEnvDailyFactsServiceProtocol(Protocol):
 
     def is_model_trained(self) -> bool: ...
 
-    def _predict_with_model(self, features: MarketStateFeatures) -> dict[str, Any]: ...
+    def _predict_with_model(self, features: MarketStateFeatures) -> _MarketEnvPredictionResult: ...
 
     def _normalize_probability_distribution(
         self,
-        probability_distribution: dict[Any, Any] | None,
-        preferred_env: MarketEnvironment | None = None,
+        probability_distribution: Mapping[Any, Any] | None,
+        *,
+        preferred_env: object | None = None,
     ) -> dict[MarketEnvironment, float]: ...
 
 

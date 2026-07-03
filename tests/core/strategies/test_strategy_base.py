@@ -5,9 +5,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 import pytest
@@ -26,23 +26,32 @@ class TestBaseTrader:
 
         # 创建Mock子类
         class MockTrader(BaseTrader):
+            def __init__(self, config: Mapping[str, object] | None = None) -> None:
+                super().__init__(dict(config) if config is not None else None)
+
             def predict(self, data: pd.DataFrame) -> dict[str, float]:
                 return {"AAPL": 0.5}
 
             def _core_decision_logic(
-                self, data: Any, market_data: Any = None, portfolio: Any = None,
-            ) -> dict[str, Any]:
+                self,
+                data: object,
+                market_data: object = None,
+                portfolio: object = None,
+                custom_params: dict[str, object] | None = None,
+                context: dict[str, object] | None = None,
+            ) -> dict[str, object]:
+                _ = (data, market_data, portfolio, custom_params, context)
                 return {"action": "hold"}
 
-            def _pre_decision_hooks(self, data: Any) -> None:
+            def _pre_decision_hooks(self, data: object) -> None:
                 """测试用的前置钩子实现"""
                 pass
 
-            def _post_decision_hooks(self, data: Any, decision: dict[str, Any]) -> None:
+            def _post_decision_hooks(self, data: object, decision: dict[str, object]) -> None:
                 """测试用的后置钩子实现"""
                 pass
 
-            def _update_state(self, trade_decision: dict[str, Any]) -> None:
+            def _update_state(self, trade_decision: dict[str, object]) -> None:
                 """测试用的状态更新实现"""
                 pass
 
@@ -56,23 +65,46 @@ class TestBaseTrader:
         """测试抽象方法必须实现"""
         config = {"name": "test"}
 
-        with pytest.raises(TypeError):
-            # 直接实例化抽象类应该失败
-            BaseTrader(config)
+        assert "_core_decision_logic" in BaseTrader.__abstractmethods__
+
+        class MockTrader(BaseTrader):
+            def __init__(self, config: Mapping[str, object] | None = None) -> None:
+                super().__init__(dict(config) if config is not None else None)
+
+            def _core_decision_logic(
+                self,
+                data: object,
+                market_data: object = None,
+                portfolio: object = None,
+                custom_params: dict[str, object] | None = None,
+                context: dict[str, object] | None = None,
+            ) -> dict[str, object]:
+                _ = (data, market_data, portfolio, custom_params, context)
+                return {"action": "hold"}
+
+        trader = MockTrader(config)
+        assert trader.name == "test"
 
     def test_trader_predict_interface(self) -> None:
         """测试predict方法接口"""
         config = {"name": "test_trader"}
 
         class MockTrader(BaseTrader):
+            def __init__(self, config: Mapping[str, object] | None = None) -> None:
+                super().__init__(dict(config) if config is not None else None)
+
             def predict(self, data: pd.DataFrame) -> dict[str, float]:
                 return {"AAPL": 0.3, "MSFT": -0.2}
 
             def _core_decision_logic(
                 self,
-                data: pd.DataFrame,
-                portfolio: dict[str, object],
+                data: object,
+                market_data: object = None,
+                portfolio: object = None,
+                custom_params: dict[str, object] | None = None,
+                context: dict[str, object] | None = None,
             ) -> dict[str, object]:
+                _ = (data, market_data, portfolio, custom_params, context)
                 return {"action": "hold"}
 
             def _pre_decision_hooks(self, data: object) -> None:

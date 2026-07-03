@@ -252,7 +252,7 @@ class FingerprintManager:
         except (OSError, TypeError, AttributeError):
             return False
 
-    def _cleanup_cache(self):
+    def _cleanup_cache(self) -> None:
         """Cleanup expired cache entries when exceeding max size."""
         if len(self._cache) <= self.max_cache_size:
             return
@@ -264,7 +264,7 @@ class FingerprintManager:
         keep_count = int(self.max_cache_size * 0.8)  # keep 80%
         self._cache = dict(sorted_items[-keep_count:])
 
-    def _cleanup_processed(self):
+    def _cleanup_processed(self) -> None:
         """Cleanup expired processed records."""
         current_time = time.time()
         expired_keys = [
@@ -276,23 +276,34 @@ class FingerprintManager:
         for key in expired_keys:
             del self._processed[key]
 
-    def _load_cache(self):
+    def _load_cache(self) -> None:
         """Load cache data from file."""
         try:
             if not os.path.exists(self.cache_file):
                 return
 
             with open(self.cache_file, encoding="utf-8") as f:
-                cache_data = json.load(f)
+                raw_cache_data = json.load(f)
+            cache_data = dict(raw_cache_data) if isinstance(raw_cache_data, dict) else {}
 
             # Restore fingerprint cache
-            for path, fp_data in cache_data.get("fingerprints", {}).items():
+            raw_fingerprints = cache_data.get("fingerprints")
+            fingerprints = dict(raw_fingerprints) if isinstance(raw_fingerprints, dict) else {}
+            for path, fp_data in fingerprints.items():
+                if not isinstance(fp_data, dict):
+                    continue
                 fingerprint = FileFingerprint(**fp_data)
                 if self._is_cache_valid(fingerprint):
-                    self._cache[path] = fingerprint
+                    self._cache[str(path)] = fingerprint
 
             # Restore processed records
-            self._processed = cache_data.get("processed", {})
+            raw_processed = cache_data.get("processed")
+            processed = dict(raw_processed) if isinstance(raw_processed, dict) else {}
+            self._processed = {
+                str(key): float(value)
+                for key, value in processed.items()
+                if isinstance(value, (int, float))
+            }
 
             # Cleanup expired records
             self._cleanup_processed()

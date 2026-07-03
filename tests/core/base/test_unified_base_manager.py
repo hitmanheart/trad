@@ -9,6 +9,7 @@ Test core functionality of unified base manager:
 """
 
 import json
+import logging
 import os
 import tempfile
 import unittest
@@ -22,24 +23,39 @@ from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManage
 class ConcreteManager(UnifiedBaseManager):
     """Concrete manager implementation for testing abstract base class"""
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
+    def __init__(
+        self,
+        name: str | None = None,
+        manager_name: str | None = None,
+        config: dict[str, Any] | str | None = None,
+        config_manager: object | None = None,
+        logger: logging.Logger | None = None,
+        logger_name: str | None = None,
+        auto_initialize: bool = True,
+        **init_kwargs: object,
+    ) -> None:
         self.initialize_called = False
-        self.initialize_args = None
-        self.initialize_kwargs = None
-        self.init_args = None
-        self.init_kwargs = None
-        super().__init__(*args, **kwargs)
+        self.initialize_kwargs: dict[str, object] | None = None
+        self.init_kwargs: dict[str, object] | None = None
+        super().__init__(
+            name=name,
+            manager_name=manager_name,
+            config=config,
+            config_manager=config_manager,
+            logger=logger,
+            logger_name=logger_name,
+            auto_initialize=auto_initialize,
+            **init_kwargs,
+        )
 
     def _get_default_config(self) -> dict[str, Any]:
         """Implement abstract method: get default configuration"""
         return {"test_key": "test_value"}
 
-    def _initialize(self, *args: object, **kwargs: object) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """Implement abstract method"""
         self.initialize_called = True
-        self.initialize_args = args
         self.initialize_kwargs = kwargs
-        self.init_args = args
         self.init_kwargs = kwargs
 
 
@@ -60,7 +76,11 @@ class TestUnifiedBaseManager(unittest.TestCase):
     def setUp(self) -> None:
         """Set up before tests"""
         self.temp_dir = tempfile.mkdtemp()
-        self.test_config = {"key1": "value1", "key2": 42, "nested": {"key3": "value3"}}
+        self.test_config: dict[str, Any] = {
+            "key1": "value1",
+            "key2": 42,
+            "nested": {"key3": "value3"},
+        }
 
     def tearDown(self) -> None:
         """Clean up after tests"""
@@ -163,6 +183,8 @@ class TestUnifiedBaseManager(unittest.TestCase):
 
         # Verify parameter passing
         self.assertTrue(manager.initialize_called)
+        self.assertIsNotNone(manager.initialize_kwargs)
+        assert manager.initialize_kwargs is not None
         self.assertEqual(manager.initialize_kwargs["test_kwarg"], "test_kwarg_value")
 
     def test_config_property(self) -> None:
@@ -319,7 +341,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
 
         # Try to initialize again (by directly calling __init__)
         # Note: this usually shouldn't happen, but test protection mechanism
-        manager.__init__("test_manager", config={"new": "config"})
+        ConcreteManager.__init__(manager, "test_manager", config={"new": "config"})
 
         # Verify state hasn't changed (if protection mechanism exists)
         # This depends on specific implementation

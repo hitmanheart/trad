@@ -19,16 +19,20 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 from zservices.training.training_activity_runtime import list_active_training_tasks
 
 JsonDict = dict[str, object]
+JsonMapping = Mapping[str, object]
 
 _TERMINAL_STATUSES = {"finished", "failed", "blocked", "success", "completed"}
 
 
 def _fmt_eta(sec: object) -> str:
+    if not isinstance(sec, (str, bytes, bytearray, int, float)):
+        return "未知"
     try:
         s = int(sec)
     except (TypeError, ValueError, OverflowError):
@@ -45,14 +49,22 @@ def _fmt_eta(sec: object) -> str:
 
 
 def _safe_int(v: object, default: int) -> int:
+    if not isinstance(v, (str, bytes, bytearray, int, float)):
+        return default
     try:
         return int(v)
     except (TypeError, ValueError, OverflowError):
-        return int(default)
+        return default
 
 
-def _dict_or_empty(value: object) -> JsonDict:
+def _dict_or_empty(value: object) -> JsonMapping:
     return value if isinstance(value, dict) else {}
+
+
+def _str_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(x).strip() for x in value if str(x).strip()]
 
 
 def _auto_pick_path(run_id_contains: str) -> Path | None:
@@ -91,8 +103,8 @@ def _render_active_jobs(active_rows: list[JsonDict]) -> str:
     parts: list[str] = []
     for row in active_rows:
         job_key = str(row.get("job_key") or "").strip()
-        targets = [str(x).strip() for x in (row.get("targets") or []) if str(x).strip()]
-        active_traders = [str(x).strip() for x in (row.get("active_traders") or []) if str(x).strip()]
+        targets = _str_list(row.get("targets"))
+        active_traders = _str_list(row.get("active_traders"))
         fields = [f"job={job_key}"]
         if targets:
             fields.append(f"targets={','.join(targets)}")
@@ -102,7 +114,7 @@ def _render_active_jobs(active_rows: list[JsonDict]) -> str:
     return "; ".join(parts) if parts else "-"
 
 
-def _render_runtime_fact_prefix(*, obj: JsonDict, path: Path) -> str:
+def _render_runtime_fact_prefix(*, obj: JsonMapping, path: Path) -> str:
     active_rows = _list_active_rl_training_tasks()
     progress_path = str(path.as_posix())
     status = str(obj.get("status") or "").strip().lower()
@@ -119,7 +131,7 @@ def _render_runtime_fact_prefix(*, obj: JsonDict, path: Path) -> str:
     return f"事实判断=当前无活跃RL训练 progress_path={progress_path}"
 
 
-def _render_one(obj: JsonDict) -> str:
+def _render_one(obj: JsonMapping) -> str:
     status = obj.get("status")
     run_id = obj.get("run_id")
     tt = obj.get("trader_type")
@@ -152,7 +164,7 @@ def _render_one(obj: JsonDict) -> str:
     )
 
 
-def _render_with_runtime_context(*, obj: JsonDict, path: Path) -> str:
+def _render_with_runtime_context(*, obj: JsonMapping, path: Path) -> str:
     return f"{_render_runtime_fact_prefix(obj=obj, path=path)} {_render_one(obj)}"
 
 

@@ -13,7 +13,7 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 from share.types import DataType
 from config.path_manager import PathManager
@@ -53,6 +53,19 @@ SYMBOL_BASED_FILE_MERGE_EXCEPTIONS = (
 )
 DOWNLOAD_SINGLE_SYMBOL_EXCEPTIONS = DOWNLOAD_BEST_EFFORT_EXCEPTIONS
 INDEX_MINUTE_30M_TIME_GRID_VERSION = "cn_a_share_index_30m_v1"
+
+
+def _float_or_zero(value: object) -> float:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return 0.0
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _dict_or_empty(value: object) -> dict[str, object]:
+    return dict(value) if isinstance(value, dict) else {}
 
 
 class UnifiedDataDownloadCore(UnifiedManager):
@@ -810,7 +823,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         if new_norm.empty:
             return existing_norm
 
-        combined = pd.concat([existing_norm, new_norm], ignore_index=True, copy=False)
+        combined = pd.concat([existing_norm, new_norm], ignore_index=True)
         if "symbol" not in combined.columns:
             return new_norm
 
@@ -1004,10 +1017,11 @@ class UnifiedDataDownloadCore(UnifiedManager):
             raise ValueError(f"snapshot missing date column: {snapshot_date_col}")
 
         metadata_manager = getattr(self, "metadata_manager", None)
+        active_metadata_manager = metadata_manager if isinstance(metadata_manager, MetadataManager) else None
         metadata_index: dict[str, dict] = {}
-        if metadata_manager is not None:
+        if active_metadata_manager is not None:
             try:
-                metadata_index = metadata_manager.get_index_mapping(data_type)
+                metadata_index = active_metadata_manager.get_index_mapping(data_type)
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                 metadata_index = {}
 
@@ -1071,7 +1085,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         except (TypeError, ValueError):
                             existing_count = 0
                         file_size_kb = round(target_path.stat().st_size / 1024.0, 2) if target_path.exists() else 0.0
-                        metadata_manager.update_metadata(
+                        if active_metadata_manager is None:
+                            continue
+                        active_metadata_manager.update_metadata(
                             data_type=data_type,
                             key=str(sym),
                             file_path=target_rel_path,
@@ -1102,7 +1118,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 else:
                     existing = existing[s != dv]
 
-            combined = pd.concat([existing, grp], ignore_index=True, copy=False)
+            combined = pd.concat([existing, grp], ignore_index=True)
 
             # 列顺序：existing 优先，追加新列
             cols: list[str] = list(existing.columns)
@@ -1233,7 +1249,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             if not dfs:
                 continue
 
-            df_batch = pd.concat(dfs, ignore_index=True, copy=False)
+            df_batch = pd.concat(dfs, ignore_index=True)
             if df_batch.empty:
                 continue
 
@@ -1284,7 +1300,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     else:
                         existing = existing[~s.isin(batch_date_values)]
 
-                combined = pd.concat([existing, grp], ignore_index=True, copy=False)
+                combined = pd.concat([existing, grp], ignore_index=True)
 
                 # 列顺序：existing 优先，追加新列
                 cols: list[str] = list(existing.columns)
@@ -1349,6 +1365,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             start_date=None,
             end_date=None,
         )
+        extra_metadata = _dict_or_empty(payload.get("extra_metadata"))
         metadata_manager.update_metadata(
             data_type=data_type,
             key=str(key),
@@ -1356,9 +1373,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
             start_date=payload["start_date"],
             end_date=payload["end_date"],
             record_count=payload["record_count"],
-            file_size_kb=round(float(payload["file_size_kb"]), 2),
+            file_size_kb=round(_float_or_zero(payload.get("file_size_kb")), 2),
             downloaded=True,
-            **payload["extra_metadata"],
+            **extra_metadata,
         )
         return True
 
@@ -1845,6 +1862,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         try:
             # 1. 准备下载参数
+            start_date: str | None
+            end_date: str | None
             if data_type == DataType.INDEX_MINUTE_30M and date_range:
                 start_date = date_range[0].strftime("%Y-%m-%d 09:00:00")
                 end_date = date_range[1].strftime("%Y-%m-%d 16:00:00")
@@ -2067,7 +2086,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 date_col = candidate
                 break
 
-        combined = pd.concat([existing_df, new_df], ignore_index=True, copy=False)
+        combined = pd.concat([existing_df, new_df], ignore_index=True)
 
         # 尽量保持原有列顺序（existing 优先，追加 new 的新列）
         columns: list[str] = list(existing_df.columns)
@@ -2299,10 +2318,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
                             start_date=start_date,
                             end_date=end_date,
                         )
-                        extra_metadata = dict(payload.get("extra_metadata") or {})
+                        extra_metadata = _dict_or_empty(payload.get("extra_metadata"))
                         extra_metadata["note"] = "no_data_existing_local_file_preserved"
                         payload["extra_metadata"] = extra_metadata
-                        self._persist_metadata_update(downloaded=True, **payload)
+                        self._persist_metadata_payload(payload=payload, downloaded=True)
                         return
 
         self._persist_metadata_update(
@@ -2385,6 +2404,28 @@ class UnifiedDataDownloadCore(UnifiedManager):
         )
         self.metadata_manager.save(data_type)
 
+    def _persist_metadata_payload(self, *, payload: dict[str, object], downloaded: bool) -> None:
+        data_type = payload.get("data_type")
+        if not isinstance(data_type, DataType):
+            raise TypeError("metadata payload data_type must be DataType")
+        key = str(payload.get("key") or "")
+        file_path_obj = payload.get("file_path")
+        start_date_obj = payload.get("start_date")
+        end_date_obj = payload.get("end_date")
+        record_count_obj = payload.get("record_count")
+        extra_metadata = _dict_or_empty(payload.get("extra_metadata"))
+        self._persist_metadata_update(
+            data_type=data_type,
+            key=key,
+            file_path=str(file_path_obj) if file_path_obj is not None else None,
+            start_date=str(start_date_obj) if start_date_obj is not None else None,
+            end_date=str(end_date_obj) if end_date_obj is not None else None,
+            record_count=int(record_count_obj) if isinstance(record_count_obj, int) else 0,
+            file_size_kb=_float_or_zero(payload.get("file_size_kb")),
+            downloaded=downloaded,
+            extra_metadata=extra_metadata,
+        )
+
     def _update_snapshot_metadata(
         self,
         *,
@@ -2426,7 +2467,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             start_date=start_date,
             end_date=end_date,
         )
-        self._persist_metadata_update(downloaded=True, **payload)
+        self._persist_metadata_payload(payload=payload, downloaded=True)
 
     def _update_snapshot_metadata_from_file(
         self,
@@ -2503,10 +2544,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             start_date=start_date,
             end_date=end_date,
         )
-        self._persist_metadata_update(
-            downloaded=True,
-            **payload,
-        )
+        self._persist_metadata_payload(payload=payload, downloaded=True)
 
     def _get_subdir(self, data_type: DataType) -> str:
         """获取子目录名称"""

@@ -5,7 +5,9 @@ Independent OpenAI client without project dependencies
 
 import logging
 import time
-from typing import Any
+from collections.abc import Callable, Sequence
+from importlib import import_module
+from typing import Any, Protocol, cast
 
 from zinfra.config.secret_provider import get_secret_provider
 
@@ -17,6 +19,38 @@ GPT_CLIENT_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+class _OpenAIMessage(Protocol):
+    content: str | None
+
+
+class _OpenAIChoice(Protocol):
+    message: _OpenAIMessage
+
+
+class _OpenAIResponse(Protocol):
+    choices: Sequence[_OpenAIChoice]
+
+
+class _OpenAICompletions(Protocol):
+    def create(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, str]],
+        max_tokens: int,
+        temperature: float,
+        timeout: int,
+    ) -> _OpenAIResponse: ...
+
+
+class _OpenAIChat(Protocol):
+    completions: _OpenAICompletions
+
+
+class _OpenAIClient(Protocol):
+    chat: _OpenAIChat
 
 
 class LightweightGPTClient:
@@ -34,6 +68,7 @@ class LightweightGPTClient:
         self.timeout = 30
         self.max_retries = 3
         self.logger = logging.getLogger(__name__)
+        self.client: _OpenAIClient | None = None
 
         if not self.api_key:
             raise ValueError(
@@ -42,9 +77,9 @@ class LightweightGPTClient:
 
         # Try to import openai
         try:
-            import openai
-
-            self.client = openai.OpenAI(api_key=self.api_key)
+            openai_module = import_module("openai")
+            openai_factory = cast(Callable[..., _OpenAIClient], vars(openai_module)["OpenAI"])
+            self.client = openai_factory(api_key=self.api_key)
             self.openai_available = True
         except ImportError:
             self.logger.warning("OpenAI package not installed. AI features disabled.")
@@ -60,7 +95,7 @@ class LightweightGPTClient:
         Returns:
             Generated commit message
         """
-        if not self.openai_available:
+        if not self.openai_available or self.client is None:
             return self._fallback_commit_message(diff_content)
 
         try:
@@ -85,7 +120,9 @@ class LightweightGPTClient:
                         timeout=self.timeout,
                     )
 
-                    commit_message = response.choices[0].message.content.strip()
+                    commit_message = response.choices[0].message.content
+                    if not commit_message:
+                        return self._fallback_commit_message(diff_content)
                     return self._clean_commit_message(commit_message)
 
                 except GPT_CLIENT_RECOVERABLE_EXCEPTIONS as e:
@@ -97,6 +134,7 @@ class LightweightGPTClient:
         except GPT_CLIENT_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error("Failed to generate AI commit message: %s", e)
             return self._fallback_commit_message(diff_content)
+        return self._fallback_commit_message(diff_content)
 
     def _build_commit_prompt(self, diff_content: str, context: str | None = None) -> str:
         """Build prompt for commit message generation"""
@@ -150,28 +188,30 @@ Requirements:
 
     def analyze_changes(self, files: list[str]) -> dict[str, Any]:
         """Analyze changed files and provide insights"""
-        analysis = {
+        file_types: dict[str, int] = {}
+        change_categories: list[str] = []
+        analysis: dict[str, Any] = {
             "total_files": len(files),
-            "file_types": {},
-            "change_categories": [],
+            "file_types": file_types,
+            "change_categories": change_categories,
             "risk_level": "low",
         }
 
         # Analyze file types
         for file_path in files:
             ext = file_path.split(".")[-1] if "." in file_path else "no_ext"
-            analysis["file_types"][ext] = analysis["file_types"].get(ext, 0) + 1
+            file_types[ext] = file_types.get(ext, 0) + 1
 
         # Determine change categories
         if any("test" in f.lower() for f in files):
-            analysis["change_categories"].append("testing")
+            change_categories.append("testing")
         if any(f.endswith((".py", ".js", ".ts", ".java")) for f in files):
-            analysis["change_categories"].append("code")
+            change_categories.append("code")
         if any(f.lower().endswith((".md", ".txt", ".rst")) for f in files):
-            analysis["change_categories"].append("documentation")
+            change_categories.append("documentation")
         config_extensions = (".json", ".yaml", ".yml", ".toml")
         if any("config" in f.lower() or f.endswith(config_extensions) for f in files):
-            analysis["change_categories"].append("configuration")
+            change_categories.append("configuration")
 
         # Assess risk level
         if len(files) > 10:

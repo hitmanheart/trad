@@ -6,9 +6,12 @@
 
 import threading
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, overload
 
 from zinfra.base.factory_base import SingletonFactory
+
+if TYPE_CHECKING:
+    from config.unified_config_v2 import UnifiedConfigManagerV2
 
 
 class _ConfigManagerLike(Protocol):
@@ -16,12 +19,12 @@ class _ConfigManagerLike(Protocol):
 
 
 class _VisualizationServiceLike(Protocol):
-    def initialize(self) -> None: ...
+    def initialize(self) -> bool: ...
 
     def shutdown(self) -> None: ...
 
 
-def get_config_manager() -> _ConfigManagerLike:
+def get_config_manager() -> "UnifiedConfigManagerV2":
     """兼容性入口：获取全局配置管理器（供单测 patch）。"""
     from config.unified_config_v2 import config_manager as _config_manager
 
@@ -37,17 +40,33 @@ class _HybridGetInstance:
     说明：使用 descriptor 避免与 BaseFactory.get_instance(key, ...) 语义冲突。
     """
 
+    @overload
     def __get__(
         self,
-        obj: object | None,
-        objtype: type[object] | None = None,
-    ) -> Callable[[], object] | Callable[..., _VisualizationServiceLike]:
+        obj: None,
+        objtype: type["VisualizationServiceFactory"],
+    ) -> Callable[[], "VisualizationServiceFactory"]: ...
+
+    @overload
+    def __get__(
+        self,
+        obj: "VisualizationServiceFactory",
+        objtype: type["VisualizationServiceFactory"] | None = None,
+    ) -> Callable[..., _VisualizationServiceLike]: ...
+
+    def __get__(
+        self,
+        obj: "VisualizationServiceFactory | None",
+        objtype: type["VisualizationServiceFactory"] | None = None,
+    ) -> Callable[[], "VisualizationServiceFactory"] | Callable[..., _VisualizationServiceLike]:
         # class access: VisualizationServiceFactory.get_instance()
         if obj is None:
 
-            def _get_factory_singleton() -> object:
+            def _get_factory_singleton() -> "VisualizationServiceFactory":
                 cls = objtype
-                if getattr(cls, "_instance", None) is None:
+                if cls is None:
+                    raise TypeError("get_instance descriptor requires owner class")
+                if cls._instance is None:
                     cls._instance = cls()
                 return cls._instance
 
@@ -61,16 +80,14 @@ class _HybridGetInstance:
             **kwargs: object,
         ) -> _VisualizationServiceLike:
             factory = obj
-            if not isinstance(factory, VisualizationServiceFactory):
-                raise TypeError("get_instance descriptor bound to unexpected object")
-            return obj.get_or_create_service(
+            return factory.get_or_create_service(
                 config=config, config_manager=config_manager, **kwargs
             )
 
         return _get_service_instance
 
 
-class VisualizationServiceFactory(SingletonFactory):
+class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
     """可视化服务工厂类
 
     继承自SingletonFactory，提供可视化服务的单例工厂实现，支持：
@@ -78,6 +95,8 @@ class VisualizationServiceFactory(SingletonFactory):
     - 依赖注入管理
     - 服务生命周期管理
     """
+
+    _instance: ClassVar["VisualizationServiceFactory | None"] = None
 
     def __init__(self) -> None:
         """初始化可视化服务工厂
@@ -97,12 +116,12 @@ class VisualizationServiceFactory(SingletonFactory):
 
     def __new__(cls, *args: object, **kwargs: object) -> "VisualizationServiceFactory":
         # 工厂本身单例（测试契约期望 `VisualizationServiceFactory()` 返回同一实例）
-        if getattr(cls, "_instance", None) is None:
+        if cls._instance is None:
             cls._instance = super().__new__(cls)
         return cls._instance
 
     # 注意：这里用 descriptor 覆盖 BaseFactory.get_instance(key, ...) 的含义，满足历史契约测试
-    get_instance = _HybridGetInstance()
+    get_instance = _HybridGetInstance()  # type: ignore[assignment]
 
     def get_or_create_service(
         self,
@@ -149,7 +168,7 @@ class VisualizationServiceFactory(SingletonFactory):
             # 单测可能直接写入 `factory._service = None` 以强制重建：保持行为一致
             self._service_instance = None
 
-            cfg_manager = None
+            cfg_manager: _ConfigManagerLike | None = None
             try:
                 cfg_manager = get_config_manager()
             except (RuntimeError, TypeError, ValueError, AttributeError):
@@ -232,7 +251,7 @@ class VisualizationServiceFactory(SingletonFactory):
             # 创建服务实例
             service = VisualizationService(
                 config=merged_config,
-                config_manager=config_manager,
+                config_manager=cast("UnifiedConfigManagerV2 | None", config_manager),
                 **kwargs,
             )
 

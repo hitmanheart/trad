@@ -58,6 +58,10 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
         runtime_root / "candidate_symbols_by_trader.json",
         {"candidate_symbols_by_trader": {"stable": ["000001.SZ", "000002.SZ"]}},
     )
+    snapshot_root = runtime_root / "stock_selection_history"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    _write_json(snapshot_root / "2026-06-21_stock_selection_by_trader.json", {})
+    _write_json(snapshot_root / "2026-06-22_stock_selection_by_trader.json", {})
     _write_json(
         runtime_root / "trader_rl_incumbent_registry.json",
         {
@@ -175,7 +179,7 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
         secondary_acceptance_mode="holding_band_guard_v1",
         study_tag="rl_band",
         extra_metadata={"enable_sector_features": False, "enable_cyq_features": False},
-        as_of_date="2026-06-22",
+        as_of_date="",
     )
 
     recorded_meta = recorded_metadata[0]
@@ -183,6 +187,7 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     assert recorded_meta["disable_incumbent_resolution"] is True
     assert recorded_meta["disable_incumbent_continue"] is True
     assert recorded_meta["training_release_lane"] == "research_only"
+    assert recorded_meta["as_of_date"] == "2026-06-22"
 
     assert summary["status"] == "completed"
     assert summary["completed_trial_count"] == 2

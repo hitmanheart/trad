@@ -11,10 +11,29 @@ import logging
 import sys
 import types
 from pathlib import Path
+from typing import Protocol, cast
 
 import pytest
 
 from zservices.events.event_types import EventType
+
+
+class _DataUpdateNotifierModule(Protocol):
+    class DataUpdateNotifier:
+        def __init__(self, *, source: str) -> None: ...
+
+        def notify_data_updated(
+            self,
+            *,
+            data_type: str,
+            symbols: list[str],
+            trace_id: str,
+            metadata: dict[str, object],
+        ) -> None: ...
+
+
+class _EventPublisherModule(Protocol):
+    EventPublisher: type[object]
 
 
 def _load_data_update_notifier_module():
@@ -45,10 +64,10 @@ def test_notify_data_updated_logs_and_publishes(
             )
 
     fake_module = types.ModuleType("zservices.events.event_publisher")
-    fake_module.EventPublisher = _FakeEventPublisher
+    cast(_EventPublisherModule, fake_module).EventPublisher = _FakeEventPublisher
     monkeypatch.setitem(sys.modules, "zservices.events.event_publisher", fake_module)
 
-    notifier_mod = _load_data_update_notifier_module()
+    notifier_mod = cast(_DataUpdateNotifierModule, _load_data_update_notifier_module())
     notifier = notifier_mod.DataUpdateNotifier(source="unit-test")
 
     caplog.set_level(logging.INFO)

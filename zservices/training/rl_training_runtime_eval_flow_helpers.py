@@ -120,16 +120,31 @@ def _estimate_formal_reference_start_date(*, as_of_date: str, horizons: list[int
 
 def _resolve_formal_reference_account_snapshot_root(*, runtime_dir: Path, as_of_date: str) -> str:
     target_suffix = str(as_of_date or "").replace("-", "")
-    exact_path = runtime_dir / f"production_aligned_replay_runtime__research_current_incumbents_fair25d_{target_suffix}.json"
+    runtime_dirs: list[Path] = [runtime_dir]
+    for parent in runtime_dir.parents:
+        if parent.name == "runtime_data":
+            runtime_dirs.append(parent)
+            break
+    if Path("runtime_data") not in runtime_dirs:
+        runtime_dirs.append(Path("runtime_data"))
+
     candidate_paths: list[Path] = []
-    if exact_path.exists():
-        candidate_paths.append(exact_path)
-    candidate_paths.extend(
-        sorted(
-            runtime_dir.glob("production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json"),
-            reverse=True,
+    for candidate_runtime_dir in runtime_dirs:
+        exact_path = (
+            candidate_runtime_dir
+            / f"production_aligned_replay_runtime__research_current_incumbents_fair25d_{target_suffix}.json"
         )
-    )
+        if exact_path.exists():
+            candidate_paths.append(exact_path)
+    for candidate_runtime_dir in runtime_dirs:
+        candidate_paths.extend(
+            sorted(
+                candidate_runtime_dir.glob(
+                    "production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json"
+                ),
+                reverse=True,
+            )
+        )
     seen: set[str] = set()
     for candidate in candidate_paths:
         norm = str(candidate.as_posix())

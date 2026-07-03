@@ -32,7 +32,7 @@ def get_technical_indicators(
         indicators = ["sma", "ema", "macd", "rsi"]
 
     # 构建指标配置
-    indicator_configs = {}
+    indicator_configs: dict[str, dict[str, object]] = {}
     for indicator in indicators:
         if indicator == "sma":
             indicator_configs[indicator] = {"period": 20}

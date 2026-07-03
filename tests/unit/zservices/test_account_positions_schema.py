@@ -9,6 +9,16 @@ from __future__ import annotations
 import pytest
 
 
+def _dict_or_empty(value: object) -> dict[str, object]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _dict_list_or_empty(value: object) -> list[dict[str, object]]:
+    if not isinstance(value, list):
+        return []
+    return [dict(item) for item in value if isinstance(item, dict)]
+
+
 def test_portfolio_snapshot_reports_dict_positions_schema(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
@@ -115,9 +125,9 @@ def test_portfolio_snapshot_exposes_purchase_lots_in_position_details(monkeypatc
         },
     )
 
-    position_details = portfolio.get("position_details") if isinstance(portfolio.get("position_details"), dict) else {}
-    row = position_details.get("000001.SZ") if isinstance(position_details.get("000001.SZ"), dict) else {}
-    lots = row.get("purchase_lots") if isinstance(row.get("purchase_lots"), list) else []
+    position_details = _dict_or_empty(portfolio.get("position_details"))
+    row = _dict_or_empty(position_details.get("000001.SZ"))
+    lots = _dict_list_or_empty(row.get("purchase_lots"))
 
     assert diag["position_details_symbol_count"] == 1
     assert diag["purchase_lot_symbols_from_positions"] == ["000001.SZ"]

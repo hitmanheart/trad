@@ -15,10 +15,11 @@ import re
 import signal
 import subprocess
 import time
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, TypeVar, cast
 
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
 from tools.rl_formal_batch_runner import _ensure_allow_diagnostic_schedule_flag
@@ -84,6 +85,20 @@ _RECOVERABLE_JSON_EXCEPTIONS = (
     ValueError,
     json.JSONDecodeError,
 )
+_T = TypeVar("_T")
+_ReceiptStage = Literal["start", "finish", "exception"]
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return cast(dict[str, Any], value)
+    return {}
+
+
+def _as_list(value: object) -> list[Any]:
+    if isinstance(value, list):
+        return value
+    return []
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -101,11 +116,11 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _call_with_runtime_helper_patches(
-    runtime_func: Any,
+    runtime_func: Callable[..., _T],
     patches: dict[str, Any],
     *args: Any,
     **kwargs: Any,
-) -> Any:
+) -> _T:
     originals: dict[str, Any] = {}
     module_globals = globals()
     try:
@@ -253,7 +268,7 @@ def _build_high_budget_progress_update_context(
 
 def _publish_high_budget_progress_update_from_context(
     *,
-    publish_progress_update: Any,
+    publish_progress_update: Callable[..., dict[str, Any]],
     progress_context: dict[str, Any],
     status: str,
     current_pass_index: int | None = None,
@@ -293,7 +308,7 @@ def _publish_high_budget_progress_update_from_context(
 
 def _build_high_budget_progress_updater(
     *,
-    publish_progress_update: Any,
+    publish_progress_update: Callable[..., dict[str, Any]],
     progress_context: dict[str, Any],
 ) -> Any:
     def _update_progress(
@@ -332,7 +347,7 @@ def _build_high_budget_progress_updater(
 
 
 def _call_with_manifest_loader_patch(
-    runtime_func: Any,
+    runtime_func: Callable[..., dict[str, Any]],
     *args: Any,
     load_manifest_metadata_func: Any,
     **kwargs: Any,
@@ -372,11 +387,11 @@ def _build_paired_same_pool_diagnostic_run_update_with_manifest_loader(
 
 
 def _call_with_trader_report_runtime_patches(
-    runtime_func: Any,
+    runtime_func: Callable[..., _T],
     trader_report_runtime: dict[str, Any],
     *args: Any,
     **kwargs: Any,
-) -> Any:
+) -> _T:
     return _call_with_runtime_helper_patches(
         runtime_func,
         {
@@ -1003,13 +1018,13 @@ def _extract_turnover_cost_ratio(evalm: dict[str, Any]) -> float | None:
     direct = _coerce_float(evalm.get("turnover_cost_ratio"))
     if direct is not None:
         return direct
-    fees = evalm.get("cost_diagnostics") if isinstance(evalm.get("cost_diagnostics"), dict) else {}
-    fee_ratio = fees.get("estimated_fees_ratio_of_notional") if isinstance(fees.get("estimated_fees_ratio_of_notional"), dict) else {}
+    fees = _as_dict(evalm.get("cost_diagnostics"))
+    fee_ratio = _as_dict(fees.get("estimated_fees_ratio_of_notional"))
     return _coerce_float(fee_ratio.get("realistic_with_min_commission"))
 
 
 def _build_repeat_summary_digest(batch_node: dict[str, Any]) -> dict[str, Any]:
-    repeat_summary = batch_node.get("repeat_summary") if isinstance(batch_node.get("repeat_summary"), dict) else {}
+    repeat_summary = _as_dict(batch_node.get("repeat_summary"))
     if not repeat_summary:
         return {}
     return {
@@ -1043,11 +1058,7 @@ def _build_repeat_summary_digest(batch_node: dict[str, Any]) -> dict[str, Any]:
 
 
 def _extract_profitability_after_fee(evalm: dict[str, Any]) -> float | None:
-    profitability_after_fee = (
-        evalm.get("profitability_after_fee_estimate")
-        if isinstance(evalm.get("profitability_after_fee_estimate"), dict)
-        else {}
-    )
+    profitability_after_fee = _as_dict(evalm.get("profitability_after_fee_estimate"))
     return _coerce_float(profitability_after_fee.get("realistic_with_min_commission"))
 
 
@@ -1067,10 +1078,10 @@ def _load_monthly_return_summary_for_trader(
             obj = _read_json(path)
         except _RECOVERABLE_JSON_EXCEPTIONS:
             continue
-        results = obj.get("results") if isinstance(obj.get("results"), dict) else {}
-        node = results.get(result_key) if isinstance(results.get(result_key), dict) else {}
-        candidate = node.get("candidate") if isinstance(node.get("candidate"), dict) else {}
-        metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
+        results = _as_dict(obj.get("results"))
+        node = _as_dict(results.get(result_key))
+        candidate = _as_dict(node.get("candidate"))
+        metrics = _as_dict(candidate.get("metrics"))
         total_return = _coerce_float(metrics.get("total_return"))
         window_end = str(node.get("window_end") or obj.get("window_end") or "").strip()
         generated_at = str(obj.get("generated_at") or "")
@@ -1112,7 +1123,10 @@ def _estimate_high_budget_eta_from_child_task(
 ) -> float | None:
     child = dict(child_task or {})
     try:
-        child_eta = float(child.get("eta_seconds"))
+        eta_value = child.get("eta_seconds")
+        if eta_value is None:
+            return None
+        child_eta = float(eta_value)
     except _RECOVERABLE_NUMERIC_EXCEPTIONS:
         return None
     child_completed_units = max(0, min(int(child.get("completed_units") or 0), max(int(traders_per_pass), 1)))
@@ -1271,7 +1285,7 @@ def _build_high_budget_pass_completed_event_detail(
     non_continue_traders: list[str],
     pass_report: dict[str, Any],
 ) -> dict[str, Any]:
-    execution = pass_report.get("execution") if isinstance(pass_report.get("execution"), dict) else {}
+    execution = _as_dict(pass_report.get("execution"))
     return {
         "pass_index": int(pass_index),
         "all_self_bootstrap_continue": not bool(non_continue_traders),
@@ -1453,8 +1467,8 @@ def _build_training_vs_live_metric_summary(
 ) -> dict[str, Any]:
     by_trader: dict[str, Any] = {}
     for trader, node in dict(trader_reports or {}).items():
-        metrics = node.get("metrics") if isinstance(node.get("metrics"), dict) else {}
-        monthly = node.get("monthly_return_summary") if isinstance(node.get("monthly_return_summary"), dict) else {}
+        metrics = _as_dict(node.get("metrics"))
+        monthly = _as_dict(node.get("monthly_return_summary"))
         training_profitability_mean = _coerce_float(metrics.get("profitability_mean"))
         training_profitability_after_fee = _coerce_float(metrics.get("profitability_after_fee"))
         live_offline_eval_window_average_return_20d = _coerce_float(
@@ -1604,7 +1618,7 @@ def _build_high_budget_schedule(
             node["shadow_reset_enabled"] = False
         if request_purpose_value:
             node["request_purpose"] = request_purpose_value
-        override = continue_overrides.get(str(trader)) if isinstance(continue_overrides.get(str(trader)), dict) else {}
+        override = _as_dict(continue_overrides.get(str(trader)))
         if override:
             for key in [
                 "force_continue_artifact_id",
@@ -1737,7 +1751,7 @@ def _build_same_pool_paired_diagnostic_schedule(
         node["compare_baseline_source"] = "selection_reuse_control"
         if str(observation_schema_version or "").strip():
             node["observation_schema_version"] = str(observation_schema_version).strip()
-        override = continue_overrides.get(str(trader)) if isinstance(continue_overrides.get(str(trader)), dict) else {}
+        override = _as_dict(continue_overrides.get(str(trader)))
         for key in [
             "force_continue_artifact_id",
             "force_continue_manifest_path",
@@ -2179,7 +2193,7 @@ def _build_high_budget_terminal_summary_payload(
 
 
 def _rank_screening_candidate_report(node: dict[str, Any]) -> tuple[int, int, int, float, float, float, float]:
-    metrics = node.get("metrics") if isinstance(node.get("metrics"), dict) else {}
+    metrics = _as_dict(node.get("metrics"))
     profitability_after_fee = _coerce_float(metrics.get("profitability_after_fee"))
     profitability = _coerce_float(metrics.get("profitability_mean"))
     compare_score = _coerce_float(node.get("compare_score"))
@@ -2200,20 +2214,21 @@ def _select_screening_candidates_from_batch(
     traders: list[str],
     batch_obj: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    result_nodes = batch_obj.get("results_by_trader_type") if isinstance((batch_obj or {}).get("results_by_trader_type"), dict) else {}
+    batch = _as_dict(batch_obj)
+    result_nodes = _as_dict(batch.get("results_by_trader_type"))
     by_trader: dict[str, Any] = {}
     selected_reports: dict[str, dict[str, Any]] = {}
     selected_traders: list[str] = []
     for trader in traders:
-        trader_node = result_nodes.get(str(trader)) if isinstance(result_nodes.get(str(trader)), dict) else {}
-        repeat_results = trader_node.get("repeat_results") if isinstance(trader_node.get("repeat_results"), list) else []
+        trader_node = _as_dict(result_nodes.get(str(trader)))
+        repeat_results = _as_list(trader_node.get("repeat_results"))
         best_candidate: dict[str, Any] | None = None
         best_rank: tuple[int, int, int, float, float, float, float] | None = None
         candidates_seen = 0
         for repeat_item in repeat_results:
             if not isinstance(repeat_item, dict):
                 continue
-            result = repeat_item.get("result") if isinstance(repeat_item.get("result"), dict) else {}
+            result = _as_dict(repeat_item.get("result"))
             candidate = _shared_build_repeat_candidate_report_from_training_result(
                 trader_type=str(trader),
                 result=result,
@@ -2232,7 +2247,7 @@ def _select_screening_candidates_from_batch(
         if isinstance(best_candidate, dict):
             selected_reports[str(trader)] = dict(best_candidate)
             selected_traders.append(str(trader))
-            metrics = best_candidate.get("metrics") if isinstance(best_candidate.get("metrics"), dict) else {}
+            metrics = _as_dict(best_candidate.get("metrics"))
             by_trader[str(trader)] = {
                 "selected": True,
                 "run_id": str(best_candidate.get("run_id") or ""),
@@ -2323,7 +2338,7 @@ def _collect_market_env_cache_targets(*, schedule: dict[str, Any], traders: list
     index_symbols: list[str] = []
     lookback_days = 120
     for trader in list(traders or []):
-        node = schedule.get(str(trader)) if isinstance(schedule.get(str(trader)), dict) else {}
+        node = _as_dict(schedule.get(str(trader)))
         index_symbol = str(node.get("market_env_index_symbol") or "000001.SH").strip() or "000001.SH"
         if index_symbol not in index_symbols:
             index_symbols.append(index_symbol)
@@ -2345,7 +2360,7 @@ def _build_per_trader_min_profile_summary(
     pass_seed_stride: int,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     audit = _build_training_schedule_profile_audit(sched=sched, traders=traders)
-    by_trader_audit = audit.get("by_trader") if isinstance(audit.get("by_trader"), dict) else {}
+    by_trader_audit = _as_dict(audit.get("by_trader"))
     by_trader = {
         str(trader): dict(node.get("profile") or {})
         for trader, node in by_trader_audit.items()
@@ -2400,7 +2415,7 @@ def _build_search_reuse_diagnostics(*, pass_reports: list[dict[str, Any]]) -> di
     normalized_repeat_reports: list[dict[str, Any]] = []
     for node in list(pass_reports or []):
         item = dict(node or {})
-        signature = item.get("search_signature") if isinstance(item.get("search_signature"), dict) else {}
+        signature = _as_dict(item.get("search_signature"))
         signature0 = dict(signature)
         if "repeat_seed" not in signature0 and "pass_seed" in signature0:
             signature0["repeat_seed"] = signature0.get("pass_seed")
@@ -2437,7 +2452,7 @@ def _build_high_budget_pass_report_entry(
     non_continue_traders: list[str],
     max_parallel_traders: int,
 ) -> dict[str, Any]:
-    execution = batch_obj.get("execution") if isinstance(batch_obj.get("execution"), dict) else {}
+    execution = _as_dict(batch_obj.get("execution"))
     return {
         "pass_index": int(pass_index),
         "pass_seed": int(pass_seed),
@@ -2955,9 +2970,7 @@ def _build_screening_completion_summary_update(*, screening_selection: dict[str,
 
 
 def _build_screening_run_summary_update(*, screening_run: dict[str, Any]) -> dict[str, Any]:
-    screening_batch_obj = (
-        screening_run.get("batch_obj") if isinstance(screening_run.get("batch_obj"), dict) else {}
-    )
+    screening_batch_obj = _as_dict(screening_run.get("batch_obj"))
     return {
         "command": list(screening_run.get("command") or []),
         "inner_batch_result_path": str(screening_run.get("batch_result_path") or ""),
@@ -3330,13 +3343,13 @@ def _exit_invalid_screening_profile(*, report: dict[str, Any]) -> int:
 def _write_high_budget_receipt(
     *,
     receipt_id: str,
-    stage: str,
+    stage: _ReceiptStage,
     payload: dict[str, Any],
 ) -> None:
     best_effort_write_run_receipt(
         tool=_MANUAL_COMPAT_TOOL,
         kind=_MANUAL_COMPAT_KIND,
-        stage=str(stage),
+        stage=stage,
         receipt_id=str(receipt_id),
         payload=dict(payload),
     )
@@ -3479,21 +3492,18 @@ def _summarize_paired_same_pool_diagnostic_batch(
     compare_baseline_run_ids_by_trader: dict[str, str],
     reuse_selection_run_ids_by_trader: dict[str, str],
 ) -> dict[str, Any]:
-    result_nodes = batch_obj.get("results_by_trader_type") if isinstance((batch_obj or {}).get("results_by_trader_type"), dict) else {}
+    batch = _as_dict(batch_obj)
+    result_nodes = _as_dict(batch.get("results_by_trader_type"))
     by_trader: dict[str, Any] = {}
     completed_traders: list[str] = []
     for trader in traders:
-        node = result_nodes.get(str(trader)) if isinstance(result_nodes.get(str(trader)), dict) else {}
-        result = node.get("result") if isinstance(node.get("result"), dict) else {}
+        node = _as_dict(result_nodes.get(str(trader)))
+        result = _as_dict(node.get("result"))
         manifest_path = str(result.get("manifest_path") or "")
         manifest_meta = _load_manifest_metadata(manifest_path)
-        promotion = result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}
-        compare_summary = (
-            promotion.get("challenger_compare_summary")
-            if isinstance(promotion.get("challenger_compare_summary"), dict)
-            else {}
-        )
-        registry_gate = manifest_meta.get("registry_write_gate") if isinstance(manifest_meta.get("registry_write_gate"), dict) else {}
+        promotion = _as_dict(result.get("promotion_decision"))
+        compare_summary = _as_dict(promotion.get("challenger_compare_summary"))
+        registry_gate = _as_dict(manifest_meta.get("registry_write_gate"))
         by_trader[str(trader)] = {
             "status": str(node.get("status") or ""),
             "run_id": str(result.get("run_id") or ""),
@@ -3533,9 +3543,7 @@ def _build_paired_same_pool_diagnostic_run_update(
     compare_baseline_run_ids_by_trader: dict[str, str],
     reuse_selection_run_ids_by_trader: dict[str, str],
 ) -> dict[str, Any]:
-    diagnostic_batch_obj = (
-        diagnostic_run.get("batch_obj") if isinstance(diagnostic_run.get("batch_obj"), dict) else {}
-    )
+    diagnostic_batch_obj = _as_dict(diagnostic_run.get("batch_obj"))
     update: dict[str, Any] = {
         "command": list(diagnostic_run.get("command") or []),
         "inner_batch_result_path": str(diagnostic_run.get("batch_result_path") or ""),
@@ -3577,37 +3585,25 @@ def _build_trader_report(
     bootstrap_registry_after: dict[str, Any],
 ) -> dict[str, Any]:
     status = str(batch_node.get("status") or "")
-    result = batch_node.get("result") if isinstance(batch_node.get("result"), dict) else {}
-    promotion_decision = result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}
-    compare_summary = (
-        promotion_decision.get("challenger_compare_summary")
-        if isinstance(promotion_decision.get("challenger_compare_summary"), dict)
-        else {}
-    )
-    evidence_gate = result.get("evidence_gate") if isinstance(result.get("evidence_gate"), dict) else {}
+    result = _as_dict(batch_node.get("result"))
+    promotion_decision = _as_dict(result.get("promotion_decision"))
+    compare_summary = _as_dict(promotion_decision.get("challenger_compare_summary"))
+    evidence_gate = _as_dict(result.get("evidence_gate"))
     manifest_path = str(result.get("manifest_path") or "")
     manifest_meta = _load_manifest_metadata(manifest_path)
-    evalm = (result.get("metrics") or {}).get("eval") if isinstance(result.get("metrics"), dict) else {}
-    evalm = evalm if isinstance(evalm, dict) else {}
-    bootstrap_decision = (
-        result.get("bootstrap_incumbent_decision")
-        if isinstance(result.get("bootstrap_incumbent_decision"), dict)
-        else manifest_meta.get("bootstrap_incumbent_decision")
-        if isinstance(manifest_meta.get("bootstrap_incumbent_decision"), dict)
-        else {}
-    )
-    registry_write_gate = (
-        manifest_meta.get("registry_write_gate")
-        if isinstance(manifest_meta.get("registry_write_gate"), dict)
-        else {}
-    )
+    metrics = _as_dict(result.get("metrics"))
+    evalm = _as_dict(metrics.get("eval"))
+    bootstrap_decision = _as_dict(result.get("bootstrap_incumbent_decision"))
+    if not bootstrap_decision:
+        bootstrap_decision = _as_dict(manifest_meta.get("bootstrap_incumbent_decision"))
+    registry_write_gate = _as_dict(manifest_meta.get("registry_write_gate"))
 
     registry_before_artifact = _extract_registry_incumbent_artifact_id(registry_before, trader)
     registry_after_artifact = _extract_registry_incumbent_artifact_id(registry_after, trader)
     bootstrap_before_artifact = _extract_bootstrap_incumbent_artifact_id(bootstrap_registry_before, trader)
     bootstrap_after_artifact = _extract_bootstrap_incumbent_artifact_id(bootstrap_registry_after, trader)
-    quality_gate = (result.get("metrics") or {}).get("quality_gate") if isinstance((result.get("metrics") or {}).get("quality_gate"), dict) else {}
-    if not quality_gate and isinstance(compare_summary, dict):
+    quality_gate = _as_dict(metrics.get("quality_gate"))
+    if not quality_gate:
         quality_gate = {
             "passed": compare_summary.get("quality_gate_passed"),
         }
@@ -3714,9 +3710,9 @@ def _build_pass_trader_reports(
     batch_nodes: dict[str, dict[str, Any]] = {}
     inner_batches: list[dict[str, Any]] = []
     if isinstance(batch_obj, dict):
-        batch_result_nodes = batch_obj.get("results_by_trader_type") if isinstance(batch_obj.get("results_by_trader_type"), dict) else {}
+        batch_result_nodes = _as_dict(batch_obj.get("results_by_trader_type"))
         for trader in traders:
-            batch_nodes[str(trader)] = batch_result_nodes.get(str(trader)) if isinstance(batch_result_nodes.get(str(trader)), dict) else {}
+            batch_nodes[str(trader)] = _as_dict(batch_result_nodes.get(str(trader)))
         inner_batches.append(
             {
                 "traders": list(traders),
@@ -3724,16 +3720,18 @@ def _build_pass_trader_reports(
                 "inner_batch_result_path": str(batch_result_path.as_posix()) if isinstance(batch_result_path, Path) else "",
                 "returncode": int(returncode or 0),
                 "command": list(command or []),
-                "execution": dict(batch_obj.get("execution") or {}),
+                "execution": _as_dict(batch_obj.get("execution")),
             }
         )
     else:
         execution = execution if isinstance(execution, dict) else {}
         for trader in traders:
-            child_node = (execution.get("results_by_trader") or {}).get(str(trader)) or {}
+            results_by_trader = _as_dict(execution.get("results_by_trader"))
+            child_node = _as_dict(results_by_trader.get(str(trader)))
             batch_obj0, batch_result_path0 = _extract_child_batch_payload(child_node)
-            batch_result_nodes = batch_obj0.get("results_by_trader_type") if isinstance(batch_obj0.get("results_by_trader_type"), dict) else {}
-            batch_nodes[str(trader)] = batch_result_nodes.get(str(trader)) if isinstance(batch_result_nodes.get(str(trader)), dict) else {}
+            batch_obj0 = _as_dict(batch_obj0)
+            batch_result_nodes = _as_dict(batch_obj0.get("results_by_trader_type"))
+            batch_nodes[str(trader)] = _as_dict(batch_result_nodes.get(str(trader)))
             inner_batches.append(
                 {
                     "trader": str(trader),
@@ -3747,7 +3745,7 @@ def _build_pass_trader_reports(
     trader_reports = {
         trader: _build_trader_report(
             trader=trader,
-            batch_node=batch_nodes.get(trader) if isinstance(batch_nodes.get(trader), dict) else {},
+            batch_node=batch_nodes.get(trader) or {},
             registry_before=registry_before,
             registry_after=registry_after,
             bootstrap_registry_before=bootstrap_registry_before,

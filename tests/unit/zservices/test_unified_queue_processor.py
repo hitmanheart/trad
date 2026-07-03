@@ -15,6 +15,7 @@ import pytest
 
 from zservices.events.event_queue import EventQueue
 from zservices.events.event_types import EventType
+from zservices.events.events import Event
 from zservices.events.unified_queue_processor import UnifiedQueueProcessor
 
 
@@ -94,7 +95,7 @@ def test_queue_processor_lifecycle_methods_use_none_return_contract(
         wal_file_path=(tmp_path / "metadata_update.wal").as_posix(),
     )
 
-    def _processor(events: list[object], batch_id: str | None) -> None:
+    def _processor(events: list[Event], batch_id: str | None) -> None:
         assert events == []
         assert batch_id is None
 

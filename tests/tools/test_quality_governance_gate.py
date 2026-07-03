@@ -49,7 +49,7 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
     assert mypy["production_strict_island_count"] >= 66
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
-    assert mypy["production_true_strict_count"] == 482
+    assert mypy["production_true_strict_count"] == 626
     assert mypy["local_default_strict_module_count"] >= 3
     assert "share.contracts.*" in mypy["local_default_strict_modules"]
     assert "zservices.preflight.*" in mypy["local_default_strict_modules"]
@@ -65,12 +65,61 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
     assert "zinfra/config/secret_provider.py" in mypy["production_true_strict_files"]
     assert "zinfra/config/config_validator.py" in mypy["production_true_strict_files"]
     assert "zinfra/base/base_data_loader.py" in mypy["production_true_strict_files"]
+    assert "zinfra/base/enhanced_data_loader.py" in mypy["production_true_strict_files"]
+    assert "zinfra/base/factory_testing.py" in mypy["production_true_strict_files"]
+    assert "zinfra/config/data_source_helper.py" in mypy["production_true_strict_files"]
+    assert "zinfra/logging/log_config.py" in mypy["production_true_strict_files"]
+    assert "zinfra/persistence/catalog_service.py" in mypy["production_true_strict_files"]
     assert "zinfra/registry/service_registry.py" in mypy["production_true_strict_files"]
+    assert "zinfra/utils/process_lock.py" in mypy["production_true_strict_files"]
+    assert "zinfra/web_performance/smart_refresh_engine/__init__.py" in mypy["production_true_strict_files"]
     assert "config/unified_config_v2.py" in mypy["production_true_strict_files"]
     assert "config/config_utils.py" in mypy["production_true_strict_files"]
     assert "config/config_validator.py" in mypy["production_true_strict_files"]
     assert "config/config_validation/backtest_config_validator.py" in mypy["production_true_strict_files"]
+    assert "trad_data/cache_decorators.py" in mypy["production_true_strict_files"]
+    assert "trad_data/data_cache.py" in mypy["production_true_strict_files"]
+    assert "trad_data/data_interface.py" in mypy["production_true_strict_files"]
+    assert "trad_data/quality_report.py" in mypy["production_true_strict_files"]
+    assert "zservices/adapters/data_integrity_service_impl.py" in mypy["production_true_strict_files"]
+    assert "zservices/adapters/market_data_provider_impl.py" in mypy["production_true_strict_files"]
+    assert "zservices/ai/ai_role_manager.py" in mypy["production_true_strict_files"]
+    assert "zservices/data/core/metadata_manager.py" in mypy["production_true_strict_files"]
+    assert "zservices/data/core/gap_detector.py" in mypy["production_true_strict_files"]
+    assert "zservices/data/data_baseline_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/data/data_download_web_service_helpers.py" in mypy["production_true_strict_files"]
+    assert "zservices/data/error_status_handler.py" in mypy["production_true_strict_files"]
+    assert "zservices/data/stock_behavior_runtime.py" in mypy["production_true_strict_files"]
+    assert "zservices/data/unified_symbol_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/accounting/account_ledger.py" in mypy["production_true_strict_files"]
     assert "zservices/data/trad_data_asset_index/index_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/events/fingerprint_manager.py" in mypy["production_true_strict_files"]
+    assert "zservices/events/unified_queue_processor.py" in mypy["production_true_strict_files"]
+    assert "zservices/facade/service_registry_facade.py" in mypy["production_true_strict_files"]
+    assert "zservices/governance/service_base.py" in mypy["production_true_strict_files"]
+    assert "zservices/governance/service_factory.py" in mypy["production_true_strict_files"]
+    assert "zservices/interfaces/i_data_orchestrator.py" in mypy["production_true_strict_files"]
+    assert "zservices/interfaces/i_unified_service_registry.py" in mypy["production_true_strict_files"]
+    assert "zservices/sector/sector_feature_provider.py" in mypy["production_true_strict_files"]
+    assert "zservices/sector/sector_resonance_daily_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/sector/sector_validation_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/services/unified_service_registry.py" in mypy["production_true_strict_files"]
+    assert "zservices/services/background_service_manager.py" in mypy["production_true_strict_files"]
+    assert "zservices/services/stock_basic_info_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/settings.py" in mypy["production_true_strict_files"]
+    assert "zservices/utils/strategy_config_manager.py" in mypy["production_true_strict_files"]
+    assert "tools/checks/run_mutation_profile.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/build_cloud_review_payload.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/build_cognitive_asset_manifest.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/build_held_action_formal_candidate_evidence.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/build_raw_trader_plan_adapter_smoke.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/build_selection_score_saturation_diagnostics.py" in mypy[
+        "production_true_strict_files"
+    ]
+    assert "zcore/kernel/exceptions.py" in mypy["production_true_strict_files"]
+    assert "zcore/utils/random_utils.py" in mypy["production_true_strict_files"]
+    assert "zui/utils/router.py" in mypy["production_true_strict_files"]
     assert "zcore/evaluation/reward_factory.py" in mypy["production_true_strict_files"]
     assert "zcore/evaluation/reward_functions.py" in mypy["production_true_strict_files"]
     assert "zcore/evaluation/reward_registry.py" in mypy["production_true_strict_files"]
@@ -291,6 +340,30 @@ def test_quality_governance_report_marks_mypy_as_migration_gate() -> None:
     assert "zservices/training/stock_selection_quality_regime_slice_service.py" in mypy["production_true_strict_files"]
     assert "zservices/training/stock_selection_quality_weekly_rollup_service.py" in mypy["production_true_strict_files"]
     assert "zservices/training/style_fit_shadow_training_service.py" in mypy["production_true_strict_files"]
+    assert "news/__init__.py" in mypy["production_true_strict_files"]
+    assert "news/ab_testing/news_policy_ab_tester.py" in mypy["production_true_strict_files"]
+    assert "news/adaptive_news_weight_engine.py" in mypy["production_true_strict_files"]
+    assert "news/analyzers/__init__.py" in mypy["production_true_strict_files"]
+    assert "news/entity_relation_extractor.py" in mypy["production_true_strict_files"]
+    assert "news/analyzers/news_policy_analyzer.py" in mypy["production_true_strict_files"]
+    assert "news/feature_bus.py" in mypy["production_true_strict_files"]
+    assert "news/loaders/akshare_news_loader.py" in mypy["production_true_strict_files"]
+    assert "news/loaders/cls_xinhua_loader.py" in mypy["production_true_strict_files"]
+    assert "news/loaders/tushare_news_loader.py" in mypy["production_true_strict_files"]
+    assert "news/signal_fuser.py" in mypy["production_true_strict_files"]
+    assert "aicommit/commit_analyzer.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/read_market_env_shadow_training.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/check_rl_optuna_batch_readiness.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/cognitive_review_smoke.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/rebuild_trad_data_asset_index.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/show_pandera_alert_summary.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/show_rl_optuna_batch_progress.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/weekly_governance_review.py" in mypy["production_true_strict_files"]
+    assert "tools/run_production_aligned_replay.py" in mypy["production_true_strict_files"]
+    assert "tools/refresh_bayes_evidence_closure.py" in mypy["production_true_strict_files"]
+    assert "tools/build_stock_selection_quality_snapshot.py" in mypy["production_true_strict_files"]
+    assert "tools/train_stock_selection_lgbm_ranker_ssot_p0.py" in mypy["production_true_strict_files"]
+    assert "zui/models/catalog_ui_data_model.py" in mypy["production_true_strict_files"]
     assert mypy["ci_production_true_strict_command"] == mypy["production_true_strict_command"]
     production_modules = mypy["production_strict_island_modules"]
     assert isinstance(production_modules, list)
@@ -364,7 +437,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True
-    assert payload["mypy_production_true_strict_count"] == 482
+    assert payload["mypy_production_true_strict_count"] == 626
     assert payload["mypy_production_true_strict_in_ci"] is True
     assert payload["mutation_profile_count"] >= 4
     assert payload["logging_test_files"] > 0
@@ -412,6 +485,7 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "share/utils/runtime_parse_utils.py" in out
     assert "share/utils/stock_basic_snapshot.py" in out
     assert "share/utils/stock_selection_feature_builders.py" in out
+    assert "zcore/kernel/exceptions.py" in out
     assert "share/utils/stock_selection_feature_builders_archive.py" in out
     assert "share/utils/stock_selection_supervised_features.py" in out
     assert "share/utils/tradability_snapshot_loaders.py" in out
@@ -420,7 +494,12 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "share/validation/pandera_runtime.py" in out
     assert "zinfra/bootstrap_seed_policy.py" in out
     assert "zinfra/interfaces/i_data_download_service.py" in out
+    assert "zinfra/base/audit.py" in out
     assert "zinfra/di/container.py" in out
+    assert "zinfra/di/bootstrap.py" in out
+    assert "zinfra/persistence/validation_cache_manager.py" in out
+    assert "strategies/risk/risk_manager.py" in out
+    assert "zservices/data/download_status_manager.py" in out
     assert "zservices/preflight/asset_manifest/index_service.py" in out
     assert "zservices/preflight/context_hub_mongo/index_service.py" in out
     assert "zservices/preflight/coverage_readiness/index_service.py" in out
@@ -467,6 +546,11 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "zservices/preflight/cache_governance_inventory_service.py" in out
     assert "zservices/preflight/context_hub_manifest_service.py" in out
     assert "zservices/preflight/cognitive_asset_manifest_service.py" in out
+    assert "zservices/review/cloud_review_provider_config_service.py" in out
+    assert "zservices/facade/service_registry_facade.py" in out
+    assert "zservices/jobs/data_update_scheduler/task_request_inbox.py" in out
+    assert "zservices/jobs/data_update_scheduler/scheduler_task_registry.py" in out
+    assert "tools/diagnostics/show_capability_status.py" in out
     assert "share/tasks/task_scheduler.py" in out
     assert "share/utils/structure_intent_runtime_resolver.py" in out
     assert "share/utils/tradability_checks.py" in out
@@ -604,3 +688,5 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "zservices/market_env/validation_report_market_env_core.py" in out
     assert "zservices/market_env/validation_report_probability_confidence_migration_helpers.py" in out
     assert "zui/services/rl_research_data_service.py" in out
+    assert "zui/services/rl_training_data_service.py" in out
+    assert "zui/services/system_tools_data_service.py" in out

@@ -87,6 +87,7 @@ class TushareExplorer:
 
         self.all_apis = []
         self.exploration_results = {}
+        self.official_fields_df: pd.DataFrame | None
 
         # Load official field table
         if official_fields_path:

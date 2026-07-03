@@ -3,14 +3,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Protocol, SupportsFloat, cast
 
 import numpy as np
 import pandas as pd
 
-# 导入UnifiedTrainingEvaluator
 from share.interfaces import IMarketEnvJudge
-from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -45,12 +43,25 @@ def _normalize_market_probability_distribution(value: Any) -> dict[str, float]:
     return out
 
 
+class _StrategyEvaluatorLike(Protocol):
+    def evaluate_strategy(
+        self,
+        strategy_name: str,
+        market_data: pd.DataFrame,
+        config: dict[str, Any],
+    ) -> dict[str, Any]: ...
+
+
+def _scalar_float(value: object) -> float:
+    return float(cast(SupportsFloat, value))
+
+
 class StrategySelector:
     """策略选择器类"""
 
     def __init__(
         self,
-        evaluator: UnifiedTrainingEvaluator | None = None,
+        evaluator: _StrategyEvaluatorLike | None = None,
         market_judge: IMarketEnvJudge | None = None,
         evolutionary_framework: Any | None = None,
     ):
@@ -171,7 +182,7 @@ class StrategySelector:
         else:
             weights = inv_var / total
 
-        return weights.to_dict()
+        return {str(key): float(value) for key, value in weights.to_dict().items()}
 
     def should_rebalance(
         self, current_portfolio: dict[str, float], market_conditions: dict[str, Any]
@@ -230,7 +241,7 @@ class StrategySelector:
             diversification = 0.0
         else:
             upper = corr.where(np.triu(np.ones(corr.shape), k=1).astype(bool)).stack()
-            avg_corr = float(upper.mean()) if not upper.empty else 0.0
+            avg_corr = _scalar_float(upper.mean()) if not upper.empty else 0.0
             diversification = float(1.0 - max(min(avg_corr, 1.0), -1.0))
 
         return {
@@ -255,7 +266,7 @@ class StrategySelector:
             current = "unknown"
             prob = {"unknown": 1.0}
         else:
-            v = float(pd.to_numeric(vol, errors="coerce").mean())
+            v = _scalar_float(pd.to_numeric(vol, errors="coerce").mean())
             if v >= 0.03:
                 current = "high_volatility"
                 prob = {"high_volatility": 0.8, "low_volatility": 0.2}
@@ -285,7 +296,7 @@ class StrategySelector:
 
     def _require_dependencies(
         self,
-    ) -> tuple[UnifiedTrainingEvaluator, IMarketEnvJudge]:
+    ) -> tuple[_StrategyEvaluatorLike, IMarketEnvJudge]:
         """显式检查依赖，避免无依赖时静默降级。
 
         约束：
@@ -620,7 +631,7 @@ class StrategySelector:
 
 
 def create_strategy_selector(
-    evaluator: UnifiedTrainingEvaluator,
+    evaluator: _StrategyEvaluatorLike,
     market_judge: IMarketEnvJudge,
     evolutionary_framework: Any | None = None,
 ) -> StrategySelector:

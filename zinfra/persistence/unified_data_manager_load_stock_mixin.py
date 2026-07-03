@@ -33,11 +33,15 @@ def _normalize_yyyymmdd(value: str | None) -> str | None:
 class UnifiedDataManagerLoadStockMixin:
     if TYPE_CHECKING:
         base_path: str
-        data_loader: Any
+        data_loader: object | None
         logger: Any
         technical_indicators: Any
 
-        def _preprocess_data(self, data: object) -> object: ...
+        def _preprocess_data(self, data: pd.DataFrame) -> pd.DataFrame: ...
+
+    @staticmethod
+    def _as_dataframe(data: object) -> pd.DataFrame | None:
+        return data if isinstance(data, pd.DataFrame) else None
 
     def _generate_cache_key(
         self,
@@ -151,10 +155,13 @@ class UnifiedDataManagerLoadStockMixin:
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
+        frequency: str = "daily",
+        source: str | None = None,
         with_indicators: bool = False,
         indicator_configs: list[dict[str, Any]] | None = None,
         use_cache: bool = True,
         force_refresh: bool = False,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """加载股票数据
 
@@ -171,6 +178,9 @@ class UnifiedDataManagerLoadStockMixin:
             股票数据DataFrame，若无数据则返回None
 
         """
+        _ = frequency
+        _ = source
+        _ = kwargs
         try:
             data = None
 
@@ -193,36 +203,38 @@ class UnifiedDataManagerLoadStockMixin:
                 data = None
 
             # 回退到底层数据源
-            if data is None or getattr(data, "empty", False):
+            data_frame = self._as_dataframe(data)
+            if data_frame is None or data_frame.empty:
                 data = self._load_from_source(
                     symbol=symbol,
                     start_date=start_date,
                     end_date=end_date,
                     data_type="stock",
                 )
+                data_frame = self._as_dataframe(data)
 
-            if data is None or data.empty:
+            if data_frame is None or data_frame.empty:
                 self.logger.warning("股票数据为空, 跳过保存: %s", symbol)
                 return None
 
             # 数据预处理
-            data = self._preprocess_data(data)
+            data_frame = self._preprocess_data(data_frame)
 
             # 添加技术指标
             if with_indicators:
                 if indicator_configs:
                     # 使用指定的指标配置
-                    data = self.technical_indicators.calculate_indicators(
-                        data,
+                    data_frame = self.technical_indicators.calculate_indicators(
+                        data_frame,
                         indicator_configs,
                         symbol,
                         use_cache and not force_refresh,
                     )
                 else:
                     # 添加基础指标
-                    data = self.technical_indicators.add_basic_indicators(data)
+                    data_frame = self.technical_indicators.add_basic_indicators(data_frame)
 
-            return data
+            return data_frame
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error("加载股票数据失败 %s: %s", symbol, e)

@@ -66,6 +66,12 @@ def _patch_offline_eval_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+def _report_inputs(report: dict[str, Any]) -> dict[str, Any]:
+    inputs = report.get("inputs")
+    assert isinstance(inputs, dict)
+    return inputs
+
+
 def _build_plan_root(tmp_path: Path) -> Path:
     plan_root = tmp_path / "plans_root"
     for d in ["2026-01-01", "2026-01-02", "2026-01-03"]:
@@ -115,7 +121,7 @@ def test_offline_eval_pandera_warning_is_readonly(
         write=False,
     )
 
-    inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
+    inputs = _report_inputs(report)
     assert inputs["pandera_validation_strictness"] == "warning-only"
     assert str(inputs["pandera_readonly_alerts_path"]).replace("\\", "/").endswith("tmp/pandera_readonly_alerts.jsonl")
     assert "只读告警" in caplog.text

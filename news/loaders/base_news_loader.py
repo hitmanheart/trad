@@ -18,7 +18,7 @@ class BaseNewsLoader(ABC):
     提供统一的新闻数据获取方法和标准化的数据格式。
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化新闻加载器"""
         self.logger = logging.getLogger(self.__class__.__name__)
         self.source_name = "未知来源"
@@ -26,7 +26,7 @@ class BaseNewsLoader(ABC):
         self.category = "通用"
 
     @abstractmethod
-    def fetch_news_data(self, **kwargs) -> list[dict[str, Any]]:
+    def fetch_news_data(self, **kwargs: Any) -> list[dict[str, Any]]:
         """获取新闻数据的抽象方法
 
         Args:
@@ -94,7 +94,7 @@ class BaseNewsLoader(ABC):
             List[Dict[str, Any]]: 验证后的新闻数据列表
 
         """
-        validated_news = []
+        validated_news: list[dict[str, Any]] = []
 
         for news in news_list:
             try:

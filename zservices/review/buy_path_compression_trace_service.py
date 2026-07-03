@@ -38,6 +38,14 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _dict_value(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_value(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _resolve_readonly_formal_plan_path(plan_dir: Path) -> Path | None:
     return resolve_current_formal_team_plan_path(plan_dir)
 
@@ -46,13 +54,15 @@ def _f(value: object) -> float | None:
     try:
         if value is None:
             return None
-        return float(value)
+        if isinstance(value, (str, bytes, int, float)):
+            return float(value)
     except (TypeError, ValueError, OverflowError):
         return None
+    return None
 
 
 def _signal_rows_by_symbol(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    signals = _list_value(payload.get("signals"))
     out: dict[str, dict[str, Any]] = {}
     for row in signals:
         if not isinstance(row, dict):
@@ -65,12 +75,12 @@ def _signal_rows_by_symbol(payload: dict[str, Any]) -> dict[str, dict[str, Any]]
 
 
 def _rebalance_rows_by_symbol(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-    root = diag.get("rebalance_scheduler") if isinstance(diag.get("rebalance_scheduler"), dict) else {}
-    exec_diag = diag.get("executable_orders") if isinstance(diag.get("executable_orders"), dict) else {}
-    if not root and isinstance(exec_diag.get("rebalance_scheduler"), dict):
-        root = exec_diag.get("rebalance_scheduler")
-    per_symbol = root.get("per_symbol") if isinstance(root.get("per_symbol"), dict) else {}
+    diag = _dict_value(payload.get("diagnostics"))
+    root = _dict_value(diag.get("rebalance_scheduler"))
+    exec_diag = _dict_value(diag.get("executable_orders"))
+    if not root:
+        root = _dict_value(exec_diag.get("rebalance_scheduler"))
+    per_symbol = _dict_value(root.get("per_symbol"))
     out: dict[str, dict[str, Any]] = {}
     for symbol, row in per_symbol.items():
         if not isinstance(row, dict):
@@ -80,8 +90,8 @@ def _rebalance_rows_by_symbol(payload: dict[str, Any]) -> dict[str, dict[str, An
 
 
 def _orders_by_symbol(payload: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    trading_plan = payload.get("trading_plan") if isinstance(payload.get("trading_plan"), dict) else {}
-    orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+    trading_plan = _dict_value(payload.get("trading_plan"))
+    orders = _list_value(trading_plan.get("orders"))
     out: dict[str, list[dict[str, Any]]] = {}
     for row in orders:
         if not isinstance(row, dict):
@@ -266,7 +276,8 @@ def generate_buy_path_compression_trace(
 
     dominant_layer_counts: dict[str, int] = {}
     for row in rows:
-        layer = str(((row.get("compression_judgement") or {}).get("dominant_layer")) or "unknown")
+        compression_judgement = _dict_value(row.get("compression_judgement"))
+        layer = str(compression_judgement.get("dominant_layer") or "unknown")
         dominant_layer_counts[layer] = int(dominant_layer_counts.get(layer) or 0) + 1
 
     result["status"] = "ok"

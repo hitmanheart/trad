@@ -430,7 +430,7 @@ class CacheMonitor:
 
     def _collect_system_metrics(self) -> dict[str, Any]:
         """收集系统指标"""
-        metrics = {
+        metrics: dict[str, Any] = {
             "timestamp": time.time(),
             "total_caches": len(self._cache_stats),
             "monitoring_enabled": self._monitoring_enabled,

@@ -32,6 +32,6 @@ class IDataService(Protocol):
 class IDataValidationService(IDataService, Protocol):
     """数据验证服务协议"""
 
-    def validate_data(self, data_type: DataType, data_path: str, **kwargs) -> dict[str, Any]:
+    def validate_data(self, data_type: DataType, data_path: str, **kwargs: object) -> dict[str, Any]:
         """验证数据"""
         ...

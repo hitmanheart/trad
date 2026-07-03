@@ -33,21 +33,19 @@ class DataValidator:
         self.config = config
         self.is_enabled = config.get("enabled", False)
         self.report = DataQualityReport(data_type, config.get("report_config", {}))
+        self.missing_value_handler: MissingValueHandler | None = None
+        self.outlier_detector: OutlierDetector | None = None
 
         if not self.is_enabled:
             return
 
         mv_config = self.config.get("missing_values")
-        if mv_config and mv_config.get("enabled", False):
+        if isinstance(mv_config, dict) and mv_config.get("enabled", False):
             self.missing_value_handler = MissingValueHandler(mv_config)
-        else:
-            self.missing_value_handler = None
 
         od_config = self.config.get("outliers")
-        if od_config and od_config.get("enabled", False):
+        if isinstance(od_config, dict) and od_config.get("enabled", False):
             self.outlier_detector = OutlierDetector(od_config)
-        else:
-            self.outlier_detector = None
 
     def validate(self, df: pd.DataFrame, symbol: str) -> tuple[pd.DataFrame, DataQualityReport]:
         """Executes the full data validation workflow on the given DataFrame.

@@ -5,7 +5,7 @@ Test cache management interface definition and contract validation.
 
 from abc import ABC
 from datetime import timedelta
-from typing import TypeAlias
+from typing import Any, TypeAlias
 
 import pytest
 
@@ -24,7 +24,7 @@ class TestICacheManagerInterface:
 
         # Verify cannot instantiate directly
         with pytest.raises(TypeError):
-            ICacheManager()
+            ICacheManager.__call__()
 
     def test_interface_has_required_methods(self) -> None:
         """Test interface contains required abstract methods"""
@@ -137,10 +137,11 @@ class MockCacheManager(ICacheManager):
                 deleted += 1
         return deleted
 
-    def get_ttl(self, key: str) -> int | timedelta | None:
+    def get_ttl(self, key: str) -> int | None:
         if key not in self._cache:
             return None
-        return self._ttls.get(key, -1)  # -1 means never expires
+        ttl = self._ttls.get(key, -1)
+        return int(ttl.total_seconds()) if isinstance(ttl, timedelta) else int(ttl)
 
     def set_ttl(self, key: str, ttl: int | timedelta) -> bool:
         if key in self._cache:
@@ -210,7 +211,7 @@ class TestICacheManagerContract:
     def test_batch_operations(self, cache_manager: MockCacheManager) -> None:
         """Test batch operations"""
         # Batch set
-        data = {"key1": "value1", "key2": "value2", "key3": "value3"}
+        data: dict[str, Any] = {"key1": "value1", "key2": "value2", "key3": "value3"}
         assert cache_manager.set_many(data) is True
 
         # Batch get

@@ -1,11 +1,36 @@
 from __future__ import annotations
 
+import importlib
+from typing import Protocol, cast
+
+import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 try:
-    import talib as ta  # 可用则优先使用
+    _talib_module: object | None = importlib.import_module("talib")
 except ImportError:  # 运行环境缺失时降级到 pandas 实现
-    ta = None
+    _talib_module = None
+
+
+class _TalibLike(Protocol):
+    def MACD(
+        self,
+        real: npt.NDArray[np.float64],
+        *,
+        fastperiod: int,
+        slowperiod: int,
+        signalperiod: int,
+    ) -> tuple[
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+    ]: ...
+
+    def RSI(self, real: npt.NDArray[np.float64], *, timeperiod: int) -> npt.NDArray[np.float64]: ...
+
+
+ta = cast(_TalibLike | None, _talib_module)
 
 from zinfra.logging.log_config import get_logger
 
@@ -108,8 +133,9 @@ class FeatureCalculator:
         """MACD 指标，优先使用 TA-Lib，降级到 pandas 实现。"""
         close = df["close"].astype(float)
         if ta is not None:
+            close_values = cast(npt.NDArray[np.float64], close.to_numpy(dtype=np.float64))
             macd, macd_signal, macd_hist = ta.MACD(
-                close,
+                close_values,
                 fastperiod=fast,
                 slowperiod=slow,
                 signalperiod=signal,
@@ -131,7 +157,8 @@ class FeatureCalculator:
         """RSI 指标，优先使用 TA-Lib，降级到 pandas 实现。"""
         close = df["close"].astype(float)
         if ta is not None:
-            df["rsi"] = ta.RSI(close, timeperiod=period)
+            close_values = cast(npt.NDArray[np.float64], close.to_numpy(dtype=np.float64))
+            df["rsi"] = ta.RSI(close_values, timeperiod=period)
             return df
 
         delta = close.diff()

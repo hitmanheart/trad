@@ -28,6 +28,7 @@ from tools.optuna_research_runtime_helpers import (
     build_curriculum_alignment as _build_curriculum_alignment,
     load_trader_schedule_defaults as _load_trader_schedule_defaults,
 )
+from tools.rl_formal_batch_runner import run_trader_batches
 from tools.run_optuna_research_once import (
     _RESEARCH_COMPARE_ALIGNMENT_MODE,
     _RESEARCH_COMPARE_FAIRNESS_WINDOW_DAYS,
@@ -36,8 +37,8 @@ from tools.run_optuna_research_once import (
     _RESEARCH_COMPARE_ROLLING_RECENT_WINDOW_DAYS,
     _RESEARCH_COMPARE_ROLLING_WINDOW_DAYS,
     _RESEARCH_COMPARE_WINDOW_SAMPLING,
+    _resolve_research_as_of_date,
 )
-from tools.rl_formal_batch_runner import run_trader_batches
 
 _BATCH_MANIFEST_VERSION = "optuna_research_batch_manifest_v1"
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
@@ -67,6 +68,14 @@ def _normalize_path(path: Path) -> str:
 def _write_json(path: Path, payload: dict[str, Any] | list[Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _as_json_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_json_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def _build_last_pointer_payload(
@@ -269,7 +278,7 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
 
 
 def _resolve_param_target(config_payload: dict[str, Any], *, section: str) -> str:
-    section_targets = config_payload.get("section_targets") if isinstance(config_payload.get("section_targets"), dict) else {}
+    section_targets = _as_json_dict(config_payload.get("section_targets"))
     raw_target = str(section_targets.get(section) or "algo_overrides").strip().lower()
     return raw_target
 
@@ -285,8 +294,8 @@ def _resolve_allowed_keys_for_section(
         return list(allowed_keys)
     if list(allowed_keys) != ["learning_rate", "batch_size", "n_epochs"]:
         return list(allowed_keys)
-    param_space = config_payload.get("param_space") if isinstance(config_payload.get("param_space"), dict) else {}
-    section_payload = param_space.get(section) if isinstance(param_space.get(section), dict) else {}
+    param_space = _as_json_dict(config_payload.get("param_space"))
+    section_payload = _as_json_dict(param_space.get(section))
     out: list[str] = []
     for key in section_payload.keys():
         key_str = str(key)
@@ -336,7 +345,7 @@ def _resolve_effective_section_by_trader(
         if str(trader) and str(section_name)
     }
     normalized_traders = [str(trader) for trader in trader_types if str(trader)]
-    section_targets = config_payload.get("section_targets") if isinstance(config_payload.get("section_targets"), dict) else {}
+    section_targets = _as_json_dict(config_payload.get("section_targets"))
     available_sections = set(section_targets.keys())
     shared_mapping = dict(_TRADER_SPECIFIC_SECTION_DEFAULTS.get(str(section)) or {})
     effective: dict[str, str] = {}
@@ -440,11 +449,9 @@ def _extract_trader_run(
         stderr_path.write_text(stderr_text, encoding="utf-8")
 
     child_summary = _load_child_summary(stdout_text)
-    artifacts = child_summary.get("artifacts") if isinstance(child_summary.get("artifacts"), dict) else {}
-    best_trial = child_summary.get("best_trial") if isinstance(child_summary.get("best_trial"), dict) else {}
-    holding_alignment = (
-        best_trial.get("holding_alignment") if isinstance(best_trial.get("holding_alignment"), dict) else {}
-    )
+    artifacts = _as_json_dict(child_summary.get("artifacts"))
+    best_trial = _as_json_dict(child_summary.get("best_trial"))
+    holding_alignment = _as_json_dict(best_trial.get("holding_alignment"))
 
     return {
         "trader_type": str(trader_type),
@@ -456,9 +463,9 @@ def _extract_trader_run(
         "trials_path": str(artifacts.get("trials_path") or ""),
         "best_value": child_summary.get("best_value"),
         "param_target": str(child_summary.get("param_target") or ""),
-        "best_params": dict(child_summary.get("best_params") or {}),
-        "best_algo_overrides": dict(child_summary.get("best_algo_overrides") or {}),
-        "best_schedule_overrides": dict(child_summary.get("best_schedule_overrides") or {}),
+        "best_params": dict(_as_json_dict(child_summary.get("best_params"))),
+        "best_algo_overrides": dict(_as_json_dict(child_summary.get("best_algo_overrides"))),
+        "best_schedule_overrides": dict(_as_json_dict(child_summary.get("best_schedule_overrides"))),
         "selection_artifact_path": str(child_summary.get("selection_artifact_path") or ""),
         "selection_artifact_from_candidate_order": str(child_summary.get("selection_artifact_from_candidate_order") or ""),
         "objective_mode": str(child_summary.get("objective_mode") or ""),
@@ -468,9 +475,9 @@ def _extract_trader_run(
         "holding_alignment_status": str(holding_alignment.get("status") or ""),
         "holding_alignment_band": str(holding_alignment.get("primary_style_band") or ""),
         "best_trial_selection_reason": str(child_summary.get("best_trial_selection_reason") or ""),
-        "best_trial_failure_breakdown": dict(child_summary.get("best_trial_failure_breakdown") or {}),
-        "compare_contract": dict(child_summary.get("compare_contract") or {}),
-        "artifact_namespace": dict(child_summary.get("artifact_namespace") or {}),
+        "best_trial_failure_breakdown": dict(_as_json_dict(child_summary.get("best_trial_failure_breakdown"))),
+        "compare_contract": dict(_as_json_dict(child_summary.get("compare_contract"))),
+        "artifact_namespace": dict(_as_json_dict(child_summary.get("artifact_namespace"))),
         "completed_trial_count": int(child_summary.get("completed_trial_count") or 0),
         "failed_trial_count": int(child_summary.get("failed_trial_count") or 0),
         "stdout_path": _normalize_path(stdout_path),
@@ -519,11 +526,7 @@ def _summarize_best_trial_failure_breakdown(trader_runs: list[dict[str, Any]]) -
     by_trader: dict[str, dict[str, str]] = {}
     for item in list(trader_runs or []):
         trader_type = str(item.get("trader_type") or "").strip()
-        failure_breakdown = (
-            item.get("best_trial_failure_breakdown")
-            if isinstance(item.get("best_trial_failure_breakdown"), dict)
-            else {}
-        )
+        failure_breakdown = _as_json_dict(item.get("best_trial_failure_breakdown"))
         primary_reason = str(failure_breakdown.get("primary_reason") or "").strip()
         business_bucket = str(failure_breakdown.get("business_bucket") or "").strip()
         if trader_type:
@@ -697,7 +700,7 @@ def _build_running_batch_payload(
         compare_baseline_as_of_date=str(compare_baseline_as_of_date or ""),
         compare_baseline_source=str(compare_baseline_source or ""),
     )
-    payload = {
+    payload: dict[str, Any] = {
         "schema_version": _BATCH_MANIFEST_VERSION,
         "status": "running",
         "generated_at_utc": _utc_now_iso(),
@@ -791,7 +794,9 @@ def _build_running_batch_payload(
         ],
     }
     if str(curriculum_alignment.get("status") or "") != "aligned":
-        payload["notes"].append("curriculum_diverged_from_base_schedule")
+        notes = _as_json_list(payload.get("notes"))
+        notes.append("curriculum_diverged_from_base_schedule")
+        payload["notes"] = notes
     return payload
 
 
@@ -857,7 +862,10 @@ def run_optuna_research_batch(
     normalized_compare_baseline_manifest_path = str(compare_baseline_manifest_path or "").strip()
     normalized_compare_baseline_as_of_date = str(compare_baseline_as_of_date or "").strip()
     normalized_compare_baseline_source = str(compare_baseline_source or "").strip()
-    normalized_as_of_date = str(as_of_date or "").strip()
+    normalized_as_of_date = _resolve_research_as_of_date(
+        requested_as_of_date=str(as_of_date or "").strip(),
+        base_runtime_root=base_runtime_root,
+    )
     normalized_selection_artifact_path_by_trader = {
         str(trader): str(path_text)
         for trader, path_text in dict(selection_artifact_path_by_trader or {}).items()
@@ -1035,8 +1043,8 @@ def run_optuna_research_batch(
         "window_days": int(window_days),
         "window_size": int(window_size),
         "as_of_date": str(normalized_as_of_date),
-        "curriculum_alignment": dict(running_summary.get("curriculum_alignment") or {}),
-        "compare_contract": dict(running_summary.get("compare_contract") or {}),
+        "curriculum_alignment": dict(_as_json_dict(running_summary.get("curriculum_alignment"))),
+        "compare_contract": dict(_as_json_dict(running_summary.get("compare_contract"))),
         "candidate_file": str(normalized_candidate_file),
         "candidate_file_by_trader": dict(normalized_candidate_file_by_trader),
         "selection_artifact_path": str(normalized_selection_artifact_path),
@@ -1049,7 +1057,7 @@ def run_optuna_research_batch(
         "n_trials_requested": int(n_trials),
         "completed_trader_count": 0,
         "failed_trader_count": 0,
-        "artifact_namespace": dict(running_summary.get("artifact_namespace") or {}),
+        "artifact_namespace": dict(_as_json_dict(running_summary.get("artifact_namespace"))),
         "summary_path": _normalize_path(summary_path),
         "history_path": _normalize_path(history_path),
         "last_path": _normalize_path(last_path),
@@ -1062,8 +1070,11 @@ def run_optuna_research_batch(
             "child_runs_force_skip_last_pointer",
         ],
     }
-    if str(((running_summary.get("curriculum_alignment") or {}).get("status")) or "") != "aligned":
-        running_manifest["notes"].append("curriculum_diverged_from_base_schedule")
+    running_curriculum_alignment = _as_json_dict(running_summary.get("curriculum_alignment"))
+    if str(running_curriculum_alignment.get("status") or "") != "aligned":
+        running_manifest_notes = _as_json_list(running_manifest.get("notes"))
+        running_manifest_notes.append("curriculum_diverged_from_base_schedule")
+        running_manifest["notes"] = running_manifest_notes
     _write_json(summary_path, running_summary)
     _write_json(manifest_path, running_manifest)
     _write_json(report_summary_path, running_summary)
@@ -1210,13 +1221,17 @@ def run_optuna_research_batch(
         aborted_summary["generated_at_utc"] = _utc_now_iso()
         aborted_summary["challenger_allowed"] = False
         aborted_summary["abort_reason"] = str(normalized_abort_reason or "")
-        notes = [str(item or "").strip() for item in list(aborted_summary.get("notes") or []) if str(item or "").strip()]
-        if normalized_abort_reason and normalized_abort_reason not in notes:
-            notes.append(normalized_abort_reason)
-        if "do_not_run_challenger" not in notes:
-            notes.append("do_not_run_challenger")
-        aborted_summary["notes"] = notes
-        batch_execution_node = dict(aborted_summary.get("batch_execution") or {})
+        aborted_notes = [
+            str(item or "").strip()
+            for item in _as_json_list(aborted_summary.get("notes"))
+            if str(item or "").strip()
+        ]
+        if normalized_abort_reason and normalized_abort_reason not in aborted_notes:
+            aborted_notes.append(normalized_abort_reason)
+        if "do_not_run_challenger" not in aborted_notes:
+            aborted_notes.append("do_not_run_challenger")
+        aborted_summary["notes"] = aborted_notes
+        batch_execution_node = dict(_as_json_dict(aborted_summary.get("batch_execution")))
         batch_execution_node["stopped_early"] = True
         batch_execution_node["stopped_at_utc"] = str(aborted_summary["generated_at_utc"])
         batch_execution_node["stopped_reason"] = str(normalized_abort_reason or "signal_stop")
@@ -1225,7 +1240,11 @@ def run_optuna_research_batch(
         aborted_manifest["status"] = abort_status
         aborted_manifest["generated_at_utc"] = str(aborted_summary["generated_at_utc"])
         aborted_manifest["abort_reason"] = str(normalized_abort_reason or "")
-        manifest_notes = [str(item or "").strip() for item in list(aborted_manifest.get("notes") or []) if str(item or "").strip()]
+        manifest_notes = [
+            str(item or "").strip()
+            for item in _as_json_list(aborted_manifest.get("notes"))
+            if str(item or "").strip()
+        ]
         if "aborted_by_signal" not in manifest_notes:
             manifest_notes.append("aborted_by_signal")
         aborted_manifest["notes"] = manifest_notes
@@ -1235,9 +1254,7 @@ def run_optuna_research_batch(
         _write_json(report_summary_path, aborted_summary)
         return aborted_summary
 
-    results_by_trader = (
-        batch_execution.get("results_by_trader") if isinstance(batch_execution.get("results_by_trader"), dict) else {}
-    )
+    results_by_trader = _as_json_dict(batch_execution.get("results_by_trader"))
     trader_runs: list[dict[str, Any]] = []
     for trader in normalized_traders:
         result = dict(results_by_trader.get(trader) or {})
@@ -1297,7 +1314,7 @@ def run_optuna_research_batch(
     if str(curriculum_alignment.get("status") or "") != "aligned":
         notes.append("curriculum_diverged_from_base_schedule")
 
-    summary = {
+    summary: dict[str, Any] = {
         "schema_version": _BATCH_MANIFEST_VERSION,
         "status": status,
         "generated_at_utc": _utc_now_iso(),
@@ -1326,6 +1343,7 @@ def run_optuna_research_batch(
         "schedule_mode": str(schedule_mode),
         "window_days": int(window_days),
         "window_size": int(window_size),
+        "as_of_date": str(normalized_as_of_date),
         "curriculum_alignment": dict(curriculum_alignment),
         "compare_contract": _build_batch_compare_contract(
             as_of_date=str(normalized_as_of_date),
@@ -1381,11 +1399,11 @@ def run_optuna_research_batch(
         "best_trial_failure_breakdown_summary": best_trial_failure_breakdown_summary,
         "batch_execution": {
             "wave_count": int(batch_execution.get("wave_count") or 0),
-            "waves": list(batch_execution.get("waves") or []),
+            "waves": list(_as_json_list(batch_execution.get("waves"))),
             "wall_seconds": float(batch_execution.get("wall_seconds") or 0.0),
             "clean_after": bool(batch_execution.get("clean_after")),
-            "preflight_before": list(batch_execution.get("preflight_before") or []),
-            "preflight_after": list(batch_execution.get("preflight_after") or []),
+            "preflight_before": list(_as_json_list(batch_execution.get("preflight_before"))),
+            "preflight_after": list(_as_json_list(batch_execution.get("preflight_after"))),
         },
         "artifacts": {
             "experiment_root": _normalize_path(experiment_root),
@@ -1409,11 +1427,14 @@ def run_optuna_research_batch(
                 require_batch_completed=True,
             )
             export_artifacts = write_algo_overrides_export(export_payload=export_payload, output_root=experiment_root)
-            summary["artifacts"]["algo_overrides_path"] = str(export_artifacts.get("algo_overrides_path") or "")
-            summary["artifacts"]["algo_overrides_report_path"] = str(export_artifacts.get("report_path") or "")
+            summary_artifacts = _as_json_dict(summary.get("artifacts"))
+            summary_artifacts["algo_overrides_path"] = str(export_artifacts.get("algo_overrides_path") or "")
+            summary_artifacts["algo_overrides_report_path"] = str(export_artifacts.get("report_path") or "")
+            summary["artifacts"] = summary_artifacts
         except ValueError as exc:
             summary["algo_overrides_export_error"] = str(exc)
 
+    summary_artifacts = _as_json_dict(summary.get("artifacts"))
     manifest = {
         "schema_version": _BATCH_MANIFEST_VERSION,
         "status": status,
@@ -1425,15 +1446,16 @@ def run_optuna_research_batch(
         "study_tag": str(normalized_study_tag),
         "trader_types": list(normalized_traders),
         "requested_max_parallel_traders": int(max_parallel_traders),
-        "effective_max_parallel_traders": int(summary["effective_max_parallel_traders"]),
+        "effective_max_parallel_traders": int(summary.get("effective_max_parallel_traders") or 1),
         "objective_mode": str(objective_mode),
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
         "objective_mode_by_trader": dict(effective_objective_mode_by_trader),
         "secondary_acceptance_mode_by_trader": dict(effective_secondary_acceptance_mode_by_trader),
         "window_days": int(window_days),
         "window_size": int(window_size),
+        "as_of_date": str(normalized_as_of_date),
         "curriculum_alignment": dict(curriculum_alignment),
-        "compare_contract": dict(summary.get("compare_contract") or {}),
+        "compare_contract": dict(_as_json_dict(summary.get("compare_contract"))),
         "param_section": str(section),
         "param_section_by_trader": dict(trader_section_by_trader),
         "param_section_resolution": dict(param_section_resolution),
@@ -1453,16 +1475,16 @@ def run_optuna_research_batch(
         "completed_trader_count": int(len(completed_runs)),
         "failed_trader_count": int(len(failed_runs)),
         "challenger_allowed": bool(challenger_allowed),
-        "artifact_namespace": dict(summary.get("artifact_namespace") or {}),
-        "aggregate": dict(summary.get("aggregate") or {}),
-        "best_trial_failure_breakdown_summary": dict(summary.get("best_trial_failure_breakdown_summary") or {}),
+        "artifact_namespace": dict(_as_json_dict(summary.get("artifact_namespace"))),
+        "aggregate": dict(_as_json_dict(summary.get("aggregate"))),
+        "best_trial_failure_breakdown_summary": dict(_as_json_dict(summary.get("best_trial_failure_breakdown_summary"))),
         "summary_path": _normalize_path(summary_path),
         "history_path": _normalize_path(history_path),
         "last_path": _normalize_path(last_path),
         "last_completed_path": _normalize_path(last_completed_path),
         "report_summary_path": _normalize_path(report_summary_path),
-        "algo_overrides_path": str((summary.get("artifacts") or {}).get("algo_overrides_path") or ""),
-        "algo_overrides_report_path": str((summary.get("artifacts") or {}).get("algo_overrides_report_path") or ""),
+        "algo_overrides_path": str(summary_artifacts.get("algo_overrides_path") or ""),
+        "algo_overrides_report_path": str(summary_artifacts.get("algo_overrides_report_path") or ""),
         "notes": list(notes),
     }
 

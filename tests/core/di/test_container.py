@@ -12,6 +12,16 @@ from zinfra.di.container import (
 )
 
 
+class CircularServiceA:
+    def __init__(self, service_b: "CircularServiceB"):
+        self.service_b = service_b
+
+
+class CircularServiceB:
+    def __init__(self, service_a: CircularServiceA):
+        self.service_a = service_a
+
+
 class TestContainer:
     """Container tests"""
 
@@ -211,25 +221,13 @@ class TestContainer:
     def test_circular_dependency_detection(self) -> None:
         """Test circular dependency detection"""
 
-        # Define mutually dependent service classes
-        class ServiceB:
-            pass
-
-        class ServiceA:
-            def __init__(self, service_b: ServiceB):
-                self.service_b = service_b
-
-        class ServiceB:
-            def __init__(self, service_a: ServiceA):
-                self.service_a = service_a
-
         # Register services
-        self.container.register(ServiceA, ServiceA)
-        self.container.register(ServiceB, ServiceB)
+        self.container.register(CircularServiceA, CircularServiceA)
+        self.container.register(CircularServiceB, CircularServiceB)
 
         # Verify circular dependency detection
         with pytest.raises(CircularDependencyError):
-            self.container.resolve(ServiceA)
+            self.container.resolve(CircularServiceA)
 
     def test_dependency_resolution_error(self) -> None:
         """Test dependency resolution error"""
@@ -277,7 +275,11 @@ class TestContainer:
 
         # Test invalid scope
         with pytest.raises(ValueError):
-            self.container.register(TestService, TestService, scope="invalid_scope")
+            self.container.register(
+                TestService,
+                TestService,
+                scope=LifecycleScope("invalid_scope"),
+            )
 
     def test_factory_resolution(self) -> None:
         """Test factory resolution"""

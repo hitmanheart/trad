@@ -10,8 +10,19 @@ import importlib.util
 import json
 from pathlib import Path
 from types import ModuleType
+from typing import Protocol, cast
 
 from _pytest.capture import CaptureFixture
+
+
+class _TradingDayGapFn(Protocol):
+    def __call__(self, start_day: str, end_day: str) -> int: ...
+
+    def cache_clear(self) -> None: ...
+
+
+class _AttributionModule(Protocol):
+    _trading_day_gap: _TradingDayGapFn
 
 
 def _load_module() -> ModuleType:
@@ -109,11 +120,12 @@ def test_generate_light_formal_vs_raw_compare_attribution_builds_reason_and_carr
         },
     )
 
-    module._trading_day_gap.cache_clear()
-    module._trading_day_gap = lambda start_day, end_day: {  # type: ignore[assignment]
+    typed_module = cast(_AttributionModule, module)
+    typed_module._trading_day_gap.cache_clear()
+    typed_module._trading_day_gap = cast(_TradingDayGapFn, lambda start_day, end_day: {
         ("2026-05-27", "2026-06-02"): 4,
         ("2026-06-02", "2026-06-02"): 0,
-    }.get((start_day, end_day), 0)
+    }.get((start_day, end_day), 0))
 
     out = module.generate_light_formal_vs_raw_compare_attribution(
         compare_last_path=compare_last,

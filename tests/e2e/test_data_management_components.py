@@ -35,7 +35,7 @@ class TestDataManagementComponentsE2E:
         """Preparation before tests"""
         _set_seed(42)  # Fix random seed
 
-    def create_mock_services(self) -> dict[str, MagicMock]:
+    def create_mock_services(self) -> dict[str, object]:
         """Create mock services"""
         return {
             "data_adapter": MagicMock(),
@@ -46,7 +46,7 @@ class TestDataManagementComponentsE2E:
             "logger": MagicMock(),
         }
 
-    def create_render_context(self, services: dict[str, MagicMock]) -> RenderContext:
+    def create_render_context(self, services: dict[str, object]) -> RenderContext:
         """Create render context"""
         return RenderContext(
             page_name="data_management",

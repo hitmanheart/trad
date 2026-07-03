@@ -22,6 +22,8 @@ def _safe_float(x: object) -> float | None:
     try:
         if x is None:
             return None
+        if not isinstance(x, (str, bytes, bytearray, int, float)):
+            return None
         v = float(x)
         if not math.isfinite(v):
             return None

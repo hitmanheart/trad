@@ -9,15 +9,22 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
-from typing import Any
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from typing import SupportsFloat, SupportsIndex, SupportsInt, TypeAlias, cast
 
+import numpy as np
 import pandas as pd
 
 from zservices.data.stock_behavior_runtime import (
     STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS,
     load_stock_behavior_daily_frame,
 )
+
+FloatLikeValue: TypeAlias = str | bytes | SupportsFloat | SupportsIndex
+IntLikeValue: TypeAlias = str | bytes | bytearray | SupportsInt | SupportsIndex
 
 
 def _normalize_yyyymmdd(value: str | None) -> str | None:
@@ -29,6 +36,95 @@ def _normalize_yyyymmdd(value: str | None) -> str | None:
     if len(s) == 8 and s.isdigit():
         return s
     return None
+
+
+def _is_supported_scalar(value: object) -> bool:
+    if (
+        value is None
+        or isinstance(
+            value,
+            (
+                str,
+                bytes,
+                int,
+                float,
+                date,
+                datetime,
+                time,
+                timedelta,
+                Decimal,
+                complex,
+                np.generic,
+                type(pd.NaT),
+            ),
+        )
+    ):
+        return True
+    return False
+
+
+def _is_missing_scalar(value: object) -> bool:
+    if value is None or value is pd.NaT or value is pd.NA:
+        return True
+    if not _is_supported_scalar(value):
+        return True
+    if isinstance(value, float):
+        return math.isnan(value)
+    if isinstance(value, np.floating):
+        return bool(np.isnan(value))
+    if isinstance(value, Decimal):
+        return value.is_nan()
+    return False
+
+
+def _as_float_like(value: object) -> FloatLikeValue | None:
+    if isinstance(value, str | bytes | SupportsFloat | SupportsIndex):
+        return value
+    return None
+
+
+def _optional_float(value: object) -> float | None:
+    if _is_missing_scalar(value):
+        return None
+    float_like = _as_float_like(value)
+    if float_like is None:
+        return None
+    try:
+        return float(float_like)
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_int_like(value: object) -> IntLikeValue | None:
+    if isinstance(value, str | bytes | bytearray | SupportsInt | SupportsIndex):
+        return value
+    return None
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    if _is_missing_scalar(value):
+        return default
+    int_like = _as_int_like(value)
+    if int_like is None:
+        return default
+    try:
+        return int(int_like)
+    except (TypeError, ValueError):
+        return default
+
+
+def _string_or_default(value: object, default: str = "") -> str:
+    if _is_missing_scalar(value):
+        return default
+    text = str(value).strip()
+    return text or default
+
+
+def _series_to_str_dict(row: pd.Series) -> dict[str, object]:
+    raw = row.to_dict()
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): value for key, value in raw.items()}
 
 
 @dataclass(frozen=True)
@@ -50,6 +146,28 @@ class StockBehaviorFeatures:
     quiet_pullback_quality: float | None = None
     ready_flag: int = 0
     missing_reason: str = ""
+
+
+def _features_from_payload(payload: dict[str, object]) -> StockBehaviorFeatures:
+    return StockBehaviorFeatures(
+        amplitude_mean_20d=_optional_float(payload.get("amplitude_mean_20d")),
+        gap_up_freq_20d=_optional_float(payload.get("gap_up_freq_20d")),
+        limit_up_like_freq_60d=_optional_float(payload.get("limit_up_like_freq_60d")),
+        long_upper_shadow_freq_20d=_optional_float(payload.get("long_upper_shadow_freq_20d")),
+        long_lower_shadow_freq_20d=_optional_float(payload.get("long_lower_shadow_freq_20d")),
+        turnover_spike_freq_20d=_optional_float(payload.get("turnover_spike_freq_20d")),
+        return_skew_20d=_optional_float(payload.get("return_skew_20d")),
+        crash_tail_ratio_20d=_optional_float(payload.get("crash_tail_ratio_20d")),
+        volume_ratio_10d=_optional_float(payload.get("volume_ratio_10d")),
+        relative_strength_20d=_optional_float(payload.get("relative_strength_20d")),
+        amount_ratio_10v10=_optional_float(payload.get("amount_ratio_10v10")),
+        volume_ratio_10v10=_optional_float(payload.get("volume_ratio_10v10")),
+        energy_confirm_uptrend=_optional_float(payload.get("energy_confirm_uptrend")),
+        energy_stall_risk=_optional_float(payload.get("energy_stall_risk")),
+        quiet_pullback_quality=_optional_float(payload.get("quiet_pullback_quality")),
+        ready_flag=_int_or_default(payload.get("ready_flag")),
+        missing_reason=_string_or_default(payload.get("missing_reason")),
+    )
 
 
 class StockBehaviorProvider:
@@ -83,7 +201,7 @@ class StockBehaviorProvider:
         start_ts = pd.Timestamp(f"{start[:4]}-{start[4:6]}-{start[6:8]}")
         end_ts = pd.Timestamp(f"{end[:4]}-{end[4:6]}-{end[6:8]}")
         days = pd.date_range(start_ts, end_ts, freq="D")
-        rows: list[dict[str, Any]] = []
+        rows: list[dict[str, object]] = []
         for day in days:
             ymd = day.strftime("%Y%m%d")
             frame = self._load_day(ymd)
@@ -92,8 +210,8 @@ class StockBehaviorProvider:
             row = frame.loc[frame["symbol"].astype(str) == sym]
             if row.empty:
                 continue
-            payload = row.tail(1).iloc[0].to_dict()
-            payload["trade_date"] = str(payload.get("trade_date") or day.date().isoformat())
+            payload = _series_to_str_dict(row.tail(1).iloc[0])
+            payload["trade_date"] = _string_or_default(payload.get("trade_date"), day.date().isoformat())
             rows.append(payload)
         if not rows:
             return pd.DataFrame()
@@ -113,13 +231,18 @@ class StockBehaviorProvider:
         if not isinstance(stock_df.index, pd.DatetimeIndex):
             try:
                 base = stock_df.copy()
-                base.index = pd.to_datetime(base.index, errors="coerce")
-                base = base[~base.index.isna()]
+                converted_index = pd.DatetimeIndex(pd.to_datetime(base.index, errors="coerce"))
+                valid_mask = converted_index.notna()
+                base = base.loc[valid_mask].copy()
+                base.index = converted_index[valid_mask]
                 stock_df = base
             except (TypeError, ValueError, AttributeError):
                 return stock_df
-        start = stock_df.index.min()
-        end = stock_df.index.max()
+        stock_index = stock_df.index
+        if not isinstance(stock_index, pd.DatetimeIndex):
+            return stock_df
+        start = stock_index.min()
+        end = stock_index.max()
         if pd.isna(start) or pd.isna(end):
             return stock_df
         feat = self.build_stock_behavior_feature_frame(
@@ -135,7 +258,7 @@ class StockBehaviorProvider:
                     out[col] = float("nan") if col != "missing_reason" else ""
             return out
         orig_index = out.index
-        out.index = out.index.normalize()
+        out.index = cast(pd.DatetimeIndex, out.index).normalize()
         join_cols = [c for c in required_cols if c in feat.columns]
         out = out.join(feat[join_cols], how="left")
         try:
@@ -161,14 +284,8 @@ class StockBehaviorProvider:
         row = frame.loc[frame["symbol"].astype(str) == sym]
         if row.empty:
             return StockBehaviorFeatures()
-        last = row.tail(1).iloc[0]
-        payload = {}
-        for col in STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS:
-            value = last.get(col)
-            payload[col] = float(value) if pd.notna(value) else None
-        payload["ready_flag"] = int(last.get("ready_flag") or 0)
-        payload["missing_reason"] = str(last.get("missing_reason") or "")
-        return StockBehaviorFeatures(**payload)
+        payload = _series_to_str_dict(row.tail(1).iloc[0])
+        return _features_from_payload(payload)
 
 
 __all__ = [

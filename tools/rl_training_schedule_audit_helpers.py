@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, SupportsFloat, SupportsIndex
 
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
@@ -94,9 +94,25 @@ __all__ = [
 
 
 # Placeholder bindings for static analysis; configure_main_module() overwrites them at runtime.
-RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS = (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError)
-RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS = (TypeError, ValueError, OverflowError)
-RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS = (RuntimeError, OSError, TypeError, ValueError, AttributeError)
+RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS: tuple[type[BaseException], ...] = (
+    OSError,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+    AttributeError,
+)
+RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS: tuple[type[BaseException], ...] = (
+    TypeError,
+    ValueError,
+    OverflowError,
+)
+RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS: tuple[type[BaseException], ...] = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+)
 RL_OBSERVATION_SCHEMA_VERSION_FORMAL = ""
 _CLOUD_REVIEW_ACCEPTED_STATUSES: set[str] = set()
 _FORMALIZED_REWARD_CANDIDATE_PACK_IDS: set[str] = set()
@@ -109,15 +125,82 @@ _STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST_PATH = Path("runtime_data/stock_sele
 _STYLE_DIVERGENCE_SUMMARY_KEYS: tuple[str, ...] = ()
 
 
+class _ResolveSymbolDailyDir(Protocol):
+    def __call__(self, raw_or_symbol_dir: Path) -> Path: ...
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     return {}
 
 
 def _safe_float(v: object) -> float | None:
     try:
-        return float(v)
-    except (TypeError, ValueError, OverflowError):
+        if v is None:
+            return None
+        if isinstance(v, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+            return float(v)
         return None
+    except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
+        return None
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _as_exception_tuple(value: object) -> tuple[type[BaseException], ...]:
+    if not isinstance(value, tuple):
+        return ()
+    return tuple(item for item in value if isinstance(item, type) and issubclass(item, BaseException))
+
+
+def _coerce_main_module_bindings() -> None:
+    global RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS
+    global RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS
+    global RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS
+    RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS = _as_exception_tuple(
+        RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS
+    )
+    RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS = _as_exception_tuple(
+        RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS
+    )
+    RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS = _as_exception_tuple(
+        RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS
+    )
+
+
+def _safe_len(value: object) -> int:
+    if isinstance(value, list | tuple | set | dict):
+        return len(value)
+    return 0
+
+
+def _safe_float_list(values: list[object]) -> list[float]:
+    out: list[float] = []
+    for value in values:
+        numeric = _safe_float(value)
+        out.append(float(numeric or 0.0))
+    return out
+
+
+def _safe_dict_float(value: object, key: str) -> float:
+    node = _as_dict(value)
+    numeric = _safe_float(node.get(key))
+    return float(numeric or 0.0)
+
+
+def _summary_block_value(summary: dict[str, Any], key: str, metric: str) -> object:
+    block = _as_dict(summary.get(key))
+    return block.get(metric)
+
+
+def _risk_response_rate(metrics: dict[str, Any], key: str) -> float:
+    risk_response = _as_dict(metrics.get("risk_response"))
+    return float(_safe_float(risk_response.get(key)) or 0.0)
 
 
 def configure_main_module(main_module: object) -> None:
@@ -139,6 +222,7 @@ def configure_main_module(main_module: object) -> None:
         '_safe_float',
     ]:
         globals()[name] = getattr(main_module, name)
+    _coerce_main_module_bindings()
 
 
 def _collect_local_index_daily_coverage(*, dataset_dir: Path) -> dict[str, Any]:
@@ -187,7 +271,7 @@ def _collect_market_env_cache_targets(*, schedule: dict[str, Any], traders: list
     index_symbols: list[str] = []
     lookback_days = 120
     for trader in list(traders or []):
-        node = schedule.get(str(trader)) if isinstance(schedule.get(str(trader)), dict) else {}
+        node = _as_dict(schedule.get(str(trader)))
         index_symbol = str(node.get("market_env_index_symbol") or "000001.SH").strip() or "000001.SH"
         if index_symbol not in index_symbols:
             index_symbols.append(index_symbol)
@@ -203,13 +287,11 @@ def _collect_market_env_cache_targets(*, schedule: dict[str, Any], traders: list
 
 def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, Any]:
     raw = preflight if isinstance(preflight, dict) else {}
-    index_daily = raw.get("index_daily") if isinstance(raw.get("index_daily"), dict) else {}
-    market_env = raw.get("market_env_daily_facts") if isinstance(raw.get("market_env_daily_facts"), dict) else {}
-    targets = raw.get("market_env_cache_targets") if isinstance(raw.get("market_env_cache_targets"), dict) else {}
-    ohlcv_prewarm = raw.get("ohlcv_prewarm") if isinstance(raw.get("ohlcv_prewarm"), dict) else {}
-    compare_baseline_advisory = (
-        raw.get("compare_baseline_advisory") if isinstance(raw.get("compare_baseline_advisory"), dict) else {}
-    )
+    index_daily = _as_dict(raw.get("index_daily"))
+    market_env = _as_dict(raw.get("market_env_daily_facts"))
+    targets = _as_dict(raw.get("market_env_cache_targets"))
+    ohlcv_prewarm = _as_dict(raw.get("ohlcv_prewarm"))
+    compare_baseline_advisory = _as_dict(raw.get("compare_baseline_advisory"))
     market_env_status = str(market_env.get("status") or "").strip()
     market_env_ready = bool(market_env.get("ready"))
     if "ready" not in market_env:
@@ -331,7 +413,7 @@ def _build_ohlcv_prewarm_summary_fields(payload: object) -> dict[str, Any]:
 
 def _extract_positive_reward_horizons(reward_shaping_config: object) -> list[int]:
     cfg = reward_shaping_config if isinstance(reward_shaping_config, dict) else {}
-    raw_weights = cfg.get("multi_horizon_return_weights") if isinstance(cfg.get("multi_horizon_return_weights"), dict) else {}
+    raw_weights = _as_dict(cfg.get("multi_horizon_return_weights"))
     out: list[int] = []
     for key, raw_val in raw_weights.items():
         key_text = str(key or "").strip().lower()
@@ -513,9 +595,9 @@ def _load_plan_inputs_for_refresh(
 ) -> dict[str, Any]:
     plan_path = _training_plan_path_for(plan_root=plan_root, as_of_date=as_of_date, trader_type=trader_type)
     payload = _try_read_json_dict(plan_path) or {}
-    raw_inputs = payload.get("plan_inputs") if isinstance(payload.get("plan_inputs"), dict) else {}
-    default_inputs = raw_inputs.get("default") if isinstance(raw_inputs.get("default"), dict) else {}
-    trader_inputs = raw_inputs.get(str(trader_type)) if isinstance(raw_inputs.get(str(trader_type)), dict) else {}
+    raw_inputs = _as_dict(payload.get("plan_inputs"))
+    default_inputs = _as_dict(raw_inputs.get("default"))
+    trader_inputs = _as_dict(raw_inputs.get(str(trader_type)))
 
     if str(trader_type) == "default":
         return {"default": _clone_jsonable_dict(default_inputs)} if default_inputs else {}
@@ -582,6 +664,8 @@ def _refresh_training_plan_inputs_for_window_end(
         result = backfill_missing_trader_plans(
             plan_root=str(plan_root).replace("\\", "/"),
             snapshot_root=str(snapshot_root).replace("\\", "/"),
+            account_snapshot_root=None,
+            start_date=None,
             end_date=str(as_of_date),
             horizon_trading_days=1,
             trader_types=list(missing_traders),
@@ -879,7 +963,7 @@ def _build_prewarm_trader_symbol_inputs(
     stock_pool_symbols: list[str],
     runtime_dir_default: Path,
     resolve_observation_profile: Callable[[dict[str, Any]], dict[str, Any]],
-    resolve_symbol_daily_dir: Callable[[Path], Path],
+    resolve_symbol_daily_dir: _ResolveSymbolDailyDir,
     load_universe_symbols_from_local_daily_dir: Callable[[Path], list[str]],
     load_candidate_pool: Callable[..., list[str]],
     restrict_symbols_to_formal_universe: Callable[..., tuple[list[str], object]],
@@ -1057,7 +1141,7 @@ def _build_execution_friction_summary(*, result_node: dict[str, Any]) -> dict[st
     blocked_total = int(buy_blocked + sell_blocked)
     top_reasons: list[str] = []
     for side, node in (("buy", buy_exec), ("sell", sell_exec)):
-        reasons = node.get("block_reasons") if isinstance(node.get("block_reasons"), dict) else {}
+        reasons = _as_dict(node.get("block_reasons"))
         for key, raw_val in sorted(reasons.items(), key=lambda item: int(item[1] or 0), reverse=True):
             try:
                 val = int(raw_val or 0)
@@ -1158,7 +1242,7 @@ def _build_compare_score_weight_audit(
 
 
 def _extract_schedule_profile_for_audit(cfg: dict[str, Any]) -> dict[str, Any]:
-    algo_overrides = cfg.get("algo_overrides") if isinstance(cfg.get("algo_overrides"), dict) else {}
+    algo_overrides = _as_dict(cfg.get("algo_overrides"))
     ent_coef = _safe_float(algo_overrides.get("ent_coef"))
     if ent_coef is None:
         ent_coef = _safe_float(cfg.get("ent_coef"))
@@ -1473,7 +1557,7 @@ def _regression_baseline_file_name(traders: list[str]) -> str:
 def _baseline_trader_types_match(payload: dict[str, Any] | None, traders: list[str]) -> bool:
     if not isinstance(payload, dict):
         return False
-    baseline_traders = payload.get("trader_types") if isinstance(payload.get("trader_types"), list) else []
+    baseline_traders = _as_list(payload.get("trader_types"))
     return set(str(x).strip() for x in baseline_traders if str(x).strip()) == set(_normalized_trader_list(traders))
 
 
@@ -1566,19 +1650,6 @@ def _ymd_to_iso(ymd: str) -> str | None:
     if not (len(s) == 8 and s.isdigit()):
         return None
     return f"{s[:4]}-{s[4:6]}-{s[6:]}"
-
-
-def _safe_float(v: object) -> float | None:
-    try:
-        if v is None:
-            return None
-        return float(v)
-    except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
-        return None
-
-
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
 
 
 def _select_stock_selection_quality_weekly_row(
@@ -1800,11 +1871,7 @@ def _trigger_training_post_eval_cloud_review_for_batch(
 ) -> dict[str, Any]:
     from zservices.review.cloud_review_auto_service import run_cloud_review_auto_if_source_fresh
 
-    results_by_trader = (
-        batch_results.get("results_by_trader_type")
-        if isinstance(batch_results.get("results_by_trader_type"), dict)
-        else {}
-    )
+    results_by_trader = _as_dict(batch_results.get("results_by_trader_type"))
     completed_traders = sorted(
         str(tt)
         for tt, node in results_by_trader.items()
@@ -1839,16 +1906,13 @@ def _trigger_training_post_eval_cloud_review_for_batch(
 
 def _cosine_sim_3(a: dict[str, Any], b: dict[str, Any]) -> float | None:
     """Cosine similarity for action_rates vectors (hold/buy/sell)."""
-    try:
-        va = [float(a.get("hold") or 0.0), float(a.get("buy") or 0.0), float(a.get("sell") or 0.0)]
-        vb = [float(b.get("hold") or 0.0), float(b.get("buy") or 0.0), float(b.get("sell") or 0.0)]
-        da = math.sqrt(sum(x * x for x in va))
-        db = math.sqrt(sum(x * x for x in vb))
-        if da <= 0.0 or db <= 0.0:
-            return None
-        return float(sum(x * y for x, y in zip(va, vb, strict=True))) / float(da * db)
-    except (RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS, ZeroDivisionError):
+    va = _safe_float_list([a.get("hold"), a.get("buy"), a.get("sell")])
+    vb = _safe_float_list([b.get("hold"), b.get("buy"), b.get("sell")])
+    da = math.sqrt(sum(x * x for x in va))
+    db = math.sqrt(sum(x * x for x in vb))
+    if da <= 0.0 or db <= 0.0:
         return None
+    return float(sum(x * y for x, y in zip(va, vb, strict=True))) / float(da * db)
 
 
 def _jaccard(sa: set[str], sb: set[str]) -> float | None:
@@ -1901,7 +1965,7 @@ def _load_selection_artifact_fine_symbols(manifest_path: str) -> list[str]:
         art = _read_json(art_path)
     except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
         return []
-    fine_symbols = art.get("fine_symbols") if isinstance(art.get("fine_symbols"), list) else []
+    fine_symbols = _as_list(art.get("fine_symbols"))
     return [str(s).strip() for s in fine_symbols if str(s).strip()]
 
 
@@ -1933,26 +1997,22 @@ def _extract_style_divergence_metrics_from_result(res: dict[str, Any]) -> dict[s
             "take_profit_adding_risk_rate": None,
         },
     }
-    m = res.get("metrics") if isinstance(res.get("metrics"), dict) else {}
-    evalm = m.get("eval") if isinstance(m.get("eval"), dict) else {}
+    m = _as_dict(res.get("metrics"))
+    evalm = _as_dict(m.get("eval"))
     out["profitability_mean"] = _safe_float(evalm.get("profitability_mean"))
     out["risk_adjusted_return_mean"] = _safe_float(evalm.get("risk_adjusted_return_mean"))
     out["max_drawdown_mean"] = _safe_float(evalm.get("max_drawdown_mean"))
     out["win_rate_mean"] = _safe_float(evalm.get("win_rate_mean"))
     out["trade_win_rate_mean"] = _safe_float(evalm.get("trade_win_rate_mean"))
     out["turnover_cost_ratio"] = _safe_float(evalm.get("turnover_cost_ratio"))
-    ad = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
-    ar = ad.get("action_rates") if isinstance(ad.get("action_rates"), dict) else {}
+    ad = _as_dict(evalm.get("action_diagnostics"))
+    ar = _as_dict(ad.get("action_rates"))
     out["action_rates"] = dict(ar)
-    symd = ad.get("symbol_diagnostics") if isinstance(ad.get("symbol_diagnostics"), dict) else {}
-    syms_traded = symd.get("symbols_traded") if isinstance(symd.get("symbols_traded"), list) else []
+    symd = _as_dict(ad.get("symbol_diagnostics"))
+    syms_traded = _as_list(symd.get("symbols_traded"))
     out["symbols_traded"] = sorted({str(s).strip() for s in syms_traded if str(s).strip()})
-    action_space_summary = ad.get("action_space_summary") if isinstance(ad.get("action_space_summary"), dict) else {}
-    continuous_usage = (
-        action_space_summary.get("continuous_action_usage")
-        if isinstance(action_space_summary.get("continuous_action_usage"), dict)
-        else {}
-    )
+    action_space_summary = _as_dict(ad.get("action_space_summary"))
+    continuous_usage = _as_dict(action_space_summary.get("continuous_action_usage"))
     out["avg_target_position_ratio"] = _safe_float(
         continuous_usage.get("avg_target_position_ratio")
         if continuous_usage
@@ -1962,14 +2022,10 @@ def _extract_style_divergence_metrics_from_result(res: dict[str, Any]) -> dict[s
     out["boundary_hit_rate"] = _safe_float(action_space_summary.get("boundary_hit_rate"))
     out["upper_boundary_hit_rate"] = _safe_float(action_space_summary.get("upper_boundary_hit_rate"))
     out["lower_boundary_hit_rate"] = _safe_float(action_space_summary.get("lower_boundary_hit_rate"))
-    risk_response = (
-        evalm.get("risk_response_diagnostics")
-        if isinstance(evalm.get("risk_response_diagnostics"), dict)
-        else {}
-    )
-    by_signal = risk_response.get("by_signal") if isinstance(risk_response.get("by_signal"), dict) else {}
-    stop_loss = by_signal.get("stop_loss") if isinstance(by_signal.get("stop_loss"), dict) else {}
-    take_profit = by_signal.get("take_profit") if isinstance(by_signal.get("take_profit"), dict) else {}
+    risk_response = _as_dict(evalm.get("risk_response_diagnostics"))
+    by_signal = _as_dict(risk_response.get("by_signal"))
+    stop_loss = _as_dict(by_signal.get("stop_loss"))
+    take_profit = _as_dict(by_signal.get("take_profit"))
     out["risk_response"] = {
         "stop_loss_seen_count_total": stop_loss.get("seen_count_total"),
         "stop_loss_de_risk_rate": _safe_float(stop_loss.get("de_risk_rate")),
@@ -1985,16 +2041,16 @@ def _extract_style_divergence_metrics_from_result(res: dict[str, Any]) -> dict[s
 
 
 def _build_behavior_profile_from_style_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
-    action_rates = metrics.get("action_rates") if isinstance(metrics.get("action_rates"), dict) else {}
+    action_rates = _as_dict(metrics.get("action_rates"))
     hold_rate = _safe_float(action_rates.get("hold")) or 0.0
     buy_rate = _safe_float(action_rates.get("buy")) or 0.0
     sell_rate = _safe_float(action_rates.get("sell")) or 0.0
     avg_pos = _safe_float(metrics.get("avg_target_position_ratio")) or 0.0
     avg_delta = _safe_float(metrics.get("avg_target_position_delta_abs")) or 0.0
     upper_hit = _safe_float(metrics.get("upper_boundary_hit_rate")) or 0.0
-    stop_loss_derisk = _safe_float((metrics.get("risk_response") or {}).get("stop_loss_de_risk_rate")) or 0.0
-    take_profit_derisk = _safe_float((metrics.get("risk_response") or {}).get("take_profit_de_risk_rate")) or 0.0
-    take_profit_add = _safe_float((metrics.get("risk_response") or {}).get("take_profit_adding_risk_rate")) or 0.0
+    stop_loss_derisk = _risk_response_rate(metrics, "stop_loss_de_risk_rate")
+    take_profit_derisk = _risk_response_rate(metrics, "take_profit_de_risk_rate")
+    take_profit_add = _risk_response_rate(metrics, "take_profit_adding_risk_rate")
 
     if buy_rate >= 0.42 and avg_delta >= 0.09:
         entry_mode = "主动进攻"
@@ -2113,7 +2169,13 @@ def _build_style_divergence_summary_block(
     pairs: list[dict[str, Any]],
     key: str,
 ) -> dict[str, Any] | None:
-    vals = [float(p.get(key)) for p in pairs if isinstance(p, dict) and isinstance(p.get(key), (int, float))]
+    vals = [
+        float(numeric)
+        for p in pairs
+        if isinstance(p, dict)
+        for numeric in [_safe_float(p.get(key))]
+        if numeric is not None
+    ]
     if not vals:
         return None
     return {
@@ -2160,35 +2222,22 @@ def _build_style_divergence_report(
     training_schedule_profile_audit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     by_tt: dict[str, dict[str, Any]] = {}
-    compare_by_trader = (
-        compare_score_weight_audit.get("by_trader")
-        if isinstance(compare_score_weight_audit, dict) and isinstance(compare_score_weight_audit.get("by_trader"), dict)
-        else {}
-    )
-    schedule_profile_by_trader = (
-        training_schedule_profile_audit.get("by_trader")
-        if isinstance(training_schedule_profile_audit, dict)
-        and isinstance(training_schedule_profile_audit.get("by_trader"), dict)
-        else {}
-    )
+    compare_by_trader = _as_dict(_as_dict(compare_score_weight_audit).get("by_trader"))
+    schedule_profile_by_trader = _as_dict(_as_dict(training_schedule_profile_audit).get("by_trader"))
     for tt, node in (results_by_trader_type or {}).items():
         if not isinstance(node, dict) or node.get("status") != "done":
             continue
-        result = node.get("result") if isinstance(node.get("result"), dict) else {}
+        result = _as_dict(node.get("result"))
         role_fields = _role_contract_fields_for_trader(str(tt))
         metrics = _extract_style_divergence_metrics_from_result(result if isinstance(result, dict) else {})
         metrics.update(role_fields)
-        compare_meta = compare_by_trader.get(str(tt)) if isinstance(compare_by_trader.get(str(tt)), dict) else {}
+        compare_meta = _as_dict(compare_by_trader.get(str(tt)))
         if compare_meta:
-            metrics["compare_score_weights"] = dict(compare_meta.get("weights") or {})
+            metrics["compare_score_weights"] = dict(_as_dict(compare_meta.get("weights")))
             metrics["compare_score_weight_signature"] = str(compare_meta.get("signature") or "")
-        schedule_meta = (
-            schedule_profile_by_trader.get(str(tt))
-            if isinstance(schedule_profile_by_trader.get(str(tt)), dict)
-            else {}
-        )
+        schedule_meta = _as_dict(schedule_profile_by_trader.get(str(tt)))
         if schedule_meta:
-            metrics["training_schedule_profile"] = dict(schedule_meta.get("profile") or {})
+            metrics["training_schedule_profile"] = dict(_as_dict(schedule_meta.get("profile")))
             metrics["training_schedule_profile_signature"] = str(schedule_meta.get("signature") or "")
         by_tt[str(tt)] = metrics
 
@@ -2220,12 +2269,12 @@ def _build_style_divergence_report(
         avg_cos = None
         avg_symbol_jaccard = None
         if "action_rates_cosine" in report["summary"]:
-            report["avg_cosine_similarity"] = report["summary"]["action_rates_cosine"]["avg"]
-            report["min_cosine_similarity"] = report["summary"]["action_rates_cosine"]["min"]
-            report["max_cosine_similarity"] = report["summary"]["action_rates_cosine"]["max"]
-            avg_cos = _safe_float(report["summary"]["action_rates_cosine"]["avg"])
+            report["avg_cosine_similarity"] = _summary_block_value(report["summary"], "action_rates_cosine", "avg")
+            report["min_cosine_similarity"] = _summary_block_value(report["summary"], "action_rates_cosine", "min")
+            report["max_cosine_similarity"] = _summary_block_value(report["summary"], "action_rates_cosine", "max")
+            avg_cos = _safe_float(_summary_block_value(report["summary"], "action_rates_cosine", "avg"))
         if "symbols_traded_jaccard" in report["summary"]:
-            avg_symbol_jaccard = _safe_float(report["summary"]["symbols_traded_jaccard"]["avg"])
+            avg_symbol_jaccard = _safe_float(_summary_block_value(report["summary"], "symbols_traded_jaccard", "avg"))
 
         critical_reasons: list[str] = []
         warning_reasons: list[str] = []
@@ -2293,10 +2342,7 @@ def _build_style_divergence_report(
             report["summary"]["training_schedule_profile_audit"] = dict(training_schedule_profile_audit)
             report["training_schedule_profile_audit"] = dict(training_schedule_profile_audit)
         report["research_divergence_gate"] = dict(research_gate)
-    except (
-        RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS,
-        RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS,
-    ):
+    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
         pass
     try:
         report["computed_at_utc"] = datetime.utcnow().isoformat() + "Z"

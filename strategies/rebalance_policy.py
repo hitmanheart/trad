@@ -1,9 +1,10 @@
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from zinfra.base.audit import audit_logger
+from zinfra.base.audit import AuditAction, audit_logger
 from zinfra.logging import get_logger
 
 # 全局日志
@@ -52,7 +53,33 @@ class RebalancePolicy:
             "cash": 0.1,  # 现金
         }
         self.max_deviation = max_deviation
-        self.last_rebalance_date = None
+        self.last_rebalance_date: pd.Timestamp | None = None
+
+    @staticmethod
+    def _assets_from_portfolio(portfolio: Mapping[str, object]) -> Mapping[str, object] | None:
+        assets = portfolio.get("assets")
+        if isinstance(assets, Mapping):
+            return assets
+        return None
+
+    @staticmethod
+    def _float_from_portfolio_value(value: object) -> float:
+        if not isinstance(value, (str, bytes, int, float)):
+            raise TypeError("portfolio value must be numeric")
+        return float(value)
+
+    @classmethod
+    def _market_value_from_position(cls, position: object) -> float:
+        if not isinstance(position, Mapping):
+            raise TypeError("position must be a mapping")
+        return cls._float_from_portfolio_value(position.get("market_value", 0.0))
+
+    @classmethod
+    def _numeric_portfolio(cls, portfolio: Mapping[str, object]) -> dict[str, float]:
+        return {
+            asset_class: cls._float_from_portfolio_value(value)
+            for asset_class, value in portfolio.items()
+        }
 
     def should_rebalance(self, current_date: pd.Timestamp, portfolio: dict[str, float]) -> bool:
         """检查是否需要执行再平衡
@@ -100,7 +127,7 @@ class RebalancePolicy:
 
     def check_rebalance_needed(
         self,
-        portfolio: dict[str, float],
+        portfolio: Mapping[str, object],
         signals: dict[str, dict[str, Any]],
         market_data: pd.DataFrame,
     ) -> bool:
@@ -111,17 +138,18 @@ class RebalancePolicy:
         try:
             # 推断当前日期：优先从市场数据中获取最新日期索引
             if isinstance(market_data.index, pd.DatetimeIndex) and len(market_data.index) > 0:
-                current_date = market_data.index[-1]
+                current_date = pd.Timestamp(market_data.index[-1])
             else:
                 current_date = pd.Timestamp.now()
 
             # 聚合 portfolio
             agg_portfolio = {"stock": 0.0, "cash": 0.0}
-            if isinstance(portfolio, dict) and "assets" in portfolio:
-                for _sym, pos in portfolio["assets"].items():
+            assets = self._assets_from_portfolio(portfolio)
+            if assets is not None:
+                for _sym, pos in assets.items():
                     try:
                         asset_type = "stock"  # 简化处理，后续可扩展
-                        agg_portfolio[asset_type] += float(pos.get("market_value", 0.0))
+                        agg_portfolio[asset_type] += self._market_value_from_position(pos)
                     except REBALANCE_POLICY_POSITION_PARSE_EXCEPTIONS as e:
                         logger.warning(
                             "Error processing position for %s in check_rebalance_needed: %s",
@@ -131,14 +159,14 @@ class RebalancePolicy:
                         continue
                 # 已聚合为简化视图，直接调用
                 return self.should_rebalance(current_date, agg_portfolio)
-            return self.should_rebalance(current_date, portfolio)
+            return self.should_rebalance(current_date, self._numeric_portfolio(portfolio))
         except REBALANCE_POLICY_DEFENSIVE_EXCEPTIONS:
             # 任何异常都视为不强制再平衡，保持稳定
             return False
 
     def adjust_for_rebalance(
         self,
-        portfolio: dict[str, float],
+        portfolio: Mapping[str, object],
         signals: dict[str, dict[str, Any]],
         market_data: pd.DataFrame,
     ) -> dict[str, dict[str, Any]]:
@@ -149,8 +177,9 @@ class RebalancePolicy:
         """
         # 审计：记录再平衡前的状态
         audit_logger.log(
-            "rebalance_policy.adjust.before",
-            {
+            action=AuditAction.EXECUTE,
+            resource="rebalance_policy.adjust.before",
+            details={
                 "portfolio": portfolio,
                 "signals": signals,
                 "params": {
@@ -163,12 +192,13 @@ class RebalancePolicy:
 
         try:
             # 计算总值
-            total_value = 0
-            stock_value = 0
-            if isinstance(portfolio, dict) and "assets" in portfolio:
-                for _sym, pos in portfolio["assets"].items():
+            total_value = 0.0
+            stock_value = 0.0
+            assets = self._assets_from_portfolio(portfolio)
+            if assets is not None:
+                for _sym, pos in assets.items():
                     try:
-                        market_value = float(pos.get("market_value", 0.0))
+                        market_value = self._market_value_from_position(pos)
                         total_value += market_value
                         # 假设都是股票
                         stock_value += market_value
@@ -183,7 +213,7 @@ class RebalancePolicy:
             target_stock_weight = self.target_allocation.get("stock", 0.6)
             target_stock_value = total_value * target_stock_weight
 
-            planned_stock_value = 0
+            planned_stock_value = 0.0
             for _sym, sig in signals.items():
                 planned_stock_value += total_value * float(sig.get("target_position", 0.0))
 
@@ -201,15 +231,20 @@ class RebalancePolicy:
 
                 # 审计：记录再平衡后的状态
                 audit_logger.log(
-                    "rebalance_policy.adjust.after",
-                    {"adjusted_signals": adjusted_signals},
+                    action=AuditAction.EXECUTE,
+                    resource="rebalance_policy.adjust.after",
+                    details={"adjusted_signals": adjusted_signals},
                 )
                 return adjusted_signals
             return signals
 
         except REBALANCE_POLICY_DEFENSIVE_EXCEPTIONS as e:
             # 审计：记录异常
-            audit_logger.log("rebalance_policy.adjust.error", {"error": str(e)})
+            audit_logger.log(
+                action=AuditAction.EXECUTE,
+                resource="rebalance_policy.adjust.error",
+                details={"error": str(e)},
+            )
             # 遇到错误，不调整
             logger.error("Error during adjust_for_rebalance: %s", e, exc_info=True)
             return signals
@@ -230,7 +265,7 @@ class RebalancePolicy:
         """
         adjusted_target = self._adjust_target_for_market_env(market_env)
         total_value = sum(portfolio.values())
-        adjustments = {}
+        adjustments: dict[str, float] = {}
 
         if total_value == 0:
             return adjustments

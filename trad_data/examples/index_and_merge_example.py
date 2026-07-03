@@ -36,13 +36,14 @@ def demonstrate_index_features() -> None:
     try:
         # 批量更新索引
         logger.info("1. 批量更新索引文件")
-        global_index_manager.batch_update_index(data_type="stock", freq="daily")
+        global_index_manager.batch_update_index(data_type="daily")
         logger.info("索引文件已批量更新")
 
         # 获取单个股票的文件信息
         logger.info("2. 获取单个股票的文件信息")
         symbol_to_check = "000001"
-        file_info = global_index_manager.get_file_info("stock", symbol_to_check, "daily")
+        coverage_map = global_index_manager.get_symbol_coverage_map("daily")
+        file_info = coverage_map.get(symbol_to_check)
         if file_info:
             logger.info("股票 %s 的文件信息: %s", symbol_to_check, file_info)
         else:
@@ -50,7 +51,7 @@ def demonstrate_index_features() -> None:
 
         # 获取所有股票代码
         logger.info("3. 获取所有股票代码")
-        all_symbols = global_index_manager.get_all_symbols("stock", "daily")
+        all_symbols = sorted(coverage_map)
         if all_symbols:
             logger.info("共有 %s 只股票的索引信息", len(all_symbols))
             logger.info("前10只股票代码: %s", all_symbols[:10])
@@ -59,11 +60,15 @@ def demonstrate_index_features() -> None:
 
         # 验证索引一致性
         logger.info("4. 验证索引一致性")
-        consistency_result = global_index_manager.check_consistency("stock", "daily")
-        if consistency_result["is_consistent"]:
+        missing_full_paths = [
+            symbol
+            for symbol, info in coverage_map.items()
+            if isinstance(info, dict) and not info.get("full_path")
+        ]
+        if not missing_full_paths:
             logger.info("索引文件与实际文件一致")
         else:
-            logger.warning("索引文件与实际文件不一致: %s", consistency_result["issues"])
+            logger.warning("索引文件存在缺少 full_path 的条目: %s", missing_full_paths[:10])
 
     except INDEX_MERGE_EXAMPLE_RECOVERABLE_EXCEPTIONS as e:
         logger.error("演示索引管理器功能时出错: %s", e, exc_info=True)
@@ -96,7 +101,7 @@ def demonstrate_file_analysis_and_merge() -> None:
 
             # 更新索引
             logger.info("更新索引文件...")
-            global_index_manager.batch_update_index("stock", "daily")
+            global_index_manager.batch_update_index("daily")
             logger.info("索引文件已更新")
 
         else:
@@ -117,7 +122,7 @@ def demonstrate_data_manager_integration() -> None:
         # 加载股票数据（应该会利用索引提高效率）
         logger.info("1. 使用数据管理器加载股票数据（带索引加速）")
         symbol_to_load = "000001"
-        stock_data = dm.load_stock_data(symbol_to_load, freq="daily")
+        stock_data = dm.load_stock_data(symbol_to_load, frequency="daily")
         if stock_data is not None and not stock_data.empty:
             logger.info("成功加载股票 %s 的数据，共%s条记录", symbol_to_load, len(stock_data))
             logger.info("数据日期范围: %s 至 %s", stock_data.index.min(), stock_data.index.max())
@@ -133,11 +138,11 @@ def demonstrate_data_manager_integration() -> None:
 
             # 保存
             symbol_to_save = "_TEST_SAVE_001"
-            dm.save_data(test_subset, symbol_to_save, data_type="stock", freq="daily")
+            dm.save_data(test_subset, symbol_to_save, data_type="stock", frequency="daily")
             logger.info("已为股票 %s 保存演示数据", symbol_to_save)
 
             # 验证索引是否已更新
-            new_info = global_index_manager.get_file_info("stock", symbol_to_save, "daily")
+            new_info = global_index_manager.get_symbol_coverage_map("daily").get(symbol_to_save)
             if new_info:
                 logger.info("测试股票 %s 的索引已自动更新: %s", symbol_to_save, new_info)
             else:

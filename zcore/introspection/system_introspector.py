@@ -170,7 +170,7 @@ class SystemIntrospector:
 
     def get_system_health_report(self) -> dict[str, Any]:
         """获取系统健康报告"""
-        report = {
+        report: dict[str, Any] = {
             "overall_status": "healthy",
             "components": [],
             "timestamp": datetime.now().isoformat(),

@@ -3,7 +3,7 @@ import random
 from collections.abc import Callable, Sequence
 from copy import deepcopy
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol, cast
 
 import numpy as np
 
@@ -42,8 +42,14 @@ def sharpe_ratio(
     return (mean_return - risk_free_rate) / std_dev
 
 
+class _PolicyEnv(Protocol):
+    def reset(self) -> object: ...
+
+    def step(self, action: object) -> object: ...
+
+
 # Fallback for stable_baselines3 evaluate_policy
-_sb3_evaluate_policy: Callable[..., tuple[float, float]] | None = None
+_sb3_evaluate_policy: Callable[..., object] | None = None
 try:
     from stable_baselines3.common.evaluation import (
         evaluate_policy as _sb3_evaluate_policy,
@@ -65,12 +71,19 @@ def evaluate_policy(
     Returns (mean_reward, std_reward).
     """
     if _sb3_evaluate_policy is not None:
-        return _sb3_evaluate_policy(model, env, n_eval_episodes=n_eval_episodes)
+        result = _sb3_evaluate_policy(
+            model, env, n_eval_episodes=n_eval_episodes
+        )
+        if not isinstance(result, tuple) or len(result) < 2:
+            raise ValueError("Unexpected output from stable_baselines3 evaluate_policy")
+        mean_reward, std_reward = result[0], result[1]
+        return float(mean_reward), float(std_reward)
     # Lightweight fallback implementation
+    policy_env = cast(_PolicyEnv, env)
     totals = []
     for _ in range(n_eval_episodes):
-        obs = env.reset()
-        total = 0
+        obs = policy_env.reset()
+        total = 0.0
         done = False
         steps = 0
         while not done:
@@ -81,7 +94,7 @@ def evaluate_policy(
                 except EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS:
                     if hasattr(model, "make_decision"):
                         action = model.make_decision(obs)
-            step_out = env.step(action)
+            step_out = policy_env.step(action)
             if isinstance(step_out, list | tuple) and len(step_out) == 4:
                 obs, reward, done, _ = step_out
             elif isinstance(step_out, list | tuple) and len(step_out) == 5:
@@ -89,11 +102,11 @@ def evaluate_policy(
                 done = terminated or truncated
             else:
                 raise ValueError("Unexpected output from env.step()")
-            total += reward
+            total += float(reward)
             steps += 1
         totals.append(total)
-    mean_reward = np.mean(totals)
-    std_reward = np.std(totals)
+    mean_reward = float(np.mean(totals))
+    std_reward = float(np.std(totals))
     logger.info("Fallback evaluation: mean_reward=%.2f +/- %.2f", mean_reward, std_reward)
     return mean_reward, std_reward
 

@@ -40,6 +40,8 @@ class OutlierDetector:
         overrides = config.get("override", []) or []
         self.overrides: dict[str, dict[str, Any]] = {}
         for item in overrides:
+            if not isinstance(item, dict):
+                continue
             f = item.get("field")
             if not f:
                 continue
@@ -71,6 +73,7 @@ class OutlierDetector:
                 continue
 
             method, threshold = self._resolve_method_and_threshold(col)
+            bounds: tuple[float, float] | None
 
             if method == "iqr":
                 mask = self._detect_iqr(df_clean[col].astype(float), float(threshold))

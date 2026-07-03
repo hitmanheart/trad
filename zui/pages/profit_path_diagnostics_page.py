@@ -233,7 +233,9 @@ def _humanize_code(value: object, mapping: dict[str, str]) -> str:
 
 
 def _humanize_code_list(value: object, mapping: dict[str, str]) -> str:
-    items = [mapping.get(str(item).strip(), str(item).strip()) for item in list(value or []) if str(item).strip()]
+    if not isinstance(value, (list, tuple, set)):
+        return "-"
+    items = [mapping.get(str(item).strip(), str(item).strip()) for item in value if str(item).strip()]
     return "，".join(items) if items else "-"
 
 

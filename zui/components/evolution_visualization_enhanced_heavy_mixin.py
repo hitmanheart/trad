@@ -11,7 +11,8 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from types import TracebackType
+from typing import TYPE_CHECKING, Any, Protocol, SupportsFloat, SupportsIndex, cast
 
 import numpy as np
 import pandas as pd
@@ -24,6 +25,55 @@ from share.contracts.evolution_monitoring_contracts import (
 from share.types.business_types import TraderType
 
 
+class _StreamlitContext(Protocol):
+    def __enter__(self) -> object: ...
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> object: ...
+
+
+class _StreamlitLike(Protocol):
+    def subheader(self, body: object, *args: object, **kwargs: object) -> object: ...
+
+    def warning(self, body: object, *args: object, **kwargs: object) -> object: ...
+
+    def info(self, body: object, *args: object, **kwargs: object) -> object: ...
+
+    def error(self, body: object, *args: object, **kwargs: object) -> object: ...
+
+    def plotly_chart(self, figure_or_data: object, *args: object, **kwargs: object) -> object: ...
+
+    def tabs(self, tabs: list[str]) -> list[_StreamlitContext]: ...
+
+
+class _PerformanceArchiveMonitor(Protocol):
+    performance_archive: dict[str, dict[int, list[dict[str, object]]]]
+
+
+def _as_streamlit_like(value: object) -> _StreamlitLike:
+    return cast(_StreamlitLike, value)
+
+
+def _as_performance_archive_monitor(value: object) -> _PerformanceArchiveMonitor | None:
+    archive = getattr(value, "performance_archive", None)
+    if isinstance(archive, dict):
+        return cast(_PerformanceArchiveMonitor, value)
+    return None
+
+
+def _to_float(value: object, default: float = 0.0) -> float:
+    try:
+        if isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return default
+
+
 class EvolutionVisualizationEnhancedHeavyMixin:
     # Type-only contract for composed class (implemented by EvolutionVisualizationEnhanced).
     evolution_monitor: object | None
@@ -32,7 +82,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
     chart_config: dict[str, Any]
 
     if TYPE_CHECKING:
-        def _refresh_streamlit_module(self) -> object: ...
+        def _refresh_streamlit_module(self) -> _StreamlitLike: ...
 
         def _get_fitness_trend_data(
             self,
@@ -78,9 +128,9 @@ class EvolutionVisualizationEnhancedHeavyMixin:
         fig = go.Figure()
         trader_types = trader_types or list(TraderType)
         time_range = time_range or EvolutionTimeRange.LAST_100_GENERATIONS
-        st: Any | None = None
+        st: _StreamlitLike | None = None
         try:
-            st = self._refresh_streamlit_module()
+            st = _as_streamlit_like(self._refresh_streamlit_module())
             st.subheader("🎯 适应度趋势分析")
 
             if not self.evolution_monitor:
@@ -120,7 +170,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
 
                     # 平滑趋势线
                     if show_smoothed and len(type_data) > 3:
-                        smoothed_fitness = self._smooth_data(type_data["fitness"].values)
+                        smoothed_fitness = self._smooth_data(np.asarray(type_data["fitness"].values))
                         fig.add_trace(
                             go.Scatter(
                                 x=type_data["generation"],
@@ -185,9 +235,9 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                 [{"secondary_y": False}, {"secondary_y": False}],
             ],
         )
-        st: Any | None = None
+        st: _StreamlitLike | None = None
         try:
-            st = self._refresh_streamlit_module()
+            st = _as_streamlit_like(self._refresh_streamlit_module())
             st.subheader("📈 收敛分析")
 
             if not self.evolution_monitor:
@@ -241,9 +291,9 @@ class EvolutionVisualizationEnhancedHeavyMixin:
 
         """
         fig = go.Figure()
-        st: Any | None = None
+        st: _StreamlitLike | None = None
         try:
-            st = self._refresh_streamlit_module()
+            st = _as_streamlit_like(self._refresh_streamlit_module())
             st.subheader("⚖️ 代际对比分析")
 
             if not self.evolution_monitor:
@@ -296,10 +346,10 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                 if isinstance(perf, pd.DataFrame):
                     kpi_dict = perf.to_dict("records")
                     result: dict[str, Any] = {}
-                    for record in kpi_dict:
-                        key = record.get("trader_type")
+                    for kpi_record in kpi_dict:
+                        key = kpi_record.get("trader_type")
                         if isinstance(key, str) and key:
-                            result[key] = record
+                            result[key] = kpi_record
                     return result
 
             if not hasattr(monitor, "tribe_kpis"):
@@ -311,11 +361,14 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                 return {record["trader_type"]: record for record in kpi_dict}
 
             # 否则从 performance_archive 计算 Trader KPI（兼容只读历史样本）
+            archive_monitor = _as_performance_archive_monitor(monitor)
+            if archive_monitor is None:
+                return {}
             kpi_data = {}
             for trader_type in TraderType:
                 type_key = trader_type.value
-                if type_key in monitor.performance_archive:
-                    type_data = monitor.performance_archive[type_key]
+                if type_key in archive_monitor.performance_archive:
+                    type_data = archive_monitor.performance_archive[type_key]
 
                     # 计算 KPI 指标
                     all_fitness = []
@@ -327,9 +380,9 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                             generation_range[0] <= gen <= generation_range[1]
                         ):
                             generations.append(gen)
-                            for record in records:
-                                all_fitness.append(record.get("fitness", 0.0))
-                                all_returns.append(record.get("total_return", 0.0))
+                            for archive_record in records:
+                                all_fitness.append(_to_float(archive_record.get("fitness"), 0.0))
+                                all_returns.append(_to_float(archive_record.get("total_return"), 0.0))
 
                     if all_fitness:
                         kpi_data[type_key] = {
@@ -443,13 +496,16 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             convergence_records = []
 
             # 示例实现 - 需要根据实际数据结构调整
-            if hasattr(monitor, "performance_archive"):
-                target_types = [trader_type] if trader_type else list(TraderType)
+            archive_monitor = _as_performance_archive_monitor(monitor)
+            if archive_monitor is not None:
+                archive_target_types: list[TraderType] = (
+                    [trader_type] if trader_type is not None else list(TraderType)
+                )
 
-                for t_type in target_types:
+                for t_type in archive_target_types:
                     type_key = t_type.value
-                    if type_key in monitor.performance_archive:
-                        type_data = monitor.performance_archive[type_key]
+                    if type_key in archive_monitor.performance_archive:
+                        type_data = archive_monitor.performance_archive[type_key]
 
                         # 计算滑动窗口统计
                         generations = sorted(type_data.keys())
@@ -460,7 +516,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                             window_fitness = []
                             for w_gen in window_gens:
                                 for record in type_data[w_gen]:
-                                    window_fitness.append(record.get("fitness", 0.0))
+                                    window_fitness.append(_to_float(record.get("fitness"), 0.0))
 
                             if window_fitness:
                                 convergence_records.append(

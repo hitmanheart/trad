@@ -23,8 +23,8 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from tools.diagnostics.show_rl_optuna_batch_progress import build_rl_optuna_batch_progress
-from zui.services.optional_capabilities_data_service import build_optional_capabilities_view_model
 from zservices.training.training_activity_runtime import list_active_training_tasks
+from zui.services.optional_capabilities_data_service import build_optional_capabilities_view_model
 
 _STATUS_ARTIFACT_NAME = "rl_optuna_batch_readiness.json"
 _FORMAL_TRADERS = ("stable", "trend", "opportunistic", "explorer")
@@ -63,6 +63,10 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
 def get_readiness_artifact_path(*, runtime_root: Path | None = None) -> Path:
     root = Path(runtime_root) if runtime_root is not None else (_REPO_ROOT / "runtime_data")
     return root / "tmp" / _STATUS_ARTIFACT_NAME
@@ -74,7 +78,7 @@ def _scan_scheduler_iofast_conflicts_from_runtime(repo_root: Path) -> dict[str, 
 
     progress_payload = build_rl_optuna_batch_progress(repo_root=repo_root, runtime_root=runtime_root)
     progress_status = str(progress_payload.get("status") or "").strip().lower()
-    progress_batch = progress_payload.get("batch") if isinstance(progress_payload.get("batch"), dict) else {}
+    progress_batch = _dict_or_empty(progress_payload.get("batch"))
     progress_batch_id = str(progress_batch.get("batch_id") or "").strip()
     if progress_status in _RUNNING_RUNTIME_STATUSES:
         conflicts.append(
@@ -177,23 +181,21 @@ def build_rl_optuna_batch_readiness(
     resolved_repo_root = Path(repo_root) if repo_root is not None else _REPO_ROOT
     resolved_runtime_root = Path(runtime_root) if runtime_root is not None else (resolved_repo_root / "runtime_data")
     view = build_optional_capabilities_view_model(repo_root=resolved_repo_root, runtime_root=resolved_runtime_root)
-    latest_batch = view.get("optuna_batch_latest") if isinstance(view.get("optuna_batch_latest"), dict) else {}
-    last_completed_batch = (
-        view.get("optuna_batch_last_completed") if isinstance(view.get("optuna_batch_last_completed"), dict) else {}
-    )
+    latest_batch = _dict_or_empty(view.get("optuna_batch_latest"))
+    last_completed_batch = _dict_or_empty(view.get("optuna_batch_last_completed"))
     batch = (
         dict(last_completed_batch)
-        if isinstance(last_completed_batch, dict) and str(last_completed_batch.get("status") or "").strip() == "completed"
+        if str(last_completed_batch.get("status") or "").strip() == "completed"
         else dict(latest_batch)
     )
     readiness_batch_source = (
         "last_completed_batch"
         if batch is last_completed_batch or (
-            isinstance(last_completed_batch, dict) and str(last_completed_batch.get("status") or "").strip() == "completed"
+            str(last_completed_batch.get("status") or "").strip() == "completed"
         )
         else "latest_batch_fallback"
     )
-    diagnostics = batch.get("diagnostics") if isinstance(batch.get("diagnostics"), dict) else {}
+    diagnostics = _dict_or_empty(batch.get("diagnostics"))
     alignment_rows = [
         dict(item)
         for item in list(diagnostics.get("incumbent_alignment_rows") or [])
@@ -304,10 +306,10 @@ def write_rl_optuna_batch_readiness_artifact(
 
 def _print_human_summary(payload: dict[str, Any]) -> None:
     print(f"status: {payload.get('status')}")
-    latest = payload.get("latest_optuna_batch") if isinstance(payload.get("latest_optuna_batch"), dict) else {}
+    latest = _dict_or_empty(payload.get("latest_optuna_batch"))
     print(f"latest_batch: {latest.get('batch_id') or '-'}")
     print(f"latest_batch_status: {latest.get('status') or '-'}")
-    scan = payload.get("scheduler_iofast_scan") if isinstance(payload.get("scheduler_iofast_scan"), dict) else {}
+    scan = _dict_or_empty(payload.get("scheduler_iofast_scan"))
     print(f"scheduler_iofast_scan: {scan.get('status') or '-'}")
     print("blockers:")
     for item in list(payload.get("blockers") or []):

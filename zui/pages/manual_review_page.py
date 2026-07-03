@@ -10,6 +10,7 @@ import streamlit as st
 
 from zui.base import ZBasePage
 from zui.services.manual_review_data_service import (
+    ManualReviewItem,
     format_ack_status_caption,
     get_ack_info,
     is_acknowledged,
@@ -42,7 +43,7 @@ class ManualReviewPage(ZBasePage):
         show_ack = st.checkbox("显示已确认项（仅表示已阅 / 已知悉）", value=False)
 
         pending = list_pending_manual_reviews()
-        visible: list[tuple[object, bool]] = []
+        visible: list[tuple[ManualReviewItem, bool]] = []
         for it in pending:
             acked = is_acknowledged(item_id=it.item_id)
             if acked and not show_ack:

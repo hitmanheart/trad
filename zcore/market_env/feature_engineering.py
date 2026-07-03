@@ -355,9 +355,9 @@ class VolatilityExtractor(IFeatureExtractor):
         if int(valid.sum()) < int(self.config.parkinson_window):
             return 0.0
 
-        parkinson_estimator = (
-            np.log(high.where(valid) / low.where(valid)) ** 2
-        ).replace([np.inf, -np.inf], np.nan)
+        ratio = high.where(valid) / low.where(valid)
+        log_ratio = pd.Series(np.log(ratio.to_numpy(dtype=float)), index=ratio.index)
+        parkinson_estimator = (log_ratio**2).replace([np.inf, -np.inf], np.nan)
         mean_value = parkinson_estimator.rolling(window=self.config.parkinson_window).mean().iloc[-1]
         if not pd.notna(mean_value):
             return 0.0

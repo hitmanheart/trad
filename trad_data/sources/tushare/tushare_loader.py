@@ -636,7 +636,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                     if isinstance(df_one, pd.DataFrame) and not df_one.empty:
                         parts.append(df_one)
 
-                df = pd.concat(parts, ignore_index=True, copy=False) if parts else pd.DataFrame()
+                df = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
 
                 if df.empty:
                     logger.warning("No stock basic data returned from Tushare")
@@ -776,6 +776,8 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
     def _safe_float(value: object) -> float | None:
         try:
             if value is None:
+                return None
+            if not isinstance(value, (str, bytes, int, float)):
                 return None
             return float(value)
         except (OverflowError, TypeError, ValueError):
@@ -917,15 +919,15 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             logger.debug("get_daily_data: local per-symbol fast path failed: %s", exc)
 
         try:
-            df = self.load_stock_data(
+            loaded_df = self.load_stock_data(
                 symbol=sym,
                 start_date=start_date,
                 end_date=end_date,
                 with_indicators=False,
             )
-            if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+            if loaded_df is None or not isinstance(loaded_df, pd.DataFrame) or loaded_df.empty:
                 return pd.DataFrame()
-            return df
+            return loaded_df
         except Exception as exc:
             logger.warning("get_daily_data fallback failed for %s: %s", sym, exc)
             return pd.DataFrame()

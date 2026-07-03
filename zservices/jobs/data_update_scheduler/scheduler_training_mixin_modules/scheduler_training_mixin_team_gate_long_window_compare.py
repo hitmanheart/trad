@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from zinfra.logging import get_logger
 
 from ..state_store import DataUpdateTask
@@ -21,6 +23,10 @@ SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def _execute_team_gate_long_window_compare(
@@ -68,9 +74,11 @@ def _execute_team_gate_long_window_compare(
             request_purpose=request_purpose,
             request_preset=request_preset,
         )
-        artifacts = report.get("artifacts") if isinstance(report.get("artifacts"), dict) else {}
-        results = report.get("results") if isinstance(report.get("results"), dict) else {}
-        diff = results.get("diff") if isinstance(results.get("diff"), dict) else {}
+        artifacts = _as_dict(report.get("artifacts"))
+        results = _as_dict(report.get("results"))
+        diff = _as_dict(results.get("diff"))
+        off_result = _as_dict(results.get("off"))
+        apply_result = _as_dict(results.get("apply"))
         task.metadata["team_gate_long_window_compare"] = {
             "generated": True,
             "sandbox_root": sandbox_root,
@@ -82,8 +90,8 @@ def _execute_team_gate_long_window_compare(
             "reuse_existing_artifacts": bool(reuse_existing_artifacts),
             "stop_after_stage": stop_after_stage,
             "output_path": artifacts.get("final_summary_path"),
-            "off_total_return": results.get("off", {}).get("total_return") if isinstance(results.get("off"), dict) else None,
-            "apply_total_return": results.get("apply", {}).get("total_return") if isinstance(results.get("apply"), dict) else None,
+            "off_total_return": off_result.get("total_return"),
+            "apply_total_return": apply_result.get("total_return"),
             "total_return_delta": diff.get("total_return_delta"),
             "generated_at": report.get("generated_at"),
             "request_id": request_id,

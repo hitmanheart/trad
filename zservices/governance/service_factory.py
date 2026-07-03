@@ -16,6 +16,7 @@ from threading import Lock
 from typing import Any, Protocol, TypedDict, TypeVar
 
 from config.unified_config_v2 import config_manager as unified_config_manager
+from share.types import ServiceHealthStatus
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.logging import get_logger
 from zservices.governance.adapters.data_operation_service_adapter import DataOperationServiceAdapter
@@ -23,7 +24,7 @@ from zservices.governance.adapters.data_orchestrator_adapter import DataOrchestr
 from zservices.governance.adapters.unified_data_downloader_adapter import (
     UnifiedDataDownloaderAdapter,
 )
-from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
+from zservices.governance.service_base import ServiceGovernanceBase
 
 TService = TypeVar("TService", bound=ServiceGovernanceBase)
 SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS = (
@@ -222,7 +223,7 @@ class ServiceGovernanceFactory:
         service_name: str,
         service_config: dict[str, Any] | None = None,
         auto_register: bool = True,
-        **kwargs,
+        **kwargs: object,
     ) -> TService:
         """创建服务实例
 
@@ -324,10 +325,13 @@ class ServiceGovernanceFactory:
 
         """
         # 从全局配置获取服务配置
-        global_service_config = self.config_manager.get_config(f"services.{service_name}", {})
+        raw_global_service_config = self.config_manager.get_config(f"services.{service_name}", {})
 
         # 合并配置（服务专用配置优先）
-        merged_config = {}
+        merged_config: dict[str, Any] = {}
+        global_service_config = (
+            dict(raw_global_service_config) if isinstance(raw_global_service_config, dict) else {}
+        )
         merged_config.update(global_service_config)
 
         if service_config:
@@ -352,7 +356,7 @@ class ServiceGovernanceFactory:
         service_class: type[TService],
         service_name: str,
         service_config: dict[str, Any] | None = None,
-        **kwargs,
+        **kwargs: object,
     ) -> TService:
         """获取或创建服务实例，满足 IUnifiedServiceFactory 契约。"""
         existing = self.get_service(service_name)

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Self
 
 import numpy as np
 import pandas as pd
+from stable_baselines3.common.base_class import BaseAlgorithm
 
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_BASE,
@@ -473,7 +475,25 @@ def test_learning_fields_shadow_uses_v10_2_sector_raw_profile(monkeypatch, tmp_p
         observed["enable_sector_raw_facts"] = bool(kwargs.get("enable_sector_raw_facts"))
         return np.zeros(int(contract["feature_count"]), dtype=np.float32), {}, ["000001.SZ"]
 
-    class DummyModel:
+    class DummyModel(BaseAlgorithm):
+        def __init__(self) -> None:
+            pass
+
+        def _setup_model(self) -> None:
+            pass
+
+        def learn(
+            self,
+            total_timesteps: int,
+            callback: object = None,
+            log_interval: int = 100,
+            tb_log_name: str = "run",
+            reset_num_timesteps: bool = True,
+            progress_bar: bool = False,
+        ) -> Self:
+            del total_timesteps, callback, log_interval, tb_log_name, reset_num_timesteps, progress_bar
+            return self
+
         def predict(self, obs, deterministic=True):  # noqa: ANN001
             assert deterministic is True
             assert np.asarray(obs).shape == (int(contract["feature_count"]),)

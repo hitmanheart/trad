@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
 from pathlib import Path
 from unittest.mock import patch
 
@@ -31,7 +32,7 @@ def _build_manager(tmp_path: Path) -> IndexManager:
 
 
 @pytest.fixture
-def isolated_fallback_counters() -> None:
+def isolated_fallback_counters() -> Generator[None, None, None]:
     saved = dict(index_manager_module._FALLBACK_COUNTERS)
     index_manager_module._FALLBACK_COUNTERS.clear()
     yield

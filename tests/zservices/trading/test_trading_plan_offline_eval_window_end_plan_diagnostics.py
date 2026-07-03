@@ -3,6 +3,19 @@ from __future__ import annotations
 import json
 from datetime import date
 from pathlib import Path
+from typing import cast
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    if isinstance(value, dict):
+        return cast(dict[str, object], value)
+    return {}
+
+
+def _as_int(value: object) -> int:
+    if isinstance(value, int | float | str | bytes | bytearray):
+        return int(value or 0)
+    return 0
 
 
 def test_build_window_end_plan_diagnostics_snapshot_trims_payload(tmp_path: Path) -> None:
@@ -107,12 +120,15 @@ def test_build_window_end_plan_diagnostics_snapshot_keeps_seat_state_action_summ
         trader_types=["stable"],
     )
 
-    diag = (((snap.get("by_trader") or {}).get("stable") or {}).get("diagnostics") or {})
-    trader_diag = diag.get("trader") if isinstance(diag.get("trader"), dict) else {}
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int(summary.get("seat_blocked_count") or 0) == 2
-    assert int(summary.get("sell_signal_symbol_count") or 0) == 1
-    assert int((summary.get("seat_action_mode_counts") or {}).get("blocked") or 0) == 2
+    by_trader = _as_dict(snap.get("by_trader"))
+    stable_row = _as_dict(by_trader.get("stable"))
+    diag = _as_dict(stable_row.get("diagnostics"))
+    trader_diag = _as_dict(diag.get("trader"))
+    summary = _as_dict(trader_diag.get("seat_state_action_summary"))
+    seat_action_mode_counts = _as_dict(summary.get("seat_action_mode_counts"))
+    assert _as_int(summary.get("seat_blocked_count")) == 2
+    assert _as_int(summary.get("sell_signal_symbol_count")) == 1
+    assert _as_int(seat_action_mode_counts.get("blocked")) == 2
     assert summary.get("non_buy_reason_examples") == ["seat_blocked(status=frozen)"]
 
 
@@ -217,11 +233,13 @@ def test_build_window_end_plan_diagnostics_snapshot_keeps_reduce_summary(tmp_pat
         trader_types=["default"],
     )
 
-    diag = (((snap.get("by_trader") or {}).get("default") or {}).get("diagnostics") or {})
-    summary = diag.get("reduce_summary") if isinstance(diag.get("reduce_summary"), dict) else {}
-    assert int(summary.get("reduce_signal_count") or 0) == 1
-    assert int(summary.get("reduce_order_count") or 0) == 0
-    assert int(summary.get("missing_reduce_order_count") or 0) == 1
+    by_trader = _as_dict(snap.get("by_trader"))
+    default_row = _as_dict(by_trader.get("default"))
+    diag = _as_dict(default_row.get("diagnostics"))
+    summary = _as_dict(diag.get("reduce_summary"))
+    assert _as_int(summary.get("reduce_signal_count")) == 1
+    assert _as_int(summary.get("reduce_order_count")) == 0
+    assert _as_int(summary.get("missing_reduce_order_count")) == 1
     assert summary.get("target_positions_preview") == [{"symbol": "000001.SZ", "target_position": 0.03}]
     assert str(summary.get("execution_reason_code") or "") == "no_orders"
     assert str(summary.get("execution_reason_human") or "") == "当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
@@ -259,11 +277,14 @@ def test_build_window_end_plan_diagnostics_snapshot_keeps_order_policy_scope_sum
         trader_types=["default"],
     )
 
-    diag = (((snap.get("by_trader") or {}).get("default") or {}).get("diagnostics") or {})
-    summary = diag.get("order_policy_scope_summary") if isinstance(diag.get("order_policy_scope_summary"), dict) else {}
-    assert int(summary.get("seat_count") or 0) == 1
-    assert int(summary.get("global_count") or 0) == 1
-    assert int((summary.get("override_reason_counts") or {}).get("industry_crowding") or 0) == 1
+    by_trader = _as_dict(snap.get("by_trader"))
+    default_row = _as_dict(by_trader.get("default"))
+    diag = _as_dict(default_row.get("diagnostics"))
+    summary = _as_dict(diag.get("order_policy_scope_summary"))
+    override_reason_counts = _as_dict(summary.get("override_reason_counts"))
+    assert _as_int(summary.get("seat_count")) == 1
+    assert _as_int(summary.get("global_count")) == 1
+    assert _as_int(override_reason_counts.get("industry_crowding")) == 1
 
 
 def test_build_reduce_summary_prefers_local_intended_target_position_over_legacy_and_final_target() -> None:

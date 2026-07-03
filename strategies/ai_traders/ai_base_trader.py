@@ -1,10 +1,20 @@
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import pandas as pd
 
 _OPTIONAL_SB3_IMPORT_EXCEPTIONS = (ImportError, ModuleNotFoundError)
+
+if TYPE_CHECKING:
+    from stable_baselines3.common.base_class import BaseAlgorithm
+else:
+    try:  # pragma: no cover - depends on optional external dependency
+        from stable_baselines3.common.base_class import BaseAlgorithm
+    except _OPTIONAL_SB3_IMPORT_EXCEPTIONS:  # pragma: no cover
+        BaseAlgorithm = object
+
 _PREDICT_FALLBACK_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
 _UPDATE_WEIGHTS_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
 _AUTO_SAVE_BEST_EFFORT_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
@@ -15,15 +25,6 @@ _MODEL_LIST_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError, O
 _MODEL_DELETE_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError, OSError)
 _MODEL_EVALUATION_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
 _MODEL_SELECTION_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
-
-# stable_baselines3 是可选依赖：
-# - 生产/训练环境通常会安装；
-# - 但在部分"只跑计划生成/治理/CI 单测"的环境里可能缺失。
-# 缺失时允许导入通过（让不依赖 RL 的链路可运行），真正用到 RL 算法时再在调用点失败并显式报错。
-try:  # pragma: no cover - depends on optional external dependency
-    from stable_baselines3.common.base_class import BaseAlgorithm
-except _OPTIONAL_SB3_IMPORT_EXCEPTIONS:  # pragma: no cover
-    BaseAlgorithm = Any  # type: ignore[assignment]
 
 from share.interfaces import IModelArtifactStore
 from strategies.ai_traders.expert_contracts import (
@@ -46,6 +47,11 @@ FORMAL_RL_TRAINING_ENTRYPOINT = "zservices/training/rl_training_runtime.py"
 LEGACY_TRAINING_BOUNDARY = "legacy_compatibility_only"
 FORMAL_RUNTIME_SURFACE = "signal_and_learning_fields_only"
 LEGACY_COMPATIBILITY_BASE_ROLE = "legacy_compatibility_base"
+class PerformanceHistoryRow(TypedDict):
+    timestamp: datetime
+    accuracy: float
+    actual_return: float
+    risk_adjusted_return: float
 
 
 class ModelPersistenceError(RuntimeError):
@@ -113,6 +119,7 @@ class BaseEnvTrader(IExpertModel):
         self.legacy_training_shell_present = False
         self.legacy_prediction_shell_present = False
         self.legacy_prediction_entrypoint = "none"
+        self._performance_history: list[PerformanceHistoryRow] = []
 
         # 缓存模型ID
         self._model_id = f"{self.trader_id}_{self.version}"
@@ -218,10 +225,6 @@ class BaseEnvTrader(IExpertModel):
             # 这里可以实现具体的权重更新逻辑
             # 对于强化学习模型，可能需要重新训练或调整参数
 
-            # 记录性能反馈用于后续分析
-            if not hasattr(self, "_performance_history"):
-                self._performance_history = []
-
             self._performance_history.append(
                 {
                     "timestamp": performance_feedback.feedback_timestamp,
@@ -252,8 +255,8 @@ class BaseEnvTrader(IExpertModel):
         base_threshold = self.config.get("confidence_threshold", 0.6)
 
         # 根据历史表现调整阈值
-        if hasattr(self, "_performance_history") and self._performance_history:
-            recent_accuracy = sum(p["accuracy"] for p in self._performance_history[-10:]) / min(
+        if self._performance_history:
+            recent_accuracy = sum(float(p["accuracy"]) for p in self._performance_history[-10:]) / min(
                 10, len(self._performance_history)
             )
             # 表现好的模型可以降低阈值，表现差的提高阈值
@@ -344,15 +347,15 @@ class BaseEnvTrader(IExpertModel):
 
     def _get_performance_metrics(self) -> dict[str, float]:
         """获取性能指标"""
-        if hasattr(self, "_performance_history") and self._performance_history:
+        if self._performance_history:
             recent_performance = self._performance_history[-10:]
             return {
-                "avg_accuracy": sum(p["accuracy"] for p in recent_performance)
+                "avg_accuracy": sum(float(p["accuracy"]) for p in recent_performance)
                 / len(recent_performance),
-                "avg_return": sum(p["actual_return"] for p in recent_performance)
+                "avg_return": sum(float(p["actual_return"]) for p in recent_performance)
                 / len(recent_performance),
                 "avg_risk_adjusted_return": sum(
-                    p["risk_adjusted_return"] for p in recent_performance
+                    float(p["risk_adjusted_return"]) for p in recent_performance
                 )
                 / len(recent_performance),
             }
@@ -639,7 +642,7 @@ class BaseEnvTrader(IExpertModel):
             if model_cls is not None and not isinstance(model, model_cls):
                 logger.warning("模型 %s 的类型与期望不一致: %s", load_id, type(model).__name__)
 
-            self.model = model
+            self.model = cast(BaseAlgorithm, model)
             self.is_trained = True
             logger.info("交易器 %s 模型加载成功: %s", self.trader_id, load_id)
             return True

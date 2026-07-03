@@ -9,9 +9,13 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 from types import ModuleType
-from typing import cast
+from typing import Protocol, cast
 
 import pytest
+
+
+class _ContextHubManifestModule(Protocol):
+    def main(self, argv: list[str] | None = None) -> int: ...
 
 
 def _load_module() -> ModuleType:
@@ -27,13 +31,13 @@ def test_build_context_hub_manifest_cli_defaults_and_output(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(object, _load_module())
+    module = cast(_ContextHubManifestModule, _load_module())
     calls: list[tuple[str, str, bool]] = []
 
     def _fake_generate(
         *,
-        input_root: object = None,
-        output_root: object = None,
+        input_root: str | Path = "runtime_data",
+        output_root: str | Path = "runtime_data/context_hub",
         write: bool = False,
         **_kwargs: object,
     ) -> dict[str, object]:
@@ -68,7 +72,7 @@ def test_build_context_hub_manifest_cli_returns_nonzero_when_required_missing(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(object, _load_module())
+    module = cast(_ContextHubManifestModule, _load_module())
 
     def _fake_generate(**_kwargs: object) -> dict[str, object]:
         return {

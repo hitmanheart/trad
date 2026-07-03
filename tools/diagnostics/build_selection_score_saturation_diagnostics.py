@@ -14,9 +14,23 @@ import math
 import statistics
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Protocol
 
 JsonDict = dict[str, object]
 JsonDictMap = dict[str, JsonDict]
+
+
+class PlanGenerator(Protocol):
+    def __call__(
+        self,
+        *,
+        as_of_date: str,
+        trader_types: list[str] | None,
+        account_config: dict[str, Any] | None,
+        output_dir: str,
+        plan_inputs: dict[str, Any],
+        prefer_governed_output: bool,
+    ) -> object: ...
 
 TRADERS = ("stable", "trend", "opportunistic", "explorer")
 SCHEMA_VERSION = "selection_score_saturation_diagnostics_v5"
@@ -56,6 +70,8 @@ def _try_read_json(path: Path) -> JsonDict | None:
 
 
 def _safe_float(value: object) -> float | None:
+    if not isinstance(value, int | float | str):
+        return None
     try:
         out = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -1753,7 +1769,7 @@ def _run_isolated_candidate_plan_diff(
     raw_score_blend_weight: float = RAW_SCORE_BLEND_WEIGHT,
     accounting_root: Path = DEFAULT_ACCOUNTING_ROOT,
     as_of_date: str | None = None,
-    plan_generator: object | None = None,
+    plan_generator: PlanGenerator | None = None,
 ) -> dict[str, Any]:
     _reject_protected_candidate_output_root(output_root)
     calibration = report.get("selector_score_return_calibration")
@@ -1763,6 +1779,7 @@ def _run_isolated_candidate_plan_diff(
     horizon_key = f"{int(horizon_days)}d"
     as_of_yyyymmdd = _normalize_yyyymmdd(str(as_of_date or ""))
     sample_pool = _as_dict(calibration.get("candidate_lane_sample_pool")) if isinstance(calibration, dict) else {}
+    by_trader: dict[str, Any]
     if as_of_yyyymmdd:
         horizon_pool = _as_dict(_as_dict(sample_pool.get("by_horizon")).get(horizon_key))
         by_date = _as_dict(horizon_pool.get("by_date"))
@@ -2013,7 +2030,7 @@ def _run_isolated_candidate_plan_diff_samples(
     score_policy: str = "expected_score",
     raw_score_blend_weight: float = RAW_SCORE_BLEND_WEIGHT,
     accounting_root: Path = DEFAULT_ACCOUNTING_ROOT,
-    plan_generator: object | None = None,
+    plan_generator: PlanGenerator | None = None,
 ) -> dict[str, Any]:
     calibration = report.get("selector_score_return_calibration")
     sample_pool = calibration.get("candidate_lane_sample_pool") if isinstance(calibration, dict) else None
@@ -2386,7 +2403,7 @@ def _build_readiness(default_plan_diagnostics: dict[str, Any]) -> dict[str, Any]
     combined = _as_dict(default_plan_diagnostics.get("combined"))
     summary = _as_dict(combined.get("summary"))
     micro = _as_dict(summary.get("micro_turnover"))
-    pair_count = int(micro.get("pair_count") or 0)
+    pair_count = _safe_int(micro.get("pair_count")) or 0
     gap_le_001_rate = _safe_float(micro.get("gap_le_001_rate"))
     gap_le_005_rate = _safe_float(micro.get("gap_le_005_rate"))
     forward = _as_dict(micro.get("forward_return"))

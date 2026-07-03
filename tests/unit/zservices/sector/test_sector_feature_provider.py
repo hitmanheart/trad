@@ -19,6 +19,12 @@ from zservices.sector.sector_feature_provider import (
 )
 
 
+def _float_cell(frame: pd.DataFrame, index: pd.Timestamp, column: str) -> float:
+    value = frame.loc[index, column]
+    assert isinstance(value, (int, float))
+    return float(value)
+
+
 class _FakeUdm:
     def load_sector_index(self) -> pd.DataFrame:
         return pd.DataFrame(
@@ -183,16 +189,16 @@ def test_sector_feature_provider_can_attach_range_features_to_stock_df(tmp_path:
     assert "concept_flow_balance_ratio" in out.columns
     assert "concept_net_amount_per_company" in out.columns
     # 2026-02-27 mean pct_change = (2 + 0)/2 = 1
-    assert float(out.loc[pd.Timestamp("2026-02-27"), "sector_pct_change"]) == 1.0
+    assert _float_cell(out, pd.Timestamp("2026-02-27"), "sector_pct_change") == 1.0
     # 2026-02-28 mean pct_change = (1 + -1)/2 = 0
-    assert float(out.loc[pd.Timestamp("2026-02-28"), "sector_pct_change"]) == 0.0
-    assert float(out.loc[pd.Timestamp("2026-02-28"), "sector_count"]) == 2.0
-    assert float(out.loc[pd.Timestamp("2026-02-27"), "industry_net_amount"]) == 100.0
-    assert float(out.loc[pd.Timestamp("2026-02-28"), "industry_flow_balance_ratio"]) == 0.4
-    assert float(out.loc[pd.Timestamp("2026-02-28"), "industry_net_amount_per_company"]) == 50.0
-    assert float(out.loc[pd.Timestamp("2026-02-27"), "concept_net_amount"]) == 50.0
-    assert float(out.loc[pd.Timestamp("2026-02-28"), "concept_flow_balance_ratio"]) == 0.5
-    assert float(out.loc[pd.Timestamp("2026-02-28"), "concept_net_amount_per_company"]) == 10.0
+    assert _float_cell(out, pd.Timestamp("2026-02-28"), "sector_pct_change") == 0.0
+    assert _float_cell(out, pd.Timestamp("2026-02-28"), "sector_count") == 2.0
+    assert _float_cell(out, pd.Timestamp("2026-02-27"), "industry_net_amount") == 100.0
+    assert _float_cell(out, pd.Timestamp("2026-02-28"), "industry_flow_balance_ratio") == 0.4
+    assert _float_cell(out, pd.Timestamp("2026-02-28"), "industry_net_amount_per_company") == 50.0
+    assert _float_cell(out, pd.Timestamp("2026-02-27"), "concept_net_amount") == 50.0
+    assert _float_cell(out, pd.Timestamp("2026-02-28"), "concept_flow_balance_ratio") == 0.5
+    assert _float_cell(out, pd.Timestamp("2026-02-28"), "concept_net_amount_per_company") == 10.0
 
 
 def test_sector_summary_adds_resonance_shadow_fields_without_mutating_legacy_heat_level() -> None:
@@ -212,17 +218,17 @@ def test_sector_summary_adds_resonance_shadow_fields_without_mutating_legacy_hea
     assert "sector_heat_resonance_score" in out.columns
     assert "sector_heat_resonance_level_code" in out.columns
     assert "sector_heat_trend_phase_code" in out.columns
-    assert float(out.loc[last_day, "sector_heat_level_code"]) == -1.0
-    assert float(out.loc[last_day, "sector_heat_resonance_level_code"]) == 1.0
-    assert float(out.loc[last_day, "sector_heat_20d_signal"]) == 1.0
+    assert _float_cell(out, last_day, "sector_heat_level_code") == -1.0
+    assert _float_cell(out, last_day, "sector_heat_resonance_level_code") == 1.0
+    assert _float_cell(out, last_day, "sector_heat_20d_signal") == 1.0
     expected_score = (
-        0.10 * float(out.loc[last_day, "sector_heat_3d_signal"])
-        + 0.20 * float(out.loc[last_day, "sector_heat_5d_signal"])
-        + 0.20 * float(out.loc[last_day, "sector_heat_7d_signal"])
-        + 0.25 * float(out.loc[last_day, "sector_heat_10d_signal"])
-        + 0.25 * float(out.loc[last_day, "sector_heat_20d_signal"])
+        0.10 * _float_cell(out, last_day, "sector_heat_3d_signal")
+        + 0.20 * _float_cell(out, last_day, "sector_heat_5d_signal")
+        + 0.20 * _float_cell(out, last_day, "sector_heat_7d_signal")
+        + 0.25 * _float_cell(out, last_day, "sector_heat_10d_signal")
+        + 0.25 * _float_cell(out, last_day, "sector_heat_20d_signal")
     )
-    assert float(out.loc[last_day, "sector_heat_resonance_score"]) == expected_score
+    assert _float_cell(out, last_day, "sector_heat_resonance_score") == expected_score
 
 
 def test_sector_feature_provider_reuses_cached_summary_and_stock_frames(tmp_path: Path, monkeypatch) -> None:
@@ -302,7 +308,7 @@ def test_sector_feature_provider_member_snapshot_missing_does_not_use_latest() -
     )
     out = p.attach_sector_features_to_stock_df(stock_df=stock_df, con_code="000001.SZ", member_date="20260227")
     diag = p.diagnostics()
-    assert float(out.loc[pd.Timestamp("2026-02-27"), "sector_count"]) == 0.0
+    assert _float_cell(out, pd.Timestamp("2026-02-27"), "sector_count") == 0.0
     assert pd.isna(out.loc[pd.Timestamp("2026-02-27"), "sector_pct_change"])
     assert bool(diag.get("member_snapshot_fallback_used")) is False
     assert str(diag.get("member_snapshot_missing_reason") or "") == "sector_member_snapshot_missing_for_requested_date"
@@ -353,7 +359,7 @@ def test_sector_feature_provider_does_not_anchor_to_future_earliest_snapshot_for
     )
     out = p.attach_sector_features_to_stock_df(stock_df=stock_df, con_code="000001.SZ", member_date="20260227")
     diag = p.diagnostics()
-    assert float(out.loc[pd.Timestamp("2026-02-27"), "sector_count"]) == 0.0
+    assert _float_cell(out, pd.Timestamp("2026-02-27"), "sector_count") == 0.0
     assert bool(diag.get("member_snapshot_earliest_anchor_used")) is False
     assert bool(diag.get("member_snapshot_fallback_used")) is False
     assert str(diag.get("member_snapshot_missing_reason") or "") == "sector_member_snapshot_not_covered_for_requested_date"

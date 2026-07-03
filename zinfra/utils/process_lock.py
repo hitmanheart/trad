@@ -28,7 +28,7 @@ class ProcessLock:
         # Best-effort unlock+close
         try:
             try:
-                import fcntl  # type: ignore
+                import fcntl
 
                 fcntl.flock(self.fd, fcntl.LOCK_UN)
             except (ImportError, OSError):
@@ -56,7 +56,7 @@ def try_acquire_process_lock(*, path: str) -> ProcessLock | None:
 
     # POSIX (container) path: fcntl.flock
     try:
-        import fcntl  # type: ignore
+        import fcntl
 
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

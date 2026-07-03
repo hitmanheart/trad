@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat
 
 import pandas as pd
 import streamlit as st
@@ -30,6 +30,18 @@ from zui.pages.structure_intent_display import render_structure_intent_summary
 def _safe_metric_text(value: object, *, default: str = "N/A") -> str:
     text = str(value or "").strip()
     return text or default
+
+
+def _as_str_any_dict(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _as_list(value: object) -> list[Any]:
+    if not isinstance(value, list):
+        return []
+    return list(value)
 
 
 def _style_fit_source_human(value: object) -> str:
@@ -63,28 +75,22 @@ def _load_style_fit_artifact_summary(current_meta: dict[str, Any]) -> dict[str, 
     payload = _try_read_json_dict(path)
     if not isinstance(payload, dict) or not payload:
         return {}
-    sample_weight_policy_by_trader = (
-        payload.get("sample_weight_policy_by_trader")
-        if isinstance(payload.get("sample_weight_policy_by_trader"), dict)
-        else {}
-    )
+    sample_weight_policy_by_trader = _as_str_any_dict(payload.get("sample_weight_policy_by_trader"))
     return {
         "artifact_path": raw,
-        "successful_traders": list(payload.get("successful_traders") or []),
-        "sample_weight_policy_by_trader": dict(sample_weight_policy_by_trader),
+        "successful_traders": _as_list(payload.get("successful_traders")),
+        "sample_weight_policy_by_trader": sample_weight_policy_by_trader,
     }
 
 
 def _load_structure_intent_summary() -> dict[str, Any]:
     live_latest = load_structure_intent_live_latest()
-    payload = live_latest.get("payload") if isinstance(live_latest.get("payload"), dict) else {}
+    payload = _as_str_any_dict(live_latest.get("payload"))
     if not isinstance(payload, dict) or not payload:
         return {"path": str(live_latest.get("source_path") or "")}
-    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-    score_acceptance = (
-        results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
-    )
-    score_rows = live_latest.get("score_rows") if isinstance(live_latest.get("score_rows"), dict) else {}
+    results = _as_str_any_dict(payload.get("results"))
+    score_acceptance = _as_str_any_dict(results.get("score_acceptance_read"))
+    score_rows = _as_str_any_dict(live_latest.get("score_rows"))
     return {
         "path": str(live_latest.get("source_path") or ""),
         "status": str(live_latest.get("status") or payload.get("status") or ""),
@@ -96,9 +102,9 @@ def _load_structure_intent_summary() -> dict[str, Any]:
         "window_count_ready": int(results.get("window_count_ready") or 0),
         "window_count_requested": int(results.get("window_count_requested") or 0),
         "coverage_ratio": payload.get("coverage_ratio"),
-        "missing_required_features": list(payload.get("missing_required_features") or []),
+        "missing_required_features": _as_list(payload.get("missing_required_features")),
         "quality_status": str(payload.get("quality_status") or ("ready" if bool(score_acceptance.get("phase1c_allowed", False)) else "degraded")),
-        "score_rows": dict(score_rows),
+        "score_rows": score_rows,
     }
 
 
@@ -107,17 +113,17 @@ def _load_style_fit_shadow_candidates() -> dict[str, list[dict[str, Any]]]:
     payload = _try_read_json_dict(path)
     if not isinstance(payload, dict) or not payload:
         return {}
-    per_trader = payload.get("per_trader") if isinstance(payload.get("per_trader"), dict) else {}
+    per_trader = _as_str_any_dict(payload.get("per_trader"))
     out: dict[str, list[dict[str, Any]]] = {}
     for trader_type, row in per_trader.items():
         if not isinstance(row, dict):
             continue
-        candidates = row.get("top_candidates") if isinstance(row.get("top_candidates"), list) else []
+        candidates = _as_list(row.get("top_candidates"))
         clean_rows: list[dict[str, Any]] = []
         for item in candidates:
             if not isinstance(item, dict):
                 continue
-            clean_rows.append(dict(item))
+            clean_rows.append(_as_str_any_dict(item))
         if clean_rows:
             out[str(trader_type)] = clean_rows
     return out
@@ -125,6 +131,8 @@ def _load_style_fit_shadow_candidates() -> dict[str, list[dict[str, Any]]]:
 
 def _safe_float_text(value: object, *, digits: int = 2) -> str:
     try:
+        if not isinstance(value, (str, SupportsFloat)):
+            return "N/A"
         return f"{float(value):.{digits}f}"
     except (TypeError, ValueError, OverflowError):
         return "N/A"
@@ -227,7 +235,7 @@ def _build_structure_candidate_rows(top_candidates_by_trader: dict[str, list[dic
                     "candidate_readout": str(item.get("structure_intent_candidate_readout") or ""),
                     "label_confidence": item.get("structure_intent_label_confidence"),
                     "score_confidence": item.get("structure_intent_score_confidence"),
-                    "risk_flags": ",".join(str(x) for x in list(item.get("structure_intent_risk_flags") or [])),
+                    "risk_flags": ",".join(str(x) for x in _as_list(item.get("structure_intent_risk_flags"))),
                     "source_trade_date": str(item.get("structure_intent_source_trade_date") or ""),
                 }
             )
@@ -255,12 +263,12 @@ class StockSelectionInfoPage(ZBasePage):
         )
         st.write("边界：只展示 `runtime_data` / `config` 的真实落盘事实；不触发训练、不触发切换、不猜测缺失数据。")
 
-        meta_universe = _try_read_json_dict(Path("runtime_data") / "stock_pool_last.json") or {}
-        selection_last = _load_latest_stock_selection_snapshot() or {}
+        meta_universe = _as_str_any_dict(_try_read_json_dict(Path("runtime_data") / "stock_pool_last.json"))
+        selection_last = _as_str_any_dict(_load_latest_stock_selection_snapshot())
         eff_selector_cfg = _resolve_effective_stock_selector_config(env_tag="global")
         reg = _load_stock_selector_registry(env_tag="global")
-        current = reg.get("current") if isinstance(reg.get("current"), dict) else {}
-        current_meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+        current = _as_str_any_dict(reg.get("current"))
+        current_meta = _as_str_any_dict(current.get("metadata"))
 
         st.subheader("🎯 选股链路摘要（运行态事实）")
         c1, c2, c3, c4 = st.columns(4)
@@ -334,11 +342,9 @@ class StockSelectionInfoPage(ZBasePage):
             st.caption(f"风格影子报告（style_fit_shadow_report）：`{style_fit_artifact_path}`")
         artifact_summary = _load_style_fit_artifact_summary(current_meta)
         if artifact_summary:
-            successful_traders = list(artifact_summary.get("successful_traders") or [])
-            sample_weight_policy_by_trader = (
+            successful_traders = _as_list(artifact_summary.get("successful_traders"))
+            sample_weight_policy_by_trader = _as_str_any_dict(
                 artifact_summary.get("sample_weight_policy_by_trader")
-                if isinstance(artifact_summary.get("sample_weight_policy_by_trader"), dict)
-                else {}
             )
             if successful_traders:
                 st.caption(

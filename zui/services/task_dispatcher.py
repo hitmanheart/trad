@@ -5,12 +5,34 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
-from typing import Any, ParamSpec, TypeVar
+from typing import Any, Protocol, TypeVar, cast
 
 import streamlit as st
 
-P = ParamSpec("P")
 R = TypeVar("R")
+R_co = TypeVar("R_co", covariant=True)
+
+
+class _SessionStateLike(Protocol):
+    def __contains__(self, key: object) -> bool: ...
+    def __getitem__(self, key: str) -> Any: ...
+    def __setitem__(self, key: str, value: Any) -> None: ...
+    def get(self, key: str, default: object = None) -> Any: ...
+    def setdefault(self, key: str, default: Any) -> Any: ...
+
+
+class _CacheDecorator(Protocol):
+    def __call__(
+        self,
+        *_args: object,
+        **_kwargs: object,
+    ) -> Callable[[Callable[..., R]], Callable[..., R]]: ...
+
+
+class _ClearableCallable(Protocol[R_co]):
+    clear: Callable[[], None]
+
+    def __call__(self, *args: object, **kwargs: object) -> R_co: ...
 
 _cache_resource = getattr(st, "cache_resource", None) or getattr(st, "cache_data", None)
 
@@ -18,21 +40,22 @@ _cache_resource = getattr(st, "cache_resource", None) or getattr(st, "cache_data
 def _noop_cache_decorator(
     *_args: object,
     **_kwargs: object,
-) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    def decorator(func: Callable[P, R]) -> Callable[P, R]:
-        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+) -> Callable[[Callable[..., R]], Callable[..., R]]:
+    def decorator(func: Callable[..., R]) -> Callable[..., R]:
+        def wrapper(*args: object, **kwargs: object) -> R:
             return func(*args, **kwargs)
 
         def clear() -> None:
             return None
 
-        wrapper.clear = clear
+        clearable_wrapper = cast(_ClearableCallable[R], wrapper)
+        clearable_wrapper.clear = clear
         return wrapper
 
     return decorator
 
 
-cache_resource = _cache_resource or _noop_cache_decorator
+cache_resource = cast(_CacheDecorator, _cache_resource or _noop_cache_decorator)
 TASK_DISPATCHER_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -42,8 +65,8 @@ TASK_DISPATCHER_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 
-if not hasattr(st, "session_state"):
-    st.session_state = {}
+def _session_state() -> _SessionStateLike:
+    return cast(_SessionStateLike, st.session_state)
 
 
 @cache_resource(show_spinner=False)
@@ -62,7 +85,7 @@ def submit_background_task(
     executor = get_task_executor()
     future = executor.submit(func, *args, **kwargs)
 
-    tasks = st.session_state.setdefault("background_tasks", {})
+    tasks = _session_state().setdefault("background_tasks", {})
     tasks[task_key] = {
         "future": future,
         "submitted_at": datetime.now(),
@@ -72,7 +95,7 @@ def submit_background_task(
 
 def get_task_status(task_key: str) -> dict[str, Any] | None:
     """Return the latest status snapshot for a background task."""
-    tasks = st.session_state.get("background_tasks", {})
+    tasks = _session_state().get("background_tasks", {})
     task_info = tasks.get(task_key)
     if not task_info:
         return None
@@ -101,7 +124,7 @@ def get_task_status(task_key: str) -> dict[str, Any] | None:
 
 def clear_task(task_key: str) -> None:
     """Remove a finished task from session state."""
-    tasks = st.session_state.get("background_tasks")
+    tasks = _session_state().get("background_tasks")
     if not tasks:
         return
     tasks.pop(task_key, None)
@@ -109,5 +132,6 @@ def clear_task(task_key: str) -> None:
 
 def clear_all_tasks() -> None:
     """Clear all task bookkeeping from session state."""
-    if "background_tasks" in st.session_state:
-        st.session_state["background_tasks"].clear()
+    session_state = _session_state()
+    if "background_tasks" in session_state:
+        session_state["background_tasks"].clear()

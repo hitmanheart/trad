@@ -72,8 +72,9 @@ def _resolve_section_payload(
     section_eff = str(section or "").strip() or "candidate"
     diagnostics: dict[str, Any] = {"auto_selected_result_key": False}
 
-    if isinstance(payload.get("results"), dict) and payload.get("results"):
-        results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    results_obj = payload.get("results")
+    if isinstance(results_obj, dict) and results_obj:
+        results: dict[Any, Any] = results_obj
         if not result_key_eff:
             ordered_keys = sorted(str(key) for key in results.keys())
             if len(ordered_keys) == 1:
@@ -126,11 +127,8 @@ def _coerce_numeric_list(values: Any) -> list[float]:
 
 
 def _extract_portfolio_history(section_payload: dict[str, Any]) -> list[dict[str, Any]]:
-    portfolio_history = (
-        section_payload.get("portfolio_history")
-        if isinstance(section_payload.get("portfolio_history"), list)
-        else []
-    )
+    portfolio_history_obj = section_payload.get("portfolio_history")
+    portfolio_history = portfolio_history_obj if isinstance(portfolio_history_obj, list) else []
     return [item for item in portfolio_history if isinstance(item, dict)]
 
 
@@ -177,7 +175,8 @@ def _build_synthetic_index(
 
 
 def _build_returns_series(section_payload: dict[str, Any]) -> tuple[pd.Series, dict[str, Any]]:
-    raw = section_payload.get("raw") if isinstance(section_payload.get("raw"), dict) else {}
+    raw_obj = section_payload.get("raw")
+    raw: dict[str, Any] = raw_obj if isinstance(raw_obj, dict) else {}
     portfolio_history = _extract_portfolio_history(section_payload)
     daily_returns = _coerce_numeric_list(raw.get("daily_returns"))
     start_date = str(raw.get("start_date") or section_payload.get("start_date") or "").strip()
@@ -212,7 +211,10 @@ def _build_returns_series(section_payload: dict[str, Any]) -> tuple[pd.Series, d
             if pd.isna(ts):
                 continue
             try:
-                value = float(row.get("portfolio_value"))
+                raw_value = row.get("portfolio_value")
+                if raw_value is None:
+                    continue
+                value = float(raw_value)
             except (TypeError, ValueError):
                 continue
             dates.append(pd.Timestamp(ts).normalize())
@@ -292,7 +294,7 @@ def render_quantstats_readonly_report(
     )
 
     returns_snapshot = [
-        {"date": str(idx.date()), "return": float(value)}
+        {"date": str(pd.Timestamp(str(idx)).date()), "return": float(value)}
         for idx, value in returns.items()
     ]
     _write_json(returns_snapshot_path, returns_snapshot)

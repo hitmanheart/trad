@@ -34,12 +34,21 @@ class _SelectorStub(StockSelector):
         *,
         symbols: list[str],
         as_of_yyyymmdd: str,
+        window_trade_days: int = 20,
+        return_trade_days: int = 5,
+        vol_trade_days: int = 20,
     ) -> pd.DataFrame:
-        _ = symbols, as_of_yyyymmdd
+        _ = symbols, as_of_yyyymmdd, window_trade_days, return_trade_days, vol_trade_days
         return pd.DataFrame()
 
-    def _fundamental_filter(self, symbol: str, **kwargs: Any) -> dict[str, Any] | None:
-        _ = kwargs
+    def _fundamental_filter(
+        self,
+        symbol: str,
+        min_score: float = 60.0,
+        min_rating: str = "B",
+        trace_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        _ = symbol, min_score, min_rating, trace_id
         return {
             "comprehensive_score": 81.0,
             "rating": "A",

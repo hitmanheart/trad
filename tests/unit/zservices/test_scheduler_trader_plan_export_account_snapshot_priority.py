@@ -12,7 +12,7 @@ import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -20,12 +20,23 @@ from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import ex
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
+if TYPE_CHECKING:
+    from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import _SchedulerLike
+
 
 class _Scheduler:
     def __init__(self) -> None:
         self.logger = logging.getLogger("test_scheduler_trader_plan_export_account_snapshot_priority")
         self.completed_tasks: dict[str, DataUpdateTask] = {}
         self.config = SimpleNamespace(history_dir="runtime_data/history")
+
+    def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> bool:
+        _ = task, trace_id
+        return True
+
+
+def _scheduler_like(scheduler: _Scheduler) -> _SchedulerLike:
+    return cast("_SchedulerLike", scheduler)
 
 
 def test_execute_trader_plan_export_prefers_existing_account_snapshot_before_paper_refresh(
@@ -142,7 +153,7 @@ def test_execute_trader_plan_export_prefers_existing_account_snapshot_before_pap
         },
     )
 
-    ok = execute_trader_plan_export(_Scheduler(), task, "trace-account-snapshot-priority")
+    ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-account-snapshot-priority")
 
     assert ok is True
     assert try_build_calls == ["2026-06-18", "2026-06-18"]
@@ -197,7 +208,7 @@ def test_execute_trader_plan_export_fails_closed_when_formal_account_snapshot_mi
         },
     )
 
-    ok = execute_trader_plan_export(_Scheduler(), task, "trace-account-snapshot-missing")
+    ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-account-snapshot-missing")
 
     assert ok is False
     assert "account_config_missing" in str(task.error_message or "")
@@ -254,7 +265,7 @@ def test_execute_trader_plan_export_fails_closed_when_accounting_health_gate_fai
         },
     )
 
-    ok = execute_trader_plan_export(_Scheduler(), task, "trace-accounting-health-gate")
+    ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-accounting-health-gate")
 
     assert ok is False
     assert "accounting_health_gate_failed" in str(task.error_message or "")
@@ -357,7 +368,7 @@ def test_execute_trader_plan_export_refreshes_paper_report_without_account_ledge
         },
     )
 
-    ok = execute_trader_plan_export(_Scheduler(), task, "trace-paper-refresh-no-ledger-write")
+    ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-paper-refresh-no-ledger-write")
 
     assert ok is True
     assert captured["window_end"] == "2026-06-19"

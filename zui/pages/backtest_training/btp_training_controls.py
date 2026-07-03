@@ -1,6 +1,6 @@
 # ruff: noqa: E402
 from collections.abc import Callable
-from typing import Any
+from typing import Literal, TypedDict
 
 from zinfra.logging import get_logger
 
@@ -17,6 +17,41 @@ import streamlit as st
 logger = get_logger(__name__)
 
 
+class _SelectboxConfig(TypedDict):
+    type: Literal["selectbox"]
+    label: str
+    options: list[str]
+    help: str
+
+
+class _SliderConfig(TypedDict):
+    type: Literal["slider"]
+    label: str
+    min_value: float
+    max_value: float
+    value: float
+    step: float
+    help: str
+
+
+class _NumberInputConfig(TypedDict):
+    label: str
+    min_value: int | float
+    max_value: int | float
+    value: int | float
+    step: int | float
+    help: str
+
+
+class _ButtonConfig(TypedDict):
+    label: str
+    type: Literal["primary", "secondary"]
+    action: Callable[[], None]
+
+
+_DataComponentConfig = _SelectboxConfig | _SliderConfig
+
+
 class TrainingControlsRenderer:
     """Training controls UI renderer"""
 
@@ -25,9 +60,9 @@ class TrainingControlsRenderer:
 
     def render(
         self,
-        start_training_callback: Callable,
-        pause_training_callback: Callable,
-        stop_training_callback: Callable,
+        start_training_callback: Callable[[], None],
+        pause_training_callback: Callable[[], None],
+        stop_training_callback: Callable[[], None],
     ) -> None:
         """Render training controls UI
 
@@ -57,30 +92,26 @@ class TrainingControlsRenderer:
 
     def _render_data_selection(self) -> None:
         """Render training data selection UI"""
-        training_data_config = {
-            "num_columns": 2,
-            "components": [
-                {
-                    "type": "selectbox",
-                    "label": "训练数据周期",
-                    "options": ["1年", "2年", "3年", "5年", "自定义"],
-                    "help": "选择训练数据的时间范围",
-                },
-                {
-                    "type": "slider",
-                    "label": "验证集比例",
-                    "min_value": 0.1,
-                    "max_value": 0.5,
-                    "value": 0.2,
-                    "step": 0.05,
-                    "help": "验证集占训练数据的比例",
-                },
-            ],
-        }
+        num_columns = 2
+        data_components: list[_DataComponentConfig] = [
+            {
+                "type": "selectbox",
+                "label": "训练数据周期",
+                "options": ["1年", "2年", "3年", "5年", "自定义"],
+                "help": "选择训练数据的时间范围",
+            },
+            {
+                "type": "slider",
+                "label": "验证集比例",
+                "min_value": 0.1,
+                "max_value": 0.5,
+                "value": 0.2,
+                "step": 0.05,
+                "help": "验证集占训练数据的比例",
+            },
+        ]
 
-        data_cols = st.columns(training_data_config["num_columns"])
-        data_components_obj = training_data_config.get("components") or []
-        data_components: list[dict[str, Any]] = data_components_obj if isinstance(data_components_obj, list) else []
+        data_cols = st.columns(num_columns)
         for idx, component in enumerate(data_components):
             with data_cols[idx % len(data_cols)]:
                 if component["type"] == "selectbox":
@@ -102,42 +133,35 @@ class TrainingControlsRenderer:
     def _render_training_params(self) -> None:
         """Render training parameters UI"""
         with st.expander("🔧 训练参数"):
-            training_params_config = {
-                "num_columns": 3,
-                "components": [
-                    {
-                        "type": "number_input",
-                        "label": "学习率",
-                        "min_value": 0.0001,
-                        "max_value": 0.1,
-                        "value": 0.001,
-                        "step": 0.0001,
-                        "help": "模型训练的学习率",
-                    },
-                    {
-                        "type": "number_input",
-                        "label": "批次大小",
-                        "min_value": 16,
-                        "max_value": 512,
-                        "value": 32,
-                        "step": 16,
-                        "help": "训练时的批次大小",
-                    },
-                    {
-                        "type": "number_input",
-                        "label": "训练轮次",
-                        "min_value": 10,
-                        "max_value": 1000,
-                        "value": 100,
-                        "step": 10,
-                        "help": "模型训练的轮次",
-                    },
-                ],
-            }
+            num_columns = 3
+            components: list[_NumberInputConfig] = [
+                {
+                    "label": "学习率",
+                    "min_value": 0.0001,
+                    "max_value": 0.1,
+                    "value": 0.001,
+                    "step": 0.0001,
+                    "help": "模型训练的学习率",
+                },
+                {
+                    "label": "批次大小",
+                    "min_value": 16,
+                    "max_value": 512,
+                    "value": 32,
+                    "step": 16,
+                    "help": "训练时的批次大小",
+                },
+                {
+                    "label": "训练轮次",
+                    "min_value": 10,
+                    "max_value": 1000,
+                    "value": 100,
+                    "step": 10,
+                    "help": "模型训练的轮次",
+                },
+            ]
 
-            params_cols = st.columns(training_params_config["num_columns"])
-            components_obj = training_params_config.get("components") or []
-            components: list[dict[str, Any]] = components_obj if isinstance(components_obj, list) else []
+            params_cols = st.columns(num_columns)
             for idx, component in enumerate(components):
                 with params_cols[idx % len(params_cols)]:
                     _ = st.number_input(
@@ -151,44 +175,40 @@ class TrainingControlsRenderer:
 
     def _render_training_execution(
         self,
-        start_callback: Callable,
-        pause_callback: Callable,
-        stop_callback: Callable,
+        start_callback: Callable[[], None],
+        pause_callback: Callable[[], None],
+        stop_callback: Callable[[], None],
     ) -> None:
         """Render training execution controls"""
-        training_control_config = {
-            "num_columns": 3,
-            "buttons": [
-                {
-                    "label": "🎯 开始训练",
-                    "type": "primary",
-                    "action": start_callback,
-                },
-                {
-                    "label": "⏸️ 暂停训练",
-                    "type": "secondary",
-                    "action": pause_callback,
-                },
-                {
-                    "label": "⏹️ 停止训练",
-                    "type": "secondary",
-                    "action": stop_callback,
-                },
-            ],
-        }
+        num_columns = 3
+        buttons: list[_ButtonConfig] = [
+            {
+                "label": "🎯 开始训练",
+                "type": "primary",
+                "action": start_callback,
+            },
+            {
+                "label": "⏸️ 暂停训练",
+                "type": "secondary",
+                "action": pause_callback,
+            },
+            {
+                "label": "⏹️ 停止训练",
+                "type": "secondary",
+                "action": stop_callback,
+            },
+        ]
 
-        training_cols = st.columns(training_control_config["num_columns"])
-        buttons_obj = training_control_config.get("buttons", [])
-        buttons: list[dict[str, Any]] = buttons_obj if isinstance(buttons_obj, list) else []
+        training_cols = st.columns(num_columns)
         for idx, button_config in enumerate(buttons):
             with training_cols[idx % len(training_cols)]:
                 button_type = button_config.get("type")
                 action = button_config.get("action")
                 if button_type == "primary":
-                    if st.button(button_config["label"], type="primary") and action:
+                    if st.button(button_config["label"], type="primary"):
                         action()
                 else:
-                    if st.button(button_config["label"]) and action:
+                    if st.button(button_config["label"]):
                         action()
 
     def _render_progress_display(self) -> None:

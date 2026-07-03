@@ -6,6 +6,7 @@
 """
 
 from collections.abc import Mapping
+from typing import SupportsFloat, cast
 
 from strategies.base_trader import BaseTrader
 from zinfra.exceptions import DecisionLogicError
@@ -23,23 +24,27 @@ class HookTrader(BaseTrader):
 
     def _core_decision_logic(
         self,
-        data: Mapping[str, object],
+        data: object,
         market_data: object = None,
         portfolio: object = None,
         custom_params: dict[str, object] | None = None,
+        context: dict[str, object] | None = None,
     ) -> dict[str, object]:
         """核心决策逻辑：
         - 价格 > 150, 卖出
         - 价格 < 50, 买入
         - 其他情况，持有
         """
-        price = data.get("price")
+        _ = (market_data, portfolio, custom_params, context)
+        payload = data if isinstance(data, Mapping) else {}
+        price = payload.get("price")
         if price is None:
             raise DecisionLogicError("Price is missing in decision logic.")
+        price_value = float(cast(SupportsFloat, price))
 
-        if price > 150:
+        if price_value > 150:
             return {"action": "sell", "amount": 10}
-        if price < 50:
+        if price_value < 50:
             return {"action": "buy", "amount": 10}
         return {"action": "hold"}
 

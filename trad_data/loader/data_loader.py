@@ -2,7 +2,7 @@ import logging
 import math
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Protocol, SupportsFloat, SupportsIndex, cast
 
 import pandas as pd
 
@@ -11,6 +11,71 @@ from zinfra.persistence.unified_data_manager import UnifiedDataManager
 from zinfra.utils.offline_mode import is_offline_mode
 
 # 导入统一数据管理器
+
+
+def _optional_str(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _optional_int(value: object) -> int | None:
+    return value if isinstance(value, int) else None
+
+
+def _as_object_dict(value: object) -> dict[str, object]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _forward_kwargs_without(kwargs: dict[str, object], *keys: str) -> dict[str, object]:
+    forwarded = dict(kwargs)
+    for key in keys:
+        forwarded.pop(key, None)
+    return forwarded
+
+
+def _float_or_none(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return None
+    try:
+        resolved = float(value)
+    except (TypeError, ValueError):
+        return None
+    return resolved if math.isfinite(resolved) else None
+
+
+class _DataSourceLoaderLike(Protocol):
+    def load_stock_data(self, **kwargs: object) -> pd.DataFrame | None: ...
+
+    def load_index_data(self, **kwargs: object) -> object: ...
+
+    def get_stock_basic(self, **kwargs: object) -> object: ...
+
+    def get_fund_data(self, **kwargs: object) -> object: ...
+
+    def get_market_cap(self, *args: object, **kwargs: object) -> object: ...
+
+    def get_latest_prices(self, *args: object, **kwargs: object) -> object: ...
+
+    def get_share_capital_data(self, **kwargs: object) -> object: ...
+
+
+class _StockDataSaverLike(Protocol):
+    def save_stock_data(self, symbol: str, data: pd.DataFrame) -> object: ...
+
+
+def _dataframe_by_key(value: object, key: str) -> pd.DataFrame:
+    if isinstance(value, dict):
+        resolved = value.get(key)
+        if isinstance(resolved, pd.DataFrame):
+            return resolved
+    return pd.DataFrame()
+
+
+def _optional_str_iterable(value: object) -> Iterable[str] | None:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Iterable):
+        return [str(item) for item in value]
+    return None
 
 
 class DataLoader(BaseDataLoader):
@@ -36,10 +101,10 @@ class DataLoader(BaseDataLoader):
     def __init__(
         self,
         source: str | None = None,
-        data_sources_config: dict | None = None,
+        data_sources_config: dict[str, object] | None = None,
         manager_name: str = "data_loader",
-        **kwargs,
-    ):
+        **kwargs: object,
+    ) -> None:
         """初始化DataLoader实例
 
         Args:
@@ -50,8 +115,9 @@ class DataLoader(BaseDataLoader):
 
         """
         # BaseDataLoader 契约：name/config/logger；兼容历史调用使用 manager_name 参数。
-        logger = kwargs.pop("logger", None)
-        config = kwargs.pop("config", None)
+        logger_obj = kwargs.pop("logger", None)
+        logger = logger_obj if isinstance(logger_obj, logging.Logger) else None
+        config = _as_object_dict(kwargs.pop("config", None))
         super().__init__(name=manager_name, config=config or {}, logger=logger)
 
         # 兼容旧字段命名（部分模块/测试会读取 _manager_name/logger）
@@ -59,13 +125,15 @@ class DataLoader(BaseDataLoader):
         self.logger = self._logger
 
         # 设置默认数据源
-        self._default_source = source or self.get_config_value("default_source")
+        self._default_source: str | None = source or _optional_str(
+            self.get_config_value("default_source")
+        )
 
         # 保存注入的配置，优先使用注入的配置
         self._data_sources_config = data_sources_config
 
         # 延迟初始化统一数据管理器用于数据保存
-        self._data_manager = None
+        self._data_manager: UnifiedDataManager | None = None
 
     def get_config_value(self, key: str, default: object = None) -> object:
         """获取配置项（最小兼容实现）。
@@ -99,8 +167,8 @@ class DataLoader(BaseDataLoader):
         """
 
         symbol = str(source)
-        start_date = kwargs.pop("start_date", None)
-        end_date = kwargs.pop("end_date", None)
+        start_date = _optional_str(kwargs.pop("start_date", None))
+        end_date = _optional_str(kwargs.pop("end_date", None))
         return self._load_from_source(
             symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
         )
@@ -128,10 +196,10 @@ class DataLoader(BaseDataLoader):
         old_default_source = getattr(self, "_default_source", None)
 
         if "default_source" in config_updates:
-            new_default_source = config_updates.get("default_source")
+            new_default_source = _optional_str(config_updates.get("default_source"))
         elif "source" in config_updates:
             # legacy alias (migration only)
-            new_default_source = config_updates.get("source")
+            new_default_source = _optional_str(config_updates.get("source"))
         else:
             return
 
@@ -143,7 +211,7 @@ class DataLoader(BaseDataLoader):
 
     def _perform_health_check(self) -> dict[str, object]:
         """执行健康检查"""
-        health_info = {"subclass_health": "ok"}
+        health_info: dict[str, object] = {"subclass_health": "ok"}
 
         try:
             # 检查数据管理器状态
@@ -166,7 +234,7 @@ class DataLoader(BaseDataLoader):
 
         return health_info
 
-    def _get_data_sources_config(self) -> dict:
+    def _get_data_sources_config(self) -> dict[str, object]:
         """获取数据源配置
 
         优先使用注入的配置，如果没有则从 unified_config_v2 获取
@@ -193,13 +261,13 @@ class DataLoader(BaseDataLoader):
             self.logger.error("获取数据源配置失败: %s", e)
             return {}
 
-    def _get_data_manager(self):
+    def _get_data_manager(self) -> UnifiedDataManager:
         """延迟初始化数据管理器，避免循环依赖"""
         if self._data_manager is None:
             self._data_manager = UnifiedDataManager()
         return self._data_manager
 
-    def _get_default_config(self) -> dict:
+    def _get_default_config(self) -> dict[str, object]:
         """获取默认配置"""
         base_config = super()._get_default_config()
         base_config.update(
@@ -212,12 +280,7 @@ class DataLoader(BaseDataLoader):
         )
         return base_config
 
-    def _initialize(
-        self,
-        source_manager: UnifiedDataManager | None = None,
-        default_source: str | None = None,
-        **kwargs,
-    ) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """初始化数据加载器
 
         Args:
@@ -226,10 +289,14 @@ class DataLoader(BaseDataLoader):
             **kwargs: 其他初始化参数
 
         """
+        source_manager = kwargs.pop("source_manager", None)
+        default_source = _optional_str(kwargs.pop("default_source", None))
         super()._initialize(**kwargs)
 
         self._source_manager = source_manager
-        self._default_source = default_source or self.get_config_value("default_source")
+        self._default_source = default_source or _optional_str(
+            self.get_config_value("default_source")
+        )
 
         if self._source_manager and hasattr(self._source_manager, "set_data_loader"):
             try:
@@ -237,7 +304,7 @@ class DataLoader(BaseDataLoader):
             except (AttributeError, TypeError, RuntimeError, ValueError) as e:
                 self.logger.warning("Failed to set data loader in source manager: %s", e)
 
-    def _get_loader(self, source: str | None) -> object:
+    def _get_loader(self, source: str | None) -> _DataSourceLoaderLike:
         """获取数据源加载器"""
         try:
             if is_offline_mode() and source in {"akshare", "baostock"}:
@@ -250,17 +317,17 @@ class DataLoader(BaseDataLoader):
                 # 使用统一的配置访问方法
                 data_sources_config = self._get_data_sources_config()
                 tushare_config = TushareConfig.from_unified_config(data_sources_config)
-                return TushareLoader(tushare_config)
+                return cast(_DataSourceLoaderLike, TushareLoader(tushare_config))
             if source == "akshare":
                 from trad_data.sources.akshare.akshare_config import AkshareConfig
                 from trad_data.sources.akshare.akshare_loader import AkshareLoader
 
-                akshare_config = AkshareConfig()
-                return AkshareLoader(akshare_config)
+                _ = AkshareConfig()
+                return cast(_DataSourceLoaderLike, AkshareLoader())
             if source == "local":
                 from trad_data.sources.local.local_loader import LocalLoader
 
-                return LocalLoader()
+                return cast(_DataSourceLoaderLike, LocalLoader())
             raise ValueError(f"不支持的数据源: {source}")
         except (ImportError, AttributeError, TypeError, ValueError) as e:
             self.logger.error("创建数据源加载器失败 %s: %s", source, e)
@@ -286,8 +353,8 @@ class DataLoader(BaseDataLoader):
 
         """
         try:
-            frequency = kwargs.get("frequency", "daily")
-            source = kwargs.get("source", self._default_source)
+            frequency = str(kwargs.get("frequency", "daily") or "daily")
+            source = _optional_str(kwargs.get("source")) or self._default_source
 
             if self._is_minute_freq(frequency):
                 return self._load_minute_data(
@@ -355,8 +422,8 @@ class DataLoader(BaseDataLoader):
         end_date: str | None = None,
         frequency: str = "daily",
         source: str | None = None,
-        fields: Iterable[str] | None = None,
-        limit: int | None = None,
+        fields: object | None = None,
+        limit: object | None = None,
         **kwargs: object,
     ) -> object:
         if self._is_minute_freq(frequency):
@@ -386,8 +453,8 @@ class DataLoader(BaseDataLoader):
         start_date: str | None = None,
         end_date: str | None = None,
         source: str | None = None,
-        fields: Iterable[str] | None = None,
-        limit: int | None = None,
+        fields: object | None = None,
+        limit: object | None = None,
         **kwargs: object,
     ) -> object:
         loader = self._get_loader(source or self._default_source)
@@ -402,7 +469,7 @@ class DataLoader(BaseDataLoader):
         # 保存加载的股票数据到统一数据目录
         if data is not None and not data.empty:
             try:
-                self._get_data_manager().save_stock_data(symbol, data)
+                cast(_StockDataSaverLike, self._get_data_manager()).save_stock_data(symbol, data)
                 logging.getLogger(__name__).info("股票数据已保存: %s", symbol)
             except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
                 logging.getLogger(__name__).warning("保存股票数据失败 %s: %s", symbol, e)
@@ -416,8 +483,8 @@ class DataLoader(BaseDataLoader):
         end_date: str | None = None,
         frequency: str = "1min",
         source: str | None = None,
-        fields: Iterable[str] | None = None,
-        limit: int | None = None,
+        fields: object | None = None,
+        limit: object | None = None,
         **kwargs: object,
     ) -> object:
         loader = self._get_loader(source or self._default_source)
@@ -437,7 +504,7 @@ class DataLoader(BaseDataLoader):
         end_date: str | None = None,
         frequency: str = "daily",
         source: str | None = None,
-        fields: Iterable[str] | None = None,
+        fields: object | None = None,
         limit: int | None = None,
         **kwargs: object,
     ) -> object:
@@ -451,10 +518,32 @@ class DataLoader(BaseDataLoader):
         )
 
     def get_stock_data(self, *args: object, **kwargs: object) -> object:
-        return self.load_stock_data(*args, **kwargs)
+        if not args:
+            raise TypeError("get_stock_data requires symbol")
+        return self.load_stock_data(
+            symbol=str(args[0]),
+            start_date=_optional_str(kwargs.pop("start_date", None)),
+            end_date=_optional_str(kwargs.pop("end_date", None)),
+            frequency=str(kwargs.pop("frequency", "daily") or "daily"),
+            source=_optional_str(kwargs.pop("source", None)),
+            fields=_optional_str_iterable(kwargs.pop("fields", None)),
+            limit=_optional_int(kwargs.pop("limit", None)),
+            **kwargs,
+        )
 
     def get_index_data(self, *args: object, **kwargs: object) -> object:
-        return self.load_index_data(*args, **kwargs)
+        if not args:
+            raise TypeError("get_index_data requires index")
+        return self.load_index_data(
+            index=str(args[0]),
+            start_date=_optional_str(kwargs.pop("start_date", None)),
+            end_date=_optional_str(kwargs.pop("end_date", None)),
+            frequency=str(kwargs.pop("frequency", "daily") or "daily"),
+            source=_optional_str(kwargs.pop("source", None)),
+            fields=_optional_str_iterable(kwargs.pop("fields", None)),
+            limit=_optional_int(kwargs.pop("limit", None)),
+            **kwargs,
+        )
 
     def get_stock_basic(self, source: str | None = None, **kwargs: object) -> object:
         """获取股票基本信息
@@ -650,8 +739,8 @@ class DataLoader(BaseDataLoader):
             for out_key, in_key in key_pairs:
                 if in_key in df.columns:
                     try:
-                        v = float(last.get(in_key))
-                        if math.isfinite(v):
+                        v = _float_or_none(last.get(in_key))
+                        if v is not None:
                             out[out_key] = v
                     except (TypeError, ValueError):
                         continue
@@ -673,8 +762,8 @@ class DataLoader(BaseDataLoader):
                 if sc_key not in df.columns:
                     continue
                 try:
-                    v = float(last.get(sc_key))
-                    if math.isfinite(v):
+                    v = _float_or_none(last.get(sc_key))
+                    if v is not None:
                         out[out_key] = v
                 except (TypeError, ValueError):
                     continue
@@ -770,12 +859,13 @@ class DataLoader(BaseDataLoader):
             日线数据DataFrame
 
         """
+        forwarded_kwargs = _forward_kwargs_without(kwargs, "fields", "limit")
         return self.load_stock_daily(
             symbol,
             start_date=start_date,
             end_date=end_date,
             source=source,
-            **kwargs,
+            **forwarded_kwargs,
         )
 
     def get_latest_prices(
@@ -914,7 +1004,7 @@ class DataLoader(BaseDataLoader):
             source=source,
             **kwargs,
         )
-        return result.get("daily_basic", pd.DataFrame())
+        return _dataframe_by_key(result, "daily_basic")
 
     def get_share_float_data(
         self,
@@ -947,7 +1037,7 @@ class DataLoader(BaseDataLoader):
             source=source,
             **kwargs,
         )
-        return result.get("share_float", pd.DataFrame())
+        return _dataframe_by_key(result, "share_float")
 
     def batch_load_stock_data(
         self,
@@ -956,7 +1046,7 @@ class DataLoader(BaseDataLoader):
         end_date: str | None = None,
         frequency: str = "daily",
         source: str | None = None,
-        fields: Iterable[str] | None = None,
+        fields: object | None = None,
         batch_size: int = 50,
         max_workers: int = 4,
         progress_callback: Callable | None = None,
@@ -989,13 +1079,16 @@ class DataLoader(BaseDataLoader):
         import concurrent.futures
         from threading import Lock
 
-        results = {
+        failed_symbols: list[dict[str, str | None]] = []
+        results: dict[str, object] = {
             "success_count": 0,
             "failed_count": 0,
-            "failed_symbols": [],
+            "failed_symbols": failed_symbols,
             "total_symbols": len(symbols),
             "mode": "parallel",  # parallel or sequential
         }
+        success_count = 0
+        failed_count = 0
 
         # 资源监控和自动降级（任务8整合）
         if enable_resource_monitor and auto_downgrade:
@@ -1033,6 +1126,7 @@ class DataLoader(BaseDataLoader):
         def load_single_stock(symbol: str) -> tuple[str, bool, str | None]:
             """加载单只股票数据"""
             try:
+                forwarded_kwargs = _forward_kwargs_without(kwargs, "fields", "limit")
                 self.load_stock_data(
                     symbol=symbol,
                     start_date=start_date,
@@ -1040,7 +1134,7 @@ class DataLoader(BaseDataLoader):
                     frequency=frequency,
                     source=source,
                     fields=fields,
-                    **kwargs,
+                    **forwarded_kwargs,
                 )
                 return symbol, True, None
             except (
@@ -1070,16 +1164,18 @@ class DataLoader(BaseDataLoader):
                     symbol, success, error = future.result()
                     with lock:
                         if success:
-                            results["success_count"] += 1
+                            success_count += 1
+                            results["success_count"] = success_count
                         else:
-                            results["failed_count"] += 1
-                            results["failed_symbols"].append({"symbol": symbol, "error": error})
+                            failed_count += 1
+                            results["failed_count"] = failed_count
+                            failed_symbols.append({"symbol": symbol, "error": error})
 
                         # 调用进度回调函数
                         if progress_callback:
-                            completed_count = results["success_count"] + results["failed_count"]
+                            completed_count = success_count + failed_count
                             try:
-                                progress_callback(completed_count, results["total_symbols"], symbol)
+                                progress_callback(completed_count, len(symbols), symbol)
                             except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                                 logging.getLogger(__name__).warning("进度回调函数执行失败: %s", e)
 
@@ -1098,7 +1194,7 @@ class DataLoader(BaseDataLoader):
         end_date: str | None = None,
         frequency: str = "daily",
         source: str | None = None,
-        fields: Iterable[str] | None = None,
+        fields: object | None = None,
         progress_callback: Callable | None = None,
         **kwargs: object,
     ) -> dict[str, object]:
@@ -1118,16 +1214,20 @@ class DataLoader(BaseDataLoader):
             dict: 包含成功和失败统计的结果字典
 
         """
-        results = {
+        failed_symbols: list[dict[str, str | None]] = []
+        results: dict[str, object] = {
             "success_count": 0,
             "failed_count": 0,
-            "failed_symbols": [],
+            "failed_symbols": failed_symbols,
             "total_symbols": len(symbols),
             "mode": "sequential",  # 标记为顺序模式
         }
+        success_count = 0
+        failed_count = 0
 
         for idx, symbol in enumerate(symbols, 1):
             try:
+                forwarded_kwargs = _forward_kwargs_without(kwargs, "fields", "limit")
                 self.load_stock_data(
                     symbol=symbol,
                     start_date=start_date,
@@ -1135,9 +1235,10 @@ class DataLoader(BaseDataLoader):
                     frequency=frequency,
                     source=source,
                     fields=fields,
-                    **kwargs,
+                    **forwarded_kwargs,
                 )
-                results["success_count"] += 1
+                success_count += 1
+                results["success_count"] = success_count
             except (
                 OSError,
                 RuntimeError,
@@ -1151,13 +1252,14 @@ class DataLoader(BaseDataLoader):
             ) as e:
                 error_msg = str(e)
                 logging.getLogger(__name__).warning("加载股票 %s 数据失败: %s", symbol, error_msg)
-                results["failed_count"] += 1
-                results["failed_symbols"].append({"symbol": symbol, "error": error_msg})
+                failed_count += 1
+                results["failed_count"] = failed_count
+                failed_symbols.append({"symbol": symbol, "error": error_msg})
 
             # 调用进度回调
             if progress_callback:
                 try:
-                    progress_callback(idx, results["total_symbols"], symbol)
+                    progress_callback(idx, len(symbols), symbol)
                 except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                     logging.getLogger(__name__).warning("进度回调函数执行失败: %s", e)
 

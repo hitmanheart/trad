@@ -37,6 +37,7 @@
         "schedule_overrides_opportunistic_hold_exec_shuffle_nt53_v1": "schedule_overrides",
         "schedule_overrides_trend_hold_exec_prefix_narrow_nt54_v1": "schedule_overrides",
         "schedule_overrides_trend_risk_exit_repair_v1": "schedule_overrides",
+        "schedule_overrides_trend_trend_capture_v1": "schedule_overrides",
         "schedule_overrides_opportunistic_hold_exec_prefix_mid_stable_nt54_v1": "schedule_overrides"
     },
     "section_seed_trials": {
@@ -2049,6 +2050,64 @@
             "risk_pressure_reward_scale": {
                 "type": "categorical",
                 "values": [0.3]
+            },
+            "fine_selection_priority_mode": {
+                "type": "categorical",
+                "values": ["candidate_order_prefix_then_seeded_backfill"]
+            },
+            "fine_selection_priority_ratio": {
+                "type": "categorical",
+                "values": [0.25, 0.3]
+            },
+            "fine_selection_min_ordered_count": {
+                "type": "categorical",
+                "values": [64, 96]
+            },
+            "fine_selection_backfill_shuffle": {
+                "type": "categorical",
+                "values": [false]
+            },
+            "continue_stage1_scale": {
+                "type": "categorical",
+                "values": [0.42]
+            },
+            "continue_stage2_scale": {
+                "type": "categorical",
+                "values": [1.0, 1.15]
+            },
+            "continue_lr_scale": {
+                "type": "categorical",
+                "values": [0.2, 0.24]
+            }
+        },
+        "schedule_overrides_trend_trend_capture_v1": {
+            "turnover_penalty_coef": {
+                "type": "categorical",
+                "values": [0.00035, 0.00045]
+            },
+            "invalid_action_penalty": {
+                "type": "categorical",
+                "values": [0.001, 0.002]
+            },
+            "preferred_holding_count_min": {
+                "type": "int",
+                "low": 8,
+                "high": 10,
+                "step": 1
+            },
+            "preferred_holding_count_max": {
+                "type": "int",
+                "low": 12,
+                "high": 16,
+                "step": 2
+            },
+            "holding_count_penalty_coef": {
+                "type": "categorical",
+                "values": [0.004, 0.006]
+            },
+            "risk_pressure_reward_scale": {
+                "type": "categorical",
+                "values": [0.15, 0.3]
             },
             "fine_selection_priority_mode": {
                 "type": "categorical",

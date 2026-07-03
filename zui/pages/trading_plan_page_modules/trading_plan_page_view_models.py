@@ -8,15 +8,31 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
+
+
+def _dict_or_empty(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    narrowed: dict[str, object] = {}
+    for key, item in value.items():
+        if isinstance(key, str):
+            narrowed[key] = item
+    return narrowed
+
+
+def _list_or_empty(value: object) -> list[object]:
+    if not isinstance(value, list):
+        return []
+    return list(value)
 
 
 def _build_portfolio_view_from_raw_plan(raw_plan: dict[str, Any]) -> dict[str, Any]:
     """从正式落盘计划里提取可展示的账户事实。"""
-    portfolio = raw_plan.get("portfolio") if isinstance(raw_plan.get("portfolio"), dict) else {}
-    diagnostics = raw_plan.get("diagnostics") if isinstance(raw_plan.get("diagnostics"), dict) else {}
-    team_budget = diagnostics.get("team_seat_budget") if isinstance(diagnostics.get("team_seat_budget"), dict) else {}
-    budget_inputs = team_budget.get("inputs") if isinstance(team_budget.get("inputs"), dict) else {}
+    portfolio = _dict_or_empty(raw_plan.get("portfolio"))
+    diagnostics = _dict_or_empty(raw_plan.get("diagnostics"))
+    team_budget = _dict_or_empty(diagnostics.get("team_seat_budget"))
+    budget_inputs = _dict_or_empty(team_budget.get("inputs"))
 
     total_value = portfolio.get("total_value")
     if total_value is None:
@@ -28,14 +44,8 @@ def _build_portfolio_view_from_raw_plan(raw_plan: dict[str, Any]) -> dict[str, A
     if available_cash is None:
         available_cash = portfolio.get("cash")
 
-    try:
-        total_value_f = float(total_value) if total_value is not None else None
-    except (TypeError, ValueError, OverflowError):
-        total_value_f = None
-    try:
-        available_cash_f = float(available_cash) if available_cash is not None else None
-    except (TypeError, ValueError, OverflowError):
-        available_cash_f = None
+    total_value_f = _to_float(total_value)
+    available_cash_f = _to_float(available_cash)
 
     position_value_f = None
     if total_value_f is not None and available_cash_f is not None:
@@ -79,8 +89,8 @@ def _build_view_plan_from_raw_plan(
     _trading_policy_display_from_diagnostics = svc._trading_policy_display_from_diagnostics  # noqa: SLF001
     _local_market_data_preflight_display_from_diagnostics = svc._local_market_data_preflight_display_from_diagnostics  # noqa: SLF001
 
-    diagnostics = raw_plan.get("diagnostics") if isinstance(raw_plan.get("diagnostics"), dict) else {}
-    plan_metadata = raw_plan.get("plan_metadata") if isinstance(raw_plan.get("plan_metadata"), dict) else {}
+    diagnostics = _dict_or_empty(raw_plan.get("diagnostics"))
+    plan_metadata = _dict_or_empty(raw_plan.get("plan_metadata"))
     generated_at = str(plan_metadata.get("generated_at") or "").strip() or "生成时间缺失"
     review_memory = _load_review_memory_snapshot(as_of_date=str(as_of_date))
     strategy_quality = _load_strategy_quality_snapshot(as_of_date=str(as_of_date))
@@ -121,16 +131,22 @@ def _to_float(value: object) -> float | None:
     try:
         if value is None:
             return None
-        return float(value)
+        if isinstance(value, (str, bytes, bytearray)):
+            return float(value)
+        if isinstance(value, SupportsFloat):
+            return float(value)
+        if isinstance(value, SupportsIndex):
+            return float(value)
+        return None
     except (TypeError, ValueError, OverflowError):
         return None
 
 
 def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, Any]:
     """构造交易计划页“两层计划”只读对照视图。"""
-    signals = full_plan.get("signals") if isinstance(full_plan.get("signals"), list) else []
-    trading_plan = full_plan.get("trading_plan") if isinstance(full_plan.get("trading_plan"), dict) else {}
-    portfolio = full_plan.get("portfolio") if isinstance(full_plan.get("portfolio"), dict) else {}
+    signals = _list_or_empty(full_plan.get("signals"))
+    trading_plan = _dict_or_empty(full_plan.get("trading_plan"))
+    portfolio = _dict_or_empty(full_plan.get("portfolio"))
 
     total_value = _to_float(portfolio.get("total_value"))
     if total_value is None or total_value <= 0.0:
@@ -176,7 +192,7 @@ def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, 
 
         symbol = str(row.get("symbol") or "").strip()
         owner_trader = str(row.get("owner_trader") or "unknown").strip() or "unknown"
-        source_traders = row.get("source_traders") if isinstance(row.get("source_traders"), list) else []
+        source_traders = _list_or_empty(row.get("source_traders"))
         implied_value = float(total_value * raw_target)
         source_traders_text = ",".join(str(item) for item in source_traders if str(item).strip())
         source_traders_human = "、".join(
@@ -216,7 +232,7 @@ def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, 
     if formal_ratio is None and formal_total_value and formal_total_value > 0.0 and formal_position_value is not None:
         formal_ratio = float(formal_position_value / formal_total_value)
 
-    formal_orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+    formal_orders = _list_or_empty(trading_plan.get("orders"))
     formal_total_order_value = _to_float(trading_plan.get("total_value")) or 0.0
     raw_total_order_value = float(sum(float(item.get("implied_value") or 0.0) for item in raw_rows))
 

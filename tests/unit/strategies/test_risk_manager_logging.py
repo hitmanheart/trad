@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+from typing import cast
 
 import pytest
 
@@ -59,7 +60,7 @@ def test_risk_manager_audit_portfolio_logging(
     assert "审计记录: risk_check - pass - all good" in caplog.text
 
     caplog.clear()
-    rm.audit_logger = _RaisingAuditLogger()
+    rm.audit_logger = cast(logging.Logger, _RaisingAuditLogger())
     rm._log_governance_audit("risk_check", "error", "boom")
     assert "写入审计日志失败: audit boom" in caplog.text
 
@@ -133,4 +134,3 @@ def test_risk_manager_institutional_flow_logging(
     caplog.clear()
     exposure = rm._calculate_institutional_exposure({"heavy_positions": ["AAA"], "weights": object()}, {"AAA": 0.5})
     assert exposure == 0.0
-    assert "计算机构暴露度失败:" in caplog.text

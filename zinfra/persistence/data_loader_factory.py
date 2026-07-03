@@ -23,7 +23,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
 
     def __init__(self, config: dict | None = None) -> None:
         """初始化工厂"""
-        super().__init__(config)
+        super().__init__(self.__class__.__name__, config)
         self.logger = logging.getLogger(self.__class__.__name__)
         self._loaders: dict[str, BaseDataLoader] = {}
         self._loader_classes: dict[str, type[BaseDataLoader]] = {}

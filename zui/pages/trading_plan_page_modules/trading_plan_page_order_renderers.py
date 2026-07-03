@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import streamlit as st
 
@@ -23,11 +23,11 @@ _ACTION_CONFIG = {
 
 def _to_float(value: object, default: float = 0.0) -> float:
     try:
-        if value is None:
-            return default
-        return float(value)
+        if isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(value)
     except (TypeError, ValueError, OverflowError):
         return default
+    return default
 
 
 def render_orders_by_action(

@@ -9,20 +9,39 @@
 
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import streamlit as st
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.logging import get_logger
+from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
 from zui.utils.ui_style import apply_global_ui_style
 
-try:
+if TYPE_CHECKING:
     from zinfra.web_performance import get_web_performance_manager
-except ImportError:
-    def get_web_performance_manager() -> NoReturn:
-        raise RuntimeError("zinfra.web_performance 不可用，无法启用刷新管理")
+else:
+    try:
+        from zinfra.web_performance import get_web_performance_manager
+    except ImportError:
+        def get_web_performance_manager() -> object:
+            raise RuntimeError("zinfra.web_performance 不可用，无法启用刷新管理")
+
 from zui.utils.router import get_router
+
+
+class _RefreshManagerLike(Protocol):
+    def should_refresh(self, component_id: str, trigger: object) -> bool: ...
+    def refresh_component(self, component_id: str, force: bool = False) -> bool: ...
+
+
+class _WebPerformanceManagerLike(Protocol):
+    def get_refresh_manager(self) -> _RefreshManagerLike: ...
+
+
+def _get_web_performance_manager_safe() -> _WebPerformanceManagerLike:
+    manager = get_web_performance_manager()
+    return cast(_WebPerformanceManagerLike, manager)
 
 
 class BasePage(UnifiedBaseManager, ABC):
@@ -51,13 +70,16 @@ class BasePage(UnifiedBaseManager, ABC):
 
         """
         resolved_page_name = page_name or self.__class__.__name__
-        super().__init__(resolved_page_name, config_manager)
+        super().__init__(resolved_page_name, config=None)
         self.page_name = resolved_page_name
         self.title = title or resolved_page_name
+        self._config_manager = config_manager
+        self.web_performance_manager: _WebPerformanceManagerLike | None = None
+        self.refresh_manager: _RefreshManagerLike | None = None
 
         # 安全初始化web_performance_manager和refresh_manager
         try:
-            self.web_performance_manager = get_web_performance_manager()
+            self.web_performance_manager = _get_web_performance_manager_safe()
             self.refresh_manager = self.web_performance_manager.get_refresh_manager()
         except (RuntimeError, AttributeError) as e:
             # 如果web_performance_manager未初始化，使用None（页面可选使用）
@@ -69,7 +91,7 @@ class BasePage(UnifiedBaseManager, ABC):
             self.refresh_manager = None
 
         self.router = get_router()
-        self._last_render_time = None
+        self._last_render_time: datetime | None = None
         self._render_count = 0
 
         # 初始化页面状态
@@ -133,12 +155,12 @@ class BasePage(UnifiedBaseManager, ABC):
         """
         if self.refresh_manager is None:
             return False
-        return self.refresh_manager.should_refresh_component(self.page_name)
+        return self.refresh_manager.should_refresh(self.page_name, trigger=RefreshTrigger.MANUAL)
 
     def force_refresh(self) -> None:
         """强制刷新页面"""
         if self.refresh_manager is not None:
-            self.refresh_manager.force_refresh_component(self.page_name)
+            self.refresh_manager.refresh_component(self.page_name, force=True)
         self.invalidate_cache()
 
     def invalidate_cache(self) -> None:

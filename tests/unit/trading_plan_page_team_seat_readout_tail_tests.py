@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from zui.pages.trading_plan_page import (
     _build_explicit_sell_readout,
     _build_phase25_verify_readout,
@@ -20,6 +22,17 @@ from zui.pages.trading_plan_page import (
     _build_team_trader_held_reasoning_comparison_summary_line,
     _build_team_trader_seat_state_action_evidence_rows,
 )
+
+
+def _required_mapping_rows(value: object, key: str = "rows") -> list[Mapping[str, object]]:
+    assert isinstance(value, Mapping)
+    rows = value.get(key)
+    assert isinstance(rows, list)
+    typed_rows: list[Mapping[str, object]] = []
+    for row in rows:
+        assert isinstance(row, Mapping)
+        typed_rows.append(row)
+    return typed_rows
 
 
 def test_build_explicit_sell_readout_summarizes_owner_reason_and_execution() -> None:
@@ -64,7 +77,7 @@ def test_build_explicit_sell_readout_summarizes_owner_reason_and_execution() -> 
     assert out.get("with_order_count") == 1
     assert out.get("no_order_count") == 0
     assert out.get("bypass_count") == 1
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows == [
         {
             "symbol": "000001.SZ",
@@ -106,7 +119,7 @@ def test_build_explicit_sell_readout_marks_missing_order_with_human_reason() -> 
     out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == "显式卖出 1 条；已落卖单 0 条；未落卖单 1 条；原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落单"
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows[0]["trader"] == "趋势席位"
     assert rows[0]["reason"] == "团队层保留了席位显式清仓意图"
     assert rows[0]["execution"] == "今天未生成卖单"
@@ -144,7 +157,7 @@ def test_build_explicit_sell_readout_marks_missing_price_with_human_reason() -> 
     out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == "显式卖出 1 条；已落卖单 0 条；未落卖单 1 条；直通清仓 1 条；原因=缺少价格，今天无法生成卖单"
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows[0]["execution"] == "今天未生成卖单"
     assert rows[0]["scheduler"] == "显式清仓直通，不做日内分批"
     assert rows[0]["未落原因"] == "缺少价格，今天无法生成卖单"
@@ -180,7 +193,7 @@ def test_build_explicit_sell_readout_marks_locked_position_with_human_reason() -
     out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == "显式卖出 1 条；已落卖单 0 条；未落卖单 1 条；直通清仓 1 条；原因=执行层今天没有形成卖单，请继续检查订单转换摘要"
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows[0]["execution"] == "今天未生成卖单"
     assert rows[0]["scheduler"] == "显式清仓直通，不做日内分批"
     assert rows[0]["未落原因"] == "今天不可卖，新增仓位仍在锁定中（T+1）"
@@ -231,7 +244,7 @@ def test_build_reduce_readout_summarizes_owner_reason_and_execution() -> None:
     )
     assert out.get("with_order_count") == 1
     assert out.get("no_order_count") == 0
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows == [
         {
             "symbol": "000005.SZ",
@@ -287,7 +300,7 @@ def test_build_reduce_readout_marks_missing_order_with_human_reason() -> None:
         "原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单；"
         "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码0 / 仓位5）｜齐日=20260311"
     )
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows[0]["trader"] == "趋势席位"
     assert rows[0]["reason"] == "团队层保留了席位减仓意图"
     assert rows[0]["execution"] == "今天未生成卖单"
@@ -330,7 +343,7 @@ def test_build_seat_state_snapshot_readout_from_trader_evidence() -> None:
     out = _build_seat_state_snapshot_readout(trader_evidence)
     assert isinstance(out, dict)
     assert out.get("summary_line") == "计划日=2026-03-07；席位数=2；预算版本=team_seat_budget_v1"
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows[0]["trader"] == "稳健席位"
     assert rows[0]["assigned_signals"] == 3
     assert rows[0]["approved_buying_power"] == "6,000.00"
@@ -411,7 +424,7 @@ def test_build_single_trader_seat_state_action_readout_surfaces_structured_held_
     assert "可批资金=2,000.00" in str(out.get("note") or "")
     assert "可动用=8,000.00" in str(out.get("note") or "")
     assert "趋势强度=3.0%" in str(out.get("note") or "")
-    held_rows = out.get("held_reasoning_rows") if isinstance(out.get("held_reasoning_rows"), list) else []
+    held_rows = _required_mapping_rows(out, "held_reasoning_rows")
     assert held_rows[0]["标的"] == "000001.SZ"
     assert held_rows[0]["动作原因"] == "保守加仓"
     assert held_rows[0]["当前仓位"] == "2.0%"
@@ -642,7 +655,7 @@ def test_build_reduce_readout_prefers_local_intended_target_position_over_legacy
     out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000007.SZ->3.0%；原因=存在显式卖出信号，但今天只有部分真正落成卖单"
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows[0]["学习意图仓位"] == "3.0%"
     assert rows[0]["目标来源"] == "候选学习意图v1（仅隔离对照）"
 
@@ -668,7 +681,7 @@ def test_build_reduce_readout_does_not_fallback_to_legacy_learning_intent() -> N
     out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
     assert "学习意图=000007.SZ" not in str(out.get("summary_line") or "")
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert "学习意图仓位" not in rows[0]
     assert "目标来源" not in rows[0]
 
@@ -909,7 +922,7 @@ def test_build_explicit_sell_readout_supports_explorer_owner_and_execution_reado
     out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=orders)
     assert isinstance(out, dict)
     assert out.get("summary_line") == "显式卖出 1 条；已落卖单 1 条；直通清仓 1 条；原因=显式卖出已真正落成卖单"
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows == [
         {
             "symbol": "000009.SZ",
@@ -954,7 +967,7 @@ def test_build_reduce_readout_supports_explorer_owner_and_missing_execution_read
     out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000010.SZ->2.0%；原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows == [
         {
             "symbol": "000010.SZ",
@@ -998,7 +1011,7 @@ def test_build_phase25_verify_readout_surfaces_explorer_defer_row() -> None:
     out = _build_phase25_verify_readout(diagnostics)
     assert isinstance(out, dict)
     assert "跑赢基准=0/4" in str(out.get("summary_line") or "")
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows[0]["trader"] == "探索席位"
     assert rows[0]["headline"] == "探索席位 在 60 交易日窗口内仍未跑赢 equal_weight，当前不建议立即补 held_add"
     assert "delta=-2.0%" in str(rows[0]["note"] or "")
@@ -1032,7 +1045,7 @@ def test_build_phase25_verify_readout_surfaces_explorer_c2_defer_note() -> None:
     }
 
     out = _build_phase25_verify_readout(diagnostics)
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows[0]["trader"] == "探索席位"
     assert "C2对照=实验对照未齐：缺收益/回撤/换手完整对照" in str(rows[0]["note"] or "")
     assert "C2结论=当前可继续观察，不建议立即补 held_add" in str(rows[0]["note"] or "")
@@ -1066,7 +1079,7 @@ def test_build_phase25_verify_readout_surfaces_explorer_fail_row() -> None:
     }
 
     out = _build_phase25_verify_readout(diagnostics)
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows[0]["trader"] == "探索席位"
     assert rows[0]["headline"] == "探索席位 当前先卡在本地数据覆盖，当前不建议补 held_add"
     assert "计划覆盖=100.0%" in str(rows[0]["note"] or "")
@@ -1107,6 +1120,6 @@ def test_build_phase25_verify_readout_fail_closed_when_business_fields_missing()
     assert out.get("claim_boundary") == "当前缺少完整业务结论字段，不能宣称已证明更赚钱"
     assert out.get("next_focus") == "先补齐 headline / claim_boundary / next_focus 后，再继续业务验收"
     assert "结论字段缺失=headline/claim_boundary/next_focus" in str(out.get("summary_line") or "")
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_mapping_rows(out)
     assert rows[0]["headline"] == "探索席位 指标摘要缺失，当前仅供人工复核"
     assert rows[0]["note"] == "指标摘要缺失，仅供人工复核"

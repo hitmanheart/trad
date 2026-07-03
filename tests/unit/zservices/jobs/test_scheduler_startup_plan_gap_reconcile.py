@@ -9,114 +9,125 @@
 from __future__ import annotations
 
 import json
-import logging
+from pathlib import Path
+from typing import Any
 
+import pytest
+
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+
+
+class _CalendarResult:
+    def __init__(self, trading_days: list[str]) -> None:
+        self.trading_days = trading_days
+        self.error_message = None
+
+
+def _write_stock_selection_snapshot(tmp_path: Path, task: DataUpdateTask) -> None:
+    as_of_date = str(task.metadata.get("as_of_date") or "")
+    path = tmp_path / "runtime_data" / "stock_selection_history" / f"{as_of_date}_stock_selection_by_trader.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"as_of_date": as_of_date, "stock_selection_by_trader": {}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    task.metadata["stock_selection_snapshot_paths"] = {"runtime_history": str(path).replace("\\", "/")}
+
+
+def _write_trader_plan_files(tmp_path: Path, as_of_date: str, *, include_baseline: bool) -> None:
+    day_dir = tmp_path / "reports" / "trader_plans" / as_of_date
+    day_dir.mkdir(parents=True, exist_ok=True)
+    names = [
+        "trading_plan_final.json",
+        "trading_plan_stable.json",
+        "trading_plan_trend.json",
+        "trading_plan_opportunistic.json",
+        "trading_plan_explorer.json",
+    ]
+    if include_baseline:
+        names.append("trading_plan_baseline.json")
+    for name in names:
+        (day_dir / name).write_text(
+            json.dumps({"trading_plan": {"status": "ok", "as_of_date": as_of_date}}, ensure_ascii=False),
+            encoding="utf-8",
+        )
 
 def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
 
     monkeypatch.chdir(tmp_path)
 
     class _Calendar:
-        def get_trading_days(self, *, start_date: str, end_date: str):
+        def get_trading_days(self, *, start_date: str, end_date: str) -> _CalendarResult:
             _ = (start_date, end_date)
-            return type(
-                "R",
-                (),
-                {
-                    "trading_days": ["2026-04-03", "2026-04-07", "2026-04-08"],
-                    "error_message": None,
-                },
-            )()
+            return _CalendarResult(["2026-04-03", "2026-04-07", "2026-04-08"])
 
     monkeypatch.setattr(
         "zservices.trading.calendar_service.get_calendar_service",
         lambda: _Calendar(),
     )
 
-    calls: dict[str, list] = {"brief": [], "offline_eval": [], "promotion": [], "profit": []}
+    calls: dict[str, list[dict[str, Any]]] = {"brief": [], "offline_eval": [], "promotion": [], "profit": []}
 
-    monkeypatch.setattr(
-        "zservices.preflight.trading_plan_briefing_service.generate_trading_plan_briefing_report",
-        lambda **kwargs: calls["brief"].append(dict(kwargs)) or {"status": "ok"},
-    )
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_offline_evaluation_service.generate_trading_plan_offline_evaluation_report",
-        lambda **kwargs: calls["offline_eval"].append(dict(kwargs))
-        or {"status": "ok", "window_end": kwargs.get("window_end")},
-    )
-    monkeypatch.setattr(
-        "zservices.trading.promotion_evidence_service.generate_promotion_evidence_report",
-        lambda **kwargs: calls["promotion"].append(dict(kwargs)) or {"status": "ok"},
-    )
-    monkeypatch.setattr(
-        "zservices.preflight.profit_path_diagnostics_service.generate_profit_path_diagnostics",
-        lambda **kwargs: calls["profit"].append(dict(kwargs))
-        or {
+    def _generate_brief(**kwargs: Any) -> dict[str, str]:
+        calls["brief"].append(dict(kwargs))
+        return {"status": "ok"}
+
+    def _generate_offline_eval(**kwargs: Any) -> dict[str, Any]:
+        calls["offline_eval"].append(dict(kwargs))
+        return {"status": "ok", "window_end": kwargs.get("window_end")}
+
+    def _generate_promotion(**kwargs: Any) -> dict[str, str]:
+        calls["promotion"].append(dict(kwargs))
+        return {"status": "ok"}
+
+    def _generate_profit(**kwargs: Any) -> dict[str, Any]:
+        calls["profit"].append(dict(kwargs))
+        return {
             "status": "ok",
             "artifacts": {
                 "scene_last_path": "runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json"
             },
-        },
+        }
+
+    monkeypatch.setattr(
+        "zservices.preflight.trading_plan_briefing_service.generate_trading_plan_briefing_report",
+        _generate_brief,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.generate_trading_plan_offline_evaluation_report",
+        _generate_offline_eval,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.promotion_evidence_service.generate_promotion_evidence_report",
+        _generate_promotion,
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.profit_path_diagnostics_service.generate_profit_path_diagnostics",
+        _generate_profit,
     )
 
-    host = object.__new__(m.DataUpdateSchedulerCoreMixin)
-    host.logger = logging.getLogger("test_scheduler_startup_gap_repair")
+    class _Host(m.DataUpdateSchedulerCoreMixin):
+        def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
+            _ = trace_id
+            _write_stock_selection_snapshot(tmp_path, task)
+            return True
+
+        def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
+            _ = trace_id
+            as_of_date = str(task.metadata.get("as_of_date") or "")
+            _write_trader_plan_files(tmp_path, as_of_date, include_baseline=True)
+            return True
 
     existing_snapshot = tmp_path / "runtime_data" / "stock_selection_history" / "2026-04-03_stock_selection_by_trader.json"
     existing_snapshot.parent.mkdir(parents=True, exist_ok=True)
     existing_snapshot.write_text(json.dumps({"as_of_date": "2026-04-03"}, ensure_ascii=False), encoding="utf-8")
-    existing_plan_dir = tmp_path / "reports" / "trader_plans" / "2026-04-03"
-    existing_plan_dir.mkdir(parents=True, exist_ok=True)
-    for name in [
-        "trading_plan_final.json",
-        "trading_plan_baseline.json",
-        "trading_plan_stable.json",
-        "trading_plan_trend.json",
-        "trading_plan_opportunistic.json",
-        "trading_plan_explorer.json",
-    ]:
-        (existing_plan_dir / name).write_text(
-            json.dumps({"trading_plan": {"status": "ok", "as_of_date": "2026-04-03"}}, ensure_ascii=False),
-            encoding="utf-8",
-        )
+    _write_trader_plan_files(tmp_path, "2026-04-03", include_baseline=True)
 
-    def _fake_stock_selection(task, trace_id: str) -> bool:
-        _ = trace_id
-        as_of_date = str(task.metadata.get("as_of_date") or "")
-        path = tmp_path / "runtime_data" / "stock_selection_history" / f"{as_of_date}_stock_selection_by_trader.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({"as_of_date": as_of_date, "stock_selection_by_trader": {}}, ensure_ascii=False),
-            encoding="utf-8",
-        )
-        task.metadata["stock_selection_snapshot_paths"] = {"runtime_history": str(path).replace("\\", "/")}
-        return True
-
-    def _fake_trader_plan_export(task, trace_id: str) -> bool:
-        _ = trace_id
-        as_of_date = str(task.metadata.get("as_of_date") or "")
-        day_dir = tmp_path / "reports" / "trader_plans" / as_of_date
-        day_dir.mkdir(parents=True, exist_ok=True)
-        for name in [
-            "trading_plan_final.json",
-            "trading_plan_baseline.json",
-            "trading_plan_stable.json",
-            "trading_plan_trend.json",
-            "trading_plan_opportunistic.json",
-            "trading_plan_explorer.json",
-        ]:
-            (day_dir / name).write_text(
-                json.dumps({"trading_plan": {"status": "ok", "as_of_date": as_of_date}}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        return True
-
-    host._execute_stock_selection = _fake_stock_selection
-    host._execute_trader_plan_export = _fake_trader_plan_export
+    host = object.__new__(_Host)
 
     result = host._repair_recent_trading_plan_chain_gaps_on_startup(
         snapshot_reconcile={
@@ -135,8 +146,8 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
 
 
 def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
 
@@ -158,16 +169,9 @@ def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
     )
 
     class _Calendar:
-        def get_trading_days(self, *, start_date: str, end_date: str):
+        def get_trading_days(self, *, start_date: str, end_date: str) -> _CalendarResult:
             _ = (start_date, end_date)
-            return type(
-                "R",
-                (),
-                {
-                    "trading_days": ["2026-04-03", "2026-04-07", "2026-04-08"],
-                    "error_message": None,
-                },
-            )()
+            return _CalendarResult(["2026-04-03", "2026-04-07", "2026-04-08"])
 
     monkeypatch.setattr(
         "zservices.trading.calendar_service.get_calendar_service",
@@ -190,42 +194,22 @@ def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
         lambda **kwargs: {"status": "ok"},
     )
 
-    host = object.__new__(m.DataUpdateSchedulerCoreMixin)
     called_days: list[str] = []
 
-    def _fake_stock_selection(task, trace_id: str) -> bool:
-        _ = trace_id
-        as_of_date = str(task.metadata.get("as_of_date") or "")
-        called_days.append(as_of_date)
-        path = tmp_path / "runtime_data" / "stock_selection_history" / f"{as_of_date}_stock_selection_by_trader.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({"as_of_date": as_of_date, "stock_selection_by_trader": {}}, ensure_ascii=False),
-            encoding="utf-8",
-        )
-        task.metadata["stock_selection_snapshot_paths"] = {"runtime_history": str(path).replace("\\", "/")}
-        return True
+    class _Host(m.DataUpdateSchedulerCoreMixin):
+        def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
+            _ = trace_id
+            called_days.append(str(task.metadata.get("as_of_date") or ""))
+            _write_stock_selection_snapshot(tmp_path, task)
+            return True
 
-    def _fake_trader_plan_export(task, trace_id: str) -> bool:
-        _ = trace_id
-        as_of_date = str(task.metadata.get("as_of_date") or "")
-        day_dir = tmp_path / "reports" / "trader_plans" / as_of_date
-        day_dir.mkdir(parents=True, exist_ok=True)
-        for name in [
-            "trading_plan_final.json",
-            "trading_plan_stable.json",
-            "trading_plan_trend.json",
-            "trading_plan_opportunistic.json",
-            "trading_plan_explorer.json",
-        ]:
-            (day_dir / name).write_text(
-                json.dumps({"trading_plan": {"status": "ok", "as_of_date": as_of_date}}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        return True
+        def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
+            _ = trace_id
+            as_of_date = str(task.metadata.get("as_of_date") or "")
+            _write_trader_plan_files(tmp_path, as_of_date, include_baseline=False)
+            return True
 
-    host._execute_stock_selection = _fake_stock_selection
-    host._execute_trader_plan_export = _fake_trader_plan_export
+    host = object.__new__(_Host)
 
     result = host._repair_recent_trading_plan_chain_gaps_on_startup(
         snapshot_reconcile={
@@ -242,14 +226,17 @@ def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
     assert not (tmp_path / "reports" / "trader_plans" / "2026-04-07").exists()
 
 
-def test_create_scheduled_task_runs_periodic_trading_plan_gap_repair(monkeypatch) -> None:
+def test_create_scheduled_task_runs_periodic_trading_plan_gap_repair(monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
 
-    host = object.__new__(m.DataUpdateSchedulerCoreMixin)
     called: list[str] = []
-    host._run_trading_plan_gap_repair_cycle = lambda *, trigger_source: called.append(str(trigger_source)) or {
-        "status": "ok"
-    }
+
+    class _Host(m.DataUpdateSchedulerCoreMixin):
+        def _run_trading_plan_gap_repair_cycle(self, *, trigger_source: str) -> dict[str, str]:
+            called.append(str(trigger_source))
+            return {"status": "ok"}
+
+    host = object.__new__(_Host)
 
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_core_mixin.is_daily_scheduler_enabled",

@@ -8,7 +8,8 @@ from types import TracebackType
 from typing import Any, TypeVar
 from unittest.mock import MagicMock, Mock, patch
 
-from .factory_base import BaseFactory, FactoryError
+from ..exceptions import FactoryError
+from .factory_base import BaseFactory
 
 T = TypeVar("T")
 
@@ -36,7 +37,7 @@ class MockFactory(BaseFactory[T]):
         self._mock_instances: dict[str, Mock] = {}
         self._mock_behaviors: dict[str, dict[str, dict[str, Any]]] = {}
 
-    def register_mock(self, key: str, mock_class: type | None = None, **mock_kwargs) -> Mock:
+    def register_mock(self, key: str, mock_class: type | None = None, **mock_kwargs: object) -> Mock:
         """注册模拟类型
 
         Args:
@@ -95,7 +96,7 @@ class MockFactory(BaseFactory[T]):
             "side_effect": side_effect,
         }
 
-    def create(self, key: str, *args, **kwargs) -> T:
+    def create(self, key: str, *args: object, **kwargs: object) -> T:
         """创建模拟对象实例
 
         Args:
@@ -164,14 +165,14 @@ class TestFactoryHelper:
     提供工厂测试的辅助功能，包括上下文管理和断言。
     """
 
-    def __init__(self, factory: BaseFactory) -> None:
+    def __init__(self, factory: BaseFactory[Any]) -> None:
         """初始化测试助手
 
         Args:
             factory: 要测试的工厂实例
         """
         self.factory = factory
-        self._original_registry: dict[str, type] = {}
+        self._original_registry: dict[str, dict[str, Any]] = {}
         self._original_instances: dict[str, Any] = {}
 
     def __enter__(self) -> "TestFactoryHelper":
@@ -285,7 +286,7 @@ class FactoryTestMixin:
 
     def create_mock_factory(
         self, name: str = "test_factory", config: dict[str, Any] | None = None
-    ) -> MockFactory:
+    ) -> MockFactory[Any]:
         """创建模拟工厂
 
         Args:
@@ -299,7 +300,7 @@ class FactoryTestMixin:
 
     def patch_factory_method(
         self,
-        factory: BaseFactory,
+        factory: BaseFactory[Any],
         method_name: str,
         return_value: object = None,
         side_effect: object | None = None,
@@ -319,7 +320,7 @@ class FactoryTestMixin:
             factory, method_name, return_value=return_value, side_effect=side_effect
         )
 
-    def assert_factory_initialized(self, factory: BaseFactory) -> None:
+    def assert_factory_initialized(self, factory: BaseFactory[Any]) -> None:
         """断言工厂已正确初始化
 
         Args:
@@ -337,7 +338,7 @@ class FactoryTestMixin:
         if not hasattr(factory, "_config"):
             raise AssertionError("工厂缺少配置")
 
-    def test_factory_registration(self, factory: BaseFactory, key: str, cls: type) -> None:
+    def test_factory_registration(self, factory: BaseFactory[Any], key: str, cls: type[Any]) -> None:
         """测试工厂注册功能
 
         Args:
@@ -354,7 +355,7 @@ class FactoryTestMixin:
         if key not in factory.list_registered_types():
             raise AssertionError("类型未在列表中")
 
-    def test_factory_creation(self, factory: BaseFactory, key: str, cls: type) -> None:
+    def test_factory_creation(self, factory: BaseFactory[Any], key: str, cls: type[Any]) -> None:
         """测试工厂创建功能
 
         Args:
@@ -374,7 +375,7 @@ class FactoryTestMixin:
         if not factory.has_instance(key):
             raise AssertionError("实例未保存")
 
-    def test_factory_singleton(self, factory: BaseFactory, key: str, cls: type) -> None:
+    def test_factory_singleton(self, factory: BaseFactory[Any], key: str, cls: type[Any]) -> None:
         """测试工厂单例功能
 
         Args:
@@ -393,7 +394,7 @@ class FactoryTestMixin:
         if instance1 is not instance2:
             raise AssertionError("单例模式失败")
 
-    def test_factory_error_handling(self, factory: BaseFactory) -> None:
+    def test_factory_error_handling(self, factory: BaseFactory[Any]) -> None:
         """测试工厂错误处理
 
         Args:
@@ -414,7 +415,7 @@ class FactoryTestMixin:
             pass  # 期望的异常
 
 
-def create_factory_test_suite(factory_class: type[BaseFactory]) -> dict[str, Any]:
+def create_factory_test_suite(factory_class: type[BaseFactory[Any]]) -> dict[str, Any]:
     """创建工厂测试套件
 
     Args:

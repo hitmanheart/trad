@@ -8,9 +8,19 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from zservices.trading.trading_plan_generation_service import (
     with_plan_input_seat_state_snapshot,
 )
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def test_with_plan_input_seat_state_snapshot_injects_default_snapshot_for_non_default_trader() -> None:
@@ -65,19 +75,12 @@ def test_with_plan_input_seat_state_snapshot_injects_default_snapshot_for_non_de
     )
 
     assert isinstance(out, dict)
-    default_payload = out.get("default") if isinstance(out.get("default"), dict) else {}
-    portfolio_context = (
-        default_payload.get("portfolio_context")
-        if isinstance(default_payload.get("portfolio_context"), dict)
-        else {}
-    )
-    snapshot = (
-        portfolio_context.get("seat_state_snapshot")
-        if isinstance(portfolio_context.get("seat_state_snapshot"), dict)
-        else {}
-    )
-    seats = snapshot.get("seats") if isinstance(snapshot.get("seats"), dict) else {}
-    trend = seats.get("trend") if isinstance(seats.get("trend"), dict) else {}
+    out_payload = _dict_or_empty(out)
+    default_payload = _dict_or_empty(out_payload.get("default"))
+    portfolio_context = _dict_or_empty(default_payload.get("portfolio_context"))
+    snapshot = _dict_or_empty(portfolio_context.get("seat_state_snapshot"))
+    seats = _dict_or_empty(snapshot.get("seats"))
+    trend = _dict_or_empty(seats.get("trend"))
 
     assert snapshot.get("as_of_date") == "2026-01-30"
     assert float(trend.get("approved_buying_power") or 0.0) == 12000.0
@@ -115,7 +118,8 @@ def test_with_plan_input_seat_state_snapshot_does_not_fallback_to_ledger_when_te
 
     assert isinstance(out, dict)
     assert "default" not in out
-    opportunistic_payload = out.get("opportunistic") if isinstance(out.get("opportunistic"), dict) else {}
+    out_payload = _dict_or_empty(out)
+    opportunistic_payload = _dict_or_empty(out_payload.get("opportunistic"))
     assert opportunistic_payload.get("candidate_pool") == {"symbols": ["000001.SZ"]}
 
 
@@ -163,16 +167,19 @@ def test_with_plan_input_seat_state_snapshot_uses_budget_limit_fallback_when_nam
         },
     )
 
-    default_payload = out.get("default") if isinstance(out.get("default"), dict) else {}
-    portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
-    snapshot = portfolio_context.get("seat_state_snapshot") if isinstance(portfolio_context.get("seat_state_snapshot"), dict) else {}
-    seats = snapshot.get("seats") if isinstance(snapshot.get("seats"), dict) else {}
-    stable = seats.get("stable") if isinstance(seats.get("stable"), dict) else {}
-    evidence = stable.get("evidence_source_summary") if isinstance(stable.get("evidence_source_summary"), dict) else {}
+    out_payload = _dict_or_empty(out)
+    default_payload = _dict_or_empty(out_payload.get("default"))
+    portfolio_context = _dict_or_empty(default_payload.get("portfolio_context"))
+    snapshot = _dict_or_empty(portfolio_context.get("seat_state_snapshot"))
+    seats = _dict_or_empty(snapshot.get("seats"))
+    stable = _dict_or_empty(seats.get("stable"))
+    evidence = _dict_or_empty(stable.get("evidence_source_summary"))
 
     assert float(stable.get("deployable_cash") or 0.0) == 25000.0
     assert evidence.get("deployable_cash_source") == "seat_ledger_named_seat_missing_budget_limit_fallback"
-    assert "seat_ledger_named_seat_missing_budget_limit_fallback" in list(stable.get("constraints_applied") or [])
+    assert "seat_ledger_named_seat_missing_budget_limit_fallback" in _list_or_empty(
+        stable.get("constraints_applied")
+    )
 
 
 def test_with_plan_input_seat_state_snapshot_uses_budget_limit_value_when_named_ledger_exists() -> None:
@@ -215,11 +222,12 @@ def test_with_plan_input_seat_state_snapshot_uses_budget_limit_value_when_named_
         },
     )
 
-    default_payload = out.get("default") if isinstance(out.get("default"), dict) else {}
-    portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
-    snapshot = portfolio_context.get("seat_state_snapshot") if isinstance(portfolio_context.get("seat_state_snapshot"), dict) else {}
-    seats = snapshot.get("seats") if isinstance(snapshot.get("seats"), dict) else {}
-    stable = seats.get("stable") if isinstance(seats.get("stable"), dict) else {}
+    out_payload = _dict_or_empty(out)
+    default_payload = _dict_or_empty(out_payload.get("default"))
+    portfolio_context = _dict_or_empty(default_payload.get("portfolio_context"))
+    snapshot = _dict_or_empty(portfolio_context.get("seat_state_snapshot"))
+    seats = _dict_or_empty(snapshot.get("seats"))
+    stable = _dict_or_empty(seats.get("stable"))
 
     assert float(stable.get("approved_buying_power") or 0.0) == 25000.0
     assert float(stable.get("deployable_cash") or 0.0) == 12000.0

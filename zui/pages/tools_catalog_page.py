@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import streamlit as st
 
 from zui.base import ZBasePage
@@ -64,6 +66,10 @@ def _humanize_window_sampling(value: object) -> str:
     return _WINDOW_SAMPLING_LABELS.get(key, key)
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 class ToolsCatalogPage(ZBasePage):
     def __init__(self) -> None:
         super().__init__(page_name="tools_catalog", title="🧰 工具总览")
@@ -79,14 +85,10 @@ class ToolsCatalogPage(ZBasePage):
 
     def _render_latest_production_replay_summary(self) -> None:
         view = build_production_aligned_replay_view_model()
-        last_payload = view.get("last") if isinstance(view.get("last"), dict) else {}
-        request = last_payload.get("request") if isinstance(last_payload.get("request"), dict) else {}
-        artifacts = last_payload.get("artifacts") if isinstance(last_payload.get("artifacts"), dict) else {}
-        replay = (
-            ((last_payload.get("results") or {}).get("offline_eval_replay") or {})
-            if isinstance(last_payload.get("results"), dict)
-            else {}
-        )
+        last_payload = _dict_or_empty(view.get("last"))
+        request = _dict_or_empty(last_payload.get("request"))
+        artifacts = _dict_or_empty(last_payload.get("artifacts"))
+        replay = _dict_or_empty(_dict_or_empty(last_payload.get("results")).get("offline_eval_replay"))
         status = str(last_payload.get("status") or view.get("status") or "missing")
 
         st.markdown("### 最近一次生产对齐回放")

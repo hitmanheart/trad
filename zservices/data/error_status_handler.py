@@ -10,7 +10,7 @@ ERROR 状态处理服务
 5. 支持不同数据类型的 ERROR 处理策略
 """
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
 from typing import Any
@@ -39,20 +39,13 @@ class ErrorStatistics:
     total_errors: int = 0
     critical_count: int = 0
     auto_fixable_count: int = 0
-    by_category: dict = None
-    by_severity: dict = None
-    by_data_type: dict = None
-    by_symbol: dict = None
+    by_category: defaultdict[ErrorCategory, int] = field(default_factory=lambda: defaultdict(int))
+    by_severity: defaultdict[ErrorSeverity, int] = field(default_factory=lambda: defaultdict(int))
+    by_data_type: defaultdict[DataType, int] = field(default_factory=lambda: defaultdict(int))
+    by_symbol: defaultdict[str, int] = field(default_factory=lambda: defaultdict(int))
 
-    def __post_init__(self):
-        if self.by_category is None:
-            self.by_category = defaultdict(int)
-        if self.by_severity is None:
-            self.by_severity = defaultdict(int)
-        if self.by_data_type is None:
-            self.by_data_type = defaultdict(int)
-        if self.by_symbol is None:
-            self.by_symbol = defaultdict(int)
+    def __post_init__(self) -> None:
+        """保留 dataclass 初始化钩子，兼容旧调用方的实例化语义。"""
 
 
 class ErrorStatusHandler(UnifiedBaseManager):
@@ -60,7 +53,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
     统一处理系统中 ERROR 状态的识别、统计、展示与修复建议
     """
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """初始化错误状态处理服务"""
         # 不需要重新设置logger，UnifiedBaseManager已经提供了logger
         self.metadata_manager = MetadataManager(metadata_root="trad_data/unified/metadata")
@@ -214,7 +207,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
             errors.append({
                 "symbol": "N/A",
                 "data_type": data_type.value,
-                "category": ErrorCategory.SYSTEM_ERROR.value,
+                "category": ErrorCategory.OTHER.value,
                 "severity": ErrorSeverity.HIGH.value,
                 "message": f"收集错误信息失败: {str(e)}",
                 "file_path": "",

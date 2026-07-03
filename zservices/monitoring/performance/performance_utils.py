@@ -7,7 +7,7 @@
 - 回测结果分析
 """
 
-from typing import Any, cast
+from typing import Any, SupportsFloat, cast
 
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
@@ -30,7 +30,11 @@ def _coerce_returns_to_float_series(returns: pd.Series) -> "pd.Series[float]":
     else:
         series = pd.Series(numeric, index=returns.index)
     series = series.dropna()
-    return cast("pd.Series[float]", series.astype(float))
+    return series.astype(float)
+
+
+def _series_scalar_to_float(value: object) -> float:
+    return float(cast(SupportsFloat, value))
 
 
 def calculate_performance_metrics(returns: pd.Series) -> dict[str, float]:
@@ -48,9 +52,9 @@ def calculate_performance_metrics(returns: pd.Series) -> dict[str, float]:
     metrics: dict[str, float] = {}
     try:
         # 基础统计指标
-        prod_value = cast(float, (1 + numeric_returns).prod())
-        mean_value = cast(float, numeric_returns.mean())
-        std_value = cast(float, numeric_returns.std())
+        prod_value = _series_scalar_to_float((1 + numeric_returns).prod())
+        mean_value = _series_scalar_to_float(numeric_returns.mean())
+        std_value = _series_scalar_to_float(numeric_returns.std())
 
         metrics["total_return"] = prod_value - 1.0
         metrics["annualized_return"] = (1.0 + mean_value) ** 252 - 1.0
@@ -66,7 +70,7 @@ def calculate_performance_metrics(returns: pd.Series) -> dict[str, float]:
         cumulative_returns = (1 + numeric_returns).cumprod()
         rolling_max = cumulative_returns.expanding().max()
         drawdown = (cumulative_returns - rolling_max) / rolling_max
-        metrics["max_drawdown"] = cast(float, drawdown.min())
+        metrics["max_drawdown"] = _series_scalar_to_float(drawdown.min())
 
         # 胜率
         metrics["win_rate"] = (
@@ -76,7 +80,7 @@ def calculate_performance_metrics(returns: pd.Series) -> dict[str, float]:
         )
 
         # VaR (5%分位数)
-        metrics["var_5pct"] = cast(float, numeric_returns.quantile(0.05))
+        metrics["var_5pct"] = _series_scalar_to_float(numeric_returns.quantile(0.05))
 
     except (TypeError, ValueError, ZeroDivisionError, FloatingPointError, KeyError, IndexError) as e:
         logger.error("计算性能指标时出错: %s", e)

@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import logging
 from datetime import date
+from typing import cast
 
 import pandas as pd
 import pytest
 
 from news.signal_fuser import SignalFuser
+from zcore.market_state.state_provider import MarketStateProvider
 
 
 class _ExplodingProvider:
@@ -32,7 +34,7 @@ def test_signal_fuser_market_state_failure_logs_and_falls_back(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     fuser = SignalFuser(config_path="news/config/signal_caps.json")
-    fuser.set_market_state_provider(_ExplodingProvider())
+    fuser.set_market_state_provider(cast(MarketStateProvider, _ExplodingProvider()))
     caplog.set_level(logging.ERROR)
 
     regime = fuser._get_market_regime_auto(

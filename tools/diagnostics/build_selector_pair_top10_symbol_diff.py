@@ -17,9 +17,12 @@ import re
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol, SupportsFloat, SupportsIndex, cast
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import SSOTRankerDatasetConfig
 
 _DIAGNOSTIC_VERSION = "selector_pair_top10_symbol_diff_v1"
 _DEFAULT_PROFILE_FEATURES = (
@@ -39,6 +42,16 @@ _DEFAULT_PROFILE_FEATURES = (
 )
 
 
+class _PredictModel(Protocol):
+    def predict(self, feature_matrix: np.ndarray) -> object: ...
+
+
+class _RankerRequest(Protocol):
+    cfg: SSOTRankerDatasetConfig
+
+    encode_relevance: Callable[[list[float]], list[int]]
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -56,6 +69,11 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _safe_float(value: object) -> float | None:
+    if value is None or not isinstance(
+        value,
+        str | bytes | bytearray | SupportsFloat | SupportsIndex,
+    ):
+        return None
     try:
         parsed = float(value)
     except (TypeError, ValueError):
@@ -101,18 +119,18 @@ def _resolve_model_path(raw_path: str, *, manifest_path: Path) -> Path:
     raise FileNotFoundError(f"model_path_not_found:{raw_path}")
 
 
-def _extract_model(bundle: object) -> Callable[..., object]:
+def _extract_model(bundle: object) -> _PredictModel:
     if isinstance(bundle, dict):
         for key in ("model", "ranker", "estimator"):
             model = bundle.get(key)
             if model is not None and hasattr(model, "predict"):
-                return model
+                return cast(_PredictModel, model)
     if hasattr(bundle, "predict"):
-        return bundle
+        return cast(_PredictModel, bundle)
     raise ValueError("invalid_model_bundle_missing_predict")
 
 
-def _load_model(model_path: Path) -> Callable[..., object]:
+def _load_model(model_path: Path) -> _PredictModel:
     return _extract_model(pickle.loads(Path(model_path).read_bytes()))
 
 
@@ -148,13 +166,13 @@ def _build_request_from_manifest(
     )
     if not requests:
         raise ValueError(f"manifest_has_no_request_for_trader:{trader_type}")
-    request = requests[0]
+    request = cast(_RankerRequest, requests[0])
     return request, list(feature_cols), dict(model_entry_by_trader[str(trader_type).strip().lower()])
 
 
 def _iter_ranker_groups(
     *,
-    request: object,
+    request: _RankerRequest,
     split: str,
     max_groups: int | None,
     max_symbols_per_day: int | None,
@@ -638,8 +656,10 @@ def build_selector_pair_topk_symbol_diff(
         symbols = [str(item) for item in list(group.get("symbols") or [])]
         if feature_matrix.ndim != 2 or feature_matrix.shape[0] != len(symbols):
             raise ValueError(f"group_shape_symbol_mismatch:{group.get('as_of_date')}")
-        baseline_scores = np.asarray(baseline_model.predict(feature_matrix[:, baseline_projection]), dtype=float)
-        candidate_scores = np.asarray(candidate_model.predict(feature_matrix[:, candidate_projection]), dtype=float)
+        baseline_input = np.asarray(feature_matrix[:, baseline_projection], dtype=float)
+        candidate_input = np.asarray(feature_matrix[:, candidate_projection], dtype=float)
+        baseline_scores = np.asarray(baseline_model.predict(baseline_input), dtype=float)
+        candidate_scores = np.asarray(candidate_model.predict(candidate_input), dtype=float)
         if baseline_scores.shape[0] != len(symbols) or candidate_scores.shape[0] != len(symbols):
             raise ValueError(f"model_score_symbol_mismatch:{group.get('as_of_date')}")
 

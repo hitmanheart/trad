@@ -8,9 +8,12 @@
 - 配置管理
 """
 
+import logging
 import tempfile
 import unittest
 from inspect import Parameter, signature
+from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -28,9 +31,20 @@ class ConcreteDataLoader(BaseDataLoader):
         self.load_call_count = 0
         self.load_should_fail = False
         self.load_return_data: pd.DataFrame | None = pd.DataFrame({"test": [1, 2, 3]})
-        super().__init__(*args, **kwargs)
+        config_arg = kwargs.pop("config", None)
+        name_arg = kwargs.pop("name", None)
+        logger_arg = kwargs.pop("logger", None)
+        config = config_arg if isinstance(config_arg, dict) else None
+        name = name_arg if isinstance(name_arg, str) else None
+        super().__init__(
+            *args,
+            config=config,
+            name=name,
+            logger=logger_arg if isinstance(logger_arg, logging.Logger) else None,
+            **kwargs,
+        )
 
-    def _load_data(self, source: str, **kwargs: object) -> pd.DataFrame:
+    def _load_data(self, source: str | Path, **kwargs: object) -> pd.DataFrame:
         """实现抽象方法"""
         self.load_call_count += 1
         if kwargs.get("should_fail"):
@@ -59,7 +73,7 @@ class TestBaseDataLoader(unittest.TestCase):
     def setUp(self) -> None:
         """测试前准备"""
         self.temp_dir = tempfile.mkdtemp()
-        self.config = {
+        self.config: dict[str, Any] = {
             "cache_dir": self.temp_dir,
             "cache_enabled": True,
             "cache_ttl_hours": 24,
@@ -130,8 +144,9 @@ class TestBaseDataLoader(unittest.TestCase):
 
         # 验证结果
         self.assertIsInstance(data, pd.DataFrame)
-        self.assertEqual(len(data), 10)  # ConcreteDataLoader返回10行数据
-        self.assertIn("close", data.columns)
+        if isinstance(data, pd.DataFrame):
+            self.assertEqual(len(data), 10)  # ConcreteDataLoader返回10行数据
+            self.assertIn("close", data.columns)
         # load() 走 `_load_data`（本用例的 ConcreteDataLoader 会计数）
         self.assertEqual(loader.load_call_count, 1)
 
@@ -191,10 +206,9 @@ class TestBaseDataLoader(unittest.TestCase):
                 raise ValueError("第一次失败")
             return original_load(symbol, start_date, end_date, **kwargs)
 
-        loader._load_from_source = mock_load
-
         # 加载应该成功
-        data = loader.load_data(symbol="TEST001")
+        with patch.object(loader, "_load_from_source", side_effect=mock_load):
+            data = loader.load_data(symbol="TEST001")
         self.assertIsInstance(data, pd.DataFrame)
         self.assertEqual(call_count, 2)
 

@@ -6,11 +6,14 @@
 """
 
 import os
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from indicators.base import BaseIndicator
 from indicators.manager import IndicatorManager
 from share.interfaces import IDataManager, IIndicatorCalculator
 
@@ -22,6 +25,28 @@ TECHNICAL_INDICATOR_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+def _config_name(config: dict[str, object]) -> str:
+    raw_name = config.get("name")
+    if not isinstance(raw_name, str) or not raw_name:
+        raise ValueError("indicator config requires non-empty string name")
+    return raw_name
+
+
+def _positive_int(value: object, default: int) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        if isinstance(value, int):
+            parsed = value
+        elif isinstance(value, float | str | bytes | bytearray):
+            parsed = int(value)
+        else:
+            return default
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
 
 
 class TechnicalIndicatorCalculator(IIndicatorCalculator):
@@ -92,11 +117,12 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             if missing_fields:
                 raise ValueError(f"数据缺少必要字段: {missing_fields}")
 
+            indicator_name = _config_name(config)
             params = config.get("params")
             if params is None:
                 params = config.get("parameters", {})
             indicator_configs = self._normalize_indicator_configs(
-                {str(config["name"]): params if isinstance(params, dict) else {}},
+                {indicator_name: params if isinstance(params, dict) else {}},
             )
 
             # 计算指标
@@ -105,7 +131,8 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             return result_data
 
         except TECHNICAL_INDICATOR_RECOVERABLE_EXCEPTIONS as e:
-            raise ValueError(f"计算指标 {config['name']} 时出错: {e!s}") from e
+            indicator_name = str(config.get("name", "<unknown>"))
+            raise ValueError(f"计算指标 {indicator_name} 时出错: {e!s}") from e
 
     def calculate_multiple_indicators(
         self,
@@ -122,15 +149,15 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             指标名称到计算结果的映射
 
         """
-        results = {}
+        results: dict[str, pd.DataFrame] = {}
 
         for config in configs:
             try:
                 result = self.calculate_single_indicator(data, config)
-                results[config["name"]] = result
+                results[_config_name(config)] = result
             except ValueError:
                 # 记录错误但继续处理其他指标
-                results[config["name"]] = pd.DataFrame()
+                results[str(config.get("name", "<unknown>"))] = pd.DataFrame()
 
         return results
 
@@ -158,7 +185,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         if not self._data_manager:
             raise ValueError("批量计算需要设置数据管理器")
 
-        results = {}
+        results: dict[str, dict[str, pd.DataFrame]] = {}
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             # 提交任务
@@ -182,7 +209,10 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
                         results[symbol] = result
                 except (RuntimeError, ValueError, TypeError, KeyError, AttributeError):
                     # 记录错误但继续处理其他标的
-                    results[symbol] = {config["name"]: pd.DataFrame() for config in configs}
+                    results[symbol] = {
+                        str(config.get("name", "<unknown>")): pd.DataFrame()
+                        for config in configs
+                    }
 
         return results
 
@@ -239,7 +269,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
                     periods = [periods]
                 for item in periods:
                     item_params = dict(params)
-                    item_params["period"] = int(item) if item else 20
+                    item_params["period"] = _positive_int(item, 20)
                     normalized.append({"name": "sma", "params": item_params})
                 continue
             if name == "macd":
@@ -469,18 +499,68 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
 
         # 获取数据
         data = self._data_manager.get_data(symbol, start_date, end_date)
+        if not isinstance(data, pd.DataFrame):
+            return {str(config.get("name", "<unknown>")): pd.DataFrame() for config in configs}
 
         # 计算指标
-        results = {}
+        results: dict[str, pd.DataFrame] = {}
         for config in configs:
             try:
                 result = self.calculate_single_indicator(data, config)
-                results[config["name"]] = result
+                results[_config_name(config)] = result
             except ValueError:
                 # 记录错误但继续处理其他指标
-                results[config["name"]] = pd.DataFrame()
+                results[str(config.get("name", "<unknown>"))] = pd.DataFrame()
 
         return results
+
+    def validate_indicator_config(self, config: dict[str, Any]) -> bool:
+        """验证指标配置是否包含可计算的指标名称和参数结构。"""
+        try:
+            indicator_name = _config_name(config)
+        except ValueError:
+            return False
+        params = config.get("params")
+        if params is None:
+            params = config.get("parameters", {})
+        return params is None or isinstance(params, dict) and bool(indicator_name)
+
+    def register_indicator(
+        self,
+        name: str,
+        calculator_func: Callable[..., Any],
+        description: str = "",
+        default_params: dict[str, Any] | None = None,
+    ) -> bool:
+        """注册自定义指标函数，适配 IndicatorManager 的 BaseIndicator 入口。"""
+        if not name:
+            return False
+
+        class _FunctionIndicator(BaseIndicator):
+            def __init__(self, **params: object) -> None:
+                base_params = dict(default_params or {})
+                base_params.update(params)
+                self.params = base_params
+                self.description = description
+                self.parameters = base_params
+
+            def calculate(self, data: pd.DataFrame) -> pd.DataFrame:
+                result = calculator_func(data, **self.params)
+                if isinstance(result, pd.DataFrame):
+                    return result
+                out = data.copy()
+                if isinstance(result, pd.Series):
+                    out[name] = result
+                else:
+                    out[name] = result
+                return out
+
+        self.indicator_manager.indicators[name.lower()] = _FunctionIndicator
+        return True
+
+    def validate_indicator_params(self, indicator_name: str, params: dict[str, Any]) -> bool:
+        """验证指标参数结构；具体合法性由指标实现计算时判断。"""
+        return bool(indicator_name) and isinstance(params, dict)
 
     def get_available_indicators(self) -> list[str]:
         """获取可用的指标列表

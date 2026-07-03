@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from pathlib import Path
+from typing import Any, TypeGuard
 
 import pytest
 
@@ -42,9 +43,23 @@ STEP_C_RANKED_SYMBOLS_FORBIDDEN_READS = [
 ]
 
 
-def _write_json(path, payload) -> None:
+def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _is_row_list(value: object) -> TypeGuard[list[dict[str, object]]]:
+    return isinstance(value, list) and all(isinstance(row, dict) for row in value)
+
+
+def _required_row_list(value: object) -> list[dict[str, object]]:
+    assert _is_row_list(value)
+    return value
+
+
+def _required_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return value
 
 
 def _rl_serving_trader_diag(summary: dict[str, Any]) -> dict[str, Any]:
@@ -357,7 +372,7 @@ def test_build_learned_fields_verify_readout_surfaces_snapshot_conservative_note
     assert "feature_set 出现 2 套" in str(out.get("note") or "")
     assert "完全不会卖" in str(out.get("note") or "")
     assert "疑似桶位贴边的 trader=stable" in str(out.get("note") or "")
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_row_list(out.get("rows"))
     assert rows[0]["trader"] == "稳健席位"
     assert "空仓视角生成" in str(rows[0]["note"] or "")
     assert "动作桶=5档" in str(rows[0]["note"] or "")
@@ -370,7 +385,10 @@ def test_build_learned_fields_verify_readout_surfaces_snapshot_conservative_note
     assert "feature_set=d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5" in str(rows[2]["headline"] or "")
 
 
-def test_build_position_sizing_reason_sheet_surfaces_auto_review_and_symbol_scaling(tmp_path, monkeypatch) -> None:
+def test_build_position_sizing_reason_sheet_surfaces_auto_review_and_symbol_scaling(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     _write_json(
         tmp_path / "runtime_data" / "weekly_governance_review_last.json",
@@ -459,14 +477,24 @@ def test_build_position_sizing_reason_sheet_surfaces_auto_review_and_symbol_scal
     )
 
     assert "今天最终仓位模式：基础仓位上限" in str(out.get("headline") or "")
-    assert out["decision_rows"][0]["值"] == "auto"
-    assert any(row["字段"] == "本周策略结论" and row["值"] == "kelly_cap_only" for row in out["governance_rows"])
-    assert any(row["字段"] == "Bayes 未通过原因" and "缺少 score->return 校准证据" in row["值"] for row in out["bayes_rows"])
-    assert out["per_symbol_rows"][0]["标的"] == "000001.SZ"
-    assert out["per_symbol_rows"][0]["最终目标仓位"] == "10.00%"
+    decision_rows = _required_row_list(out.get("decision_rows"))
+    governance_rows = _required_row_list(out.get("governance_rows"))
+    bayes_rows = _required_row_list(out.get("bayes_rows"))
+    per_symbol_rows = _required_row_list(out.get("per_symbol_rows"))
+    assert decision_rows[0]["值"] == "auto"
+    assert any(row["字段"] == "本周策略结论" and row["值"] == "kelly_cap_only" for row in governance_rows)
+    assert any(
+        row["字段"] == "Bayes 未通过原因" and "缺少 score->return 校准证据" in str(row["值"])
+        for row in bayes_rows
+    )
+    assert per_symbol_rows[0]["标的"] == "000001.SZ"
+    assert per_symbol_rows[0]["最终目标仓位"] == "10.00%"
 
 
-def test_build_position_sizing_reason_sheet_surfaces_market_regime_overlay(tmp_path, monkeypatch) -> None:
+def test_build_position_sizing_reason_sheet_surfaces_market_regime_overlay(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
 
     out = _build_position_sizing_reason_sheet(
@@ -508,15 +536,17 @@ def test_build_position_sizing_reason_sheet_surfaces_market_regime_overlay(tmp_p
         }
     )
 
-    rows = out.get("market_regime_rows") if isinstance(out.get("market_regime_rows"), list) else []
-    assert rows
+    rows = _required_row_list(out.get("market_regime_rows"))
     assert rows[0]["字段"] == "市场四档状态"
-    assert "强势" in rows[0]["值"]
+    assert "强势" in str(rows[0]["值"])
     assert any(row["字段"] == "四档正式上限" and row["值"] == "30.00%" for row in rows)
-    assert any(row["字段"] == "边界说明" and "不读取低置信 MarketEnv" in row["值"] for row in rows)
+    assert any(row["字段"] == "边界说明" and "不读取低置信 MarketEnv" in str(row["值"]) for row in rows)
 
 
-def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(tmp_path, monkeypatch) -> None:
+def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     out = _build_position_sizing_reason_sheet(
         {
@@ -551,7 +581,7 @@ def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(tmp_p
     )
 
     assert str(out.get("rl_signal_summary_line") or "") == "学习意图信号=1 条｜预算受阻=1 条"
-    rows = out.get("rl_signal_rows") if isinstance(out.get("rl_signal_rows"), list) else []
+    rows = _required_row_list(out.get("rl_signal_rows"))
     assert len(rows) == 1
     assert rows[0]["标的"] == "AAA.SZ"
     assert rows[0]["席位"] == "稳健席位"
@@ -565,7 +595,10 @@ def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(tmp_p
     assert rows[0]["分数来源"] == "trader_rl_serving_composite_v1"
 
 
-def test_build_position_sizing_reason_sheet_surfaces_portfolio_context_guard_readout(tmp_path, monkeypatch) -> None:
+def test_build_position_sizing_reason_sheet_surfaces_portfolio_context_guard_readout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     out = _build_position_sizing_reason_sheet(
         _position_sizing_reason_plan(
@@ -590,12 +623,12 @@ def test_build_position_sizing_reason_sheet_surfaces_portfolio_context_guard_rea
         )
     )
 
-    guard = out.get("portfolio_context_guard") if isinstance(out.get("portfolio_context_guard"), dict) else {}
+    guard = _required_mapping(out.get("portfolio_context_guard"))
     assert "已核对 2 个 RL 席位输入护栏" in str(guard.get("summary_line") or "")
     assert "统一保留=seat_state_snapshot" in str(guard.get("summary_line") or "")
     assert "本次共挡掉 3 个终局类字段" in str(guard.get("summary_line") or "")
     assert "只该看席位快照" in str(guard.get("note") or "")
-    rows = guard.get("rows") if isinstance(guard.get("rows"), list) else []
+    rows = _required_row_list(guard.get("rows"))
     assert rows[0]["席位"] == "稳健席位"
     assert rows[0]["护栏策略"] == "seat_state_snapshot_only_v1"
     assert rows[0]["保留输入"] == "seat_state_snapshot"
@@ -604,7 +637,10 @@ def test_build_position_sizing_reason_sheet_surfaces_portfolio_context_guard_rea
     assert rows[1]["挡掉终局类字段"] == "capital_scale_hint"
 
 
-def test_build_position_sizing_reason_sheet_surfaces_step_c_shadow_readout(tmp_path, monkeypatch) -> None:
+def test_build_position_sizing_reason_sheet_surfaces_step_c_shadow_readout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     out = _build_position_sizing_reason_sheet(
         _position_sizing_reason_plan(
@@ -661,13 +697,13 @@ def test_build_position_sizing_reason_sheet_surfaces_step_c_shadow_readout(tmp_p
         )
     )
 
-    shadow = out.get("step_c_shadow_readout") if isinstance(out.get("step_c_shadow_readout"), dict) else {}
+    shadow = _required_mapping(out.get("step_c_shadow_readout"))
     assert "已核对 2 个 RL 席位的 Step C 局部 shadow" in str(shadow.get("summary_line") or "")
     assert "通过=1" in str(shadow.get("summary_line") or "")
     assert "字段=ranked_symbols、selection_scores_raw" in str(shadow.get("summary_line") or "")
     assert "不是比谁更赚钱" in str(shadow.get("note") or "")
     assert "不代表允许删除 RL 输入或改变订单仓位" in str(shadow.get("note") or "")
-    rows = shadow.get("rows") if isinstance(shadow.get("rows"), list) else []
+    rows = _required_row_list(shadow.get("rows"))
     assert rows[0]["席位"] == "稳健席位"
     assert rows[0]["测试字段"] == "selection_scores_raw"
     assert rows[0]["结果"] == "通过"
@@ -734,7 +770,7 @@ def test_build_d1_observation_contract_brief_surfaces_schema_and_mixed_feature_s
     assert "trader覆盖=2/2" in str(out.get("summary_line") or "")
     assert "feature_set 出现 2 套" in str(out.get("note") or "")
     assert "动作桶出现 2 套" in str(out.get("note") or "")
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_row_list(out.get("rows"))
     assert rows[0]["trader"] == "稳健席位"
     assert "动作桶=5档" in str(rows[0]["headline"] or "")
     assert "实验=stable_b5_default" in str(rows[0]["headline"] or "")
@@ -789,7 +825,7 @@ def test_build_phase25_verify_readout_surfaces_explorer_profitability_row() -> N
     assert "跑赢基准=1/4" in str(out.get("summary_line") or "")
     assert "领先指标=探索席位 sharpe=1.25 win_rate=60.0% profit_factor=1.70" in str(out.get("summary_line") or "")
     assert "不要把不同 observation 结果混读" in str(out.get("summary_line") or "")
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_row_list(out.get("rows"))
     assert rows[0]["trader"] == "稳健席位"
     assert rows[1]["trader"] == "探索席位"
     assert "动作桶=5档（stable_b5_default）" in str(rows[0]["note"] or "")
@@ -830,7 +866,7 @@ def test_build_phase25_verify_readout_surfaces_explorer_c2_pass_note() -> None:
     assert out.get("claim_boundary") == "当前不能宣称 RL 已在业务上证明更赚钱"
     assert out.get("next_focus") == "继续补 preferred horizon 下的收益对照"
     assert "跑赢基准=1/4" in str(out.get("summary_line") or "")
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _required_row_list(out.get("rows"))
     assert rows[0]["trader"] == "探索席位"
     assert rows[0]["headline"] == "探索席位 在 60 交易日窗口内暂时跑赢 equal_weight"
     assert "C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%" in str(rows[0]["note"] or "")

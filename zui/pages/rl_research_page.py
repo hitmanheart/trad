@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from typing import TypeGuard
+
 import pandas as pd
 import streamlit as st
 
@@ -30,8 +32,7 @@ class RlResearchPage(ZBasePage):
         pass
 
     def _render_one_page_summary(self, view: dict[str, object]) -> None:
-        t_track_cards = list(view.get("distribution_t_track_pre_review_cards") or [])
-        t_track_card = t_track_cards[0] if t_track_cards else {}
+        t_track_card = _first_dict(_list_value(view, "distribution_t_track_pre_review_cards"))
 
         st.markdown("### 一页读懂")
         c1, c2 = st.columns(2)
@@ -65,7 +66,7 @@ class RlResearchPage(ZBasePage):
             "L2 已归档，当前不在主页面展示。"
         )
         view = build_rl_research_view_model()
-        case_meta = view.get("case_meta") if isinstance(view.get("case_meta"), dict) else {}
+        case_meta = _dict_value(view, "case_meta")
 
         self._render_one_page_summary(view)
 
@@ -89,9 +90,10 @@ class RlResearchPage(ZBasePage):
             st.caption("下面这些是研究来源、影子上下文和历史排查入口，不是当前主页面要你先做决策的内容。")
 
             st.markdown("#### 历史同窗对照（offline compare，只读）")
-            offline_compare_cards = list(view.get("offline_compare_cards") or [])
+            offline_compare_cards = _list_value(view, "offline_compare_cards")
             if offline_compare_cards:
-                for card in offline_compare_cards:
+                for raw_card in offline_compare_cards:
+                    card = _object_dict(raw_card)
                     st.markdown(f"#### {str(card.get('label') or '-')}")
                     c1, c2, c3, c4 = st.columns(4)
                     with c1:
@@ -134,9 +136,10 @@ class RlResearchPage(ZBasePage):
             )
 
             st.markdown("#### Phase 5 分轨门槛读板（只读）")
-            phase5_cards = list(view.get("distribution_phase5_cards") or [])
+            phase5_cards = _list_value(view, "distribution_phase5_cards")
             if phase5_cards:
-                for card in phase5_cards:
+                for raw_card in phase5_cards:
+                    card = _object_dict(raw_card)
                     st.write(f"- **一页结论**：{_phase5_summary_text(card)}")
                     c1, c2, c3, c4 = st.columns(4)
                     with c1:
@@ -160,7 +163,8 @@ class RlResearchPage(ZBasePage):
                             f"- **可人工复核轨**："
                             f"{str(card.get('ready_for_manual_review_tracks') or '-')}"
                         )
-                    for track_card in list(card.get("track_cards") or []):
+                    for raw_track_card in _list_value(card, "track_cards"):
+                        track_card = _object_dict(raw_track_card)
                         st.write(
                             f"- **{str(track_card.get('track_id') or '-')}**"
                             f"｜状态=`{str(track_card.get('status') or '-')}`"
@@ -170,7 +174,7 @@ class RlResearchPage(ZBasePage):
                             st.caption(str(track_card.get("summary_line") or ""))
                         if str(track_card.get("metrics_text") or "").strip() and str(track_card.get("metrics_text") or "-") != "-":
                             st.caption(f"指标: {str(track_card.get('metrics_text') or '')}")
-                    next_actions = [str(item) for item in list(card.get("next_actions") or []) if str(item).strip()]
+                    next_actions = [str(item) for item in _list_value(card, "next_actions") if str(item).strip()]
                     if next_actions:
                         st.write("**下一步建议**")
                         for item in next_actions:
@@ -179,9 +183,10 @@ class RlResearchPage(ZBasePage):
                 st.info("当前没有接入研究页的 Phase 5 分轨门槛读板。")
 
             st.markdown("#### T轨手动入口边界说明（只读）")
-            pre_review_cards = list(view.get("distribution_t_track_pre_review_cards") or [])
+            pre_review_cards = _list_value(view, "distribution_t_track_pre_review_cards")
             if pre_review_cards:
-                for card in pre_review_cards:
+                for raw_card in pre_review_cards:
+                    card = _object_dict(raw_card)
                     c1, c2, c3, c4 = st.columns(4)
                     with c1:
                         st.metric("复核状态", str(card.get("review_status") or "-"))
@@ -228,7 +233,7 @@ class RlResearchPage(ZBasePage):
                         st.write(f"- **阻塞原因**：{str(card.get('blocking_reasons') or '-')}")
                     if str(card.get("thresholds_text") or "-") != "-":
                         st.caption(f"阈值: {str(card.get('thresholds_text') or '')}")
-                    next_actions = [str(item) for item in list(card.get("next_actions") or []) if str(item).strip()]
+                    next_actions = [str(item) for item in _list_value(card, "next_actions") if str(item).strip()]
                     if next_actions:
                         st.write("**下一步建议**")
                         for item in next_actions:
@@ -237,9 +242,9 @@ class RlResearchPage(ZBasePage):
                 st.info("当前没有接入研究页的 T轨 手动入口边界说明读板。")
 
             st.markdown("#### RL 输入边界（只读）")
-            rl_input_boundary = view.get("rl_input_boundary") if isinstance(view.get("rl_input_boundary"), dict) else {}
-            removed_now = [str(item) for item in list(rl_input_boundary.get("removed_now") or []) if str(item).strip()]
-            retained_now = [str(item) for item in list(rl_input_boundary.get("retained_now") or []) if str(item).strip()]
+            rl_input_boundary = _dict_value(view, "rl_input_boundary")
+            removed_now = [str(item) for item in _list_value(rl_input_boundary, "removed_now") if str(item).strip()]
+            retained_now = [str(item) for item in _list_value(rl_input_boundary, "retained_now") if str(item).strip()]
             b1, b2 = st.columns(2)
             with b1:
                 st.write("**当前已移出**")
@@ -258,19 +263,19 @@ class RlResearchPage(ZBasePage):
 
         with st.expander("研究来源与辅助上下文（只读）", expanded=False):
             st.markdown("#### 显式白名单来源")
-            whitelist_rows = list(view.get("whitelist_rows") or [])
+            whitelist_rows = _list_value(view, "whitelist_rows")
             if whitelist_rows:
                 st.dataframe(pd.DataFrame(whitelist_rows), use_container_width=True, hide_index=True)
             else:
                 st.info("当前没有可展示的白名单研究源。")
 
             st.markdown("#### 当前不纳入研究页主指标区的 formal-only 来源")
-            formal_only_rows = list(view.get("formal_only_rows") or [])
+            formal_only_rows = _list_value(view, "formal_only_rows")
             if formal_only_rows:
                 st.dataframe(pd.DataFrame(formal_only_rows), use_container_width=True, hide_index=True)
 
             st.markdown("#### S3 稳定环境影子摘要")
-            stable_shadow = view.get("stable_env_shadow") if isinstance(view.get("stable_env_shadow"), dict) else {}
+            stable_shadow = _dict_value(view, "stable_env_shadow")
             s1, s2, s3 = st.columns(3)
             with s1:
                 st.metric("影子状态", str(stable_shadow.get("status") or "-"))
@@ -285,11 +290,7 @@ class RlResearchPage(ZBasePage):
             st.write(f"- **当前使用边界**：{str(stable_shadow.get('usage_boundary') or '-')}")
 
             st.markdown("#### Step C 下一步候选")
-            next_apply = (
-                view.get("step_c_next_apply_candidate")
-                if isinstance(view.get("step_c_next_apply_candidate"), dict)
-                else {}
-            )
+            next_apply = _dict_value(view, "step_c_next_apply_candidate")
             n1, n2, n3, n4 = st.columns(4)
             with n1:
                 st.metric("候选项", str(next_apply.get("field") or "-"))
@@ -307,7 +308,7 @@ class RlResearchPage(ZBasePage):
                 st.caption(f"来源文件: {str(next_apply.get('source_of_truth') or '')}")
 
             st.markdown("#### Step C 局部影子/系统复核摘要")
-            step_c_rows = list(view.get("step_c_review_rows") or [])
+            step_c_rows = _list_value(view, "step_c_review_rows")
             if step_c_rows:
                 st.dataframe(pd.DataFrame(step_c_rows), use_container_width=True, hide_index=True)
             else:
@@ -334,9 +335,36 @@ def _cn_or_na(value: object) -> str:
     return text if text else "未回填"
 
 
+def _is_object_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict)
+
+
+def _object_dict(value: object) -> dict[str, object]:
+    if _is_object_dict(value):
+        return value
+    return {}
+
+
+def _dict_value(data: dict[str, object], key: str) -> dict[str, object]:
+    return _object_dict(data.get(key))
+
+
+def _list_value(data: dict[str, object], key: str) -> list[object]:
+    value = data.get(key)
+    if isinstance(value, list):
+        return value
+    return []
+
+
+def _first_dict(values: list[object]) -> dict[str, object]:
+    if not values:
+        return {}
+    return _object_dict(values[0])
+
+
 def _track_card(phase5_card: dict[str, object], track_id: str) -> dict[str, object]:
-    for track_card in list(phase5_card.get("track_cards") or []):
-        track_dict = track_card if isinstance(track_card, dict) else {}
+    for track_card in _list_value(phase5_card, "track_cards"):
+        track_dict = _object_dict(track_card)
         if str(track_dict.get("track_id") or "") == track_id:
             return track_dict
     return {}
@@ -348,7 +376,7 @@ def _compact_track_summary(prefix: str, detail: str) -> str:
 
 
 def _extract_metric(metrics: object, key: str) -> str:
-    metric_dict = metrics if isinstance(metrics, dict) else {}
+    metric_dict = _object_dict(metrics)
     value = metric_dict.get(key)
     return _cn_or_na(value)
 
@@ -386,8 +414,7 @@ def _fixed_result_text(primary_label: str, primary_text: object, secondary_label
 
 
 def _build_distribution_track_overview_rows(view: dict[str, object]) -> list[dict[str, str]]:
-    t_track_cards = list(view.get("distribution_t_track_pre_review_cards") or [])
-    t_track_card = t_track_cards[0] if t_track_cards else {}
+    t_track_card = _first_dict(_list_value(view, "distribution_t_track_pre_review_cards"))
 
     return [
         {

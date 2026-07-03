@@ -6,79 +6,152 @@ import os
 import signal
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import tools.show_rl_training_batch_summary as show_batch_summary_mod
 import tools.write_rl_training_handoff as write_handoff_mod
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools import rl_manual_compat_runtime_helpers as manual_runtime_helpers
 from tools.rl_evaluation_p1_facts import build_market_stage_fit_facts
-from tools.run_rl_high_budget_training import (
-    _build_acceptance_summary,
-    _build_continue_overrides_from_continue_source_snapshot,
-    _build_continue_overrides_from_trader_reports,
-    _build_continue_source_preflight_payload,
-    _build_continue_source_snapshot,
-    _build_high_budget_batch_finished_event_detail,
-    _build_high_budget_child_progress_update,
-    _build_high_budget_final_execution_summary,
-    _build_high_budget_finish_receipt_payload,
-    _build_high_budget_inner_training_command,
-    _build_high_budget_pass_completed_event_detail,
-    _build_high_budget_pass_failure_exit_kwargs,
-    _build_high_budget_pass_failure_report,
-    _build_high_budget_pass_report_entry,
-    _build_high_budget_pass_schedule,
-    _build_high_budget_pass_started_event_detail,
-    _build_high_budget_preflight_block_exit_kwargs_from_args,
-    _build_high_budget_preflight_block_report,
-    _build_high_budget_preflight_block_report_from_args,
-    _build_high_budget_preflight_passed_event_detail,
-    _build_high_budget_profile_from_args,
-    _build_high_budget_report_profile_from_args,
-    _build_high_budget_runtime_exception_event_detail,
-    _build_high_budget_runtime_exception_receipt_payload,
-    _build_high_budget_schedule,
-    _build_high_budget_screening_schedule,
-    _build_high_budget_start_receipt_payload,
-    _build_high_budget_success_report,
-    _build_high_budget_terminal_summary_payload,
-    _build_high_budget_termination_event_detail,
-    _build_high_budget_termination_receipt_payload,
-    _build_index_daily_preflight,
-    _build_initial_paired_same_pool_diagnostic_summary,
-    _build_initial_screening_summary,
-    _build_paired_same_pool_diagnostic_availability,
-    _build_paired_same_pool_diagnostic_command,
-    _build_paired_same_pool_diagnostic_run_update,
-    _build_parser,
-    _build_pass_search_signature,
-    _build_pass_trader_reports,
-    _build_per_trader_min_profile_summary,
-    _build_progress_payload,
-    _build_registry_write_gate_summary_line,
-    _build_same_pool_paired_diagnostic_schedule,
-    _build_screening_completion_summary_update,
-    _build_screening_profile_from_args,
-    _build_screening_run_summary_update,
-    _build_screening_schedule_command,
-    _build_search_reuse_diagnostics,
-    _build_trader_report,
-    _build_training_vs_live_metric_summary,
-    _collect_local_index_daily_coverage,
-    _collect_market_env_cache_targets,
-    _estimate_high_budget_eta_from_child_task,
-    _extract_child_batch_payload,
-    _extract_turnover_cost_ratio,
-    _load_monthly_return_summary_for_trader,
-    _merge_best_trader_reports,
-    _normalize_traders,
-    _parse_batch_stdout,
-    _persist_and_print_screening_failure,
-    _run_schedule_command_once,
-    _select_screening_candidates_from_batch,
-    _split_csv,
-    _summarize_paired_same_pool_diagnostic_batch,
-)
+
+if TYPE_CHECKING:
+    import tools.run_rl_manual_compat_training as high_budget_tool_mod
+    from tools.run_rl_manual_compat_training import (
+        _build_acceptance_summary,
+        _build_continue_overrides_from_continue_source_snapshot,
+        _build_continue_overrides_from_trader_reports,
+        _build_continue_source_preflight_payload,
+        _build_continue_source_snapshot,
+        _build_high_budget_batch_finished_event_detail,
+        _build_high_budget_child_progress_update,
+        _build_high_budget_final_execution_summary,
+        _build_high_budget_finish_receipt_payload,
+        _build_high_budget_inner_training_command,
+        _build_high_budget_pass_completed_event_detail,
+        _build_high_budget_pass_failure_exit_kwargs,
+        _build_high_budget_pass_failure_report,
+        _build_high_budget_pass_report_entry,
+        _build_high_budget_pass_schedule,
+        _build_high_budget_pass_started_event_detail,
+        _build_high_budget_preflight_block_exit_kwargs_from_args,
+        _build_high_budget_preflight_block_report,
+        _build_high_budget_preflight_block_report_from_args,
+        _build_high_budget_preflight_passed_event_detail,
+        _build_high_budget_profile_from_args,
+        _build_high_budget_report_profile_from_args,
+        _build_high_budget_runtime_exception_event_detail,
+        _build_high_budget_runtime_exception_receipt_payload,
+        _build_high_budget_schedule,
+        _build_high_budget_screening_schedule,
+        _build_high_budget_start_receipt_payload,
+        _build_high_budget_success_report,
+        _build_high_budget_terminal_summary_payload,
+        _build_high_budget_termination_event_detail,
+        _build_high_budget_termination_receipt_payload,
+        _build_index_daily_preflight,
+        _build_initial_paired_same_pool_diagnostic_summary,
+        _build_initial_screening_summary,
+        _build_paired_same_pool_diagnostic_availability,
+        _build_paired_same_pool_diagnostic_command,
+        _build_paired_same_pool_diagnostic_run_update,
+        _build_parser,
+        _build_pass_search_signature,
+        _build_pass_trader_reports,
+        _build_per_trader_min_profile_summary,
+        _build_progress_payload,
+        _build_registry_write_gate_summary_line,
+        _build_same_pool_paired_diagnostic_schedule,
+        _build_screening_completion_summary_update,
+        _build_screening_profile_from_args,
+        _build_screening_run_summary_update,
+        _build_screening_schedule_command,
+        _build_search_reuse_diagnostics,
+        _build_trader_report,
+        _build_training_vs_live_metric_summary,
+        _collect_local_index_daily_coverage,
+        _collect_market_env_cache_targets,
+        _estimate_high_budget_eta_from_child_task,
+        _extract_child_batch_payload,
+        _extract_turnover_cost_ratio,
+        _load_monthly_return_summary_for_trader,
+        _merge_best_trader_reports,
+        _normalize_traders,
+        _parse_batch_stdout,
+        _persist_and_print_screening_failure,
+        _run_schedule_command_once,
+        _select_screening_candidates_from_batch,
+        _split_csv,
+        _summarize_paired_same_pool_diagnostic_batch,
+    )
+else:
+    import tools.run_rl_high_budget_training as high_budget_tool_mod
+    from tools.run_rl_high_budget_training import (
+        _build_acceptance_summary,
+        _build_continue_overrides_from_continue_source_snapshot,
+        _build_continue_overrides_from_trader_reports,
+        _build_continue_source_preflight_payload,
+        _build_continue_source_snapshot,
+        _build_high_budget_batch_finished_event_detail,
+        _build_high_budget_child_progress_update,
+        _build_high_budget_final_execution_summary,
+        _build_high_budget_finish_receipt_payload,
+        _build_high_budget_inner_training_command,
+        _build_high_budget_pass_completed_event_detail,
+        _build_high_budget_pass_failure_exit_kwargs,
+        _build_high_budget_pass_failure_report,
+        _build_high_budget_pass_report_entry,
+        _build_high_budget_pass_schedule,
+        _build_high_budget_pass_started_event_detail,
+        _build_high_budget_preflight_block_exit_kwargs_from_args,
+        _build_high_budget_preflight_block_report,
+        _build_high_budget_preflight_block_report_from_args,
+        _build_high_budget_preflight_passed_event_detail,
+        _build_high_budget_profile_from_args,
+        _build_high_budget_report_profile_from_args,
+        _build_high_budget_runtime_exception_event_detail,
+        _build_high_budget_runtime_exception_receipt_payload,
+        _build_high_budget_schedule,
+        _build_high_budget_screening_schedule,
+        _build_high_budget_start_receipt_payload,
+        _build_high_budget_success_report,
+        _build_high_budget_terminal_summary_payload,
+        _build_high_budget_termination_event_detail,
+        _build_high_budget_termination_receipt_payload,
+        _build_index_daily_preflight,
+        _build_initial_paired_same_pool_diagnostic_summary,
+        _build_initial_screening_summary,
+        _build_paired_same_pool_diagnostic_availability,
+        _build_paired_same_pool_diagnostic_command,
+        _build_paired_same_pool_diagnostic_run_update,
+        _build_parser,
+        _build_pass_search_signature,
+        _build_pass_trader_reports,
+        _build_per_trader_min_profile_summary,
+        _build_progress_payload,
+        _build_registry_write_gate_summary_line,
+        _build_same_pool_paired_diagnostic_schedule,
+        _build_screening_completion_summary_update,
+        _build_screening_profile_from_args,
+        _build_screening_run_summary_update,
+        _build_screening_schedule_command,
+        _build_search_reuse_diagnostics,
+        _build_trader_report,
+        _build_training_vs_live_metric_summary,
+        _collect_local_index_daily_coverage,
+        _collect_market_env_cache_targets,
+        _estimate_high_budget_eta_from_child_task,
+        _extract_child_batch_payload,
+        _extract_turnover_cost_ratio,
+        _load_monthly_return_summary_for_trader,
+        _merge_best_trader_reports,
+        _normalize_traders,
+        _parse_batch_stdout,
+        _persist_and_print_screening_failure,
+        _run_schedule_command_once,
+        _select_screening_candidates_from_batch,
+        _split_csv,
+        _summarize_paired_same_pool_diagnostic_batch,
+    )
 from tools.show_rl_training_batch_summary import (
     _build_fundamental_runtime_summary as build_batch_fundamental_runtime_summary,
     _build_market_env_summary as build_batch_market_env_summary,
@@ -99,6 +172,13 @@ def test_consume_subprocess_text_stream_drains_all_text() -> None:
     thread.join(timeout=1.0)
 
     assert "".join(sink) == "line1\nline2\n"
+
+
+def _require_object_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return value
+
+
 from tools.write_rl_training_handoff import (
     _build_fundamental_runtime_summary as build_handoff_fundamental_runtime_summary,
     _build_market_env_summary as build_handoff_market_env_summary,
@@ -443,13 +523,14 @@ def test_paired_same_pool_diagnostic_run_update_wrapper_preserves_failure_status
 
 
 def test_build_screening_profile_from_args_uses_runtime_helper() -> None:
-    class Args:
-        screening_formal_repeat_runs = 2
-        screening_stage1_timesteps = 100
-        screening_stage2_timesteps = 50
-        screening_eval_episodes = 6
+    args = argparse.Namespace(
+        screening_formal_repeat_runs=2,
+        screening_stage1_timesteps=100,
+        screening_stage2_timesteps=50,
+        screening_eval_episodes=6,
+    )
 
-    requested, enabled, profile = _build_screening_profile_from_args(Args())
+    requested, enabled, profile = _build_screening_profile_from_args(args)
 
     assert _build_screening_profile_from_args is manual_runtime_helpers._build_screening_profile_from_args
     assert requested is True
@@ -457,17 +538,17 @@ def test_build_screening_profile_from_args_uses_runtime_helper() -> None:
     assert profile["selection_policy"] == "fee_first_v1"
     assert profile["formal_repeat_runs"] == 2
 
-    Args.screening_stage2_timesteps = 0
-    requested, enabled, profile = _build_screening_profile_from_args(Args())
+    args.screening_stage2_timesteps = 0
+    requested, enabled, profile = _build_screening_profile_from_args(args)
 
     assert requested is True
     assert enabled is False
     assert profile["stage2_timesteps"] == 0
 
-    Args.screening_formal_repeat_runs = 0
-    Args.screening_stage1_timesteps = 0
-    Args.screening_eval_episodes = 0
-    requested, enabled, _profile = _build_screening_profile_from_args(Args())
+    args.screening_formal_repeat_runs = 0
+    args.screening_stage1_timesteps = 0
+    args.screening_eval_episodes = 0
+    requested, enabled, _profile = _build_screening_profile_from_args(args)
 
     assert requested is False
     assert enabled is False
@@ -802,7 +883,7 @@ def test_build_high_budget_inner_training_command_uses_runtime_helper_hook_wrapp
     assert captured["args"] is args
     assert captured["traders"] == ["stable"]
     assert captured["seed"] == 42
-    hooks = captured["command_hooks"]
+    hooks = _require_object_dict(captured["command_hooks"])
     assert hooks["_selected_reward_candidate_traders_requiring_regression"] is (
         manual_tool._selected_reward_candidate_traders_requiring_regression
     )
@@ -878,7 +959,7 @@ def test_run_high_budget_screening_stage_uses_runtime_helper_wrapper(monkeypatch
     assert overrides == {"stable": {"seed": 1}}
     assert exit_code is None
     assert captured["args"] is args
-    runtime = captured["screening_stage_runtime"]
+    runtime = _require_object_dict(captured["screening_stage_runtime"])
     assert runtime["_build_initial_screening_summary"] is manual_tool._build_initial_screening_summary
     assert runtime["_build_high_budget_screening_schedule"] is manual_tool._build_high_budget_screening_schedule
     assert runtime["_run_screening_schedule_once"] is manual_tool._run_screening_schedule_once
@@ -1033,18 +1114,22 @@ def test_paired_same_pool_diagnostic_stage_runtime_helper_preserves_legacy_patch
     assert out["diagnostic_traders"] == ["stable"]
     assert out["generated_schedule_path"].endswith("bid1__paired_same_pool.json")
     assert out["start_source"] == "selection_reuse_only_no_continue"
-    assert captured["diagnostic_run_kwargs"]["reuse_selection_run_ids_by_trader"] == {
+    diagnostic_run_kwargs = _require_object_dict(captured["diagnostic_run_kwargs"])
+    written_payload = _require_object_dict(captured["written_payload"])
+    stable_payload = _require_object_dict(written_payload["stable"])
+    schedule_meta = _require_object_dict(written_payload["__schedule_meta__"])
+    assert diagnostic_run_kwargs["reuse_selection_run_ids_by_trader"] == {
         "stable": "formal_run_stable"
     }
-    assert captured["diagnostic_run_kwargs"]["compare_baseline_run_ids_by_trader"] == {
+    assert diagnostic_run_kwargs["compare_baseline_run_ids_by_trader"] == {
         "stable": "formal_run_stable"
     }
-    assert captured["written_payload"]["stable"]["request_purpose"] == "same_pool_paired_control"
-    assert captured["written_payload"]["stable"]["compare_baseline_source"] == "selection_reuse_control"
-    assert captured["written_payload"]["stable"]["registry_write_enabled"] is False
-    assert captured["written_payload"]["stable"]["disable_incumbent_continue"] is True
-    assert "force_continue_artifact_id" not in captured["written_payload"]["stable"]
-    assert captured["written_payload"]["__schedule_meta__"]["diagnostic_only"] is True
+    assert stable_payload["request_purpose"] == "same_pool_paired_control"
+    assert stable_payload["compare_baseline_source"] == "selection_reuse_control"
+    assert stable_payload["registry_write_enabled"] is False
+    assert stable_payload["disable_incumbent_continue"] is True
+    assert "force_continue_artifact_id" not in stable_payload
+    assert schedule_meta["diagnostic_only"] is True
     assert manual_tool._build_paired_same_pool_diagnostic_availability is (
         manual_runtime_helpers._build_paired_same_pool_diagnostic_availability
     )
@@ -1053,7 +1138,7 @@ def test_paired_same_pool_diagnostic_stage_runtime_helper_preserves_legacy_patch
 def test_run_paired_same_pool_diagnostic_stage_can_keep_continue_source_when_explicitly_allowed() -> None:
     import tools.run_rl_manual_compat_training as manual_tool
 
-    captured: dict[str, Any] = {}
+    captured: dict[str, object] = {}
 
     def fake_write_json(_path: Path, payload: dict) -> None:
         captured["written_payload"] = payload
@@ -1116,8 +1201,10 @@ def test_run_paired_same_pool_diagnostic_stage_can_keep_continue_source_when_exp
 
     assert out["status"] == "completed"
     assert out["start_source"] == "original_continue_source"
-    assert captured["written_payload"]["stable"]["disable_incumbent_continue"] is False
-    assert captured["written_payload"]["stable"]["force_continue_artifact_id"] == "artifact_s"
+    written_payload = _require_object_dict(captured["written_payload"])
+    stable_payload = _require_object_dict(written_payload["stable"])
+    assert stable_payload["disable_incumbent_continue"] is False
+    assert stable_payload["force_continue_artifact_id"] == "artifact_s"
 
 
 def test_build_paired_same_pool_diagnostic_runtime_preserves_manual_runtime_hooks(
@@ -1275,7 +1362,7 @@ def test_find_matching_active_formal_batch_task_uses_runtime_helper(monkeypatch)
 
 
 def test_reward_candidate_pack_summary_reads_formalized_pack_as_formal_default() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "reward_candidate_pack_summary": {
             "status": "formalized_default_pack",
             "pack_id": "trend_reward_regression_v1_1",
@@ -1691,7 +1778,7 @@ def test_high_budget_signal_install_and_restore_preserves_previous_handlers() ->
         SIGTERM = "SIGTERM"
 
         def __init__(self) -> None:
-            self.handlers = {"SIGINT": "old_int", "SIGTERM": "old_term"}
+            self.handlers: dict[str, object] = {"SIGINT": "old_int", "SIGTERM": "old_term"}
             self.events: list[tuple[str, object]] = []
 
         def getsignal(self, signum: str) -> object:
@@ -2389,7 +2476,7 @@ def test_select_screening_candidates_prefers_profitability_after_fee() -> None:
 def test_build_trader_report_omits_legacy_release_gate_fields_from_current_summary(
     monkeypatch, tmp_path: Path
 ) -> None:
-    from tools import run_rl_high_budget_training as mod
+    mod = high_budget_tool_mod
 
     assert mod._extract_profitability_after_fee is manual_runtime_helpers._extract_profitability_after_fee
 
@@ -2595,7 +2682,7 @@ def test_build_pass_trader_reports_uses_runtime_helper_and_preserves_legacy_patc
     monkeypatch,
     tmp_path: Path,
 ) -> None:
-    from tools import run_rl_high_budget_training as mod
+    mod = high_budget_tool_mod
 
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(
@@ -2831,7 +2918,7 @@ def test_build_per_trader_min_profile_summary_surfaces_differing_fields() -> Non
 
 
 def test_main_blocks_invalid_screening_profile(monkeypatch, tmp_path: Path, capsys) -> None:
-    from tools import run_rl_high_budget_training as mod
+    mod = high_budget_tool_mod
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
@@ -2850,7 +2937,7 @@ def test_main_blocks_invalid_screening_profile(monkeypatch, tmp_path: Path, caps
 
 
 def test_main_screening_selected_artifact_is_injected_into_pass1_schedule(monkeypatch, tmp_path: Path) -> None:
-    from tools import run_rl_high_budget_training as mod
+    mod = high_budget_tool_mod
 
     monkeypatch.chdir(tmp_path)
     cfg_dir = tmp_path / "config"
@@ -3096,7 +3183,7 @@ def test_main_screening_selected_artifact_is_injected_into_pass1_schedule(monkey
 
 
 def test_main_report_includes_per_trader_min_profile_and_trader_profile(monkeypatch, tmp_path: Path) -> None:
-    from tools import run_rl_high_budget_training as mod
+    mod = high_budget_tool_mod
 
     monkeypatch.chdir(tmp_path)
     cfg_dir = tmp_path / "config"
@@ -3345,7 +3432,7 @@ def test_main_report_includes_per_trader_min_profile_and_trader_profile(monkeypa
 
 
 def test_main_paired_same_pool_diagnostic_writes_diagnostic_summary(monkeypatch, tmp_path: Path) -> None:
-    from tools import run_rl_high_budget_training as mod
+    mod = high_budget_tool_mod
 
     monkeypatch.chdir(tmp_path)
     cfg_dir = tmp_path / "config"
@@ -3857,7 +3944,7 @@ def test_build_high_budget_progress_update_context_preserves_mutable_state() -> 
 
 
 def test_finalize_stale_high_budget_progress_writes_terminal_status(monkeypatch, tmp_path: Path) -> None:
-    from tools import run_rl_high_budget_training as mod
+    mod = high_budget_tool_mod
 
     monkeypatch.chdir(tmp_path)
     args = type(
@@ -4175,7 +4262,7 @@ def test_extract_child_batch_payload_tolerates_mixed_stdout(tmp_path: Path) -> N
 
 
 def test_build_role_behavior_summary_reads_manifest_style_readout() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "role_contract_version": "explorer_repair_v1",
         "role_identity": "修复探索：优先寻找结构修复与反转确认，不复制 trend，也不回到宽池乱探索",
         "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
@@ -4208,7 +4295,7 @@ def test_build_role_behavior_summary_reads_manifest_style_readout() -> None:
 
 
 def test_build_reward_knob_audit_summary_reads_manifest_snapshot() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "reward_knob_influence_audit": {
             "status": "ready",
             "summary_line": "anchor=|profitability_mean| turnover~0.120x invalid~0.030x holding_last~0.010x risk_last~0.005x ent=0.0040",
@@ -5522,7 +5609,7 @@ def test_build_high_budget_success_report_diagnostics_sections_keeps_payload_con
 
 
 def test_main_blocks_high_budget_when_selector_quality_pause_recommended(monkeypatch, tmp_path: Path, capsys) -> None:
-    from tools import run_rl_high_budget_training as mod
+    mod = high_budget_tool_mod
 
     monkeypatch.chdir(tmp_path)
     cfg_dir = tmp_path / "config"
@@ -5656,7 +5743,7 @@ def test_handoff_env_summary_surfaces_degraded_market_cache() -> None:
 
 
 def test_runtime_fundamental_summary_surfaces_optional_historical_boundary() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "fundamental": {
             "enabled_requested": True,
             "enabled_effective": False,

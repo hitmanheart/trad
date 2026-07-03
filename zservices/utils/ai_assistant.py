@@ -78,6 +78,7 @@ class GPTAssistant:
                 if retries >= self.max_retries:
                     time.sleep(2)  # 重试前等待
                 return None
+        return None
 
     def stock_analysis(
         self,

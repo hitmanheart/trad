@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
+from typing import cast
 
 import pandas as pd
 import pytest
 
+from share.interfaces import IMarketEnvJudge
 from strategies.strategy_evaluator_selector import StrategySelector
 
 
@@ -42,7 +44,10 @@ def _build_market_data() -> pd.DataFrame:
 def test_evaluate_strategies_logs_successful_strategy_evaluation(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    selector = StrategySelector(evaluator=_EvaluatorStub(), market_judge=_MarketJudgeStub())
+    selector = StrategySelector(
+        evaluator=_EvaluatorStub(),
+        market_judge=cast(IMarketEnvJudge, _MarketJudgeStub()),
+    )
 
     caplog.set_level(logging.INFO)
     out = selector.evaluate_strategies(["alpha"], _build_market_data())
@@ -68,10 +73,18 @@ def test_evaluate_single_strategy_logs_per_strategy_error(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     class _BrokenEvaluator:
-        def evaluate_strategy(self, strategy_name: str, market_data: pd.DataFrame, config: dict[str, object]):
+        def evaluate_strategy(
+            self,
+            strategy_name: str,
+            market_data: pd.DataFrame,
+            config: dict[str, object],
+        ) -> dict[str, object]:
             raise ValueError("boom")
 
-    selector = StrategySelector(evaluator=_BrokenEvaluator(), market_judge=_MarketJudgeStub())
+    selector = StrategySelector(
+        evaluator=_BrokenEvaluator(),
+        market_judge=cast(IMarketEnvJudge, _MarketJudgeStub()),
+    )
 
     caplog.set_level(logging.ERROR)
     out = selector.evaluate_strategies(["broken"], _build_market_data())

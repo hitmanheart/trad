@@ -549,7 +549,7 @@ class UnifiedOptimizationEngine(IOptimizer):
 
                     if result.success:
                         session.successful_optimizations += 1
-                        session.total_improvement += result.improvement
+                        session.total_improvement += result.performance_improvement
                     else:
                         session.failed_optimizations += 1
 

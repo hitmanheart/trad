@@ -3,12 +3,38 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import ParamSpec, TypeVar
+from typing import Protocol, TypeVar, cast
 
 import streamlit as st
 
-P = ParamSpec("P")
 R = TypeVar("R")
+R_co = TypeVar("R_co", covariant=True)
+
+
+class _ContainerLike(Protocol):
+    def get(self, key: str) -> object: ...
+
+
+class _WebPerformanceManagerWithGetter(Protocol):
+    def get_refresh_manager(self) -> object: ...
+
+
+class _WebPerformanceManagerWithAttribute(Protocol):
+    refresh_manager: object
+
+
+class _CacheDecorator(Protocol):
+    def __call__(
+        self,
+        *_args: object,
+        **_kwargs: object,
+    ) -> Callable[[Callable[..., R]], Callable[..., R]]: ...
+
+
+class _ClearableCallable(Protocol[R_co]):
+    clear: Callable[[], None]
+
+    def __call__(self, *args: object, **kwargs: object) -> R_co: ...
 
 _cache_resource = getattr(st, "cache_resource", None) or getattr(st, "cache_data", None)
 
@@ -16,21 +42,26 @@ _cache_resource = getattr(st, "cache_resource", None) or getattr(st, "cache_data
 def _noop_cache_decorator(
     *_args: object,
     **_kwargs: object,
-) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    def decorator(func: Callable[P, R]) -> Callable[P, R]:
-        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+) -> Callable[[Callable[..., R]], Callable[..., R]]:
+    def decorator(func: Callable[..., R]) -> Callable[..., R]:
+        def wrapper(*args: object, **kwargs: object) -> R:
             return func(*args, **kwargs)
 
         def clear() -> None:
             return None
 
-        wrapper.clear = clear
+        clearable_wrapper = cast(_ClearableCallable[R], wrapper)
+        clearable_wrapper.clear = clear
         return wrapper
 
     return decorator
 
 
-cache_resource = _cache_resource or _noop_cache_decorator
+cache_resource = cast(_CacheDecorator, _cache_resource or _noop_cache_decorator)
+
+
+def _get_container() -> _ContainerLike:
+    return cast(_ContainerLike, get_di_container())
 
 
 @cache_resource(show_spinner=False)
@@ -44,7 +75,7 @@ def get_di_container() -> object:
 @cache_resource(show_spinner=False)
 def get_unified_config_manager() -> object:
     """Return a shared UnifiedConfigManagerV2 instance via DI container."""
-    container = get_di_container()
+    container = _get_container()
     try:
         # 尝试从DI容器获取
         return container.get("IConfigManager")
@@ -58,7 +89,7 @@ def get_unified_config_manager() -> object:
 @cache_resource(show_spinner=False)
 def get_catalog_service() -> object:
     """Return a shared CatalogService instance via DI container."""
-    container = get_di_container()
+    container = _get_container()
     try:
         # 尝试从DI容器获取
         return container.get("ICatalogService")
@@ -72,7 +103,7 @@ def get_catalog_service() -> object:
 @cache_resource(show_spinner=False)
 def get_gap_analysis_service() -> object:
     """Return a shared GapAnalysisService instance via DI container."""
-    container = get_di_container()
+    container = _get_container()
     try:
         # 尝试从DI容器获取
         return container.get("IGapAnalysisService")
@@ -103,20 +134,21 @@ def get_catalog_display() -> object:
 @cache_resource(show_spinner=False)
 def get_service_orchestrator() -> object:
     """Return a shared ServiceOrchestrator instance via DI container."""
-    container = get_di_container()
+    container = _get_container()
     try:
         # 尝试从DI容器获取
         return container.get("ISystemStatus")
     except (ValueError, KeyError):
         # 降级到直接创建
+        from zservices.governance.service_factory import get_service_factory
         from zservices.governance.service_orchestrator import ServiceOrchestrator
-    return ServiceOrchestrator()
+    return ServiceOrchestrator(service_factory=get_service_factory())
 
 
 @cache_resource(show_spinner=False)
 def get_data_status_checker_service() -> object:
     """Return a shared DataStatusChecker instance via DI container."""
-    container = get_di_container()
+    container = _get_container()
     try:
         # 尝试从DI容器获取
         return container.get("IDataStatusChecker")
@@ -134,7 +166,7 @@ def get_unified_data_downloader() -> object:
     Note: historical name kept for UI backward-compat; callers should treat the
     returned object as the unified download *service* (not the legacy shim).
     """
-    container = get_di_container()
+    container = _get_container()
     try:
         return container.get("IUnifiedDataDownloadService")
     except (ValueError, KeyError):
@@ -149,4 +181,6 @@ def get_refresh_manager() -> object:
     from zinfra.web_performance import get_web_performance_manager
 
     web_performance_manager = get_web_performance_manager()
-    return web_performance_manager.refresh_manager
+    if hasattr(web_performance_manager, "get_refresh_manager"):
+        return cast(_WebPerformanceManagerWithGetter, web_performance_manager).get_refresh_manager()
+    return cast(_WebPerformanceManagerWithAttribute, web_performance_manager).refresh_manager

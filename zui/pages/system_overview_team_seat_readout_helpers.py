@@ -9,6 +9,14 @@ from __future__ import annotations
 from typing import Any
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _normalize_system_overview_action_headline(text: object) -> str:
     out = str(text or "").strip()
     if not out:
@@ -55,15 +63,11 @@ def _normalize_system_overview_seat_snapshot_summary_line(text: object) -> str:
 def extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None) -> dict[str, Any] | None:
     """从 offline-eval 报告中提取团队席位管理的人话摘要（只读）。"""
     payload = tp_eval if isinstance(tp_eval, dict) else {}
-    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
-    plan_diag = (
-        inputs.get("plan_diagnostics_window_end")
-        if isinstance(inputs.get("plan_diagnostics_window_end"), dict)
-        else {}
-    )
-    by_trader = plan_diag.get("by_trader") if isinstance(plan_diag.get("by_trader"), dict) else {}
-    default_node = by_trader.get("default") if isinstance(by_trader.get("default"), dict) else {}
-    diagnostics = default_node.get("diagnostics") if isinstance(default_node.get("diagnostics"), dict) else {}
+    inputs = _dict_or_empty(payload.get("inputs"))
+    plan_diag = _dict_or_empty(inputs.get("plan_diagnostics_window_end"))
+    by_trader = _dict_or_empty(plan_diag.get("by_trader"))
+    default_node = _dict_or_empty(by_trader.get("default"))
+    diagnostics = _dict_or_empty(default_node.get("diagnostics"))
     if not diagnostics:
         return None
 
@@ -132,27 +136,20 @@ def extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None) 
             human_counts, summary_line = _humanize_override_reason_counts(
                 order_policy_scope_summary.get("override_reason_counts")
             )
-            if human_counts:
-                order_policy_scope_summary["override_reason_counts_human"] = dict(human_counts)
+            human_counts_map = _dict_or_empty(human_counts)
+            if human_counts_map:
+                order_policy_scope_summary["override_reason_counts_human"] = human_counts_map
             if summary_line:
                 order_policy_scope_summary["override_reason_summary_line"] = summary_line
         out["order_policy_scope_summary"] = dict(order_policy_scope_summary)
-    trader_evidence_window_end = (
-        inputs.get("trader_evidence_window_end")
-        if isinstance(inputs.get("trader_evidence_window_end"), dict)
-        else {}
-    )
-    default_evidence = (
-        trader_evidence_window_end.get("default")
-        if isinstance(trader_evidence_window_end.get("default"), dict)
-        else {}
-    )
+    trader_evidence_window_end = _dict_or_empty(inputs.get("trader_evidence_window_end"))
+    default_evidence = _dict_or_empty(trader_evidence_window_end.get("default"))
     seat_state_readout = _build_seat_state_snapshot_readout(default_evidence)
     if isinstance(seat_state_readout, dict) and seat_state_readout:
         if not trader_feedback_rows:
-            trader_feedback_rows = list(seat_state_readout.get("rows") or [])
+            trader_feedback_rows = _list_or_empty(seat_state_readout.get("rows"))
         out["trader_feedback_rows"] = trader_feedback_rows
-        out["seat_state_snapshot_rows"] = list(seat_state_readout.get("rows") or [])
+        out["seat_state_snapshot_rows"] = _list_or_empty(seat_state_readout.get("rows"))
         out["seat_state_snapshot_summary_line"] = _normalize_system_overview_seat_snapshot_summary_line(
             seat_state_readout.get("summary_line")
         )

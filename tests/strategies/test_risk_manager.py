@@ -43,7 +43,8 @@ def test_size_positions_falls_back_to_normalized_original_targets_when_adjustmen
 
     rm._calculate_adjusted_position = boom  # type: ignore[method-assign]
 
-    out = rm.size_positions({"000001.SZ": "0.1", "600000.SH": 0.2}, available_cash=100000.0)
+    targets: dict[str, object] = {"000001.SZ": "0.1", "600000.SH": 0.2}
+    out = rm.size_positions(targets, available_cash=100000.0)
 
     assert out == {"000001.SZ": 0.1, "600000.SH": 0.2}
 
@@ -51,7 +52,8 @@ def test_size_positions_falls_back_to_normalized_original_targets_when_adjustmen
 def test_size_positions_zero_cash_returns_zeroed_normalized_positions() -> None:
     rm = RiskManager(config={"max_position_size": 0.2})
 
-    out = rm.size_positions({"000001.SZ": "0.1", "bad": object()}, available_cash=0.0)
+    targets: dict[str, object] = {"000001.SZ": "0.1", "bad": object()}
+    out = rm.size_positions(targets, available_cash=0.0)
 
     assert out == {"000001.SZ": 0.0, "bad": 0.0}
 
@@ -59,7 +61,8 @@ def test_size_positions_zero_cash_returns_zeroed_normalized_positions() -> None:
 def test_size_positions_invalid_cash_returns_zeroed_normalized_positions() -> None:
     rm = RiskManager(config={"max_position_size": 0.2})
 
-    out = rm.size_positions({"000001.SZ": "0.1", "bad": object()}, available_cash="bad")  # type: ignore[arg-type]
+    targets: dict[str, object] = {"000001.SZ": "0.1", "bad": object()}
+    out = rm.size_positions(targets, available_cash="bad")  # type: ignore[arg-type]
 
     assert out == {"000001.SZ": 0.0, "bad": 0.0}
 

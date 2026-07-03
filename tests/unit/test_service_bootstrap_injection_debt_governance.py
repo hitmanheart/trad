@@ -3,7 +3,7 @@
 文件职责: 保护 ServiceBootstrap 组合根/占位符注册边界，避免真实实现被 None 占位符覆盖。
 """
 
-from typing import Any, cast
+from typing import Any, Protocol, cast
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -11,6 +11,14 @@ import pandas as pd
 from share.interfaces import IIndicatorCalculator, IMarketEnvJudge
 from zinfra.di.container import Container
 from zinfra.di.service_bootstrap import ServiceBootstrap
+
+
+class _IndicatorCalculatorWithLegacyBatch(Protocol):
+    def calculate_indicators(
+        self,
+        data: pd.DataFrame,
+        configs: dict[str, object],
+    ) -> pd.DataFrame: ...
 
 
 class _FakeMarketEnvJudge:
@@ -110,7 +118,8 @@ def test_cached_indicator_calculator_generates_columns_from_legacy_configs() -> 
         },
     )
 
-    out = container.resolve(IIndicatorCalculator).calculate_indicators(
+    calculator = cast(_IndicatorCalculatorWithLegacyBatch, container.resolve(IIndicatorCalculator))
+    out = calculator.calculate_indicators(
         data,
         {"ma": {"periods": [3]}, "macd": {"fast": 3, "slow": 5, "signal": 2}},
     )
@@ -152,7 +161,8 @@ def test_indicator_calculator_no_longer_registers_legacy_string_service() -> Non
         "macd": {"fast": 3, "slow": 5, "signal": 2},
     }
 
-    typed_out = container.resolve(IIndicatorCalculator).calculate_indicators(data, configs)
+    calculator = cast(_IndicatorCalculatorWithLegacyBatch, container.resolve(IIndicatorCalculator))
+    typed_out = calculator.calculate_indicators(data, configs)
 
     for col in ("sma_3", "rsi_3", "dif_3_5", "dea_3_5_2", "macd_3_5_2"):
         assert col in typed_out.columns

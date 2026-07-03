@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,16 @@ _GENERATE_TOP_LEVEL_FUNCTIONS = [
 def _write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _object_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return {str(key): item for key, item in value.items()}
+
+
+def _object_list(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, Sequence)
+    return [dict(item) for item in value if isinstance(item, dict)]
 
 
 def test_trading_plan_generation_generate_top_level_functions_stay_allowlisted() -> None:
@@ -299,9 +310,14 @@ def test_build_local_market_data_preflight_team_diagnostics_returns_trimmed_payl
         }
     )
 
-    assert out["local_market_data_preflight"]["excluded"]["preview"] == ["000001.SZ", "000002.SZ", "000003.SZ"]
-    assert out["local_market_data_preflight"]["preflight"] == {"status": "ok", "checked": 8, "cache_hit": True}
-    assert out["local_market_data_preflight"]["preflight_error"] == {
+    assert isinstance(out, dict)
+    local_market_data_preflight = out.get("local_market_data_preflight")
+    assert isinstance(local_market_data_preflight, dict)
+    excluded = local_market_data_preflight.get("excluded")
+    assert isinstance(excluded, dict)
+    assert excluded["preview"] == ["000001.SZ", "000002.SZ", "000003.SZ"]
+    assert local_market_data_preflight.get("preflight") == {"status": "ok", "checked": 8, "cache_hit": True}
+    assert local_market_data_preflight.get("preflight_error") == {
         "status": "error",
         "reason": "missing_data",
         "error": "details",
@@ -329,8 +345,13 @@ def test_attach_risk_context_to_plan_diagnostics_adds_permissions_and_block_flag
         },
     )
 
-    assert out["risk_hard_limits"]["status"] == "risk_blocked"
-    assert out["risk_trade_permissions"]["permission_mode"] == "halted"
+    assert isinstance(out, dict)
+    risk_hard_limits = out.get("risk_hard_limits")
+    risk_trade_permissions = out.get("risk_trade_permissions")
+    assert isinstance(risk_hard_limits, dict)
+    assert isinstance(risk_trade_permissions, dict)
+    assert risk_hard_limits["status"] == "risk_blocked"
+    assert risk_trade_permissions["permission_mode"] == "halted"
     assert out["risk_hard_limits_blocked_all_orders"] is True
 
 
@@ -352,8 +373,12 @@ def test_attach_apply_mode_diagnostics_adds_bucket_source_and_degradation() -> N
         active_source_path="runtime_data/tmp/example.json",
     )
 
-    assert out["position_sizing"]["reason"] == "not_ready"
-    assert out["position_sizing_active_source"]["path"] == "runtime_data/tmp/example.json"
+    position_sizing = out.get("position_sizing")
+    position_sizing_active_source = out.get("position_sizing_active_source")
+    assert isinstance(position_sizing, dict)
+    assert isinstance(position_sizing_active_source, dict)
+    assert position_sizing["reason"] == "not_ready"
+    assert position_sizing_active_source["path"] == "runtime_data/tmp/example.json"
     assert out["degradation_events"] == ["position_sizing:not_ready"]
     assert gen._ensure_plan_diagnostics_dict is diag._ensure_plan_diagnostics_dict
     assert gen._attach_apply_mode_diagnostics is diag._attach_apply_mode_diagnostics
@@ -513,8 +538,8 @@ def test_attach_base_plan_diagnostics_keeps_facts_only_contract() -> None:
     )
 
     def _fake_attach_snapshot(**kwargs: object) -> dict[str, object]:
-        out = dict(kwargs["plan_diagnostics"])
-        out["universe_exclusions"] = dict(kwargs["snapshot_universe_exclusions"])
+        out = _object_dict(kwargs["plan_diagnostics"])
+        out["universe_exclusions"] = _object_dict(kwargs["snapshot_universe_exclusions"])
         return out
 
     out = gen._attach_base_plan_diagnostics(
@@ -1303,12 +1328,12 @@ def test_attach_post_plan_facts_only_diagnostics_keeps_shell_contract() -> None:
     cfg = type("Cfg", (), {"h3_formal_apply_mode": "off"})()
 
     def _same_direction(**kwargs: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-        rows = list(kwargs["signals_list"])  # type: ignore[index]
+        rows = _object_list(kwargs["signals_list"])
         rows.append({"symbol": "000002.SZ", "held_action": "assist"})
         return rows, {"enabled": True}
 
     def _h3_handoff(**kwargs: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-        return list(kwargs["signals_list"]), {"mode": kwargs["h3_formal_apply_mode"]}  # type: ignore[index]
+        return _object_list(kwargs["signals_list"]), {"mode": kwargs["h3_formal_apply_mode"]}
 
     def _seat_summary(rows: list[dict[str, object]]) -> dict[str, object]:
         return {"seat_count": len(rows)}
@@ -1659,20 +1684,40 @@ def test_build_plan_artifact_runtime_fields_uses_shared_helper_and_matches_conte
         assert kwargs["trader_type"] == "stable"
         return {"rl_runtime_status": "ready"}
 
-    kwargs = {
-        "output_dir": tmp_path.as_posix(),
-        "trader_type": "stable",
-        "utc_now_func": lambda: "2026-06-20T01:53:00Z",
-        "market_env_evidence": {"status": "ready"},
-        "snapshot": {"symbols": ["000001.SZ"]},
-        "snapshot_path": "runtime_data/snapshot.json",
-        "load_market_env_plan_metadata": load_market_env_plan_metadata,
-        "load_stock_selection_plan_metadata": load_stock_selection_plan_metadata,
-        "load_rl_runtime_plan_metadata": load_rl_runtime_plan_metadata,
-    }
+    output_dir = tmp_path.as_posix()
+    trader_type = "stable"
 
-    out = gen._build_plan_artifact_runtime_fields(**kwargs)
-    expected = shared.unpack_plan_artifact_runtime_context(shared.build_plan_artifact_runtime_context(**kwargs))
+    def utc_now_func() -> str:
+        return "2026-06-20T01:53:00Z"
+
+    market_env_evidence = {"status": "ready"}
+    snapshot = {"symbols": ["000001.SZ"]}
+    snapshot_path = "runtime_data/snapshot.json"
+
+    out = gen._build_plan_artifact_runtime_fields(
+        output_dir=output_dir,
+        trader_type=trader_type,
+        utc_now_func=utc_now_func,
+        market_env_evidence=market_env_evidence,
+        snapshot=snapshot,
+        snapshot_path=snapshot_path,
+        load_market_env_plan_metadata=load_market_env_plan_metadata,
+        load_stock_selection_plan_metadata=load_stock_selection_plan_metadata,
+        load_rl_runtime_plan_metadata=load_rl_runtime_plan_metadata,
+    )
+    expected = shared.unpack_plan_artifact_runtime_context(
+        shared.build_plan_artifact_runtime_context(
+            output_dir=output_dir,
+            trader_type=trader_type,
+            utc_now_func=utc_now_func,
+            market_env_evidence=market_env_evidence,
+            snapshot=snapshot,
+            snapshot_path=snapshot_path,
+            load_market_env_plan_metadata=load_market_env_plan_metadata,
+            load_stock_selection_plan_metadata=load_stock_selection_plan_metadata,
+            load_rl_runtime_plan_metadata=load_rl_runtime_plan_metadata,
+        )
+    )
 
     assert gen._build_plan_artifact_runtime_fields is shared.build_plan_artifact_runtime_fields
     assert out == expected
@@ -1834,17 +1879,21 @@ def test_build_held_add_experiment_plan_inputs_sets_flag_without_mutating_source
         held_add_experiment_flag="explorer_held_add",
     )
 
-    assert out["default"]["portfolio_context"]["experiment_flags"] == {
+    default_inputs = _object_dict(out["default"])
+    default_portfolio_context = _object_dict(default_inputs["portfolio_context"])
+    source_default_inputs = _object_dict(canonical_plan_inputs["default"])
+    source_portfolio_context = _object_dict(source_default_inputs["portfolio_context"])
+    assert default_portfolio_context["experiment_flags"] == {
         "old_flag": True,
         "explorer_held_add": True,
     }
-    assert out["default"]["portfolio_context"]["cash"] == 1000
-    assert out["default"]["other"] == {"x": 1}
+    assert default_portfolio_context["cash"] == 1000
+    assert default_inputs["other"] == {"x": 1}
     assert out["stable"] == {"payload": True}
-    assert canonical_plan_inputs["default"]["portfolio_context"]["experiment_flags"] == {"old_flag": True}
+    assert source_portfolio_context["experiment_flags"] == {"old_flag": True}
     assert out is not canonical_plan_inputs
-    assert out["default"] is not canonical_plan_inputs["default"]
-    assert out["default"]["portfolio_context"] is not canonical_plan_inputs["default"]["portfolio_context"]
+    assert default_inputs is not canonical_plan_inputs["default"]
+    assert default_portfolio_context is not source_portfolio_context
     assert gen._build_held_add_experiment_plan_inputs is held_helpers._build_held_add_experiment_plan_inputs
 
 

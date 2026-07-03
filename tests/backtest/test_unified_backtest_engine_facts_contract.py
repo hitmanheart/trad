@@ -17,7 +17,7 @@ from datetime import datetime
 import pandas as pd
 
 from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
-from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
+from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest, EvaluationResponse
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
@@ -68,6 +68,7 @@ def test_unified_backtest_engine_facts_min_keys_present() -> None:
 
     ue = UnifiedTrainingEvaluator()
     resp = ue.evaluate(request, model_or_engine=RealDailyBacktestEngine())
+    assert isinstance(resp, EvaluationResponse)
     assert resp.is_success(), f"unified backtest failed: {resp.result.error_message}"
 
     meta = resp.result.metadata

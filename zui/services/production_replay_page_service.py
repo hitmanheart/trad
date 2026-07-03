@@ -78,7 +78,8 @@ def start_production_replay_background(
     dry_run: bool,
 ) -> dict[str, Any]:
     view = build_production_aligned_replay_view_model()
-    runtime = view.get("runtime") if isinstance(view.get("runtime"), dict) else {}
+    runtime_raw = view.get("runtime")
+    runtime: dict[str, Any] = runtime_raw if isinstance(runtime_raw, dict) else {}
     runtime_status = str(runtime.get("status") or "").strip().lower()
     if runtime_status == "running":
         return {

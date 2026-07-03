@@ -69,8 +69,10 @@ def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: py
     assert account_config["positions_schema_version"] == "account_positions_v1"
     assert account_config["positions"]["AAA"]["shares"] == 100.0
     assert account_config["risk_inputs"]["current_portfolio_value"] > 0.0
-    seat_ledger = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
-    seat_summary = seat_ledger.get("summary") if isinstance(seat_ledger.get("summary"), dict) else {}
+    seat_ledger_raw = account_config.get("seat_ledger")
+    seat_ledger = seat_ledger_raw if isinstance(seat_ledger_raw, dict) else {}
+    seat_summary_raw = seat_ledger.get("summary")
+    seat_summary = seat_summary_raw if isinstance(seat_summary_raw, dict) else {}
     assert str(seat_ledger.get("path") or "").endswith("seat_ledger_last.json")
     assert seat_summary.get("legacy_unassigned_symbols") == ["AAA"]
     assert seat_summary.get("shared_symbols") == []
@@ -458,12 +460,19 @@ def test_build_account_config_from_manual_ledger_preserves_fill_owner_seat(tmp_p
 
     account_config = svc.try_build_account_config(as_of_date="2025-01-03")
     assert isinstance(account_config, dict)
-    seat_summary = account_config.get("seat_ownership_summary") if isinstance(account_config.get("seat_ownership_summary"), dict) else {}
+    seat_summary_raw = account_config.get("seat_ownership_summary")
+    seat_summary = seat_summary_raw if isinstance(seat_summary_raw, dict) else {}
     assert seat_summary.get("owned_symbols") == ["AAA"]
     assert seat_summary.get("legacy_unassigned_symbols") == []
 
-    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
-    holdings = ((((snap_last.get("positions") or {}).get("AAA") or {}).get("seat_holdings")) or [])
+    snap_last_raw = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
+    snap_last = snap_last_raw if isinstance(snap_last_raw, dict) else {}
+    positions_raw = snap_last.get("positions")
+    positions = positions_raw if isinstance(positions_raw, dict) else {}
+    aaa_raw = positions.get("AAA")
+    aaa = aaa_raw if isinstance(aaa_raw, dict) else {}
+    holdings_raw = aaa.get("seat_holdings")
+    holdings = holdings_raw if isinstance(holdings_raw, list) else []
     assert len(holdings) == 1
     assert str(holdings[0].get("owner_trader") or "") == "stable"
     assert str(holdings[0].get("seat_id") or "") == "stable"

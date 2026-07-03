@@ -5,16 +5,58 @@ This file imports shared fixtures/helpers from tests.zservices.rl_training_runti
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import pytest
+
+import zservices.training.rl_training_runtime as rl_runtime
+
 # ruff: noqa: F403,F405
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_REWARD_MODE_FORMAL,
+    RL_REWARD_MODE_LOG_RETURN,
+    RL_REWARD_MODE_NET_FEE,
+)
 from tests.zservices.rl_training_runtime_test_support import *
 from zservices.training.rl_training_runtime import (
     _SEAT_ENV_FAMILY_ID,
+    _apply_observation_schema_lifecycle_promotion_guard,
+    _assert_env_matches_observation_contract,
+    _assert_observation_vector_matches_contract,
+    _build_curriculum_window_plan,
+    _build_eval_compare_summary,
+    _build_market_env_preflight_summary,
     _build_post_eval_gate_and_compare_payloads,
+    _build_training_repeat_plan,
+    _clip_symbol_map_to_recent_window,
+    _compute_compare_score,
+    _evaluate_bootstrap_incumbent_decision,
+    _evaluate_registry_write_gate,
+    _filter_symbols_for_local_d1_features,
+    _get_rl_training_prepared_cache_dir,
     _instantiate_training_env_from_factory_config,
+    _normalize_reward_mode,
+    _reconcile_market_env_preflight_effective_state,
+    _resolve_observation_profile,
+    _resolve_vector_env_runtime_config,
+    _restrict_symbols_to_formal_universe,
+    _select_algo,
+    _should_replace_bootstrap_incumbent,
+    _summarize_training_repeat_results,
+    _write_rl_training_prepared_cache_pickle,
+    run_scheduled_trader_rl_training_job,
 )
+from zservices.training.rl_training_runtime_env import _normalize_action_ids as _env_normalize_action_ids
+from zservices.training.rl_training_runtime_eval import (
+    _build_rolling_20d_profitability_after_fee_payload,
+    _normalize_rolling_20d_profitability_after_fee_summary,
+)
+from zservices.training.rl_training_runtime_incumbent import _hydrate_incumbent_candidate
 from zservices.training.rl_training_runtime_metadata import _apply_completed_manifest_metadata
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
-from zservices.training.rl_training_runtime_incumbent import _hydrate_incumbent_candidate
 from zservices.training.rl_training_runtime_promotion import (
     _apply_training_model_gate as _apply_training_model_gate_impl,
     _build_model_gate_metric_breakdown as _build_model_gate_metric_breakdown_impl,
@@ -24,11 +66,6 @@ from zservices.training.rl_training_runtime_promotion import (
     _resolve_recent_profitability_metric,
     _resolve_window_eval_summary,
 )
-from zservices.training.rl_training_runtime_eval import (
-    _build_rolling_20d_profitability_after_fee_payload,
-    _normalize_rolling_20d_profitability_after_fee_summary,
-)
-from zservices.training.rl_training_runtime_env import _normalize_action_ids as _env_normalize_action_ids
 
 
 def test_rl_training_runtime_exports_normalize_action_ids_for_eval_runtime_context() -> None:
@@ -259,10 +296,17 @@ def test_write_rl_training_prepared_cache_pickle_throttles_prune_calls(
     prune_calls: list[str] = []
     rl_runtime._RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT.clear()
 
+    def fake_prune(kind: str) -> dict[str, int]:
+        prune_calls.append(str(kind))
+        return {"removed_files": 0}
+
+    def fake_to_pickle(self: pd.DataFrame, path: str | Path) -> None:
+        Path(path).write_bytes(b"prepared-cache")
+
     monkeypatch.setattr(
         rl_runtime,
         "_prune_rl_training_prepared_cache_dir",
-        lambda kind: prune_calls.append(str(kind)) or {"removed_files": 0},
+        fake_prune,
     )
     monkeypatch.setattr(
         rl_runtime.time,
@@ -272,7 +316,7 @@ def test_write_rl_training_prepared_cache_pickle_throttles_prune_calls(
     monkeypatch.setattr(
         pd.DataFrame,
         "to_pickle",
-        lambda self, path: Path(path).write_bytes(b"prepared-cache"),
+        fake_to_pickle,
     )
 
     payload = pd.DataFrame([{"close": 1.0}])
@@ -489,9 +533,14 @@ def test_build_eval_compare_summary_marks_degraded_when_cost_or_action_diagnosti
     assert str(out.get("turnover_cost_ratio_source") or "") == "default_zero_missing_cost_diagnostics"
     assert "turnover_cost_ratio_missing_from_cost_diagnostics" in list(out.get("errors") or [])
     assert "cost_diagnostics_status=degraded" in list(out.get("notes") or [])
-    diag = out.get("diagnostics_state") if isinstance(out.get("diagnostics_state"), dict) else {}
-    assert str((diag.get("cost_diagnostics") or {}).get("status") or "") == "degraded"
-    assert str((diag.get("action_diagnostics") or {}).get("status") or "") == "degraded"
+    diag = out.get("diagnostics_state")
+    assert isinstance(diag, dict)
+    cost_diag = diag.get("cost_diagnostics")
+    action_diag = diag.get("action_diagnostics")
+    assert isinstance(cost_diag, dict)
+    assert isinstance(action_diag, dict)
+    assert str(cost_diag.get("status") or "") == "degraded"
+    assert str(action_diag.get("status") or "") == "degraded"
 
 
 def test_evaluate_promotion_decision_blocks_initial_promotion_when_compare_summary_not_ready() -> None:
@@ -1500,16 +1549,22 @@ def test_training_repeat_plan_builds_mode_specific_seed_offsets() -> None:
     )
 
     assert len(plan) == 2
-    assert int(plan[0].get("seed") or 0) == 42
-    assert int(plan[1].get("seed") or 0) == 45
-    first_meta = plan[0].get("extra_metadata") if isinstance(plan[0].get("extra_metadata"), dict) else {}
-    second_meta = plan[1].get("extra_metadata") if isinstance(plan[1].get("extra_metadata"), dict) else {}
+    first_plan = plan[0]
+    second_plan = plan[1]
+    assert isinstance(first_plan, dict)
+    assert isinstance(second_plan, dict)
+    assert int(first_plan.get("seed") or 0) == 42
+    assert int(second_plan.get("seed") or 0) == 45
+    first_meta = first_plan.get("extra_metadata")
+    second_meta = second_plan.get("extra_metadata")
+    assert isinstance(first_meta, dict)
+    assert isinstance(second_meta, dict)
     assert int(first_meta.get("repeat_index") or 0) == 1
     assert int(second_meta.get("repeat_index") or 0) == 2
     assert str(first_meta.get("schedule_execution_context") or "") == "formal_repeat_1_of_2"
     assert str(second_meta.get("schedule_execution_context") or "") == "formal_repeat_2_of_2"
-    assert str(plan[0].get("repeat_selection_mode") or "") == "new_pool"
-    assert str(plan[1].get("repeat_selection_mode") or "") == "same_pool"
+    assert str(first_plan.get("repeat_selection_mode") or "") == "new_pool"
+    assert str(second_plan.get("repeat_selection_mode") or "") == "same_pool"
     assert "训练安排=formal×2轮" in str(first_meta.get("training_schedule_arrangement_summary") or "")
     assert "目标=补最小重复训练证据" in str(first_meta.get("training_schedule_arrangement_summary") or "")
 
@@ -1595,6 +1650,7 @@ def test_select_algo_supports_minimal_algo_overrides() -> None:
     assert abs(float(algo_cfg['gamma']) - 0.99) < 1e-9
     assert abs(float(algo_cfg['ent_coef']) - 0.005) < 1e-9
     contract0 = meta0.get("algo_override_contract") if isinstance(meta0.get("algo_override_contract"), dict) else {}
+    assert isinstance(contract0, dict)
     assert str(contract0.get("status") or "") == "no_overrides"
 
 
@@ -1678,7 +1734,7 @@ def test_assert_env_matches_observation_contract_rejects_feature_count_mismatch(
 
     class _StubEnv:
         def __init__(self) -> None:
-            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(32,), dtype=np.float32)
+            self.observation_space: object = spaces.Box(low=-np.inf, high=np.inf, shape=(32,), dtype=np.float32)
 
     with pytest.raises(RuntimeError, match="observation_contract_env_mismatch"):
         _assert_env_matches_observation_contract(

@@ -122,6 +122,7 @@
 - 2026-07-02 trend 复盘补充：`hold_realign` 参数带把目标推向 3-7 个持仓，但当前 25d 计划层每日信号中位约 3 个，且弱点更集中在回撤和趋势回吐，不是简单持仓数量不足。下一轮 trend 不应继续原样加大 `hold_realign` 预算，优先使用较短确认和执行可行的窄参数带，例如 `schedule_overrides_trend_hold_exec_prefix_narrow_nt54_v1`，验收看 rolling20、25d total_return、回撤和 fill 是否同步改善。
 - 2026-07-02 `narrow_nt54` 4-trial 结果补充：该参数带 4/4 `quality_gate=false`，best objective 仍为负，best rolling20 after-fee 约 `-3.08%`，best after-fee total 约 `-12.02%`，trial_003 也未扭转结论（rolling20 约 `-2.74%`，after-fee total 约 `-10.98%`）。执行 fill 并非主崩点，但实际持仓 p50 约 `2.85~3.63` 天，和 trend 的 20d 风格目标明显错位；后续不应继续给 `narrow_nt54` 原样加 trial / timesteps，优先转向 trend 候选池质量、reward 持仓语义、卖点回吐与趋势确认错位诊断。
 - 2026-07-02 `rl_trend_20260702_015644_47553` formal-current sidecar 复盘补充：训练与 sidecar 证据链可用，25d plan coverage=1.0，candidate total_return 约 `7.14%` 略高于 incumbent `6.67%`，但 rolling20_p50 从 incumbent 约 `10.85%` 降到 `8.73%`，max_drawdown 从约 `-5.27%` 恶化到 `-13.04%`，不得晋级。manifest 显示 stop_loss 压力下 de-risk rate 仅约 `41.65%`、adding-risk rate 约 `58.10%`，buy fill 约 `48.41%`，持仓 p50 约 `3.51` 天；下一轮优先使用 `schedule_overrides_trend_risk_exit_repair_v1` 做短确认，先修止损压力下加风险、买入过密和趋势持有节奏，不直接扩大 `narrow_nt54` 或原样长跑。
+- 2026-07-03 上帝视角复盘补充：2026-05-22 至 2026-06-26 同窗内，trend selector 前排 10d/20d 后验收益有明显赚钱能力（10d p50 约 `4.60%`、20d p50 约 `11.75%`），`rl_trend_20260702_015644_47553` 计划买入票的 10d/20d 后验收益也偏强（10d p50 约 `6.60%`、20d p50 约 `14.88%`），但 RL 实际持有约 `3.51d` 且回撤恶化。若当前 `schedule_overrides_trend_risk_exit_repair_v1` 仍无法晋级，下一轮应转向 `schedule_overrides_trend_trend_capture_v1` 这类 8-16 天趋势收益捕获参数带，验证能否吃到 10d/20d 趋势肉并同时压住回撤；不要继续原样短持有参数带加 trial。
 
 ### 5.3 explorer
 
@@ -148,6 +149,7 @@
 - 经验含义：
 - explorer 的进步通常先来自 execution / fill 友好的研究结构，而不是先来自 holding 修形。
 - 当前数据复核补充：若 explorer 的每日候选池本身 20d 中位收益偏弱，下一轮优先修候选池 / LGBM 标签语义，而不是只加 RL timesteps；默认应从宽泛 `structural_repair_v1` 收窄到 `explorer_repair_horizon_confirmation_v1` 这类强修复确认语义。
+- 2026-07-03 上帝视角复盘补充：2026-05-22 至 2026-06-26 同窗内，explorer selector 前排后验收益显著弱于 trend/opportunistic，10d p50 约 `-2.25%`、20d p50 约 `-2.90%`，且 top5 的 10d p50 约 `-4.39%`，反而弱于低排名组。该证据支持“explorer 当前主要 blocker 是候选池 / LGBM 个性标签语义或排序方向，而不是单纯 RL timesteps 不足”；正式 adopt 前仍只能用 `explorer_repair_horizon_confirmation_v1` 候选池做隔离 fixed-pool RL 验证，不得把 research selector 直接写 current。
 - 2026-07-02 运行时核对补充：当前 registry explorer current 仍可读到 `structural_repair_v1`，与强修复确认目标口径不一致。paired-control 已显示 `explorer_label_only_delta` 强正向，但尚未正式 adopt；当前只能用修后候选池进入 RL challenger-first 隔离训练，不得把该 selector 结果包装成线上已生效。
 - 2026-07-02 fixed-pool RL 首个结果补充：使用修后 selector 候选池后，explorer trial_000 的执行摩擦明显改善（buy fill 约 `0.736`、blocked 约 `0.086`），但收益仍未转正（after-fee total 约 `-10.22%`、rolling20 after-fee 约 `-3.28%`、quality gate false）。这说明 explorer 的弱点已不再只是候选池/买不到票；下一步应在保留修后 fixed candidate pool 的前提下，继续诊断 RL reward 持仓语义、止盈止损/卖点、仓位上限与短中期确认，而不是把 selector label delta 直接 adopt 成正式解法。
 - 在 `currentcg + reused_artifact` 语义下，若把 explorer 的

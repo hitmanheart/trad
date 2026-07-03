@@ -23,8 +23,9 @@ class _DummyTrader(BaseTrader):
         market_data: Any = None,
         portfolio: Any = None,
         custom_params: dict[str, Any] | None = None,
+        context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        _ = data, market_data, portfolio, custom_params
+        _ = data, market_data, portfolio, custom_params, context
         return {"action": "buy", "confidence": 0.6, "timestamp": datetime.now()}
 
 

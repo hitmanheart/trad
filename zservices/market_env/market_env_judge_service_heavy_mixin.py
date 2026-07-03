@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -21,6 +21,7 @@ from share.contracts.market_env_contracts import (
     TraderAdaptationContract,
 )
 from share.types.market_environment_types import (
+    FeatureCacheConfig,
     MarketEnvironment as ShareMarketEnvironment,
     MarketEnvTraderStyle,
     MarketStateFeatures,
@@ -52,22 +53,72 @@ _RECOVERABLE_MARKET_ENV_JUDGE_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+from zcore.market_env.feature_engineering import FeatureConfig
+from zcore.market_env.ml_models import ModelConfig
+
+
+class _ServiceConfigLike(Protocol):
+    model_save_dir: str
+    use_unified_features: bool
+    model_version: str
+    feature_config: FeatureConfig | None
+    feature_cache_config: FeatureCacheConfig | None
+    model_config: ModelConfig | None
+    model_feature_profile: str
+    enable_cache: bool
+    enable_fallback: bool
+
+
+class _UnifiedFeatureEngineerLike(Protocol):
+    def extract_unified_features(
+        self,
+        *,
+        index_data: pd.DataFrame,
+        sector_daily_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        sector_index: pd.DataFrame | None = None,
+        timestamp: datetime | None = None,
+    ) -> UnifiedMarketFeatures: ...
+
+
+class _FeatureEngineerLike(Protocol):
+    def extract_all_features(
+        self,
+        *,
+        index_data: pd.DataFrame,
+        sector_daily_data: pd.DataFrame | None = None,
+        sector_index: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+    ) -> MarketStateFeatures: ...
+
+
+class _MarketEnvPredictionResult(TypedDict):
+    environment: ShareMarketEnvironment
+    confidence: float
+    confidence_semantics: str
+    legacy_cross_axis_confidence: float
+    probability_distribution: Mapping[Any, Any] | None
+    volatility_state: VolatilityState
+    trend_direction: TrendDirection
+    trend_strength: float
+    features: dict[str, object]
+    processing_time_ms: float
 
 
 class MarketEnvJudgeServiceHeavyMixin:
     # Type-only contract for the composed service (avoid mypy attr-defined noise).
-    config: object
-    unified_feature_engineer: object
-    feature_engineer: object
+    config: _ServiceConfigLike
+    unified_feature_engineer: _UnifiedFeatureEngineerLike | None
+    feature_engineer: _FeatureEngineerLike | None
     _is_model_loaded: bool
 
     if TYPE_CHECKING:
         def is_model_trained(self) -> bool: ...
-        def _convert_features_for_model(self, features: object) -> object: ...
-        def _predict_with_model(self, features: object) -> dict[str, object]: ...
+        def _convert_features_for_model(self, features: UnifiedMarketFeatures) -> MarketStateFeatures: ...
+        def _predict_with_model(self, features: MarketStateFeatures) -> _MarketEnvPredictionResult: ...
         def _normalize_probability_distribution(
             self,
-            distribution: Mapping[object, object] | None,
+            distribution: Mapping[Any, Any] | None,
             *,
             preferred_env: object | None = None,
         ) -> dict[ShareMarketEnvironment, float]: ...
@@ -85,7 +136,7 @@ class MarketEnvJudgeServiceHeavyMixin:
               market_state: MarketEnvJudgeOutputContract,
               adaptation_score: float,
           ) -> float: ...
-        def _features_to_dict(self, features: object) -> dict[str, object]: ...
+        def _features_to_dict(self, features: MarketStateFeatures) -> dict[str, object]: ...
 
     def judge_market_state(
         self,

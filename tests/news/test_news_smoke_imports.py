@@ -11,6 +11,8 @@ from typing import Any, cast
 def test_news_modules_importable() -> None:
     # Keep this list small: smoke only, no behavior assertions.
     modules = [
+        "news.adaptive_news_weight_engine",
+        "news.ab_testing.news_policy_ab_tester",
         "news.feature_bus",
         "news.structured_news_analyzer",
         "news.analyzers.news_policy_analyzer",
@@ -24,11 +26,11 @@ def test_news_loader_factories_return_classes() -> None:
     from news import loaders
 
     factories: list[Callable[[], type[Any]]] = [
-        cast(Callable[[], type[Any]], loaders.get_akshare_news_loader),
-        cast(Callable[[], type[Any]], loaders.get_baidu_economic_loader),
-        cast(Callable[[], type[Any]], loaders.get_cls_xinhua_loader),
-        cast(Callable[[], type[Any]], loaders.get_eastmoney_news_loader),
-        cast(Callable[[], type[Any]], loaders.get_nbs_news_loader),
+        loaders.get_akshare_news_loader,
+        loaders.get_baidu_economic_loader,
+        loaders.get_cls_xinhua_loader,
+        loaders.get_eastmoney_news_loader,
+        loaders.get_nbs_news_loader,
     ]
 
     for f in factories:

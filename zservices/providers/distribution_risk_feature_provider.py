@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex, cast
 
 import pandas as pd
 
@@ -47,9 +47,12 @@ def _normalize_yyyymmdd(value: str | None) -> str | None:
 
 
 def _safe_float(value: object) -> float | None:
+    if value in {None, ""} or not isinstance(
+        value,
+        str | bytes | bytearray | SupportsFloat | SupportsIndex,
+    ):
+        return None
     try:
-        if value in {None, ""}:
-            return None
         parsed = float(value)
     except (TypeError, ValueError, OverflowError):
         return None
@@ -106,7 +109,8 @@ class DistributionRiskFeatureProvider:
                 last_day = _normalize_yyyymmdd(str(raw.get("as_of_date") or ""))
                 if last_day == day:
                     payload = raw
-        fact_map = payload.get("fact_map") if isinstance(payload.get("fact_map"), dict) else {}
+        fact_map_raw = payload.get("fact_map")
+        fact_map = fact_map_raw if isinstance(fact_map_raw, dict) else {}
         out = {
             str(symbol): dict(row)
             for symbol, row in fact_map.items()
@@ -184,13 +188,18 @@ class DistributionRiskFeatureProvider:
         if not isinstance(stock_df.index, pd.DatetimeIndex):
             try:
                 base = stock_df.copy()
-                base.index = pd.to_datetime(base.index, errors="coerce")
-                base = base[~base.index.isna()]
+                converted_index = pd.DatetimeIndex(pd.to_datetime(base.index, errors="coerce"))
+                valid_mask = converted_index.notna()
+                base = base.loc[valid_mask].copy()
+                base.index = converted_index[valid_mask]
                 stock_df = base
             except (TypeError, ValueError, AttributeError):
                 return stock_df
-        start = stock_df.index.min()
-        end = stock_df.index.max()
+        stock_index = stock_df.index
+        if not isinstance(stock_index, pd.DatetimeIndex):
+            return stock_df
+        start = stock_index.min()
+        end = stock_index.max()
         if pd.isna(start) or pd.isna(end):
             return stock_df
         feat = self.build_distribution_risk_feature_frame(
@@ -206,7 +215,7 @@ class DistributionRiskFeatureProvider:
                     out[col] = float("nan")
             return out
         orig_index = out.index
-        out.index = out.index.normalize()
+        out.index = cast(pd.DatetimeIndex, out.index).normalize()
         join_cols = [col for col in required_cols if col in feat.columns]
         out = out.join(feat[join_cols], how="left")
         try:

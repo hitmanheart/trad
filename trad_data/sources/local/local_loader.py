@@ -30,6 +30,18 @@ from zinfra.utils.fallback_evidence import write_fallback_evidence
 logger = logging.getLogger(__name__)
 
 
+def _timestamp_yyyymmdd(value: object) -> str | None:
+    if not isinstance(value, (str, int, float, datetime, pd.Timestamp)):
+        return None
+    try:
+        ts = pd.to_datetime(value, errors="coerce")
+        if pd.isna(ts):
+            return None
+        return ts.strftime("%Y%m%d")
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
 def _env_int(name: str, default: int) -> int:
     """Safely parse an int env var (facts-only; must not change business semantics)."""
     try:
@@ -159,13 +171,7 @@ class LocalLoader(BaseDataLoader):
 
     @staticmethod
     def _yyyymmdd_from_timestamp(value: object) -> str | None:
-        try:
-            ts = pd.to_datetime(value, errors="coerce")
-            if pd.isna(ts):
-                return None
-            return ts.strftime("%Y%m%d")
-        except (TypeError, ValueError, AttributeError):
-            return None
+        return _timestamp_yyyymmdd(value)
 
     def _refresh_index_symbol_daily_from_snapshots(
         self,
@@ -471,7 +477,10 @@ class LocalLoader(BaseDataLoader):
         start_date = kwargs.get("start_date")
         end_date = kwargs.get("end_date")
 
-        df = self._load_from_source(symbol, start_date, end_date, **kwargs)
+        symbol_str = str(symbol)
+        start_date_str = str(start_date) if start_date is not None else None
+        end_date_str = str(end_date) if end_date is not None else None
+        df = self._load_from_source(symbol_str, start_date_str, end_date_str, **kwargs)
         if df is None:
             return pd.DataFrame()
         return df

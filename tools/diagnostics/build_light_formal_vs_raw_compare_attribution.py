@@ -20,6 +20,7 @@ from zservices.trading.trading_plan_generation_shared import (
 )
 
 EPSILON = 1e-12
+_FLOAT_COMPAT_TYPES = (str, bytes, int, float)
 
 
 def _read_json_dict(path: Path) -> dict[str, Any] | None:
@@ -33,6 +34,8 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
 
 
 def _safe_float(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, _FLOAT_COMPAT_TYPES):
+        return float(default)
     try:
         return float(value)
     except (TypeError, ValueError, OverflowError):
@@ -40,12 +43,26 @@ def _safe_float(value: object, default: float = 0.0) -> float:
 
 
 def _try_float(value: object) -> float | None:
+    if not isinstance(value, _FLOAT_COMPAT_TYPES):
+        return None
     try:
         if value is None:
             return None
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _string_list(value: object) -> list[str]:
+    return [str(item).strip() for item in _list_or_empty(value) if str(item).strip()]
 
 
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -195,7 +212,7 @@ def _resolve_plan_file(day_dir: Path) -> Path | None:
 def _load_signal_map(day_dir: Path) -> dict[str, dict[str, Any]]:
     plan_path = _resolve_plan_file(day_dir)
     payload = _read_json_dict(plan_path) if isinstance(plan_path, Path) else None
-    rows = payload.get("signals") if isinstance(payload, dict) and isinstance(payload.get("signals"), list) else []
+    rows = _list_or_empty(_dict_or_empty(payload).get("signals"))
     out: dict[str, dict[str, Any]] = {}
     for row in rows:
         if not isinstance(row, dict):
@@ -228,11 +245,7 @@ def _classify_source_formal_alignment(
     source_target = _try_float(source_formal_row.get("target_position"))
     source_local = _try_float(source_formal_row.get("local_intended_target_position_before_position_sizing"))
     source_policy_original = _try_float(source_formal_row.get("policy_original_target_position"))
-    raw_sources = [
-        str(item).strip()
-        for item in list(raw_row.get("source_traders") or [])
-        if str(item).strip()
-    ]
+    raw_sources = _string_list(raw_row.get("source_traders"))
     if (
         raw_target is not None
         and source_local is not None
@@ -286,7 +299,7 @@ def _bucket_turnover_local_intended(value: object) -> str:
 
 
 def _load_segment_metrics_by_plan_day(compare_report: object) -> dict[str, dict[str, float]]:
-    segments = compare_report.get("segments") if isinstance(compare_report, dict) and isinstance(compare_report.get("segments"), list) else []
+    segments = _list_or_empty(_dict_or_empty(compare_report).get("segments"))
     out: dict[str, dict[str, float]] = {}
     for row in segments:
         if not isinstance(row, dict):
@@ -403,17 +416,17 @@ def _classify_delta(*, raw_target: float, formal_target: float) -> str:
 
 def _load_seat_ledger_purchase_lots(seat_ledger_path: Path) -> dict[str, list[dict[str, Any]]]:
     payload = _read_json_dict(seat_ledger_path)
-    seats = payload.get("seats") if isinstance(payload, dict) and isinstance(payload.get("seats"), dict) else {}
+    seats = _dict_or_empty(_dict_or_empty(payload).get("seats"))
     lots_by_symbol: dict[str, list[dict[str, Any]]] = {}
     for seat_row in seats.values():
-        positions = seat_row.get("positions") if isinstance(seat_row, dict) and isinstance(seat_row.get("positions"), dict) else {}
+        positions = _dict_or_empty(_dict_or_empty(seat_row).get("positions"))
         for symbol, pos_row in positions.items():
             if not isinstance(pos_row, dict):
                 continue
             symbol_text = str(symbol or "").strip()
             if not symbol_text:
                 continue
-            purchase_lots = pos_row.get("purchase_lots") if isinstance(pos_row.get("purchase_lots"), list) else []
+            purchase_lots = _list_or_empty(pos_row.get("purchase_lots"))
             rows = lots_by_symbol.setdefault(symbol_text, [])
             for lot in purchase_lots:
                 if not isinstance(lot, dict):
@@ -481,22 +494,25 @@ def generate_light_formal_vs_raw_compare_attribution(
             "compare_last_path": compare_last_path.as_posix(),
         }
 
-    compare_plan_roots = compare_payload.get("compare_plan_roots") if isinstance(compare_payload.get("compare_plan_roots"), dict) else {}
+    compare_plan_roots = _dict_or_empty(compare_payload.get("compare_plan_roots"))
     formal_root = Path(str(compare_plan_roots.get("formal_resolved_root") or "").strip())
     raw_root = Path(str(compare_plan_roots.get("raw_root") or "").strip())
+    round2 = _dict_or_empty(compare_payload.get("round2"))
+    snapshot_build = _dict_or_empty(round2.get("snapshot_build"))
     seat_ledger_history_dir = Path(
         str(
-            
-                ((compare_payload.get("round2") or {}).get("snapshot_build") or {})
-                .get("seat_ledger_history_dir")
-                or ""
-            
+            snapshot_build.get("seat_ledger_history_dir") or ""
         ).strip()
     )
     sandbox_root = compare_last_path.parent
     source_formal_root = _resolve_source_formal_root_from_raw_root(raw_root)
-    formal_segment_metrics = _load_segment_metrics_by_plan_day((compare_payload.get("formal") or {}).get("report"))
-    raw_segment_metrics = _load_segment_metrics_by_plan_day((compare_payload.get("raw") or {}).get("report"))
+    formal_payload = _dict_or_empty(compare_payload.get("formal"))
+    raw_payload = _dict_or_empty(compare_payload.get("raw"))
+    compare_section = _dict_or_empty(compare_payload.get("compare"))
+    formal_metrics = _dict_or_empty(formal_payload.get("metrics"))
+    raw_metrics = _dict_or_empty(raw_payload.get("metrics"))
+    formal_segment_metrics = _load_segment_metrics_by_plan_day(formal_payload.get("report"))
+    raw_segment_metrics = _load_segment_metrics_by_plan_day(raw_payload.get("report"))
 
     if not formal_root.exists() or not raw_root.exists():
         return {
@@ -626,6 +642,7 @@ def generate_light_formal_vs_raw_compare_attribution(
                     if isinstance(source_formal_map.get(symbol), dict)
                     else {}
                 )
+                source_formal_row = _dict_or_empty(source_formal_row)
                 turnover_source_formal_alignment_samples.append(
                     {
                         "plan_day": plan_day,
@@ -660,14 +677,13 @@ def generate_light_formal_vs_raw_compare_attribution(
 
         for symbol in sorted(formal_symbols - raw_symbols):
             surface_mismatch_counts["formal_only_symbol"] += 1
-            formal_row = formal_map.get(symbol) if isinstance(formal_map.get(symbol), dict) else {}
+            formal_row = _dict_or_empty(formal_map.get(symbol))
             mismatch_type = "formal_only_symbol"
             formal_reason = str(formal_row.get("override_reason") or "").strip() or "missing_override_reason"
             formal_owner = str(formal_row.get("owner_trader") or "").strip() or "unknown"
             formal_sources = ",".join(
-                str(item).strip()
-                for item in list(formal_row.get("source_traders") or [])
-                if str(item).strip()
+                str(item)
+                for item in _string_list(formal_row.get("source_traders"))
             ) or "(empty)"
             surface_mismatch_reason_counts_by_type.setdefault(mismatch_type, Counter())[formal_reason] += 1
             surface_mismatch_owner_counts_by_type.setdefault(mismatch_type, Counter())[formal_owner] += 1
@@ -697,23 +713,21 @@ def generate_light_formal_vs_raw_compare_attribution(
                         "formal_target_position": _safe_float(formal_row.get("target_position"), 0.0),
                         "formal_override_reason": str(formal_row.get("override_reason") or "").strip(),
                         "formal_source_traders": [
-                            str(item).strip()
-                            for item in list(formal_row.get("source_traders") or [])
-                            if str(item).strip()
+                            str(item)
+                            for item in _string_list(formal_row.get("source_traders"))
                         ],
                     }
                 )
 
         for symbol in sorted(raw_symbols - formal_symbols):
             surface_mismatch_counts["raw_only_symbol"] += 1
-            raw_row = raw_map.get(symbol) if isinstance(raw_map.get(symbol), dict) else {}
+            raw_row = _dict_or_empty(raw_map.get(symbol))
             mismatch_type = "raw_only_symbol"
             raw_reason = str(raw_row.get("override_reason") or "").strip() or "missing_override_reason"
             raw_owner = str(raw_row.get("owner_trader") or "").strip() or "unknown"
             raw_sources = ",".join(
-                str(item).strip()
-                for item in list(raw_row.get("source_traders") or [])
-                if str(item).strip()
+                str(item)
+                for item in _string_list(raw_row.get("source_traders"))
             ) or "(empty)"
             surface_mismatch_reason_counts_by_type.setdefault(mismatch_type, Counter())[raw_reason] += 1
             surface_mismatch_owner_counts_by_type.setdefault(mismatch_type, Counter())[raw_owner] += 1
@@ -743,16 +757,15 @@ def generate_light_formal_vs_raw_compare_attribution(
                         "raw_target_position": _safe_float(raw_row.get("target_position"), 0.0),
                         "raw_override_reason": str(raw_row.get("override_reason") or "").strip(),
                         "raw_source_traders": [
-                            str(item).strip()
-                            for item in list(raw_row.get("source_traders") or [])
-                            if str(item).strip()
+                            str(item)
+                            for item in _string_list(raw_row.get("source_traders"))
                         ],
                     }
                 )
 
         for symbol in symbols:
-            formal_row = formal_map.get(symbol) if isinstance(formal_map.get(symbol), dict) else {}
-            raw_row = raw_map.get(symbol) if isinstance(raw_map.get(symbol), dict) else {}
+            formal_row = _dict_or_empty(formal_map.get(symbol))
+            raw_row = _dict_or_empty(raw_map.get(symbol))
             formal_target = _safe_float(formal_row.get("target_position"), 0.0)
             raw_target = _safe_float(raw_row.get("target_position"), 0.0)
             pattern = _classify_delta(raw_target=raw_target, formal_target=formal_target)
@@ -828,7 +841,7 @@ def generate_light_formal_vs_raw_compare_attribution(
                 )
 
         for symbol in sorted(formal_symbols):
-            formal_row = formal_map.get(symbol) if isinstance(formal_map.get(symbol), dict) else {}
+            formal_row = _dict_or_empty(formal_map.get(symbol))
             upstream_target = _try_float(formal_row.get("policy_original_target_position"))
             if upstream_target is None:
                 upstream_target = _try_float(formal_row.get("target_position"))
@@ -983,14 +996,14 @@ def generate_light_formal_vs_raw_compare_attribution(
         "formal_root": formal_root.as_posix(),
         "raw_root": raw_root.as_posix(),
         "plan_day_count": int(len(plan_days)),
-        "compare_headline": str((compare_payload.get("compare") or {}).get("headline") or ""),
+        "compare_headline": str(compare_section.get("headline") or ""),
         "compare_metrics": {
-            "formal_total_return": ((compare_payload.get("formal") or {}).get("metrics") or {}).get("total_return"),
-            "raw_total_return": ((compare_payload.get("raw") or {}).get("metrics") or {}).get("total_return"),
-            "formal_max_drawdown": ((compare_payload.get("formal") or {}).get("metrics") or {}).get("max_drawdown"),
-            "raw_max_drawdown": ((compare_payload.get("raw") or {}).get("metrics") or {}).get("max_drawdown"),
-            "formal_trade_count": ((compare_payload.get("formal") or {}).get("metrics") or {}).get("trade_count"),
-            "raw_trade_count": ((compare_payload.get("raw") or {}).get("metrics") or {}).get("trade_count"),
+            "formal_total_return": formal_metrics.get("total_return"),
+            "raw_total_return": raw_metrics.get("total_return"),
+            "formal_max_drawdown": formal_metrics.get("max_drawdown"),
+            "raw_max_drawdown": raw_metrics.get("max_drawdown"),
+            "formal_trade_count": formal_metrics.get("trade_count"),
+            "raw_trade_count": raw_metrics.get("trade_count"),
         },
         "constraint_attribution": {
             "comparison_scope": "shared_symbol_rows_only",
@@ -1164,8 +1177,8 @@ def main(argv: list[str] | None = None) -> int:
     if output_path is not None:
         print(f"output_path {output_path.as_posix()}")
     if status == "ok":
-        aging = payload.get("carry_forward_aging") if isinstance(payload.get("carry_forward_aging"), dict) else {}
-        summary = aging.get("latest_buy_threshold_counts") if isinstance(aging.get("latest_buy_threshold_counts"), dict) else {}
+        aging = _dict_or_empty(payload.get("carry_forward_aging"))
+        summary = _dict_or_empty(aging.get("latest_buy_threshold_counts"))
         print(f"carry_forward_sample_count {int(aging.get('sample_count') or 0)}")
         print(f"carry_forward_latest_buy_gt_5 {int(summary.get('gt_5') or 0)}")
         print("说明 reads=compare_sandbox_only writes=compare_sandbox_only local_only=true")

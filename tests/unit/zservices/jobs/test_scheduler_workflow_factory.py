@@ -34,6 +34,9 @@ class _Host:
         self.queued.append(task)
         self.task_queues[task.priority].append(task)
 
+    def queue_task(self, task: DataUpdateTask) -> None:
+        self._queue_task(task)
+
     def create_task(
         self,
         task_type: DataUpdateTaskType,

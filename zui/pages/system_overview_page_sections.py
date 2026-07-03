@@ -9,9 +9,42 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pandas as pd
+
+JsonDict = dict[str, Any]
+JsonList = list[Any]
+
+
+class _ServiceOrchestratorLike(Protocol):
+    def get_orchestration_status(self) -> object: ...
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> JsonList:
+    return list(value) if isinstance(value, list) else []
+
+
+def _float_or_none(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _int_or_none(value: object) -> int | None:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _yes_no_text(value: object) -> str:
@@ -78,7 +111,7 @@ def service_state_to_cn(state: str) -> str:
 def render_system_status_intro_section(
     *,
     st: Any,
-    service_orchestrator: object | None,
+    service_orchestrator: _ServiceOrchestratorLike | None,
     logger: Any,
     coerce_service_states_from_orchestration_status: Callable[[object | None], dict[str, str]],
     load_latest_trader_rl_training_entries: Callable[[], dict[str, dict[str, Any]]],
@@ -240,18 +273,14 @@ def render_promotion_and_paper_auto_section(
     if not promotion_evidence:
         st.info("暂无晋升证据：runtime_data/promotion_evidence_last.json")
     else:
-        rec = (
-            promotion_evidence.get("recommendation")
-            if isinstance(promotion_evidence.get("recommendation"), dict)
-            else {}
-        )
+        rec = _dict_or_empty(promotion_evidence.get("recommendation"))
         c1, c2 = st.columns(2)
         with c1:
             st.metric("晋升建议(主线)", text_or_dash(rec.get("decision")))
         with c2:
             st.metric("晋升状态", status_text(rec.get("status")))
 
-        blockers = rec.get("blockers") if isinstance(rec.get("blockers"), list) else []
+        blockers = _list_or_empty(rec.get("blockers"))
         if blockers:
             st.error("存在阻塞项（建议先排查，再谈晋升/自动化）： " + "、".join([str(x) for x in blockers if str(x)]))
         reason = str(rec.get("reason") or "").strip()
@@ -264,8 +293,8 @@ def render_promotion_and_paper_auto_section(
         st.write("只影响 paper：runtime_data/paper_active/trading_policy_config.json")
     with c8:
         st.metric("Paper风险晋级状态", status_text(paper_risk_promotion.get("status")))
-        decision = paper_risk_promotion.get("decision") if isinstance(paper_risk_promotion.get("decision"), dict) else {}
-        eff = decision.get("effective_max_position_size") if isinstance(decision, dict) else None
+        decision = _dict_or_empty(paper_risk_promotion.get("decision"))
+        eff = decision.get("effective_max_position_size")
         if eff is not None:
             st.write("最大仓位上限（max_position_size）： " + str(eff))
 
@@ -299,9 +328,9 @@ def render_paper_trading_summary_section(
             "（可在 runtime_data/paper_trading_last.json 查看缺口证据）"
         )
 
-    result = paper_last.get("result") if isinstance(paper_last.get("result"), dict) else {}
-    m_basic = result.get("metrics_basic") if isinstance(result.get("metrics_basic"), dict) else {}
-    m_per = result.get("metrics_periodic") if isinstance(result.get("metrics_periodic"), dict) else {}
+    result = _dict_or_empty(paper_last.get("result"))
+    m_basic = _dict_or_empty(result.get("metrics_basic"))
+    m_per = _dict_or_empty(result.get("metrics_periodic"))
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
@@ -309,42 +338,32 @@ def render_paper_trading_summary_section(
     with c2:
         st.metric("最大回撤(max_drawdown)", str(m_basic.get("max_drawdown") if m_basic else "N/A"))
     with c3:
-        w = m_per.get("weekly") if isinstance(m_per.get("weekly"), dict) else {}
+        w = _dict_or_empty(m_per.get("weekly"))
         st.metric("周收益(最新)", str(w.get("latest_period_return") if w else "N/A"))
     with c4:
-        m = m_per.get("monthly") if isinstance(m_per.get("monthly"), dict) else {}
+        m = _dict_or_empty(m_per.get("monthly"))
         st.metric("月收益(最新)", str(m.get("latest_period_return") if m else "N/A"))
 
     d1, d2, d3 = st.columns(3)
     with d1:
-        w = m_per.get("weekly") if isinstance(m_per.get("weekly"), dict) else {}
+        w = _dict_or_empty(m_per.get("weekly"))
         st.metric("WoW(周环比收益Δ)", str(w.get("wow_return_delta") if w else "N/A"))
     with d2:
-        m = m_per.get("monthly") if isinstance(m_per.get("monthly"), dict) else {}
+        m = _dict_or_empty(m_per.get("monthly"))
         st.metric("MoM(月环比收益Δ)", str(m.get("mom_return_delta") if m else "N/A"))
     with d3:
-        m = m_per.get("monthly") if isinstance(m_per.get("monthly"), dict) else {}
+        m = _dict_or_empty(m_per.get("monthly"))
         st.metric("YoY(月同比收益Δ)", str(m.get("yoy_return_delta") if m else "N/A"))
 
-    diag = (
-        result.get("execution_diagnostics")
-        if isinstance(result.get("execution_diagnostics"), dict)
-        else {}
-    )
-    if isinstance(diag, dict) and diag:
-        cu = diag.get("cash_utilization") if isinstance(diag.get("cash_utilization"), dict) else {}
-        sw = diag.get("signals_window") if isinstance(diag.get("signals_window"), dict) else {}
-        od = diag.get("orders") if isinstance(diag.get("orders"), dict) else {}
-        hints = diag.get("hints") if isinstance(diag.get("hints"), list) else []
+    diag = _dict_or_empty(result.get("execution_diagnostics"))
+    if diag:
+        cu = _dict_or_empty(diag.get("cash_utilization"))
+        sw = _dict_or_empty(diag.get("signals_window"))
+        od = _dict_or_empty(diag.get("orders"))
+        hints = _list_or_empty(diag.get("hints"))
 
-        try:
-            avg_cash_ratio = float(cu.get("avg_cash_ratio")) if cu.get("avg_cash_ratio") is not None else None
-        except (TypeError, ValueError, OverflowError):
-            avg_cash_ratio = None
-        try:
-            avg_sum_target = float(sw.get("avg_sum_target_position")) if sw.get("avg_sum_target_position") is not None else None
-        except (TypeError, ValueError, OverflowError):
-            avg_sum_target = None
+        avg_cash_ratio = _float_or_none(cu.get("avg_cash_ratio"))
+        avg_sum_target = _float_or_none(sw.get("avg_sum_target_position"))
 
         with st.expander("资金利用率/信号覆盖解释（facts-only）"):
             c11, c12, c13, c14 = st.columns(4)
@@ -357,10 +376,7 @@ def render_paper_trading_summary_section(
             with c14:
                 st.metric("交易日(窗口)", str(diag.get("portfolio_days") or "N/A"))
 
-            try:
-                avg_invested = float(cu.get("avg_invested_ratio")) if cu.get("avg_invested_ratio") is not None else None
-            except (TypeError, ValueError, OverflowError):
-                avg_invested = None
+            avg_invested = _float_or_none(cu.get("avg_invested_ratio"))
             if isinstance(avg_sum_target, float) and isinstance(avg_invested, float):
                 gap = float(avg_sum_target - avg_invested)
                 if avg_sum_target >= 0.60 and gap > 0.20:
@@ -369,7 +385,7 @@ def render_paper_trading_summary_section(
                         "这更像执行/约束导致未达成计划（常见：最小成交额/一手限制/订单拒绝/卖出买入顺序/风控上限）。"
                     )
 
-            pc = diag.get("plan_coverage") if isinstance(diag.get("plan_coverage"), dict) else {}
+            pc = _dict_or_empty(diag.get("plan_coverage"))
             if pc:
                 try:
                     present = int(pc.get("plan_days_present") or 0)
@@ -379,7 +395,7 @@ def render_paper_trading_summary_section(
                     mode = str(pc.get("window_mode") or "").strip()
                 except (TypeError, ValueError, OverflowError):
                     present, expected, ratio, hz, mode = 0, 0, 0.0, None, ""
-                sample = pc.get("missing_days_sample") if isinstance(pc.get("missing_days_sample"), list) else []
+                sample = _list_or_empty(pc.get("missing_days_sample"))
                 sample_s = "、".join([str(x) for x in sample[:5] if str(x)])
                 if expected > 0 and ratio < 0.80:
                     st.warning(
@@ -398,9 +414,9 @@ def render_paper_trading_summary_section(
                 if cf_cnt > 0:
                     st.caption(f"缺计划日处理: carry_forward_last_plan; 沿用天数={cf_cnt}")
 
-                fsd = pc.get("fs_diagnostics") if isinstance(pc.get("fs_diagnostics"), dict) else {}
+                fsd = _dict_or_empty(pc.get("fs_diagnostics"))
                 if fsd:
-                    counts = fsd.get("counts") if isinstance(fsd.get("counts"), dict) else {}
+                    counts = _dict_or_empty(fsd.get("counts"))
                     first_present = str(fsd.get("first_present_day") or "").strip()
                     st.caption(
                         "FS诊断(计划文件): "
@@ -412,14 +428,14 @@ def render_paper_trading_summary_section(
                         + (f"; 首个有计划日≈{first_present}" if first_present else "")
                     )
 
-                sh = pc.get("scheduler_history") if isinstance(pc.get("scheduler_history"), dict) else {}
+                sh = _dict_or_empty(pc.get("scheduler_history"))
                 if sh:
                     st.caption(
                         "调度器历史(TRADER_PLAN_EXPORT): "
                         + f"days_with_task={sh.get('days_with_task', 'N/A')}/{sh.get('days_expected', 'N/A')}"
                         + (f"; first_task_day≈{sh.get('first_task_day')}" if sh.get("first_task_day") else "")
                     )
-                    mt = sh.get("missing_task_days_sample") if isinstance(sh.get("missing_task_days_sample"), list) else []
+                    mt = _list_or_empty(sh.get("missing_task_days_sample"))
                     if mt:
                         mt_s = "、".join([str(x) for x in mt[:5] if str(x)])
                         if mt_s:
@@ -427,11 +443,11 @@ def render_paper_trading_summary_section(
 
             try:
                 audit_path = Path("runtime_data") / "audits" / "trading_plan_exposure_audit_last.json"
-                aud = try_read_json_dict(audit_path) or {}
+                aud = _dict_or_empty(try_read_json_dict(audit_path))
             except (OSError, RuntimeError, TypeError, ValueError):
                 aud = {}
-            if isinstance(aud, dict) and aud:
-                counts = aud.get("counts") if isinstance(aud.get("counts"), dict) else {}
+            if aud:
+                counts = _dict_or_empty(aud.get("counts"))
                 try:
                     n_scan = int(counts.get("days_scanned") or 0)
                     n_emb = int(counts.get("days_policy_embedded_success") or 0)
@@ -445,26 +461,19 @@ def render_paper_trading_summary_section(
                         f"embedded={n_emb}, derived={n_der}, unavailable={n_un} (days={n_scan})"
                         + f"; SSOT={audit_path.as_posix()}"
                     )
-                    ud = aud.get("policy_unavailable_days_sample") if isinstance(aud.get("policy_unavailable_days_sample"), list) else []
+                    ud = _list_or_empty(aud.get("policy_unavailable_days_sample"))
                     if ud:
                         s = "、".join([str(x) for x in ud[:5] if str(x)])
                         if s:
                             st.caption(f"policy_unavailable 日期样例(多为旧产物缺 market_env): {s}")
 
-            ctx = (
-                diag.get("plan_context_last_day")
-                if isinstance(diag.get("plan_context_last_day"), dict)
-                else {}
-            )
+            ctx = _dict_or_empty(diag.get("plan_context_last_day"))
             if ctx:
-                me = ctx.get("market_env") if isinstance(ctx.get("market_env"), dict) else {}
-                pol = ctx.get("trading_policy") if isinstance(ctx.get("trading_policy"), dict) else {}
-                try:
-                    tcr = float(pol.get("target_cash_ratio")) if pol.get("target_cash_ratio") is not None else None
-                except (TypeError, ValueError, OverflowError):
-                    tcr = None
+                me = _dict_or_empty(ctx.get("market_env"))
+                pol = _dict_or_empty(ctx.get("trading_policy"))
+                tcr = _float_or_none(pol.get("target_cash_ratio"))
                 env = str(me.get("environment") or "").strip()
-                market_regime = pol.get("market_regime_position") if isinstance(pol.get("market_regime_position"), dict) else {}
+                market_regime = _dict_or_empty(pol.get("market_regime_position"))
                 bucket_4_state = str(market_regime.get("bucket_4_state") or "").strip()
                 parts = []
                 if env:
@@ -481,8 +490,8 @@ def render_paper_trading_summary_section(
             else:
                 st.caption("暂无可解释提示（可能是旧产物未包含 execution_diagnostics）。")
 
-    weekly_series = m_per.get("weekly_series") if isinstance(m_per.get("weekly_series"), list) else []
-    monthly_series = m_per.get("monthly_series") if isinstance(m_per.get("monthly_series"), list) else []
+    weekly_series = _list_or_empty(m_per.get("weekly_series"))
+    monthly_series = _list_or_empty(m_per.get("monthly_series"))
     if weekly_series:
         with st.expander("查看周度盈亏/收益序列"):
             st.dataframe(pd.DataFrame(list(weekly_series)), use_container_width=True)
@@ -570,12 +579,8 @@ def render_promotion_evidence_summary_section(
         st.info(f"暂无晋升证据：{source_path_text}")
         return
 
-    rec2 = (
-        promotion_evidence.get("recommendation")
-        if isinstance(promotion_evidence.get("recommendation"), dict)
-        else {}
-    )
-    summ2 = promotion_evidence.get("summary") if isinstance(promotion_evidence.get("summary"), dict) else {}
+    rec2 = _dict_or_empty(promotion_evidence.get("recommendation"))
+    summ2 = _dict_or_empty(promotion_evidence.get("summary"))
     decision2 = str(rec2.get("decision") or "N/A")
     status2 = str(rec2.get("status") or "N/A")
     avg2 = summ2.get("avg_gov_minus_cand_ret")
@@ -592,8 +597,8 @@ def render_promotion_evidence_summary_section(
     with cc4:
         st.metric("governed样本数（Trader数）", str(traders2) if traders2 is not None else "-")
 
-    inputs2 = promotion_evidence.get("inputs") if isinstance(promotion_evidence.get("inputs"), dict) else {}
-    pg2 = (inputs2.get("profitability_gate") if isinstance(inputs2.get("profitability_gate"), dict) else {}) or {}
+    inputs2 = _dict_or_empty(promotion_evidence.get("inputs"))
+    pg2 = _dict_or_empty(inputs2.get("profitability_gate"))
     if pg2:
         st.caption(
             "赚钱门槛(profitability_gate，只读阈值快照): "
@@ -602,13 +607,9 @@ def render_promotion_evidence_summary_section(
             f"最小收益差(epsilon_ret)={pg2.get('epsilon_ret')}"
         )
 
-    pg_obj = (
-        promotion_evidence.get("profitability_gate")
-        if isinstance(promotion_evidence.get("profitability_gate"), dict)
-        else {}
-    )
+    pg_obj = _dict_or_empty(promotion_evidence.get("profitability_gate"))
     if pg_obj:
-        pg_inputs = pg_obj.get("inputs") if isinstance(pg_obj.get("inputs"), dict) else {}
+        pg_inputs = _dict_or_empty(pg_obj.get("inputs"))
         st.caption(
             "赚钱门槛（profitability_gate，只读结果）："
             f"状态={status_text(pg_obj.get('status'))}，原因={pg_obj.get('reason')}，"
@@ -622,18 +623,10 @@ def render_promotion_evidence_summary_section(
             f"缺失席位(missing)={inputs2.get('trader_evidence_missing_traders')}"
         )
 
-    ex2 = (
-        promotion_evidence.get("execution_sanity")
-        if isinstance(promotion_evidence.get("execution_sanity"), dict)
-        else {}
-    )
+    ex2 = _dict_or_empty(promotion_evidence.get("execution_sanity"))
     if ex2:
-        summ_ex2 = ex2.get("summary") if isinstance(ex2.get("summary"), dict) else {}
-        top_cat2 = (
-            summ_ex2.get("top_rejection_reason_categories")
-            if isinstance(summ_ex2.get("top_rejection_reason_categories"), list)
-            else []
-        )
+        summ_ex2 = _dict_or_empty(ex2.get("summary"))
+        top_cat2 = _list_or_empty(summ_ex2.get("top_rejection_reason_categories"))
         top_cat_txt = ""
         if top_cat2 and isinstance(top_cat2[0], dict):
             top_cat_txt = humanize_rejection_reason_category(str(top_cat2[0].get("key") or ""))
@@ -671,12 +664,8 @@ def render_evidence_progress_and_governance_section(
     if not local_data_coverage:
         st.info(f"暂无覆盖率预检：{local_data_coverage_path_text}")
     else:
-        sd = (
-            local_data_coverage.get("stock_daily")
-            if isinstance(local_data_coverage.get("stock_daily"), dict)
-            else {}
-        )
-        stats = sd.get("stats") if isinstance(sd.get("stats"), dict) else {}
+        sd = _dict_or_empty(local_data_coverage.get("stock_daily"))
+        stats = _dict_or_empty(sd.get("stats"))
         ok_flag = bool(sd.get("ok")) if sd else False
         checked = stats.get("checked")
         ok_cnt = stats.get("ok")
@@ -700,16 +689,8 @@ def render_evidence_progress_and_governance_section(
     if not weekly_evidence_progress:
         st.info(f"暂无周度证据进度：{weekly_evidence_progress_path_text}")
     else:
-        summ_p = (
-            weekly_evidence_progress.get("summary")
-            if isinstance(weekly_evidence_progress.get("summary"), dict)
-            else {}
-        )
-        target = (
-            weekly_evidence_progress.get("inputs")
-            if isinstance(weekly_evidence_progress.get("inputs"), dict)
-            else {}
-        ).get("min_weeks_target")
+        summ_p = _dict_or_empty(weekly_evidence_progress.get("summary"))
+        target = _dict_or_empty(weekly_evidence_progress.get("inputs")).get("min_weeks_target")
         p1, p2, p3 = st.columns(3)
         with p1:
             st.metric("去重窗口终点数", str(summ_p.get("unique_window_ends") or "-"))
@@ -741,16 +722,8 @@ def render_evidence_progress_and_governance_section(
         st.metric("窗口终点", window_end or "-")
     with p3:
         st.metric("生成时间（UTC）", text_or_dash(weekly_governance_review.get("generated_at")))
-    wgr_results = (
-        weekly_governance_review.get("results")
-        if isinstance(weekly_governance_review.get("results"), dict)
-        else {}
-    )
-    market_breadth = (
-        wgr_results.get("market_breadth_crosscheck")
-        if isinstance(wgr_results.get("market_breadth_crosscheck"), dict)
-        else {}
-    )
+    wgr_results = _dict_or_empty(weekly_governance_review.get("results"))
+    market_breadth = _dict_or_empty(wgr_results.get("market_breadth_crosscheck"))
     if market_breadth:
         b1, b2, b3 = st.columns(3)
         with b1:
@@ -777,17 +750,9 @@ def render_evidence_progress_and_governance_section(
             f"不改变行为={ '是' if market_breadth.get('no_behavior_change', True) else '否' }；"
             f"周报生成时间={weekly_governance_review.get('generated_at') or '-'}"
         )
-    stable_env_shadow = (
-        wgr_results.get("stable_env_shadow_summary")
-        if isinstance(wgr_results.get("stable_env_shadow_summary"), dict)
-        else {}
-    )
+    stable_env_shadow = _dict_or_empty(wgr_results.get("stable_env_shadow_summary"))
     if stable_env_shadow:
-        sector_resonance = (
-            stable_env_shadow.get("sector_resonance")
-            if isinstance(stable_env_shadow.get("sector_resonance"), dict)
-            else {}
-        )
+        sector_resonance = _dict_or_empty(stable_env_shadow.get("sector_resonance"))
         s1, s2, s3 = st.columns(3)
         with s1:
             st.metric("S3环境影子", str(stable_env_shadow.get("stable_env_shadow_hint") or "N/A"))
@@ -805,7 +770,7 @@ def render_evidence_progress_and_governance_section(
             f"不改变行为={ '是' if stable_env_shadow.get('no_behavior_change', True) else '否' }；"
             f"周报生成时间={weekly_governance_review.get('generated_at') or '-'}"
         )
-    arts = weekly_governance_review.get("artifacts") if isinstance(weekly_governance_review.get("artifacts"), dict) else {}
+    arts = _dict_or_empty(weekly_governance_review.get("artifacts"))
     if arts:
         st.code(json.dumps(arts, ensure_ascii=False, indent=2)[:2000])
     st.caption(f"来源文件(SSOT): `{weekly_governance_review_path_text}`")
@@ -828,11 +793,7 @@ def render_governance_scan_cards_section(
     if not invisible_mainline_scan:
         st.info(f"暂无隐形主线扫描：{invisible_mainline_scan_path_text}")
     else:
-        summ = (
-            invisible_mainline_scan.get("summary")
-            if isinstance(invisible_mainline_scan.get("summary"), dict)
-            else {}
-        )
+        summ = _dict_or_empty(invisible_mainline_scan.get("summary"))
         status = str(invisible_mainline_scan.get("status") or "N/A")
         suspicious = summ.get("suspicious_findings")
         total = summ.get("total_findings")
@@ -854,11 +815,7 @@ def render_governance_scan_cards_section(
         st.info(f"暂无审计报告：{import_surface_audit_path_text}")
         return
 
-    summ_a = (
-        import_surface_audit.get("summary")
-        if isinstance(import_surface_audit.get("summary"), dict)
-        else {}
-    )
+    summ_a = _dict_or_empty(import_surface_audit.get("summary"))
     status_a = str(import_surface_audit.get("status") or "N/A")
     scripts_cnt = summ_a.get("scripts_import_findings")
     shim_cnt = summ_a.get("shim_import_findings")
@@ -933,13 +890,13 @@ def render_background_service_status_section(
     st.divider()
     st.subheader("📋 模块详细状态")
     if service_states:
-        bad = {k: v for k, v in service_states.items() if str(v).lower() != "running"}
-        if bad:
+        bad_services = {k: v for k, v in service_states.items() if str(v).lower() != "running"}
+        if bad_services:
             st.warning(
-                f"编排器内存在未运行服务：{len(bad)}/{len(service_states)}。"
+                f"编排器内存在未运行服务：{len(bad_services)}/{len(service_states)}。"
                 "（若这些服务本就不需要常驻，可忽略；若期望常驻，请检查后台服务管理/依赖。）"
             )
-            st.write("未运行服务（预览）：" + "、".join(list(bad.keys())[:10]))
+            st.write("未运行服务（预览）：" + "、".join(list(bad_services.keys())[:10]))
         for name, state in sorted(service_states.items(), key=lambda x: x[0]):
             with st.expander(f"📦 {name}", expanded=False):
                 healthy = str(state).lower() == "running"
@@ -1090,15 +1047,11 @@ def render_trading_plan_offline_eval_section(
                 bits.append(f"未标作用域={int(order_policy_scope_summary.get('missing_count') or 0)}")
             st.write("- 订单动作归因：" + "；".join(bits))
             if not override_summary_line:
-                override_counts_human = (
+                override_counts_human = _dict_or_empty(
                     order_policy_scope_summary.get("override_reason_counts_human")
-                    if isinstance(order_policy_scope_summary.get("override_reason_counts_human"), dict)
-                    else {}
                 )
-                override_counts = override_counts_human if override_counts_human else (
+                override_counts = override_counts_human or _dict_or_empty(
                     order_policy_scope_summary.get("override_reason_counts")
-                    if isinstance(order_policy_scope_summary.get("override_reason_counts"), dict)
-                    else {}
                 )
             if override_counts:
                 ordered = sorted(override_counts.items(), key=lambda kv: (-int(kv[1] or 0), str(kv[0] or "")))
@@ -1133,15 +1086,14 @@ def render_trading_plan_offline_eval_section(
             missing_count = int(reduce_summary.get('missing_reduce_order_count') or 0)
             if missing_count > 0:
                 bits.append(f"未落减仓卖单 {missing_count} 条")
-            preview_rows = reduce_summary.get('target_positions_preview') if isinstance(reduce_summary.get('target_positions_preview'), list) else []
+            preview_rows = _list_or_empty(reduce_summary.get('target_positions_preview'))
             preview_bits = []
-            for row in preview_rows[:2]:
-                if not isinstance(row, dict):
+            for preview_row in preview_rows[:2]:
+                if not isinstance(preview_row, dict):
                     continue
-                symbol = str(row.get('symbol') or '').strip()
-                try:
-                    target_position = float(row.get('target_position') or 0.0)
-                except (TypeError, ValueError, OverflowError):
+                symbol = str(preview_row.get('symbol') or '').strip()
+                target_position = _float_or_none(preview_row.get('target_position'))
+                if target_position is None:
                     continue
                 if symbol:
                     preview_bits.append(f"{symbol}->{target_position * 100:.1f}%")
@@ -1174,109 +1126,82 @@ def render_trading_plan_offline_eval_section(
     rows2: list[dict[str, Any]] = []
     for tt2 in trader_types:
         picked_h: int | None = None
-        picked_item: dict[str, Any] | None = None
-        picked_cand: dict[str, Any] = {}
-        picked_gov: dict[str, Any] = {}
-        picked_eq: dict[str, Any] = {}
+        picked_item: JsonDict | None = None
+        picked_cand: JsonDict = {}
+        picked_gov: JsonDict = {}
+        picked_eq: JsonDict = {}
 
         for h2 in (60, 20, 5):
             item = results.get(f"{tt2}__{h2}") if isinstance(results, dict) else None
             if not isinstance(item, dict):
                 continue
-            cand = item.get("candidate") if isinstance(item.get("candidate"), dict) else {}
-            gov = item.get("candidate_governed") if isinstance(item.get("candidate_governed"), dict) else {}
-            base = item.get("baselines") if isinstance(item.get("baselines"), dict) else {}
-            m_cand = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
-            m_gov = gov.get("metrics") if isinstance(gov.get("metrics"), dict) else {}
-            eq_blk = base.get("equal_weight") if isinstance(base.get("equal_weight"), dict) else {}
-            m_eq = eq_blk.get("metrics") if isinstance(eq_blk.get("metrics"), dict) else {}
+            cand = _dict_or_empty(item.get("candidate"))
+            gov = _dict_or_empty(item.get("candidate_governed"))
+            base = _dict_or_empty(item.get("baselines"))
+            m_cand = _dict_or_empty(cand.get("metrics"))
+            m_gov = _dict_or_empty(gov.get("metrics"))
+            eq_blk = _dict_or_empty(base.get("equal_weight"))
+            m_eq = _dict_or_empty(eq_blk.get("metrics"))
             if bool(m_cand.get("success")) and bool(m_eq.get("success")):
                 picked_h = int(h2)
                 picked_item = item
                 picked_cand = dict(m_cand)
-                picked_gov = dict(m_gov) if isinstance(m_gov, dict) else {}
+                picked_gov = dict(m_gov)
                 picked_eq = dict(m_eq)
                 break
 
-        cand_ret = None
-        eq_ret = None
-        delta_ret = None
-        gov_ret = None
-        delta_gov_ret = None
+        cand_ret: float | None = None
+        eq_ret: float | None = None
+        delta_ret: float | None = None
+        gov_ret: float | None = None
+        delta_gov_ret: float | None = None
+        cand_sharpe: float | None = None
+        cand_max_dd: float | None = None
+        cand_trade_count: int | None = None
+        cand_orders_rejected: int | None = None
+        cand_cash_partial: int | None = None
+        cand_turnover: float | None = None
         if picked_h is not None:
-            try:
-                cand_ret = float(picked_cand.get("total_return"))
-                eq_ret = float(picked_eq.get("total_return"))
+            cand_ret = _float_or_none(picked_cand.get("total_return"))
+            eq_ret = _float_or_none(picked_eq.get("total_return"))
+            if cand_ret is not None and eq_ret is not None:
                 delta_ret = float(cand_ret - eq_ret)
-            except (TypeError, ValueError, OverflowError):
-                cand_ret = None
-                eq_ret = None
-                delta_ret = None
-            try:
-                if bool(picked_gov.get("success")) and eq_ret is not None:
-                    gov_ret = float(picked_gov.get("total_return"))
+            if bool(picked_gov.get("success")) and eq_ret is not None:
+                gov_ret = _float_or_none(picked_gov.get("total_return"))
+                if gov_ret is not None:
                     delta_gov_ret = float(gov_ret - float(eq_ret))
-            except (TypeError, ValueError, OverflowError):
-                gov_ret = None
-                delta_gov_ret = None
+            cand_sharpe = _float_or_none(picked_cand.get("sharpe_ratio"))
+            cand_max_dd = _float_or_none(picked_cand.get("max_drawdown"))
+            cand_trade_count = _int_or_none(picked_cand.get("trade_count"))
+            cand_blk = _dict_or_empty(picked_item.get("candidate") if picked_item else None)
+            cand_exec = _dict_or_empty(cand_blk.get("execution_diagnostics"))
+            orders = _dict_or_empty(cand_exec.get("orders"))
+            cost = _dict_or_empty(cand_exec.get("cost"))
+            if "rejected" in orders:
+                cand_orders_rejected = _int_or_none(orders.get("rejected")) or 0
+            if "cash_constrained_partial_fill" in orders:
+                cand_cash_partial = _int_or_none(orders.get("cash_constrained_partial_fill")) or 0
+            if "turnover" in cost:
+                cand_turnover = _float_or_none(cost.get("turnover")) or 0.0
 
-                cand_sharpe = None
-                cand_max_dd = None
-                cand_trade_count = None
-                cand_orders_rejected = None
-                cand_cash_partial = None
-                cand_turnover = None
-                if picked_h is not None:
-                    try:
-                        cand_sharpe = float(picked_cand.get("sharpe_ratio"))
-                    except (TypeError, ValueError, OverflowError):
-                        cand_sharpe = None
-                    try:
-                        cand_max_dd = float(picked_cand.get("max_drawdown"))
-                    except (TypeError, ValueError, OverflowError):
-                        cand_max_dd = None
-                    try:
-                        cand_trade_count = int(picked_cand.get("trade_count"))
-                    except (TypeError, ValueError, OverflowError):
-                        cand_trade_count = None
-                    try:
-                        cand_blk = picked_item.get("candidate") if isinstance(picked_item, dict) else {}
-                        cand_exec = (
-                            cand_blk.get("execution_diagnostics")
-                            if isinstance(cand_blk, dict) and isinstance(cand_blk.get("execution_diagnostics"), dict)
-                            else {}
-                        )
-                        orders = cand_exec.get("orders") if isinstance(cand_exec.get("orders"), dict) else {}
-                        cost = cand_exec.get("cost") if isinstance(cand_exec.get("cost"), dict) else {}
-                        if "rejected" in orders:
-                            cand_orders_rejected = int(orders.get("rejected") or 0)
-                        if "cash_constrained_partial_fill" in orders:
-                            cand_cash_partial = int(orders.get("cash_constrained_partial_fill") or 0)
-                        if "turnover" in cost:
-                            cand_turnover = float(cost.get("turnover") or 0.0)
-                    except (TypeError, ValueError, OverflowError):
-                        cand_orders_rejected = None
-                        cand_cash_partial = None
-                        cand_turnover = None
-
-                rows2.append(
-                    {
-                        "trader_type": tt2,
-                        "horizon_used": picked_h,
-                        "cand_ret": cand_ret,
-                        "gov_ret": gov_ret,
-                        "eq_ret": eq_ret,
-                        "delta_ret": delta_ret,
-                        "delta_gov_ret": delta_gov_ret,
-                        "cand_sharpe": cand_sharpe,
-                        "cand_max_dd": cand_max_dd,
-                        "cand_trade_count": cand_trade_count,
-                        "cand_orders_rejected": cand_orders_rejected,
-                        "cand_cash_partial": cand_cash_partial,
-                        "cand_turnover": cand_turnover,
-                        "universe_size": int((picked_item or {}).get("universe_size") or 0) if picked_h is not None else None,
-                    }
-                )
+        rows2.append(
+            {
+                "trader_type": tt2,
+                "horizon_used": picked_h,
+                "cand_ret": cand_ret,
+                "gov_ret": gov_ret,
+                "eq_ret": eq_ret,
+                "delta_ret": delta_ret,
+                "delta_gov_ret": delta_gov_ret,
+                "cand_sharpe": cand_sharpe,
+                "cand_max_dd": cand_max_dd,
+                "cand_trade_count": cand_trade_count,
+                "cand_orders_rejected": cand_orders_rejected,
+                "cand_cash_partial": cand_cash_partial,
+                "cand_turnover": cand_turnover,
+                "universe_size": _int_or_none(picked_item.get("universe_size")) if picked_item is not None else None,
+            }
+        )
     if rows2:
         df2 = pd.DataFrame(rows2)
         df2 = df2.rename(
@@ -1302,21 +1227,27 @@ def render_trading_plan_offline_eval_section(
     with st.expander("查看全部 horizons（5/20/60）"):
         rows3: list[dict[str, Any]] = []
         for tt3 in trader_types:
-            row: dict[str, Any] = {"trader_type": tt3}
+            horizon_row: dict[str, Any] = {"trader_type": tt3}
             for h3 in (5, 20, 60):
                 item = results.get(f"{tt3}__{h3}") if isinstance(results, dict) else None
-                cand = (item or {}).get("candidate") if isinstance(item, dict) else {}
-                base = (item or {}).get("baselines") if isinstance(item, dict) else {}
-                m_cand = (cand.get("metrics") if isinstance(cand, dict) else {}) or {}
-                m_eq = ((base.get("equal_weight") or {}).get("metrics") if isinstance(base, dict) else {}) or {}
-                row[f"cand_ret_{h3}"] = float(m_cand.get("total_return")) if m_cand.get("success") else None
-                row[f"eq_ret_{h3}"] = float(m_eq.get("total_return")) if m_eq.get("success") else None
+                item_dict = _dict_or_empty(item)
+                cand = _dict_or_empty(item_dict.get("candidate"))
+                base = _dict_or_empty(item_dict.get("baselines"))
+                m_cand = _dict_or_empty(cand.get("metrics"))
+                m_eq = _dict_or_empty(_dict_or_empty(base.get("equal_weight")).get("metrics"))
+                horizon_row[f"cand_ret_{h3}"] = _float_or_none(m_cand.get("total_return")) if m_cand.get("success") else None
+                horizon_row[f"eq_ret_{h3}"] = _float_or_none(m_eq.get("total_return")) if m_eq.get("success") else None
                 if m_cand.get("success") and m_eq.get("success"):
                     try:
-                        row[f"delta_ret_{h3}"] = float(row[f"cand_ret_{h3}"] - row[f"eq_ret_{h3}"])
+                        cand_value = horizon_row[f"cand_ret_{h3}"]
+                        eq_value = horizon_row[f"eq_ret_{h3}"]
+                        if cand_value is None or eq_value is None:
+                            horizon_row[f"delta_ret_{h3}"] = None
+                        else:
+                            horizon_row[f"delta_ret_{h3}"] = float(cand_value - eq_value)
                     except (TypeError, ValueError, OverflowError):
-                        row[f"delta_ret_{h3}"] = None
-            rows3.append(row)
+                        horizon_row[f"delta_ret_{h3}"] = None
+            rows3.append(horizon_row)
         if rows3:
             df3 = pd.DataFrame(rows3)
             df3 = df3.rename(columns={"trader_type": "Trader"})

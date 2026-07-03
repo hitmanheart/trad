@@ -3,6 +3,7 @@
 """
 
 from contextlib import nullcontext
+from typing import Any
 
 import pandas as pd
 import streamlit as st
@@ -10,6 +11,23 @@ import streamlit as st
 from share.types.ui_types import ComponentMetadata, RenderContext
 from zui.base.ui_base import BaseUIComponent
 from zui.services.catalog_cache import get_catalog_ui_model
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _number_or_zero(value: object) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        return float(str(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
 
 
 class DataStatisticsComponent(BaseUIComponent):
@@ -124,18 +142,21 @@ class DataStatisticsComponent(BaseUIComponent):
         st.subheader("📈 数据统计分析")
 
         # 获取数据模型（优先使用注入服务，避免依赖容器）
-        data_model = None
+        data_model: dict[str, Any] | None = None
         try:
             catalog_service = self.get_service("catalog_ui_service")
             if hasattr(catalog_service, "get_ui_data_model"):
-                data_model = catalog_service.get_ui_data_model(include_detailed_coverage=True)
+                raw_model = catalog_service.get_ui_data_model(include_detailed_coverage=True)
+                data_model = raw_model if isinstance(raw_model, dict) else None
             elif hasattr(catalog_service, "get_catalog_data"):
-                data_model = catalog_service.get_catalog_data()
+                raw_model = catalog_service.get_catalog_data()
+                data_model = raw_model if isinstance(raw_model, dict) else None
         except (KeyError, RuntimeError, TypeError, ValueError, AttributeError):
             data_model = None
 
         if data_model is None:
-            data_model = get_catalog_ui_model(include_detailed=True)
+            raw_model = get_catalog_ui_model(include_detailed=True)
+            data_model = raw_model if isinstance(raw_model, dict) else None
 
         if not data_model:
             st.warning("暂无数据统计信息")
@@ -156,12 +177,12 @@ class DataStatisticsComponent(BaseUIComponent):
         with tab4:
             self._render_time_range_analysis(data_model)
 
-    def _render_data_coverage_stats(self, data_model: dict[str, object]):
+    def _render_data_coverage_stats(self, data_model: dict[str, Any]):
         """渲染数据覆盖统计"""
         st.subheader("数据覆盖情况")
 
         try:
-            coverage_info = data_model.get("data_coverage", {})
+            coverage_info = _dict_or_empty(data_model.get("data_coverage"))
 
             if not coverage_info:
                 st.info("暂无数据覆盖信息")
@@ -189,18 +210,18 @@ class DataStatisticsComponent(BaseUIComponent):
             # 显示详细覆盖信息
             if "details" in coverage_info:
                 st.subheader("详细覆盖信息")
-                details_df = pd.DataFrame(coverage_info["details"])
+                details_df = pd.DataFrame(_list_or_empty(coverage_info.get("details")))
                 st.dataframe(details_df, use_container_width=True)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"渲染数据覆盖统计失败: {e}")
 
-    def _render_data_type_distribution(self, data_model: dict[str, object]):
+    def _render_data_type_distribution(self, data_model: dict[str, Any]):
         """渲染数据类型分布"""
         st.subheader("数据类型分布")
 
         try:
-            type_stats = data_model.get("data_type_stats", {})
+            type_stats = _dict_or_empty(data_model.get("data_type_stats"))
 
             if not type_stats:
                 st.info("暂无数据类型统计信息")
@@ -208,7 +229,8 @@ class DataStatisticsComponent(BaseUIComponent):
 
             # 创建分布图表
             if "distribution" in type_stats:
-                distribution_data = type_stats["distribution"]
+                distribution_data = _dict_or_empty(type_stats.get("distribution"))
+                total = sum(_number_or_zero(v) for v in distribution_data.values())
 
                 # 转换为DataFrame用于显示
                 df = pd.DataFrame(
@@ -216,7 +238,7 @@ class DataStatisticsComponent(BaseUIComponent):
                         {
                             "数据类型": k,
                             "数量": v,
-                            "占比": f"{v / sum(distribution_data.values()):.2%}",
+                            "占比": f"{(_number_or_zero(v) / total) if total else 0.0:.2%}",
                         }
                         for k, v in distribution_data.items()
                     ]
@@ -235,12 +257,12 @@ class DataStatisticsComponent(BaseUIComponent):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError, ZeroDivisionError) as e:
             st.error(f"渲染数据类型分布失败: {e}")
 
-    def _render_fund_type_statistics(self, data_model: dict[str, object]):
+    def _render_fund_type_statistics(self, data_model: dict[str, Any]):
         """渲染基金类型统计"""
         st.subheader("基金类型统计")
 
         try:
-            fund_type_stats = data_model.get("fund_type_stats", {})
+            fund_type_stats = _dict_or_empty(data_model.get("fund_type_stats"))
 
             if not fund_type_stats:
                 st.info("暂无基金类型统计信息")
@@ -248,16 +270,16 @@ class DataStatisticsComponent(BaseUIComponent):
 
             # 显示基金类型分布
             if "by_type" in fund_type_stats:
-                type_data = fund_type_stats["by_type"]
+                type_data = _dict_or_empty(fund_type_stats.get("by_type"))
 
                 # 转换为DataFrame
                 df = pd.DataFrame(
                     [
                         {
                             "基金类型": k,
-                            "数量": v.get("count", 0),
-                            "占比": f"{v.get('percentage', 0):.2%}",
-                            "平均规模": v.get("avg_size", "N/A"),
+                            "数量": _dict_or_empty(v).get("count", 0),
+                            "占比": f"{_number_or_zero(_dict_or_empty(v).get('percentage')):.2%}",
+                            "平均规模": _dict_or_empty(v).get("avg_size", "N/A"),
                         }
                         for k, v in type_data.items()
                     ]
@@ -271,12 +293,12 @@ class DataStatisticsComponent(BaseUIComponent):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"渲染基金类型统计失败: {e}")
 
-    def _render_time_range_analysis(self, data_model: dict[str, object]):
+    def _render_time_range_analysis(self, data_model: dict[str, Any]):
         """渲染时间范围分析"""
         st.subheader("时间范围分析")
 
         try:
-            time_range_info = data_model.get("time_range", {})
+            time_range_info = _dict_or_empty(data_model.get("time_range"))
 
             if not time_range_info:
                 st.info("暂无时间范围信息")
@@ -300,15 +322,15 @@ class DataStatisticsComponent(BaseUIComponent):
             # 显示数据完整性分析
             if "completeness" in time_range_info:
                 st.subheader("数据完整性分析")
-                completeness_data = time_range_info["completeness"]
+                completeness_data = _dict_or_empty(time_range_info.get("completeness"))
 
                 completeness_df = pd.DataFrame(
                     [
                         {
                             "时间段": k,
-                            "完整性": f"{v.get('completeness', 0):.2%}",
-                            "缺失天数": v.get("missing_days", 0),
-                            "总天数": v.get("total_days", 0),
+                            "完整性": f"{_number_or_zero(_dict_or_empty(v).get('completeness')):.2%}",
+                            "缺失天数": _dict_or_empty(v).get("missing_days", 0),
+                            "总天数": _dict_or_empty(v).get("total_days", 0),
                         }
                         for k, v in completeness_data.items()
                     ]

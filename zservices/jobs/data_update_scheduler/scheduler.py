@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from share.tasks.task_scheduler import BaseTaskScheduler
 from zinfra.logging import get_logger
+from zservices.jobs.data_update_scheduler.scheduler_task_state_service import (
+    TaskMap,
+    TaskQueueMap,
+)
 
 logger = get_logger(__name__)
 
@@ -30,5 +34,10 @@ class DataUpdateScheduler(
     - 具体实现拆分在同目录的 *mixin.py 中；此类仅负责组合与对外稳定入口。
     - BaseTaskScheduler 位于 MRO 末尾，供 mixin super() 链调用。
     """
+
+    task_queues: TaskQueueMap
+    running_tasks: TaskMap
+    completed_tasks: TaskMap
+    pending_workflow_tasks: TaskMap
 
     pass

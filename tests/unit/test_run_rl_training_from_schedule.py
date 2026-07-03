@@ -30,7 +30,13 @@ from tools.run_rl_training_from_schedule import (
 )
 
 
-def _build_args(**overrides):
+def _as_str_object_dict(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _build_args(**overrides: object) -> Namespace:
     payload = {
         "device": "cpu",
         "seed": 42,
@@ -1278,15 +1284,23 @@ def test_main_parallel_parent_publishes_live_active_task_updates(monkeypatch, tm
     upserts: list[dict[str, object]] = []
     removes: list[dict[str, object]] = []
 
+    def _fake_upsert_active_training_task(**kwargs: object) -> dict[str, object]:
+        item = _as_str_object_dict(kwargs)
+        upserts.append(item)
+        return _as_str_object_dict(item.get("payload"))
+
+    def _fake_remove_active_training_task(**kwargs: object) -> None:
+        removes.append(_as_str_object_dict(kwargs))
+
     monkeypatch.setattr(
         mod,
         "upsert_active_training_task",
-        lambda **kwargs: upserts.append(dict(kwargs)) or dict(kwargs.get("payload") or {}),
+        _fake_upsert_active_training_task,
     )
     monkeypatch.setattr(
         mod,
         "remove_active_training_task",
-        lambda **kwargs: removes.append(dict(kwargs)),
+        _fake_remove_active_training_task,
     )
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
     monkeypatch.setattr(mod, "_acquire_outer_trader_locks", lambda **kwargs: ([], {}, None))
@@ -1384,24 +1398,24 @@ def test_main_parallel_parent_publishes_live_active_task_updates(monkeypatch, tm
     capsys.readouterr()
 
     assert len(upserts) >= 3
-    payload = dict(upserts[0].get("payload") or {})
+    payload = _as_str_object_dict(upserts[0].get("payload"))
     assert payload["last_event"] == "batch_started"
     assert payload["progress_pct"] == 0.0
     assert payload["eta_seconds"] is None
     assert payload["targets"] == ["stable", "trend"]
-    detail = dict(payload.get("last_event_detail") or {})
-    summary = dict(detail.get("training_preflight_summary") or {})
+    detail = _as_str_object_dict(payload.get("last_event_detail"))
+    summary = _as_str_object_dict(detail.get("training_preflight_summary"))
     assert summary["index_daily_status"] == "ready"
     assert summary["market_env_ready"] is True
     assert summary["market_env_effective_source"] == "cache_hit"
     assert summary["ohlcv_prewarm_status"] == "ready"
     assert summary["ohlcv_prewarm_requested_symbols"] == 240
     assert summary["ohlcv_prewarm_loaded_symbols"] == 235
-    wave_started_payload = dict(upserts[1].get("payload") or {})
+    wave_started_payload = _as_str_object_dict(upserts[1].get("payload"))
     assert wave_started_payload["last_event"] == "wave_started"
     assert wave_started_payload["active_traders"] == ["stable", "trend"]
     assert wave_started_payload["effective_max_parallel_traders"] == 2
-    trader_completed_payload = dict(upserts[2].get("payload") or {})
+    trader_completed_payload = _as_str_object_dict(upserts[2].get("payload"))
     assert trader_completed_payload["last_event"] == "trader_completed"
     assert trader_completed_payload["completed_units"] == 1
     assert trader_completed_payload["active_traders"] == ["trend"]
@@ -1591,15 +1605,23 @@ def test_main_serial_parent_publishes_live_active_task_updates(monkeypatch, tmp_
     upserts: list[dict[str, object]] = []
     removes: list[dict[str, object]] = []
 
+    def _fake_upsert_active_training_task(**kwargs: object) -> dict[str, object]:
+        item = _as_str_object_dict(kwargs)
+        upserts.append(item)
+        return _as_str_object_dict(item.get("payload"))
+
+    def _fake_remove_active_training_task(**kwargs: object) -> None:
+        removes.append(_as_str_object_dict(kwargs))
+
     monkeypatch.setattr(
         mod,
         "upsert_active_training_task",
-        lambda **kwargs: upserts.append(dict(kwargs)) or dict(kwargs.get("payload") or {}),
+        _fake_upsert_active_training_task,
     )
     monkeypatch.setattr(
         mod,
         "remove_active_training_task",
-        lambda **kwargs: removes.append(dict(kwargs)),
+        _fake_remove_active_training_task,
     )
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
     monkeypatch.setattr(mod, "_acquire_outer_trader_locks", lambda **kwargs: ([], {}, None))
@@ -1661,7 +1683,7 @@ def test_main_serial_parent_publishes_live_active_task_updates(monkeypatch, tmp_
     assert mod.main() == 0
     capsys.readouterr()
 
-    events = [dict(item.get("payload") or {}) for item in upserts]
+    events = [_as_str_object_dict(item.get("payload")) for item in upserts]
     event_names = [str(item.get("last_event") or "") for item in events]
     assert event_names == [
         "batch_started",
@@ -1742,7 +1764,7 @@ def test_run_serial_trader_training_batches_defaults_repeat_window_to_80_when_re
     helpers._run_serial_trader_training_batches(
         traders=["stable"],
         trader_plan_contexts=trader_plan_contexts,
-        args=SimpleNamespace(dry_run=False),
+        args=Namespace(dry_run=False),
         results=results,
         write_results=lambda: None,
         publish_active_training_task_update=None,
@@ -1825,14 +1847,16 @@ def test_run_serial_trader_training_batches_uses_best_repeat_as_canonical_result
     helpers._run_serial_trader_training_batches(
         traders=["stable"],
         trader_plan_contexts=trader_plan_contexts,
-        args=SimpleNamespace(dry_run=False),
+        args=Namespace(dry_run=False),
         results=results,
         write_results=lambda: None,
         publish_active_training_task_update=None,
     )
 
-    node = (((results.get("results_by_trader_type") or {}).get("stable")) or {})
-    assert str((node.get("result") or {}).get("run_id") or "") == "rl_stable_repeat_2"
+    results_by_trader_type = _as_str_object_dict(results.get("results_by_trader_type"))
+    node = _as_str_object_dict(results_by_trader_type.get("stable"))
+    result = _as_str_object_dict(node.get("result"))
+    assert str(result.get("run_id") or "") == "rl_stable_repeat_2"
 
 
 def test_resolve_batch_input_context_merges_schedule_compare_baseline_map(monkeypatch) -> None:
@@ -1866,6 +1890,42 @@ def test_resolve_batch_input_context_merges_schedule_compare_baseline_map(monkey
     assert captured["compare_baseline_map"] == {"trend": "rl_trend_20260630_143434_44086"}
 
 
+def test_resolve_batch_input_context_uses_latest_stock_selection_when_receipt_missing(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    monkeypatch.chdir(tmp_path)
+    snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    (snapshot_root / "2026-07-01_stock_selection_by_trader.json").write_text("{}\n", encoding="utf-8")
+    (snapshot_root / "2026-07-02_stock_selection_by_trader.json").write_text("{}\n", encoding="utf-8")
+    captured: dict[str, object] = {}
+
+    def _fake_build_training_preflight_or_blocked(**kwargs):
+        captured["as_of_date"] = str(kwargs.get("as_of_date") or "")
+        return {"status": "ready"}, None
+
+    monkeypatch.setattr(helpers, "_latest_snapshot_trade_date_ymd_from_receipts", lambda **kwargs: "")
+    monkeypatch.setattr(helpers, "_ymd_to_iso", lambda ymd: None)
+    monkeypatch.setattr(helpers, "_parse_reuse_selection_mapping", lambda raw, traders: {})
+    monkeypatch.setattr(helpers, "_parse_run_id_mapping", lambda raw, traders, arg_name: {})
+    monkeypatch.setattr(helpers, "_build_training_preflight_or_blocked", _fake_build_training_preflight_or_blocked)
+
+    out = helpers._resolve_batch_input_context(
+        args=_build_args(as_of_date=""),
+        sched={"trend": {}},
+        sched_path=Path("config/training_schedule.json"),
+        traders=["trend"],
+        batch_id="batch_ctx_stock_selection_date",
+    )
+
+    assert out["as_of_date"] == "2026-07-02"
+    assert out["auto_stock_selection_as_of_date"] == "2026-07-02"
+    assert captured["as_of_date"] == "2026-07-02"
+
+
 def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 
@@ -1883,15 +1943,23 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
     upserts: list[dict[str, object]] = []
     removes: list[dict[str, object]] = []
 
+    def _fake_upsert_active_training_task(**kwargs: object) -> dict[str, object]:
+        item = _as_str_object_dict(kwargs)
+        upserts.append(item)
+        return _as_str_object_dict(item.get("payload"))
+
+    def _fake_remove_active_training_task(**kwargs: object) -> None:
+        removes.append(_as_str_object_dict(kwargs))
+
     monkeypatch.setattr(
         mod,
         "upsert_active_training_task",
-        lambda **kwargs: upserts.append(dict(kwargs)) or dict(kwargs.get("payload") or {}),
+        _fake_upsert_active_training_task,
     )
     monkeypatch.setattr(
         mod,
         "remove_active_training_task",
-        lambda **kwargs: removes.append(dict(kwargs)),
+        _fake_remove_active_training_task,
     )
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
     monkeypatch.setattr(mod, "_acquire_outer_trader_locks", lambda **kwargs: ([], {}, None))
@@ -1957,7 +2025,7 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
     assert mod.main() == 0
     capsys.readouterr()
 
-    events = [dict(item.get("payload") or {}) for item in upserts]
+    events = [_as_str_object_dict(item.get("payload")) for item in upserts]
     event_names = [str(item.get("last_event") or "") for item in events]
     assert event_names == [
         "batch_started",
@@ -1970,13 +2038,13 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
     ]
     first_repeat_started = events[2]
     assert first_repeat_started["active_traders"] == ["stable"]
-    first_repeat_detail = dict(first_repeat_started.get("last_event_detail") or {})
+    first_repeat_detail = _as_str_object_dict(first_repeat_started.get("last_event_detail"))
     assert first_repeat_detail["repeat_index"] == 1
     assert first_repeat_detail["repeat_total"] == 2
     assert first_repeat_detail["completed_repeats"] == 0
     assert first_repeat_detail["remaining_repeats"] == 1
     second_repeat_completed = events[5]
-    second_repeat_completed_detail = dict(second_repeat_completed.get("last_event_detail") or {})
+    second_repeat_completed_detail = _as_str_object_dict(second_repeat_completed.get("last_event_detail"))
     assert second_repeat_completed_detail["repeat_index"] == 2
     assert second_repeat_completed_detail["completed_repeats"] == 2
     assert second_repeat_completed_detail["remaining_repeats"] == 0
@@ -2059,7 +2127,7 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
 
     def _fake_run_scheduled_trader_rl_training_job(**kwargs):
         call_log.append(dict(kwargs))
-        repeat_meta = dict(kwargs.get("extra_metadata") or {})
+        repeat_meta = _as_str_object_dict(kwargs.get("extra_metadata"))
         repeat_index = int(repeat_meta.get("repeat_index") or len(call_log))
         trader_type = str(kwargs["trader_type"])
         return {
@@ -2097,8 +2165,8 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
     capsys.readouterr()
 
     assert len(call_log) == 2
-    first_meta = dict(call_log[0].get("extra_metadata") or {})
-    second_meta = dict(call_log[1].get("extra_metadata") or {})
+    first_meta = _as_str_object_dict(call_log[0].get("extra_metadata"))
+    second_meta = _as_str_object_dict(call_log[1].get("extra_metadata"))
     assert bool(first_meta.get("disable_incumbent_continue")) is True
     assert bool(second_meta.get("disable_incumbent_continue")) is True
     assert str(first_meta.get("selection_reuse_run_id") or "") == "rl_explorer_20260620_085646_8276"
@@ -2125,15 +2193,23 @@ def test_main_inner_child_run_does_not_publish_active_task(monkeypatch, tmp_path
     upserts: list[dict[str, object]] = []
     removes: list[dict[str, object]] = []
 
+    def _fake_upsert_active_training_task(**kwargs: object) -> dict[str, object]:
+        item = _as_str_object_dict(kwargs)
+        upserts.append(item)
+        return _as_str_object_dict(item.get("payload"))
+
+    def _fake_remove_active_training_task(**kwargs: object) -> None:
+        removes.append(_as_str_object_dict(kwargs))
+
     monkeypatch.setattr(
         mod,
         "upsert_active_training_task",
-        lambda **kwargs: upserts.append(dict(kwargs)) or dict(kwargs.get("payload") or {}),
+        _fake_upsert_active_training_task,
     )
     monkeypatch.setattr(
         mod,
         "remove_active_training_task",
-        lambda **kwargs: removes.append(dict(kwargs)),
+        _fake_remove_active_training_task,
     )
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
     monkeypatch.setattr(
@@ -2342,7 +2418,7 @@ def test_main_diagnostic_schedule_does_not_overwrite_last_pointers(monkeypatch, 
     finish_receipt = next(
         item for item in receipts if item.get("kind") == "rl_training_batch" and item.get("stage") == "finish"
     )
-    finish_payload = dict(finish_receipt.get("payload") or {})
+    finish_payload = _as_str_object_dict(finish_receipt.get("payload"))
     assert finish_payload["published_last"] is False
     assert finish_payload["last_path"] == ""
     assert finish_payload["homogeneity_report_last_path"] == ""
@@ -2412,7 +2488,7 @@ def test_main_formal_evidence_batch_does_not_overwrite_last_pointers(monkeypatch
     finish_receipt = next(
         item for item in receipts if item.get("kind") == "rl_training_batch" and item.get("stage") == "finish"
     )
-    finish_payload = dict(finish_receipt.get("payload") or {})
+    finish_payload = _as_str_object_dict(finish_receipt.get("payload"))
     assert finish_payload["published_last"] is False
     assert finish_payload["last_path"] == ""
     assert finish_payload["homogeneity_report_last_path"] == ""
@@ -2486,7 +2562,7 @@ def test_main_manual_compat_child_batch_without_request_purpose_does_not_overwri
     finish_receipt = next(
         item for item in receipts if item.get("kind") == "rl_training_batch" and item.get("stage") == "finish"
     )
-    finish_payload = dict(finish_receipt.get("payload") or {})
+    finish_payload = _as_str_object_dict(finish_receipt.get("payload"))
     assert finish_payload["published_last"] is False
     assert finish_payload["last_path"] == ""
     assert finish_payload["homogeneity_report_last_path"] == ""

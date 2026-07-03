@@ -11,7 +11,7 @@ from __future__ import annotations
 import pickle
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeGuard
 
 import numpy as np
 import pandas as pd
@@ -128,6 +128,21 @@ class _StockDataManagerProtocol(Protocol):
     def get_stock_data(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame: ...
 
 
+class _LocalLoaderProtocol(Protocol):
+    def load_stock_daily(self, *, symbol: str, start_date: str, end_date: str) -> pd.DataFrame: ...
+
+
+class _SectorFeatureRowProtocol(Protocol):
+    sector_count: int | float
+    sector_pct_change: float | None
+    sector_turnover_rate: float | None
+    industry_net_amount: float | None
+    industry_flow_balance_ratio: float | None
+    industry_net_amount_per_company: float | None
+    concept_net_amount: float | None
+    concept_flow_balance_ratio: float | None
+
+
 class _StyleFitShadowAdapterProtocol(Protocol):
     def load_current(self, *, runtime_dir: Path | None = None) -> dict[str, Any]:
         ...
@@ -164,7 +179,13 @@ class _SectorFeatureAdapterProtocol(Protocol):
     def build_summary_row(self, *, provider: object, as_of_yyyymmdd: str) -> dict[str, Any]:
         ...
 
-    def get_stock_sector_features(self, *, provider: object, symbol: str, as_of_date: str) -> object | None:
+    def get_stock_sector_features(
+        self,
+        *,
+        provider: object,
+        symbol: str,
+        as_of_date: str,
+    ) -> _SectorFeatureRowProtocol | None:
         ...
 
 
@@ -236,7 +257,13 @@ class _NullSectorFeatureAdapter:
     def build_summary_row(self, *, provider: object, as_of_yyyymmdd: str) -> dict[str, Any]:
         return {}
 
-    def get_stock_sector_features(self, *, provider: object, symbol: str, as_of_date: str) -> object | None:
+    def get_stock_sector_features(
+        self,
+        *,
+        provider: object,
+        symbol: str,
+        as_of_date: str,
+    ) -> _SectorFeatureRowProtocol | None:
         return None
 
 
@@ -266,11 +293,11 @@ class _NullStructureIntentAdapter:
 
 class _DefaultLGBMRankerRuntimeAdapters:
     def __init__(self) -> None:
-        self.style_fit_shadow = _NullStyleFitShadowAdapter()
-        self.sector_feature = _NullSectorFeatureAdapter()
-        self.market_env_daily_facts = _NullMarketEnvDailyFactsAdapter()
-        self.stock_behavior = _NullStockBehaviorAdapter()
-        self.structure_intent = _NullStructureIntentAdapter()
+        self.style_fit_shadow: _StyleFitShadowAdapterProtocol = _NullStyleFitShadowAdapter()
+        self.sector_feature: _SectorFeatureAdapterProtocol = _NullSectorFeatureAdapter()
+        self.market_env_daily_facts: _MarketEnvDailyFactsAdapterProtocol = _NullMarketEnvDailyFactsAdapter()
+        self.stock_behavior: _StockBehaviorAdapterProtocol = _NullStockBehaviorAdapter()
+        self.structure_intent: _StructureIntentAdapterProtocol = _NullStructureIntentAdapter()
 
 
 def create_default_lgbm_ranker_runtime_adapters() -> LGBMRankerRuntimeAdapters:
@@ -339,6 +366,8 @@ def _nanmean_or_nan(values: list[float]) -> float:
 
 
 def _clip01(value: float | int | None) -> float | None:
+    if value is None:
+        return None
     try:
         v = float(value)
     except LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS:
@@ -349,6 +378,8 @@ def _clip01(value: float | int | None) -> float | None:
 
 
 def _safe_float_or_none(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, int, float, np.integer, np.floating)):
+        return None
     try:
         v = float(value)
     except LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS:
@@ -356,6 +387,40 @@ def _safe_float_or_none(value: object) -> float | None:
     if not np.isfinite(v):
         return None
     return float(v)
+
+
+def _float_or_none(value: object) -> float | None:
+    return _safe_float_or_none(value)
+
+
+def _float_or_nan(value: object) -> float:
+    parsed = _safe_float_or_none(value)
+    return float(parsed) if parsed is not None else float("nan")
+
+
+def _is_stock_data_manager(value: object) -> TypeGuard[_StockDataManagerProtocol]:
+    return callable(getattr(value, "get_stock_data", None))
+
+
+def _dict_records_by_str_key(raw: object) -> dict[str, dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for key, value in raw.items():
+        if isinstance(value, dict):
+            out[str(key)] = dict(value)
+    return out
+
+
+def _dict_float_by_str_key(raw: object) -> dict[str, float]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for key, value in raw.items():
+        parsed = _safe_float_or_none(value)
+        if parsed is not None:
+            out[str(key)] = parsed
+    return out
 
 
 def _resolve_style_fit_formal_blend_weight(payload: dict[str, Any]) -> float:
@@ -482,7 +547,7 @@ def score_candidates_with_lgbm_ranker(
     diag["feature_set_lifecycle"] = str(feature_set_lifecycle.get("lifecycle") or "unknown")
     diag["feature_set_history_only"] = bool(feature_set_lifecycle.get("history_only"))
 
-    if data_manager is None or not callable(getattr(data_manager, "get_stock_data", None)):
+    if not _is_stock_data_manager(data_manager):
         return [], {"status": "error", "reason": "data_manager_unavailable", **diag}
 
     as_of_dt = parse_date_ymd(as_of_date)
@@ -564,7 +629,7 @@ def score_candidates_with_lgbm_ranker(
         if not df_f.empty and "ts_code" in df_f.columns:
             df_f = df_f.copy()
             df_f["ts_code"] = df_f["ts_code"].astype(str)
-            fund_map = df_f.set_index("ts_code", drop=True).to_dict(orient="index")
+            fund_map = _dict_records_by_str_key(df_f.set_index("ts_code", drop=True).to_dict(orient="index"))
 
         basic_dir = Path("trad_data") / "unified" / "raw" / "stock" / "basic"
         df_b, basic_diag = load_latest_stock_basic_snapshot(
@@ -597,7 +662,7 @@ def score_candidates_with_lgbm_ranker(
             if not df_m0.empty and "symbol" in df_m0.columns:
                 df_m0 = df_m0.copy()
                 df_m0["symbol"] = df_m0["symbol"].astype(str)
-                margin_today = df_m0.set_index("symbol", drop=True).to_dict(orient="index")
+                margin_today = _dict_records_by_str_key(df_m0.set_index("symbol", drop=True).to_dict(orient="index"))
 
             hist_days = _resolve_last_n_trading_days_yyyymmdd(n=6)
             for ymd in hist_days:
@@ -608,7 +673,9 @@ def score_candidates_with_lgbm_ranker(
                 df_m = df_m.copy()
                 df_m["symbol"] = df_m["symbol"].astype(str)
                 try:
-                    mb_map = df_m.set_index("symbol", drop=True)["margin_buy"].astype(float).to_dict()  # type: ignore[assignment]
+                    mb_map = _dict_float_by_str_key(
+                        df_m.set_index("symbol", drop=True)["margin_buy"].astype(float).to_dict()
+                    )
                 except LGBM_RANKER_FRAME_TO_DICT_EXCEPTIONS:
                     mb_map = {}
                 margin_buy_by_day[str(ymd)] = {str(k): float(v) for k, v in (mb_map or {}).items() if str(k).strip()}
@@ -622,7 +689,7 @@ def score_candidates_with_lgbm_ranker(
             if not pit_df.empty and "symbol" in pit_df.columns:
                 pit_df = pit_df.copy()
                 pit_df["symbol"] = pit_df["symbol"].astype(str)
-                fina_pit_map = pit_df.set_index("symbol", drop=True).to_dict(orient="index")  # type: ignore[assignment]
+                fina_pit_map = _dict_records_by_str_key(pit_df.set_index("symbol", drop=True).to_dict(orient="index"))
         except LGBM_RANKER_FINA_PIT_READONLY_EXCEPTIONS:
             fina_pit_map = {}
 
@@ -652,7 +719,7 @@ def score_candidates_with_lgbm_ranker(
     drop_reasons: dict[str, int] = {}
     raw_by_symbol: dict[str, pd.DataFrame | None] = {}
     structure_row_by_symbol: dict[str, dict[str, Any]] = {}
-    local_loader = None
+    local_loader: _LocalLoaderProtocol | None = None
     if uses_v6_base_sources:
         try:
             from trad_data.sources.local.local_loader import LocalLoader
@@ -742,8 +809,8 @@ def score_candidates_with_lgbm_ranker(
             as_of_date=as_of_date,
             fundamental_row=fr,
             industry_code=ind_code,
-            margin_balance=float(mr.get("margin_balance")) if mr else None,
-            circ_mv=float((fr or {}).get("circ_mv")) if fr else None,
+            margin_balance=_float_or_none(mr.get("margin_balance")) if mr else None,
+            circ_mv=_float_or_none((fr or {}).get("circ_mv")) if fr else None,
             margin_buy_hist=mb_hist if mb_hist else None,
             fina_indicator_row=fina_pit_map.get(str(sym)),
             sector_pct_change=sf.sector_pct_change if sf is not None else None,
@@ -814,7 +881,11 @@ def score_candidates_with_lgbm_ranker(
     }
     feature_df = pd.DataFrame(rows)
     feature_df["symbol"] = syms
-    feature_rows_by_symbol = {str(row.get("symbol") or ""): dict(row) for row in feature_df.to_dict(orient="records")}
+    feature_rows_by_symbol: dict[str, dict[str, Any]] = {
+        str(row.get("symbol") or ""): {str(key): value for key, value in row.items()}
+        for row in feature_df.to_dict(orient="records")
+        if isinstance(row, dict)
+    }
     style_fit_shadow_models = _load_current_supervised_style_fit_shadow(
         runtime_dir=Path("runtime_data"),
         runtime_adapters=adapters,
@@ -871,12 +942,11 @@ def score_candidates_with_lgbm_ranker(
         style_fit_prediction = style_fit_by_symbol.get(str(sym), {})
         style_fit_source = str(style_fit_prediction.get("score_source") or "")
         style_fit_score = _clip01(style_fit_prediction.get("score"))
-        can_blend = bool(
+        if (
             style_fit_blend_enabled
             and style_fit_source == "supervised_shadow_model"
             and style_fit_score is not None
-        )
-        if can_blend:
+        ):
             final_score = float(
                 ((1.0 - style_fit_blend_weight) * float(lgbm_percentile))
                 + (style_fit_blend_weight * float(style_fit_score))
@@ -924,9 +994,9 @@ def score_candidates_with_lgbm_ranker(
             row = feature_rows_by_symbol.get(str(sym), {})
             raw_lgbm_score = raw_score_by_symbol.get(str(sym), float("nan"))
             lgbm_percentile = lgbm_percentile_by_symbol.get(str(sym), 0.0)
-            crash = float(pd.to_numeric(row.get("crash_tail_ratio_20d"), errors="coerce")) if "crash_tail_ratio_20d" in row else float("nan")
-            amplitude = float(pd.to_numeric(row.get("amplitude_mean_20d"), errors="coerce")) if "amplitude_mean_20d" in row else float("nan")
-            skew = float(pd.to_numeric(row.get("return_skew_20d"), errors="coerce")) if "return_skew_20d" in row else float("nan")
+            crash = _float_or_nan(row.get("crash_tail_ratio_20d")) if "crash_tail_ratio_20d" in row else float("nan")
+            amplitude = _float_or_nan(row.get("amplitude_mean_20d")) if "amplitude_mean_20d" in row else float("nan")
+            skew = _float_or_nan(row.get("return_skew_20d")) if "return_skew_20d" in row else float("nan")
             downside_risk = _nanmean_or_nan(
                 [
                     crash if np.isfinite(crash) else np.nan,

@@ -2,6 +2,13 @@ import pandas as pd
 from loguru import logger
 
 
+def _numeric_rule(value: object, default: float) -> float:
+    """配置阈值只接受数值；异常配置沿用原内置默认值。"""
+    if isinstance(value, int | float):
+        return float(value)
+    return default
+
+
 class StockProfiler:
     """负责根据多维度因子，为单只股票生成动态画像。
     画像将以标签形式呈现，例如“高波动”、“趋势强”、“资金流入”等。
@@ -58,8 +65,10 @@ class StockProfiler:
             return profile
 
         latest_value = stock_data[indicator].iloc[-1]
-        high_threshold = stock_data[indicator].quantile(rule["high_threshold_q"])
-        low_threshold = stock_data[indicator].quantile(rule["low_threshold_q"])
+        high_threshold = stock_data[indicator].quantile(
+            _numeric_rule(rule["high_threshold_q"], 0.8)
+        )
+        low_threshold = stock_data[indicator].quantile(_numeric_rule(rule["low_threshold_q"], 0.2))
 
         if pd.notna(latest_value):
             if latest_value > high_threshold:

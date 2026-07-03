@@ -13,17 +13,48 @@
 4. 数据预处理和验证
 """
 
+import logging
 import os
 from collections.abc import Callable
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import pandas as pd
 
 from share.interfaces import IIndicatorCalculator
+from share.interfaces.i_cache_manager import ICacheManager
 
 # 全局实例变量（单例模式）
 
+class IndicatorBatchAdapter(Protocol):
+    def calculate_indicators(
+        self,
+        data: pd.DataFrame,
+        configs: object,
+        symbol: object | None = None,
+        use_cache: bool = True,
+    ) -> pd.DataFrame: ...
+
+    def add_basic_indicators(self, data: pd.DataFrame) -> pd.DataFrame: ...
+
+    def calculate_batch_indicators(self, **kwargs: object) -> dict[str, object]: ...
+
+
 class UnifiedDataManagerConfigMixin:
+    if TYPE_CHECKING:
+        _config: dict[str, Any]
+        logger: logging.Logger
+        base_path: str
+        cache_dir: str
+        data_cache_dir: str
+        data_loader: object | None
+        _technical_indicators: IndicatorBatchAdapter | None
+        _custom_indicators: dict[str, Callable[..., pd.Series]]
+        _initializing_loader: bool
+        config_manager: object | None
+        cache: ICacheManager
+
+        def _load_cache_metadata(self) -> None: ...
+
     def __init__(
         self,
         base_path: str | None = None,
@@ -145,9 +176,6 @@ class UnifiedDataManagerConfigMixin:
 
     def _initialize(
         self,
-        base_path: str | None = None,
-        cache_dir: str | None = None,
-        data_loader: object | None = None,
         **kwargs: object,
     ) -> None:
         """初始化增强数据管理器
@@ -159,10 +187,22 @@ class UnifiedDataManagerConfigMixin:
             **kwargs: 其他初始化参数
 
         """
-        self.base_path = base_path or self.get_config_value("base_path", "temp/unified_data_manager")
-        self.cache_dir = cache_dir or self.get_config_value(
+        base_path_arg = kwargs.get("base_path")
+        cache_dir_arg = kwargs.get("cache_dir")
+        data_loader = kwargs.get("data_loader")
+        base_path = base_path_arg if isinstance(base_path_arg, str) else None
+        cache_dir = cache_dir_arg if isinstance(cache_dir_arg, str) else None
+
+        configured_base_path = self.get_config_value("base_path", "temp/unified_data_manager")
+        configured_cache_dir = self.get_config_value(
             "cache_dir",
             "temp/cache/unified_data_manager",
+        )
+        self.base_path = base_path or (
+            configured_base_path if isinstance(configured_base_path, str) else "temp/unified_data_manager"
+        )
+        self.cache_dir = cache_dir or (
+            configured_cache_dir if isinstance(configured_cache_dir, str) else "temp/cache/unified_data_manager"
         )
 
         # 初始化数据加载器（回测功能）
@@ -265,11 +305,17 @@ class UnifiedDataManagerConfigMixin:
         """配置更新回调"""
         # 如果基础路径或缓存目录发生变化，重新初始化相关组件
         if "base_path" in config_updates:
-            self.base_path = config_updates["base_path"]
+            base_path = config_updates["base_path"]
+            if not isinstance(base_path, str):
+                raise ValueError("base_path 配置必须是字符串")
+            self.base_path = base_path
             self.logger.info("基础路径已更改 %s", self.base_path)
 
         if "cache_dir" in config_updates:
-            self.cache_dir = config_updates["cache_dir"]
+            cache_dir = config_updates["cache_dir"]
+            if not isinstance(cache_dir, str):
+                raise ValueError("cache_dir 配置必须是字符串")
+            self.cache_dir = cache_dir
             self.data_cache_dir = os.path.join(self.cache_dir, "backtest")
             os.makedirs(self.cache_dir, exist_ok=True)
             os.makedirs(self.data_cache_dir, exist_ok=True)
@@ -355,8 +401,16 @@ class UnifiedDataManagerConfigMixin:
                 ) -> pd.DataFrame:
                     _ = symbol
                     _ = use_cache
-                    if self._calculator and hasattr(self._calculator, "calculate_indicators"):
-                        return self._calculator.calculate_indicators(data, configs)
+                    if isinstance(self._calculator, IIndicatorCalculator):
+                        input_data: dict[str, Any] = {"data": data}
+                        params = configs if isinstance(configs, dict) else {}
+                        result = self._calculator.batch_calculate(
+                            indicators=list(params.keys()),
+                            data=input_data,
+                            params=cast(dict[str, dict[str, Any]], params),
+                        )
+                        result_data = result.get("data")
+                        return result_data if isinstance(result_data, pd.DataFrame) else data
                     return data
 
                 def add_basic_indicators(self, data: pd.DataFrame) -> pd.DataFrame:
@@ -370,7 +424,7 @@ class UnifiedDataManagerConfigMixin:
                 def calculate_batch_indicators(self, **kwargs: object) -> dict[str, object]:
                     data = kwargs.get("data")
                     configs = kwargs.get("configs") or {}
-                    if data is None:
+                    if not isinstance(data, pd.DataFrame):
                         return {}
                     result = self.calculate_indicators(data, configs)
                     return {"data": result}
@@ -407,11 +461,11 @@ class UnifiedDataManagerConfigMixin:
             self._technical_indicators = DummyIndicators()
 
     @property
-    def technical_indicators(self) -> object:
+    def technical_indicators(self) -> IndicatorBatchAdapter:
         """技术指标管理器属性- 延迟加载"""
         if self._technical_indicators is None:
             self._init_technical_indicators()
-        return self._technical_indicators
+        return cast(IndicatorBatchAdapter, self._technical_indicators)
 
     def _initialize_impl(self) -> None:
         """具体初始化实现"""

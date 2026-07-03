@@ -10,13 +10,14 @@ from dataclasses import dataclass
 
 import pytest
 
+from share.tasks.task_scheduler import TaskContext
 from zservices.jobs.data_update_scheduler.scheduler_core_mixin import DataUpdateSchedulerCoreMixin
 from zservices.jobs.data_update_scheduler.scheduler_handlers_mixin import DataUpdateSchedulerHandlersMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 
 
-class _CoreScheduler(DataUpdateSchedulerCoreMixin, DataUpdateSchedulerHandlersMixin):
+class _CoreScheduler(DataUpdateSchedulerCoreMixin):
     def _init_executor(self, max_workers: int):  # noqa: ARG002
         class _Exec:
             def submit(self, *args, **kwargs):  # noqa: ARG002
@@ -33,9 +34,13 @@ class _CoreScheduler(DataUpdateSchedulerCoreMixin, DataUpdateSchedulerHandlersMi
 def test_scheduler_initialize_runs_snapshot_reconcile(monkeypatch) -> None:
     called: list[dict[str, str | None]] = []
 
+    def _ensure_snapshot_ready(**kwargs) -> dict[str, str]:
+        called.append(dict(kwargs))
+        return {"status": "ready"}
+
     monkeypatch.setattr(
         "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
-        lambda **kwargs: called.append(dict(kwargs)) or {"status": "ready"},
+        _ensure_snapshot_ready,
     )
 
     class _Bg:
@@ -127,13 +132,22 @@ class _DummyStatusMgr:
         return {"failed_types": 0}
 
 
-class _Ctx:
-    metadata = {"trace_id": "snapshot_hook_test"}
+def _task_context() -> TaskContext:
+    return TaskContext(task_id="snapshot_hook_test", metadata={"trace_id": "snapshot_hook_test"})
 
 
 def test_stock_price_handler_syncs_snapshot_after_success(monkeypatch) -> None:
     called: list[dict[str, str]] = []
     index_called: list[dict[str, str]] = []
+
+    def _ensure_snapshot_ready(**kwargs) -> dict[str, str]:
+        called.append(dict(kwargs))
+        return {"status": "ready_after_refresh"}
+
+    def _refresh_asset_index(self, task, today: str) -> None:  # noqa: ANN001, ARG001
+        index_called.append({"today": today})
+        task.metadata.update({"trad_data_asset_index_refresh": {"status": "ok", "upserted_count": 2}})
+
     monkeypatch.setattr("zservices.data.data_download_web_service.DataDownloadWebService", _DummyWebSvc)
     monkeypatch.setattr(
         "zservices.data.download_status_manager.DownloadStatusManager",
@@ -142,7 +156,7 @@ def test_stock_price_handler_syncs_snapshot_after_success(monkeypatch) -> None:
     )
     monkeypatch.setattr(
         "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
-        lambda **kwargs: called.append(dict(kwargs)) or {"status": "ready_after_refresh"},
+        _ensure_snapshot_ready,
     )
     monkeypatch.setattr(
         "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
@@ -155,9 +169,7 @@ def test_stock_price_handler_syncs_snapshot_after_success(monkeypatch) -> None:
     monkeypatch.setattr(
         DataUpdateSchedulerHandlersMixin,
         "_refresh_trad_data_asset_index_after_stock_price_update",
-        lambda self, task, today: index_called.append({"today": today}) or task.metadata.update(
-            {"trad_data_asset_index_refresh": {"status": "ok", "upserted_count": 2}}
-        ),
+        _refresh_asset_index,
     )
 
     task = DataUpdateTask(
@@ -166,7 +178,7 @@ def test_stock_price_handler_syncs_snapshot_after_success(monkeypatch) -> None:
         priority=TaskPriority.NORMAL,
         metadata={"download_mode": "daily", "date": "2026-03-23"},
     )
-    DataUpdateSchedulerHandlersMixin()._handle_stock_price_update(task, _Ctx())
+    DataUpdateSchedulerHandlersMixin()._handle_stock_price_update(task, _task_context())
 
     assert called
     assert called[0]["refresh_reason"] == "post_stock_price_update"
@@ -227,7 +239,7 @@ def test_stock_price_handler_snapshot_stale_is_non_blocking_after_core_success(m
         metadata={"download_mode": "daily", "date": "2026-03-23"},
     )
 
-    DataUpdateSchedulerHandlersMixin()._handle_stock_price_update(task, _Ctx())
+    DataUpdateSchedulerHandlersMixin()._handle_stock_price_update(task, _task_context())
     sync_meta = task.metadata.get("trad_data_snapshot_sync") or {}
     assert str(sync_meta.get("status") or "") == "stale_after_refresh"
     assert sync_meta.get("non_blocking_for_downstream") is True
@@ -237,10 +249,15 @@ def test_stock_price_handler_snapshot_stale_is_non_blocking_after_core_success(m
 
 def test_trading_calendar_handler_syncs_snapshot_after_success(monkeypatch) -> None:
     called: list[dict[str, str | None]] = []
+
+    def _ensure_snapshot_ready(**kwargs) -> dict[str, str]:
+        called.append(dict(kwargs))
+        return {"status": "ready_after_refresh"}
+
     monkeypatch.setattr("zservices.data.data_download_web_service.DataDownloadWebService", _DummyWebSvc)
     monkeypatch.setattr(
         "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
-        lambda **kwargs: called.append(dict(kwargs)) or {"status": "ready_after_refresh"},
+        _ensure_snapshot_ready,
     )
 
     task = DataUpdateTask(
@@ -249,7 +266,7 @@ def test_trading_calendar_handler_syncs_snapshot_after_success(monkeypatch) -> N
         priority=TaskPriority.NORMAL,
         metadata={},
     )
-    DataUpdateSchedulerHandlersMixin()._handle_trading_calendar_update(task, _Ctx())
+    DataUpdateSchedulerHandlersMixin()._handle_trading_calendar_update(task, _task_context())
 
     assert called
     assert called[0]["refresh_reason"] == "post_trading_calendar_update"
@@ -272,4 +289,4 @@ def test_trading_calendar_handler_fails_when_snapshot_still_stale(monkeypatch) -
     )
 
     with pytest.raises(RuntimeError, match="trad_data snapshot not ready after trading calendar update"):
-        DataUpdateSchedulerHandlersMixin()._handle_trading_calendar_update(task, _Ctx())
+        DataUpdateSchedulerHandlersMixin()._handle_trading_calendar_update(task, _task_context())

@@ -6,16 +6,31 @@
 
 import json
 import os
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 import pandas as pd
 
-from share.interfaces import IDataManager, IIndicatorCalculator
+from share.interfaces import IDataManager
 from zinfra.logging import get_logger
 
 from .technical_indicator_calculator import TechnicalIndicatorCalculator
 
 logger = get_logger(__name__)
+
+
+@runtime_checkable
+class _ProviderIndicatorCalculator(Protocol):
+    def set_data_manager(self, data_manager: IDataManager) -> None: ...
+
+    def calculate_multiple_indicators(
+        self,
+        data: pd.DataFrame,
+        configs: list[dict[str, Any]],
+    ) -> dict[str, pd.DataFrame]: ...
+
+    def get_available_indicators(self) -> list[str]: ...
+
+    def validate_indicator_config(self, config: dict[str, Any]) -> bool: ...
 
 
 class IndicatorProvider:
@@ -30,7 +45,7 @@ class IndicatorProvider:
 
     def __init__(
         self,
-        calculator: IIndicatorCalculator | None = None,
+        calculator: object | None = None,
         config_dir: str = "config/indicators",
     ) -> None:
         """初始化指标提供器
@@ -40,7 +55,11 @@ class IndicatorProvider:
             config_dir: 指标配置文件目录
 
         """
-        self._calculator = calculator or TechnicalIndicatorCalculator()
+        self._calculator: _ProviderIndicatorCalculator = (
+            calculator
+            if isinstance(calculator, _ProviderIndicatorCalculator)
+            else TechnicalIndicatorCalculator()
+        )
         self.config_dir = config_dir
         self._presets: dict[str, list[dict[str, Any]]] = {}
         self._load_presets()
@@ -49,7 +68,7 @@ class IndicatorProvider:
         os.makedirs(self.config_dir, exist_ok=True)
 
     @property
-    def calculator(self) -> IIndicatorCalculator:
+    def calculator(self) -> _ProviderIndicatorCalculator:
         """获取技术指标计算器"""
         return self._calculator
 

@@ -7,11 +7,12 @@
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 import pandas as pd
 
 from share.types import DataType
+from zinfra.persistence.unified_data_manager_config_mixin import IndicatorBatchAdapter
 
 # 全局实例变量（单例模式）
 
@@ -35,18 +36,42 @@ _FUND_DATA_EXPECTED_KEYS: tuple[str, ...] = (
 )
 
 
+@runtime_checkable
+class _FundDataLoaderLike(Protocol):
+    def get_fund_data(self, **kwargs: object) -> object: ...
+
+
 class UnifiedDataManagerLoadFundIndexMixin:
     if TYPE_CHECKING:
         base_path: str
-        data_loader: Any
+        data_loader: object | None
         logger: Any
-        technical_indicators: Any
 
-        def _load_from_source(self, *args: object, **kwargs: object) -> object: ...
+        @property
+        def technical_indicators(self) -> IndicatorBatchAdapter: ...
+
+        def _load_from_source(
+            self,
+            symbol: str,
+            start_date: str | None = ...,
+            end_date: str | None = ...,
+            data_type: str = ...,
+            **kwargs: object,
+        ) -> pd.DataFrame | None: ...
         def _get_cache(self, key: str) -> object | None: ...
         def _set_cache(self, key: str, data: object) -> None: ...
-        def _create_tushare_loader(self) -> object: ...
-        def _preprocess_data(self, data: object) -> object: ...
+        def _create_tushare_loader(self) -> object | None: ...
+        def _preprocess_data(self, data: pd.DataFrame) -> pd.DataFrame: ...
+
+    @staticmethod
+    def _as_dataframe(data: object) -> pd.DataFrame | None:
+        return data if isinstance(data, pd.DataFrame) else None
+
+    @staticmethod
+    def _as_fund_data(data: object) -> dict[str, Any] | None:
+        if not isinstance(data, dict):
+            return None
+        return {str(key): value for key, value in data.items()}
 
     def load_fund_data(
         self,
@@ -71,17 +96,18 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 end_date=end_date,
                 data_type="fund",
             )
-            if data is None or data.empty:
+            data_frame = self._as_dataframe(data)
+            if data_frame is None or data_frame.empty:
                 # 兼容旧逻辑：当 _load_from_source 不可用/不可返回 DataFrame 时回退
                 from zinfra.persistence.unified_data_manager import (
                     FundDataLoader as LegacyFundDataLoader,
                 )
 
-                loader = LegacyFundDataLoader(self)
-                data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
-            if data is None or data.empty:
+                loader = LegacyFundDataLoader(cast(Any, self))
+                data_frame = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
+            if data_frame is None or data_frame.empty:
                 return None
-            return data
+            return data_frame
 
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error("加载资金数据失败 %s: %s", symbol, e)
@@ -150,13 +176,13 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 cached_data = self._get_cache(cache_key)
                 if cached_data is not None:
                     self.logger.debug("从缓存获取资金数据 %s", symbol)
-                    return cached_data
+                    return self._as_fund_data(cached_data)
 
             # 直接使用Tushare加载器获取资金数据
             try:
                 # 使用统一的配置访问方法
                 tushare_loader = self._create_tushare_loader()
-                if not tushare_loader:
+                if not isinstance(tushare_loader, _FundDataLoaderLike):
                     self.logger.error("无法创建 Tushare 加载器")
                     return None
 
@@ -177,9 +203,10 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 return None
 
             # 数据质量检查
-            if isinstance(fund_data, dict):
+            fund_data_map = self._as_fund_data(fund_data)
+            if fund_data_map is not None:
                 # 检查是否包含预期的数据类型（使用TushareLoader实际返回的键名）
-                available_keys = self._get_available_fund_data_keys(fund_data)
+                available_keys = self._get_available_fund_data_keys(fund_data_map)
 
                 if not available_keys:
                     self.logger.warning("资金数据为空或格式不正确: %s", symbol)
@@ -189,7 +216,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
 
                 # 打印数据摘要信息用于调试
                 for key in available_keys:
-                    df = fund_data[key]
+                    df = fund_data_map[key]
                     if isinstance(df, pd.DataFrame) and not df.empty:
                         self.logger.info("%s数据: %s行 %s列", key, len(df), len(df.columns))
                     else:
@@ -197,9 +224,9 @@ class UnifiedDataManagerLoadFundIndexMixin:
 
             # 缓存数据
             if use_cache:
-                self._set_cache(cache_key, fund_data)
+                self._set_cache(cache_key, fund_data_map)
 
-            return fund_data
+            return fund_data_map
 
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error("获取资金数据失败 %s: %s", symbol, e)
@@ -354,36 +381,39 @@ class UnifiedDataManagerLoadFundIndexMixin:
             except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
                 data = None
 
-            if data is None or getattr(data, "empty", False):
+            data_frame = self._as_dataframe(data)
+            if data_frame is None or data_frame.empty:
                 data = self._load_from_source(
                     symbol=symbol,
                     start_date=start_date,
                     end_date=end_date,
                     data_type="index",
                 )
+                data_frame = self._as_dataframe(data)
 
-            if data is None or data.empty:
+            if data_frame is None or data_frame.empty:
                 self.logger.warning("指数数据为空, 跳过保存: %s", symbol)
                 return None
 
             # 数据预处理
-            data = self._preprocess_data(data)
+            preprocessed = self._preprocess_data(data_frame)
+            data_frame = preprocessed if isinstance(preprocessed, pd.DataFrame) else data_frame
 
             # 添加技术指标
             if with_indicators:
                 if indicator_configs:
                     # 使用指定的指标配置
-                    data = self.technical_indicators.calculate_indicators(
-                        data,
+                    data_frame = self.technical_indicators.calculate_indicators(
+                        data_frame,
                         indicator_configs,
                         symbol,
                         use_cache and not force_refresh,
                     )
                 else:
                     # 添加基础指标
-                    data = self.technical_indicators.add_basic_indicators(data)
+                    data_frame = self.technical_indicators.add_basic_indicators(data_frame)
 
-            return data
+            return data_frame
 
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error("加载指数数据失败 %s: %s", symbol, e)
@@ -660,9 +690,9 @@ class UnifiedDataManagerLoadFundIndexMixin:
 
         if not parts:
             return pd.DataFrame()
-        out = pd.concat(parts, ignore_index=True, copy=False)
-        if ts_code:
-            out = out[out.get("ts_code") == ts_code] if "ts_code" in out.columns else out
+        out = pd.concat(parts, ignore_index=True)
+        if ts_code and "ts_code" in out.columns:
+            out = out[out["ts_code"] == ts_code]
         return out.reset_index(drop=True)
 
     def _load_sector_date_based_snapshots(
@@ -718,9 +748,9 @@ class UnifiedDataManagerLoadFundIndexMixin:
 
         if not parts:
             return pd.DataFrame()
-        out = pd.concat(parts, ignore_index=True, copy=False)
-        if ts_code:
-            out = out[out.get("ts_code") == ts_code] if "ts_code" in out.columns else out
+        out = pd.concat(parts, ignore_index=True)
+        if ts_code and "ts_code" in out.columns:
+            out = out[out["ts_code"] == ts_code]
         return out.reset_index(drop=True)
 
     def load_sector_moneyflow_ind(

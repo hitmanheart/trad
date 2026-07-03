@@ -131,7 +131,8 @@ def test_generate_trading_policy_tuning_report_can_override_window_end(tmp_path,
     )
     assert out.get("status") == "ok"
     assert out.get("window_end") == "2026-01-02"
-    inp = out.get("inputs") if isinstance(out.get("inputs"), dict) else {}
+    raw_inputs = out.get("inputs")
+    inp = raw_inputs if isinstance(raw_inputs, dict) else {}
     assert inp.get("window_end") == "2026-01-02"
 
 

@@ -10,7 +10,7 @@ class BaseNewsLoader(ABC):
         self,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs,
+        **kwargs: Any,
     ) -> list[dict[str, Any]]:
         """获取最新的新闻数据。
 

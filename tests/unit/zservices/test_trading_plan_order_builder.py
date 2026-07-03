@@ -8,6 +8,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (str, int, float)):
+        return int(value)
+    return 0
+
+
+def _float_or_zero(value: object) -> float:
+    if isinstance(value, (str, int, float)):
+        return float(value)
+    return 0.0
+
 
 def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
@@ -277,11 +297,11 @@ def test_order_builder_caps_buys_by_seat_budget(monkeypatch) -> None:
 
     total_buy_value = sum(float(row.get("value") or 0.0) for row in orders if str(row.get("action") or "") == "buy")
     assert total_buy_value <= 5000.0 + 1e-9
-    guard = diag.get("seat_budget_guard") if isinstance(diag.get("seat_budget_guard"), dict) else {}
+    guard = _mapping_or_empty(diag.get("seat_budget_guard"))
     assert guard.get("enabled") is True
     assert str(guard.get("constraint_role") or "") == "execution_constraint_input"
     assert str(guard.get("consumer") or "") == "order_builder"
-    assert int(diag.get("seat_budget_buy_qty_adjusted_count") or 0) >= 1
+    assert _int_or_zero(diag.get("seat_budget_buy_qty_adjusted_count")) >= 1
 
 
 def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch) -> None:
@@ -324,9 +344,9 @@ def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch) -
     actions = [str(row.get("action") or "") for row in orders]
     assert "sell" in actions
     assert "buy" in actions
-    guard = diag.get("seat_budget_guard") if isinstance(diag.get("seat_budget_guard"), dict) else {}
-    remaining = guard.get("remaining_by_seat") if isinstance(guard.get("remaining_by_seat"), dict) else {}
-    assert float(remaining.get("stable") or 0.0) >= 0.0
+    guard = _mapping_or_empty(diag.get("seat_budget_guard"))
+    remaining = _mapping_or_empty(guard.get("remaining_by_seat"))
+    assert _float_or_zero(remaining.get("stable")) >= 0.0
 
 
 def test_order_builder_sell_proceeds_first_cover_negative_seat_cash(monkeypatch) -> None:
@@ -370,9 +390,9 @@ def test_order_builder_sell_proceeds_first_cover_negative_seat_cash(monkeypatch)
     actions = [str(row.get("action") or "") for row in orders]
     assert "sell" in actions
     assert "buy" not in actions
-    guard = diag.get("seat_budget_guard") if isinstance(diag.get("seat_budget_guard"), dict) else {}
-    offsets = guard.get("negative_cash_offset_by_seat") if isinstance(guard.get("negative_cash_offset_by_seat"), dict) else {}
-    assert float(offsets.get("stable") or 0.0) > 0.0
+    guard = _mapping_or_empty(diag.get("seat_budget_guard"))
+    offsets = _mapping_or_empty(guard.get("negative_cash_offset_by_seat"))
+    assert _float_or_zero(offsets.get("stable")) > 0.0
 
 
 def test_order_builder_does_not_auto_sell_unmentioned_holdings(monkeypatch) -> None:
@@ -407,8 +427,8 @@ def test_order_builder_does_not_auto_sell_unmentioned_holdings(monkeypatch) -> N
 
     assert all(row.get("symbol") != "000001.SZ" for row in orders)
     assert all(str(row.get("action") or "") != "sell" for row in orders)
-    assert int(diag.get("auto_sell_added") or 0) == 0
-    assert int(diag.get("auto_sell_skipped_unmentioned_holdings") or 0) == 1
+    assert _int_or_zero(diag.get("auto_sell_added")) == 0
+    assert _int_or_zero(diag.get("auto_sell_skipped_unmentioned_holdings")) == 1
     assert diag.get("auto_sell_unmentioned_holdings_policy") == "disabled_requires_explicit_sell_signal"
 
 
@@ -452,14 +472,15 @@ def test_order_builder_formal_default_rebalance_scheduler_uses_static_urgency_v1
         enable_rebalance=True,
     )
 
-    sched = diag.get("rebalance_scheduler") if isinstance(diag.get("rebalance_scheduler"), dict) else {}
-    row = (sched.get("per_symbol") or {}).get("000001.SZ") if isinstance(sched.get("per_symbol"), dict) else {}
+    sched = _mapping_or_empty(diag.get("rebalance_scheduler"))
+    per_symbol = _mapping_or_empty(sched.get("per_symbol"))
+    row = _mapping_or_empty(per_symbol.get("000001.SZ"))
 
     assert sched.get("mode_requested") == "static_urgency_v1"
     assert sched.get("mode_effective") == "static_urgency_v1"
     assert sched.get("apply_mode_effective") == "enforce"
     assert row.get("local_urgency_source") == "static_urgency_v1_baseline"
-    assert abs(float(row.get("scheduled_target_today") or 0.0) - 0.1) < 1e-9
+    assert abs(_float_or_zero(row.get("scheduled_target_today")) - 0.1) < 1e-9
     assert len(orders) == 1
     assert orders[0]["symbol"] == "000001.SZ"
     assert orders[0]["action"] == "buy"
@@ -515,10 +536,10 @@ def test_order_builder_allows_sell_but_blocks_buy_under_risk_sell_only(monkeypat
 
     actions = [str(row.get("action") or "") for row in orders]
     assert actions == ["sell"]
-    permissions = diag.get("risk_trade_permissions") if isinstance(diag.get("risk_trade_permissions"), dict) else {}
+    permissions = _mapping_or_empty(diag.get("risk_trade_permissions"))
     assert permissions.get("permission_mode") == "sell_only"
-    assert int(diag.get("risk_permission_buy_blocked_count") or 0) >= 1
-    assert int(diag.get("risk_permission_sell_blocked_count") or 0) == 0
+    assert _int_or_zero(diag.get("risk_permission_buy_blocked_count")) >= 1
+    assert _int_or_zero(diag.get("risk_permission_sell_blocked_count")) == 0
 
 
 def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_has_budget(monkeypatch) -> None:
@@ -563,7 +584,7 @@ def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_ha
 
     buys = [row for row in orders if str(row.get("action") or "") == "buy"]
     assert buys == []
-    assert int(diag.get("seat_budget_buy_qty_blocked_count") or 0) == 1
+    assert _int_or_zero(diag.get("seat_budget_buy_qty_blocked_count")) == 1
     assert "seat_budget_signal_fallback_count" not in diag
     assert "seat_budget_signal_fallback_preview" not in diag
 

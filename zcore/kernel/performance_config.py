@@ -231,15 +231,16 @@ class PerformanceMonitor:
     def get_performance_summary(self) -> dict[str, Any]:
         """获取性能摘要"""
         with self._lock:
-            summary = {
+            metrics_summary: dict[str, dict[str, float | int]] = {}
+            summary: dict[str, Any] = {
                 "total_metrics": len(self.metrics),
                 "slow_tests_count": len(self.slow_tests),
-                "metrics_summary": {},
+                "metrics_summary": metrics_summary,
             }
 
             for metric_name, values in self.metrics.items():
                 if values:
-                    summary["metrics_summary"][metric_name] = {
+                    metrics_summary[metric_name] = {
                         "count": len(values),
                         "avg_seconds": sum(values) / len(values),
                         "min_seconds": min(values),

@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 
+from share.interfaces import IMarketEnvJudge
 from strategies.stock_selector import StockSelector
 
 
@@ -31,6 +32,10 @@ class _StubMarketJudge:
         return _Result()
 
 
+def _market_judge() -> IMarketEnvJudge:
+    return cast(IMarketEnvJudge, _StubMarketJudge())
+
+
 def _make_market_data() -> pd.DataFrame:
     return pd.DataFrame(
         [
@@ -42,7 +47,7 @@ def _make_market_data() -> pd.DataFrame:
 
 
 def test_opportunistic_lane_zero_behavior_undervaluation_bonus(monkeypatch) -> None:
-    selector = StockSelector({}, market_judge=_StubMarketJudge())
+    selector = StockSelector({}, market_judge=_market_judge())
     selector.set_stock_pool(["AAA", "BBB", "CCC"])
     selector.set_as_of_date("2026-05-20")
 
@@ -101,7 +106,7 @@ def test_opportunistic_lane_zero_behavior_undervaluation_bonus(monkeypatch) -> N
 
 
 def test_opportunistic_lane_zero_behavior_daily_basic_diagnostics(monkeypatch) -> None:
-    selector = StockSelector({}, market_judge=_StubMarketJudge())
+    selector = StockSelector({}, market_judge=_market_judge())
     selector.set_stock_pool(["AAA", "BBB"])
     selector.set_as_of_date("2026-05-20")
 
@@ -149,7 +154,7 @@ def test_opportunistic_lane_zero_behavior_daily_basic_diagnostics(monkeypatch) -
 
 
 def test_opportunistic_lane_zero_behavior_skips_bad_symbol(monkeypatch) -> None:
-    selector = StockSelector({}, market_judge=_StubMarketJudge())
+    selector = StockSelector({}, market_judge=_market_judge())
     selector.set_stock_pool(["AAA", "BBB", "CCC"])
     selector.set_as_of_date("2026-05-20")
 

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import pandas as pd
 import streamlit as st
@@ -30,16 +30,20 @@ def _text(value: object, *, default: str = "N/A") -> str:
 
 def _float_text(value: object, *, digits: int = 2) -> str:
     try:
-        return f"{float(value):.{digits}f}"
+        if isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return f"{float(value):.{digits}f}"
     except (TypeError, ValueError, OverflowError):
-        return "N/A"
+        pass
+    return "N/A"
 
 
 def _pct_text(value: object) -> str:
     try:
-        return f"{float(value) * 100:.1f}%"
+        if isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return f"{float(value) * 100:.1f}%"
     except (TypeError, ValueError, OverflowError):
-        return "N/A"
+        pass
+    return "N/A"
 
 
 def _yes_no_text(value: object) -> str:
@@ -52,7 +56,8 @@ def _humanize_mode(value: object) -> str:
 
 
 def build_structure_score_rows(summary: dict[str, Any]) -> list[dict[str, Any]]:
-    score_rows = summary.get("score_rows") if isinstance(summary.get("score_rows"), dict) else {}
+    score_rows_raw = summary.get("score_rows")
+    score_rows: dict[str, Any] = score_rows_raw if isinstance(score_rows_raw, dict) else {}
     rows: list[dict[str, Any]] = []
     for score_key in (
         "pullback_quality",
@@ -60,7 +65,8 @@ def build_structure_score_rows(summary: dict[str, Any]) -> list[dict[str, Any]]:
         "startup_strength",
         "breakdown_risk_score",
     ):
-        row = score_rows.get(score_key) if isinstance(score_rows.get(score_key), dict) else {}
+        row_raw = score_rows.get(score_key)
+        row: dict[str, Any] = row_raw if isinstance(row_raw, dict) else {}
         rows.append(
             {
                 "中文名": str(SCORE_NAME_MAP.get(score_key) or score_key),

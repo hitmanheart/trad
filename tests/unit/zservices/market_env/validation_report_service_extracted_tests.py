@@ -52,6 +52,7 @@ from zservices.market_env.validation_report_low_volatility import (
 from zservices.market_env.validation_report_multi_index_axis import (
     _build_confidence_improvement_feasibility_review,
     _build_direction_axis_shadow_candidate_review,
+    write_market_env_boundary_candidate_pointer_artifact,
 )
 from zservices.market_env.validation_report_multi_index_axis_contract_helpers import (
     _build_location_axis_rl_observation_contract_precheck_review,
@@ -75,8 +76,23 @@ from zservices.market_env.validation_report_service import ValidationConfig
 from zservices.market_env.validation_report_utils import _load_index_daily_frame
 
 
+def _dict_or_empty(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _required_float(value: object) -> float:
+    assert isinstance(value, (int, float, str))
+    return float(value)
+
+
 def _assert_no_team_gate_or_position_signal(review: dict[str, object]) -> None:
-    assert "team_gate_or_position_sizing_signal" in (review.get("must_not_read_as") or [])
+    assert "team_gate_or_position_sizing_signal" in _list_or_empty(
+        review.get("must_not_read_as")
+    )
 
 
 def test_retired_validation_report_zero_consumer_helpers_stay_removed() -> None:
@@ -129,16 +145,20 @@ def test_low_volatility_shadow_candidate_daily_rows_classifies_three_readonly_la
     assert review.get("formal_latest_written") is False
     assert review.get("classification_uses_future_data") is False
     assert review.get("row_count_total") == 6
-    distribution = review.get("candidate_label_distribution") or {}
+    distribution = _dict_or_empty(review.get("candidate_label_distribution"))
     assert distribution.get("true_low_volatility_readonly_candidate") == 2
     assert distribution.get("low_volatility_trend_context_readonly_candidate") == 2
     assert distribution.get("low_volatility_boundary_uncertain_readonly_candidate") == 2
-    first_row = (review.get("rows") or [])[0]
+    rows = _list_or_empty(review.get("rows"))
+    assert rows
+    first_row = _dict_or_empty(rows[0])
     assert first_row.get("classification_uses_future_data") is False
     assert "current_market_environment_compatibility_alias_of" not in first_row
     assert "current_market_environment" not in first_row
     assert "future_20d_return_validation_only" in first_row
-    assert "formal_latest_history_manifest_written" in (review.get("must_not_read_as") or [])
+    assert "formal_latest_history_manifest_written" in _list_or_empty(
+        review.get("must_not_read_as")
+    )
 
 
 def test_low_volatility_shadow_candidate_history_validation_summarizes_windows() -> None:
@@ -151,16 +171,20 @@ def test_low_volatility_shadow_candidate_history_validation_summarizes_windows()
     assert review.get("formal_latest_written") is False
     assert review.get("classification_uses_future_data") is False
     assert review.get("source_row_count_total") == 3
-    full_window = (review.get("windows") or [])[0]
+    windows = _list_or_empty(review.get("windows"))
+    assert windows
+    full_window = _dict_or_empty(windows[0])
     assert full_window.get("window_id") == "full_available_history"
     assert full_window.get("sample_count") == 3
     assert isinstance(full_window.get("candidate_metrics"), list)
-    delta = review.get("candidate_label_delta_summary") or {}
+    delta = _dict_or_empty(review.get("candidate_label_delta_summary"))
     assert delta.get("true_vs_boundary_future_20d_return_mean_delta") == 0.05
     assert delta.get("true_vs_boundary_future_20d_max_drawdown_mean_delta") == 0.039999999999999994
-    verdict = review.get("validation_verdict") or {}
+    verdict = _dict_or_empty(review.get("validation_verdict"))
     assert verdict.get("ready_for_formal_promotion") is False
-    assert "formal_latest_history_manifest_written" in (review.get("must_not_read_as") or [])
+    assert "formal_latest_history_manifest_written" in _list_or_empty(
+        review.get("must_not_read_as")
+    )
 
 
 def test_low_volatility_shadow_candidate_research_artifact_writes_tmp_only(tmp_path: Path) -> None:
@@ -409,8 +433,6 @@ def test_write_market_env_boundary_candidate_pointer_artifact_is_tmp_only(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    import zservices.market_env.validation_report_service as svc
-
     monkeypatch.chdir(tmp_path)
     _prepare_low_confidence_boundary_candidate_pointer(
         tmp_path,
@@ -419,7 +441,7 @@ def test_write_market_env_boundary_candidate_pointer_artifact_is_tmp_only(
     formal_pointer = tmp_path / "runtime_data" / "market_env_daily_facts_last.json"
     formal_before = formal_pointer.read_text(encoding="utf-8")
 
-    payload = svc.write_market_env_boundary_candidate_pointer_artifact(
+    payload = write_market_env_boundary_candidate_pointer_artifact(
         candidate_id="exclude_medium_low_confidence_boundary_from_resampling",
         output_root=tmp_path / "runtime_data" / "tmp",
     )
@@ -442,15 +464,13 @@ def test_write_market_env_boundary_candidate_pointer_narrows_downward_split_rows
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    import zservices.market_env.validation_report_service as svc
-
     monkeypatch.chdir(tmp_path)
     _prepare_low_confidence_boundary_candidate_pointer(
         tmp_path,
         keep_single_narrowable_row=True,
     )
 
-    payload = svc.write_market_env_boundary_candidate_pointer_artifact(
+    payload = write_market_env_boundary_candidate_pointer_artifact(
         candidate_id="split_downward_trend_boundary_before_weighting",
         output_root=tmp_path / "runtime_data" / "tmp",
     )
@@ -804,9 +824,18 @@ def test_low_volatility_downtrend_boundary_shadow_replay_summarizes_candidate_ri
         )
         == 2
     )
-    delta = review.get("delta_summary") or {}
-    assert abs(float(delta.get("downtrend_minus_neutral_future_20d_return_mean_delta")) + 0.07) < 1e-9
-    assert abs(float(delta.get("downtrend_minus_neutral_future_20d_max_drawdown_mean_delta")) + 0.05) < 1e-9
+    delta = _dict_or_empty(review.get("delta_summary"))
+    assert (
+        abs(_required_float(delta.get("downtrend_minus_neutral_future_20d_return_mean_delta")) + 0.07)
+        < 1e-9
+    )
+    assert (
+        abs(
+            _required_float(delta.get("downtrend_minus_neutral_future_20d_max_drawdown_mean_delta"))
+            + 0.05
+        )
+        < 1e-9
+    )
     assert review.get("classification_uses_future_data") is False
     _assert_no_team_gate_or_position_signal(review)
 

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
@@ -21,6 +22,9 @@ class _PathManagerStub:
         self._root = root
 
     def get_trad_data_dir(self) -> Path:
+        return self._root / "trad_data"
+
+    def get_trad_data_root(self) -> Path:
         return self._root / "trad_data"
 
     def get_runtime_dir(self) -> Path:
@@ -340,7 +344,9 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
     prev_meta = shadow_train_captured["previous_registry_metadata"]
     assert isinstance(prev_meta, dict)
     assert prev_meta["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
-    assert captured_auto_promote["manifest"]["style_fit_source_mode"] == "supervised"
+    captured_manifest = captured_auto_promote["manifest"]
+    assert isinstance(captured_manifest, Mapping)
+    assert captured_manifest["style_fit_source_mode"] == "supervised"
     saved_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert saved_manifest["style_fit_source_mode"] == "supervised"
     assert saved_manifest["style_fit_shadow_status"] == "supervised_shadow_trained"
@@ -546,4 +552,6 @@ def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrai
     assert meta["style_fit_source_mode"] == "supervised"
     assert meta["style_fit_shadow_status"] == "stale_previous_version_kept"
     assert ((meta.get("style_fit_shadow_maintenance") or {}).get("status")) == "stale_previous_version_kept"
-    assert captured_auto_promote["manifest"]["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
+    captured_manifest = captured_auto_promote["manifest"]
+    assert isinstance(captured_manifest, Mapping)
+    assert captured_manifest["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"

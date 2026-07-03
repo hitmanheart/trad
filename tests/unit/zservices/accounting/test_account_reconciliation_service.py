@@ -73,4 +73,6 @@ def test_reconcile_report_includes_reference_delta(tmp_path: Path, monkeypatch: 
     report = svc.build_and_persist_report(as_of_date="2025-01-03")
     assert report["status"] == "ok"
     assert report["reference_snapshot"] is not None
-    assert "cash_delta" in (report.get("diff") or {})
+    diff = report.get("diff")
+    assert isinstance(diff, dict)
+    assert "cash_delta" in diff

@@ -113,7 +113,7 @@ class ValidationRegistry:
 
     def register_service_contract(self, contract: ServiceContract) -> None:
         """注册服务契约"""
-        contract_key = f"{contract.name}:{contract.version}"
+        contract_key = f"{contract.full_name}:{contract.version}"
         self._service_contracts[contract_key] = contract
         logger.info("注册服务契约: %s", contract_key)
 

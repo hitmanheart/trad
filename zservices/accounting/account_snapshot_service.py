@@ -15,7 +15,7 @@ import json
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 
@@ -86,6 +86,8 @@ def _to_float(v: object, default: float = 0.0) -> float:
     try:
         if v is None:
             return float(default)
+        if not isinstance(v, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(default)
         return float(v)
     except (TypeError, ValueError):
         return float(default)
@@ -95,9 +97,19 @@ def _to_int(v: object, default: int = 0) -> int:
     try:
         if v is None or v == "":
             return int(default)
+        if not isinstance(v, (str, bytes, bytearray, SupportsIndex)):
+            return int(default)
         return int(v)
     except (TypeError, ValueError):
         return int(default)
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
 
 
 def _get_trading_plan_seed_value(path: str, default: object) -> object:
@@ -207,7 +219,7 @@ def _consume_seat_sell_lots(
     quantity: float,
 ) -> None:
     remaining = float(quantity)
-    sym_map = seat_lots.get(str(symbol)) if isinstance(seat_lots.get(str(symbol)), dict) else {}
+    sym_map = _dict_or_empty(seat_lots.get(str(symbol)))
     candidate_seats: list[str] = []
     if str(seat_id):
         candidate_seats.append(str(seat_id))
@@ -218,7 +230,7 @@ def _consume_seat_sell_lots(
             candidate_seats.append(str(sid))
 
     for sid in candidate_seats:
-        lots = sym_map.get(str(sid)) if isinstance(sym_map.get(str(sid)), list) else []
+        lots = [lot for lot in _list_or_empty(sym_map.get(str(sid))) if isinstance(lot, dict)]
         idx = 0
         while remaining > 1e-9 and idx < len(lots):
             lot = lots[idx]
@@ -300,7 +312,7 @@ def _build_seat_holdings_from_events(
             continue
         if str(ev.get("type") or "") != "fill":
             continue
-        payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+        payload = _dict_or_empty(ev.get("payload"))
         if payload.get("fees_total") is None:
             missing_fees_event_ids.append(str(ev.get("event_id") or ""))
             continue
@@ -426,7 +438,7 @@ class AccountSnapshotService:
         *,
         raw: dict[str, Any],
     ) -> tuple[dict[str, float], dict[str, float]] | None:
-        seats = raw.get("seats") if isinstance(raw.get("seats"), dict) else {}
+        seats = _dict_or_empty(raw.get("seats"))
         seat_cash_by_id: dict[str, float] = {}
         seat_deployable_cash_by_id: dict[str, float] = {}
         for seat_id, seat_row in seats.items():
@@ -484,7 +496,7 @@ class AccountSnapshotService:
         out = dict(snapshot)
         out["seat_cash_by_id"] = dict(seat_cash_by_id)
         out["seat_deployable_cash_by_id"] = dict(seat_deployable_cash_by_id)
-        evidence = out.get("evidence") if isinstance(out.get("evidence"), dict) else {}
+        evidence = _dict_or_empty(out.get("evidence"))
         evidence["formal_seat_cash_carry_forward"] = {
             "source": "ssot(runtime_data/accounting/seat_ledger_last.json)",
             "mode": "empty_cash_only_snapshot_carry_forward_v1",
@@ -524,7 +536,7 @@ class AccountSnapshotService:
         if not _is_empty_positions_payload(raw.get("positions")):
             return None
 
-        evidence = raw.get("evidence") if isinstance(raw.get("evidence"), dict) else {}
+        evidence = _dict_or_empty(raw.get("evidence"))
 
         try:
             events = self.ledger.load_events()
@@ -582,7 +594,7 @@ class AccountSnapshotService:
         if str(raw.get("status") or "").strip().lower() != "ok":
             return None
 
-        evidence = raw.get("evidence") if isinstance(raw.get("evidence"), dict) else {}
+        evidence = _dict_or_empty(raw.get("evidence"))
 
         try:
             events = self.ledger.load_events()
@@ -612,7 +624,7 @@ class AccountSnapshotService:
         return self._carry_forward_formal_seat_cash_for_empty_snapshot(snapshot=out)
 
     def _missing_formal_seat_cash_ids(self, *, snapshot: dict[str, Any] | None) -> list[str]:
-        raw = snapshot.get("seat_cash_by_id") if isinstance(snapshot, dict) and isinstance(snapshot.get("seat_cash_by_id"), dict) else {}
+        raw = _dict_or_empty(snapshot.get("seat_cash_by_id")) if isinstance(snapshot, dict) else {}
         return [
             str(seat_id)
             for seat_id in _formal_seat_ids()
@@ -654,7 +666,7 @@ class AccountSnapshotService:
             return snapshot
 
         repaired = dict(carried)
-        evidence = repaired.get("evidence") if isinstance(repaired.get("evidence"), dict) else {}
+        evidence = _dict_or_empty(repaired.get("evidence"))
         evidence["formal_seat_cash_repair"] = {
             "source": "latest_account_snapshot_carry_forward",
             "mode": "reuse_latest_snapshot_when_rebuild_loses_formal_seat_cash_v1",
@@ -683,14 +695,14 @@ class AccountSnapshotService:
         failed["status"] = "no_data"
         reasons = [
             str(item)
-            for item in (failed.get("reasons") if isinstance(failed.get("reasons"), list) else [])
+            for item in _list_or_empty(failed.get("reasons"))
             if str(item)
         ]
         reason_text = "formal_seat_cash_missing:" + ",".join(missing_ids)
         if reason_text not in reasons:
             reasons.append(reason_text)
         failed["reasons"] = reasons
-        evidence = failed.get("evidence") if isinstance(failed.get("evidence"), dict) else {}
+        evidence = _dict_or_empty(failed.get("evidence"))
         evidence["formal_seat_cash_missing"] = {
             "source": "account_snapshot_rebuild_guard",
             "required_after_epoch_reset": True,
@@ -741,7 +753,6 @@ class AccountSnapshotService:
             return snapshot
 
         adjusted = dict(seat_cash_by_id)
-        available_positive_total = positive_total
         transfers_out_by_seat = {seat_id: 0.0 for seat_id in formal_seat_ids}
         transfers_in_by_seat = {seat_id: 0.0 for seat_id in formal_seat_ids}
 
@@ -769,7 +780,6 @@ class AccountSnapshotService:
                 deficit = float(max(0.0, deficit - transfer))
             if deficit > 1e-6:
                 return snapshot
-            available_positive_total = float(sum(max(0.0, adjusted_cash) for adjusted_cash in adjusted.values()))
 
         repaired = dict(snapshot)
         repaired["seat_cash_by_id"] = dict(adjusted)
@@ -777,7 +787,7 @@ class AccountSnapshotService:
             seat_id: float(max(0.0, adjusted.get(seat_id, 0.0)))
             for seat_id in formal_seat_ids
         }
-        evidence = repaired.get("evidence") if isinstance(repaired.get("evidence"), dict) else {}
+        evidence = _dict_or_empty(repaired.get("evidence"))
         evidence["formal_seat_cash_rebalanced"] = {
             "source": "account_snapshot_rebuild_guard",
             "mode": "non_negative_formal_seat_cash_rebalance_v1",
@@ -813,7 +823,7 @@ class AccountSnapshotService:
         target_day = _try_parse_date(str(as_of_date))
         reset_day = self._resolve_epoch_reset_day()
         if target_day is not None and reset_day is not None and target_day < reset_day:
-            snap = {
+            snap: dict[str, Any] = {
                 "as_of_date": str(as_of_date),
                 "timezone": str(self.timezone),
                 "status": "no_data",
@@ -869,13 +879,22 @@ class AccountSnapshotService:
             snap = original_snap
         if not isinstance(snap, dict):
             return None
-        snap = self._try_repair_snapshot_from_latest_snapshot_when_formal_seat_cash_missing(
+        repaired_snap = self._try_repair_snapshot_from_latest_snapshot_when_formal_seat_cash_missing(
             as_of_date=str(as_of_date),
             snapshot=snap,
         )
+        if not isinstance(repaired_snap, dict):
+            return None
+        snap = repaired_snap
         snap = self._carry_forward_formal_seat_cash_for_empty_snapshot(snapshot=snap)
-        snap = self._rebalance_negative_formal_seat_cash(snapshot=snap)
-        snap = self._fail_closed_when_formal_seat_cash_missing(snapshot=snap)
+        rebalanced_snap = self._rebalance_negative_formal_seat_cash(snapshot=snap)
+        if not isinstance(rebalanced_snap, dict):
+            return None
+        snap = rebalanced_snap
+        failed_closed_snap = self._fail_closed_when_formal_seat_cash_missing(snapshot=snap)
+        if not isinstance(failed_closed_snap, dict):
+            return None
+        snap = failed_closed_snap
 
         seat_ledger: dict[str, Any] | None = None
         if str(snap.get("status") or "").lower() == "ok":
@@ -900,11 +919,9 @@ class AccountSnapshotService:
         if str(snap.get("status") or "").lower() != "ok":
             return None
 
-        cash = float(snap.get("cash") or 0.0)
-        total_value = float(snap.get("current_portfolio_value") or 0.0)
-        positions = snap.get("positions") or {}
-        if not isinstance(positions, dict):
-            positions = {}
+        cash = _to_float(snap.get("cash"), 0.0)
+        total_value = _to_float(snap.get("current_portfolio_value"), 0.0)
+        positions = _dict_or_empty(snap.get("positions"))
 
         account_config: dict[str, Any] = {
             "as_of_date": str(as_of_date),
@@ -916,13 +933,11 @@ class AccountSnapshotService:
             "available_cash": float(cash),
             "positions": dict(positions),
             "risk_inputs": {
-                "current_portfolio_value": float(snap.get("current_portfolio_value") or 0.0),
-                "peak_portfolio_value": float(snap.get("peak_portfolio_value") or 0.0),
-                "day_start_portfolio_value": float(snap.get("day_start_portfolio_value") or 0.0),
+                "current_portfolio_value": _to_float(snap.get("current_portfolio_value"), 0.0),
+                "peak_portfolio_value": _to_float(snap.get("peak_portfolio_value"), 0.0),
+                "day_start_portfolio_value": _to_float(snap.get("day_start_portfolio_value"), 0.0),
                 # Optional (long-term): distinguish intraday drawdown vs day loss.
-                "intraday_peak_portfolio_value": float(
-                    snap.get("intraday_peak_portfolio_value") or 0.0
-                ),
+                "intraday_peak_portfolio_value": _to_float(snap.get("intraday_peak_portfolio_value"), 0.0),
             },
         }
         if isinstance(seat_ledger, dict):
@@ -948,16 +963,12 @@ class AccountSnapshotService:
         if status not in {"ok", "partial_data"}:
             return None
 
-        result = raw.get("result") if isinstance(raw.get("result"), dict) else {}
-        portfolio_history = (
-            result.get("portfolio_history")
-            if isinstance(result.get("portfolio_history"), list)
-            else []
-        )
+        result = _dict_or_empty(raw.get("result"))
+        portfolio_history = _list_or_empty(result.get("portfolio_history"))
         if not portfolio_history:
             return None
 
-        raw_reasons = raw.get("reasons") if isinstance(raw.get("reasons"), list) else []
+        raw_reasons = _list_or_empty(raw.get("reasons"))
         seed_source = str(result.get("account_seed_source") or "").strip()
         account_source = str(result.get("account_source") or "").strip()
         purpose = str(raw.get("purpose") or "").strip()
@@ -1015,7 +1026,7 @@ class AccountSnapshotService:
         except (TypeError, ValueError):
             return None
 
-        pos_raw = picked.get("positions") if isinstance(picked.get("positions"), dict) else {}
+        pos_raw = _dict_or_empty(picked.get("positions"))
         positions: dict[str, Any] = {}
         for sym, qty in pos_raw.items():
             try:
@@ -1105,11 +1116,11 @@ class AccountSnapshotService:
             if seat_cash_by_id:
                 out["seat_cash_by_id"] = dict(seat_cash_by_id)
                 out["seat_deployable_cash_by_id"] = dict(seat_cash_by_id)
-                evidence = out.get("evidence") if isinstance(out.get("evidence"), dict) else {}
+                evidence = _dict_or_empty(out.get("evidence"))
                 evidence["formal_seat_cash_seed"] = dict(seat_seed_evidence)
                 out["evidence"] = evidence
         if out_evidence:
-            evidence = out.get("evidence") if isinstance(out.get("evidence"), dict) else {}
+            evidence = _dict_or_empty(out.get("evidence"))
             evidence.update(out_evidence)
             out["evidence"] = evidence
         return out

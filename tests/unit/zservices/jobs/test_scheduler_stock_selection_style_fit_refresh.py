@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 
 from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
 from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
@@ -19,6 +20,7 @@ from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
     _apply_score_return_blend_to_by_trader,
     _handle_stock_selection_snapshot_persist_error,
     _persist_stock_selection_snapshots,
+    _SchedulerLike,
 )
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
@@ -26,9 +28,13 @@ from zservices.preflight.structure_intent_phase1a_probe_service import OUT_MANIF
 from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[Any, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _as_dict(value: object) -> dict[Any, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 @dataclass
@@ -39,16 +45,17 @@ class _DummyConfig:
 class _DummyScheduler:
     def __init__(self) -> None:
         self.config = _DummyConfig()
+        self.logger = _DummyLogger()
 
-    def _persist_stock_selection_snapshot(
-        self,
-        *,
-        runtime_dir: Path,
-        as_of_date: str,
-        payload: dict,
-        update_latest: bool,
-        history_suffix: str | None,
-    ) -> dict[str, str]:
+    def persist_stock_selection_snapshot(self, **kwargs: object) -> dict[str, str]:
+        return self._persist_stock_selection_snapshot(**kwargs)
+
+    def _persist_stock_selection_snapshot(self, **kwargs: object) -> dict[str, str]:
+        runtime_dir = Path(str(kwargs["runtime_dir"]))
+        as_of_date = str(kwargs["as_of_date"])
+        payload = _as_dict(kwargs["payload"])
+        update_latest = bool(kwargs["update_latest"])
+        history_suffix = str(kwargs["history_suffix"]) if kwargs.get("history_suffix") is not None else None
         history_dir = runtime_dir / "stock_selection_history"
         history_dir.mkdir(parents=True, exist_ok=True)
         suffix = f"__{history_suffix}" if history_suffix else ""
@@ -75,14 +82,22 @@ class _DummySelector:
 
 class _DummyLogger:
     def __init__(self) -> None:
+        self.infos: list[tuple] = []
         self.errors: list[tuple] = []
         self.warnings: list[tuple] = []
 
-    def error(self, *args, **kwargs) -> None:
-        self.errors.append((args, kwargs))
+    def info(self, msg: str, *args: object, **kwargs: object) -> None:
+        self.infos.append(((msg, *args), kwargs))
 
-    def warning(self, *args, **kwargs) -> None:
-        self.warnings.append((args, kwargs))
+    def error(self, msg: str, *args: object, **kwargs: object) -> None:
+        self.errors.append(((msg, *args), kwargs))
+
+    def warning(self, msg: str, *args: object, **kwargs: object) -> None:
+        self.warnings.append(((msg, *args), kwargs))
+
+
+def _dummy_scheduler() -> _SchedulerLike:
+    return cast(_SchedulerLike, _DummyScheduler())
 
 
 def _build_full_by_trader() -> dict[str, dict]:
@@ -125,8 +140,7 @@ def _stub_score_return_blend_applied(monkeypatch) -> None:
             if not isinstance(payload, dict):
                 continue
             payload["score_schema_version"] = SCORE_RETURN_BLEND_VERSION
-            diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-            diagnostics = dict(diagnostics)
+            diagnostics = dict(_as_dict(payload.get("diagnostics")))
             diagnostics["score_return_blend"] = {"status": "applied", "version": SCORE_RETURN_BLEND_VERSION}
             payload["diagnostics"] = diagnostics
         return {"status": "applied", "version": SCORE_RETURN_BLEND_VERSION}
@@ -174,7 +188,7 @@ def test_score_return_blend_applies_to_complete_snapshot_with_history(tmp_path: 
     stable_payload = by_trader["stable"]
     assert stable_payload["score_schema_version"] == SCORE_RETURN_BLEND_VERSION
     assert stable_payload["scores"] != [0.9, 0.1]
-    blend = stable_payload["diagnostics"]["score_return_blend"]
+    blend = _as_dict(_as_dict(stable_payload["diagnostics"]).get("score_return_blend"))
     assert blend["status"] == "applied"
     assert blend["version"] == SCORE_RETURN_BLEND_VERSION
     assert blend["formal_scores_replaced"] is True
@@ -200,7 +214,7 @@ def test_score_return_blend_skips_partial_snapshot_without_mutating_scores(tmp_p
     assert summary["status"] == "skipped_partial_snapshot"
     assert by_trader["stable"]["scores"] == [0.9, 0.1]
     assert by_trader["stable"].get("score_schema_version") is None
-    assert "score_return_blend" not in by_trader["stable"]["diagnostics"]
+    assert "score_return_blend" not in _as_dict(by_trader["stable"]["diagnostics"])
 
 
 def test_score_return_blend_fails_complete_snapshot_when_calibration_is_insufficient(tmp_path: Path) -> None:
@@ -245,7 +259,7 @@ def test_score_return_blend_fails_complete_snapshot_when_calibration_is_insuffic
     for payload in by_trader.values():
         assert payload["scores"] == [0.9, 0.1]
         assert payload.get("score_schema_version") is None
-        assert "score_return_blend" not in payload["diagnostics"]
+        assert "score_return_blend" not in _as_dict(payload["diagnostics"])
 
 
 def test_score_return_blend_fail_fast_persist_error_is_not_swallowed() -> None:
@@ -368,7 +382,7 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
     )
 
     _persist_stock_selection_snapshots(
-        _DummyScheduler(),
+        _dummy_scheduler(),
         task=task,
         trace_id="trace-stock-selection-1",
         as_of_date="2026-04-17",
@@ -428,7 +442,7 @@ def test_persist_stock_selection_snapshots_skips_style_fit_shadow_refresh_for_pa
     )
 
     _persist_stock_selection_snapshots(
-        _DummyScheduler(),
+        _dummy_scheduler(),
         task=task,
         trace_id="trace-stock-selection-partial",
         as_of_date="2026-04-17",
@@ -514,7 +528,7 @@ def test_persist_stock_selection_snapshots_refreshes_supervised_style_fit_shadow
     )
 
     _persist_stock_selection_snapshots(
-        _DummyScheduler(),
+        _dummy_scheduler(),
         task=task,
         trace_id="trace-stock-selection-supervised-1",
         as_of_date="2026-04-17",
@@ -550,7 +564,7 @@ def test_persist_stock_selection_snapshots_backfills_missing_selection_kind_for_
     )
 
     _persist_stock_selection_snapshots(
-        _DummyScheduler(),
+        _dummy_scheduler(),
         task=task,
         trace_id="trace-stock-selection-explorer-diag",
         as_of_date="2026-04-18",
@@ -603,7 +617,7 @@ def test_persist_stock_selection_snapshots_backfills_missing_selection_kind_for_
     )
 
     _persist_stock_selection_snapshots(
-        _DummyScheduler(),
+        _dummy_scheduler(),
         task=task,
         trace_id="trace-stock-selection-stable-diag",
         as_of_date="2026-04-19",

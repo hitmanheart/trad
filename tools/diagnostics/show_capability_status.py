@@ -128,13 +128,9 @@ def _module_available(module_name: str) -> bool:
 
 def _build_legacy_hpo_physical_delete_candidates(hpo_config_path: Path) -> dict[str, list[str]]:
     payload = _read_json_object(hpo_config_path)
-    hpo_settings = payload.get("hpo_settings") if isinstance(payload.get("hpo_settings"), dict) else {}
-    param_space = payload.get("param_space") if isinstance(payload.get("param_space"), dict) else {}
-    ppo_train_config = (
-        param_space.get(_ACTIVE_OPTUNA_PARAM_SECTION)
-        if isinstance(param_space.get(_ACTIVE_OPTUNA_PARAM_SECTION), dict)
-        else {}
-    )
+    hpo_settings = _as_dict(payload.get("hpo_settings"))
+    param_space = _as_dict(payload.get("param_space"))
+    ppo_train_config = _as_dict(param_space.get(_ACTIVE_OPTUNA_PARAM_SECTION))
 
     keep_for_research_reuse: list[str] = []
     if "direction" in hpo_settings:

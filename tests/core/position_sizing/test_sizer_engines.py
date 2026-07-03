@@ -3,11 +3,16 @@
 import queue
 import unittest
 from datetime import datetime, timedelta
+from typing import cast
 
 import numpy as np
 import pandas as pd
 
-from zcore.position_sizing.sizer_engines import FixedPositionSizer, RiskParityPositionSizer
+from zcore.position_sizing.sizer_engines import (
+    FixedPositionSizer,
+    RiskParityPositionSizer,
+    SignalEventLike,
+)
 from zinfra.persistence.structures import MarketData, Portfolio
 from zservices.events import SignalEvent
 
@@ -71,7 +76,7 @@ class TestPositionSizers(unittest.TestCase):
         )
 
         sized_order = fixed_sizer.size_order(
-            self.portfolio, signal_event, self.market_data,
+            self.portfolio, cast(SignalEventLike, signal_event), self.market_data,
         )
 
         self.assertIsNotNone(sized_order)
@@ -122,12 +127,14 @@ class TestPositionSizers(unittest.TestCase):
         self.portfolio.market_data = self.market_data
 
         sized_order = risk_parity_sizer.size_order(
-            self.portfolio, signal_event, self.market_data,
+            self.portfolio, cast(SignalEventLike, signal_event), self.market_data,
         )
 
         self.assertIsNotNone(sized_order)
         assert sized_order is not None
 
-        self.assertGreaterEqual(sized_order.quantity, 0)
+        quantity = sized_order.quantity
+        assert isinstance(quantity, int | float)
+        self.assertGreaterEqual(quantity, 0)
 
         self.assertEqual(sized_order.symbol, "AAPL")

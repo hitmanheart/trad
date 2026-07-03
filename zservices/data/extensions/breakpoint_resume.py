@@ -14,9 +14,11 @@ from typing import Any
 from zservices.data.core.download_types import DownloadStatus
 
 try:
-    from pymongo.errors import PyMongoError as _MongoStorageError
+    from pymongo.errors import PyMongoError
 except ImportError:  # pragma: no cover - pymongo is optional for file-backed checkpoints
-    _MongoStorageError = RuntimeError
+    _MongoStorageError: type[BaseException] = RuntimeError
+else:
+    _MongoStorageError = PyMongoError
 
 
 @dataclass
@@ -284,6 +286,7 @@ class BreakpointResumeExtension:
         self.backend = backend
 
         # 初始化存储
+        self.storage: CheckpointStorage
         if backend == "file":
             self.storage = FileCheckpointStorage()
         elif backend == "mongodb":

@@ -11,7 +11,9 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, BinaryIO, Protocol, TextIO, cast
+from typing import Any, BinaryIO, TextIO, cast
+
+import pandas as pd
 
 from ..exceptions import ValidationError
 
@@ -22,11 +24,6 @@ ATOMIC_FILE_WRITER_RECOVERABLE_EXCEPTIONS = (
     ValueError,
     AttributeError,
 )
-
-
-class _SupportsToCsv(Protocol):
-    def to_csv(self, path_or_buf: object, **kwargs: object) -> object:
-        """Write CSV data to a file-like object."""
 
 
 class AtomicFileWriter:
@@ -195,10 +192,10 @@ class AtomicFileWriter:
 
     @staticmethod
     def write_csv(
-        df: _SupportsToCsv,
+        df: pd.DataFrame,
         file_path: str | Path,
         backup: bool = False,
-        **kwargs: object,
+        index: bool = False,
     ) -> None:
         """原子性写入CSV文件
 
@@ -206,15 +203,13 @@ class AtomicFileWriter:
             df: pandas DataFrame
             file_path: 文件路径
             backup: 是否创建备份
-            **kwargs: 传递给to_csv的参数
+            index: 是否写入 DataFrame 索引
         """
         writer = AtomicFileWriter(file_path, backup=backup)
         # Important: write via the opened temp file handle. Writing by path would re-open the same
         # temp file while it is already open, which can be flaky on some platforms/filesystems.
         with writer.open("w", encoding="utf-8") as f:
-            csv_kwargs: dict[str, object] = {"index": False}
-            csv_kwargs.update(kwargs)
-            df.to_csv(f, **csv_kwargs)
+            df.to_csv(cast(TextIO, f), index=index)
 
     def write_atomic(
         self, file_path: str, content: str, encoding: str = "utf-8", backup: bool = True

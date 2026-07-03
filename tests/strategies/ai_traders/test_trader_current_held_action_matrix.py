@@ -14,6 +14,21 @@ from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 
 
+def _as_float(value: object) -> float:
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return 0.0
+    return 0.0
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
 def _make_stable_add_rows() -> pd.DataFrame:
     rows = []
     for idx in range(40):
@@ -156,7 +171,8 @@ def test_stable_and_explorer_experiment_share_same_held_add_core_fields() -> Non
     ]
 
     for out, context in cases:
-        expected_owner = str((context.get("current_symbol_position") if isinstance(context.get("current_symbol_position"), dict) else {}) .get("owner_trader") or "").strip()
+        expected_context = _as_dict(context.get("current_symbol_position"))
+        expected_owner = str(expected_context.get("owner_trader") or "").strip()
         assert str(out.get("action") or "") == "buy"
         assert str(out.get("source") or "") == f"{expected_owner}.generate_signals"
         assert bool(out.get("seat_state_applied")) is True
@@ -165,17 +181,17 @@ def test_stable_and_explorer_experiment_share_same_held_add_core_fields() -> Non
         assert float(out.get("local_intended_target_position_before_position_sizing") or 0.0) >= float(out.get("position") or 0.0)
         assert "held_add_minimal" in str(out.get("reasoning") or "")
 
-        pos = out.get("current_symbol_position") if isinstance(out.get("current_symbol_position"), dict) else {}
-        expected = context.get("current_symbol_position") if isinstance(context.get("current_symbol_position"), dict) else {}
+        pos = _as_dict(out.get("current_symbol_position"))
+        expected = _as_dict(context.get("current_symbol_position"))
         assert str(pos.get("symbol") or "") == str(expected.get("symbol") or "")
         assert str(pos.get("owner_trader") or "") == str(expected.get("owner_trader") or "")
         assert str(pos.get("seat_id") or "") == str(expected.get("seat_id") or "")
         assert bool(pos.get("has_position")) is True
 
-        features = out.get("seat_state_features") if isinstance(out.get("seat_state_features"), dict) else {}
-        assert float(features.get("total_capital_estimate") or 0.0) > 0.0
-        assert float(features.get("deployable_cash_ratio") or 0.0) >= 0.0
-        assert float(features.get("approved_buying_power_ratio") or 0.0) >= 0.0
+        features = _as_dict(out.get("seat_state_features"))
+        assert _as_float(features.get("total_capital_estimate")) > 0.0
+        assert _as_float(features.get("deployable_cash_ratio")) >= 0.0
+        assert _as_float(features.get("approved_buying_power_ratio")) >= 0.0
 
 
 def test_trend_currently_allows_direct_minimal_held_add() -> None:

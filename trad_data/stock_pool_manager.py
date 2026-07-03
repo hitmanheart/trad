@@ -22,6 +22,23 @@ STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS = (
 )
 
 
+def _as_object_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _numeric_or_none(value: object) -> float | None:
+    if value is None:
+        return None
+    numeric = pd.to_numeric([value], errors="coerce")
+    result = numeric[0]
+    try:
+        if pd.isna(result):
+            return None
+        return float(result)
+    except (TypeError, ValueError):
+        return None
+
+
 class StockPoolManager(UnifiedBaseManager):
     """股票池管理器，负责筛选非垃圾股并维护股票池
     继承BaseManager以统一配置管理和初始化模式
@@ -33,7 +50,7 @@ class StockPoolManager(UnifiedBaseManager):
         data_cache: object | None = None,
     ) -> None:
         """初始化股票池管理器"""
-        super().__init__(name="StockPoolManager", config=config_manager or {})
+        super().__init__(name="StockPoolManager", config=_as_object_dict(config_manager))
         # data_cache将在_initialize中使用
         self._init_data_cache = data_cache
 
@@ -228,14 +245,17 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.info("🔍 [StockPoolManager] 使用 DataLoader 获取股票基本信息")
             self.logger.info("获取所有A股股票基本信息")
             stock_basic = self.data_loader.get_stock_basic()
+            stock_basic_empty = (
+                stock_basic.empty if isinstance(stock_basic, pd.DataFrame) else "N/A"
+            )
             self.logger.info(
                 "🔍 [StockPoolManager] DataLoader 返回结果: %s, empty=%s",
                 stock_basic is not None,
-                stock_basic.empty if stock_basic is not None else "N/A",
+                stock_basic_empty,
             )
 
             # 检查返回结果是否有效
-            if stock_basic is None or (isinstance(stock_basic, pd.DataFrame) and stock_basic.empty):
+            if not isinstance(stock_basic, pd.DataFrame) or stock_basic.empty:
                 error_msg = "DataLoader返回空数据"
                 self.logger.warning("%s，尝试使用本地文件备用方案", error_msg)
                 self.logger.info(
@@ -435,8 +455,9 @@ class StockPoolManager(UnifiedBaseManager):
                 payload = json.loads(path.read_text(encoding="utf-8"))
             except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS:
                 continue
-            results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-            windows = results.get("windows") if isinstance(results.get("windows"), list) else []
+            results = _as_object_dict(payload.get("results")) if isinstance(payload, dict) else {}
+            raw_windows = results.get("windows")
+            windows = raw_windows if isinstance(raw_windows, list) else []
             matched_window: dict[str, Any] | None = None
             for window in windows:
                 if not isinstance(window, dict):
@@ -450,26 +471,20 @@ class StockPoolManager(UnifiedBaseManager):
             if matched_window is None:
                 continue
 
-            symbol_readout_map = (
-                matched_window.get("symbol_readout_map")
-                if isinstance(matched_window.get("symbol_readout_map"), dict)
-                else {}
-            )
+            symbol_readout_map = _as_object_dict(matched_window.get("symbol_readout_map"))
             rows: list[dict[str, Any]] = []
             for symbol, row in symbol_readout_map.items():
                 if not isinstance(row, dict):
                     continue
-                scores = row.get("structure_scores") if isinstance(row.get("structure_scores"), dict) else {}
+                scores = _as_object_dict(row.get("structure_scores"))
                 rows.append(
                     {
                         "symbol": str(symbol),
-                        "structure_pullback_quality": pd.to_numeric(
-                            scores.get("pullback_quality"),
-                            errors="coerce",
+                        "structure_pullback_quality": _numeric_or_none(
+                            scores.get("pullback_quality")
                         ),
-                        "structure_distribution_risk_score": pd.to_numeric(
-                            scores.get("distribution_risk_score"),
-                            errors="coerce",
+                        "structure_distribution_risk_score": _numeric_or_none(
+                            scores.get("distribution_risk_score")
                         ),
                     }
                 )
@@ -597,10 +612,10 @@ class StockPoolManager(UnifiedBaseManager):
         if not frames:
             return pd.DataFrame()
 
-        panel = pd.concat(frames, ignore_index=True, copy=False)
+        panel = pd.concat(frames, ignore_index=True)
         panel["symbol"] = panel["symbol"].astype(str)
-        panel["close"] = pd.to_numeric(panel.get("close"), errors="coerce")
-        panel["amount"] = pd.to_numeric(panel.get("amount"), errors="coerce")
+        panel["close"] = pd.to_numeric(panel["close"], errors="coerce")
+        panel["amount"] = pd.to_numeric(panel["amount"], errors="coerce")
         panel = panel.sort_values(by=["symbol", "trade_date_yyyymmdd"], kind="mergesort")
 
         def _calc_one(grp: pd.DataFrame) -> pd.Series:
@@ -647,7 +662,7 @@ class StockPoolManager(UnifiedBaseManager):
         try:
             feats = (
                 panel.groupby("symbol", sort=False)
-                .apply(_calc_one, include_groups=False)  # pandas>=2.2
+                .apply(_calc_one)
                 .reset_index()
             )
         except TypeError:
@@ -1159,13 +1174,13 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.error("DataLoader未初始化，无法加载股票数据")
             return {}
 
-        stock_data = {}
+        stock_data: dict[str, pd.DataFrame] = {}
         for _, row in stocks.iterrows():
-            symbol = row["symbol"]
+            symbol = str(row["symbol"])
             try:
                 self.logger.info("加载股票数据: %s (%s)", symbol, row.get("name", ""))
                 df = self.data_loader.get_daily_data(symbol, start_date, end_date)
-                if not df.empty:
+                if isinstance(df, pd.DataFrame) and not df.empty:
                     stock_data[symbol] = df
             except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error("加载股票%s数据失败: %s", symbol, e)

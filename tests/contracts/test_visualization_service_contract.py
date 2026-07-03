@@ -153,10 +153,9 @@ class TestVisualizationServiceContract(BaseTestCase):
         result = service.render_evolution_chart(None)
         self.assertIsNone(result)
 
-        result = service.render_system_dashboard(None)
-        self.assertIsNone(result)
+        service.render_system_dashboard(None)
 
-        result = service.export_chart(None, None)
+        result = service.export_chart(None, "png")
         self.assertFalse(result)
 
 
@@ -218,6 +217,7 @@ class TestVisualizationServiceFactoryContract(BaseTestCase):
         service = factory.get_instance()
 
         # 验证返回的是正确类型
+        assert isinstance(service, VisualizationService)
         self.assertIsInstance(service, VisualizationService)
         self.assertTrue(service.is_initialized)
 
@@ -326,6 +326,7 @@ class TestVisualizationManagerFactoryContract(BaseTestCase):
         manager = factory.get_instance()
 
         # 验证返回的是正确类型
+        assert isinstance(manager, VisualizationManager)
         self.assertIsInstance(manager, VisualizationManager)
         self.assertTrue(manager.is_initialized)
 

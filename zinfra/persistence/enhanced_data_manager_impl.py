@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, cast, runtime_checkable
 
 import pandas as pd
 
@@ -20,6 +20,15 @@ from zinfra.persistence.unified_data_manager import UnifiedDataManager
 class _ConfigManagerLike(Protocol):
     def get_config(self, key: str, default: object | None = None) -> dict[str, Any] | None:
         """Return config mapping for the requested key."""
+
+
+class _ValidationResultLike(Protocol):
+    is_valid: bool
+
+
+@runtime_checkable
+class _ValidationServiceLike(Protocol):
+    def validate_dataframe(self, data: pd.DataFrame, data_type: str) -> _ValidationResultLike: ...
 
 
 class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
@@ -58,6 +67,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         # 迁移期兼容：保留 config_manager 引用，但不向基类透传未知参数
         self._config_manager = config_manager
         self.manager_name = self.name
+        self._cache_manager: ICacheManager | None
+        unified_kwargs = self._unified_manager_kwargs(kwargs)
 
         # 使用现有实例或通过DI容器获取新实例
         if enhanced_manager is not None:
@@ -68,10 +79,10 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 from zinfra.di.bootstrap import get_container
 
                 resolved = get_container().try_resolve(UnifiedDataManager)
-                self._enhanced_manager = resolved or UnifiedDataManager(**kwargs)
+                self._enhanced_manager = resolved or UnifiedDataManager(**unified_kwargs)
             except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.warning("通过DI容器获取UnifiedDataManager失败: %s", e)
-                self._enhanced_manager = UnifiedDataManager(**kwargs)
+                self._enhanced_manager = UnifiedDataManager(**unified_kwargs)
 
         # 获取缓存管理器（通过DI容器）
         if cache_manager is not None:
@@ -80,7 +91,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             try:
                 from zinfra.di.bootstrap import get_container
 
-                self._cache_manager = get_container().try_resolve(ICacheManager)
+                resolved_cache = get_container().try_resolve(ICacheManager)
+                self._cache_manager = resolved_cache if resolved_cache is not None else None
             except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.warning("通过DI容器获取缓存管理器失败: %s", e)
                 self._cache_manager = None
@@ -116,6 +128,30 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             "data_sources": ["local", "remote"],
             "fallback_enabled": True,
         }
+
+    @staticmethod
+    def _unified_manager_kwargs(kwargs: dict[str, object]) -> dict[str, Any]:
+        allowed_keys = {
+            "base_path",
+            "cache_dir",
+            "data_loader",
+            "config",
+            "config_manager",
+            "logger",
+            "instance_key",
+            "force_new",
+        }
+        return {key: value for key, value in kwargs.items() if key in allowed_keys}
+
+    @staticmethod
+    def _load_data_kwargs(kwargs: dict[str, object]) -> dict[str, Any]:
+        allowed_keys = {"source", "use_cache", "force_refresh", "with_indicators", "indicator_configs"}
+        return {key: value for key, value in kwargs.items() if key in allowed_keys}
+
+    @staticmethod
+    def _fund_data_kwargs(kwargs: dict[str, object]) -> dict[str, Any]:
+        allowed_keys = {"source", "use_cache", "force_refresh"}
+        return {key: value for key, value in kwargs.items() if key in allowed_keys}
 
     def _initialize(self, **kwargs) -> None:
         """执行子类特定的初始化"""
@@ -212,11 +248,12 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             if isinstance(end_date, datetime):
                 end_date = end_date.strftime("%Y-%m-%d")
 
+            load_kwargs = self._load_data_kwargs(kwargs)
             return self._enhanced_manager.load_stock_data(
                 symbol=symbol,
                 start_date=start_date,
                 end_date=end_date,
-                **kwargs,
+                **load_kwargs,
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
@@ -262,11 +299,12 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 end_date = end_date.strftime("%Y-%m-%d")
 
             # 统一走底层 UnifiedDataManager（避免直接访问可空 data_loader）
+            load_kwargs = self._load_data_kwargs(kwargs)
             return self._enhanced_manager.load_index_data(
                 symbol=index_code,
                 start_date=start_date,
                 end_date=end_date,
-                **kwargs,
+                **load_kwargs,
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
@@ -302,13 +340,14 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         """
         try:
             # 通过现有接口获取财务数据
-            fund_data = self._enhanced_manager.get_fund_data(symbol=symbol, **kwargs)
+            fund_kwargs = self._fund_data_kwargs(kwargs)
+            fund_data = self._enhanced_manager.get_fund_data(symbol=symbol, **fund_kwargs)
             if fund_data is not None:
                 if isinstance(fund_data, dict):
                     return fund_data.get(report_type)
                 if isinstance(fund_data, pd.DataFrame):
                     return fund_data
-                return fund_data
+                return None
             return None
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
@@ -447,7 +486,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             )
             return {}
 
-    def validate_data(self, data: pd.DataFrame, data_type: str = "stock") -> bool:
+    def validate_data(self, data: object, data_type: str = "stock") -> bool:
         """验证数据完整性和有效性（向后兼容方法）
         Args:
             data: 待验证的数据
@@ -471,16 +510,16 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         try:
             # 使用统一验证服务进行验证
             validation_service = self.get_validation_service()
-            if validation_service is not None:
+            if isinstance(validation_service, _ValidationServiceLike) and isinstance(data, pd.DataFrame):
                 result = validation_service.validate_dataframe(data, data_type)
-                return result.is_valid if hasattr(result, "is_valid") else False
+                return result.is_valid
             # 如果没有验证服务, 进行基本验证
-            return self._validate_dataframe_integrity(data)
+            return self._validate_dataframe_integrity(data if isinstance(data, pd.DataFrame) else None)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self._logger.error("数据验证失败: %s", e)
             return False
 
-    def _validate_dataframe_integrity(self, data: pd.DataFrame) -> bool:
+    def _validate_dataframe_integrity(self, data: pd.DataFrame | None) -> bool:
         """对 DataFrame 做最小完整性校验（无统一验证服务时的兜底）。"""
         try:
             if data is None:
@@ -634,38 +673,38 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 # 回退：走底层兼容接口（可能触发外部数据源）
                 if hasattr(self._enhanced_manager, "get_data"):
                     data = self._enhanced_manager.get_data(symbol)
-                    return data if data is not None else pd.DataFrame()
+                    return data if isinstance(data, pd.DataFrame) else pd.DataFrame()
                 return pd.DataFrame()
 
             actual_start_date = start_date or "2020-01-01"
             actual_end_date = end_date or datetime.now().strftime("%Y-%m-%d")
 
             if data_type == "stock":
-                data = self.get_stock_data(
+                stock_data = self.get_stock_data(
                     symbol=symbol,
                     start_date=actual_start_date,
                     end_date=actual_end_date,
                     frequency="daily",
                     fields=fields,
                 )
-                return data if data is not None else pd.DataFrame()
+                return stock_data if isinstance(stock_data, pd.DataFrame) else pd.DataFrame()
             if data_type == "index":
-                data = self.get_index_data(
+                index_data = self.get_index_data(
                     index_code=symbol,
                     start_date=actual_start_date,
                     end_date=actual_end_date,
                     frequency="daily",
                     fields=fields,
                 )
-                return data if data is not None else pd.DataFrame()
+                return index_data if isinstance(index_data, pd.DataFrame) else pd.DataFrame()
             if data_type == "financial":
                 report_type = start_date or "annual"
-                data = self.get_financial_data(
+                financial_data = self.get_financial_data(
                     symbol=symbol,
                     report_type=report_type,
                     fields=fields,
                 )
-                return data if data is not None else pd.DataFrame()
+                return financial_data if isinstance(financial_data, pd.DataFrame) else pd.DataFrame()
             raise ValueError(f"不支持的数据类型: {data_type}")
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
@@ -727,7 +766,9 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         if not hasattr(self._enhanced_manager, "save_data"):
             return False
         # 迁移期兼容：底层 save_data 不接受 frequency/未知参数，过滤后再落盘
-        sanitized_kwargs = {key: value for key, value in kwargs.items() if key != "frequency"}
+        sanitized_kwargs: dict[str, Any] = {
+            key: value for key, value in kwargs.items() if key in {"format"}
+        }
         return bool(
             self._enhanced_manager.save_data(
                 data=data,

@@ -59,18 +59,18 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
-    results = (
-        batch_obj.get("results_by_trader_type")
-        if isinstance(batch_obj, dict) and isinstance(batch_obj.get("results_by_trader_type"), dict)
-        else {}
-    )
+    results = _as_dict(batch_obj.get("results_by_trader_type")) if isinstance(batch_obj, dict) else {}
     purposes: set[str] = set()
     for node in results.values():
         if not isinstance(node, dict):
             continue
-        planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
-        meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
+        planned = _as_dict(node.get("planned"))
+        meta = _as_dict(planned.get("meta"))
         purpose = str(meta.get("request_purpose") or "").strip().lower()
         if purpose:
             purposes.add(purpose)
@@ -133,7 +133,7 @@ def _list_scene_history_rows(*, review_root: Path, scene: str, limit: int = 5) -
         payload = _read_json(path)
         if not isinstance(payload, dict):
             continue
-        primary = payload.get("primary_cause") if isinstance(payload.get("primary_cause"), dict) else {}
+        primary = _as_dict(payload.get("primary_cause"))
         rows.append(
             {
                 "generated_at": str(payload.get("generated_at") or ""),
@@ -505,7 +505,14 @@ def _build_scene_workbench_rows(*, runtime_root: Path, review_root: Path) -> lis
         receipt_path = review_root / "cloud_review_auto_scene_receipts" / f"{scene}.json"
         receipt = _read_json(receipt_path)
         upstream = _scene_upstream_spec(runtime_root=runtime_root, review_root=review_root, scene=scene)
-        upstream_path = Path(upstream.get("path")) if upstream.get("path") else None
+        upstream_path_value = upstream.get("path")
+        upstream_path = (
+            upstream_path_value
+            if isinstance(upstream_path_value, Path)
+            else Path(upstream_path_value)
+            if isinstance(upstream_path_value, str)
+            else None
+        )
         upstream_mtime = _semantic_sort_value(upstream_path, upstream.get("payload"), "window_end", "as_of_date", "finished_at_utc", "generated_at", "started_at_utc")
         scene_last_mtime = _semantic_sort_value(scene_last_path, scene_last, "window_end", "as_of_date", "generated_at")
         receipt_mtime = _semantic_sort_value(receipt_path, receipt, "result_window_end", "result_as_of_date", "generated_at")
@@ -526,7 +533,7 @@ def _build_scene_workbench_rows(*, runtime_root: Path, review_root: Path) -> lis
             recommend = True
             recommend_reason = "建议（上游数据比最近场景归因更新）"
 
-        scene_last_status = str((scene_last or {}).get("status") or "")
+        scene_last_status = str(_as_dict(scene_last).get("status") or "")
         scene_last_time = _first_present(scene_last, "window_end", "as_of_date", "generated_at")
         latest_summary = "暂无"
         if isinstance(scene_last, dict):
@@ -540,7 +547,10 @@ def _build_scene_workbench_rows(*, runtime_root: Path, review_root: Path) -> lis
                 f" / {_format_time_like(receipt.get('result_window_end') or receipt.get('generated_at'))}"
             )
 
-        upstream_display = upstream.get("display_time") or _path_mtime_display(upstream_path) if isinstance(upstream_path, Path) else "-"
+        upstream_display = (
+            upstream.get("display_time")
+            or (_path_mtime_display(upstream_path) if isinstance(upstream_path, Path) else "-")
+        )
         rows.append(
             {
                 "scene": scene,
@@ -597,7 +607,7 @@ class CloudReviewSettingsPage(ZBasePage):
             scene_desc = _describe_scene(str(formal_cloud_review.get("review_scene") or ""))
             if scene_desc:
                 st.write(f"场景说明：{scene_desc}")
-            primary = formal_cloud_review.get("primary_cause") if isinstance(formal_cloud_review.get("primary_cause"), dict) else {}
+            primary = _as_dict(formal_cloud_review.get("primary_cause"))
             if str(primary.get("summary") or "").strip():
                 st.write(f"- 主因：{str(primary.get('summary') or '')}")
             for item in list(formal_cloud_review.get("attribution_breakdown") or [])[:3]:
@@ -686,12 +696,8 @@ class CloudReviewSettingsPage(ZBasePage):
                     ]
                 )
             )
-            scene_context = scene_last.get("scene_context") if isinstance(scene_last.get("scene_context"), dict) else {}
-            target = (
-                scene_context.get("training_review_target")
-                if isinstance(scene_context.get("training_review_target"), dict)
-                else {}
-            )
+            scene_context = _as_dict(scene_last.get("scene_context"))
+            target = _as_dict(scene_context.get("training_review_target"))
             if selected_history_scene == "training_post_eval" and target:
                 st.write(
                     "- 复盘对象："
@@ -702,11 +708,7 @@ class CloudReviewSettingsPage(ZBasePage):
                         ]
                     )
                 )
-            research_hint = (
-                scene_context.get("latest_research_training_hint")
-                if isinstance(scene_context.get("latest_research_training_hint"), dict)
-                else {}
-            )
+            research_hint = _as_dict(scene_context.get("latest_research_training_hint"))
             if selected_history_scene == "training_post_eval" and bool(research_hint.get("is_newer_than_reviewed_training")):
                 st.warning(
                     "该 training_post_eval 复盘没有覆盖更新的 research-only 训练："
@@ -746,7 +748,7 @@ class CloudReviewSettingsPage(ZBasePage):
 
         config = load_cloud_review_provider_config()
         summary = build_cloud_review_provider_config_summary(config=config)
-        profiles = config.get("profiles") if isinstance(config.get("profiles"), dict) else {}
+        profiles = _as_dict(config.get("profiles"))
         active_profile = str(config.get("active_profile") or "")
         profile_ids = list(profiles.keys())
         if not profile_ids:
@@ -762,10 +764,10 @@ class CloudReviewSettingsPage(ZBasePage):
         st.subheader("已保存的云端 AI")
         st.caption("人话：这里先看当前正式用的是谁、每个 Profile 是否启用、密钥是不是已正确从环境变量解析出来。")
         rows: list[dict[str, Any]] = []
-        summary_profiles = summary.get("profiles") if isinstance(summary.get("profiles"), dict) else {}
+        summary_profiles = _as_dict(summary.get("profiles"))
         for profile_id in profile_ids:
-            payload = profiles.get(profile_id) if isinstance(profiles.get(profile_id), dict) else {}
-            summary_profile = (summary_profiles.get(profile_id) or {}) if isinstance(summary_profiles.get(profile_id), dict) else {}
+            payload = _as_dict(profiles.get(profile_id))
+            summary_profile = _as_dict(summary_profiles.get(profile_id))
             masked = summary_profile.get("api_key_masked")
             rows.append(
                 {
@@ -786,7 +788,7 @@ class CloudReviewSettingsPage(ZBasePage):
         )
         governance_warnings: list[str] = []
         for profile_id in profile_ids:
-            summary_profile = (summary_profiles.get(profile_id) or {}) if isinstance(summary_profiles.get(profile_id), dict) else {}
+            summary_profile = _as_dict(summary_profiles.get(profile_id))
             source = str(summary_profile.get("api_key_source") or "")
             env_name = str(summary_profile.get("api_key_env") or "")
             if source == "env_ref_missing" and env_name:
@@ -802,10 +804,11 @@ class CloudReviewSettingsPage(ZBasePage):
             "当前编辑的 Profile",
             options=profile_ids,
             index=active_index,
-            format_func=lambda x: str(((profiles.get(x) or {}) if isinstance(profiles.get(x), dict) else {}).get("label") or x),
+            format_func=lambda x: str(_as_dict(profiles.get(x)).get("label") or x),
         )
+        selected_profile_id = str(selected_profile_id or "")
         st.session_state[state_key] = selected_profile_id
-        selected_profile = profiles.get(selected_profile_id) if isinstance(profiles.get(selected_profile_id), dict) else {}
+        selected_profile = _as_dict(profiles.get(selected_profile_id))
 
         mg1, mg2, mg3 = st.columns(3)
         with mg1:
@@ -825,7 +828,7 @@ class CloudReviewSettingsPage(ZBasePage):
                         profile_id=new_profile_id,
                         label=new_profile_label or new_profile_id,
                     )
-                    profile_ids_new = list((saved.get("profiles") or {}).keys()) if isinstance(saved.get("profiles"), dict) else []
+                    profile_ids_new = list(_as_dict(saved.get("profiles")).keys())
                     st.session_state[state_key] = profile_ids_new[-1] if profile_ids_new else selected_profile_id
                     st.success("已新增空白 Profile。")
                     st.rerun()
@@ -839,7 +842,7 @@ class CloudReviewSettingsPage(ZBasePage):
                         label=new_profile_label or f"{str(selected_profile.get('label') or selected_profile_id)} 副本",
                         template_profile_id=selected_profile_id,
                     )
-                    profile_ids_new = list((saved.get("profiles") or {}).keys()) if isinstance(saved.get("profiles"), dict) else []
+                    profile_ids_new = list(_as_dict(saved.get("profiles")).keys())
                     st.session_state[state_key] = profile_ids_new[-1] if profile_ids_new else selected_profile_id
                     st.success("已复制当前 Profile。")
                     st.rerun()
@@ -851,11 +854,7 @@ class CloudReviewSettingsPage(ZBasePage):
             if st.button("删除当前 Profile", use_container_width=True, disabled=not can_delete_current):
                 try:
                     deleted = delete_cloud_review_provider_profile(profile_id=selected_profile_id)
-                    next_profile_ids = (
-                        list((deleted.get("profiles") or {}).keys())
-                        if isinstance(deleted.get("profiles"), dict)
-                        else []
-                    )
+                    next_profile_ids = list(_as_dict(deleted.get("profiles")).keys())
                     st.session_state[state_key] = str(deleted.get("active_profile") or (next_profile_ids[0] if next_profile_ids else ""))
                     st.success(f"已删除 Profile：{selected_profile_id}")
                     st.rerun()
@@ -934,11 +933,7 @@ class CloudReviewSettingsPage(ZBasePage):
             value=str(selected_profile.get("api_key_env") or ""),
             key=f"cloud_review_api_key_env_{selected_profile_id}",
         )
-        summary_profile = (
-            ((summary.get("profiles") or {}).get(selected_profile_id) or {})
-            if isinstance(summary.get("profiles"), dict)
-            else {}
-        )
+        summary_profile = _as_dict(summary_profiles.get(selected_profile_id))
         masked = summary_profile.get("api_key_masked")
         if masked:
             st.caption(

@@ -33,6 +33,13 @@ CACHED_INDICATOR_RECOVERABLE_EXCEPTIONS = (
 )
 
 
+def _config_name(config: dict[str, Any]) -> str:
+    raw_name = config.get("name")
+    if not isinstance(raw_name, str) or not raw_name:
+        raise ValueError("indicator config requires non-empty string name")
+    return raw_name
+
+
 class CachedIndicatorCalculator(IIndicatorCalculator):
     """带缓存的技术指标计算器
 
@@ -281,15 +288,15 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             指标名称到计算结果的映射
 
         """
-        results = {}
+        results: dict[str, pd.DataFrame] = {}
 
         for config in configs:
             try:
                 result = self.calculate_single_indicator(data, config)
-                results[config["name"]] = result
+                results[_config_name(config)] = result
             except (ValueError, TypeError, KeyError, AttributeError):
                 # 记录错误但继续处理其他指标
-                results[config["name"]] = pd.DataFrame()
+                results[str(config.get("name", "<unknown>"))] = pd.DataFrame()
 
         return results
 
@@ -700,13 +707,16 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
 
         for symbol in symbols:
             try:
+                if start_date is None or end_date is None:
+                    logger.warning("预热 %s 缓存失败: 缺少起止日期", symbol)
+                    continue
                 data = self.data_manager.get_stock_data(
                     symbol=symbol,
                     start_date=start_date,
                     end_date=end_date,
                 )
 
-                if data is not None and not data.empty:
+                if isinstance(data, pd.DataFrame) and not data.empty:
                     for config in configs:
                         self.calculate_single_indicator(data, config)
 

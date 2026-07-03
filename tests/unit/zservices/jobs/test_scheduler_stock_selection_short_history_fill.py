@@ -10,18 +10,41 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
 
 @dataclass
 class _DummySelectionResult:
-    selected_symbols: list[str]
-    scores: list[float]
-    diagnostics: dict[str, Any]
-    used_moe: bool = False
-    trace_id: str = "dummy-trace"
+    selected_symbols: object
+    scores: object
+    diagnostics: object
+    used_moe: object = False
+    trace_id: object = "dummy-trace"
+
+
+class _SelectorStub:
+    def get_performance_report(self) -> dict[str, Any]:
+        return {}
+
+
+class _RunSelectorStub:
+    def __init__(self, *, ranked: list[str], scores: list[float]) -> None:
+        self._ranked = ranked
+        self._scores = scores
+
+    def __call__(self, selector: object, request: object, market_data: object) -> _DummySelectionResult:
+        _ = selector
+        _ = request
+        _ = market_data
+        return _DummySelectionResult(
+            selected_symbols=self._ranked,
+            scores=self._scores,
+            diagnostics={"mode": "dummy"},
+            used_moe=False,
+            trace_id="t1",
+        )
 
 
 def _write_symbol_daily(sym_dir: Path, symbol: str, first_day: str, last_day: str) -> None:
@@ -42,7 +65,7 @@ def test_short_history_filter_fills_to_top_k(monkeypatch: pytest.MonkeyPatch, tm
         _run_selection_for_traders,
     )
 
-    pm = cast(Any, PathManager)()
+    pm = PathManager()
     raw = pm.get_data_dir("raw")
     sym_dir = raw / "stock" / "stock_daily" / "symbol"
     sym_dir.mkdir(parents=True, exist_ok=True)
@@ -62,15 +85,6 @@ def test_short_history_filter_fills_to_top_k(monkeypatch: pytest.MonkeyPatch, tm
     def _build_req(**kwargs: Any) -> dict[str, Any]:
         return kwargs
 
-    def _run_selector(_selector: Any, _req: Any, _market_data: Any) -> _DummySelectionResult:
-        return _DummySelectionResult(
-            selected_symbols=ranked,
-            scores=scores,
-            diagnostics={"mode": "dummy"},
-            used_moe=False,
-            trace_id="t1",
-        )
-
     # Use >1200 universe to force "universe-level" history gate to be skipped; we rely on the
     # final enforcement + fill logic on ranked results.
     big_universe = [f"X{i:04d}.SZ" for i in range(1201)]
@@ -82,9 +96,9 @@ def test_short_history_filter_fills_to_top_k(monkeypatch: pytest.MonkeyPatch, tm
         universe_source="stock_pool",
         candidate_universe_by_trader=None,
         challenger_candidate_universe_by_trader=None,
-        selector=None,
+        selector=_SelectorStub(),
         build_stock_selection_request=_build_req,
-        run_stock_selection=_run_selector,
+        run_stock_selection=_RunSelectorStub(ranked=ranked, scores=scores),
         as_of_date="2026-02-04",
         risk_profile="neutral",
         trace_id="trace",

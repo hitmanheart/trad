@@ -67,7 +67,7 @@ class SSOTEvaluator:
         if not self.feedback_analyzer or not self.performance_analyzer:
             return {"error": "FeedbackAnalyzer or PerformanceAnalyzer not initialized."}
 
-        correlation = {
+        correlation: dict[str, object] = {
             "trace_id": trace_id,
             "decision_data": {
                 "rebalance": self.feedback_analyzer.get_rebalance_cycles(trace_id=trace_id),

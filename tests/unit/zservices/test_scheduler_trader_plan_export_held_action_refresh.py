@@ -11,19 +11,32 @@ from __future__ import annotations
 import json
 import logging
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
-from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
 from tests.unit.zservices.trader_plan_export_test_helpers import (
     apply_basic_trader_plan_export_monkeypatches,
     build_trader_plan_export_task,
 )
+from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+
+if TYPE_CHECKING:
+    from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import _SchedulerLike
 
 
 class _Scheduler:
     def __init__(self) -> None:
         self.logger = logging.getLogger("test_scheduler_trader_plan_export_held_action_refresh")
-        self.completed_tasks = {}
+        self.completed_tasks: dict[str, DataUpdateTask] = {}
         self.config = SimpleNamespace(history_dir="runtime_data/history")
+
+    def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> bool:
+        _ = task, trace_id
+        return True
+
+
+def _scheduler_like(scheduler: _Scheduler) -> _SchedulerLike:
+    return cast("_SchedulerLike", scheduler)
 
 
 def _prepare_common_monkeypatches(monkeypatch) -> None:
@@ -59,7 +72,7 @@ def test_execute_trader_plan_export_refreshes_held_action_score_shadow(tmp_path,
 
     captured: dict[str, object] = {}
 
-    def _fake_generate(**kwargs):  # type: ignore[no-untyped-def]
+    def _fake_generate(**kwargs: Any) -> dict[str, object]:
         captured.update(kwargs)
         return {
             "status": "ok",
@@ -101,7 +114,7 @@ def test_execute_trader_plan_export_refreshes_held_action_score_shadow(tmp_path,
         accounting_health_gate_enabled=False,
     )
 
-    ok = execute_trader_plan_export(_Scheduler(), task, "trace-held-1")
+    ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-held-1")
 
     assert ok is True
     assert str(captured["reports_root"]) == "reports\\trader_plans" or str(captured["reports_root"]) == "reports/trader_plans"
@@ -159,7 +172,7 @@ def test_execute_trader_plan_export_held_action_refresh_failure_does_not_block_m
         accounting_health_gate_enabled=False,
     )
 
-    ok = execute_trader_plan_export(_Scheduler(), task, "trace-held-2")
+    ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-held-2")
 
     assert ok is True
     refresh = task.metadata.get("held_action_score_refresh") or {}

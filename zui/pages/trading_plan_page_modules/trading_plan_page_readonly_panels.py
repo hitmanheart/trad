@@ -509,7 +509,8 @@ def render_latest_stock_selection_summary(
             sel = item.get("selected_symbols")
             if not isinstance(sel, list) or not sel:
                 continue
-            scores = item.get("scores") if isinstance(item.get("scores"), list) else []
+            scores_raw = item.get("scores")
+            scores: list[Any] = scores_raw if isinstance(scores_raw, list) else []
             for rank, symbol in enumerate([str(x) for x in sel[:20] if str(x).strip()], start=1):
                 score_value = scores[rank - 1] if rank - 1 < len(scores) else None
                 top20_rows.append(
@@ -551,9 +552,12 @@ def render_trader_top3_candidates_summary(
     name_map = load_stock_name_map_for_ui()
     cols = st.columns(4)
     for idx, trader_type in enumerate(expected_trader_types[:4]):
-        item = by_trader.get(trader_type) if isinstance(by_trader.get(trader_type), dict) else {}
-        selected = item.get("selected_symbols") if isinstance(item.get("selected_symbols"), list) else []
-        scores = item.get("scores") if isinstance(item.get("scores"), list) else []
+        item_raw = by_trader.get(trader_type)
+        item: dict[str, Any] = item_raw if isinstance(item_raw, dict) else {}
+        selected_raw = item.get("selected_symbols")
+        selected: list[Any] = selected_raw if isinstance(selected_raw, list) else []
+        scores_raw = item.get("scores")
+        scores: list[Any] = scores_raw if isinstance(scores_raw, list) else []
         top_rows: list[dict[str, Any]] = []
         for rank, symbol in enumerate([str(x) for x in selected[:3] if str(x).strip()], start=1):
             score_value = scores[rank - 1] if rank - 1 < len(scores) else None

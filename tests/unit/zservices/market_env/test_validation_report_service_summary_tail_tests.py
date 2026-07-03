@@ -20,7 +20,19 @@ from zservices.market_env.validation_report_utils import _load_facts_frame
 
 
 def _assert_no_team_gate_or_position_signal(review: dict[str, object]) -> None:
-    assert "team_gate_or_position_sizing_signal" in (review.get("must_not_read_as") or [])
+    must_not_read_as = review.get("must_not_read_as")
+    assert isinstance(must_not_read_as, list)
+    assert "team_gate_or_position_sizing_signal" in must_not_read_as
+
+
+def _str_values_from_dict_rows(rows: object, key: str) -> set[str]:
+    return {
+        value
+        for row in rows
+        if isinstance(row, dict) and isinstance((value := row.get(key)), str)
+    } if isinstance(rows, list) else set()
+
+
 globals().update(
     {name: getattr(extracted_tests, name) for name in dir(extracted_tests) if name.startswith("test_")}
 )
@@ -1216,11 +1228,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert calibration_axis.get("model_change_allowed_now") is False
     assert calibration_axis.get("threshold_change_allowed_now") is False
     assert calibration_axis.get("training_target_change_allowed_now") is False
-    driver_ids = {
-        row.get("driver_id")
-        for row in flatness_calibration.get("dominant_flatness_drivers") or []
-        if isinstance(row, dict)
-    }
+    driver_ids = _str_values_from_dict_rows(flatness_calibration.get("dominant_flatness_drivers"), "driver_id")
     assert {
         "trace_gap",
         "non_model_prediction_source_reliability",
@@ -1277,11 +1285,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert four_axis_focus.get("facts_only") is True
     assert four_axis_focus.get("formal_consumers") == []
     assert four_axis_focus.get("ready_for_formal_promotion") is False
-    focus_axis_ids = {
-        row.get("axis_id")
-        for row in four_axis_focus.get("focus_axis_rows") or []
-        if isinstance(row, dict)
-    }
+    focus_axis_ids = _str_values_from_dict_rows(four_axis_focus.get("focus_axis_rows"), "axis_id")
     assert {
         "trend_axis",
         "volatility_axis",

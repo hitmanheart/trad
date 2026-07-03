@@ -328,7 +328,8 @@ class TraderRuntimeBase:
     def _build_reasoning_text_from_snapshot(self, snapshot: dict[str, Any] | None) -> str:
         payload = snapshot if isinstance(snapshot, dict) else {}
         prefix = str(payload.get("reasoning_key") or "").strip() or "held_reasoning"
-        metric_sequence = payload.get("metric_sequence") if isinstance(payload.get("metric_sequence"), list) else []
+        raw_metric_sequence = payload.get("metric_sequence")
+        metric_sequence = raw_metric_sequence if isinstance(raw_metric_sequence, list) else []
         items: list[tuple[str, Any, str | None]] = []
         for row in metric_sequence:
             if isinstance(row, tuple) and len(row) == 3:
@@ -394,7 +395,7 @@ class TraderRuntimeBase:
         reasoning_snapshot: dict[str, Any] | None = None,
         seat_action_mode: str | None = None,
         extra_fields: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> TraderSignalPayload:
         out: dict[str, Any] = {}
         if isinstance(extra_fields, dict) and extra_fields:
             out.update(extra_fields)

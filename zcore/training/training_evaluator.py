@@ -66,7 +66,7 @@ class EvaluationResult:
     def __init__(
         self,
         model_id: str,
-        metrics: dict[str, float],
+        metrics: dict[str, float | None],
         metadata: dict[str, Any] | None = None,
         timestamp: datetime | None = None,
     ) -> None:
@@ -107,6 +107,8 @@ class TrainingEvaluator(UnifiedBaseManager):
         config: dict[str, Any] | None = None,
         config_manager: object | None = None,
         logger: logging.Logger | None = None,
+        logger_name: str | None = None,
+        auto_initialize: bool = True,
         **kwargs: object,
     ) -> None:
         """初始化训练评估器
@@ -123,7 +125,8 @@ class TrainingEvaluator(UnifiedBaseManager):
             config=config,
             config_manager=config_manager,
             logger=logger,
-            **kwargs,
+            logger_name=logger_name,
+            auto_initialize=False,
         )
 
         # 评估配置
@@ -142,6 +145,9 @@ class TrainingEvaluator(UnifiedBaseManager):
         # 评估历史
         self._evaluation_history: list[EvaluationResult] = []
         self._model_rankings: dict[str, float] = {}
+
+        if auto_initialize:
+            self.initialize(**kwargs)
 
     def _initialize(self, **kwargs) -> None:
         """初始化训练评估器"""
@@ -191,7 +197,7 @@ class TrainingEvaluator(UnifiedBaseManager):
             predictions = model.predict(test_data)
 
             # 计算各项指标
-            calculated_metrics = {}
+            calculated_metrics: dict[str, float | None] = {}
             for metric_name in metric_names:
                 try:
                     score = self._calculate_metric(metric_name, test_labels, predictions)
@@ -291,9 +297,9 @@ class TrainingEvaluator(UnifiedBaseManager):
         if len(np.unique(y_true)) > 10:  # 假设是回归问题
             threshold = np.std(y_true) * 0.1
             correct = np.abs(y_true - y_pred) <= threshold
-            return np.mean(correct)
+            return float(np.mean(correct))
         # 分类问题
-        return np.mean(y_true == np.round(y_pred))
+        return float(np.mean(y_true == np.round(y_pred)))
 
     def _calculate_precision(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
         """计算精确率"""
@@ -328,7 +334,7 @@ class TrainingEvaluator(UnifiedBaseManager):
             return 0.0
 
         excess_returns = returns - risk_free_rate / 252  # 假设日收益率
-        return (
+        return float(
             np.mean(excess_returns) / np.std(excess_returns) if np.std(excess_returns) > 0 else 0.0
         )
 
@@ -340,21 +346,21 @@ class TrainingEvaluator(UnifiedBaseManager):
         cumulative = np.cumprod(1 + returns)
         running_max = np.maximum.accumulate(cumulative)
         drawdown = (cumulative - running_max) / running_max
-        return np.min(drawdown)
+        return float(np.min(drawdown))
 
     def _calculate_total_return(self, returns: np.ndarray) -> float:
         """计算总收益率"""
         if len(returns) == 0:
             return 0.0
-        return np.prod(1 + returns) - 1
+        return float(np.prod(1 + returns) - 1)
 
     def _calculate_win_rate(self, returns: np.ndarray) -> float:
         """计算胜率"""
         if len(returns) == 0:
             return 0.0
-        return np.mean(returns > 0)
+        return float(np.mean(returns > 0))
 
-    def _calculate_overall_score(self, metrics: dict[str, float]) -> float:
+    def _calculate_overall_score(self, metrics: dict[str, float | None]) -> float:
         """计算综合评分
 
         Args:
@@ -419,7 +425,7 @@ class TrainingEvaluator(UnifiedBaseManager):
             return {"error": "没有找到指定模型的评估结果"}
 
         # 生成比较报告
-        comparison = {
+        comparison: dict[str, Any] = {
             "models": list(model_results.keys()),
             "metrics_comparison": {},
             "rankings": {},
@@ -428,7 +434,7 @@ class TrainingEvaluator(UnifiedBaseManager):
         }
 
         # 按指标比较
-        all_metrics = set()
+        all_metrics: set[str] = set()
         for result in model_results.values():
             all_metrics.update(result.metrics.keys())
 

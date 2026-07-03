@@ -246,7 +246,8 @@ def build_raw_trader_plan_sandbox(
         end_date=end_date,
     )
     dst_root = Path(sandbox_plan_root)
-    formal_dst_root = Path(formal_resolved_plan_root) if str(formal_resolved_plan_root or "").strip() else None
+    formal_resolved_root_text = str(formal_resolved_plan_root or "").strip()
+    formal_dst_root = Path(formal_resolved_root_text) if formal_resolved_root_text else None
     d0 = date.fromisoformat(start_date)
     d1 = date.fromisoformat(end_date)
     requested_calendar_days = max(0, (d1.toordinal() - d0.toordinal()) + 1)

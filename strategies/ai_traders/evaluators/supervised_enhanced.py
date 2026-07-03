@@ -4,7 +4,8 @@
 
 import datetime
 import logging
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
@@ -170,17 +171,17 @@ def evaluate_supervised_enhanced(
         return _create_fallback_result(config, model_or_engine, str(e))
 
 
-def _extract_model(model_or_engine: _PredictModel | _TrainingEngineLike | object) -> object:
+def _extract_model(model_or_engine: _PredictModel | _TrainingEngineLike | object) -> _PredictModel:
     """提取模型对象"""
     if hasattr(model_or_engine, "get_trained_model"):
         model = model_or_engine.get_trained_model()
         if model is None:
             raise ValueError("训练引擎中没有可用的模型")
-        return model
-    return model_or_engine
+        return cast(_PredictModel, model)
+    return cast(_PredictModel, model_or_engine)
 
 
-def _safe_predict(model: object, X_test: object, expected_len: int | None = None) -> NDArray[np.float64]:
+def _safe_predict(model: _PredictModel, X_test: object, expected_len: int | None = None) -> NDArray[np.float64]:
     """安全的预测执行"""
     try:
         # 检查模型是否为Mock对象
@@ -190,7 +191,7 @@ def _safe_predict(model: object, X_test: object, expected_len: int | None = None
 
         if is_model_mock:
             # 对于Mock模型，直接返回其predict方法的return_value
-            predictions = model.predict.return_value
+            predictions = cast(Mock, model).predict.return_value
             logger.info("检测到Mock模型，使用return_value: %s", predictions)
         else:
             predictions = model.predict(X_test)

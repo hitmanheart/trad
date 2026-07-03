@@ -23,6 +23,14 @@ def _load_module() -> ModuleType:
     return module
 
 
+def _record_compare_call(calls: list[list[str]]):
+    def _fake_compare(argv: list[str] | None = None) -> int:
+        calls.append(list(argv or []))
+        return 0
+
+    return _fake_compare
+
+
 def test_run_light_formal_vs_raw_compare_standard_builds_standard_sandbox_and_runs_attribution(
     capsys: CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
@@ -88,7 +96,7 @@ def test_run_light_formal_vs_raw_compare_standard_can_skip_attribution(monkeypat
     module = _load_module()
     compare_calls: list[list[str]] = []
 
-    monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
+    monkeypatch.setattr(module, "_get_compare_main", lambda: _record_compare_call(compare_calls))
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: pytest.fail("skip-attribution should not call attribution")))
     monkeypatch.setattr(
         module,
@@ -119,7 +127,7 @@ def test_run_light_formal_vs_raw_compare_standard_passes_frozen_raw_root(monkeyp
     module = _load_module()
     compare_calls: list[list[str]] = []
 
-    monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
+    monkeypatch.setattr(module, "_get_compare_main", lambda: _record_compare_call(compare_calls))
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: {"status": "ok", "artifact_path": ""}))
     monkeypatch.setattr(
         module,
@@ -160,7 +168,7 @@ def test_run_light_formal_vs_raw_compare_standard_passes_explicit_bootstrap_sour
     explicit_source.parent.mkdir(parents=True, exist_ok=True)
     explicit_source.write_text("{}", encoding="utf-8")
 
-    monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
+    monkeypatch.setattr(module, "_get_compare_main", lambda: _record_compare_call(compare_calls))
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: {"status": "ok", "artifact_path": ""}))
     monkeypatch.setattr(
         module,
@@ -248,7 +256,7 @@ def test_run_light_formal_vs_raw_compare_standard_warns_on_local_conflicts(
     module = _load_module()
     compare_calls: list[list[str]] = []
 
-    monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
+    monkeypatch.setattr(module, "_get_compare_main", lambda: _record_compare_call(compare_calls))
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: {"status": "ok", "artifact_path": ""}))
     monkeypatch.setattr(
         module,
@@ -288,7 +296,7 @@ def test_run_light_formal_vs_raw_compare_standard_can_fail_on_local_conflicts(
     module = _load_module()
     compare_calls: list[list[str]] = []
 
-    monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
+    monkeypatch.setattr(module, "_get_compare_main", lambda: _record_compare_call(compare_calls))
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: {"status": "ok", "artifact_path": ""}))
     monkeypatch.setattr(
         module,

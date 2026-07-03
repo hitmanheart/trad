@@ -437,6 +437,11 @@
   - fairness confirm 负责“把 compare 公平性钉死”
   - formal challenger 负责“正式接班裁决”
   - 三层问题不得混成一层
+  - 训练 `as_of_date` 的默认解析纪律：
+    - 显式 `--as-of-date` / metadata `as_of_date` 永远优先。
+    - 未显式指定时，训练 runtime 默认优先取 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 中最新可用日期；找不到本地选择快照时，才退回系统自然日。
+    - 人话：避免凌晨、非交易日或数据尚未产出时，把训练日期打到一个没有候选池和公平 compare 证据的自然日，导致后续同窗判断漂移。
+    - fair_confirm / formal_challenger 仍推荐显式固定 `as_of_date`，并同时核对候选池日期与 compare `window_end`。
   - 历史冠军 run 自带的历史成绩，只能用于解释“它当时为何晋级”或“历史成功结构是什么”。
   - 当前是否允许替换 incumbent，必须看当前近期同窗、同语义、正式 compare 口径下的公平结果；不得把历史冠军旧窗口成绩当永久基线。
   - 当前公平 compare 的正式基线，默认优先读取当前 `window_end` 对应的 `promotion_evidence_last/history`、`trading_plan_offline_eval_last/history`，以及显式 `alignment_mode=formal-current` 的近期同窗 replay 结果；不得用旧 manifest 里的历史 compare 数值冒充当前基线。

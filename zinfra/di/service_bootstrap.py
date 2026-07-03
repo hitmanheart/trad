@@ -307,55 +307,29 @@ class ServiceBootstrap:
     def _register_enhanced_training_services(self) -> None:
         """注册增强训练相关服务"""
         # 增强训练服务通过接口抽象注册，避免直接依赖zservices
-        try:
-            from share.interfaces import IEnhancedTrainingService  # type: ignore[attr-defined]
-
-            # 注册增强训练服务接口（占位符，由zservices层提供实现）
-            self.container.register(
-                IEnhancedTrainingService,
-                lambda: None,  # 占位符实现，由zservices层提供
-                allow_override=True,
-            )
-
-        except ImportError:
-            # 如果接口不可用，跳过注册
-            pass
+        self.container.register(
+            "IEnhancedTrainingService",
+            lambda: None,  # 占位符实现，由zservices层提供
+            allow_override=True,
+        )
 
     def _register_evolution_visualization_services(self) -> None:
         """注册进化可视化相关服务"""
         # 进化可视化服务通过接口抽象注册，避免直接依赖zservices
-        try:
-            from share.interfaces import (
-                IEvolutionVisualizationService,
-            )
-
-            # 注册进化可视化服务接口（占位符，由zservices层提供实现）
-            self.container.register(
-                IEvolutionVisualizationService,
-                lambda: None,  # 占位符实现，由zservices层提供
-                allow_override=True,
-            )
-
-        except ImportError:
-            # 如果接口不可用，跳过注册
-            pass
+        self.container.register(
+            "IEvolutionVisualizationService",
+            lambda: None,  # 占位符实现，由zservices层提供
+            allow_override=True,
+        )
 
     def _register_visualization_services(self) -> None:
         """注册可视化相关服务"""
         # 可视化服务通过接口抽象注册，避免直接依赖zservices
-        try:
-            from share.interfaces import IVisualizationService  # type: ignore[attr-defined]
-
-            # 注册可视化服务接口（占位符，由zservices层提供实现）
-            self.container.register(
-                IVisualizationService,
-                lambda: None,  # 占位符实现，由zservices层提供
-                allow_override=True,
-            )
-
-        except ImportError:
-            # 如果接口不可用，跳过注册
-            pass
+        self.container.register(
+            "IVisualizationService",
+            lambda: None,  # 占位符实现，由zservices层提供
+            allow_override=True,
+        )
 
     def _register_market_env_services(self) -> None:
         """注册市场环境相关服务"""

@@ -18,9 +18,11 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from pymongo.errors import PyMongoError
+    from pymongo.errors import PyMongoError as _PyMongoError
 except ImportError:  # pragma: no cover - pymongo is available in docker/app
-    PyMongoError = RuntimeError
+    _PYMONGO_REFRESH_EXCEPTIONS: tuple[type[BaseException], ...] = (RuntimeError,)
+else:
+    _PYMONGO_REFRESH_EXCEPTIONS = (_PyMongoError,)
 
 from config.data_download_config import (
     DAILY_UPDATE_DATA_TYPES,
@@ -38,7 +40,7 @@ from zservices.data.download_facade import DataDownloadFacade
 from zservices.data import data_download_web_service_helpers as _helpers
 from zinfra.utils.offline_mode import is_offline_mode
 from zinfra.utils.fallback_evidence import write_fallback_evidence
-from zservices.governance.alerting.alert_ssot import write_alert_fact
+from zservices.governance.alerting.alert_ssot import AlertLevel, write_alert_fact
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.unified_data_status_service import UnifiedDataStatusService
 
@@ -55,7 +57,7 @@ DOWNLOAD_STATUS_REPORT_EXCEPTIONS = (
 )
 DOWNLOAD_SINGLE_TYPE_EXCEPTIONS = DOWNLOAD_STATUS_REPORT_EXCEPTIONS + (Exception,)
 DOWNLOAD_BEST_EFFORT_EXCEPTIONS = DOWNLOAD_STATUS_REPORT_EXCEPTIONS + (ImportError,)
-DOWNLOAD_ASSET_INDEX_REFRESH_EXCEPTIONS = DOWNLOAD_BEST_EFFORT_EXCEPTIONS + (PyMongoError,)
+DOWNLOAD_ASSET_INDEX_REFRESH_EXCEPTIONS = DOWNLOAD_BEST_EFFORT_EXCEPTIONS + _PYMONGO_REFRESH_EXCEPTIONS
 
 
 def _normalize_day_token(value: Any) -> str:
@@ -80,6 +82,14 @@ def _display_day_token(day: str) -> str:
 def _is_empty_provider_failure(row: dict[str, Any]) -> bool:
     error = str(row.get("error") or "").strip().lower()
     return "empty provider result" in error or "returned empty" in error
+
+
+def _normalize_alert_level(value: object) -> AlertLevel:
+    if value == "error":
+        return "error"
+    if value == "info":
+        return "info"
+    return "warning"
 
 
 def _read_recent_open_days(*, end_day: str | None = None, limit: int = 5) -> list[str]:
@@ -417,7 +427,7 @@ class DataDownloadWebService:
             )
             if margin_alert is not None:
                 write_alert_fact(
-                    level=str(margin_alert["level"]),
+                    level=_normalize_alert_level(margin_alert.get("level")),
                     source="data_download_focus_margin",
                     title="margin 连续缺交易日",
                     message=str(margin_alert["message"]),
@@ -1181,7 +1191,8 @@ class DataDownloadWebService:
                 report,
             )
 
-            summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
+            raw_summary = report.get("summary")
+            summary: dict[str, Any] = raw_summary if isinstance(raw_summary, dict) else {}
             findings_total = int(summary.get("findings_total", 0) or 0)
             types_with_findings = int(summary.get("types_with_findings", 0) or 0)
             status = "findings" if findings_total > 0 or types_with_findings > 0 else "ok"
@@ -1199,9 +1210,11 @@ class DataDownloadWebService:
             }
 
             if write_alerts and status == "findings":
+                raw_per_type = report.get("per_type")
+                per_type: dict[str, Any] = raw_per_type if isinstance(raw_per_type, dict) else {}
                 finding_types = [
                     key
-                    for key, item in (report.get("per_type") or {}).items()
+                    for key, item in per_type.items()
                     if isinstance(item, dict) and str(item.get("status") or "") not in {"ok", ""}
                 ]
                 write_alert_fact(
@@ -1323,6 +1336,7 @@ class DataDownloadWebService:
         try:
             for data_type in data_types:
                 current_data_type = data_type
+                history_bootstrap_diag: dict[str, Any] | None = None
                 try:
                     trade_date_yyyymmdd = date.replace("-", "")  # YYYY-MM-DD -> YYYYMMDD
                     if data_type == DataType.INDEX_MINUTE_30M:
@@ -1337,8 +1351,8 @@ class DataDownloadWebService:
                         continue
 
                     if data_type == DataType.CYQ_PERF:
-                        symbols = self._load_base_stock_pool_symbols()
-                        if not symbols:
+                        cyq_symbols = self._load_base_stock_pool_symbols()
+                        if not cyq_symbols:
                             raise ValueError(
                                 "base stock pool unavailable for data_type="
                                 f"{data_type.value} (formal daily cyq update requires stock_pool_manager output)"
@@ -1346,7 +1360,7 @@ class DataDownloadWebService:
                         try:
                             history_bootstrap_diag = self._bootstrap_cyq_history_for_new_pool_symbols(
                                 trade_date=str(date),
-                                symbols=list(symbols),
+                                symbols=list(cyq_symbols),
                                 force=force,
                             )
                         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
@@ -1367,11 +1381,10 @@ class DataDownloadWebService:
                                 trade_date=trade_date_yyyymmdd,
                             )
                     else:
-                        symbols = self.resolve_symbols_for_data_type(
+                        resolved_symbols = self.resolve_symbols_for_data_type(
                             data_type,
                             snapshot_first_types=snapshot_first_types,
                         )
-                        history_bootstrap_diag: dict[str, Any] | None = None
 
                         if data_type in snapshot_first_types:
                             download_result = self.facade.service.core.download_date_snapshot(
@@ -1392,14 +1405,14 @@ class DataDownloadWebService:
                                 force=force,
                             )
                         else:
-                            if symbols is None:
+                            if resolved_symbols is None:
                                 raise ValueError(
                                     "symbol universe unavailable for data_type="
                                     f"{data_type.value} (see logs; placeholder symbols are retired on the formal path)"
                                 )
                             download_result = self.facade.service.core.download_data(
                                 data_type=data_type,
-                                symbols=symbols,
+                                symbols=resolved_symbols,
                                 date_range=(
                                     datetime.strptime(date, "%Y-%m-%d"),
                                     datetime.strptime(date, "%Y-%m-%d"),
@@ -1473,8 +1486,8 @@ class DataDownloadWebService:
                         "status": "failed",
                         "error": str(e),
                     }
-                    if data_type == DataType.CYQ_PERF and isinstance(locals().get("history_bootstrap_diag"), dict):
-                        fail_row["history_bootstrap"] = locals().get("history_bootstrap_diag")
+                    if data_type == DataType.CYQ_PERF and history_bootstrap_diag is not None:
+                        fail_row["history_bootstrap"] = history_bootstrap_diag
                     results.append(fail_row)
                     current_data_type = None
 
@@ -1543,7 +1556,8 @@ class DataDownloadWebService:
                 lookback_years=0.2,  # ~2-3 months window (cheap) for daily health checks
                 write=True,
             )
-            summ = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+            raw_summ = rep.get("summary")
+            summ: dict[str, Any] = raw_summ if isinstance(raw_summ, dict) else {}
             raw_cov = {
                 "generated": True,
                 "status": str(rep.get("status") or ""),
@@ -1855,7 +1869,8 @@ class DataDownloadWebService:
         def _summarize_audit(a: dict[str, Any] | None) -> dict[str, Any] | None:
             if not isinstance(a, dict) or not a:
                 return None
-            summ = a.get("summary") if isinstance(a.get("summary"), dict) else {}
+            raw_summary = a.get("summary")
+            summ: dict[str, Any] = raw_summary if isinstance(raw_summary, dict) else {}
             return {
                 "status": str(a.get("status") or ""),
                 "generated_at": a.get("generated_at"),
@@ -2158,22 +2173,28 @@ class DataDownloadWebService:
                         if mode in {"symbol_based", "event_based"}:
                             idx = md.get("symbol_index") or {}
                             if isinstance(idx, dict):
-                                start_dates = [
+                                start_date_values = [
                                     _iso_from_yyyymmdd(v.get("start_date"))
                                     for v in idx.values()
                                     if isinstance(v, dict)
                                 ]
-                                start_dates = [d for d in start_dates if isinstance(d, str)]
-                                if start_dates:
-                                    earliest = min(start_dates)
+                                start_date_strings = [
+                                    value for value in start_date_values if isinstance(value, str)
+                                ]
+                                if start_date_strings:
+                                    earliest = min(start_date_strings)
                         elif mode in {"date_based", "period_based"}:
                             idx = md.get("date_index") or {}
                             if isinstance(idx, dict) and idx:
-                                earliest = _iso_from_yyyymmdd(min([k for k in idx.keys() if isinstance(k, str)]))
+                                date_keys = [k for k in idx.keys() if isinstance(k, str)]
+                                if date_keys:
+                                    earliest = _iso_from_yyyymmdd(min(date_keys))
                         elif mode == "global_versioned":
                             idx = md.get("version_index") or {}
                             if isinstance(idx, dict) and idx:
-                                earliest = _iso_from_yyyymmdd(min([k for k in idx.keys() if isinstance(k, str)]))
+                                version_keys = [k for k in idx.keys() if isinstance(k, str)]
+                                if version_keys:
+                                    earliest = _iso_from_yyyymmdd(min(version_keys))
 
                         if earliest:
                             earliest_dates.append(earliest)
@@ -2200,8 +2221,8 @@ class DataDownloadWebService:
             earliest_date = min(earliest_dates)
 
             # 计算距今天数
-            earliest = datetime.strptime(earliest_date, '%Y-%m-%d')
-            days_diff = (today - earliest).days
+            earliest_dt = datetime.strptime(earliest_date, '%Y-%m-%d')
+            days_diff = (today - earliest_dt).days
 
             # 少于3年（1095天）则需要初始下载
             need_download = days_diff < 1095

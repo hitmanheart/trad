@@ -9,7 +9,17 @@
 from unittest.mock import Mock, patch
 
 from share.interfaces import IUnifiedServiceFactory
+from share.types import ServiceHealthStatus
+from zservices.governance.service_base import ServiceGovernanceBase
 from zservices.governance.service_factory import ServiceGovernanceFactory
+
+
+class MockGovernanceService(ServiceGovernanceBase):
+    def _perform_health_check(self) -> dict[str, object]:
+        return {"status": ServiceHealthStatus.HEALTHY}
+
+    def _perform_shutdown(self) -> None:
+        return None
 
 
 class TestServiceGovernanceFactory:
@@ -34,21 +44,9 @@ class TestServiceGovernanceFactory:
         with patch.object(self.service_factory, "config_manager") as mock_config:
             mock_config.get_config.return_value = {}
 
-            # 创建一个简单的Mock服务
-            class MockService:
-                def __init__(
-                    self,
-                    service_name: str,
-                    config_manager: object | None = None,
-                    **kwargs: object,
-                ) -> None:
-                    _ = kwargs
-                    self.service_name = service_name
-                    self.config_manager = config_manager
-
             # 测试创建服务
             result = self.service_factory.create_service(
-                service_class=MockService, service_name="test_service"
+                service_class=MockGovernanceService, service_name="test_service"
             )
 
             # 验证结果
@@ -120,23 +118,13 @@ class TestBackwardCompatibility:
         """测试服务创建兼容性"""
         factory = ServiceGovernanceFactory()
 
-        # 创建一个简单的Mock服务类
-        class MockService:
-            def __init__(
-                self,
-                service_name: str,
-                config_manager: object | None = None,
-                **kwargs: object,
-            ) -> None:
-                _ = kwargs
-                self.service_name = service_name
-                self.config_manager = config_manager
-
         # 测试创建服务的基本功能
         with patch.object(factory, "config_manager") as mock_config:
             mock_config.get_config.return_value = {}
 
-            result = factory.create_service(service_class=MockService, service_name="test_service")
+            result = factory.create_service(
+                service_class=MockGovernanceService, service_name="test_service"
+            )
             assert result is not None
             assert result.service_name == "test_service"
 

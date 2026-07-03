@@ -11,17 +11,58 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any, TypeAlias
 
 from tests.zservices.trading.trading_policy_test_helpers import (
     setup_structure_and_breadth_snapshot,
 )
-from zservices.trading.trading_policy_service import apply_trading_policy, derive_policy_params, evaluate_stop_loss_signal
+from zservices.trading.trading_policy_service import (
+    apply_trading_policy,
+    derive_policy_params,
+    evaluate_stop_loss_signal,
+)
+
+SignalMap: TypeAlias = dict[str, dict[str, Any]]
+DiagMap: TypeAlias = dict[str, Any]
 
 
-@dataclass(frozen=True)
+@dataclass
 class _Cfg:
     max_position_size: float = 0.6
     target_gross_exposure: float = 1.0
+
+
+def _row(rows: SignalMap, symbol: str) -> DiagMap:
+    row = rows.get(symbol)
+    return row if isinstance(row, dict) else {}
+
+
+def _section(mapping: object, key: str) -> DiagMap:
+    if not isinstance(mapping, dict):
+        return {}
+    section = mapping.get(key)
+    return section if isinstance(section, dict) else {}
+
+
+def _subsection(mapping: object, key: str) -> DiagMap:
+    if not isinstance(mapping, dict):
+        return {}
+    section = mapping.get(key)
+    return section if isinstance(section, dict) else {}
+
+
+def _number(value: object, default: float = 0.0) -> float:
+    if isinstance(value, str | int | float):
+        return float(value)
+    return default
+
+
+def _target_position(rows: SignalMap, symbol: str, default: float = 0.0) -> float:
+    return _number(_row(rows, symbol).get('target_position'), default)
+
+
+def _row_text(rows: SignalMap, symbol: str, key: str) -> str:
+    return str(_row(rows, symbol).get(key) or '')
 
 
 def test_evaluate_stop_loss_signal_uses_formal_ladder_threshold() -> None:
@@ -40,7 +81,7 @@ def test_evaluate_stop_loss_signal_uses_formal_ladder_threshold() -> None:
     assert abs(float(out['sell_fraction']) - (1.0 / 3.0)) < 1e-9
 
 
-def _held_keep_signal(*, owner_trader: str = 'stable', policy_entry_score: float = 0.70) -> dict[str, object]:
+def _held_keep_signal(*, owner_trader: str = 'stable', policy_entry_score: float = 0.70) -> DiagMap:
     return {
         'signal_action': 'hold',
         'seat_action_mode': 'held_keep',
@@ -65,7 +106,7 @@ def test_policy_carry_forward_holdings_and_entry_threshold_diagnostics_only() ->
         },
     }
 
-    signals = {
+    signals: SignalMap = {
         'AAA': {'target_position': 0.5, 'team_score': 0.50},
         'BBB': _held_keep_signal(policy_entry_score=0.60),
         'DDD': {'target_position': 0.1, 'team_score': 0.90},
@@ -110,14 +151,14 @@ def test_policy_carry_forward_holdings_and_entry_threshold_diagnostics_only() ->
     assert isinstance(diag, dict)
     assert diag.get('status') == 'success'
 
-    assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) > 0.0
-    assert float(adjusted.get('CCC', {}).get('target_position') or 0.0) > 0.0
-    assert float(adjusted.get('DDD', {}).get('target_position') or 0.0) > 0.0
+    assert float(_row(adjusted, 'BBB').get('target_position') or 0.0) > 0.0
+    assert float(_row(adjusted, 'CCC').get('target_position') or 0.0) > 0.0
+    assert float(_row(adjusted, 'DDD').get('target_position') or 0.0) > 0.0
 
-    bud = diag.get('budgets') if isinstance(diag.get('budgets'), dict) else {}
-    thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
-    thr_behavior = thr.get('entry_threshold_behavior') if isinstance(thr.get('entry_threshold_behavior'), dict) else {}
-    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    bud = _section(diag, 'budgets')
+    thr = _section(diag, 'thresholds')
+    thr_behavior = _section(thr, 'entry_threshold_behavior')
+    effects = _section(diag, 'effects')
     assert float(bud.get('max_daily_turnover_buy') or 0.0) <= float(bud.get('max_daily_turnover_sell') or 0.0)
     assert thr_behavior.get('status') == 'diagnostic_only'
     assert thr_behavior.get('reason') == 'formal_behavior_retired'
@@ -131,7 +172,7 @@ def test_policy_carry_forward_holdings_and_entry_threshold_diagnostics_only() ->
 def test_policy_non_default_team_plan_context_must_fail_closed_without_behavior_change() -> None:
     cfg = _Cfg()
 
-    signals = {
+    signals: SignalMap = {
         'AAA': {'target_position': 0.2, 'team_score': 0.8},
         'BBB': {'target_position': 0.1, 'team_score': 0.6},
     }
@@ -146,7 +187,7 @@ def test_policy_non_default_team_plan_context_must_fail_closed_without_behavior_
         plan_context='stable',
     )
 
-    boundary = diag.get('formal_boundary') if isinstance(diag.get('formal_boundary'), dict) else {}
+    boundary = _section(diag, 'formal_boundary')
 
     assert adjusted == signals
     assert diag.get('status') == 'skipped'
@@ -213,22 +254,22 @@ def test_policy_missing_signal_holding_is_soft_carried_forward_within_cap() -> N
     )
 
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.4
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
-    assert float((adjusted.get('DDD') or {}).get('target_position') or 0.0) == 0.01
-    strategy = ((diag.get('budgets') or {}).get('gross_exposure_cap_strategy') or {})
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.4
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') != 'global'
+    assert float(_row(adjusted, 'DDD').get('target_position') or 0.0) == 0.01
+    strategy = _section(_section(diag, 'budgets'), 'gross_exposure_cap_strategy')
     assert strategy.get('mode') == 'within_cap'
     assert strategy.get('carry_forward_soft_symbols') == ['AAA']
     assert strategy.get('cap_binding_with_explicit_targets') is False
-    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    effects = _section(diag, 'effects')
     assert effects.get('carry_forward_without_exit_signal_symbols') == []
     assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
-    aging = effects.get('carry_forward_aging') if isinstance(effects.get('carry_forward_aging'), dict) else {}
+    aging = _section(effects, 'carry_forward_aging')
     assert aging.get('status') == 'diagnostic_only'
     assert aging.get('diagnostic_priority') == 'secondary'
     assert aging.get('not_primary_optimization_target') is True
     assert int(aging.get('sample_count') or 0) == 0
-    assert int((aging.get('latest_buy_trading_day_age') or {}).get('count') or 0) == 0
+    assert int(_section(aging, 'latest_buy_trading_day_age').get('count') or 0) == 0
 
 
 def test_policy_missing_signal_holding_is_retained_when_small_new_target_still_within_cap() -> None:
@@ -280,14 +321,14 @@ def test_policy_missing_signal_holding_is_retained_when_small_new_target_still_w
     )
 
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.4
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
-    assert float((adjusted.get('DDD') or {}).get('target_position') or 0.0) == 0.05
-    strategy = ((diag.get('budgets') or {}).get('gross_exposure_cap_strategy') or {})
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.4
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') != 'global'
+    assert float(_row(adjusted, 'DDD').get('target_position') or 0.0) == 0.05
+    strategy = _section(_section(diag, 'budgets'), 'gross_exposure_cap_strategy')
     assert strategy.get('mode') == 'within_cap'
     assert strategy.get('carry_forward_soft_symbols') == ['AAA']
     assert strategy.get('cap_binding_with_explicit_targets') is False
-    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    effects = _section(diag, 'effects')
     assert effects.get('carry_forward_without_exit_signal_symbols') == []
     assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
 
@@ -345,15 +386,15 @@ def test_policy_missing_signal_holding_is_dropped_to_preserve_explicit_new_targe
         policy_config_override=policy_override,
     )
 
-    strategy = ((diag.get('budgets') or {}).get('gross_exposure_cap_strategy') or {})
+    strategy = _section(_section(diag, 'budgets'), 'gross_exposure_cap_strategy')
     assert diag.get('status') == 'success'
     assert strategy.get('mode') == 'explicit_targets_first_drop_soft_carry_forward'
     assert strategy.get('carry_forward_soft_symbols') == ['AAA']
     assert strategy.get('cap_binding_with_explicit_targets') is True
-    assert float((adjusted.get('DDD') or {}).get('target_position') or 0.0) == 0.3
+    assert float(_row(adjusted, 'DDD').get('target_position') or 0.0) == 0.3
     assert 'AAA' not in adjusted
-    assert str((adjusted.get('DDD') or {}).get('policy_scope') or '') != 'global'
-    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    assert str(_row(adjusted, 'DDD').get('policy_scope') or '') != 'global'
+    effects = _section(diag, 'effects')
     assert effects.get('carry_forward_without_exit_signal_symbols') == []
     assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
 
@@ -372,7 +413,7 @@ def test_policy_explicit_zero_target_must_not_be_carried_forward() -> None:
         },
     }
 
-    signals = {
+    signals: SignalMap = {
         'AAA': {'target_position': 0.0, 'policy_entry_score': 0.90},
         'BBB': _held_keep_signal(policy_entry_score=0.80),
         'DDD': {'target_position': 0.1, 'policy_entry_score': 0.95},
@@ -414,11 +455,11 @@ def test_policy_explicit_zero_target_must_not_be_carried_forward() -> None:
         policy_config_override=policy_override,
     )
 
-    assert float(adjusted.get('AAA', {}).get('target_position') if adjusted.get('AAA', {}).get('target_position') is not None else 1.0) == 0.0
-    assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) > 0.0
-    assert float(adjusted.get('DDD', {}).get('target_position') or 0.0) > 0.0
+    assert _target_position(adjusted, 'AAA', default=1.0) == 0.0
+    assert float(_row(adjusted, 'BBB').get('target_position') or 0.0) > 0.0
+    assert float(_row(adjusted, 'DDD').get('target_position') or 0.0) > 0.0
 
-    turnover = diag.get('effects', {}).get('turnover_estimated', {})
+    turnover = _section(_section(diag, 'effects'), 'turnover_estimated')
     assert float(turnover.get('sell_forced') or 0.0) >= 0.39
 
 
@@ -435,7 +476,7 @@ def test_policy_explicit_sell_action_must_not_be_carried_forward_or_regrown() ->
         },
     }
 
-    signals = {
+    signals: SignalMap = {
         'AAA': {'signal_action': 'sell', 'policy_entry_score': 0.90},
         'DDD': {'target_position': 0.2, 'policy_entry_score': 0.95},
     }
@@ -476,16 +517,16 @@ def test_policy_explicit_sell_action_must_not_be_carried_forward_or_regrown() ->
     )
 
     assert diag.get('status') == 'success'
-    aaa_target = (adjusted.get('AAA') or {}).get('target_position')
+    aaa_target = _row(adjusted, 'AAA').get('target_position')
     assert aaa_target is not None
     assert float(aaa_target) == 0.0
-    assert float((adjusted.get('DDD') or {}).get('target_position') or 0.0) == 0.2
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
-    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    assert float(_row(adjusted, 'DDD').get('target_position') or 0.0) == 0.2
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') != 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == ''
+    effects = _section(diag, 'effects')
     assert effects.get('carry_forward_without_exit_signal_symbols') == []
     assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
-    turnover = effects.get('turnover_estimated') if isinstance(effects.get('turnover_estimated'), dict) else {}
+    turnover = _section(effects, 'turnover_estimated')
     assert float(turnover.get('sell_forced') or 0.0) >= 0.39
 
 
@@ -502,7 +543,7 @@ def test_policy_explicit_sell_action_with_stale_positive_target_keeps_upstream_e
         },
     }
 
-    signals = {
+    signals: SignalMap = {
         'AAA': {
             'signal_action': 'sell',
             'target_position': 0.4,
@@ -550,14 +591,14 @@ def test_policy_explicit_sell_action_with_stale_positive_target_keeps_upstream_e
     )
 
     assert diag.get('status') == 'success'
-    aaa_target = (adjusted.get('AAA') or {}).get('target_position')
+    aaa_target = _row(adjusted, 'AAA').get('target_position')
     assert aaa_target is not None
     assert float(aaa_target) == 0.0
-    assert float((adjusted.get('DDD') or {}).get('target_position') or 0.0) == 0.2
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
-    assert 'carry_forward_age_detail' not in (adjusted.get('AAA') or {})
-    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    assert float(_row(adjusted, 'DDD').get('target_position') or 0.0) == 0.2
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') != 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == ''
+    assert 'carry_forward_age_detail' not in _row(adjusted, 'AAA')
+    effects = _section(diag, 'effects')
     assert effects.get('carry_forward_without_exit_signal_symbols') == []
     assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
 
@@ -574,7 +615,7 @@ def test_policy_explicit_hold_without_target_keeps_upstream_hold_owner_readout()
         },
     }
 
-    signals = {
+    signals: SignalMap = {
         'AAA': {
             'signal_action': 'hold',
             'seat_action_mode': 'held_keep',
@@ -623,11 +664,11 @@ def test_policy_explicit_hold_without_target_keeps_upstream_hold_owner_readout()
     )
 
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.5
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
-    assert 'carry_forward_age_detail' not in (adjusted.get('AAA') or {})
-    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.5
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') != 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == ''
+    assert 'carry_forward_age_detail' not in _row(adjusted, 'AAA')
+    effects = _section(diag, 'effects')
     assert effects.get('carry_forward_without_exit_signal_symbols') == []
     assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
     assert ((effects.get('unclassified_override_reason_symbols') or []) == [])
@@ -646,7 +687,7 @@ def test_policy_explicit_reduce_without_target_keeps_upstream_reduce_owner_reado
         },
     }
 
-    signals = {
+    signals: SignalMap = {
         'AAA': {
             'signal_action': 'reduce',
             'seat_action_mode': 'held_reduce',
@@ -692,10 +733,10 @@ def test_policy_explicit_reduce_without_target_keeps_upstream_reduce_owner_reado
     )
 
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.5
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
-    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.5
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') != 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == ''
+    effects = _section(diag, 'effects')
     assert effects.get('carry_forward_without_exit_signal_symbols') == []
     assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
     assert ((effects.get('unclassified_override_reason_symbols') or []) == [])
@@ -750,8 +791,8 @@ def test_policy_idle_cash_deployment_reports_no_upstream_buy_intent_when_only_ca
     )
 
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.4
-    cash_deployment = ((diag.get('effects') or {}).get('cash_deployment') or {})
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.4
+    cash_deployment = _section(_section(diag, 'effects'), 'cash_deployment')
     assert cash_deployment.get('reason') == 'no_upstream_buy_intent'
     assert int(cash_deployment.get('buy_request_symbol_count') or 0) == 0
     assert cash_deployment.get('buy_request_symbols_preview') == []
@@ -771,7 +812,7 @@ def test_policy_entry_threshold_prefers_policy_entry_score_contract() -> None:
     }
 
     # Both have tiny team_score (selection_score/raw_strength scale), but policy_entry_score is comparable ([0,1]).
-    signals = {
+    signals: SignalMap = {
         'AAA': {'target_position': 0.1, 'team_score': 0.002, 'policy_entry_score': 0.80},
         'BBB': {'target_position': 0.1, 'team_score': 0.003, 'policy_entry_score': 0.01},
     }
@@ -803,12 +844,12 @@ def test_policy_entry_threshold_prefers_policy_entry_score_contract() -> None:
     )
 
     assert diag.get('status') == 'success'
-    thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
-    thr_behavior = thr.get('entry_threshold_behavior') if isinstance(thr.get('entry_threshold_behavior'), dict) else {}
+    thr = _section(diag, 'thresholds')
+    thr_behavior = _section(thr, 'entry_threshold_behavior')
     assert float(thr.get('entry_threshold_effective') or 0.0) == 0.07
 
-    assert float(adjusted.get('AAA', {}).get('target_position') or 0.0) > 0.0
-    assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) > 0.0
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) > 0.0
+    assert float(_row(adjusted, 'BBB').get('target_position') or 0.0) > 0.0
     assert thr_behavior.get('status') == 'diagnostic_only'
     assert thr_behavior.get('candidate_reject_symbols') == ['BBB']
 
@@ -827,7 +868,7 @@ def test_policy_entry_threshold_clamps_to_score_ceiling() -> None:
         },
     }
 
-    signals = {
+    signals: SignalMap = {
         'HOLD': {'target_position': 0.5, 'policy_entry_score': 1.0},
         'AAA': {'target_position': 0.1, 'policy_entry_score': 1.0},
         'BBB': {'target_position': 0.1, 'policy_entry_score': 0.99},
@@ -868,15 +909,15 @@ def test_policy_entry_threshold_clamps_to_score_ceiling() -> None:
         policy_config_override=policy_override,
     )
 
-    thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
+    thr = _section(diag, 'thresholds')
     assert float(thr.get('entry_threshold_raw_before_ceiling') or 0.0) == 1.07
     assert float(thr.get('entry_threshold_ceiling') or 0.0) == 1.0
     assert thr.get('entry_threshold_ceiling_applied') is True
     assert float(thr.get('entry_threshold_effective') or 0.0) == 1.0
-    assert ((thr.get('entry_threshold_behavior') or {}).get('candidate_reject_symbols') or []) == ['BBB']
+    assert (_section(thr, 'entry_threshold_behavior').get('candidate_reject_symbols') or []) == ['BBB']
 
-    assert float(adjusted.get('AAA', {}).get('target_position') or 0.0) > 0.0
-    assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) > 0.0
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) > 0.0
+    assert float(_row(adjusted, 'BBB').get('target_position') or 0.0) > 0.0
 
 
 def test_policy_entry_threshold_skips_held_symbols_without_comparable_score() -> None:
@@ -893,7 +934,7 @@ def test_policy_entry_threshold_skips_held_symbols_without_comparable_score() ->
         },
     }
 
-    signals = {
+    signals: SignalMap = {
         'AAA': {'target_position': 0.4, 'policy_entry_score': 0.80},
         'NEW': {'target_position': 0.2, 'policy_entry_score': 0.75},
     }
@@ -933,10 +974,10 @@ def test_policy_entry_threshold_skips_held_symbols_without_comparable_score() ->
         policy_config_override=policy_override,
     )
 
-    thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
+    thr = _section(diag, 'thresholds')
     assert float(thr.get('entry_threshold_effective') or 0.0) == 0.8
-    assert ((thr.get('entry_threshold_behavior') or {}).get('candidate_reject_symbols') or []) == ['NEW']
-    assert float(adjusted.get('NEW', {}).get('target_position') or 0.0) > 0.0
+    assert (_section(thr, 'entry_threshold_behavior').get('candidate_reject_symbols') or []) == ['NEW']
+    assert float(_row(adjusted, 'NEW').get('target_position') or 0.0) > 0.0
 
 
 def test_policy_take_profit_ladder_is_diagnostics_only() -> None:
@@ -948,7 +989,7 @@ def test_policy_take_profit_ladder_is_diagnostics_only() -> None:
         'positions': {'AAA': 0.6},
         'market_data': {'AAA': {'close': 12.0, 'last_price': 12.0}},
     }
-    signals = {'AAA': {'target_position': 0.6, 'team_score': 0.9}}
+    signals: SignalMap = {'AAA': {'target_position': 0.6, 'team_score': 0.9}}
 
     policy_override = {
         'schema_version': 1,
@@ -979,10 +1020,10 @@ def test_policy_take_profit_ladder_is_diagnostics_only() -> None:
     assert isinstance(diag, dict)
     assert diag.get('status') == 'success'
 
-    thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
-    tp_behavior = thr.get('take_profit_ladder_behavior') if isinstance(thr.get('take_profit_ladder_behavior'), dict) else {}
-    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
-    tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
+    thr = _section(diag, 'thresholds')
+    tp_behavior = _section(thr, 'take_profit_ladder_behavior')
+    effects = _section(diag, 'effects')
+    tgt = float(_row(adjusted, 'AAA').get('target_position') or 0.0)
     assert abs(tgt - 0.6) < 1e-6
     assert tp_behavior.get('status') == 'diagnostic_only'
     assert tp_behavior.get('reason') == 'formal_behavior_retired'
@@ -1018,7 +1059,7 @@ def test_policy_v32_strong_confirmed_slows_take_profit_reduction(tmp_path, monke
         'positions': {'AAA': 0.6},
         'market_data': {'AAA': {'close': 12.0, 'last_price': 12.0}},
     }
-    signals = {'AAA': {'target_position': 0.6, 'policy_entry_score': 0.90}}
+    signals: SignalMap = {'AAA': {'target_position': 0.6, 'policy_entry_score': 0.90}}
 
     policy_override = {
         'schema_version': 1,
@@ -1047,11 +1088,11 @@ def test_policy_v32_strong_confirmed_slows_take_profit_reduction(tmp_path, monke
         policy_config_override=policy_override,
     )
 
-    tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
-    thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
-    tp_behavior = thr.get('take_profit_ladder_behavior') if isinstance(thr.get('take_profit_ladder_behavior'), dict) else {}
+    tgt = float(_row(adjusted, 'AAA').get('target_position') or 0.0)
+    thr = _section(diag, 'thresholds')
+    tp_behavior = _section(thr, 'take_profit_ladder_behavior')
     assert abs(tgt - 0.6) < 1e-6
-    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    effects = _section(diag, 'effects')
     assert tp_behavior.get('candidate_reduce_symbols') == ['AAA']
     assert tp_behavior.get('candidate_slowdown_symbols') == ['AAA']
     assert int(effects.get('take_profit_slowdown_applied_symbols') or 0) == 0
@@ -1085,7 +1126,7 @@ def test_policy_v32_strong_confirmed_does_not_override_explicit_sell(tmp_path, m
         'positions': {'AAA': 0.6},
         'market_data': {'AAA': {'close': 12.0, 'last_price': 12.0}},
     }
-    signals = {'AAA': {'target_position': 0.0, 'policy_entry_score': 0.90, 'signal_action': 'sell'}}
+    signals: SignalMap = {'AAA': {'target_position': 0.0, 'policy_entry_score': 0.90, 'signal_action': 'sell'}}
 
     policy_override = {
         'schema_version': 1,
@@ -1114,9 +1155,9 @@ def test_policy_v32_strong_confirmed_does_not_override_explicit_sell(tmp_path, m
         policy_config_override=policy_override,
     )
 
-    tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
+    tgt = float(_row(adjusted, 'AAA').get('target_position') or 0.0)
     assert tgt == 0.0
-    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    effects = _section(diag, 'effects')
     assert int(effects.get('take_profit_slowdown_applied_symbols') or 0) == 0
     assert effects.get('take_profit_slowdown_symbol_list') == []
 
@@ -1133,7 +1174,7 @@ def test_policy_stop_loss_caps_to_mild_without_trend_evidence() -> None:
             'DDD': {'close': 10.0, 'last_price': 10.0},
         },
     }
-    signals = {'AAA': {'target_position': 0.5, 'team_score': 0.9}}
+    signals: SignalMap = {'AAA': {'target_position': 0.5, 'team_score': 0.9}}
 
     policy_override = {
         'schema_version': 1,
@@ -1175,14 +1216,14 @@ def test_policy_stop_loss_caps_to_mild_without_trend_evidence() -> None:
     )
 
     assert diag.get('status') == 'success'
-    sl = diag.get('stop_loss') if isinstance(diag.get('stop_loss'), dict) else {}
+    sl = _section(diag, 'stop_loss')
     assert sl.get('status') == 'success'
 
     # Loss is 10%, but without trend evidence we cap to "mild" (1/3 sell).
-    tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
+    tgt = float(_row(adjusted, 'AAA').get('target_position') or 0.0)
     assert abs(tgt - (0.5 * (1.0 - 1.0 / 3.0))) < 1e-6
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_stop_loss_enforced'
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') == 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == 'trading_policy_stop_loss_enforced'
 
 
 def test_policy_stop_loss_allows_stronger_reduction_with_downtrend_evidence() -> None:
@@ -1194,7 +1235,7 @@ def test_policy_stop_loss_allows_stronger_reduction_with_downtrend_evidence() ->
         'positions': {'AAA': 0.5},
         'market_data': {'AAA': {'close': 9.0, 'last_price': 9.0}},
     }
-    signals = {'AAA': {'target_position': 0.5, 'team_score': 0.9}}
+    signals: SignalMap = {'AAA': {'target_position': 0.5, 'team_score': 0.9}}
 
     policy_override = {
         'schema_version': 1,
@@ -1238,14 +1279,14 @@ def test_policy_stop_loss_allows_stronger_reduction_with_downtrend_evidence() ->
     )
 
     assert diag.get('status') == 'success'
-    sl = diag.get('stop_loss') if isinstance(diag.get('stop_loss'), dict) else {}
+    sl = _section(diag, 'stop_loss')
     assert sl.get('status') == 'success'
 
     # With downtrend evidence, the 10% loss can trigger "medium" (1/2 sell).
-    tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
+    tgt = float(_row(adjusted, 'AAA').get('target_position') or 0.0)
     assert abs(tgt - (0.5 * (1.0 - 0.5))) < 1e-6
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_stop_loss_enforced'
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') == 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == 'trading_policy_stop_loss_enforced'
 
 
 def test_policy_max_position_size_cap_uses_dedicated_override_reason() -> None:
@@ -1257,7 +1298,7 @@ def test_policy_max_position_size_cap_uses_dedicated_override_reason() -> None:
         'positions': {},
         'market_data': {'AAA': {'close': 10.0, 'last_price': 10.0}},
     }
-    signals = {'AAA': {'target_position': 0.6, 'policy_entry_score': 0.95}}
+    signals: SignalMap = {'AAA': {'target_position': 0.6, 'policy_entry_score': 0.95}}
     policy_override = {
         'schema_version': 1,
         'policy_version': 'tp_policy_v1',
@@ -1300,9 +1341,9 @@ def test_policy_max_position_size_cap_uses_dedicated_override_reason() -> None:
     )
 
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.3
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_max_position_size_cap'
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.3
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') == 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == 'trading_policy_max_position_size_cap'
 
 
 def test_policy_target_gross_exposure_cap_uses_dedicated_override_reason() -> None:
@@ -1317,7 +1358,7 @@ def test_policy_target_gross_exposure_cap_uses_dedicated_override_reason() -> No
             'BBB': {'close': 10.0, 'last_price': 10.0},
         },
     }
-    signals = {
+    signals: SignalMap = {
         'AAA': {'target_position': 0.3, 'policy_entry_score': 0.95},
         'BBB': {'target_position': 0.3, 'policy_entry_score': 0.20},
     }
@@ -1363,14 +1404,14 @@ def test_policy_target_gross_exposure_cap_uses_dedicated_override_reason() -> No
     )
 
     assert diag.get('status') == 'success'
-    strategy = ((diag.get('budgets') or {}).get('gross_exposure_cap_strategy') or {})
+    strategy = _section(_section(diag, 'budgets'), 'gross_exposure_cap_strategy')
     assert strategy.get('mode') == 'proportional_buy_delta_compress'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.25
-    assert float((adjusted.get('BBB') or {}).get('target_position') or 0.0) == 0.25
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('BBB') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
-    assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.25
+    assert float(_row(adjusted, 'BBB').get('target_position') or 0.0) == 0.25
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') == 'global'
+    assert str(_row(adjusted, 'BBB').get('policy_scope') or '') == 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
+    assert str(_row(adjusted, 'BBB').get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
 
 
 def test_policy_target_gross_exposure_cap_overwrites_stale_upstream_override_reason() -> None:
@@ -1385,7 +1426,7 @@ def test_policy_target_gross_exposure_cap_overwrites_stale_upstream_override_rea
             'BBB': {'close': 10.0, 'last_price': 10.0},
         },
     }
-    signals = {
+    signals: SignalMap = {
         'AAA': {
             'target_position': 0.3,
             'policy_entry_score': 0.95,
@@ -1436,9 +1477,9 @@ def test_policy_target_gross_exposure_cap_overwrites_stale_upstream_override_rea
     )
 
     assert diag.get('status') == 'success'
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') != 'seat_local_budget_reduce'
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') == 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') != 'seat_local_budget_reduce'
 
 
 def test_policy_target_gross_exposure_cap_overwrites_stale_global_override_reason() -> None:
@@ -1453,7 +1494,7 @@ def test_policy_target_gross_exposure_cap_overwrites_stale_global_override_reaso
             'BBB': {'close': 10.0, 'last_price': 10.0},
         },
     }
-    signals = {
+    signals: SignalMap = {
         'AAA': {
             'target_position': 0.3,
             'policy_entry_score': 0.95,
@@ -1504,9 +1545,9 @@ def test_policy_target_gross_exposure_cap_overwrites_stale_global_override_reaso
     )
 
     assert diag.get('status') == 'success'
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') != 'legacy_global_reason_should_be_replaced'
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') == 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') != 'legacy_global_reason_should_be_replaced'
 
 
 def test_policy_turnover_buy_budget_cap_is_diagnostics_only_and_keeps_raw_target() -> None:
@@ -1518,7 +1559,7 @@ def test_policy_turnover_buy_budget_cap_is_diagnostics_only_and_keeps_raw_target
         'positions': {},
         'market_data': {'AAA': {'close': 10.0, 'last_price': 10.0}},
     }
-    signals = {'AAA': {'target_position': 0.6, 'policy_entry_score': 0.95}}
+    signals: SignalMap = {'AAA': {'target_position': 0.6, 'policy_entry_score': 0.95}}
     policy_override = {
         'schema_version': 1,
         'policy_version': 'tp_policy_v1',
@@ -1555,10 +1596,10 @@ def test_policy_turnover_buy_budget_cap_is_diagnostics_only_and_keeps_raw_target
     )
 
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.6
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
-    boundary = ((diag.get('budgets') or {}).get('turnover_buy_budget_behavior_boundary') or {})
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.6
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') != 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == ''
+    boundary = _section(_section(diag, 'budgets'), 'turnover_buy_budget_behavior_boundary')
     assert boundary.get('status') == 'diagnostic_only'
     assert boundary.get('used_for_behavior') is False
 
@@ -1572,7 +1613,7 @@ def test_policy_turnover_buy_budget_cap_zeroed_buy_stays_diagnostics_only() -> N
         'positions': {},
         'market_data': {'AAA': {'close': 10.0, 'last_price': 10.0}},
     }
-    signals = {'AAA': {'target_position': 0.2, 'policy_entry_score': 0.95}}
+    signals: SignalMap = {'AAA': {'target_position': 0.2, 'policy_entry_score': 0.95}}
     policy_override = {
         'schema_version': 1,
         'policy_version': 'tp_policy_v1',
@@ -1614,10 +1655,10 @@ def test_policy_turnover_buy_budget_cap_zeroed_buy_stays_diagnostics_only() -> N
         policy_config_override=policy_override,
     )
 
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.2
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
-    assert ((diag.get('effects') or {}).get('turnover_buy_budget_capped_symbols') or []) == ['AAA']
-    boundary = ((diag.get('budgets') or {}).get('turnover_buy_budget_behavior_boundary') or {})
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.2
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == ''
+    assert (_section(diag, 'effects').get('turnover_buy_budget_capped_symbols') or []) == ['AAA']
+    boundary = _section(_section(diag, 'budgets'), 'turnover_buy_budget_behavior_boundary')
     assert boundary.get('status') == 'diagnostic_only'
 
 
@@ -1630,7 +1671,7 @@ def test_policy_turnover_buy_budget_cap_micro_buy_is_diagnostics_only() -> None:
         'positions': {},
         'market_data': {'AAA': {'close': 50.0, 'last_price': 50.0}},
     }
-    signals = {'AAA': {'target_position': 0.3, 'policy_entry_score': 0.95}}
+    signals: SignalMap = {'AAA': {'target_position': 0.3, 'policy_entry_score': 0.95}}
     policy_override = {
         'schema_version': 1,
         'policy_version': 'tp_policy_v1',
@@ -1666,9 +1707,9 @@ def test_policy_turnover_buy_budget_cap_micro_buy_is_diagnostics_only() -> None:
         policy_config_override=policy_override,
     )
 
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.3
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
-    assert ((diag.get('effects') or {}).get('turnover_buy_micro_blocked_symbols') or []) == ['AAA']
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.3
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == ''
+    assert (_section(diag, 'effects').get('turnover_buy_micro_blocked_symbols') or []) == ['AAA']
 
 
 def test_policy_turnover_sell_budget_cap_uses_dedicated_override_reason() -> None:
@@ -1680,7 +1721,7 @@ def test_policy_turnover_sell_budget_cap_uses_dedicated_override_reason() -> Non
         'positions': {'AAA': 0.6},
         'market_data': {'AAA': {'close': 10.0, 'last_price': 10.0}},
     }
-    signals = {'AAA': {'target_position': 0.1, 'policy_entry_score': 0.40}}
+    signals: SignalMap = {'AAA': {'target_position': 0.1, 'policy_entry_score': 0.40}}
     policy_override = {
         'schema_version': 1,
         'policy_version': 'tp_policy_v1',
@@ -1717,10 +1758,10 @@ def test_policy_turnover_sell_budget_cap_uses_dedicated_override_reason() -> Non
     )
 
     assert diag.get('status') == 'success'
-    assert abs(float((adjusted.get('AAA') or {}).get('target_position') or 0.0) - 0.4) < 1e-9
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
-    boundary = ((diag.get('budgets') or {}).get('turnover_sell_budget_behavior_boundary') or {})
+    assert abs(float(_row(adjusted, 'AAA').get('target_position') or 0.0) - 0.4) < 1e-9
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') == 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
+    boundary = _section(_section(diag, 'budgets'), 'turnover_sell_budget_behavior_boundary')
     assert boundary.get('status') == 'behavior_active'
     assert boundary.get('used_for_behavior') is True
     assert boundary.get('reason') == 'ordinary_non_forced_reduce_pacing_only'
@@ -1740,7 +1781,7 @@ def test_policy_explicit_sell_must_not_be_scaled_down_by_regular_sell_budget() -
             'BBB': {'close': 10.0, 'last_price': 10.0},
         },
     }
-    signals = {
+    signals: SignalMap = {
         'AAA': {'target_position': 0.0, 'signal_action': 'sell', 'policy_entry_score': 0.95},
         'BBB': {'target_position': 0.1, 'policy_entry_score': 0.40},
     }
@@ -1779,13 +1820,13 @@ def test_policy_explicit_sell_must_not_be_scaled_down_by_regular_sell_budget() -
         policy_config_override=policy_override,
     )
 
-    turnover = ((diag.get('effects') or {}).get('turnover_estimated') or {})
+    turnover = _section(_section(diag, 'effects'), 'turnover_estimated')
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.0
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
-    assert abs(float((adjusted.get('BBB') or {}).get('target_position') or 0.0) - 0.2) < 1e-9
-    assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.0
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') != 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == ''
+    assert abs(float(_row(adjusted, 'BBB').get('target_position') or 0.0) - 0.2) < 1e-9
+    assert str(_row(adjusted, 'BBB').get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
     assert abs(float(turnover.get('sell_forced') or 0.0) - 0.6) < 1e-9
     assert abs(float(turnover.get('sell_raw') or 0.0) - 0.9) < 1e-9
     assert abs(float(turnover.get('sell') or 0.0) - 0.8) < 1e-9
@@ -1803,7 +1844,7 @@ def test_policy_explicit_zero_target_for_held_position_must_not_be_scaled_down_b
             'BBB': {'close': 10.0, 'last_price': 10.0},
         },
     }
-    signals = {
+    signals: SignalMap = {
         'AAA': {'target_position': 0.0, 'policy_entry_score': 0.95},
         'BBB': {'target_position': 0.1, 'policy_entry_score': 0.40},
     }
@@ -1842,13 +1883,13 @@ def test_policy_explicit_zero_target_for_held_position_must_not_be_scaled_down_b
         policy_config_override=policy_override,
     )
 
-    turnover = ((diag.get('effects') or {}).get('turnover_estimated') or {})
+    turnover = _section(_section(diag, 'effects'), 'turnover_estimated')
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.0
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
-    assert abs(float((adjusted.get('BBB') or {}).get('target_position') or 0.0) - 0.2) < 1e-9
-    assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.0
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') != 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == ''
+    assert abs(float(_row(adjusted, 'BBB').get('target_position') or 0.0) - 0.2) < 1e-9
+    assert str(_row(adjusted, 'BBB').get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
     assert abs(float(turnover.get('sell_forced') or 0.0) - 0.6) < 1e-9
     assert abs(float(turnover.get('sell_raw') or 0.0) - 0.9) < 1e-9
     assert abs(float(turnover.get('sell') or 0.0) - 0.8) < 1e-9
@@ -1905,9 +1946,9 @@ def test_policy_carry_forward_with_stop_loss_uses_dedicated_override_reason() ->
     )
 
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) < 0.5
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_stop_loss_enforced'
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) < 0.5
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') == 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == 'trading_policy_stop_loss_enforced'
 
 
 def test_policy_carry_forward_with_max_position_cap_uses_dedicated_override_reason() -> None:
@@ -1961,9 +2002,9 @@ def test_policy_carry_forward_with_max_position_cap_uses_dedicated_override_reas
     )
 
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.3
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_max_position_size_cap'
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.3
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') == 'global'
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == 'trading_policy_max_position_size_cap'
 
 
 def test_policy_carry_forward_over_max_position_is_kept_at_max_pos_when_only_buy_budget_is_tight() -> None:
@@ -2017,9 +2058,9 @@ def test_policy_carry_forward_over_max_position_is_kept_at_max_pos_when_only_buy
     )
 
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.3
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_max_position_size_cap'
-    assert ((diag.get('effects') or {}).get('carry_forward_max_position_dropped_symbols') or []) == []
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.3
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == 'trading_policy_max_position_size_cap'
+    assert (_section(diag, 'effects').get('carry_forward_max_position_dropped_symbols') or []) == []
 
 
 def test_policy_current_formal_paths_do_not_emit_generic_target_reduce_or_raise() -> None:
@@ -2035,7 +2076,7 @@ def test_policy_current_formal_paths_do_not_emit_generic_target_reduce_or_raise(
             'CCC': {'close': 10.0, 'last_price': 10.0},
         },
     }
-    signals = {
+    signals: SignalMap = {
         'AAA': {'target_position': 0.1, 'policy_entry_score': 0.40},
         'BBB': _held_keep_signal(policy_entry_score=0.60),
         'CCC': {'target_position': 0.6, 'policy_entry_score': 0.95},
@@ -2089,13 +2130,13 @@ def test_policy_current_formal_paths_do_not_emit_generic_target_reduce_or_raise(
     assert 'trading_policy_hold_carry_forward_without_exit_signal' not in reasons
     assert 'trading_policy_turnover_sell_budget_cap' in reasons
     assert 'trading_policy_target_gross_exposure_cap' in reasons
-    assert ((diag.get('effects') or {}).get('gross_exposure_capped_symbols') or []) == ['AAA', 'BBB', 'CCC']
-    assert ((diag.get('effects') or {}).get('unclassified_override_reason_symbols') or []) == []
-    assert int((diag.get('effects') or {}).get('unclassified_override_reason_count') or 0) == 0
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
-    assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
-    assert str((adjusted.get('CCC') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
-    assert ((diag.get('effects') or {}).get('turnover_buy_budget_capped_symbols') or []) == ['CCC']
+    assert (_section(diag, 'effects').get('gross_exposure_capped_symbols') or []) == ['AAA', 'BBB', 'CCC']
+    assert (_section(diag, 'effects').get('unclassified_override_reason_symbols') or []) == []
+    assert int(_section(diag, 'effects').get('unclassified_override_reason_count') or 0) == 0
+    assert str(_row(adjusted, 'AAA').get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
+    assert str(_row(adjusted, 'BBB').get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
+    assert str(_row(adjusted, 'CCC').get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
+    assert (_section(diag, 'effects').get('turnover_buy_budget_capped_symbols') or []) == ['CCC']
 
 
 def test_policy_preserves_trader_sell_as_seat_scope_when_target_unchanged() -> None:
@@ -2106,7 +2147,7 @@ def test_policy_preserves_trader_sell_as_seat_scope_when_target_unchanged() -> N
         'positions': {'AAA': 0.5},
         'market_data': {'AAA': {'close': 9.0, 'last_price': 9.0}},
     }
-    signals = {'AAA': {'target_position': 0.0, 'signal_action': 'sell', 'owner_trader': 'stable', 'seat_id': 'stable'}}
+    signals: SignalMap = {'AAA': {'target_position': 0.0, 'signal_action': 'sell', 'owner_trader': 'stable', 'seat_id': 'stable'}}
     policy_override = {
         'schema_version': 1,
         'policy_version': 'tp_policy_v1',
@@ -2125,8 +2166,8 @@ def test_policy_preserves_trader_sell_as_seat_scope_when_target_unchanged() -> N
         policy_config_override=policy_override,
     )
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.0
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
+    assert float(_row(adjusted, 'AAA').get('target_position') or 0.0) == 0.0
+    assert str(_row(adjusted, 'AAA').get('policy_scope') or '') != 'global'
 
 
 def test_policy_below_65_confidence_market_env_falls_back_to_medium_risk() -> None:
@@ -2753,7 +2794,7 @@ def test_policy_records_continuation_policy_v1_without_new_top_level_legacy_shad
             'CCC': {'close': 10.5, 'last_price': 10.5},
         },
     }
-    signals = {
+    signals: SignalMap = {
         'AAA': {'target_position': 0.4, 'policy_entry_score': 0.90},
         'BBB': {'target_position': 0.3, 'policy_entry_score': 0.70},
         'CCC': {'target_position': 0.2, 'policy_entry_score': 0.82},
@@ -2862,7 +2903,7 @@ def test_policy_records_continuation_policy_v1_candidate_watch_as_diagnostic_onl
         'positions': {'AAA': 0.4},
         'market_data': {'AAA': {'close': 12.0, 'last_price': 12.0}},
     }
-    signals = {
+    signals: SignalMap = {
         'AAA': {'target_position': 0.4, 'policy_entry_score': 0.90},
     }
     policy_override = {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from typing import cast
 
 from zservices.jobs.data_update_scheduler.context_utils import dedup_keep_order
 from zservices.jobs.data_update_scheduler.scheduler_core_mixin import DataUpdateSchedulerCoreMixin
@@ -17,6 +18,7 @@ from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
     _persist_candidate_generation_snapshots,
     _resolve_top_k,
     _should_refresh_canonical_latest,
+    _WriteCandidateGenerationSnapshotFn,
 )
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
     _aggregate_orders,
@@ -113,16 +115,16 @@ def test_persist_candidate_generation_snapshots_skips_root_latest_when_partial(
 ) -> None:
     written: list[str] = []
 
-    def _writer(result: object, path: str) -> None:
+    def _writer(result: object, output_path: str) -> None:
         del result
-        written.append(path.replace("\\", "/"))
+        written.append(output_path.replace("\\", "/"))
 
     _persist_candidate_generation_snapshots(
         runtime_dir=tmp_path / "runtime_data",
         as_of_date="2026-03-27",
         version_id="v1",
         candidate_generation_result=object(),
-        write_candidate_generation_snapshot=_writer,
+        write_candidate_generation_snapshot=cast(_WriteCandidateGenerationSnapshotFn, _writer),
         write_root_latest=False,
         history_suffix="partial_stable__trace1",
     )

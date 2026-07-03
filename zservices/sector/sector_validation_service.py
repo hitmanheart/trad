@@ -14,7 +14,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
@@ -34,6 +34,10 @@ RUNTIME_DIR = Path("runtime_data")
 SECTOR_ENV_VALIDATION_LAST_PATH = RUNTIME_DIR / "sector_env_validation_last.json"
 SECTOR_ENV_VALIDATION_HISTORY_DIR = RUNTIME_DIR / "sector_env_validation_history"
 SECTOR_ENV_VALIDATION_SCHEMA_VERSION = "sector_env_validation_v1"
+
+
+class _SectorMemberDataManager(Protocol):
+    def load_sector_member(self, date: str | None = None) -> pd.DataFrame: ...
 
 
 def _utc_now_iso() -> str:
@@ -57,13 +61,20 @@ def _normalize_date(value: str | None) -> str | None:
 
 
 def _safe_float(value: object) -> float | None:
+    if not isinstance(value, (str, int, float)):
+        return None
     try:
-        if value is None:
-            return None
         out = float(value)
     except (TypeError, ValueError):
         return None
     return out if np.isfinite(out) else None
+
+
+def _numeric_series_or_default(df: pd.DataFrame, column: str, *, default: float = 0.0) -> pd.Series:
+    raw = df.get(column)
+    if isinstance(raw, pd.Series):
+        return pd.to_numeric(raw, errors="coerce")
+    return pd.Series(default, index=df.index, dtype=float)
 
 
 def _future_mean(series: pd.Series, horizon: int) -> pd.Series:
@@ -91,7 +102,7 @@ def _switch_count(series: pd.Series) -> int:
 
 def _build_member_history_audit(
     *,
-    udm: object,
+    udm: _SectorMemberDataManager,
     snapshot_dates: list[str],
     data_start_compact: str,
     data_end_compact: str,
@@ -197,15 +208,16 @@ def _build_resonance_shadow_summary(
             "schema_version": "sector_heat_resonance_shadow_v1",
             "no_behavior_change": True,
         }
-    calibration = calibration_snapshot.get("calibration") if isinstance(calibration_snapshot.get("calibration"), dict) else {}
+    raw_calibration = calibration_snapshot.get("calibration")
+    calibration = raw_calibration if isinstance(raw_calibration, dict) else {}
     high_thr = float(calibration.get("heat_strength_high", 0.2) or 0.2)
     low_thr = float(calibration.get("heat_strength_low", -0.2) or -0.2)
     persistence_state = _threshold_state(
-        pd.to_numeric(frame.get("sector_heat_persistence"), errors="coerce"),
+        _numeric_series_or_default(frame, "sector_heat_persistence"),
         high_thr=high_thr,
         low_thr=low_thr,
     )
-    resonance_state = pd.to_numeric(frame.get("sector_heat_resonance_level_code"), errors="coerce").fillna(0.0)
+    resonance_state = _numeric_series_or_default(frame, "sector_heat_resonance_level_code").fillna(0.0)
     latest = frame.iloc[-1].to_dict() if len(frame) else {}
     return {
         "status": "ready",
@@ -434,15 +446,15 @@ def generate_sector_env_validation_report(
 
     working = frame.copy().sort_index()
     working["future_sector_heat_strength_mean"] = _future_mean(
-        pd.to_numeric(working.get("sector_heat_strength"), errors="coerce"),
+        _numeric_series_or_default(working, "sector_heat_strength"),
         int(cfg.future_horizon_days),
     )
     working["future_sector_breadth_ratio_mean"] = _future_mean(
-        pd.to_numeric(working.get("sector_breadth_ratio"), errors="coerce"),
+        _numeric_series_or_default(working, "sector_breadth_ratio"),
         int(cfg.future_horizon_days),
     )
     feature_non_null_rates = {
-        feature_name: float(pd.to_numeric(working.get(feature_name), errors="coerce").notna().mean())
+        feature_name: float(_numeric_series_or_default(working, feature_name).notna().mean())
         for feature_name in SECTOR_SUMMARY_FEATURE_NAMES
     }
     feature_non_null_rate_mean = float(np.mean(list(feature_non_null_rates.values()))) if feature_non_null_rates else 0.0

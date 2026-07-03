@@ -18,16 +18,21 @@ def _build_df() -> pd.DataFrame:
     )
 
 
+def _format_datetime_index(index: pd.Index) -> list[str]:
+    assert isinstance(index, pd.DatetimeIndex)
+    return list(index.strftime("%Y-%m-%d"))
+
+
 def test_slice_history_df_until_as_of_keeps_rows_on_exact_trade_day() -> None:
     hist = slice_history_df_until_as_of(df=_build_df(), as_of_date="2026-05-28")
 
-    assert list(hist.index.strftime("%Y-%m-%d")) == ["2026-05-26", "2026-05-28"]
+    assert _format_datetime_index(hist.index) == ["2026-05-26", "2026-05-28"]
 
 
 def test_slice_history_df_until_as_of_does_not_leak_future_row_on_non_trade_day() -> None:
     hist = slice_history_df_until_as_of(df=_build_df(), as_of_date="2026-05-29")
 
-    assert list(hist.index.strftime("%Y-%m-%d")) == ["2026-05-26", "2026-05-28"]
+    assert _format_datetime_index(hist.index) == ["2026-05-26", "2026-05-28"]
 
 
 def test_slice_history_df_until_as_of_returns_empty_when_as_of_before_first_row() -> None:

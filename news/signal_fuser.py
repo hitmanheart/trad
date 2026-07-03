@@ -1,6 +1,6 @@
 import json
 from datetime import date
-from typing import Any
+from typing import Any, Protocol, cast
 
 import pandas as pd
 
@@ -20,6 +20,18 @@ SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS = (
 )
 
 
+class _DataCache(Protocol):
+    def get_data_from_cache(self, namespace: str, key: str) -> object: ...
+
+    def set(self, key: str, value: dict[str, Any]) -> None: ...
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return cast(dict[str, Any], value)
+    return {}
+
+
 class SignalFuser:
     """信号融合器，负责将不同来源的信号融合成最终决策信号"""
 
@@ -29,10 +41,10 @@ class SignalFuser:
         """
         self.config = self._load_config(config_path)
         self.audit_logs: list[dict[str, Any]] = []
-        self.data_cache: object | None = None
+        self.data_cache: _DataCache | None = None
         self.market_state_provider: MarketStateProvider | None = None
 
-    def set_data_cache(self, data_cache: object) -> None:
+    def set_data_cache(self, data_cache: _DataCache) -> None:
         """设置数据缓存实例
         :param data_cache: 数据缓存实例
         """
@@ -87,7 +99,8 @@ class SignalFuser:
         """加载配置文件"""
         try:
             with open(config_path, encoding="utf-8") as f:
-                config = json.load(f)
+                raw_config = json.load(f)
+            config = _as_dict(raw_config)
 
             # 确保默认值存在
             config.setdefault("news", {"weight": 1.0, "max_contrib_pct_default": 0.06})
@@ -122,8 +135,9 @@ class SignalFuser:
             if cached_result is not None:
                 logger.info("从 %s 缓存中加载了融合信号", target_date)
                 if isinstance(cached_result, pd.Series):
-                    return cached_result.to_dict()
-                return cached_result
+                    return {str(key): value for key, value in cached_result.to_dict().items()}
+                if isinstance(cached_result, dict):
+                    return cast(dict[str, Any], cached_result)
         except SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS as e:
             logger.error("加载缓存的融合信号失败: %s", e)
 
@@ -177,10 +191,10 @@ class SignalFuser:
         :param market_regime: 市场状态
         :return: 融合结果字典
         """
-        signal_config = self.config.get(signal_type, self.config["news"])
+        signal_config = _as_dict(self.config.get(signal_type, self.config["news"]))
         signal_weight = signal_config.get("weight", 1.0)
 
-        regime_adjustments = signal_config.get("regime_adjustments", {})
+        regime_adjustments = _as_dict(signal_config.get("regime_adjustments", {}))
         max_contrib_pct = regime_adjustments.get(
             market_regime,
             signal_config.get("max_contrib_pct_default", self.config["default_cap_pct"]),
@@ -251,11 +265,11 @@ class SignalFuser:
         # 需要完善与不同类型信号相关的处理
         logger.warning("get_policy_contribution_ratio 是一个占位符")
         policy_contrib = sum(
-            e["clipped_contribution"]
+            float(e["clipped_contribution"])
             for e in self.audit_logs
             if e["signal_type"] in ["policy", "nda", "nbs"]
         )
-        total_contrib = sum(e["clipped_contribution"] for e in self.audit_logs)
+        total_contrib = sum(float(e["clipped_contribution"]) for e in self.audit_logs)
 
         if total_contrib == 0:
             return 0.0

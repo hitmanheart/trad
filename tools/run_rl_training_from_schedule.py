@@ -112,6 +112,9 @@ from zservices.training.training_activity_runtime import (
     upsert_active_training_task as _upsert_active_training_task,
 )
 
+JsonDict = dict[str, Any]
+NumericLike = str | int | float
+
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
 _FORMALIZED_REWARD_CANDIDATE_PACK_IDS = {
@@ -446,9 +449,20 @@ def _read_json(path: Path) -> dict[str, Any]:
     return obj
 
 
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _numeric_or_none(value: object) -> NumericLike | None:
+    return value if isinstance(value, (str, int, float)) else None
+
+
 def _safe_float(v: object) -> float | None:
+    value = _numeric_or_none(v)
+    if value is None:
+        return None
     try:
-        return float(v)
+        return float(value)
     except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
         return None
 
@@ -544,8 +558,8 @@ def _resolve_registry_compare_baseline_manifest_metadata_for_trader(
         registry = _read_json(registry_path)
     except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
         return "", "", ""
-    incumbents = registry.get("incumbents") if isinstance(registry.get("incumbents"), dict) else {}
-    node = incumbents.get(str(trader_type)) if isinstance(incumbents.get(str(trader_type)), dict) else {}
+    incumbents = _as_dict(registry.get("incumbents"))
+    node = _as_dict(incumbents.get(str(trader_type)))
     manifest_path_text = str(node.get("manifest_path") or "").strip()
     as_of_date = str(node.get("as_of_date") or "").strip()
     run_id = ""
@@ -970,7 +984,9 @@ def _prewarm_ohlcv_cache_for_batch(
             runtime_dir_default=pm.get_runtime_dir(),
             resolve_observation_profile=_resolve_observation_profile,
             resolve_symbol_daily_dir=_resolve_symbol_daily_dir,
-            load_universe_symbols_from_local_daily_dir=_load_universe_symbols_from_local_daily_dir,
+            load_universe_symbols_from_local_daily_dir=lambda data_root: _load_universe_symbols_from_local_daily_dir(
+                data_root=data_root
+            ),
             load_candidate_pool=_load_candidate_pool,
             restrict_symbols_to_formal_universe=_restrict_symbols_to_formal_universe,
             filter_symbols_for_local_d1_features=_filter_symbols_for_local_d1_features,
@@ -996,15 +1012,25 @@ def _prewarm_ohlcv_cache_for_batch(
         fine_symbols = list(symbol_plan.get("fine_symbols") or [])
         requested_symbols = list(symbol_plan.get("requested_symbols") or [])
         trader_started = time.perf_counter()
+
+        def _load_symbol_window(
+            sym: str,
+            *,
+            data_root_for_trader: Path = data_root,
+            window_days_for_trader: int = window_days,
+            min_rows_required_for_trader: int = min_rows_required,
+        ) -> object:
+            return _load_ohlcv_df(
+                data_root=data_root_for_trader,
+                symbol=str(sym),
+                window_days=int(window_days_for_trader),
+                as_of_date=str(as_of_date),
+                min_rows_required=int(min_rows_required_for_trader),
+            )
+
         loaded_count, missing_count = _count_loaded_vs_missing_symbols(
             requested_symbols=requested_symbols,
-            load_symbol_window=lambda sym, data_root=data_root, window_days=window_days, min_rows_required=min_rows_required: _load_ohlcv_df(
-                data_root=data_root,
-                symbol=str(sym),
-                window_days=int(window_days),
-                as_of_date=str(as_of_date),
-                min_rows_required=int(min_rows_required),
-            ),
+            load_symbol_window=_load_symbol_window,
         )
         total_requested += int(len(requested_symbols))
         total_loaded += int(loaded_count)
@@ -1042,7 +1068,12 @@ def _add_training_schedule_core_args(ap: argparse.ArgumentParser) -> None:
         help="comma-separated subset like 'stable,trend'; empty=all 4 traders",
     )
     ap.add_argument("--device", type=str, default="cpu", help="cpu/cuda")
-    ap.add_argument("--as-of-date", type=str, default="", help="YYYY-MM-DD; empty=auto (snapshot receipt -> today)")
+    ap.add_argument(
+        "--as-of-date",
+        type=str,
+        default="",
+        help="YYYY-MM-DD; empty=auto (snapshot receipt -> latest stock_selection_history -> today)",
+    )
     ap.add_argument(
         "--mode",
         type=str,
@@ -1203,7 +1234,7 @@ def _build_training_preflight_or_blocked(
     compare_baseline_map: dict[str, str],
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     try:
-        schedule_meta = sched.get("__schedule_meta__") if isinstance(sched.get("__schedule_meta__"), dict) else {}
+        schedule_meta = _as_dict(sched.get("__schedule_meta__"))
         baseline_preflight_block = _build_compare_baseline_current_window_preflight(
             compare_baseline_map=compare_baseline_map,
             traders=list(traders),
@@ -1441,7 +1472,7 @@ def _run_regression_mode(
         formal_id=formal_id,
         formal_res=formal_res,
         new_sum=new_sum,
-        baseline_sum=baseline_sum,
+        baseline_sum=_as_dict(baseline_sum),
         baseline_ok=bool(baseline_ok),
         baseline_notes=baseline_notes,
         reg_out=reg_out,
@@ -1455,8 +1486,8 @@ def _run_regression_mode(
         traders=traders,
         new_sum=new_sum,
         deltas=deltas,
-        fmt_pct=_fmt_pct,
-        fmt_ratio=_fmt_ratio,
+        fmt_pct=lambda value: _fmt_pct(_safe_float(value)),
+        fmt_ratio=lambda value: _fmt_ratio(_safe_float(value)),
     ):
         print(line)
 
@@ -1529,12 +1560,8 @@ def main() -> int:
         reuse_selection_map = dict(batch_context.get("reuse_selection_map") or {})
         compare_baseline_map = dict(batch_context.get("compare_baseline_map") or {})
         training_preflight = dict(batch_context.get("training_preflight") or {})
-        schedule_meta = sched.get("__schedule_meta__") if isinstance(sched.get("__schedule_meta__"), dict) else {}
-        manual_compat_meta = (
-            sched.get("__manual_compat_training__")
-            if isinstance(sched.get("__manual_compat_training__"), dict)
-            else {}
-        )
+        schedule_meta = _as_dict(sched.get("__schedule_meta__"))
+        manual_compat_meta = _as_dict(sched.get("__manual_compat_training__"))
         request_purposes = {
             str(((sched.get(str(tt)) or {}) if isinstance(sched.get(str(tt)), dict) else {}).get("request_purpose") or "").strip().lower()
             for tt in traders

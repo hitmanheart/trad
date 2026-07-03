@@ -813,8 +813,10 @@ def get_lookback_years(config_name: str) -> int:
     """
     config = _time_window_config_manager.get_config_by_name(config_name)
     if config and hasattr(config, "lookback_years"):
-        return config.lookback_years
+        lookback_years = vars(config).get("lookback_years")
+        if isinstance(lookback_years, int):
+            return lookback_years
 
     # 如果没有找到配置或配置中没有lookback_years，使用默认值
     default_years = _time_window_config_manager.get_global_setting("default_lookback_years", 3)
-    return default_years
+    return default_years if isinstance(default_years, int) else 3

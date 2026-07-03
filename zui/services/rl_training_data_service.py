@@ -12,12 +12,30 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from share.contracts.model_version_contracts import get_rl_observation_schema_lifecycle
 from zservices.training.training_activity_runtime import list_active_training_tasks
 
 _STALE_RUNNING_GRACE_SECONDS = 15 * 60
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _safe_float(value: object) -> float | None:
+    if not isinstance(value, int | float | str):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed
 
 
 def _read_json_dict(path: Path) -> dict[str, Any] | None:
@@ -49,39 +67,31 @@ def _normalize_iso_text(value: object) -> str:
 
 
 def _format_pct(value: object) -> str:
-    try:
-        if value is None:
-            return "-"
-        return f"{float(value) * 100:.2f}%"
-    except (TypeError, ValueError, OverflowError):
+    parsed = _safe_float(value)
+    if parsed is None:
         return "-"
+    return f"{parsed * 100:.2f}%"
 
 
 def _format_float(value: object, digits: int = 4) -> str:
-    try:
-        if value is None:
-            return "-"
-        return f"{float(value):.{digits}f}"
-    except (TypeError, ValueError, OverflowError):
+    parsed = _safe_float(value)
+    if parsed is None:
         return "-"
+    return f"{parsed:.{digits}f}"
 
 
 def _format_days(value: object, digits: int = 2) -> str:
-    try:
-        if value is None:
-            return "-"
-        return f"{float(value):.{digits}f}天"
-    except (TypeError, ValueError, OverflowError):
+    parsed = _safe_float(value)
+    if parsed is None:
         return "-"
+    return f"{parsed:.{digits}f}天"
 
 
 def _format_eta_compact(seconds: object) -> str:
-    try:
-        if seconds is None:
-            return "-"
-        total = max(int(float(seconds)), 0)
-    except (TypeError, ValueError, OverflowError):
+    parsed = _safe_float(seconds)
+    if parsed is None:
         return "-"
+    total = max(int(parsed), 0)
     hours, rem = divmod(total, 3600)
     minutes, _ = divmod(rem, 60)
     if hours > 0:
@@ -150,13 +160,12 @@ def _load_latest_trader_rl_training_entries(runtime_root: Path) -> dict[str, dic
         if not trader_type:
             continue
         enriched = dict(item)
-        metadata = enriched.get("metadata") if isinstance(enriched.get("metadata"), dict) else {}
+        metadata = _as_dict(enriched.get("metadata"))
         lifecycle = get_rl_observation_schema_lifecycle(metadata.get("observation_schema_version"))
-        if isinstance(metadata, dict):
-            metadata = dict(metadata)
-            metadata.setdefault("observation_schema_lifecycle", str(lifecycle.get("lifecycle") or "unknown"))
-            metadata.setdefault("observation_schema_history_only", bool(lifecycle.get("history_only")))
-            enriched["metadata"] = metadata
+        metadata = dict(metadata)
+        metadata.setdefault("observation_schema_lifecycle", str(lifecycle.get("lifecycle") or "unknown"))
+        metadata.setdefault("observation_schema_history_only", bool(lifecycle.get("history_only")))
+        enriched["metadata"] = metadata
         prev = latest.get(trader_type)
         if prev is None or str(enriched.get("timestamp") or "") >= str(prev.get("timestamp") or ""):
             latest[trader_type] = enriched
@@ -164,17 +173,13 @@ def _load_latest_trader_rl_training_entries(runtime_root: Path) -> dict[str, dic
 
 
 def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
-    results = (
-        batch_obj.get("results_by_trader_type")
-        if isinstance(batch_obj, dict) and isinstance(batch_obj.get("results_by_trader_type"), dict)
-        else {}
-    )
+    results = _as_dict(batch_obj.get("results_by_trader_type")) if isinstance(batch_obj, dict) else {}
     purposes: set[str] = set()
     for node in results.values():
         if not isinstance(node, dict):
             continue
-        planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
-        meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
+        planned = _as_dict(node.get("planned"))
+        meta = _as_dict(planned.get("meta"))
         purpose = str(meta.get("request_purpose") or "").strip().lower()
         if purpose:
             purposes.add(purpose)
@@ -237,14 +242,10 @@ def _load_latest_rl_training_batch(runtime_root: Path) -> dict[str, Any] | None:
 
 
 def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
-    incumbents = (
-        registry_payload.get("incumbents")
-        if isinstance(registry_payload, dict) and isinstance(registry_payload.get("incumbents"), dict)
-        else {}
-    )
+    incumbents = _as_dict(registry_payload.get("incumbents")) if isinstance(registry_payload, dict) else {}
     rows: list[dict[str, Any]] = []
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
-        node = incumbents.get(trader_type) if isinstance(incumbents, dict) else None
+        node = incumbents.get(trader_type)
         if not isinstance(node, dict):
             rows.append(
                 {
@@ -262,8 +263,10 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
                 }
             )
             continue
-        signature = node.get("signature") if isinstance(node.get("signature"), dict) else {}
-        summary = node.get("summary") if isinstance(node.get("summary"), dict) else {}
+        signature = _as_dict(node.get("signature"))
+        summary = _as_dict(node.get("summary"))
+        rolling_after_fee = _as_dict(summary.get("rolling_20d_profitability_after_fee"))
+        position_holding = _as_dict(summary.get("position_holding_days"))
         rows.append(
             {
                 "Trader": trader_type,
@@ -271,21 +274,9 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
                 "观察版本": str(signature.get("observation_schema_version") or "-"),
                 "收益均值": _format_pct(summary.get("profitability_mean")),
                 "滚动20日真钱能力（中位）": _format_pct(summary.get("rolling_20d_profitability_after_fee_p50")),
-                "滚动20日样本数": (
-                    int((summary.get("rolling_20d_profitability_after_fee") or {}).get("sample_count") or 0)
-                    if isinstance(summary.get("rolling_20d_profitability_after_fee"), dict)
-                    else "-"
-                ),
-                "实际持仓中位数": _format_days(
-                    (summary.get("position_holding_days") or {}).get("p50")
-                    if isinstance(summary.get("position_holding_days"), dict)
-                    else None
-                ),
-                "实际持仓均值": _format_days(
-                    (summary.get("position_holding_days") or {}).get("mean")
-                    if isinstance(summary.get("position_holding_days"), dict)
-                    else None
-                ),
+                "滚动20日样本数": int(rolling_after_fee.get("sample_count") or 0) if rolling_after_fee else "-",
+                "实际持仓中位数": _format_days(position_holding.get("p50")),
+                "实际持仓均值": _format_days(position_holding.get("mean")),
                 "最大回撤均值": _format_pct(summary.get("max_drawdown_mean")),
                 "训练晋级综合分（仅同trader横向比较）": _format_float(node.get("compare_score"), digits=4),
                 "最近更新": _normalize_iso_text(node.get("updated_at_utc")),
@@ -299,28 +290,22 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
 def _build_latest_training_rows(entries: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
-        node = entries.get(trader_type) if isinstance(entries, dict) else None
-        metadata = node.get("metadata") if isinstance(node, dict) and isinstance(node.get("metadata"), dict) else {}
+        node = entries.get(trader_type)
+        node_payload = _as_dict(node)
+        metadata = _as_dict(node_payload.get("metadata"))
         compare_summary = _extract_compare_summary_from_training_entry(node)
+        position_holding = _as_dict(compare_summary.get("position_holding_days"))
         rows.append(
             {
                 "Trader": trader_type,
-                "状态": str((node or {}).get("status") or "缺失"),
-                "时间": _normalize_iso_text((node or {}).get("timestamp")),
-                "run_id": str((node or {}).get("run_id") or "-"),
+                "状态": str(node_payload.get("status") or "缺失"),
+                "时间": _normalize_iso_text(node_payload.get("timestamp")),
+                "run_id": str(node_payload.get("run_id") or "-"),
                 "观察版本": str(metadata.get("observation_schema_version") or "-"),
                 "生命周期": str(metadata.get("observation_schema_lifecycle") or "-"),
                 "滚动20日真钱能力（中位）": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_p50")),
-                "实际持仓中位数": _format_days(
-                    (compare_summary.get("position_holding_days") or {}).get("p50")
-                    if isinstance(compare_summary.get("position_holding_days"), dict)
-                    else None
-                ),
-                "实际持仓均值": _format_days(
-                    (compare_summary.get("position_holding_days") or {}).get("mean")
-                    if isinstance(compare_summary.get("position_holding_days"), dict)
-                    else None
-                ),
+                "实际持仓中位数": _format_days(position_holding.get("p50")),
+                "实际持仓均值": _format_days(position_holding.get("mean")),
             }
         )
     return rows
@@ -329,47 +314,37 @@ def _build_latest_training_rows(entries: dict[str, dict[str, Any]]) -> list[dict
 def _extract_compare_summary_from_training_entry(entry: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(entry, dict):
         return {}
-    metrics = entry.get("metrics") if isinstance(entry.get("metrics"), dict) else {}
-    compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
-    if isinstance(compare.get("challenger_summary"), dict):
-        summary = dict(compare.get("challenger_summary") or {})
-        evalm = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
-        rolling = (
-            evalm.get("rolling_20d_profitability_after_fee")
-            if isinstance(evalm.get("rolling_20d_profitability_after_fee"), dict)
-            else {}
-        )
-        if "rolling_20d_profitability_after_fee" not in summary and isinstance(rolling, dict) and rolling:
+    metrics = _as_dict(entry.get("metrics"))
+    compare = _as_dict(metrics.get("compare"))
+    challenger_summary = _as_dict(compare.get("challenger_summary"))
+    if challenger_summary:
+        summary = dict(challenger_summary)
+        evalm = _as_dict(metrics.get("eval"))
+        rolling = _as_dict(evalm.get("rolling_20d_profitability_after_fee"))
+        if "rolling_20d_profitability_after_fee" not in summary and rolling:
             summary["rolling_20d_profitability_after_fee"] = dict(rolling)
-        if summary.get("rolling_20d_profitability_after_fee_p50") is None and isinstance(rolling.get("p50"), (int, float)):
-            summary["rolling_20d_profitability_after_fee_p50"] = float(rolling.get("p50"))
-        if not str(summary.get("rolling_20d_profitability_after_fee_source") or "").strip() and isinstance(rolling, dict):
+        rolling_p50 = _safe_float(rolling.get("p50"))
+        if summary.get("rolling_20d_profitability_after_fee_p50") is None and rolling_p50 is not None:
+            summary["rolling_20d_profitability_after_fee_p50"] = rolling_p50
+        if not str(summary.get("rolling_20d_profitability_after_fee_source") or "").strip():
             summary["rolling_20d_profitability_after_fee_source"] = str(rolling.get("source") or "")
-        holding = evalm.get("position_holding_days") if isinstance(evalm.get("position_holding_days"), dict) else {}
-        if "position_holding_days" not in summary and isinstance(holding, dict) and holding:
+        holding = _as_dict(evalm.get("position_holding_days"))
+        if "position_holding_days" not in summary and holding:
             summary["position_holding_days"] = dict(holding)
         return summary
-    evalm = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
-    profitability_after_fee = (
-        evalm.get("profitability_after_fee_estimate")
-        if isinstance(evalm.get("profitability_after_fee_estimate"), dict)
-        else {}
-    )
-    rolling = (
-        evalm.get("rolling_20d_profitability_after_fee")
-        if isinstance(evalm.get("rolling_20d_profitability_after_fee"), dict)
-        else {}
-    )
-    holding = evalm.get("position_holding_days") if isinstance(evalm.get("position_holding_days"), dict) else {}
+    evalm = _as_dict(metrics.get("eval"))
+    profitability_after_fee = _as_dict(evalm.get("profitability_after_fee_estimate"))
+    rolling = _as_dict(evalm.get("rolling_20d_profitability_after_fee"))
+    holding = _as_dict(evalm.get("position_holding_days"))
     return {
         "profitability_mean": evalm.get("profitability_mean"),
         "profitability_after_fee": profitability_after_fee.get("realistic_with_min_commission"),
         "recent_profitability_mean": None,
         "recent_profitability_after_fee": None,
-        "rolling_20d_profitability_after_fee": dict(rolling) if isinstance(rolling, dict) else {},
-        "rolling_20d_profitability_after_fee_p50": rolling.get("p50") if isinstance(rolling.get("p50"), (int, float)) else None,
-        "rolling_20d_profitability_after_fee_source": str(rolling.get("source") or "") if isinstance(rolling, dict) else "",
-        "position_holding_days": dict(holding) if isinstance(holding, dict) else {},
+        "rolling_20d_profitability_after_fee": dict(rolling),
+        "rolling_20d_profitability_after_fee_p50": _safe_float(rolling.get("p50")),
+        "rolling_20d_profitability_after_fee_source": str(rolling.get("source") or ""),
+        "position_holding_days": dict(holding),
         # 当前读板统一展示滚动20日真钱能力；旧的近似窗口字段不再进入默认 UI 聚合层。
         "approx_window_profitability_after_fee_20d": None,
         "approx_window_profitability_after_fee_20d_source": "",
@@ -388,20 +363,18 @@ def _pick_offline_eval_item(results: dict[str, Any], trader_type: str) -> tuple[
 
 
 def _build_offline_eval_rows(offline_eval_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
-    results = (
-        offline_eval_payload.get("results")
-        if isinstance(offline_eval_payload, dict) and isinstance(offline_eval_payload.get("results"), dict)
-        else {}
-    )
+    results = _as_dict(offline_eval_payload.get("results")) if isinstance(offline_eval_payload, dict) else {}
     rows: list[dict[str, Any]] = []
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         horizon, node = _pick_offline_eval_item(results, trader_type)
-        candidate = node.get("candidate") if isinstance(node, dict) and isinstance(node.get("candidate"), dict) else {}
-        baseline = node.get("baselines") if isinstance(node, dict) and isinstance(node.get("baselines"), dict) else {}
-        cand_metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
-        eq_metrics = ((baseline.get("equal_weight") or {}).get("metrics") if isinstance(baseline, dict) else {}) or {}
-        cand_ret = float(cand_metrics.get("total_return")) if cand_metrics.get("success") and cand_metrics.get("total_return") is not None else None
-        eq_ret = float(eq_metrics.get("total_return")) if eq_metrics.get("success") and eq_metrics.get("total_return") is not None else None
+        node_payload = _as_dict(node)
+        candidate = _as_dict(node_payload.get("candidate"))
+        baseline = _as_dict(node_payload.get("baselines"))
+        cand_metrics = _as_dict(candidate.get("metrics"))
+        equal_weight = _as_dict(baseline.get("equal_weight"))
+        eq_metrics = _as_dict(equal_weight.get("metrics"))
+        cand_ret = _safe_float(cand_metrics.get("total_return")) if cand_metrics.get("success") else None
+        eq_ret = _safe_float(eq_metrics.get("total_return")) if eq_metrics.get("success") else None
         delta = (cand_ret - eq_ret) if cand_ret is not None and eq_ret is not None else None
         rows.append(
             {
@@ -424,7 +397,8 @@ def _build_offline_eval_rows(offline_eval_payload: dict[str, Any] | None) -> lis
 
 def _build_rl_root_cause_rows(rl_attribution_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for item in list((rl_attribution_payload or {}).get("root_cause_priority") or []):
+    attribution = _as_dict(rl_attribution_payload)
+    for item in _as_list(attribution.get("root_cause_priority")):
         if not isinstance(item, dict):
             continue
         rows.append(
@@ -438,14 +412,10 @@ def _build_rl_root_cause_rows(rl_attribution_payload: dict[str, Any] | None) -> 
 
 
 def _build_rl_trader_hint_rows(rl_attribution_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
-    by_trader = (
-        rl_attribution_payload.get("by_trader")
-        if isinstance(rl_attribution_payload, dict) and isinstance(rl_attribution_payload.get("by_trader"), dict)
-        else {}
-    )
+    by_trader = _as_dict(rl_attribution_payload.get("by_trader")) if isinstance(rl_attribution_payload, dict) else {}
     rows: list[dict[str, Any]] = []
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
-        node = by_trader.get(trader_type) if isinstance(by_trader, dict) and isinstance(by_trader.get(trader_type), dict) else {}
+        node = _as_dict(by_trader.get(trader_type))
         rows.append(
             {
                 "Trader": trader_type,
@@ -466,9 +436,11 @@ def _build_active_training_rows(active_tasks: list[dict[str, Any]]) -> list[dict
             {
                 "任务": str(node.get("job_key") or "-"),
                 "状态": str(node.get("status") or "-"),
-                "对象": ",".join(str(item) for item in list(node.get("targets") or []) if str(item).strip()) or "-",
-                "活跃 Trader": ",".join(str(item) for item in list(node.get("active_traders") or []) if str(item).strip()) or "-",
-                "进度": f"{float(node.get('progress_pct')):.1f}%" if node.get("progress_pct") is not None else "-",
+                "对象": ",".join(str(item) for item in _as_list(node.get("targets")) if str(item).strip()) or "-",
+                "活跃 Trader": ",".join(str(item) for item in _as_list(node.get("active_traders")) if str(item).strip()) or "-",
+                "进度": _format_pct((_safe_float(node.get("progress_pct")) or 0.0) / 100.0)
+                if node.get("progress_pct") is not None
+                else "-",
                 "ETA": _format_eta_compact(node.get("eta_seconds")),
                 "开始时间": _normalize_iso_text(node.get("started_at_utc")),
             }
@@ -493,23 +465,15 @@ def _extract_training_post_eval_summary(payload: dict[str, Any] | None) -> dict[
             "completed_traders": [],
             "latest_research_training_hint": {},
         }
-    primary = payload.get("primary_cause") if isinstance(payload.get("primary_cause"), dict) else {}
-    scene_context = payload.get("scene_context") if isinstance(payload.get("scene_context"), dict) else {}
-    target = (
-        scene_context.get("training_review_target")
-        if isinstance(scene_context.get("training_review_target"), dict)
-        else {}
-    )
-    research_hint = (
-        scene_context.get("latest_research_training_hint")
-        if isinstance(scene_context.get("latest_research_training_hint"), dict)
-        else {}
-    )
+    primary = _as_dict(payload.get("primary_cause"))
+    scene_context = _as_dict(payload.get("scene_context"))
+    target = _as_dict(scene_context.get("training_review_target"))
+    research_hint = _as_dict(scene_context.get("latest_research_training_hint"))
     return {
         "status": str(payload.get("status") or "ok"),
         "scene_label": str(payload.get("scene_label") or "训练后复盘"),
         "primary_cause": str(primary.get("summary") or primary.get("code") or ""),
-        "recommendations": [str(item) for item in list(payload.get("recommendations") or []) if str(item).strip()][:3],
+        "recommendations": [str(item) for item in _as_list(payload.get("recommendations")) if str(item).strip()][:3],
         "generated_at": _normalize_iso_text(payload.get("generated_at")),
         "as_of_date": _normalize_iso_text(payload.get("as_of_date")),
         "window_end": _normalize_iso_text(payload.get("window_end")),
@@ -519,10 +483,10 @@ def _extract_training_post_eval_summary(payload: dict[str, Any] | None) -> dict[
         "training_report_path": str(target.get("source_path") or scene_context.get("training_report_path") or ""),
         "training_tool": str(scene_context.get("training_tool") or ""),
         "training_trader_types": [
-            str(item) for item in list(scene_context.get("trader_types") or []) if str(item).strip()
+            str(item) for item in _as_list(scene_context.get("trader_types")) if str(item).strip()
         ],
         "completed_traders": [
-            str(item) for item in list(scene_context.get("completed_traders") or []) if str(item).strip()
+            str(item) for item in _as_list(scene_context.get("completed_traders")) if str(item).strip()
         ],
         "latest_research_training_hint": dict(research_hint),
     }
@@ -554,6 +518,7 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
     incumbent_registry = _read_json_dict(runtime_root_path / "trader_rl_incumbent_registry.json")
     latest_training_entries = _load_latest_trader_rl_training_entries(runtime_root_path)
     latest_batch = _load_latest_rl_training_batch(runtime_root_path) or {}
+    latest_batch_payload = _as_dict(latest_batch)
     active_training_tasks = list_active_training_tasks()
     offline_eval_payload = _read_json_dict(runtime_root_path / "trading_plan_offline_eval_last.json")
     promotion_payload = _read_json_dict(runtime_root_path / "promotion_evidence_last.json")
@@ -562,57 +527,49 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
     if isinstance(training_post_eval_payload, dict):
         training_post_eval_payload["_snapshot_path"] = str((review_root / "cloud_review_scene_last" / "training_post_eval.json").as_posix())
 
-    batch_results = (
-        latest_batch.get("results_by_trader_type")
-        if isinstance(latest_batch.get("results_by_trader_type"), dict)
-        else {}
-    )
+    batch_results = _as_dict(latest_batch_payload.get("results_by_trader_type"))
     completed_traders = sorted(
         str(trader)
         for trader, node in batch_results.items()
-        if isinstance(node, dict) and str(node.get("status") or "").strip().lower() == "done"
+        if str(_as_dict(node).get("status") or "").strip().lower() == "done"
     )
     quality_gate_passed_traders = sorted(
         str(trader)
         for trader, node in batch_results.items()
-        for result in [node.get("result") if isinstance(node.get("result"), dict) else {}]
-        for promotion in [result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}]
-        if isinstance(node, dict)
-        and isinstance(result, dict)
-        and isinstance(promotion.get("challenger_compare_summary"), dict)
-        and promotion.get("challenger_compare_summary", {}).get("quality_gate_passed") is True
+        for node_payload in [_as_dict(node)]
+        for result in [_as_dict(node_payload.get("result"))]
+        for promotion in [_as_dict(result.get("promotion_decision"))]
+        for challenger_compare in [_as_dict(promotion.get("challenger_compare_summary"))]
+        if challenger_compare.get("quality_gate_passed") is True
     )
     promoted_traders = sorted(
         str(trader)
         for trader, node in batch_results.items()
-        for result in [node.get("result") if isinstance(node.get("result"), dict) else {}]
-        for promotion in [result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}]
-        if isinstance(node, dict) and isinstance(result, dict) and promotion.get("promoted") is True
+        for node_payload in [_as_dict(node)]
+        for result in [_as_dict(node_payload.get("result"))]
+        for promotion in [_as_dict(result.get("promotion_decision"))]
+        if promotion.get("promoted") is True
     )
-    promotion_recommendation = (
-        promotion_payload.get("recommendation")
-        if isinstance(promotion_payload, dict) and isinstance(promotion_payload.get("recommendation"), dict)
-        else {}
-    )
+    promotion_recommendation = _as_dict(promotion_payload.get("recommendation")) if isinstance(promotion_payload, dict) else {}
     batch_report_path = runtime_root_path / "tmp" / "rl_training_batch_last.json"
-    effective_batch_report_path = Path(str(latest_batch.get("_report_path") or "")).resolve() if str(latest_batch.get("_report_path") or "").strip() else batch_report_path
+    effective_batch_report_path = Path(str(latest_batch_payload.get("_report_path") or "")).resolve() if str(latest_batch_payload.get("_report_path") or "").strip() else batch_report_path
     manual_training_status, manual_training_status_reason = _derive_manual_training_status(
-        latest_batch=latest_batch,
+        latest_batch=latest_batch_payload,
         active_training_tasks=[item for item in active_training_tasks if isinstance(item, dict)],
         report_path=effective_batch_report_path if _path_exists(effective_batch_report_path) else batch_report_path,
     )
 
     manual_training_summary = {
         "status": manual_training_status,
-        "status_raw": str(latest_batch.get("status") or "missing"),
+        "status_raw": str(latest_batch_payload.get("status") or "missing"),
         "status_reason": manual_training_status_reason,
-        "report_path": str(latest_batch.get("_report_path") or "runtime_data/tmp/rl_training_batch_last.json"),
+        "report_path": str(latest_batch_payload.get("_report_path") or "runtime_data/tmp/rl_training_batch_last.json"),
         "report_exists": bool(
-            _path_exists(Path(str(latest_batch.get("_report_path") or "")))
+            _path_exists(Path(str(latest_batch_payload.get("_report_path") or "")))
             or _path_exists(batch_report_path)
         ),
-        "started_at": _normalize_iso_text(latest_batch.get("started_at_utc")),
-        "finished_at": _normalize_iso_text(latest_batch.get("finished_at_utc")),
+        "started_at": _normalize_iso_text(latest_batch_payload.get("started_at_utc")),
+        "finished_at": _normalize_iso_text(latest_batch_payload.get("finished_at_utc")),
         "progress_pct": "-",
         "eta": "-",
         "completed_traders": completed_traders,
@@ -630,7 +587,7 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         ),
         "runtime_root": str(runtime_root_path.as_posix()),
         "incumbent_registry_path": str((runtime_root_path / "trader_rl_incumbent_registry.json").as_posix()),
-        "incumbent_registry_updated_at": _normalize_iso_text((incumbent_registry or {}).get("updated_at_utc")),
+        "incumbent_registry_updated_at": _normalize_iso_text(_as_dict(incumbent_registry).get("updated_at_utc")),
         "incumbent_rows": _build_incumbent_rows(incumbent_registry),
         "latest_training_rows": _build_latest_training_rows(latest_training_entries),
         "active_training_rows": _build_active_training_rows([item for item in active_training_tasks if isinstance(item, dict)]),
@@ -642,16 +599,16 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
             "status": str(promotion_recommendation.get("status") or "missing"),
             "decision": str(promotion_recommendation.get("decision") or "-"),
             "reason": str(promotion_recommendation.get("reason") or "-"),
-            "blockers": [str(item) for item in list(promotion_recommendation.get("blockers") or []) if str(item).strip()],
+            "blockers": [str(item) for item in _as_list(promotion_recommendation.get("blockers")) if str(item).strip()],
         },
         "rl_attribution": {
             "path": str((runtime_root_path / "rl_attribution_last.json").as_posix()),
-            "status": str((rl_attribution_payload or {}).get("status") or "missing"),
-            "headline": str(((rl_attribution_payload or {}).get("global_summary") or {}).get("headline") or ""),
+            "status": str(_as_dict(rl_attribution_payload).get("status") or "missing"),
+            "headline": str(_as_dict(_as_dict(rl_attribution_payload).get("global_summary")).get("headline") or ""),
             "claim_boundary": str(
-                ((rl_attribution_payload or {}).get("global_summary") or {}).get("claim_boundary") or ""
+                _as_dict(_as_dict(rl_attribution_payload).get("global_summary")).get("claim_boundary") or ""
             ),
-            "next_focus": str(((rl_attribution_payload or {}).get("global_summary") or {}).get("next_focus") or ""),
+            "next_focus": str(_as_dict(_as_dict(rl_attribution_payload).get("global_summary")).get("next_focus") or ""),
             "root_cause_rows": _build_rl_root_cause_rows(rl_attribution_payload),
             "trader_hint_rows": _build_rl_trader_hint_rows(rl_attribution_payload),
         },

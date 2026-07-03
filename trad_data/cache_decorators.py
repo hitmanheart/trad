@@ -9,9 +9,11 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import wraps
-from typing import Any
+from typing import Any, ParamSpec, TypeVar, cast
 
 logger = logging.getLogger(__name__)
+P = ParamSpec("P")
+R = TypeVar("R")
 CACHE_OPERATION_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -25,7 +27,7 @@ CACHE_OPERATION_RECOVERABLE_EXCEPTIONS = (
 class CacheMetrics:
     """缓存操作指标收集器"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.hit_count = 0
         self.miss_count = 0
         self.error_count = 0
@@ -68,7 +70,7 @@ cache_metrics = CacheMetrics()
 
 def cache_operation_monitor(
     operation_type: str = "unknown",
-) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+) -> Callable[[Callable[P, R]], Callable[P, R | None]]:
     """缓存操作监控装饰器
 
     Args:
@@ -76,9 +78,9 @@ def cache_operation_monitor(
 
     """
 
-    def decorator(func: Callable) -> Callable:
+    def decorator(func: Callable[P, R]) -> Callable[P, R | None]:
         @wraps(func)
-        def wrapper(*args, **kwargs) -> Any:
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R | None:
             start_time = time.time()
             # operation_success = False
             result = None
@@ -125,7 +127,7 @@ def cache_operation_monitor(
 
 def cache_exception_handler(
     fallback_value: Any = None, log_errors: bool = True
-) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """缓存异常处理装饰器
 
     Args:
@@ -134,9 +136,9 @@ def cache_exception_handler(
 
     """
 
-    def decorator(func: Callable) -> Callable:
+    def decorator(func: Callable[P, R]) -> Callable[P, R]:
         @wraps(func)
-        def wrapper(*args, **kwargs) -> Any:
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
             try:
                 return func(*args, **kwargs)
             except CACHE_OPERATION_RECOVERABLE_EXCEPTIONS as e:
@@ -147,7 +149,7 @@ def cache_exception_handler(
                         e,
                         extra={"function": func.__name__, "error": str(e)},
                     )
-                return fallback_value
+                return cast(R, fallback_value)
 
         return wrapper
 

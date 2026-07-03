@@ -1,5 +1,6 @@
 import ast
 from pathlib import Path
+from typing import SupportsFloat, SupportsIndex
 
 import zui.pages.system_overview_page as page
 from tests.fixtures.common import JsonFileWriter
@@ -14,6 +15,12 @@ from zui.pages.system_overview_page_sections import (
     render_trade_gate_offline_compare_section,
     render_trading_plan_offline_eval_section,
 )
+
+
+def _format_metric_float(value: object) -> str:
+    if isinstance(value, (str, bytes, SupportsFloat, SupportsIndex)):
+        return f"{float(value):.2f}"
+    raise TypeError(f"unsupported metric value: {value!r}")
 
 
 def test_system_overview_redis_readout_cache_import_stays_top_level() -> None:
@@ -553,7 +560,7 @@ def test_evidence_progress_and_governance_section_renders_key_facts() -> None:
         weekly_governance_review_path_text="runtime_data/weekly_governance_review_last.json",
         text_or_dash=lambda value: str(value or "-"),
         status_text=lambda value: str(value or "-"),
-        format_metric_float=lambda value: f"{float(value):.2f}",
+        format_metric_float=_format_metric_float,
     )
 
     assert ("是否通过", "是") in fake_st.metrics
@@ -1172,12 +1179,17 @@ def test_load_context_hub_index_readout_sets_redis_cache_after_file_fallback(mon
     from zservices.preflight.asset_manifest import index_service as asset_manifest_index_service
     from zservices.preflight.context_hub_mongo import index_service as context_hub_mongo_index_service
 
-    writes = []
+    writes: list[tuple[str, dict[str, object]]] = []
+
+    def _fake_cache_set_json(key: str, payload: dict[str, object]) -> bool:
+        writes.append((key, payload))
+        return True
+
     monkeypatch.setattr(redis_readout_cache_service, "readout_cache_get_json", lambda key: None)
     monkeypatch.setattr(
         redis_readout_cache_service,
         "readout_cache_set_json",
-        lambda key, payload: writes.append((key, payload)) or True,
+        _fake_cache_set_json,
     )
     monkeypatch.setattr(
         context_hub_mongo_index_service,

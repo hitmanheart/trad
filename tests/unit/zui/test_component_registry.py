@@ -7,10 +7,15 @@
 from __future__ import annotations
 
 import logging
+from typing import Protocol, cast
 
 import pytest
 
 from zui.component_registry import ComponentRegistry
+
+
+class _HasKwargs(Protocol):
+    kwargs: dict[str, object]
 
 
 def test_register_component_logs_duplicate_warning_and_success(
@@ -69,7 +74,7 @@ def test_get_component_logs_instance_created(caplog: pytest.LogCaptureFixture) -
     instance = registry.get_component("dummy", foo="bar")
 
     assert instance is not None
-    assert instance.kwargs == {"foo": "bar"}
+    assert cast(_HasKwargs, instance).kwargs == {"foo": "bar"}
     assert "组件实例已创建: dummy" in caplog.text
 
 

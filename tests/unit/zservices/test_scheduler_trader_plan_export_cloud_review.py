@@ -10,12 +10,16 @@ import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
 from tests.unit.zservices.trader_plan_export_test_helpers import build_trader_plan_export_task
+from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+
+if TYPE_CHECKING:
+    from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import _SchedulerLike
 
 
 class _Scheduler:
@@ -23,6 +27,14 @@ class _Scheduler:
         self.logger = logging.getLogger("test_scheduler_trader_plan_export_cloud_review")
         self.completed_tasks: dict[str, DataUpdateTask] = {}
         self.config = SimpleNamespace(history_dir="runtime_data/history")
+
+    def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> bool:
+        _ = task, trace_id
+        return True
+
+
+def _scheduler_like(scheduler: _Scheduler) -> _SchedulerLike:
+    return cast("_SchedulerLike", scheduler)
 
 
 def test_execute_trader_plan_export_triggers_paper_trading_window_cloud_review(
@@ -75,7 +87,7 @@ def test_execute_trader_plan_export_triggers_paper_trading_window_cloud_review(
         accounting_health_gate_enabled=False,
     )
 
-    ok = execute_trader_plan_export(_Scheduler(), task, "trace-plan-1")
+    ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-plan-1")
 
     assert ok is False
     assert captured["as_of_date"] == "2026-03-31"

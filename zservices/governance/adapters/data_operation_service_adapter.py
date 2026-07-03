@@ -12,7 +12,7 @@
 
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Protocol, TypedDict, cast
+from typing import Any, Protocol, TypedDict, TypeVar, cast, overload
 
 from zinfra.base.audit import generate_trace_id
 from zservices.governance.service_base import (
@@ -29,6 +29,8 @@ DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+_T = TypeVar("_T")
+_GovernedResult = TypeVar("_GovernedResult", bool, dict[str, Any])
 
 
 class _OperationMetrics(TypedDict):
@@ -42,6 +44,8 @@ class _OperationMetrics(TypedDict):
 
 
 class _DataOperationServiceLike(Protocol):
+    def __init__(self, config_manager: _ConfigManagerLike | None = None) -> None: ...
+
     is_initialized: bool
 
     def check_data_status(self) -> dict[str, Any]: ...
@@ -68,7 +72,7 @@ def _load_data_operation_service_class() -> type[_DataOperationServiceLike]:
     """Load the wrapped service at first use while keeping a patchable test seam."""
     from zservices.data.data_operation_service import DataOperationService
 
-    return DataOperationService
+    return cast(type[_DataOperationServiceLike], DataOperationService)
 
 
 class DataOperationServiceAdapter(ServiceGovernanceBase):
@@ -165,8 +169,8 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
     def _execute_lightweight_service_call(
         self,
         operation_name: str,
-        action: Callable[[_DataOperationServiceLike], object],
-    ) -> object:
+        action: Callable[[_DataOperationServiceLike], _T],
+    ) -> _T:
         service = self._get_service()
         try:
             return action(service)
@@ -179,9 +183,9 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         *,
         operation_name: str,
         operation_type: str,
-        action: Callable[[_DataOperationServiceLike], object],
-        audit_success: Callable[[object, float], None] | None = None,
-    ) -> object:
+        action: Callable[[_DataOperationServiceLike], _T],
+        audit_success: Callable[[_T, float], None] | None = None,
+    ) -> _T:
         start_time = datetime.now()
 
         try:
@@ -206,6 +210,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             )
             raise
 
+    @overload
     def _execute_governed_operation(
         self,
         *,
@@ -214,11 +219,40 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         start_audit_operation: str,
         start_audit_data: dict[str, Any],
         success_audit_operation: str,
-        success_audit_data_builder: Callable[[dict[str, Any] | bool, float], dict[str, Any]],
-        action: Callable[[_DataOperationServiceLike, str], dict[str, Any] | bool],
+        success_audit_data_builder: Callable[[bool, float], dict[str, Any]],
+        action: Callable[[_DataOperationServiceLike, str], bool],
         trace_id: str | None = None,
         exception_data: dict[str, Any] | None = None,
-    ) -> dict[str, Any] | bool:
+    ) -> bool: ...
+
+    @overload
+    def _execute_governed_operation(
+        self,
+        *,
+        operation_name: str,
+        operation_type: str,
+        start_audit_operation: str,
+        start_audit_data: dict[str, Any],
+        success_audit_operation: str,
+        success_audit_data_builder: Callable[[dict[str, Any], float], dict[str, Any]],
+        action: Callable[[_DataOperationServiceLike, str], dict[str, Any]],
+        trace_id: str | None = None,
+        exception_data: dict[str, Any] | None = None,
+    ) -> dict[str, Any]: ...
+
+    def _execute_governed_operation(
+        self,
+        *,
+        operation_name: str,
+        operation_type: str,
+        start_audit_operation: str,
+        start_audit_data: dict[str, Any],
+        success_audit_operation: str,
+        success_audit_data_builder: Callable[[_GovernedResult, float], dict[str, Any]],
+        action: Callable[[_DataOperationServiceLike, str], _GovernedResult],
+        trace_id: str | None = None,
+        exception_data: dict[str, Any] | None = None,
+    ) -> _GovernedResult:
         trace_id, start_time = self._start_governed_operation(trace_id)
 
         try:

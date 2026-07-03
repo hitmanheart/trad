@@ -104,18 +104,18 @@ class DataType(Enum):
     NEWS = "news"
     POLICY = "policy"
 
-    # 规定Bakan数据类型返回中文显示名称
-    name_mapping = {
-        "stock": "股票数据类型",
-        "fund_data": "基金数据",
-        "index_daily": "指数日线",
-        "news": "新闻数据",
-        "policy": "政策数据",
-    }
-
     def display_name(self) -> str:
         """获取显示名称"""
-        return self.name_mapping.get(self.value, self.value)
+        return _DATA_TYPE_NAME_MAPPING.get(self.value, self.value)
+
+
+_DATA_TYPE_NAME_MAPPING = {
+    "stock": "股票数据类型",
+    "fund_data": "基金数据",
+    "index_daily": "指数日线",
+    "news": "新闻数据",
+    "policy": "政策数据",
+}
 
 
 @dataclass
@@ -140,6 +140,7 @@ class FundTypeStatistics:
 class FundDataStatistics(DataTypeStatistics):
     """所有基金类型统计"""
 
+    data_type: str = "fund_data"
     # 基金子类型统计
     fund_types: list[FundTypeStatistics] = field(default_factory=list)
 
@@ -271,12 +272,13 @@ def format_file_size(size_bytes: int) -> str:
         return "0 B"
 
     size_names = ["B", "KB", "MB", "GB", "TB"]
+    size_value = float(size_bytes)
     i = 0
-    while size_bytes >= 1024 and i < len(size_names) - 1:
-        size_bytes /= 1024.0
+    while size_value >= 1024 and i < len(size_names) - 1:
+        size_value /= 1024.0
         i += 1
 
-    return f"{size_bytes:.1f} {size_names[i]}"
+    return f"{size_value:.1f} {size_names[i]}"
 
 
 def get_status_icon(status: DataStatusLevel) -> str:

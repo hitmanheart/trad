@@ -442,6 +442,14 @@ class ContainerOptimizationStrategy(OptimizationStrategy):
             )
 
 
+OptimizationStrategyClass = (
+    type[UIRenderingOptimizationStrategy]
+    | type[DataLoadingOptimizationStrategy]
+    | type[MemoryOptimizationStrategy]
+    | type[ContainerOptimizationStrategy]
+)
+
+
 class OptimizationStrategyManager:
     """优化策略管理器"""
 
@@ -454,7 +462,7 @@ class OptimizationStrategyManager:
         self._configs: dict[str, OptimizationConfig] = {}
 
         # 策略类型映射
-        self._strategy_classes = {
+        self._strategy_classes: dict[OptimizationType, OptimizationStrategyClass] = {
             OptimizationType.UI_RENDERING: UIRenderingOptimizationStrategy,
             OptimizationType.DATA_LOADING: DataLoadingOptimizationStrategy,
             OptimizationType.MEMORY_USAGE: MemoryOptimizationStrategy,
@@ -493,8 +501,11 @@ class OptimizationStrategyManager:
                 return True
             return False
 
-    def get_strategy(self, name: str) -> OptimizationStrategy | None:
+    def get_strategy(self, name: str | OptimizationType) -> OptimizationStrategy | None:
         """获取优化策略"""
+        if isinstance(name, OptimizationType):
+            strategies = self.get_strategies_by_type(name)
+            return strategies[0] if strategies else None
         return self._strategies.get(name)
 
     def list_strategies(self) -> list[OptimizationConfig]:

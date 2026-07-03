@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -15,6 +16,10 @@ import pandas as pd
 def _write_csv(path: Path, df: pd.DataFrame) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False, encoding="utf-8")
+
+
+def _as_dict(value: Any) -> dict[Any, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def test_d1_observation_preflight_selects_latest_complete_trade_date(monkeypatch, tmp_path) -> None:
@@ -94,8 +99,8 @@ def test_d1_observation_preflight_blocks_when_cyq_missing_for_symbol(monkeypatch
     out = run_d1_observation_preflight(symbols=["000001.SZ"], as_of_date="20260228", write_report=False)
     assert str(out.get("status") or "") == "blocked"
     assert str(out.get("reason") or "") == "cyq_perf_not_aligned"
-    hints = out.get("auto_repair_hints") if isinstance(out.get("auto_repair_hints"), dict) else {}
-    cyq_hint = hints.get("cyq_history_bootstrap") if isinstance(hints.get("cyq_history_bootstrap"), dict) else {}
+    hints = _as_dict(out.get("auto_repair_hints"))
+    cyq_hint = _as_dict(hints.get("cyq_history_bootstrap"))
     assert bool(cyq_hint.get("eligible")) is True
     assert int(cyq_hint.get("symbols_count") or 0) == 1
     assert list(cyq_hint.get("symbols_sample") or []) == ["000001.SZ"]
@@ -145,7 +150,7 @@ def test_d1_observation_preflight_ignores_invalid_concept_sector_rows(monkeypatc
 
     assert str(out.get("status") or "") == "success"
     assert str(out.get("latest_complete_trade_date") or "") == "20260228"
-    sector_mapping = out.get("sector_mapping") if isinstance(out.get("sector_mapping"), dict) else {}
+    sector_mapping = _as_dict(out.get("sector_mapping"))
     assert str(sector_mapping.get("status") or "") == "success"
     assert list(sector_mapping.get("missing_sector_codes_sample") or []) == []
     assert int(sector_mapping.get("concept_ignored_invalid_ts_code_count") or 0) == 1
@@ -342,8 +347,8 @@ def test_d1_observation_preflight_marks_required_open_day_repair_hint_when_date_
     assert str(out.get("status") or "") == "blocked"
     assert str(out.get("reason") or "") == "no_latest_complete_trade_date"
     assert "ths_daily" in list(out.get("date_based_sources_missing_as_of") or [])
-    hints = out.get("auto_repair_hints") if isinstance(out.get("auto_repair_hints"), dict) else {}
-    repair = hints.get("required_open_day_repair") if isinstance(hints.get("required_open_day_repair"), dict) else {}
+    hints = _as_dict(out.get("auto_repair_hints"))
+    repair = _as_dict(hints.get("required_open_day_repair"))
     assert bool(repair.get("eligible")) is True
     assert "ths_daily_snapshot" in list(repair.get("dataset_keys") or [])
     assert "ths_daily" in list(repair.get("source_names") or [])

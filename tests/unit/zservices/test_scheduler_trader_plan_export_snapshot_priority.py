@@ -9,20 +9,44 @@
 from __future__ import annotations
 
 import json
-import logging
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
 from tests.unit.zservices.trader_plan_export_test_helpers import build_trader_plan_export_task
+from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
+    _LoggerLike,
+    _SchedulerConfigLike,
+    execute_trader_plan_export,
+)
+
+
+class _Logger:
+    def info(self, msg: str, *args: object, **kwargs: object) -> object:
+        del msg, args, kwargs
+        return None
+
+    def warning(self, msg: str, *args: object, **kwargs: object) -> object:
+        del msg, args, kwargs
+        return None
+
+    def error(self, msg: str, *args: object, **kwargs: object) -> object:
+        del msg, args, kwargs
+        return None
+
+
+class _SchedulerConfig:
+    def __init__(self) -> None:
+        self.history_dir = "runtime_data/history"
 
 
 class _Scheduler:
+    logger: _LoggerLike
+    config: _SchedulerConfigLike
+
     def __init__(self) -> None:
-        self.logger = logging.getLogger("test_scheduler_trader_plan_export_snapshot_priority")
+        self.logger = _Logger()
         self.completed_tasks = {
             "legacy_stock_selection": {
                 "metadata": {
@@ -31,7 +55,11 @@ class _Scheduler:
                 }
             }
         }
-        self.config = SimpleNamespace(history_dir="runtime_data/history")
+        self.config = _SchedulerConfig()
+
+    def _execute_signal_generation(self, task: object, trace_id: str) -> object:
+        del task, trace_id
+        raise AssertionError("should_not_execute_signal_generation")
 
 
 def test_execute_trader_plan_export_prefers_explicit_snapshot_paths_over_completed_tasks(

@@ -5,17 +5,21 @@
 设计文档: docs/METADATA_DESIGN.md
 """
 
-from zinfra.logging import get_logger
 import json
 import os
 from datetime import datetime
-from typing import Any
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any
+
+from zinfra.logging import get_logger
 
 from share.types.business.data_types import DataType
 
 logger = get_logger(__name__)
+
+MetadataEntry = dict[str, Any]
+MetadataPayload = dict[str, Any]
+MetadataIndex = dict[str, MetadataEntry]
 
 
 class MetadataManager:
@@ -28,7 +32,7 @@ class MetadataManager:
     - 持久化与内存缓存
     """
 
-    def __init__(self, metadata_root: str = "trad_data/unified/metadata"):
+    def __init__(self, metadata_root: str = "trad_data/unified/metadata") -> None:
         """初始化元数据管理器
 
         Args:
@@ -38,14 +42,14 @@ class MetadataManager:
         self.metadata_root.mkdir(parents=True, exist_ok=True)
 
         # 内存缓存: {data_type.value: metadata_dict}
-        self._cache: Dict[str, dict] = {}
-        self._cache_timestamps: Dict[str, datetime] = {}
+        self._cache: dict[str, MetadataPayload] = {}
+        self._cache_timestamps: dict[str, datetime] = {}
 
         logger.info(f"✅ MetadataManager initialized: {self.metadata_root}")
 
     # ========== 核心查询接口 ==========
 
-    def get_metadata(self, data_type: DataType, key: str) -> Optional[dict]:
+    def get_metadata(self, data_type: DataType, key: str) -> MetadataEntry | None:
         """获取元数据（O(1)时间复杂度）
 
         Args:
@@ -71,17 +75,15 @@ class MetadataManager:
         logger.debug(f"🔍 [META-QUERY] storage_mode={storage_mode}, cache_size={len(metadata)}")
 
         # 3. 根据存储模式查询
-        result = None
-        if storage_mode == "symbol_based":
-            result = metadata.get("symbol_index", {}).get(key)
-        elif storage_mode in {"date_based", "period_based"}:
-            result = metadata.get("date_index", {}).get(key)
-        elif storage_mode == "global_versioned":
-            result = metadata.get("version_index", {}).get(key)
-        elif storage_mode == "event_based":
-            result = metadata.get("symbol_index", {}).get(key)
-        else:
+        if storage_mode not in {
+            "symbol_based",
+            "date_based",
+            "period_based",
+            "global_versioned",
+            "event_based",
+        }:
             logger.warning(f"Unknown storage mode: {storage_mode}")
+        result = self._metadata_index(metadata, storage_mode).get(key)
 
         # ===== 临时调试日志 START =====
         if result:
@@ -92,7 +94,7 @@ class MetadataManager:
 
         return result
 
-    def get_all_keys(self, data_type: DataType) -> List[str]:
+    def get_all_keys(self, data_type: DataType) -> list[str]:
         """获取某数据类型的所有key列表（symbols或dates）
 
         Args:
@@ -107,16 +109,9 @@ class MetadataManager:
         metadata = self._cache.get(data_type.value, {})
         storage_mode = self._ensure_metadata_index_shape(data_type=data_type, metadata=metadata)
 
-        if storage_mode == "symbol_based" or storage_mode == "event_based":
-            return list(metadata.get("symbol_index", {}).keys())
-        elif storage_mode in {"date_based", "period_based"}:
-            return list(metadata.get("date_index", {}).keys())
-        elif storage_mode == "global_versioned":
-            return list(metadata.get("version_index", {}).keys())
-        else:
-            return []
+        return list(self._metadata_index(metadata, storage_mode).keys())
 
-    def get_statistics(self, data_type: DataType) -> dict:
+    def get_statistics(self, data_type: DataType) -> dict[str, Any]:
         """获取某数据类型的统计信息
 
         Args:
@@ -129,9 +124,10 @@ class MetadataManager:
             self.load(data_type)
 
         metadata = self._cache.get(data_type.value, {})
-        return metadata.get("statistics", {})
+        statistics = metadata.get("statistics", {})
+        return statistics if isinstance(statistics, dict) else {}
 
-    def get_index_mapping(self, data_type: DataType) -> dict[str, dict]:
+    def get_index_mapping(self, data_type: DataType) -> MetadataIndex:
         """返回当前数据类型的主索引映射只读视图。
 
         用途：
@@ -149,20 +145,11 @@ class MetadataManager:
         metadata = self._cache.get(data_type.value, {})
         storage_mode = self._ensure_metadata_index_shape(data_type=data_type, metadata=metadata)
 
-        if storage_mode in {"symbol_based", "event_based"}:
-            index = metadata.get("symbol_index", {})
-        elif storage_mode in {"date_based", "period_based"}:
-            index = metadata.get("date_index", {})
-        elif storage_mode == "global_versioned":
-            index = metadata.get("version_index", {})
-        else:
-            index = {}
-
-        return index if isinstance(index, dict) else {}
+        return self._metadata_index(metadata, storage_mode)
 
     # ========== 更新接口 ==========
 
-    def update_metadata(self, data_type: DataType, key: str, **kwargs):
+    def update_metadata(self, data_type: DataType, key: str, **kwargs: Any) -> None:
         """更新元数据（支持增量更新）
 
         Args:
@@ -193,13 +180,19 @@ class MetadataManager:
             raise ValueError(f"Unknown storage mode: {storage_mode}")
 
         # 3. 更新或创建条目
-        if key not in metadata[index_key]:
-            metadata[index_key][key] = {}
+        index = metadata.get(index_key)
+        if not isinstance(index, dict):
+            index = {}
+            metadata[index_key] = index
+        entry = index.get(key)
+        if not isinstance(entry, dict):
+            entry = {}
+            index[key] = entry
             logger.debug(f"📊 [META-UPDATE] 创建新条目: {key}")
 
         # 4. 增量更新字段
-        metadata[index_key][key].update(kwargs)
-        metadata[index_key][key]["last_updated"] = datetime.now().isoformat()
+        entry.update(kwargs)
+        entry["last_updated"] = datetime.now().isoformat()
 
         # ===== 临时调试日志 START =====
         logger.info(f"✅ [META-UPDATE] 更新完成: records={kwargs.get('record_count', 0)}, size={kwargs.get('file_size_kb', 0)}KB")
@@ -211,7 +204,7 @@ class MetadataManager:
         # 6. 更新顶层时间戳
         metadata["last_updated"] = datetime.now().isoformat()
 
-    def delete_metadata(self, data_type: DataType, key: str):
+    def delete_metadata(self, data_type: DataType, key: str) -> None:
         """删除元数据条目
 
         Args:
@@ -233,14 +226,15 @@ class MetadataManager:
         else:
             return
 
-        if key in metadata[index_key]:
-            del metadata[index_key][key]
+        index = metadata.get(index_key)
+        if isinstance(index, dict) and key in index:
+            del index[key]
             self._update_statistics(data_type)
             logger.info(f"✅ Deleted metadata: {data_type.value}/{key}")
 
     # ========== 持久化接口 ==========
 
-    def save(self, data_type: DataType):
+    def save(self, data_type: DataType) -> None:
         """保存元数据到磁盘
 
         Args:
@@ -274,7 +268,7 @@ class MetadataManager:
             except OSError:
                 pass
 
-    def load(self, data_type: DataType, force_reload: bool = False):
+    def load(self, data_type: DataType, force_reload: bool = False) -> None:
         """从磁盘加载元数据
 
         Args:
@@ -300,7 +294,10 @@ class MetadataManager:
 
         try:
             with open(file_path, "r", encoding="utf-8") as f:
-                self._cache[data_type.value] = json.load(f)
+                payload = json.load(f)
+            if not isinstance(payload, dict):
+                raise ValueError(f"metadata json is not an object: {file_path}")
+            self._cache[data_type.value] = payload
             self._ensure_metadata_index_shape(data_type=data_type, metadata=self._cache[data_type.value])
             self._cache_timestamps[data_type.value] = datetime.now()
             logger.debug(f"✅ Loaded metadata: {file_path}")
@@ -308,7 +305,7 @@ class MetadataManager:
             logger.error(f"❌ Failed to load metadata {file_path}: {e}")
             self._cache[data_type.value] = self._create_empty_metadata(data_type)
 
-    def save_all(self):
+    def save_all(self) -> None:
         """保存所有元数据"""
         for data_type_value in self._cache.keys():
             try:
@@ -319,7 +316,7 @@ class MetadataManager:
 
     # ========== 辅助方法 ==========
 
-    def _create_empty_metadata(self, data_type: DataType) -> dict:
+    def _create_empty_metadata(self, data_type: DataType) -> MetadataPayload:
         """创建空元数据结构
 
         Args:
@@ -386,6 +383,20 @@ class MetadataManager:
         elif storage_mode == "global_versioned":
             metadata.setdefault("version_index", {})
         return storage_mode
+
+    @staticmethod
+    def _metadata_index(metadata: MetadataPayload, storage_mode: str) -> MetadataIndex:
+        if storage_mode in {"symbol_based", "event_based"}:
+            raw_index = metadata.get("symbol_index", {})
+        elif storage_mode in {"date_based", "period_based"}:
+            raw_index = metadata.get("date_index", {})
+        elif storage_mode == "global_versioned":
+            raw_index = metadata.get("version_index", {})
+        else:
+            return {}
+        if not isinstance(raw_index, dict):
+            return {}
+        return {str(key): value for key, value in raw_index.items() if isinstance(value, dict)}
 
     # ========== 向后兼容（读侧）辅助接口 ==========
 
@@ -472,7 +483,7 @@ class MetadataManager:
 
         return None
 
-    def _update_statistics(self, data_type: DataType):
+    def _update_statistics(self, data_type: DataType) -> None:
         """更新统计信息
 
         Args:
@@ -482,7 +493,7 @@ class MetadataManager:
         storage_mode = self._ensure_metadata_index_shape(data_type=data_type, metadata=metadata)
 
         if storage_mode == "symbol_based" or storage_mode == "event_based":
-            index = metadata.get("symbol_index", {})
+            index = self._metadata_index(metadata, storage_mode)
             metadata["statistics"] = {
                 "total_symbols": len(index),
                 "total_files": len(index),
@@ -493,7 +504,7 @@ class MetadataManager:
                 "total_records": sum(item.get("record_count", 0) for item in index.values()),
             }
         elif storage_mode in {"date_based", "period_based"}:
-            index = metadata.get("date_index", {})
+            index = self._metadata_index(metadata, storage_mode)
             metadata["statistics"] = {
                 "total_dates": len(index),
                 "total_files": len([k for k, v in index.items() if v.get("downloaded")]),
@@ -504,7 +515,7 @@ class MetadataManager:
                 "total_records": sum(item.get("record_count", 0) for item in index.values()),
             }
         elif storage_mode == "global_versioned":
-            index = metadata.get("version_index", {})
+            index = self._metadata_index(metadata, storage_mode)
             latest = max(index.keys()) if index else None
             metadata["statistics"] = {
                 "total_versions": len(index),

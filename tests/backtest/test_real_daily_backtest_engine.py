@@ -207,7 +207,7 @@ def test_real_daily_backtest_costs_reduce_final_portfolio_value() -> None:
     )
     out1 = engine.run_backtest(cfg_cost, strategy_instance=strat, market_data=df)
 
-    assert _final_portfolio_value(out1) < _final_portfolio_value(out0)
+    assert _final_portfolio_value(dict(out1)) < _final_portfolio_value(dict(out0))
 
 
 def test_real_daily_backtest_requires_open_high_low_close_columns() -> None:

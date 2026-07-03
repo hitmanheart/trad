@@ -8,10 +8,19 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 CONTINUATION_POLICY_DIAGNOSTIC_KEY = "continuation_policy_v1"
 CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY = "continuation_shadow_v1"
+
+
+def _to_float_or_none(value: object) -> float | None:
+    try:
+        if isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None
 
 
 def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
@@ -77,11 +86,7 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
     vol_label = vol_map.get(vol_key, "未知")
     trend_label = trend_map.get(trend_key, f"未知({trend_key})" if trend_key else "未知")
 
-    confidence = None
-    try:
-        confidence = float(me.get("confidence")) if me.get("confidence") is not None else None
-    except (TypeError, ValueError, OverflowError):
-        confidence = None
+    confidence = _to_float_or_none(me.get("confidence"))
 
     prob = me.get("probability_distribution")
     prob_norm: dict[str, float] | None = None
@@ -142,7 +147,8 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
     if not pol:
         # Backward-compat: old plans may not embed trading_policy. For display only,
         # derive deterministically from market_env + config to avoid operator confusion.
-        me = d.get("market_env") if isinstance(d.get("market_env"), dict) else {}
+        me_raw = d.get("market_env")
+        me: dict[str, Any] = me_raw if isinstance(me_raw, dict) else {}
         if str(me.get("status") or "").strip().lower() == "success":
             try:
                 from zservices.trading.trading_policy_service import derive_policy_params
@@ -187,13 +193,19 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
         "high": "高风险（偏防守/可轻仓甚至空仓）",
         "unknown": "未知",
     }
-    budgets = pol.get("budgets") if isinstance(pol.get("budgets"), dict) else {}
-    thresholds = pol.get("thresholds") if isinstance(pol.get("thresholds"), dict) else {}
+    budgets_raw = pol.get("budgets")
+    budgets: dict[str, Any] = budgets_raw if isinstance(budgets_raw, dict) else {}
+    thresholds_raw = pol.get("thresholds")
+    thresholds: dict[str, Any] = thresholds_raw if isinstance(thresholds_raw, dict) else {}
     continuation = _get_trading_policy_continuation_diagnostic(pol)
-    continuation_summary = (
-        continuation.get("summary") if isinstance(continuation.get("summary"), dict) else {}
+    continuation_summary_raw = continuation.get("summary")
+    continuation_summary: dict[str, Any] = (
+        continuation_summary_raw if isinstance(continuation_summary_raw, dict) else {}
     )
-    continuation_effects = pol.get("effects") if isinstance(pol.get("effects"), dict) else {}
+    continuation_effects_raw = pol.get("effects")
+    continuation_effects: dict[str, Any] = (
+        continuation_effects_raw if isinstance(continuation_effects_raw, dict) else {}
+    )
     held_symbol_count = int(continuation_summary.get("held_symbol_count") or 0)
     strong_count = int(continuation_summary.get("strong_confirmed_count") or 0)
     watch_count = int(continuation_summary.get("candidate_watch_count") or 0)
@@ -219,7 +231,7 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
         "target_cash_ratio": budgets.get("target_cash_ratio"),
         "max_daily_turnover_buy": budgets.get("max_daily_turnover_buy"),
         "max_daily_turnover_sell": budgets.get("max_daily_turnover_sell"),
-        "entry_delta_score": (thresholds.get("entry_delta_score") if isinstance(thresholds, dict) else None),
+        "entry_delta_score": thresholds.get("entry_delta_score"),
         "take_profit_ladder": thresholds.get("take_profit_ladder"),
         "continuation_summary_line": continuation_summary_line,
         "continuation_summary": continuation_summary,

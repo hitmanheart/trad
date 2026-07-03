@@ -46,6 +46,16 @@ def _path_text(value: object) -> str:
     return text or "暂缺"
 
 
+def _dict_or_empty(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
 class RlTrainingPage(ZBasePage):
     def __init__(self) -> None:
         super().__init__(page_name="rl_training_workspace", title="🧠 RL训练总览")
@@ -75,7 +85,7 @@ class RlTrainingPage(ZBasePage):
             "分数更高只代表这次候选更适合替换该 Trader 自己的当前冠军，不代表跨 Trader 更强。"
         )
 
-        incumbent_rows = list(view.get("incumbent_rows") or [])
+        incumbent_rows = _list_or_empty(view.get("incumbent_rows"))
         st.markdown("### 当前正式冠军（生产主链正在使用）")
         if incumbent_rows:
             st.dataframe(pd.DataFrame(incumbent_rows), use_container_width=True, hide_index=True)
@@ -83,14 +93,14 @@ class RlTrainingPage(ZBasePage):
             st.warning("当前还没有可展示的 RL 正式冠军注册表。")
 
         st.markdown("### 最近训练记录（按 Trader）")
-        latest_training_rows = list(view.get("latest_training_rows") or [])
+        latest_training_rows = _list_or_empty(view.get("latest_training_rows"))
         if latest_training_rows:
             st.dataframe(pd.DataFrame(latest_training_rows), use_container_width=True, hide_index=True)
         else:
             st.info("当前没有训练历史可读。")
 
         st.markdown("### 手工正式训练 / 当前运行中训练")
-        manual_training = view.get("manual_training") if isinstance(view.get("manual_training"), dict) else {}
+        manual_training = _dict_or_empty(view.get("manual_training"))
         hb1, hb2, hb3, hb4 = st.columns(4)
         with hb1:
             st.metric("手工训练运行状态", _status_text(manual_training.get("status")))
@@ -99,7 +109,7 @@ class RlTrainingPage(ZBasePage):
         with hb3:
             st.metric("ETA", _text_or_dash(manual_training.get("eta")))
         with hb4:
-            st.metric("晋升 Trader 数", len(list(manual_training.get("promoted_traders") or [])))
+            st.metric("晋升 Trader 数", len(_list_or_empty(manual_training.get("promoted_traders"))))
         report_exists = bool(manual_training.get("report_exists"))
         st.write(
             f"- **训练批次报告路径**：`{_path_text(manual_training.get('report_path'))}`"
@@ -108,17 +118,17 @@ class RlTrainingPage(ZBasePage):
         st.write(f"- **开始时间**：`{_text_or_dash(manual_training.get('started_at'))}`")
         st.write(f"- **结束时间**：`{_text_or_dash(manual_training.get('finished_at'))}`")
         st.write(
-            f"- **完成 Trader**：`{','.join(str(item) for item in list(manual_training.get('completed_traders') or [])) or '-'}`"
+            f"- **完成 Trader**：`{','.join(str(item) for item in _list_or_empty(manual_training.get('completed_traders'))) or '-'}`"
         )
         st.write(
-            f"- **过质量门**：`{','.join(str(item) for item in list(manual_training.get('quality_gate_passed_traders') or [])) or '-'}`"
+            f"- **过质量门**：`{','.join(str(item) for item in _list_or_empty(manual_training.get('quality_gate_passed_traders'))) or '-'}`"
         )
         st.write(
-            f"- **最近晋升**：`{','.join(str(item) for item in list(manual_training.get('promoted_traders') or [])) or '-'}`"
+            f"- **最近晋升**：`{','.join(str(item) for item in _list_or_empty(manual_training.get('promoted_traders'))) or '-'}`"
         )
         st.write(f"- **换手成本比均值**：`{str(manual_training.get('turnover_cost_ratio_mean') or '-')}`")
 
-        active_training_rows = list(view.get("active_training_rows") or [])
+        active_training_rows = _list_or_empty(view.get("active_training_rows"))
         if active_training_rows:
             st.markdown("#### 当前运行中训练")
             st.dataframe(pd.DataFrame(active_training_rows), use_container_width=True, hide_index=True)
@@ -128,23 +138,23 @@ class RlTrainingPage(ZBasePage):
         st.markdown("### 正式赚钱证据（只读）")
         st.write("这块最贴近赚钱：看 RL 建议有没有在正式离线评估里体现成更值钱的结果。")
         st.write(f"- **正式离线评估文件**：`{_path_text(view.get('offline_eval_path'))}`")
-        offline_eval_rows = list(view.get("offline_eval_rows") or [])
+        offline_eval_rows = _list_or_empty(view.get("offline_eval_rows"))
         if offline_eval_rows:
             st.dataframe(pd.DataFrame(offline_eval_rows), use_container_width=True, hide_index=True)
         else:
             st.info("当前没有可展示的 offline_eval Trader 摘要。")
-        promotion_summary = view.get("promotion_summary") if isinstance(view.get("promotion_summary"), dict) else {}
+        promotion_summary = _dict_or_empty(view.get("promotion_summary"))
         st.write(f"- **晋升证据文件**：`{_path_text(promotion_summary.get('path'))}`")
         st.write(f"- **当前晋升建议**：`{_text_or_dash(promotion_summary.get('decision'))}`")
         st.write(f"- **当前建议状态**：`{_status_text(promotion_summary.get('status'))}`")
         st.write(f"- **建议原因**：`{_text_or_dash(promotion_summary.get('reason'))}`")
-        blockers = list(promotion_summary.get("blockers") or [])
+        blockers = _list_or_empty(promotion_summary.get("blockers"))
         if blockers:
             st.warning("当前阻塞项： " + "、".join(str(item) for item in blockers if str(item).strip()))
 
         st.markdown("### RL归因（本地只读，不是云端意见）")
         st.write("这里只决定先查哪里，不替代正式赚钱结论。")
-        rl_attr = view.get("rl_attribution") if isinstance(view.get("rl_attribution"), dict) else {}
+        rl_attr = _dict_or_empty(view.get("rl_attribution"))
         st.write(f"- **RL归因文件**：`{_path_text(rl_attr.get('path'))}`")
         st.write(f"- **归因状态**：`{_status_text(rl_attr.get('status'))}`")
         if str(rl_attr.get("headline") or "").strip():
@@ -153,8 +163,8 @@ class RlTrainingPage(ZBasePage):
             st.write(f"- **结论边界**：{str(rl_attr.get('claim_boundary') or '')}")
         if str(rl_attr.get("next_focus") or "").strip():
             st.write(f"- **下一步**：{str(rl_attr.get('next_focus') or '')}")
-        root_cause_rows = list(rl_attr.get("root_cause_rows") or [])
-        trader_hint_rows = list(rl_attr.get("trader_hint_rows") or [])
+        root_cause_rows = _list_or_empty(rl_attr.get("root_cause_rows"))
+        trader_hint_rows = _list_or_empty(rl_attr.get("trader_hint_rows"))
         if root_cause_rows:
             st.markdown("#### 根因优先级")
             st.dataframe(pd.DataFrame(root_cause_rows), use_container_width=True, hide_index=True)
@@ -164,11 +174,7 @@ class RlTrainingPage(ZBasePage):
 
         st.markdown("### 正式训练批次云端复盘（training_post_eval）")
         st.write("这是云端补充解释，默认复盘 `runtime_data/tmp/rl_training_batch_last.json`；research-only 训练不会自动并入本结论。")
-        training_post_eval = (
-            view.get("training_post_eval_cloud_review")
-            if isinstance(view.get("training_post_eval_cloud_review"), dict)
-            else {}
-        )
+        training_post_eval = _dict_or_empty(view.get("training_post_eval_cloud_review"))
         st.write(f"- **云端复盘文件**：`{_path_text(training_post_eval.get('path'))}`")
         st.write(f"- **复盘状态**：`{_status_text(training_post_eval.get('status'))}`")
         st.write(f"- **归因基准日**：`{_text_or_dash(training_post_eval.get('as_of_date'))}`")
@@ -178,15 +184,14 @@ class RlTrainingPage(ZBasePage):
             st.write(f"- **复盘对象边界**：`{_text_or_dash(training_post_eval.get('training_source_boundary'))}`")
         if str(training_post_eval.get("training_report_path") or "").strip():
             st.write(f"- **复盘对象文件**：`{_path_text(training_post_eval.get('training_report_path'))}`")
-        if list(training_post_eval.get("completed_traders") or []):
-            st.write("- **复盘覆盖 Trader**：" + "、".join(str(item) for item in list(training_post_eval.get("completed_traders") or [])))
-        research_hint = (
-            training_post_eval.get("latest_research_training_hint")
-            if isinstance(training_post_eval.get("latest_research_training_hint"), dict)
-            else {}
-        )
+        completed_traders = _list_or_empty(training_post_eval.get("completed_traders"))
+        if completed_traders:
+            st.write("- **复盘覆盖 Trader**：" + "、".join(str(item) for item in completed_traders))
+        research_hint = _dict_or_empty(training_post_eval.get("latest_research_training_hint"))
         if bool(research_hint.get("is_newer_than_reviewed_training")):
-            completed = "、".join(str(item) for item in list(research_hint.get("completed_traders") or []) if str(item).strip())
+            completed = "、".join(
+                str(item) for item in _list_or_empty(research_hint.get("completed_traders")) if str(item).strip()
+            )
             st.warning(
                 "发现更新的 research-only 训练结果未纳入本次正式训练复盘："
                 f"Trader={completed or '-'}；"
@@ -195,7 +200,7 @@ class RlTrainingPage(ZBasePage):
             )
         if str(training_post_eval.get("primary_cause") or "").strip():
             st.write(f"- **主因**：{str(training_post_eval.get('primary_cause') or '')}")
-        recommendations = list(training_post_eval.get("recommendations") or [])
+        recommendations = _list_or_empty(training_post_eval.get("recommendations"))
         if recommendations:
             st.markdown("#### 云端建议（最多展示 3 条）")
             for item in recommendations:

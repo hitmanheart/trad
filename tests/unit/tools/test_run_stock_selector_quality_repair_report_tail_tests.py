@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 from tests.unit.tools.stock_selector_quality_repair_test_helpers import (
     _prepare_selector_repair_runtime,
@@ -16,6 +17,9 @@ from tests.unit.tools.stock_selector_quality_repair_test_helpers import (
     _write_json,
     _write_paired_control_baseline_record,
 )
+from tools.stock_selector_quality_repair_flow_helpers import _safe_path_segment
+
+_TraderScopeMap = dict[str, dict[str, dict[str, object]]]
 
 
 def test_run_stock_selector_quality_repair_report_uses_refresh_history_when_only_refresh_snapshot(tmp_path: Path, monkeypatch) -> None:
@@ -415,7 +419,7 @@ def test_run_stock_selector_quality_repair_forces_non_target_traders_back_to_sha
         retrain_paired_control_role="stable_only_delta",
     )
 
-    effective_scope = captured["feature_scope_spec_by_trader"]
+    effective_scope = cast(_TraderScopeMap, captured["feature_scope_spec_by_trader"])
     assert effective_scope["by_trader"]["stable"]["scope_id"] == "stable_minus_crash_tail_v1"
     assert effective_scope["by_trader"]["trend"]["scope_id"] == "shared_scope_all_traders"
     assert effective_scope["by_trader"]["opportunistic"]["scope_id"] == "shared_scope_all_traders"
@@ -444,7 +448,7 @@ def test_run_stock_selector_quality_repair_supports_label_only_delta_roles(tmp_p
         },
     )
 
-    effective_scope = captured["feature_scope_spec_by_trader"]
+    effective_scope = cast(_TraderScopeMap, captured["feature_scope_spec_by_trader"])
     assert effective_scope["by_trader"]["stable"]["scope_id"] == "shared_scope_all_traders"
     assert effective_scope["by_trader"]["explorer"]["scope_id"] == "shared_scope_all_traders"
     assert out["paired_control_plan"]["target_trader"] == "explorer"
@@ -478,7 +482,7 @@ def test_run_stock_selector_quality_repair_supports_multi_target_label_only_delt
         },
     )
 
-    effective_scope = captured["feature_scope_spec_by_trader"]
+    effective_scope = cast(_TraderScopeMap, captured["feature_scope_spec_by_trader"])
     assert effective_scope["by_trader"]["stable"]["scope_id"] == "shared_scope_all_traders"
     assert effective_scope["by_trader"]["opportunistic"]["scope_id"] == "shared_scope_all_traders"
     assert effective_scope["by_trader"]["trend"]["scope_id"] == "shared_scope_all_traders"
@@ -513,7 +517,7 @@ def test_run_stock_selector_quality_repair_supports_opportunistic_only_factor_de
         },
     )
 
-    effective_scope = captured["feature_scope_spec_by_trader"]
+    effective_scope = cast(_TraderScopeMap, captured["feature_scope_spec_by_trader"])
     assert effective_scope["by_trader"]["opportunistic"]["scope_id"] == "opportunistic_minus_amplitude_v1"
     assert effective_scope["by_trader"]["stable"]["scope_id"] == "shared_scope_all_traders"
     assert effective_scope["by_trader"]["trend"]["scope_id"] == "shared_scope_all_traders"
@@ -548,7 +552,7 @@ def test_run_stock_selector_quality_repair_supports_explorer_only_factor_delta(t
         },
     )
 
-    effective_scope = captured["feature_scope_spec_by_trader"]
+    effective_scope = cast(_TraderScopeMap, captured["feature_scope_spec_by_trader"])
     assert effective_scope["by_trader"]["explorer"]["scope_id"] == "explorer_minus_amplitude_v1"
     assert effective_scope["by_trader"]["stable"]["scope_id"] == "shared_scope_all_traders"
     assert effective_scope["by_trader"]["trend"]["scope_id"] == "shared_scope_all_traders"
@@ -593,7 +597,7 @@ def test_run_stock_selector_quality_repair_prunes_old_paired_control_history(tmp
         )
         os.utime(history_path, (base_ts + idx, base_ts + idx))
         os.utime(frozen_path, (base_ts + idx, base_ts + idx))
-        cache_dir = cache_root / repair_tool._safe_path_segment(run_id)
+        cache_dir = cache_root / _safe_path_segment(run_id)
         cache_dir.mkdir(parents=True, exist_ok=True)
         _write_json(cache_dir / "demo.json", {"run_id": run_id})
 
@@ -619,6 +623,6 @@ def test_run_stock_selector_quality_repair_prunes_old_paired_control_history(tmp
     assert any(path.endswith("old_00.json") for path in retention["pruned_history_files"])
     assert not (history_dir / "2026-04-13__old_00.json").exists()
     assert not (frozen_dir / "pair_demo_00.json").exists()
-    assert any(path.endswith(repair_tool._safe_path_segment("pair_demo_00")) for path in retention["pruned_shared_dataset_cache_dirs"])
-    assert not (cache_root / repair_tool._safe_path_segment("pair_demo_00")).exists()
+    assert any(path.endswith(_safe_path_segment("pair_demo_00")) for path in retention["pruned_shared_dataset_cache_dirs"])
+    assert not (cache_root / _safe_path_segment("pair_demo_00")).exists()
     assert len(retention["kept_paired_control_run_ids"]) == 12

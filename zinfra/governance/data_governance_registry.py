@@ -592,7 +592,7 @@ class DataGovernanceManager:
             Access permission overview information
 
         """
-        permission_summary = {
+        permission_summary: dict[str, Any] = {
             "total_consumers_with_permissions": len(self._access_permissions),
             "total_permission_entries": sum(
                 len(perms) for perms in self._access_permissions.values()

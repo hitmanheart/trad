@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import inspect
+from typing import Any
 from unittest.mock import Mock
 
 import pandas as pd
@@ -31,6 +32,12 @@ class _LoadHarness(UnifiedDataManagerLoadStockMixin):
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
+        frequency: str = "daily",
+        source: str | None = None,
+        with_indicators: bool = False,
+        indicator_configs: list[dict[str, Any]] | None = None,
+        use_cache: bool = True,
+        force_refresh: bool = False,
         **kwargs: object,
     ) -> pd.DataFrame | None:
         self.calls.append(
@@ -38,6 +45,12 @@ class _LoadHarness(UnifiedDataManagerLoadStockMixin):
                 "symbol": symbol,
                 "start_date": start_date,
                 "end_date": end_date,
+                "frequency": frequency,
+                "source": source,
+                "with_indicators": with_indicators,
+                "indicator_configs": indicator_configs,
+                "use_cache": use_cache,
+                "force_refresh": force_refresh,
                 "kwargs": kwargs,
             }
         )
@@ -50,7 +63,7 @@ class _IndicatorHarness(UnifiedDataManagerIndicatorsMixin):
     def __init__(self) -> None:
         self.logger = Mock()
 
-    def _get_indicator_calculator(self) -> object:
+    def _get_indicator_calculator(self) -> IIndicatorCalculator | None:
         return None
 
 
@@ -104,7 +117,10 @@ def test_load_equity_market_data_keeps_snapshot_delegation() -> None:
     assert [call["symbol"] for call in harness.calls] == ["AAA", "BBB"]
     assert all(call["start_date"] == "2026-06-15" for call in harness.calls)
     assert all(call["end_date"] == "2026-06-15" for call in harness.calls)
-    assert harness.calls[0]["kwargs"] == {"source": {"kind": "object-payload"}}
+    assert harness.calls[0]["with_indicators"] is False
+    assert harness.calls[0]["indicator_configs"] is None
+    assert harness.calls[0]["source"] == {"kind": "object-payload"}
+    assert harness.calls[0]["kwargs"] == {}
 
 
 def test_add_technical_indicators_keeps_empty_data_fast_path() -> None:

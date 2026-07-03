@@ -14,10 +14,14 @@ import datetime
 import json
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from pandas import DataFrame
+
+    from .scheduler_d1d2_evidence_check import _D1D2EvidenceCheckScheduler
+    from .scheduler_trader_plan_export import _SchedulerLike as _TraderPlanExportSchedulerLike
+    from .scheduler_trading_account_reset import _TradingAccountResetScheduler
 
 from zservices.trading.trading_plan_generation_shared import (
     formal_team_plan_file_candidates,
@@ -540,7 +544,7 @@ class DataUpdateSchedulerSelectionMixin:
         """执行 Trader 计划导出任务（入口保持不变；逻辑已拆分到 scheduler_trader_plan_export）。"""
         from .scheduler_trader_plan_export import execute_trader_plan_export
 
-        return execute_trader_plan_export(self, task, trace_id)
+        return execute_trader_plan_export(cast("_TraderPlanExportSchedulerLike", self), task, trace_id)
 
     def execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行 Trader 计划导出任务，供拆分模块复用。"""
@@ -550,7 +554,7 @@ class DataUpdateSchedulerSelectionMixin:
         """执行纸面账户完整重置任务（高危维护；逻辑已拆分到 scheduler_trading_account_reset）。"""
         from .scheduler_trading_account_reset import execute_trading_account_reset
 
-        return execute_trading_account_reset(self, task, trace_id)
+        return execute_trading_account_reset(cast("_TradingAccountResetScheduler", self), task, trace_id)
 
     def _execute_d1d2_evidence_check(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行 D1/D2 证据链护栏任务（facts-only）。
@@ -560,4 +564,4 @@ class DataUpdateSchedulerSelectionMixin:
         """
         from .scheduler_d1d2_evidence_check import execute_d1d2_evidence_check
 
-        return execute_d1d2_evidence_check(self, task, trace_id)
+        return execute_d1d2_evidence_check(cast("_D1D2EvidenceCheckScheduler", self), task, trace_id)

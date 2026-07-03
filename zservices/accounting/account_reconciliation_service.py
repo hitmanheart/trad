@@ -14,10 +14,12 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import SupportsFloat, SupportsIndex
 
 from .account_ledger import AccountLedger, AccountLedgerPaths
 from .account_snapshot_service import AccountSnapshotPaths, AccountSnapshotService
+
+JsonObject = dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,23 @@ def _json_load(path: Path) -> object | None:
         return None
 
 
+def _json_object_or_none(value: object) -> JsonObject | None:
+    if not isinstance(value, dict):
+        return None
+    return {str(k): v for k, v in value.items()}
+
+
+def _json_object_or_empty(value: object) -> JsonObject:
+    obj = _json_object_or_none(value)
+    return obj if obj is not None else {}
+
+
+def _string_list_or_empty(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value]
+
+
 def _write_json_atomic(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -62,6 +81,8 @@ def _write_json_atomic(path: Path, payload: object) -> None:
 
 
 def _as_float(v: object) -> float | None:
+    if v is None or not isinstance(v, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+        return None
     try:
         x = float(v)
         return x
@@ -88,31 +109,32 @@ class AccountReconciliationService:
         )
         self.paths = paths or AccountReconcilePaths.default()
 
-    def build_and_persist_report(self, *, as_of_date: str) -> dict[str, Any]:
+    def build_and_persist_report(self, *, as_of_date: str) -> JsonObject:
         # Ensure snapshot is up-to-date.
         _ = self.snapshot_service.try_build_account_config(as_of_date=str(as_of_date))
-        snap = _json_load(self.snapshot_paths.snapshot_last_path)
+        snap = _json_object_or_none(_json_load(self.snapshot_paths.snapshot_last_path))
 
-        report: dict[str, Any] = {
+        reasons: list[str] = []
+        report: JsonObject = {
             "as_of_date": str(as_of_date),
             "status": "no_data",
-            "reasons": [],
-            "snapshot": snap if isinstance(snap, dict) else None,
+            "reasons": reasons,
+            "snapshot": snap,
             "reference_snapshot": None,
             "diff": {},
             "invariants": {},
         }
 
-        if not isinstance(snap, dict):
+        if snap is None:
             report["status"] = "no_data"
-            report["reasons"].append("missing_account_snapshot")
+            reasons.append("missing_account_snapshot")
             self._persist(report)
             return report
 
         snap_status = str(snap.get("status") or "").lower()
         if snap_status != "ok":
             report["status"] = snap_status or "no_data"
-            report["reasons"].extend(list(snap.get("reasons") or []))
+            reasons.extend(_string_list_or_empty(snap.get("reasons")))
             self._persist(report)
             return report
 
@@ -120,14 +142,15 @@ class AccountReconciliationService:
 
         # Invariants from ledger-derived snapshot.
         cash = _as_float(snap.get("cash"))
-        positions = snap.get("positions") if isinstance(snap.get("positions"), dict) else {}
+        positions = _json_object_or_empty(snap.get("positions"))
         violations: list[str] = []
         if cash is not None and cash < -1e-6:
             violations.append("negative_cash")
         for sym, row in positions.items():
-            if not isinstance(row, dict):
+            row_obj = _json_object_or_none(row)
+            if row_obj is None:
                 continue
-            sh = _as_float(row.get("shares"))
+            sh = _as_float(row_obj.get("shares"))
             if sh is not None and sh < -1e-6:
                 violations.append(f"negative_shares:{sym}")
 
@@ -138,23 +161,23 @@ class AccountReconciliationService:
         }
 
         # Optional broker/reference snapshot diff (evidence only).
-        ref = _json_load(self.paths.reference_snapshot_last_path)
-        if isinstance(ref, dict):
+        ref = _json_object_or_none(_json_load(self.paths.reference_snapshot_last_path))
+        if ref is not None:
             report["reference_snapshot"] = ref
             ref_cash = _as_float(ref.get("cash"))
-            ref_positions = ref.get("positions") if isinstance(ref.get("positions"), dict) else {}
+            ref_positions = _json_object_or_empty(ref.get("positions"))
 
-            diff: dict[str, Any] = {}
+            diff: JsonObject = {}
             if cash is not None and ref_cash is not None:
                 diff["cash_delta"] = float(cash - ref_cash)
 
             sym_set = set(str(s) for s in positions.keys()) | set(str(s) for s in ref_positions.keys())
-            pos_delta: dict[str, Any] = {}
+            pos_delta: JsonObject = {}
             for sym in sorted(sym_set):
-                a = positions.get(sym) if isinstance(positions.get(sym), dict) else {}
-                b = ref_positions.get(sym) if isinstance(ref_positions.get(sym), dict) else {}
-                a_sh = _as_float((a or {}).get("shares"))
-                b_sh = _as_float((b or {}).get("shares"))
+                a = _json_object_or_empty(positions.get(sym))
+                b = _json_object_or_empty(ref_positions.get(sym))
+                a_sh = _as_float(a.get("shares"))
+                b_sh = _as_float(b.get("shares"))
                 if a_sh is None and b_sh is None:
                     continue
                 if a_sh is None:
@@ -172,7 +195,7 @@ class AccountReconciliationService:
         self._persist(report)
         return report
 
-    def _persist(self, report: dict[str, Any]) -> None:
+    def _persist(self, report: JsonObject) -> None:
         _write_json_atomic(self.paths.reconcile_last_path, report)
         _write_json_atomic(self.paths.reconcile_history_path(as_of_date=str(report.get("as_of_date") or "")), report)
 

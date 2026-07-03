@@ -6,10 +6,26 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _PositionSizingConfigLike,
+    )
+
+
+def _as_float(value: object, default: float = 0.0) -> float:
+    if value is None:
+        return float(default)
+    if not isinstance(value, int | float | str):
+        raise AssertionError(f"Expected numeric value, got {type(value).__name__}")
+    return float(value)
+
 
 class _DummyCfg:
     max_position_size = 0.1
     target_gross_exposure = 1.0
+    position_sizing_candidate_behavior_allowed_override: bool | None = None
 
 
 def test_trading_policy_exposure_score_curve_must_not_rewrite_formal_targets() -> None:
@@ -119,14 +135,11 @@ def test_trading_policy_must_respect_explicit_zero_target_without_re_growing_hol
     )
 
     turnover = ((diag.get("effects") or {}).get("turnover_estimated") or {})
-    assert float(
-        (out.get("AAA") or {}).get("target_position")
-        if (out.get("AAA") or {}).get("target_position") is not None
-        else 1.0
-    ) == 0.0
-    assert float((out.get("BBB") or {}).get("target_position") or 0.0) > 0.0
-    assert float((out.get("DDD") or {}).get("target_position") or 0.0) > 0.0
-    assert float(turnover.get("sell_forced") or 0.0) >= 0.39
+    aaa_target = (out.get("AAA") or {}).get("target_position")
+    assert _as_float(aaa_target, 1.0) == 0.0
+    assert _as_float((out.get("BBB") or {}).get("target_position")) > 0.0
+    assert _as_float((out.get("DDD") or {}).get("target_position")) > 0.0
+    assert _as_float(turnover.get("sell_forced")) >= 0.39
 
 
 def test_trading_policy_explicit_sell_action_with_stale_positive_target_must_keep_upstream_exit_owner() -> None:
@@ -458,7 +471,7 @@ def test_position_sizing_successor_target_must_not_replace_formal_baseline_targe
 
     out, diag = _apply_position_sizing_to_signals(
         as_of_date="2026-05-08",
-        cfg=_WideCfg(),
+        cfg=cast("_PositionSizingConfigLike", _WideCfg()),
         signals={
             "AAA": {
                 "target_position": 0.10,
@@ -488,7 +501,8 @@ def test_position_sizing_successor_target_must_not_replace_formal_baseline_targe
     assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.10) < 1e-9
     assert formal_boundary.get("target_owner_effective") == "upstream_target_position"
     assert formal_boundary.get("behavior_scope_effective") == "cap_shrink_fail_closed_only"
-    assert formal_boundary.get("successor_target_candidate_used_for_behavior") is False
+    assert formal_boundary.get("candidate_behavior_allowed") is False
+    assert formal_boundary.get("candidate_behavior_scope") == "formal_mainline_blocked"
     assert successor_behavior.get("status") == "diagnostic_only"
     assert successor_behavior.get("reason") == "formal_behavior_retired"
     assert successor_behavior.get("used_for_behavior") is False

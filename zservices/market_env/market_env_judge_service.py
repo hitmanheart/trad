@@ -4,6 +4,7 @@
 """
 
 import pickle
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -34,7 +35,10 @@ from zcore.market_env.feature_engineering import (
 )
 from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig
 from zinfra.logging import get_logger
-from zservices.market_env.market_env_judge_service_heavy_mixin import MarketEnvJudgeServiceHeavyMixin
+from zservices.market_env.market_env_judge_service_heavy_mixin import (
+    MarketEnvJudgeServiceHeavyMixin,
+    _MarketEnvPredictionResult,
+)
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
     get_market_env_model_feature_names,
@@ -152,8 +156,9 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
     def _normalize_probability_distribution(
         self,
-        probability_distribution: dict[Any, Any] | None,
-        preferred_env: ShareMarketEnvironment | None = None,
+        probability_distribution: Mapping[Any, Any] | None,
+        *,
+        preferred_env: object | None = None,
     ) -> dict[ShareMarketEnvironment, float]:
         """归一化概率分布为合法契约口径（和值=1，非负）。"""
         normalized: dict[ShareMarketEnvironment, float] = {
@@ -519,7 +524,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
         return "_".join(key_parts)
 
-    def _predict_with_model(self, features: MarketStateFeatures) -> dict[str, Any]:
+    def _predict_with_model(self, features: MarketStateFeatures) -> _MarketEnvPredictionResult:
         """使用模型进行预测"""
         start_time = datetime.now()
 

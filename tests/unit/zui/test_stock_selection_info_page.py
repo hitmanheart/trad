@@ -9,12 +9,19 @@
 from __future__ import annotations
 
 import ast
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
+from typing import Literal, Protocol
+
+from pytest import MonkeyPatch
 
 import zui.pages.stock_selection_info_page as page
 import zui.pages.structure_intent_display as structure_display
 from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
+
+
+class _RecordsTableLike(Protocol):
+    def to_dict(self, orient: Literal["records"]) -> list[dict[str, object]]: ...
 
 
 def test_stock_selection_info_page_does_not_import_system_overview_private_loaders() -> None:
@@ -31,37 +38,37 @@ def test_stock_selection_info_page_does_not_import_system_overview_private_loade
 class _FakeStreamlit:
     def __init__(self) -> None:
         self.metric_calls: list[tuple[str, str]] = []
-        self.dataframes: list[object] = []
-        self.json_payloads: list[dict] = []
+        self.dataframes: list[_RecordsTableLike] = []
+        self.json_payloads: list[dict[str, object]] = []
         self.info_messages: list[str] = []
         self.captions: list[str] = []
         self.write_messages: list[str] = []
 
-    def caption(self, message, *_args, **_kwargs) -> None:  # noqa: ANN001
+    def caption(self, message: object, *_args: object, **_kwargs: object) -> None:
         self.captions.append(str(message))
 
-    def subheader(self, *_args, **_kwargs) -> None:
+    def subheader(self, *_args: object, **_kwargs: object) -> None:
         return None
 
-    def metric(self, label, value, *_args, **_kwargs) -> None:  # noqa: ANN001
+    def metric(self, label: object, value: object, *_args: object, **_kwargs: object) -> None:
         self.metric_calls.append((str(label), str(value)))
 
-    def columns(self, count: int):  # noqa: ANN001
+    def columns(self, count: int) -> list[AbstractContextManager[None]]:
         return [nullcontext() for _ in range(count)]
 
-    def dataframe(self, data, **_kwargs) -> None:  # noqa: ANN001
+    def dataframe(self, data: _RecordsTableLike, **_kwargs: object) -> None:
         self.dataframes.append(data)
 
     def info(self, message: str) -> None:
         self.info_messages.append(message)
 
-    def write(self, message, *_args, **_kwargs) -> None:  # noqa: ANN001
+    def write(self, message: object, *_args: object, **_kwargs: object) -> None:
         self.write_messages.append(str(message))
 
-    def expander(self, *_args, **_kwargs):
+    def expander(self, *_args: object, **_kwargs: object) -> AbstractContextManager[None]:
         return nullcontext()
 
-    def json(self, payload, **_kwargs) -> None:  # noqa: ANN001
+    def json(self, payload: dict[str, object], **_kwargs: object) -> None:
         self.json_payloads.append(payload)
 
 
@@ -108,7 +115,7 @@ def _fake_candidate_rows() -> dict[str, list[dict[str, object]]]:
     }
 
 
-def test_stock_selection_info_page_renders_formal_selector_facts(monkeypatch) -> None:
+def test_stock_selection_info_page_renders_formal_selector_facts(monkeypatch: MonkeyPatch) -> None:
     fake_st = _FakeStreamlit()
     monkeypatch.setattr(page, "st", fake_st, raising=True)
     monkeypatch.setattr(structure_display, "st", fake_st, raising=True)

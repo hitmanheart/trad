@@ -7,13 +7,29 @@
 from __future__ import annotations
 
 import inspect
+from typing import Protocol
 
 import pandas as pd
 
 from strategies.ai_traders.trader_explorer import ExplorerTrader
 from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+from strategies.ai_traders.trader_runtime_support import (
+    TraderLearningFieldsPayload,
+    TraderSignalPayload,
+)
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
+
+
+class _SignalTrader(Protocol):
+    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: object) -> TraderSignalPayload: ...
+
+    def generate_learning_fields(
+        self,
+        ohlcv: pd.DataFrame,
+        prediction: dict[str, object] | None = None,
+        portfolio_context: dict[str, object] | None = None,
+    ) -> TraderLearningFieldsPayload: ...
 
 
 def _make_basic_ohlcv(n: int = 40) -> pd.DataFrame:
@@ -35,7 +51,7 @@ def _make_basic_ohlcv(n: int = 40) -> pd.DataFrame:
 
 
 def test_all_traders_use_same_generate_signals_first_parameter_name() -> None:
-    traders = [
+    traders: list[_SignalTrader] = [
         StableTrader({"enable_news_policy_features": False, "position_size": 0.08}),
         TrendTrader({"position_size": 0.15}),
         OpportunisticTrader({"position_size": 0.10}),
@@ -49,7 +65,7 @@ def test_all_traders_use_same_generate_signals_first_parameter_name() -> None:
 
 
 def test_all_traders_use_same_generate_learning_fields_signature() -> None:
-    traders = [
+    traders: list[_SignalTrader] = [
         StableTrader({"enable_news_policy_features": False, "position_size": 0.08}),
         TrendTrader({"position_size": 0.15}),
         OpportunisticTrader({"position_size": 0.10}),
@@ -73,7 +89,7 @@ def test_all_traders_accept_same_portfolio_context_keyword() -> None:
             }
         }
     }
-    traders = [
+    traders: list[_SignalTrader] = [
         StableTrader({"enable_news_policy_features": False, "position_size": 0.08}),
         TrendTrader({"position_size": 0.15}),
         OpportunisticTrader({"position_size": 0.10}),
@@ -109,7 +125,7 @@ def test_all_traders_accept_current_symbol_position_context() -> None:
             "has_position": True,
         },
     }
-    traders = [
+    traders: list[_SignalTrader] = [
         StableTrader({"enable_news_policy_features": False, "position_size": 0.08}),
         TrendTrader({"position_size": 0.15}),
         OpportunisticTrader({"position_size": 0.10}),
@@ -154,5 +170,6 @@ def test_explorer_switches_to_held_semantics_when_current_symbol_position_is_pre
     assert str(out_base.get("action") or "hold") == "hold"
     assert str(out_pos.get("seat_action_mode") or "") in {"held_keep", "held_reduce", "held_exit"}
     assert "held_" in str(out_pos.get("reasoning") or "")
-    snapshot = out_pos.get("held_reasoning_snapshot") if isinstance(out_pos.get("held_reasoning_snapshot"), dict) else {}
+    raw_snapshot = out_pos.get("held_reasoning_snapshot")
+    snapshot = raw_snapshot if isinstance(raw_snapshot, dict) else {}
     assert str(snapshot.get("reasoning_key") or "").startswith("held_")

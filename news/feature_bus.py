@@ -7,7 +7,7 @@ import pandas as pd
 class FeatureBus:
     """特征总线类，负责特征对齐和日期处理"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化特征总线"""
         self.feature_cache: dict[str, pd.DataFrame] = {}
 
@@ -37,7 +37,7 @@ class FeatureBus:
 
         # 合并数据，使用前向填充对齐
         aligned_df = aligned_df.join(features_df)
-        aligned_df.fillna(method="ffill", inplace=True)
+        aligned_df.ffill(inplace=True)
 
         # 替换剩余的NaN值
         aligned_df.fillna(0, inplace=True)
@@ -71,7 +71,7 @@ class FeatureBus:
             aligned_df = pd.DataFrame(index=date_range)
             features.set_index(pd.to_datetime(features["date"]), inplace=True)
             aligned_df = aligned_df.join(features.drop(columns=["date"]))
-            aligned_df.fillna(method="ffill", inplace=True)
+            aligned_df.ffill(inplace=True)
             aligned_df.reset_index(inplace=True)
             aligned_df.rename(columns={"index": "date"}, inplace=True)
             return aligned_df

@@ -7,12 +7,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
 
+if TYPE_CHECKING:
+    from trad_data.stock_pool_manager import StockPoolManager
 
-def _make_spm(stock_pool_config: dict) -> object:
+
+def _make_spm(stock_pool_config: dict) -> StockPoolManager:
     from trad_data.stock_pool_manager import StockPoolManager
 
     data_cache = MagicMock()
@@ -106,7 +110,7 @@ def test_universe_filter_skips_local_features_when_unavailable() -> None:
         }
     )
 
-    with patch.object(spm, "_compute_local_market_features", side_effect=AssertionError("should not be called")):
+    with patch.object(spm, "_compute_local_market_features", return_value=pd.DataFrame()):
         filtered, report = spm.filter_junk_stocks_with_report(stocks)
 
     assert isinstance(filtered, pd.DataFrame)

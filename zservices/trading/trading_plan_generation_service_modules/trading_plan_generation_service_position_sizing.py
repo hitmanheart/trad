@@ -20,13 +20,9 @@ import statistics
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, SupportsFloat, SupportsIndex
+from typing import Any, Protocol, SupportsFloat, SupportsIndex
 
 from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
-
-if TYPE_CHECKING:  # pragma: no cover
-    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
-
 
 CALIB_LAST = Path("runtime_data") / "score_return_calibration_last.json"
 POSTERIOR_LAST = Path("runtime_data") / "position_sizing_posterior_last.json"
@@ -43,6 +39,17 @@ MARKET_REGIME_SHORT_RISK_CAP = 0.20
 MARKET_REGIME_EXTREME_RISK_CAP = 0.15
 MARKET_REGIME_SHORT_3D_THRESHOLD = 0.0
 MARKET_REGIME_SHORT_10D_THRESHOLD = -0.03
+
+
+class _PositionSizingConfigLike(Protocol):
+    @property
+    def max_position_size(self) -> float: ...
+
+    @property
+    def target_gross_exposure(self) -> float: ...
+
+    @property
+    def position_sizing_candidate_behavior_allowed_override(self) -> bool | None: ...
 MARKET_REGIME_EXTREME_30D_THRESHOLD = -0.10
 MARKET_REGIME_EXTREME_60D_THRESHOLD = -0.15
 
@@ -763,7 +770,7 @@ def _select_bayes_edge_horizon(*, calibration: dict[str, Any], posterior: dict[s
 def _apply_position_sizing_to_signals(
     *,
     as_of_date: str,
-    cfg: TradingPlanGenerationConfig,
+    cfg: _PositionSizingConfigLike,
     signals: dict[str, dict[str, Any]],
     vol_evidence: dict[str, Any] | None,
     mode_requested: str,
@@ -1450,6 +1457,7 @@ def _apply_position_sizing_to_signals(
 
         bayes_gate["status"] = "success" if bayes_ready else "degraded"
         bayes_gate["reason"] = "ok" if bayes_ready else str(bayes_degrade_reason or "bayes_kelly_not_ready")
+        diag["bayes_gate"] = bayes_gate
 
     # --- kelly_cap_only (volatility-based cap; bayes_kelly uses this cap + posterior shrink) ---
     diag["cap_method"] = "volatility_cap_v1" if not (bayes_family_requested and bayes_ready) else "volatility_cap_v1+posterior_shrink_v1"
@@ -1522,6 +1530,7 @@ def _apply_position_sizing_to_signals(
         edge_horizon_days = _select_bayes_edge_horizon(calibration=calib, posterior=post)
         bayes_gate = _dict_or_empty(diag.get("bayes_gate"))
         bayes_gate["selected_horizon_days"] = int(edge_horizon_days)
+        diag["bayes_gate"] = bayes_gate
 
     # Calibration lookup (default trader_type; selected mature horizon).
     calib_edges: list[float] = []

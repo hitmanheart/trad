@@ -15,7 +15,7 @@ import importlib
 import json
 import sys
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Protocol
@@ -187,6 +187,35 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
+def _resolve_research_as_of_date(*, requested_as_of_date: str, base_runtime_root: Path) -> str:
+    explicit = str(requested_as_of_date or "").strip()
+    if explicit:
+        return explicit
+    snapshot_root = Path(base_runtime_root) / "stock_selection_history"
+    latest_snapshot_date = ""
+    try:
+        for path in snapshot_root.glob("*_stock_selection_by_trader.json"):
+            name = str(path.name)
+            candidate = name[:10]
+            if len(candidate) == 10 and candidate[4] == "-" and candidate[7] == "-":
+                latest_snapshot_date = max(latest_snapshot_date, candidate)
+    except OSError:
+        latest_snapshot_date = ""
+    return latest_snapshot_date or date.today().isoformat()
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return dict(value)
+
+
+def _as_list(value: object) -> list[object]:
+    if not isinstance(value, list):
+        return []
+    return list(value)
+
+
 def _resolve_fixed_schedule_action_space_family(
     *,
     param_specs: dict[str, dict[str, Any]],
@@ -231,15 +260,11 @@ def _load_optuna_module() -> ModuleType:
 
 
 def _resolve_rl_optuna_compare_summary(compare: dict[str, Any]) -> dict[str, Any]:
-    promotion = compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
-    challenger_summary = (
-        promotion.get("challenger_compare_summary")
-        if isinstance(promotion.get("challenger_compare_summary"), dict)
-        else {}
-    )
+    promotion = _as_dict(compare.get("promotion_decision"))
+    challenger_summary = _as_dict(promotion.get("challenger_compare_summary"))
     if challenger_summary:
         return dict(challenger_summary)
-    legacy_summary = compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
+    legacy_summary = _as_dict(compare.get("challenger_summary"))
     return dict(legacy_summary)
 
 
@@ -250,11 +275,7 @@ def _resolve_section_seed_trials(
     param_specs: dict[str, dict[str, Any]],
     param_target: str,
 ) -> list[dict[str, Any]]:
-    seed_trials_payload = (
-        config_payload.get("section_seed_trials")
-        if isinstance(config_payload.get("section_seed_trials"), dict)
-        else {}
-    )
+    seed_trials_payload = _as_dict(config_payload.get("section_seed_trials"))
     raw_trials = seed_trials_payload.get(section)
     if not raw_trials:
         return []
@@ -291,7 +312,7 @@ def _resolve_holding_alignment(compare_summary: dict[str, Any], trader_type: str
         max_days = int(band_payload.get("max_window_days") or _RL_STYLE_BAND_RANGES.get(band_key, (0, 0))[1])
     else:
         min_days, max_days = _RL_STYLE_BAND_RANGES.get(band_key, (0, 0))
-    holding_days = compare_summary.get("position_holding_days") if isinstance(compare_summary.get("position_holding_days"), dict) else {}
+    holding_days = _as_dict(compare_summary.get("position_holding_days"))
     p50 = holding_days.get("p50")
     mean = holding_days.get("mean")
     observed = p50 if isinstance(p50, (int, float)) else mean
@@ -319,16 +340,8 @@ def _resolve_drawdown_guard(
     challenger_summary: dict[str, Any],
     meta: dict[str, Any],
 ) -> dict[str, Any]:
-    model_gate_breakdown = (
-        promotion_decision.get("model_gate_metric_breakdown")
-        if isinstance(promotion_decision.get("model_gate_metric_breakdown"), dict)
-        else {}
-    )
-    model_gate = (
-        model_gate_breakdown.get("max_drawdown_gate")
-        if isinstance(model_gate_breakdown.get("max_drawdown_gate"), dict)
-        else {}
-    )
+    model_gate_breakdown = _as_dict(promotion_decision.get("model_gate_metric_breakdown"))
+    model_gate = _as_dict(model_gate_breakdown.get("max_drawdown_gate"))
     if isinstance(model_gate, dict) and "passed" in model_gate:
         return {
             "available": True,
@@ -339,11 +352,7 @@ def _resolve_drawdown_guard(
             "details": dict(model_gate),
         }
 
-    incumbent_summary = (
-        promotion_decision.get("incumbent_compare_summary")
-        if isinstance(promotion_decision.get("incumbent_compare_summary"), dict)
-        else {}
-    )
+    incumbent_summary = _as_dict(promotion_decision.get("incumbent_compare_summary"))
     promotion_decision_name = str(promotion_decision.get("decision") or "").strip().lower()
     promotion_reason = str(promotion_decision.get("reason") or "").strip().lower()
     challenger_drawdown = challenger_summary.get("max_drawdown_mean")
@@ -548,7 +557,7 @@ def _safe_float_or_none(value: object) -> float | None:
     return float(value) if isinstance(value, (int, float)) else None
 
 
-def _dedupe_reason_tags(values: list[object]) -> list[str]:
+def _dedupe_reason_tags(values: Sequence[object]) -> list[str]:
     out: list[str] = []
     for value in values:
         text = str(value or "").strip()
@@ -616,15 +625,9 @@ def _resolve_formal_quality_metrics(
     )
     rolling_20d_recent_horizon_window_days = None
     if rolling_20d is None:
-        rolling_payload = (
-            eval_metrics.get("rolling_20d_profitability_after_fee")
-            if isinstance(eval_metrics.get("rolling_20d_profitability_after_fee"), dict)
-            else {}
-        )
-        p50 = rolling_payload.get("p50") if isinstance(rolling_payload, dict) else None
-        recent_horizon_window_days = (
-            rolling_payload.get("recent_horizon_window_days") if isinstance(rolling_payload, dict) else None
-        )
+        rolling_payload = _as_dict(eval_metrics.get("rolling_20d_profitability_after_fee"))
+        p50 = rolling_payload.get("p50")
+        recent_horizon_window_days = rolling_payload.get("recent_horizon_window_days")
         if isinstance(recent_horizon_window_days, (int, float)):
             rolling_20d_recent_horizon_window_days = int(recent_horizon_window_days)
         if isinstance(p50, (int, float)):
@@ -636,11 +639,7 @@ def _resolve_formal_quality_metrics(
         profitability_after_fee = _safe_float_or_none(eval_metrics.get("profitability_after_fee"))
         profitability_after_fee_source = "result.metrics.eval.profitability_after_fee"
     if profitability_after_fee is None:
-        fee_estimate = (
-            eval_metrics.get("profitability_after_fee_estimate")
-            if isinstance(eval_metrics.get("profitability_after_fee_estimate"), dict)
-            else {}
-        )
+        fee_estimate = _as_dict(eval_metrics.get("profitability_after_fee_estimate"))
         profitability_after_fee = _safe_float_or_none(fee_estimate.get("realistic_with_min_commission"))
         profitability_after_fee_source = (
             "result.metrics.eval.profitability_after_fee_estimate.realistic_with_min_commission"
@@ -650,11 +649,7 @@ def _resolve_formal_quality_metrics(
     if risk_adjusted_return is None:
         risk_adjusted_return = _safe_float_or_none(eval_metrics.get("risk_adjusted_return_mean"))
         risk_adjusted_return_source = "result.metrics.eval.risk_adjusted_return_mean"
-    buy_diag = (
-        eval_metrics.get("buy_execution_diagnostics")
-        if isinstance(eval_metrics.get("buy_execution_diagnostics"), dict)
-        else {}
-    )
+    buy_diag = _as_dict(eval_metrics.get("buy_execution_diagnostics"))
     request_count = _safe_float_or_none(buy_diag.get("buy_request_count_mean"))
     blocked_count = _safe_float_or_none(buy_diag.get("buy_zero_fill_count_mean"))
     partial_fill_count = _safe_float_or_none(buy_diag.get("buy_partial_fill_count_mean"))
@@ -728,7 +723,7 @@ def _build_research_artifact_namespace(
     training_run_id: str = "",
     as_of_date: str = "",
 ) -> dict[str, Any]:
-    out = {
+    out: dict[str, Any] = {
         "scope": str(scope),
         "experiment_root": _normalize_path(experiment_root),
         "study_id": str(study_id or ""),
@@ -810,19 +805,15 @@ def _build_trial_failure_breakdown(
         reason_tags = [primary_reason]
         status = "accepted"
     else:
-        quality_guard = (
-            secondary_acceptance.get("quality_guard")
-            if isinstance(secondary_acceptance.get("quality_guard"), dict)
-            else {}
-        )
-        failed_checks = list(quality_guard.get("failed_checks") or []) if isinstance(quality_guard, dict) else []
+        quality_guard = _as_dict(secondary_acceptance.get("quality_guard"))
+        failed_checks = _as_list(quality_guard.get("failed_checks"))
         holding_status = str(holding_alignment.get("status") or "").strip()
         drawdown_reason = (
             str(drawdown_guard.get("reason") or "").strip()
             if isinstance(drawdown_guard, dict) and not bool(drawdown_guard.get("accepted"))
             else ""
         )
-        reason_tags = list(failed_checks)
+        reason_tags = [str(item or "") for item in failed_checks]
         if holding_status and holding_status != "aligned":
             reason_tags.append(f"holding_alignment_{holding_status}")
         if drawdown_reason:
@@ -867,10 +858,10 @@ def _summarize_trial_failure_breakdown(trial_records: list[dict[str, Any]]) -> d
     for record in list(trial_records or []):
         status = str(record.get("status") or "").strip() or "unknown"
         status_counts[status] = int(status_counts.get(status) or 0) + 1
-        breakdown = record.get("failure_breakdown") if isinstance(record.get("failure_breakdown"), dict) else {}
+        breakdown = _as_dict(record.get("failure_breakdown"))
         primary_reason = str(breakdown.get("primary_reason") or "").strip()
         business_bucket = str(breakdown.get("business_bucket") or "").strip()
-        reason_tags = list(breakdown.get("reason_tags") or []) if isinstance(breakdown, dict) else []
+        reason_tags = _as_list(breakdown.get("reason_tags"))
         if primary_reason:
             primary_reason_counts[primary_reason] = int(primary_reason_counts.get(primary_reason) or 0) + 1
         if business_bucket:
@@ -1056,27 +1047,13 @@ def _resolve_compare_ready_precheck_hard_prune(
         or normalized_secondary_mode not in {"formal_quality_guard_v2", "formal_quality_guard_v2_wide_v1"}
     ):
         return {}
-    promotion_decision = (
-        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
-    )
+    promotion_decision = _as_dict(compare.get("promotion_decision"))
     challenger_summary = _resolve_rl_optuna_compare_summary(compare)
     compare_status = str(challenger_summary.get("status") or "ready").strip().lower() or "ready"
     promotion_reason = str(promotion_decision.get("reason") or "").strip().lower()
-    action_diagnostics = (
-        eval_metrics.get("action_diagnostics")
-        if isinstance(eval_metrics.get("action_diagnostics"), dict)
-        else {}
-    )
-    symbol_diagnostics = (
-        action_diagnostics.get("symbol_diagnostics")
-        if isinstance(action_diagnostics.get("symbol_diagnostics"), dict)
-        else {}
-    )
-    continuous_action_usage = (
-        action_diagnostics.get("continuous_action_usage")
-        if isinstance(action_diagnostics.get("continuous_action_usage"), dict)
-        else {}
-    )
+    action_diagnostics = _as_dict(eval_metrics.get("action_diagnostics"))
+    symbol_diagnostics = _as_dict(action_diagnostics.get("symbol_diagnostics"))
+    continuous_action_usage = _as_dict(action_diagnostics.get("continuous_action_usage"))
     episodes_with_executed_trade = _safe_float_or_none(symbol_diagnostics.get("episodes_with_executed_trade"))
     fill_ratio = _safe_float_or_none(quality_metrics.get("buy_fill_ratio_total_mean"))
     holding_days = _safe_float_or_none(holding_alignment.get("position_holding_days_p50"))
@@ -1152,11 +1129,7 @@ def _compute_execution_friction_penalty(
     partial_fill_ratio_penalty_scale: float = 0.0,
     lot_blocked_ratio_penalty_scale: float = 0.0,
 ) -> tuple[float, dict[str, Any]]:
-    buy_diag = (
-        eval_metrics.get("buy_execution_diagnostics")
-        if isinstance(eval_metrics.get("buy_execution_diagnostics"), dict)
-        else {}
-    )
+    buy_diag = _as_dict(eval_metrics.get("buy_execution_diagnostics"))
     request_count = _safe_float_or_none(buy_diag.get("buy_request_count_mean"))
     blocked_count = _safe_float_or_none(buy_diag.get("buy_zero_fill_count_mean"))
     partial_fill_count = _safe_float_or_none(buy_diag.get("buy_partial_fill_count_mean"))
@@ -1210,45 +1183,25 @@ def _compute_execution_friction_penalty(
 
 def _secondary_acceptance_proxy_score(trial_record: dict[str, Any]) -> float:
     objective_value = float(trial_record.get("objective_value") or 0.0)
-    secondary_acceptance = (
-        trial_record.get("secondary_acceptance")
-        if isinstance(trial_record.get("secondary_acceptance"), dict)
-        else {}
-    )
+    secondary_acceptance = _as_dict(trial_record.get("secondary_acceptance"))
     if bool(secondary_acceptance.get("accepted")):
         return objective_value
-    holding_alignment = (
-        secondary_acceptance.get("holding_alignment")
-        if isinstance(secondary_acceptance.get("holding_alignment"), dict)
-        else {}
-    )
+    holding_alignment = _as_dict(secondary_acceptance.get("holding_alignment"))
     holding_gap_days = _holding_alignment_gap_days(dict(holding_alignment))
     holding_penalty = (
         float(holding_gap_days) * float(_SECONDARY_HOLDING_GAP_PENALTY_PER_DAY)
         if holding_gap_days != float("inf")
         else float(_SECONDARY_DRAWDOWN_MISSING_PENALTY)
     )
-    drawdown_guard = (
-        secondary_acceptance.get("drawdown_guard")
-        if isinstance(secondary_acceptance.get("drawdown_guard"), dict)
-        else {}
-    )
+    drawdown_guard = _as_dict(secondary_acceptance.get("drawdown_guard"))
     if bool(drawdown_guard.get("accepted")):
         drawdown_penalty = 0.0
     elif bool(drawdown_guard.get("available")):
         drawdown_penalty = float(_SECONDARY_DRAWDOWN_FAILED_PENALTY)
     else:
         drawdown_penalty = float(_SECONDARY_DRAWDOWN_MISSING_PENALTY)
-    quality_guard = (
-        secondary_acceptance.get("quality_guard")
-        if isinstance(secondary_acceptance.get("quality_guard"), dict)
-        else {}
-    )
-    failed_checks = (
-        quality_guard.get("failed_checks")
-        if isinstance(quality_guard.get("failed_checks"), list)
-        else []
-    )
+    quality_guard = _as_dict(secondary_acceptance.get("quality_guard"))
+    failed_checks = _as_list(quality_guard.get("failed_checks"))
     quality_penalty = float(len(failed_checks)) * float(_SECONDARY_QUALITY_GUARD_FAILED_CHECK_PENALTY)
     return float(objective_value) - holding_penalty - drawdown_penalty - quality_penalty
 
@@ -1419,7 +1372,11 @@ def _build_running_summary_payload(
             or (best_trial_record or {}).get("schedule_overrides_requested")
             or {}
         ),
-        "best_value": float(best_trial_record.get("objective_value")) if best_trial_record else None,
+        "best_value": (
+            float(best_trial_record["objective_value"])
+            if best_trial_record and isinstance(best_trial_record.get("objective_value"), (int, float))
+            else None
+        ),
         "caught_error": str(caught_error or ""),
         "abort_reason": str(abort_reason or ""),
         "artifact_namespace": _build_research_artifact_namespace(
@@ -1476,7 +1433,7 @@ def _build_manifest_payload_from_summary(
     report_summary_path: Path,
     caught_abort: str | None,
 ) -> dict[str, Any]:
-    manifest_payload = {
+    manifest_payload: dict[str, Any] = {
         "schema_version": _MANIFEST_VERSION,
         "status": str(summary["status"]),
         "generated_at_utc": str(summary["generated_at_utc"]),
@@ -1534,10 +1491,12 @@ def _build_manifest_payload_from_summary(
             "must_not_read_as_formal_training_current",
         ],
     }
+    notes = _as_list(manifest_payload.get("notes"))
     if caught_abort is not None:
-        manifest_payload["notes"].append("aborted_by_signal")
+        notes.append("aborted_by_signal")
     if str(curriculum_alignment.get("status") or "") != "aligned":
-        manifest_payload["notes"].append("curriculum_diverged_from_base_schedule")
+        notes.append("curriculum_diverged_from_base_schedule")
+    manifest_payload["notes"] = notes
     return manifest_payload
 
 
@@ -1550,19 +1509,14 @@ def _extract_objective_snapshot(
     secondary_acceptance_mode: str,
 ) -> dict[str, Any]:
     manifest = _read_json(manifest_path)
-    metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-    compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
-    manifest_eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
-    promotion_decision = (
-        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
-    )
+    metrics = _as_dict(manifest.get("metrics"))
+    compare = _as_dict(metrics.get("compare"))
+    manifest_eval_metrics = _as_dict(metrics.get("eval"))
+    promotion_decision = _as_dict(compare.get("promotion_decision"))
     challenger_summary = _resolve_rl_optuna_compare_summary(compare)
     holding_alignment = _resolve_holding_alignment(challenger_summary, trader_type=str(trader_type))
-    result_eval_metrics = (
-        (result.get("metrics") or {}).get("eval")
-        if isinstance((result.get("metrics") or {}).get("eval"), dict)
-        else {}
-    )
+    result_metrics = _as_dict(result.get("metrics"))
+    result_eval_metrics = _as_dict(result_metrics.get("eval"))
     eval_metrics = _merge_eval_metrics_prefer_manifest(
         dict(manifest_eval_metrics or {}),
         dict(result_eval_metrics or {}),
@@ -1578,42 +1532,22 @@ def _extract_objective_snapshot(
     if normalized_mode == "formal_anchor_v1":
         objective_value = challenger_summary.get("rolling_20d_profitability_after_fee_p50")
         objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.rolling_20d_profitability_after_fee_p50"
-        band_summaries = (
-            challenger_summary.get("trader_window_band_eval_summaries")
-            if isinstance(challenger_summary.get("trader_window_band_eval_summaries"), dict)
-            else {}
-        )
-        band_20d = band_summaries.get("band_20d") if isinstance(band_summaries, dict) and isinstance(band_summaries.get("band_20d"), dict) else {}
+        band_summaries = _as_dict(challenger_summary.get("trader_window_band_eval_summaries"))
+        band_20d = _as_dict(band_summaries.get("band_20d"))
         if not isinstance(objective_value, (int, float)):
             objective_value = band_20d.get("profitability_after_fee")
             objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.trader_window_band_eval_summaries.band_20d.profitability_after_fee"
         if not isinstance(objective_value, (int, float)):
-            rolling_20d_payload = (
-                eval_metrics.get("rolling_20d_profitability_after_fee")
-                if isinstance(eval_metrics.get("rolling_20d_profitability_after_fee"), dict)
-                else {}
-            )
+            rolling_20d_payload = _as_dict(eval_metrics.get("rolling_20d_profitability_after_fee"))
             objective_value = rolling_20d_payload.get("p50")
             objective_source = "result.metrics.eval.rolling_20d_profitability_after_fee.p50"
         if not isinstance(objective_value, (int, float)):
-            rolling_20d_payload = (
-                eval_metrics.get("rolling_20d_profitability_after_fee")
-                if isinstance(eval_metrics.get("rolling_20d_profitability_after_fee"), dict)
-                else {}
-            )
+            rolling_20d_payload = _as_dict(eval_metrics.get("rolling_20d_profitability_after_fee"))
             objective_value = rolling_20d_payload.get("p50")
             objective_source = "result.metrics.eval.rolling_20d_profitability_after_fee.p50"
     elif normalized_mode == "formal_delta_anchor_v1":
-        model_gate_breakdown = (
-            promotion_decision.get("model_gate_metric_breakdown")
-            if isinstance(promotion_decision.get("model_gate_metric_breakdown"), dict)
-            else {}
-        )
-        model_gate_deltas = (
-            model_gate_breakdown.get("deltas")
-            if isinstance(model_gate_breakdown.get("deltas"), dict)
-            else {}
-        )
+        model_gate_breakdown = _as_dict(promotion_decision.get("model_gate_metric_breakdown"))
+        model_gate_deltas = _as_dict(model_gate_breakdown.get("deltas"))
         objective_value = model_gate_deltas.get("rolling_20d_profitability_after_fee")
         objective_source = (
             "manifest.metrics.compare.promotion_decision.model_gate_metric_breakdown.deltas."
@@ -1663,9 +1597,9 @@ def _extract_objective_snapshot(
             else 0.0
         )
         holding_penalty = 0.0
-        holding_penalty_components: dict[str, Any] = {}
+        money_holding_penalty_components: dict[str, Any] = {}
         if normalized_mode == "formal_money_hold_primary_v1":
-            holding_penalty, holding_penalty_components = _resolve_holding_alignment_penalty(
+            holding_penalty, money_holding_penalty_components = _resolve_holding_alignment_penalty(
                 dict(holding_alignment)
             )
         objective_value += recent_component
@@ -1703,28 +1637,16 @@ def _extract_objective_snapshot(
             "execution_friction": dict(friction_components),
             "execution_friction_penalty": float(friction_penalty),
         }
-        if holding_penalty_components:
-            objective_components["holding_alignment"] = dict(holding_penalty_components)
+        if money_holding_penalty_components:
+            objective_components["holding_alignment"] = dict(money_holding_penalty_components)
     elif normalized_mode == "formal_model_gate_margin_v1":
-        model_gate_breakdown = (
-            promotion_decision.get("model_gate_metric_breakdown")
-            if isinstance(promotion_decision.get("model_gate_metric_breakdown"), dict)
-            else {}
-        )
-        model_thresholds = (
-            model_gate_breakdown.get("thresholds")
-            if isinstance(model_gate_breakdown.get("thresholds"), dict)
-            else {}
-        )
+        model_gate_breakdown = _as_dict(promotion_decision.get("model_gate_metric_breakdown"))
+        model_thresholds = _as_dict(model_gate_breakdown.get("thresholds"))
         model_score = _safe_float_or_none(promotion_decision.get("model_gate_score"))
         model_threshold = float(model_thresholds.get("challenger_total_score_min") or 60.0)
         model_margin = float(model_score - model_threshold) if model_score is not None else None
         model_delta = _safe_float_or_none(promotion_decision.get("model_gate_score_delta"))
-        hard_failures = (
-            list(model_gate_breakdown.get("hard_failures") or [])
-            if isinstance(model_gate_breakdown.get("hard_failures"), list)
-            else []
-        )
+        hard_failures = _as_list(model_gate_breakdown.get("hard_failures"))
         friction_penalty, friction_components = _compute_execution_friction_penalty(
             dict(eval_metrics),
             fill_ratio_floor=float(_FORMAL_GATE_MARGIN_V3_FILL_RATIO_FLOOR),
@@ -1741,7 +1663,7 @@ def _extract_objective_snapshot(
                 holding_penalty = float(holding_gap_days) * _FORMAL_GATE_MARGIN_HOLDING_GAP_PENALTY_PER_DAY
             else:
                 holding_penalty = float(_FORMAL_GATE_MARGIN_HOLDING_UNKNOWN_PENALTY)
-        holding_penalty_components = {
+        model_holding_penalty_components = {
             "status": holding_status,
             "gap_days": None if holding_gap_days == float("inf") else float(holding_gap_days),
             "penalty": float(holding_penalty),
@@ -1763,7 +1685,7 @@ def _extract_objective_snapshot(
                 "hard_failures": list(hard_failures),
                 "execution_friction": dict(friction_components),
                 "quality_metrics": dict(quality_metrics),
-                "holding_alignment": dict(holding_penalty_components),
+                "holding_alignment": dict(model_holding_penalty_components),
             }
     elif normalized_mode in {
         "formal_gate_margin_v1",
@@ -1771,16 +1693,8 @@ def _extract_objective_snapshot(
         "formal_gate_margin_hold_quality_v2",
         "formal_gate_margin_hold_quality_v3",
     }:
-        model_gate_breakdown = (
-            promotion_decision.get("model_gate_metric_breakdown")
-            if isinstance(promotion_decision.get("model_gate_metric_breakdown"), dict)
-            else {}
-        )
-        model_thresholds = (
-            model_gate_breakdown.get("thresholds")
-            if isinstance(model_gate_breakdown.get("thresholds"), dict)
-            else {}
-        )
+        model_gate_breakdown = _as_dict(promotion_decision.get("model_gate_metric_breakdown"))
+        model_thresholds = _as_dict(model_gate_breakdown.get("thresholds"))
         model_score = _safe_float_or_none(promotion_decision.get("model_gate_score"))
         model_threshold = float(model_thresholds.get("challenger_total_score_min") or 60.0)
         model_margin = (
@@ -1789,11 +1703,7 @@ def _extract_objective_snapshot(
             else None
         )
         model_delta = _safe_float_or_none(promotion_decision.get("model_gate_score_delta"))
-        hard_failures = (
-            list(model_gate_breakdown.get("hard_failures") or [])
-            if isinstance(model_gate_breakdown.get("hard_failures"), list)
-            else []
-        )
+        hard_failures = _as_list(model_gate_breakdown.get("hard_failures"))
         if normalized_mode == "formal_gate_margin_hold_quality_v2":
             friction_penalty, friction_components = _compute_execution_friction_penalty(
                 dict(eval_metrics),
@@ -1813,7 +1723,7 @@ def _extract_objective_snapshot(
         else:
             friction_penalty, friction_components = _compute_execution_friction_penalty(dict(eval_metrics))
         holding_penalty = 0.0
-        holding_penalty_components: dict[str, Any] = {}
+        gate_holding_penalty_components: dict[str, Any] = {}
         if normalized_mode in {
             "formal_gate_margin_hold_v1",
             "formal_gate_margin_hold_quality_v2",
@@ -1828,7 +1738,7 @@ def _extract_objective_snapshot(
                     )
                 else:
                     holding_penalty = float(_FORMAL_GATE_MARGIN_HOLDING_UNKNOWN_PENALTY)
-            holding_penalty_components = {
+            gate_holding_penalty_components = {
                 "status": holding_status,
                 "gap_days": None if holding_gap_days == float("inf") else float(holding_gap_days),
                 "penalty": float(holding_penalty),
@@ -1918,8 +1828,8 @@ def _extract_objective_snapshot(
                 "execution_friction": dict(friction_components),
                 "quality_metrics": dict(quality_metrics),
             }
-            if holding_penalty_components:
-                objective_components["holding_alignment"] = dict(holding_penalty_components)
+            if gate_holding_penalty_components:
+                objective_components["holding_alignment"] = dict(gate_holding_penalty_components)
             if quality_penalty_components:
                 objective_components["formal_quality"] = dict(quality_penalty_components)
         if not isinstance(objective_value, (int, float)):
@@ -1946,7 +1856,10 @@ def _extract_objective_snapshot(
     if not isinstance(objective_value, (int, float)):
         raise RuntimeError("objective_metric_missing")
 
-    meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+    meta = _as_dict(manifest.get("metadata"))
+    quality_gate = _as_dict(metrics.get("quality_gate"))
+    evidence_gate = _as_dict(metrics.get("evidence_gate"))
+    algo_overrides_effective = _as_dict(meta.get("algo_overrides_effective"))
     drawdown_guard = _resolve_drawdown_guard(
         promotion_decision=dict(promotion_decision or {}),
         challenger_summary=dict(challenger_summary or {}),
@@ -1982,9 +1895,9 @@ def _extract_objective_snapshot(
         "objective_mode": normalized_mode,
         "secondary_acceptance_mode": normalized_secondary_acceptance_mode,
         "param_target": str(meta.get("optuna_param_target") or _PARAM_TARGET_ALGO_OVERRIDES),
-        "quality_gate_passed": bool(((metrics.get("quality_gate") or {}).get("passed")) if isinstance(metrics.get("quality_gate"), dict) else False),
-        "evidence_gate_passed": bool(((metrics.get("evidence_gate") or {}).get("passed")) if isinstance(metrics.get("evidence_gate"), dict) else False),
-        "algo_overrides_effective": dict(meta.get("algo_overrides_effective") or {}),
+        "quality_gate_passed": bool(quality_gate.get("passed")),
+        "evidence_gate_passed": bool(evidence_gate.get("passed")),
+        "algo_overrides_effective": dict(algo_overrides_effective),
         "schedule_overrides_effective": _extract_schedule_overrides_effective(dict(meta or {})),
         "training_mode": str(meta.get("training_mode") or ""),
         "manifest_metrics_compare": dict(compare),
@@ -2081,7 +1994,10 @@ def run_optuna_research_once(
     normalized_compare_baseline_manifest_path = str(compare_baseline_manifest_path or "").strip()
     normalized_compare_baseline_as_of_date = str(compare_baseline_as_of_date or "").strip()
     normalized_compare_baseline_source = str(compare_baseline_source or "").strip()
-    normalized_as_of_date = str(as_of_date or "").strip()
+    normalized_as_of_date = _resolve_research_as_of_date(
+        requested_as_of_date=str(as_of_date or "").strip(),
+        base_runtime_root=base_runtime_root,
+    )
     if normalized_candidate_file is not None and not normalized_candidate_file.exists():
         raise FileNotFoundError(f"candidate_file_not_found:{normalized_candidate_file.as_posix()}")
     if normalized_selection_artifact_path is not None and not normalized_selection_artifact_path.exists():
@@ -2252,7 +2168,8 @@ def run_optuna_research_once(
         trial_runtime_root = _build_trial_runtime_root(experiment_root, int(getattr(trial, "number", 0) or 0))
         trial_runtime_root.mkdir(parents=True, exist_ok=True)
 
-        candidate_source_path = ""
+        copied_candidate_path: str | None
+        candidate_source_path: str | None = ""
         candidate_source_kind = ""
         if normalized_candidate_file is not None:
             copied_candidate_path = _copy_explicit_candidate_file(
@@ -2443,28 +2360,19 @@ def run_optuna_research_once(
             )
             _write_running_artifacts(status="running", caught_error=str(exc))
             raise
-        quality_metrics = (
-            snapshot.get("quality_metrics")
-            if isinstance(snapshot.get("quality_metrics"), dict)
-            else {}
-        )
+        quality_metrics = _as_dict(snapshot.get("quality_metrics"))
+        hard_prune_snapshot = _as_dict(snapshot.get("hard_prune"))
+        secondary_acceptance_snapshot = _as_dict(snapshot.get("secondary_acceptance"))
+        holding_alignment_snapshot = _as_dict(snapshot.get("holding_alignment"))
+        drawdown_guard_snapshot = _as_dict(snapshot.get("drawdown_guard"))
+        schedule_overrides_effective = _as_dict(snapshot.get("schedule_overrides_effective"))
+        algo_overrides_effective = _as_dict(snapshot.get("algo_overrides_effective"))
+        objective_components = _as_dict(snapshot.get("objective_components"))
         failure_breakdown = _build_trial_failure_breakdown(
-            hard_prune=snapshot.get("hard_prune") if isinstance(snapshot.get("hard_prune"), dict) else {},
-            secondary_acceptance=(
-                snapshot.get("secondary_acceptance")
-                if isinstance(snapshot.get("secondary_acceptance"), dict)
-                else {}
-            ),
-            holding_alignment=(
-                snapshot.get("holding_alignment")
-                if isinstance(snapshot.get("holding_alignment"), dict)
-                else {}
-            ),
-            drawdown_guard=(
-                snapshot.get("drawdown_guard")
-                if isinstance(snapshot.get("drawdown_guard"), dict)
-                else {}
-            ),
+            hard_prune=hard_prune_snapshot,
+            secondary_acceptance=secondary_acceptance_snapshot,
+            holding_alignment=holding_alignment_snapshot,
+            drawdown_guard=drawdown_guard_snapshot,
             quality_metrics=dict(quality_metrics),
             quality_gate_passed=bool(snapshot.get("quality_gate_passed")),
             evidence_gate_passed=bool(snapshot.get("evidence_gate_passed")),
@@ -2475,14 +2383,14 @@ def run_optuna_research_once(
             "param_target": str(snapshot.get("param_target") or param_target),
             "params_requested": dict(sampled_params),
             "params_effective": (
-                dict(snapshot.get("schedule_overrides_effective") or {})
+                dict(schedule_overrides_effective)
                 if str(snapshot.get("param_target") or param_target) == _PARAM_TARGET_SCHEDULE_OVERRIDES
-                else dict(snapshot.get("algo_overrides_effective") or {})
+                else dict(algo_overrides_effective)
             ),
             "algo_overrides_requested": dict(algo_overrides),
-            "algo_overrides_effective": dict(snapshot.get("algo_overrides_effective") or {}),
+            "algo_overrides_effective": dict(algo_overrides_effective),
             "schedule_overrides_requested": dict(schedule_overrides),
-            "schedule_overrides_effective": dict(snapshot.get("schedule_overrides_effective") or {}),
+            "schedule_overrides_effective": dict(schedule_overrides_effective),
             "objective_value": float(snapshot["objective_value"]),
             "objective_source": str(snapshot["objective_source"]),
             "objective_mode": str(snapshot.get("objective_mode") or normalized_objective_mode),
@@ -2494,10 +2402,10 @@ def run_optuna_research_once(
             "training_manifest_path": str(result.get("manifest_path") or ""),
             "training_history_path": str(result.get("history_path") or ""),
             "quality_metrics": dict(quality_metrics),
-            "holding_alignment": dict(snapshot.get("holding_alignment") or {}),
-            "drawdown_guard": dict(snapshot.get("drawdown_guard") or {}),
-            "secondary_acceptance": dict(snapshot.get("secondary_acceptance") or {}),
-            "objective_components": dict(snapshot.get("objective_components") or {}),
+            "holding_alignment": dict(holding_alignment_snapshot),
+            "drawdown_guard": dict(drawdown_guard_snapshot),
+            "secondary_acceptance": dict(secondary_acceptance_snapshot),
+            "objective_components": dict(objective_components),
             "runtime_dir": _normalize_path(trial_runtime_root),
             "artifact_namespace": _build_research_artifact_namespace(
                 scope="optuna_trial",

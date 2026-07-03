@@ -6,7 +6,7 @@
 import pickle
 from datetime import datetime
 from types import TracebackType
-from typing import Any, cast
+from typing import Any
 
 import gridfs
 from bson import ObjectId
@@ -89,7 +89,7 @@ class MongoDBModelPersistence(IModelPersistence):
         collection = self._collection
         if collection is None:
             raise ModelPersistenceError("MongoDB collection 未初始化（连接未建立或已关闭）")
-        return cast(Collection[Any], collection)
+        return collection
 
     def _gridfs_or_raise(self) -> gridfs.GridFS:
         fs = self._gridfs

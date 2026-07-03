@@ -203,7 +203,15 @@ def _prepare_minimal_ranker_raw_fixture(tmp_path: Path) -> tuple[Path, Path, Pat
     return daily_dir, fundamental_dir, margin_dir, basic_dir, symbols, ymds
 
 
-def _install_v6_aux_dependencies(monkeypatch, *, symbols: list[str]) -> tuple[type, dict[str, int]]:
+class _StockBehaviorProviderInitCounter:
+    init_count = 0
+
+
+def _install_v6_aux_dependencies(
+    monkeypatch,
+    *,
+    symbols: list[str],
+) -> tuple[type[_StockBehaviorProviderInitCounter], dict[str, int]]:
     market_env_calls = {"count": 0}
 
     monkeypatch.setattr("zservices.market_env.daily_facts_runtime.resolve_active_market_env_model_context", lambda: {"status": "ready", "model_version_id": "mv_test"})
@@ -245,7 +253,7 @@ def _install_v6_aux_dependencies(monkeypatch, *, symbols: list[str]) -> tuple[ty
         ),
     )
 
-    class _FakeStockBehaviorProvider:
+    class _FakeStockBehaviorProvider(_StockBehaviorProviderInitCounter):
         init_count = 0
 
         def __init__(self) -> None:
@@ -797,7 +805,9 @@ def test_iter_ssot_cross_section_ranker_groups_v5_reports_progress_and_reuses_fi
     assert _FakeFinaProvider.build_count >= 10
     assert progress_events
     assert str(progress_events[0]["phase"]) == "dataset_build"
-    assert float(progress_events[-1]["phase_progress_pct"]) > 0.0
+    phase_progress_pct = progress_events[-1]["phase_progress_pct"]
+    assert isinstance(phase_progress_pct, int | float)
+    assert float(phase_progress_pct) > 0.0
 
 
 def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_traders(monkeypatch, tmp_path) -> None:

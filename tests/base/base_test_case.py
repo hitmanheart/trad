@@ -7,10 +7,14 @@ from __future__ import annotations
 import logging
 import unittest
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 from unittest.mock import Mock
 
 from .test_mixins import ConfigResetMixin, FactoryResetMixin, TestSetupMixin
+
+
+class _ServiceContainerLike(Protocol):
+    def is_registered(self, service_name: str) -> bool: ...
 
 
 class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigResetMixin):
@@ -39,7 +43,8 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
 
         # 记录测试开始
         if method:
-            self.logger.debug("开始测试: %s", method.__name__)
+            method_name = getattr(method, "__name__", repr(method))
+            self.logger.debug("开始测试: %s", method_name)
 
     def teardown_method(self, method: object | None = None) -> None:
         """pytest测试方法后置清理
@@ -52,7 +57,8 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
 
         # 记录测试结束
         if method:
-            self.logger.debug("结束测试: %s", method.__name__)
+            method_name = getattr(method, "__name__", repr(method))
+            self.logger.debug("结束测试: %s", method_name)
 
     def setUp(self) -> None:
         """unittest测试方法前置设置(兼容unittest)"""
@@ -62,7 +68,11 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
         """unittest测试方法后置清理(兼容unittest)"""
         self.teardown_method()
 
-    def assert_service_registered(self, service_name: str, container: object | None = None) -> None:
+    def assert_service_registered(
+        self,
+        service_name: str,
+        container: _ServiceContainerLike | None = None,
+    ) -> None:
         """断言服务已注册
         Args:
             service_name: 服务名称
@@ -78,7 +88,7 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
     def assert_service_not_registered(
         self,
         service_name: str,
-        container: object | None = None,
+        container: _ServiceContainerLike | None = None,
     ) -> None:
         """断言服务未注册
         Args:

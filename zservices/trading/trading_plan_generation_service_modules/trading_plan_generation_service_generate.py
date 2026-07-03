@@ -103,6 +103,8 @@ _held_action_helpers = import_module(
 )
 _held_action_helpers.configure_main_module(sys.modules[__name__])
 globals().update({name: getattr(_held_action_helpers, name) for name in _held_action_helpers.__all__})
+_build_held_add_experiment_compare_preview = _held_action_helpers._build_held_add_experiment_compare_preview
+_should_build_held_add_experiment = _held_action_helpers._should_build_held_add_experiment
 
 _team_diagnostics = import_module(
     "zservices.trading.trading_plan_generation_service_modules."

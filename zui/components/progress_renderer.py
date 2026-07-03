@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timedelta
 from importlib import import_module
 from types import TracebackType
-from typing import Any
+from typing import Any, Literal
 
 import streamlit as st
 
@@ -475,7 +475,7 @@ class ProgressRenderer:
                 exc_type: type[BaseException] | None,
                 exc_val: BaseException | None,
                 exc_tb: TracebackType | None,
-            ) -> bool:
+            ) -> Literal[False]:
                 return False
 
         return [_DummyCol() for _ in range(max(0, count))]

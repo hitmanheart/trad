@@ -9,11 +9,12 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_trading_account_reset import (
+    _TradingAccountResetScheduler,
     execute_trading_account_reset,
 )
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
@@ -50,6 +51,9 @@ class _Scheduler:
         self.export_tasks.append(task)
         return True
 
+    def execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
+        return self._execute_trader_plan_export(task, trace_id)
+
 
 def test_reset_waits_when_latest_stock_selection_snapshot_is_before_reset_at(
     tmp_path: Path,
@@ -72,7 +76,11 @@ def test_reset_waits_when_latest_stock_selection_snapshot_is_before_reset_at(
         },
     )
 
-    ok = execute_trading_account_reset(_Scheduler(allow_export=False), task, "trace-reset-wait")
+    ok = execute_trading_account_reset(
+        cast(_TradingAccountResetScheduler, _Scheduler(allow_export=False)),
+        task,
+        "trace-reset-wait",
+    )
 
     assert ok is True
     initial_export = task.metadata["trading_account_reset_initial_export"]
@@ -103,7 +111,7 @@ def test_reset_initial_export_uses_real_snapshot_date_and_reset_account_seed(
         },
     )
 
-    ok = execute_trading_account_reset(scheduler, task, "trace-reset-export")
+    ok = execute_trading_account_reset(cast(_TradingAccountResetScheduler, scheduler), task, "trace-reset-export")
 
     assert ok is True
     assert len(scheduler.export_tasks) == 1

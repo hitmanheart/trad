@@ -25,7 +25,7 @@ class TestIDataManagerInterface:
 
         # Verify cannot instantiate directly
         with pytest.raises(TypeError):
-            IDataManager()
+            IDataManager.__call__()
 
     def test_interface_has_required_methods(self) -> None:
         """Test interface contains required abstract methods"""
@@ -202,7 +202,7 @@ class MockDataManager(IDataManager):
             "financial": ["symbol", "report_type"],
         }
 
-        if data_type in required_columns:
+        if data_type in required_columns and isinstance(data, pd.DataFrame):
             return all(col in data.columns for col in required_columns[data_type])
         return True
 

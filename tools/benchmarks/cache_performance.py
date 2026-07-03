@@ -18,7 +18,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeAlias
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -41,10 +41,14 @@ importlib.import_module("config")
 
 from share.interfaces.i_cache_manager import ICacheManager  # noqa: E402
 
+_UnifiedDataManagerClass: TypeAlias = type[Any]
+
 try:
-    from zinfra.persistence.unified_data_manager import UnifiedDataManager  # noqa: E402
+    from zinfra.persistence.unified_data_manager import UnifiedDataManager as _ImportedUnifiedDataManager  # noqa: E402
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    UnifiedDataManager = None  # type: ignore[assignment]
+    _UnifiedDataManager: _UnifiedDataManagerClass | None = None
+else:
+    _UnifiedDataManager = _ImportedUnifiedDataManager
 
 
 def _bench_icache_manager_mock(*, operations: int) -> dict[str, Any]:
@@ -73,10 +77,10 @@ def _bench_icache_manager_mock(*, operations: int) -> dict[str, Any]:
 
 
 def _bench_unified_data_manager_cached(*, operations: int) -> dict[str, Any]:
-    if UnifiedDataManager is None:
+    if _UnifiedDataManager is None:
         raise RuntimeError("zinfra.persistence.unified_data_manager unavailable")
 
-    manager = UnifiedDataManager(
+    manager = _UnifiedDataManager(
         base_path="/tmp/udm_data_perf",
         cache_dir="/tmp/udm_cache_perf",
         data_loader=Mock(),

@@ -21,8 +21,8 @@ from typing import Any, Protocol
 from config.unified_config_v2 import config_manager as unified_config_manager
 
 # 从统一类型包导入枚举
-from share.types import ServiceHealthStatus
-from zinfra.base.audit import AuditLevel, audit_logger, generate_trace_id
+from share.types import AuditLevel, ServiceHealthStatus
+from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.logging import get_logger
 
 SERVICE_LIFECYCLE_EXCEPTIONS = (
@@ -67,7 +67,7 @@ class ServiceGovernanceBase(ABC):
         self.config_manager = config_manager or unified_config_manager
         self.logger = get_logger(f"{service_name}")
         self._health_status = ServiceHealthStatus.UNKNOWN
-        self._last_health_check = None
+        self._last_health_check: datetime | None = None
         self._service_start_time = datetime.now()
 
         # 初始化审计记录

@@ -41,6 +41,9 @@ SCHEDULER_MARGIN_RETRY_SECOND_ATTEMPT_DELAY = timedelta(hours=1)
 SCHEDULER_MARGIN_RETRY_MIN_DELAY = timedelta(minutes=15)
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
 
 class DataUpdateSchedulerHandlersMixin:
     def _persist_task_history_best_effort(self, task: DataUpdateTask) -> None:
@@ -419,7 +422,7 @@ class DataUpdateSchedulerHandlersMixin:
                         lookback_years=0.01,
                         write=False,
                     )
-                    summ = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+                    summ = _as_dict(rep.get("summary"))
                     latest_expected = str(summ.get("latest_expected_open_day") or "")
                     missing_latest = int(summ.get("missing_required_latest_expected_total", 1) or 0)
                     complete = (
@@ -574,7 +577,7 @@ class DataUpdateSchedulerHandlersMixin:
                 if not last_days:
                     raise RuntimeError("no trading days found for weekly_redownload")
 
-                results: list[dict[str, Any]] = []
+                weekly_results: list[dict[str, Any]] = []
                 ok = 0
                 for d in last_days:
                     r = svc.download_single_day(
@@ -583,7 +586,7 @@ class DataUpdateSchedulerHandlersMixin:
                         force=True,
                         post_process_symbol=True,
                     )
-                    results.append(r)
+                    weekly_results.append(r)
                     if r.get("status") == "completed" and all(
                         x.get("status") == "success" for x in r.get("results", [])
                     ):
@@ -729,7 +732,7 @@ class DataUpdateSchedulerHandlersMixin:
                                 "success": ok == len(days),
                                 "success_days": ok,
                                 "total_days": len(days),
-                                "results": results,
+                                "results": weekly_results,
                                 "reason": "two_consecutive_incomplete_trading_days",
                             }
                         )

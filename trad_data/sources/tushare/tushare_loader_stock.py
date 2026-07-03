@@ -3,7 +3,7 @@
 """
 
 from datetime import datetime, timedelta
-from typing import Protocol
+from typing import Protocol, cast
 
 import pandas as pd
 
@@ -30,6 +30,36 @@ class SupportsSchemaValidator(Protocol):
 
 class SupportsSymbolConverter(Protocol):
     def __call__(self, symbol: str) -> str | None: ...
+
+
+def _require_daily_api(value: object | None) -> SupportsDailyApi:
+    if value is None or not hasattr(value, "daily"):
+        raise TypeError("load_stock_daily_impl: pro_api must provide daily()")
+    return cast(SupportsDailyApi, value)
+
+
+def _require_rate_limiter(value: object | None) -> SupportsRateLimit:
+    if not callable(value):
+        raise TypeError("load_stock_daily_impl: rate_limiter must be callable")
+    return cast(SupportsRateLimit, value)
+
+
+def _require_field_mapper(value: object | None) -> SupportsFieldMapper:
+    if value is None or not hasattr(value, "map_general_fields"):
+        raise TypeError("load_stock_daily_impl: mapper must provide map_general_fields()")
+    return cast(SupportsFieldMapper, value)
+
+
+def _require_schema_validator(value: object | None) -> SupportsSchemaValidator:
+    if value is None or not hasattr(value, "validate_standard_schema"):
+        raise TypeError("load_stock_daily_impl: schema_validator must provide validate_standard_schema()")
+    return cast(SupportsSchemaValidator, value)
+
+
+def _require_symbol_converter(value: object | None) -> SupportsSymbolConverter:
+    if not callable(value):
+        raise TypeError("load_stock_daily_impl: symbol_converter must be callable")
+    return cast(SupportsSymbolConverter, value)
 
 
 class StockDataFetcher:
@@ -208,11 +238,11 @@ def load_stock_daily_impl(*args, **kwargs) -> pd.DataFrame | None:
             start_date=str(kwargs.get("start_date") or ""),
             end_date=str(kwargs.get("end_date") or ""),
             adjust=kwargs.get("adjust", "qfq"),
-            pro_api=kwargs.get("pro_api"),
-            rate_limiter=kwargs.get("rate_limiter"),
-            mapper=kwargs.get("mapper"),
-            schema_validator=kwargs.get("schema_validator"),
-            symbol_converter=kwargs.get("symbol_converter"),
+            pro_api=_require_daily_api(kwargs.get("pro_api")),
+            rate_limiter=_require_rate_limiter(kwargs.get("rate_limiter")),
+            mapper=_require_field_mapper(kwargs.get("mapper")),
+            schema_validator=_require_schema_validator(kwargs.get("schema_validator")),
+            symbol_converter=_require_symbol_converter(kwargs.get("symbol_converter")),
             rate_limit_retry_count=int(kwargs.get("rate_limit_retry_count", 3)),
             **{
                 k: v
@@ -300,6 +330,9 @@ def _load_stock_daily_impl_kwargs(
     """
     # 转换股票代码格式
     ts_code = symbol_converter(symbol)
+    if ts_code is None:
+        logger.warning("TushareLoader: unable to convert symbol %s", symbol)
+        return pd.DataFrame()
 
     # 标准化日期格式
     formatted_start_date = start_date.replace("-", "") if start_date else start_date

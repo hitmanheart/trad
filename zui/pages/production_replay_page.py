@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pandas as pd
 import streamlit as st
 
@@ -105,6 +107,24 @@ def _yes_no_text(value: object) -> str:
     return "是" if bool(value) else "否"
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _select_options(value: object) -> list[Any]:
+    return value if isinstance(value, list) and value else []
+
+
+def _select_index(options: list[Any], selected: object, default: object) -> int:
+    target = str(selected or default)
+    values = [str(item) for item in options]
+    return values.index(target) if target in values else 0
+
+
 def _build_history_display_df(history_rows: list[dict[str, object]]) -> pd.DataFrame:
     hist_df = pd.DataFrame(history_rows)
     if hist_df.empty:
@@ -157,20 +177,26 @@ class ProductionReplayPage(ZBasePage):
             "不要在这里给正式链临时换账户。"
         )
         view = build_production_aligned_replay_view_model()
-        runtime = view.get("runtime") if isinstance(view.get("runtime"), dict) else {}
-        runtime_progress = runtime.get("progress") if isinstance(runtime.get("progress"), dict) else {}
+        runtime = _dict_or_empty(view.get("runtime"))
+        runtime_progress = _dict_or_empty(runtime.get("progress"))
+        snapshot_bounds = _dict_or_empty(view.get("snapshot_bounds"))
+        plan_bounds = _dict_or_empty(view.get("plan_bounds"))
+        supported_replay_modes = _select_options(view.get("supported_replay_modes"))
+        supported_window_sampling = _select_options(view.get("supported_window_sampling"))
+        default_trader_types = _list_or_empty(view.get("default_trader_types"))
+        default_horizons = _list_or_empty(view.get("default_horizons"))
 
         st.write(f"- **当前状态**：`{_humanize_status(view.get('status') or 'missing')}`")
         st.write(f"- **运行态文件**：`{_text_or_dash(view.get('runtime_path'))}`")
         st.write(f"- **历史目录**：`{_text_or_dash(view.get('history_dir'))}`")
         st.write(f"- **锁文件**：`{_text_or_dash(view.get('lock_path'))}`")
         st.write(
-            f"- **可用快照范围**：`{_text_or_dash((view.get('snapshot_bounds') or {}).get('first_date') or '未知')}`"
-            f" → `{_text_or_dash((view.get('snapshot_bounds') or {}).get('last_date') or '未知')}`"
+            f"- **可用快照范围**：`{_text_or_dash(snapshot_bounds.get('first_date') or '未知')}`"
+            f" → `{_text_or_dash(snapshot_bounds.get('last_date') or '未知')}`"
         )
         st.write(
-            f"- **历史计划范围**：`{_text_or_dash((view.get('plan_bounds') or {}).get('first_date') or '未知')}`"
-            f" → `{_text_or_dash((view.get('plan_bounds') or {}).get('last_date') or '未知')}`"
+            f"- **历史计划范围**：`{_text_or_dash(plan_bounds.get('first_date') or '未知')}`"
+            f" → `{_text_or_dash(plan_bounds.get('last_date') or '未知')}`"
         )
 
         default_start = str(view.get("default_start_date") or "")
@@ -181,26 +207,34 @@ class ProductionReplayPage(ZBasePage):
             end_date = st.text_input("结束日期", value=default_end)
             replay_mode = st.selectbox(
                 "回放模式",
-                options=list(view.get("supported_replay_modes") or []),
-                index=max(0, list(view.get("supported_replay_modes") or []).index(str(view.get("default_replay_mode") or "rebuild_all_with_current_incumbents"))),
+                options=supported_replay_modes,
+                index=_select_index(
+                    supported_replay_modes,
+                    view.get("default_replay_mode"),
+                    "rebuild_all_with_current_incumbents",
+                ),
                 format_func=_humanize_replay_mode,
                 help="推荐默认用当前正式主链整段重建；如果你想看历史原证据，就切到 historical_artifacts_only。",
             )
             window_sampling = st.selectbox(
                 "窗口采样",
-                options=list(view.get("supported_window_sampling") or []),
-                index=max(0, list(view.get("supported_window_sampling") or []).index(str(view.get("default_window_sampling") or "latest_only"))),
+                options=supported_window_sampling,
+                index=_select_index(
+                    supported_window_sampling,
+                    view.get("default_window_sampling"),
+                    "latest_only",
+                ),
                 format_func=_humanize_window_sampling,
             )
             trader_types = st.multiselect(
                 "Trader（角色）",
-                options=list(view.get("default_trader_types") or []),
-                default=list(view.get("default_trader_types") or []),
+                options=default_trader_types,
+                default=default_trader_types,
             )
             horizons = st.multiselect(
                 "持有窗口（交易日）",
                 options=[5, 20, 60],
-                default=list(view.get("default_horizons") or []),
+                default=default_horizons,
             )
             dry_run = st.checkbox("只做试跑（dry-run，不写正式结果）", value=False)
             submitted = st.form_submit_button("启动后台回放")

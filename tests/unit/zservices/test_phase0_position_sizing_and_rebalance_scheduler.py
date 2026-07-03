@@ -12,8 +12,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Any
 
 
 class _DummyCfg:
@@ -31,12 +33,25 @@ class _DummyCfg:
         )
 
 
+def _cfg(
+    *,
+    max_position_size: float = 0.1,
+    target_gross_exposure: float = 1.0,
+    position_sizing_candidate_behavior_allowed_override: bool = False,
+) -> _DummyCfg:
+    return _DummyCfg(
+        max_position_size=max_position_size,
+        target_gross_exposure=target_gross_exposure,
+        position_sizing_candidate_behavior_allowed_override=position_sizing_candidate_behavior_allowed_override,
+    )
+
+
 def test_governed_inverse_vol_blocks_when_volatility_evidence_missing() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_inverse_vol_governance import (
         _apply_inverse_vol_governance_to_signals,
     )
 
-    signals = {
+    signals: dict[str, dict[str, Any]] = {
         "AAA": {"target_position": 0.20},
         "BBB": {"target_position": 0.10},
     }
@@ -46,7 +61,7 @@ def test_governed_inverse_vol_blocks_when_volatility_evidence_missing() -> None:
             "status": "success",
             "annualized_volatility_by_symbol": {"AAA": 0.20},
         },
-        cfg=_DummyCfg(max_position_size=0.30, target_gross_exposure=1.0),
+        cfg=_cfg(max_position_size=0.30, target_gross_exposure=1.0),
         cap=1.0,
     )
 
@@ -64,7 +79,7 @@ def test_position_sizer_off_is_noop() -> None:
         _apply_position_sizing_to_signals,
     )
 
-    cfg = _DummyCfg(max_position_size=0.1)
+    cfg = _cfg(max_position_size=0.1)
     signals = {"000001.SZ": {"target_position": 0.1}}
     out, diag = _apply_position_sizing_to_signals(
         as_of_date="2026-03-02",
@@ -84,8 +99,8 @@ def test_position_sizer_kelly_cap_only_caps_high_vol_when_enforce() -> None:
         _apply_position_sizing_to_signals,
     )
 
-    cfg = _DummyCfg(max_position_size=0.1)
-    signals = {
+    cfg = _cfg(max_position_size=0.1)
+    signals: dict[str, dict[str, Any]] = {
         "AAA": {"target_position": 0.1},
         "BBB": {"target_position": 0.1},
     }
@@ -115,7 +130,7 @@ def test_position_sizer_reads_learning_intent_successor_candidate_as_diagnostics
         _apply_position_sizing_to_signals,
     )
 
-    cfg = _DummyCfg(max_position_size=0.2)
+    cfg = _cfg(max_position_size=0.2)
     signals = {
         "AAA": {
             "target_position": 0.10,
@@ -202,7 +217,7 @@ def test_position_sizer_learning_intent_guard_uses_policy_original_reference() -
         _apply_position_sizing_to_signals,
     )
 
-    cfg = _DummyCfg(max_position_size=0.1)
+    cfg = _cfg(max_position_size=0.1)
     signals = {
         "AAA": {
             "target_position": 0.03,
@@ -241,7 +256,7 @@ def test_position_sizer_shadow_does_not_change_targets_but_emits_diagnostics() -
         _apply_position_sizing_to_signals,
     )
 
-    cfg = _DummyCfg(max_position_size=0.1)
+    cfg = _cfg(max_position_size=0.1)
     signals = {"BBB": {"target_position": 0.1}}
     vol_evidence = {
         "status": "success",
@@ -265,7 +280,7 @@ def test_position_sizer_auto_policy_from_future_fail_closed_to_kelly() -> None:
         _apply_position_sizing_to_signals,
     )
 
-    cfg = _DummyCfg(max_position_size=0.1)
+    cfg = _cfg(max_position_size=0.1)
     signals = {"BBB": {"target_position": 0.1}}
     vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.4}}
     policy = {
@@ -298,7 +313,7 @@ def test_position_sizer_auto_policy_stale_fail_closed_to_kelly() -> None:
         _apply_position_sizing_to_signals,
     )
 
-    cfg = _DummyCfg(max_position_size=0.1)
+    cfg = _cfg(max_position_size=0.1)
     signals = {"BBB": {"target_position": 0.1}}
     vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.4}}
     policy = {
@@ -329,7 +344,7 @@ def test_position_sizer_auto_policy_not_ready_fail_closed_to_kelly() -> None:
         _apply_position_sizing_to_signals,
     )
 
-    cfg = _DummyCfg(max_position_size=0.1)
+    cfg = _cfg(max_position_size=0.1)
     signals = {"BBB": {"target_position": 0.1}}
     vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.4}}
     policy = {
@@ -365,7 +380,7 @@ def test_position_sizer_auto_policy_ready_applies_bayes_kelly_without_touching_r
         _apply_position_sizing_to_signals,
     )
 
-    cfg = _DummyCfg(
+    cfg = _cfg(
         max_position_size=0.4,
         position_sizing_candidate_behavior_allowed_override=True,
     )
@@ -452,7 +467,7 @@ def test_position_sizer_bayes_gate_exposes_calibration_shortage_reason() -> None
         _apply_position_sizing_to_signals,
     )
 
-    cfg = _DummyCfg(
+    cfg = _cfg(
         max_position_size=0.1,
         position_sizing_candidate_behavior_allowed_override=True,
     )
@@ -505,7 +520,7 @@ def test_rebalance_scheduler_enforce_moves_towards_target_with_fraction() -> Non
     )
 
     # Use team keys to pass scope guard.
-    signals = {
+    signals: dict[str, dict[str, Any]] = {
         "AAA": {
             "target_position": 0.10,
             "policy_entry_score": 0.8,
@@ -1110,7 +1125,7 @@ def test_position_sizing_learning_intent_successor_no_longer_chains_bayes_kelly_
     assert "candidate_target_raise_retired_formal_behavior" in row["reasons"]
 
 
-def _write_index_daily(path: Path, closes: list[float], *, start_day: str = "2026-01-01") -> None:
+def _write_index_daily(path: Path, closes: Sequence[float], *, start_day: str = "2026-01-01") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = ["symbol,date,close,open,high,low,pre_close,change,pct_chg,volume,amount"]
     cur = date.fromisoformat(start_day)

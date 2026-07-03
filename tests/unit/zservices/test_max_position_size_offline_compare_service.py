@@ -8,6 +8,19 @@ from __future__ import annotations
 
 import json
 from argparse import Namespace
+from typing import cast
+
+from zservices.trading.calendar_service import TradingCalendarService
+
+
+class _Calendar:
+    def get_trading_days(self, start_date: str, end_date: str):
+        _ = start_date, end_date
+        return type("R", (), {"trading_days": ["2026-03-30", "2026-03-31"]})()
+
+
+def _calendar_service() -> TradingCalendarService:
+    return cast(TradingCalendarService, _Calendar())
 
 
 def test_max_position_size_single_window_summary_writes_stdout(tmp_path, monkeypatch, capsys) -> None:
@@ -161,7 +174,7 @@ def test_max_position_size_offline_compare_marks_null_metrics_invalid(tmp_path, 
         window_end="2026-03-31",
         fp_sha12="abc123",
         fp_obj={},
-        cal_svc=None,
+        cal_svc=_calendar_service(),
         preflight={
             "calibration": {"ready_for_governed_enforce": False},
             "posterior": {"ready_for_governed_enforce": True},
@@ -504,7 +517,7 @@ def test_max_position_size_plan_generation_workers_passthrough(tmp_path, monkeyp
         window_end="2026-03-31",
         fp_sha12="abc123",
         fp_obj={},
-        cal_svc=None,
+        cal_svc=_calendar_service(),
         preflight={
             "calibration": {"ready_for_governed_enforce": False},
             "posterior": {"ready_for_governed_enforce": True},

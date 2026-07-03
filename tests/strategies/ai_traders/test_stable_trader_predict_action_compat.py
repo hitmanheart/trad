@@ -79,7 +79,8 @@ def test_generate_learning_fields_reads_latest_ready_shadow_artifact(tmp_path, m
     assert abs(float(out["local_urgency_before_rebalance_scheduler"]) - 0.62) < 1e-9
     assert out["training_run_id"] == "rl_stable_new"
     assert out["training_manifest_path"].endswith("manifest.json")
-    tech = out.get("technical_feature_snapshot") if isinstance(out.get("technical_feature_snapshot"), dict) else {}
+    raw_tech = out.get("technical_feature_snapshot")
+    tech = raw_tech if isinstance(raw_tech, dict) else {}
     assert str(tech.get("feature_version") or "") == "technical_feature_snapshot_v1"
     assert float(tech.get("ma5") or 0.0) > 0.0
 
@@ -122,7 +123,8 @@ def test_generate_learning_fields_skips_runs_without_gates(tmp_path, monkeypatch
     assert "urgency" not in out
     assert "training_run_id" not in out
     assert "training_manifest_path" not in out
-    tech = out.get("technical_feature_snapshot") if isinstance(out.get("technical_feature_snapshot"), dict) else {}
+    raw_tech = out.get("technical_feature_snapshot")
+    tech = raw_tech if isinstance(raw_tech, dict) else {}
     assert str(tech.get("feature_version") or "") == "technical_feature_snapshot_v1"
     assert float(tech.get("ma5") or 0.0) > 0.0
 

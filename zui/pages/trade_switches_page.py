@@ -231,19 +231,36 @@ def _load_stock_name_map_for_ui() -> dict[str, str]:
 
 
 def _format_money(value: object) -> str:
-    try:
-        number = float(value or 0)
-    except (TypeError, ValueError, OverflowError):
+    number = _to_float(value)
+    if number is None:
         number = 0.0
     return f"{number:,.2f}"
 
 
 def _format_pct(value: object) -> str:
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
+    number = _to_float(value)
+    if number is None:
         return "-"
     return f"{number * 100:.1f}%"
+
+
+def _to_float(value: object) -> float | None:
+    try:
+        if value is None:
+            return None
+        if isinstance(value, (str, bytes, int, float)):
+            return float(value)
+        return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def _humanize_plan_status(status: object) -> str:
@@ -401,15 +418,16 @@ def _build_default_plan_readable_snapshot(
     stock_name_map: dict[str, str] | None = None,
     formal_plan_status: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    trading_plan = plan.get("trading_plan") if isinstance(plan.get("trading_plan"), dict) else {}
-    diagnostics = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
-    team_gate = diagnostics.get("team_gate") if isinstance(diagnostics.get("team_gate"), dict) else {}
-    trade_gate = plan.get("trade_gate") if isinstance(plan.get("trade_gate"), dict) else {}
-    orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+    formal_status = formal_plan_status if isinstance(formal_plan_status, dict) else {}
+    trading_plan = _dict_or_empty(plan.get("trading_plan"))
+    diagnostics = _dict_or_empty(plan.get("diagnostics"))
+    team_gate = _dict_or_empty(diagnostics.get("team_gate"))
+    trade_gate = _dict_or_empty(plan.get("trade_gate"))
+    orders = _list_or_empty(trading_plan.get("orders"))
 
     status_raw = trading_plan.get("status", plan.get("status"))
     total_value = trading_plan.get("total_value", plan.get("total_value", 0))
-    weights = team_gate.get("weights_by_trader") if isinstance(team_gate.get("weights_by_trader"), dict) else {}
+    weights = _dict_or_empty(team_gate.get("weights_by_trader"))
     weights_text = "；".join([f"{str(k)}={_format_pct(v)}" for k, v in sorted(weights.items())]) if weights else "-"
 
     summary_rows = [
@@ -420,7 +438,7 @@ def _build_default_plan_readable_snapshot(
         },
         {
             "项目": "正式状态",
-            "当前事实": str((formal_plan_status or {}).get("today_formal_plan_status_kind") or "unknown"),
+            "当前事实": str(formal_status.get("today_formal_plan_status_kind") or "unknown"),
             "人话说明": "这里同时结合正式计划文件与 trader_plan_export 任务历史读取；用于区分正常存在、后补恢复和真正缺失。",
         },
         {
@@ -459,7 +477,7 @@ def _build_default_plan_readable_snapshot(
             "人话说明": f"交易执行前的门禁状态；原始字段：{trade_gate.get('status') or trade_gate.get('decision') or '-'}。",
         },
     ]
-    market_env_bias = team_gate.get("market_env_bias") if isinstance(team_gate.get("market_env_bias"), dict) else {}
+    market_env_bias = _dict_or_empty(team_gate.get("market_env_bias"))
     if market_env_bias:
         mode = str(market_env_bias.get("mode") or "-")
         status = str(market_env_bias.get("status") or "-")
@@ -556,25 +574,28 @@ class TradeSwitchesPage(ZBasePage):
         pol = _try_read_json_dict(Path("runtime_data") / "market_env_trader_weight_policy_last.json")
         off = _try_read_json_dict(Path("runtime_data") / "trading_plan_offline_eval_last.json")
         w = _try_read_json_dict(Path("runtime_data") / "trading_plan_arbitration_weights_last.json")
+        pol_payload = pol if isinstance(pol, dict) else {}
+        off_payload = off if isinstance(off, dict) else {}
+        weights_payload = w if isinstance(w, dict) else {}
         runtime_rows = _build_runtime_fact_rows(policy=pol, offline_eval=off, weights=w)
         st.dataframe(pd.DataFrame(runtime_rows), use_container_width=True, hide_index=True)
         with st.expander("开发用原始运行时字段（保留事实追溯）", expanded=False):
             st.json(
                 {
                     "market_env_trader_weight_policy_last": {
-                        k: pol.get(k)
+                        k: pol_payload.get(k)
                         for k in ["generated_at", "window_end_latest", "window_end", "status", "facts_only"]
-                        if isinstance(pol, dict) and k in pol
+                        if k in pol_payload
                     },
                     "trading_plan_offline_eval_last": {
-                        k: off.get(k)
+                        k: off_payload.get(k)
                         for k in ["generated_at", "window_end", "as_of_date", "status", "facts_only"]
-                        if isinstance(off, dict) and k in off
+                        if k in off_payload
                     },
                     "trading_plan_arbitration_weights_last": {
-                        k: w.get(k)
+                        k: weights_payload.get(k)
                         for k in ["generated_at", "window_end", "as_of_date", "status", "facts_only"]
-                        if isinstance(w, dict) and k in w
+                        if k in weights_payload
                     },
                 }
             )
@@ -588,8 +609,9 @@ class TradeSwitchesPage(ZBasePage):
             return
 
         st.write(f"最近计划日期：{day}")
-        banner_text = str((formal_plan_status or {}).get("today_formal_plan_banner_text") or "").strip()
-        banner_level = str((formal_plan_status or {}).get("today_formal_plan_banner_level") or "").strip().lower()
+        formal_status = formal_plan_status if isinstance(formal_plan_status, dict) else {}
+        banner_text = str(formal_status.get("today_formal_plan_banner_text") or "").strip()
+        banner_level = str(formal_status.get("today_formal_plan_banner_level") or "").strip().lower()
         if banner_text:
             if banner_level == "warning":
                 st.warning(banner_text)

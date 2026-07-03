@@ -55,12 +55,14 @@ def _trim_history_dir(history_dir: Path, max_keep: int) -> int:
 
 
 def _extract_response_text(payload: dict[str, Any]) -> str:
-    output = payload.get("output") if isinstance(payload.get("output"), list) else []
+    output_raw = payload.get("output")
+    output: list[Any] = output_raw if isinstance(output_raw, list) else []
     parts: list[str] = []
     for item in output:
         if not isinstance(item, dict):
             continue
-        content = item.get("content") if isinstance(item.get("content"), list) else []
+        content_raw = item.get("content")
+        content: list[Any] = content_raw if isinstance(content_raw, list) else []
         for row in content:
             if not isinstance(row, dict):
                 continue
@@ -160,7 +162,7 @@ def test_cloud_review_provider_connection(
     api_key = resolve_cloud_review_api_key(profile=profile)
     model = str(profile.get("model") or "").strip()
     timeout_seconds = int(profile.get("timeout_seconds") or 45)
-    out = {
+    out: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "unsupported_provider_kind",
@@ -299,7 +301,8 @@ def _write_scene_auto_trigger_receipt(
     result: dict[str, Any],
 ) -> None:
     path = _scene_auto_trigger_receipt_path(output_root=output_root, review_scene=review_scene)
-    nested_result = result.get("result") if isinstance(result.get("result"), dict) else {}
+    nested_result_raw = result.get("result")
+    nested_result: dict[str, Any] = nested_result_raw if isinstance(nested_result_raw, dict) else {}
     payload = {
         "schema_version": "cloud_review_scene_auto_trigger_receipt_v1",
         "generated_at": _utc_now_iso(),
@@ -475,7 +478,8 @@ def run_cloud_review_auto(
         )
         _write_delivery_status(output_root=output_root_path, payload=out, max_keep=history_keep_limit)
         return out
-    prompt_bundle = payload.get("prompt_bundle") if isinstance(payload.get("prompt_bundle"), dict) else {}
+    prompt_bundle_raw = payload.get("prompt_bundle")
+    prompt_bundle: dict[str, Any] = prompt_bundle_raw if isinstance(prompt_bundle_raw, dict) else {}
     system_prompt = str(prompt_bundle.get("system_prompt") or "").strip()
     user_prompt = str(prompt_bundle.get("user_prompt") or "").strip()
     request_body = {
@@ -549,13 +553,14 @@ def run_cloud_review_auto(
         as_of_date=str(result.get("as_of_date") or payload.get("as_of_date") or ""),
         message="cloud_review_auto_ok" if str(result.get("status") or "") == "ok" else "cloud_review_auto_invalid",
         provider_status_code=provider_status_code,
-        validation_issues=(
-            result.get("validation", {}).get("issues")
-            if isinstance(result.get("validation"), dict) and isinstance(result.get("validation", {}).get("issues"), list)
-            else []
-        ),
+        validation_issues=[],
         payload=payload,
     )
+    validation_raw = result.get("validation")
+    if isinstance(validation_raw, dict):
+        issues_raw = validation_raw.get("issues")
+        if isinstance(issues_raw, list):
+            out["validation_issues"] = [str(x) for x in issues_raw if str(x)]
     _write_delivery_status(output_root=output_root_path, payload=out, max_keep=history_keep_limit)
     out["result"] = result
     return out

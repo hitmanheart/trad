@@ -509,12 +509,14 @@ def test_train_held_action_shadow_supervised_uses_formal_plan_action_hint_for_tr
             index=pd.date_range("2026-01-01", periods=80, freq="B"),
         ),
     )
+    def _fake_compute_held_action_sample_weight(*, trader_type, action_hint, label_score_0_1):  # noqa: ANN001, ANN202
+        del trader_type, label_score_0_1
+        captured_action_hints.append(str(action_hint))
+        return 1.0, {"policy": "test", "action_hint": action_hint}
+
     monkeypatch.setattr(
         "zservices.training.held_action_shadow_training_service.compute_held_action_sample_weight",
-        lambda *, trader_type, action_hint, label_score_0_1: (
-            captured_action_hints.append(str(action_hint)) or 1.0,
-            {"policy": "test", "action_hint": action_hint},
-        ),
+        _fake_compute_held_action_sample_weight,
     )
 
     result = train_held_action_shadow_supervised(

@@ -10,9 +10,12 @@ Provide unified 40-field PerformanceMetrics test data creation and validation fu
 """
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, TypeAlias, cast
 
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+MetricValue: TypeAlias = float | int
+MetricPayload: TypeAlias = Mapping[str, MetricValue]
 
 
 class PerformanceMetricsFactory:
@@ -21,7 +24,7 @@ class PerformanceMetricsFactory:
     REQUIRED_FIELDS = list(PerformanceMetrics.field_names())
 
     # Default value configuration
-    DEFAULT_VALUES = {
+    DEFAULT_VALUES: MetricPayload = {
         # Basic return metrics
         "total_return": 0.0,
         "annualized_return": 0.0,
@@ -70,7 +73,7 @@ class PerformanceMetricsFactory:
     }
 
     # Typical values for realistic market performance
-    REALISTIC_VALUES = {
+    REALISTIC_VALUES: MetricPayload = {
         "total_return": 0.15,
         "annualized_return": 0.12,
         "max_drawdown": -0.08,
@@ -109,7 +112,7 @@ class PerformanceMetricsFactory:
     }
 
     # Typical values for high-performance strategies
-    HIGH_PERFORMANCE_VALUES = {
+    HIGH_PERFORMANCE_VALUES: MetricPayload = {
         "total_return": 0.35,
         "annualized_return": 0.28,
         "max_drawdown": -0.05,
@@ -148,12 +151,16 @@ class PerformanceMetricsFactory:
     }
 
     @classmethod
+    def _create_metrics(cls, values: MetricPayload) -> PerformanceMetrics:
+        return PerformanceMetrics(**cast(dict[str, Any], dict(values)))
+
+    @classmethod
     def create_from_dict(cls, values: Mapping[str, Any]) -> PerformanceMetrics:
         """Create PerformanceMetrics instance from dictionary"""
         # Use default values to fill missing fields
-        complete_values = cls.DEFAULT_VALUES.copy()
+        complete_values = dict(cls.DEFAULT_VALUES)
         complete_values.update(values)
-        return PerformanceMetrics(**complete_values)
+        return cls._create_metrics(cast(MetricPayload, complete_values))
 
     @classmethod
     def create_custom(cls, **overrides: Any) -> PerformanceMetrics:
@@ -163,22 +170,22 @@ class PerformanceMetricsFactory:
     @classmethod
     def create_default(cls) -> PerformanceMetrics:
         """Create default value instance"""
-        return PerformanceMetrics(**cls.DEFAULT_VALUES)
+        return cls._create_metrics(cls.DEFAULT_VALUES)
 
     @classmethod
     def create_realistic(cls) -> PerformanceMetrics:
         """Create realistic scenario instance"""
-        return PerformanceMetrics(**cls.REALISTIC_VALUES)
+        return cls._create_metrics(cls.REALISTIC_VALUES)
 
     @classmethod
     def create_high_performance(cls) -> PerformanceMetrics:
         """Create high performance scenario instance"""
-        return PerformanceMetrics(**cls.HIGH_PERFORMANCE_VALUES)
+        return cls._create_metrics(cls.HIGH_PERFORMANCE_VALUES)
 
     @classmethod
     def create_low_performance(cls) -> PerformanceMetrics:
         """Create low performance scenario instance"""
-        low_values = cls.DEFAULT_VALUES.copy()
+        low_values = dict(cls.DEFAULT_VALUES)
         low_values.update(
             {
                 "total_return": -0.15,
@@ -190,7 +197,7 @@ class PerformanceMetricsFactory:
                 "overall_fitness": 0.25,
             }
         )
-        return PerformanceMetrics(**low_values)
+        return cls._create_metrics(low_values)
 
     @classmethod
     def create_batch(cls, count: int, scenario: str = "realistic") -> list[PerformanceMetrics]:

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import replace
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -50,29 +49,34 @@ def _host_path_from_container_path(s: str) -> Path:
 
 
 def _fmt_float(v: object, nd: int = 4) -> str:
-    try:
-        if v is None:
-            return "-"
-        return f"{float(v):.{nd}f}"
-    except (TypeError, ValueError, OverflowError):
+    value = _coerce_float(v)
+    if value is None:
         return "-"
+    return f"{value:.{nd}f}"
 
 
 def _fmt_int(v: object) -> str:
-    try:
-        if v is None:
-            return "-"
-        return str(int(v))
-    except (TypeError, ValueError, OverflowError):
+    value = _coerce_int(v)
+    if value is None:
         return "-"
+    return str(value)
 
 
 def _coerce_float(v: object) -> float | None:
+    if not isinstance(v, (int, float, str)):
+        return None
     try:
-        if v is None:
-            return None
         return float(v)
-    except (TypeError, ValueError, OverflowError):
+    except (ValueError, OverflowError):
+        return None
+
+
+def _coerce_int(v: object) -> int | None:
+    if not isinstance(v, (int, float, str)):
+        return None
+    try:
+        return int(v)
+    except (ValueError, OverflowError):
         return None
 
 
@@ -183,7 +187,13 @@ def _load_monthly_return_summary_for_trader(*, trader: str, history_dir: Path = 
     rows = list(latest_by_window_end.values())
     if not rows:
         return {}
-    returns = [float(item["total_return"]) for item in rows]
+    returns: list[float] = []
+    for item in rows:
+        value = _coerce_float(item.get("total_return"))
+        if value is not None:
+            returns.append(value)
+    if not returns:
+        return {}
     positive_count = sum(1 for value in returns if value > 0)
     return {
         "offline_eval_window_average_return_20d": round(sum(returns) / float(len(returns)), 6),
@@ -497,17 +507,17 @@ def _build_role_behavior_summary(meta: JsonDict) -> str:
 def _build_market_env_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "market=unknown"
-    market_node = meta.get("market_env_features") if isinstance(meta.get("market_env_features"), dict) else {}
-    enabled_effective = bool((market_node or {}).get("enabled_effective"))
+    market_node = _as_dict(meta.get("market_env_features"))
+    enabled_effective = bool(market_node.get("enabled_effective"))
     if not enabled_effective:
         return "market=off"
-    preflight = (market_node or {}).get("preflight") if isinstance((market_node or {}).get("preflight"), dict) else {}
-    ready = bool((preflight or {}).get("ready"))
-    model_version_id = str(meta.get("market_env_model_version_id") or (preflight or {}).get("model_version_id") or "-")
-    trade_date_max = str(meta.get("market_env_daily_facts_trade_date_max") or (preflight or {}).get("cache_trade_date_max") or "-")
-    feature_profile = str(meta.get("market_env_feature_profile") or (preflight or {}).get("feature_profile") or "-")
-    feature_count = int(meta.get("market_env_feature_count") or (preflight or {}).get("feature_count") or 0)
-    source = "daily_facts" if ready else str((preflight or {}).get("effective_source") or (preflight or {}).get("status") or "degraded")
+    preflight = _as_dict(market_node.get("preflight"))
+    ready = bool(preflight.get("ready"))
+    model_version_id = str(meta.get("market_env_model_version_id") or preflight.get("model_version_id") or "-")
+    trade_date_max = str(meta.get("market_env_daily_facts_trade_date_max") or preflight.get("cache_trade_date_max") or "-")
+    feature_profile = str(meta.get("market_env_feature_profile") or preflight.get("feature_profile") or "-")
+    feature_count = _coerce_int(meta.get("market_env_feature_count") or preflight.get("feature_count")) or 0
+    source = "daily_facts" if ready else str(preflight.get("effective_source") or preflight.get("status") or "degraded")
     return (
         f"market={'ready' if ready else 'degraded'}"
         f"(v={model_version_id},date={trade_date_max},profile={feature_profile}/{feature_count},src={source})"
@@ -517,8 +527,8 @@ def _build_market_env_summary(meta: JsonDict) -> str:
 def _build_sector_env_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "sector=unknown"
-    sector_node = meta.get("sector_features") if isinstance(meta.get("sector_features"), dict) else {}
-    enabled_effective = bool((sector_node or {}).get("enabled_effective"))
+    sector_node = _as_dict(meta.get("sector_features"))
+    enabled_effective = bool(sector_node.get("enabled_effective"))
     if not enabled_effective:
         return "sector=off"
     ready = bool(meta.get("sector_env_calibration_ready"))
@@ -531,7 +541,7 @@ def _build_sector_env_summary(meta: JsonDict) -> str:
 def _build_fundamental_runtime_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "fund=unknown"
-    node = meta.get("fundamental") if isinstance(meta.get("fundamental"), dict) else {}
+    node = _as_dict(meta.get("fundamental"))
     if not node:
         enabled = bool(meta.get("enable_fundamental"))
         return f"fund(req={1 if enabled else 0},eff={1 if enabled else 0})"
@@ -550,7 +560,7 @@ def _build_fundamental_runtime_summary(meta: JsonDict) -> str:
 def _build_registry_write_gate_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "registry_gate=-"
-    gate = meta.get("registry_write_gate") if isinstance(meta.get("registry_write_gate"), dict) else {}
+    gate = _as_dict(meta.get("registry_write_gate"))
     if not gate:
         return "registry_gate=-"
     allowed = gate.get("allowed")
@@ -576,7 +586,7 @@ def _build_registry_write_gate_summary(meta: JsonDict) -> str:
 def _build_reward_knob_audit_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "reward_audit=-"
-    audit = meta.get("reward_knob_influence_audit") if isinstance(meta.get("reward_knob_influence_audit"), dict) else {}
+    audit = _as_dict(meta.get("reward_knob_influence_audit"))
     if not audit:
         return "reward_audit=-"
     status = str(audit.get("status") or "-").strip() or "-"
@@ -589,7 +599,7 @@ def _build_reward_knob_audit_summary(meta: JsonDict) -> str:
 def _build_observation_fit_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "obs_fit=-"
-    audit = meta.get("role_observation_fit_audit") if isinstance(meta.get("role_observation_fit_audit"), dict) else {}
+    audit = _as_dict(meta.get("role_observation_fit_audit"))
     if not audit:
         return "obs_fit=-"
     status = str(audit.get("status") or "-").strip() or "-"
@@ -602,7 +612,7 @@ def _build_observation_fit_summary(meta: JsonDict) -> str:
 def _build_reward_candidate_pack_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "reward_pack=-"
-    pack = meta.get("reward_candidate_pack_summary") if isinstance(meta.get("reward_candidate_pack_summary"), dict) else {}
+    pack = _as_dict(meta.get("reward_candidate_pack_summary"))
     if not pack:
         return "reward_pack=-"
     pack_id = str(pack.get("pack_id") or "-").strip() or "-"
@@ -631,7 +641,7 @@ def _build_new_standard_precheck_summary(meta: JsonDict) -> str:
 def _build_execution_friction_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "exec=-"
-    summary = meta.get("execution_friction_summary") if isinstance(meta.get("execution_friction_summary"), dict) else {}
+    summary = _as_dict(meta.get("execution_friction_summary"))
     if not summary:
         return "exec=-"
     status = str(summary.get("status") or "-").strip() or "-"
@@ -675,12 +685,11 @@ def _fmt_repeat_stat(summary: JsonDict, *, key: str) -> str:
         return "-"
     planned = summary.get("repeat_runs_planned")
     value = summary.get(key)
-    try:
-        if planned is None or value is None:
-            return "-"
-        return f"{int(value)}/{int(planned)}"
-    except (TypeError, ValueError, OverflowError):
+    planned_int = _coerce_int(planned)
+    value_int = _coerce_int(value)
+    if planned_int is None or value_int is None:
         return "-"
+    return f"{value_int}/{planned_int}"
 
 
 def _extract_trader_row(
@@ -720,7 +729,7 @@ def _extract_trader_row(
     fees = _as_dict(evalm.get("cost_diagnostics"))
     fee_ratio = _as_dict(fees.get("estimated_fees_ratio_of_notional"))
     repeat_search_status = str(repeat_search_diag.get("status") or "-").strip()
-    duplicate_count = int(repeat_search_diag.get("duplicate_signature_count") or 0)
+    duplicate_count = _coerce_int(repeat_search_diag.get("duplicate_signature_count")) or 0
     repeat_search = repeat_search_status if repeat_search_status in {"-", ""} else f"{repeat_search_status}:{duplicate_count}"
 
     return _TraderRow(

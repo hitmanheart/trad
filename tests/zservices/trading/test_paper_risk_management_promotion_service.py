@@ -88,7 +88,9 @@ def test_paper_risk_management_promotion_applies_and_writes_active_overrides(
     assert str(active.get("scope") or "") == "paper_only"
     params = active.get("params")
     assert isinstance(params, dict)
-    assert float(params.get("max_position_size")) == pytest.approx(0.08)
+    max_position_size = params.get("max_position_size")
+    assert isinstance(max_position_size, int | float | str)
+    assert float(max_position_size) == pytest.approx(0.08)
 
 
 def test_paper_risk_management_promotion_requires_manual_ack_before_apply(

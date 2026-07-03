@@ -16,6 +16,7 @@ _ALLOWLISTED_LARGE_TOOLS = {
     "tools/rl_manual_compat_runtime_helpers.py",
     "tools/rl_training_schedule_audit_helpers.py",
     "tools/rl_training_schedule_batch_helpers.py",
+    "tools/run_optuna_research_batch.py",
     "tools/run_optuna_research_once.py",
     "tools/run_raw_intent_vs_formal_long_window_compare.py",
     "tools/run_rl_training_from_schedule.py",

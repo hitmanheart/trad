@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -32,7 +31,7 @@ def test_real_daily_backtest_uses_local_ssot_only(monkeypatch: pytest.MonkeyPatc
     from share.contracts.evaluation_contracts import EvaluationConfig
     from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 
-    pm = cast(Any, PathManager)()
+    pm = PathManager()
     raw = pm.get_data_dir("raw")
     symbol_dir = raw / "stock" / "stock_daily" / "symbol"
     symbol_dir.mkdir(parents=True, exist_ok=True)
@@ -90,7 +89,11 @@ def test_real_daily_backtest_uses_local_ssot_only(monkeypatch: pytest.MonkeyPatc
     # Atomic write to avoid any partial-read edge cases under heavy test load.
     from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
-    AtomicFileWriter.write_csv(df, symbol_dir / "000001.SZ_stock_daily.csv", index=False)
+    AtomicFileWriter.write_csv(
+        df,
+        symbol_dir / "000001.SZ_stock_daily.csv",
+        index=False,
+    )
 
     engine = RealDailyBacktestEngine()
     cfg = EvaluationConfig(

@@ -121,7 +121,8 @@ def load_sector_env_calibration_snapshot(*, last_path: Path | None = None) -> di
             "status": "error",
             "reason": "sector_env_model_last_invalid_payload",
         }
-    calibration = payload.get("calibration") if isinstance(payload.get("calibration"), dict) else {}
+    raw_calibration = payload.get("calibration")
+    calibration = raw_calibration if isinstance(raw_calibration, dict) else {}
     ready = bool(calibration)
     return {
         "ready": bool(ready),
@@ -201,18 +202,23 @@ def _build_heat_signal(series: pd.Series, *, high_thr: float, low_thr: float) ->
     return out
 
 
+def _numeric_series_or_default(df: pd.DataFrame, column: str, *, default: float = 0.0) -> pd.Series:
+    raw = df[column] if column in df.columns else pd.Series(default, index=df.index, dtype=float)
+    return pd.to_numeric(raw, errors="coerce").fillna(default)
+
+
 def _build_heat_trend_phase_code(out: pd.DataFrame) -> pd.Series:
     """S2 shadow-only phase code; no formal trading consumer may depend on it."""
 
     index = out.index
     phase = pd.Series(0.0, index=index, dtype=float)
-    sig3 = pd.to_numeric(out.get("sector_heat_3d_signal"), errors="coerce").fillna(0.0)
-    sig5 = pd.to_numeric(out.get("sector_heat_5d_signal"), errors="coerce").fillna(0.0)
-    sig7 = pd.to_numeric(out.get("sector_heat_7d_signal"), errors="coerce").fillna(0.0)
-    sig10 = pd.to_numeric(out.get("sector_heat_10d_signal"), errors="coerce").fillna(0.0)
-    sig20 = pd.to_numeric(out.get("sector_heat_20d_signal"), errors="coerce").fillna(0.0)
-    persist20 = pd.to_numeric(out.get("sector_heat_persistence_20d"), errors="coerce").fillna(0.0)
-    breadth = pd.to_numeric(out.get("sector_breadth_ratio"), errors="coerce").fillna(0.0)
+    sig3 = _numeric_series_or_default(out, "sector_heat_3d_signal")
+    sig5 = _numeric_series_or_default(out, "sector_heat_5d_signal")
+    sig7 = _numeric_series_or_default(out, "sector_heat_7d_signal")
+    sig10 = _numeric_series_or_default(out, "sector_heat_10d_signal")
+    sig20 = _numeric_series_or_default(out, "sector_heat_20d_signal")
+    persist20 = _numeric_series_or_default(out, "sector_heat_persistence_20d")
+    breadth = _numeric_series_or_default(out, "sector_breadth_ratio")
     breadth_ref = breadth.rolling(window=3, min_periods=1).mean()
 
     start = (sig3 > 0.0) & (sig5 > 0.0) & (sig10 <= 0.0)
@@ -235,7 +241,8 @@ def _build_sector_summary_frame(
     industry_moneyflow_df: pd.DataFrame | None,
     concept_moneyflow_df: pd.DataFrame | None,
 ) -> pd.DataFrame:
-    calibration = dict(load_sector_env_calibration_snapshot().get("calibration") or {})
+    raw_calibration = load_sector_env_calibration_snapshot().get("calibration")
+    calibration = raw_calibration if isinstance(raw_calibration, dict) else {}
     high_thr = float(calibration.get("heat_strength_high", 0.2) or 0.2)
     low_thr = float(calibration.get("heat_strength_low", -0.2) or -0.2)
     if not isinstance(daily_df, pd.DataFrame) or daily_df.empty:
@@ -884,11 +891,15 @@ class SectorFeatureProvider:
             # Best-effort: try convert index to datetime.
             try:
                 df0 = stock_df.copy()
-                df0.index = pd.to_datetime(df0.index, errors="coerce")
-                df0 = df0[~df0.index.isna()]
+                converted_index = pd.DatetimeIndex(pd.to_datetime(df0.index, errors="coerce"))
+                df0.index = converted_index
+                valid_index_mask = [not bool(is_missing) for is_missing in converted_index.isna()]
+                df0 = df0.loc[valid_index_mask]
                 stock_df = df0
             except (TypeError, ValueError, AttributeError):
                 return stock_df
+        if not isinstance(stock_df.index, pd.DatetimeIndex):
+            return stock_df
 
         orig_index = stock_df.index
         start = stock_df.index.min()
@@ -925,11 +936,14 @@ class SectorFeatureProvider:
             return df
 
         # Align on date-only index to avoid time-of-day mismatch.
-        df_idx = df.index.normalize()
+        df_index = df.index
+        if not isinstance(df_index, pd.DatetimeIndex):
+            return stock_df
+        df_idx = df_index.normalize()
         df = df.copy()
         df.index = df_idx
         feat2 = feat.copy()
-        feat2.index = pd.to_datetime(feat2.index, errors="coerce").normalize()
+        feat2.index = pd.DatetimeIndex(pd.to_datetime(feat2.index, errors="coerce")).normalize()
         cols = [
             "sector_pct_change",
             "sector_turnover_rate",

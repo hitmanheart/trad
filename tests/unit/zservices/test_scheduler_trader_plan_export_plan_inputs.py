@@ -14,7 +14,13 @@ from typing import Any
 
 
 class _LoggerStub:
-    def info(self, *args: object, **kwargs: object) -> None:
+    def info(self, msg: str, *args: object, **kwargs: object) -> None:
+        return None
+
+    def warning(self, msg: str, *args: object, **kwargs: object) -> None:
+        return None
+
+    def error(self, msg: str, *args: object, **kwargs: object) -> None:
         return None
 
 
@@ -31,17 +37,18 @@ def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path: Pat
         *,
         as_of_date: str,
         trader_types: list[str] | None,
-        account_config: dict[str, Any],
-        output_dir: str | None,
-        plan_inputs: dict[str, Any],
+        account_config: object | None,
+        output_dir: str,
+        plan_inputs: dict[str, Any] | None,
         prefer_governed_output: bool,
     ) -> None:
         _ = (account_config, output_dir, prefer_governed_output)
+        resolved_plan_inputs = plan_inputs or {}
         calls.append(
             {
                 "as_of_date": as_of_date,
                 "trader_types": list(trader_types) if isinstance(trader_types, list) else None,
-                "plan_inputs": json.loads(json.dumps(plan_inputs, ensure_ascii=False)),
+                "plan_inputs": json.loads(json.dumps(resolved_plan_inputs, ensure_ascii=False)),
             }
         )
         if trader_types is None:
@@ -64,7 +71,7 @@ def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path: Pat
         else:
             trader_type = str(trader_types[0])
             (tmp_path / f"trading_plan_{trader_type}.json").write_text(
-                json.dumps({"plan_inputs": plan_inputs}, ensure_ascii=False),
+                json.dumps({"plan_inputs": resolved_plan_inputs}, ensure_ascii=False),
                 encoding="utf-8",
             )
 
@@ -99,7 +106,7 @@ def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path: Pat
     assert str(tmp_path / "trading_plan_trend.json") in plan_files
 
 
-def test_load_default_plan_inputs_payload_accepts_default_alias_when_final_missing(tmp_path: Path) -> None:
+def test_load_default_plan_inputs_payload_ignores_retired_default_alias_when_final_missing(tmp_path: Path) -> None:
     from zservices.jobs.data_update_scheduler import scheduler_trader_plan_export as m
 
     payload = {
@@ -121,9 +128,4 @@ def test_load_default_plan_inputs_payload_accepts_default_alias_when_final_missi
 
     out = m._load_default_plan_inputs_payload(str(tmp_path))
 
-    assert isinstance(out, dict)
-    portfolio_context = _as_dict(out.get("portfolio_context"))
-    snapshot = _as_dict(portfolio_context.get("seat_state_snapshot"))
-    seats = _as_dict(snapshot.get("seats"))
-    stable_seat = _as_dict(seats.get("stable"))
-    assert float(stable_seat.get("approved_buying_power") or 0.0) == 8000.0
+    assert out is None

@@ -362,7 +362,7 @@ class TushareDownloadHandler:
                     f"download_period_snapshot failed: {data_type.value}/{period_yyyymmdd} batch={(i // batch_size) + 1}: {last_err}"
                 ) from last_err
 
-        return pd.concat(parts, ignore_index=True, copy=False) if parts else pd.DataFrame()
+        return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
 
     @staticmethod
     def _wait_loader_rate_limit(wait) -> None:
@@ -442,7 +442,7 @@ class TushareDownloadHandler:
                 )
                 if isinstance(df_one, pd.DataFrame) and not df_one.empty:
                     parts.append(df_one)
-            df = pd.concat(parts, ignore_index=True, copy=False) if parts else None
+            df = pd.concat(parts, ignore_index=True) if parts else None
         elif data_type == DataType.FUND_DATA:
             df = self._call_rate_limited(
                 api_name="moneyflow",
@@ -845,4 +845,4 @@ class TushareDownloadHandler:
 
         if not parts:
             return None
-        return pd.concat(parts, ignore_index=True, copy=False)
+        return pd.concat(parts, ignore_index=True)

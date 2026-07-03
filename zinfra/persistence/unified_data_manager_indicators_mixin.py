@@ -13,6 +13,7 @@
 4. 数据预处理和验证
 """
 
+import logging
 import os
 from datetime import datetime
 from pathlib import Path
@@ -34,10 +35,16 @@ def _normalize_date_arg(value: str | datetime | None) -> str | None:
     return value
 
 
+def _series_from_indicator_result(value: object, index: pd.Index) -> pd.Series:
+    if isinstance(value, pd.Series):
+        return value
+    return pd.Series(value, index=index)
+
+
 class UnifiedDataManagerIndicatorsMixin:
     # Type-only contract for mixin composition (avoid mypy attr-defined noise).
-    logger: Any
-    base_path: Path
+    logger: logging.Logger
+    base_path: str
 
     if TYPE_CHECKING:
         def load_stock_data(
@@ -47,6 +54,8 @@ class UnifiedDataManagerIndicatorsMixin:
             end_date: str | None = ...,
             frequency: str = ...,
             source: str | None = ...,
+            with_indicators: bool = ...,
+            indicator_configs: list[dict[str, Any]] | None = ...,
             use_cache: bool = ...,
             force_refresh: bool = ...,
             **kwargs: object,
@@ -57,15 +66,14 @@ class UnifiedDataManagerIndicatorsMixin:
             symbol: str,
             start_date: str | None = ...,
             end_date: str | None = ...,
-            frequency: str = ...,
-            source: str | None = ...,
+            with_indicators: bool = ...,
+            indicator_configs: list[dict[str, Any]] | None = ...,
             use_cache: bool = ...,
             force_refresh: bool = ...,
-            **kwargs: object,
         ) -> pd.DataFrame | None: ...
 
-        def _ensure_series(self, value: object) -> pd.Series: ...
-        def _get_indicator_calculator(self) -> object: ...
+        def _ensure_series(self, data: pd.DataFrame | pd.Series, column: str = ...) -> pd.Series: ...
+        def _get_indicator_calculator(self) -> IIndicatorCalculator | None: ...
 
     def get_stock_data(
         self,
@@ -310,11 +318,17 @@ class UnifiedDataManagerIndicatorsMixin:
         calculator = self._get_indicator_calculator()
         try:
             if calculator and hasattr(calculator, "calculate_sma"):
-                return calculator.calculate_sma(series, window=period)
+                return _series_from_indicator_result(
+                    calculator.calculate_sma(series, period=period),
+                    series.index,
+                )
         except TypeError:
             # 兼容 span/period 不同参数名
             return (
-                calculator.calculate_sma(series, period=period)
+                _series_from_indicator_result(
+                    calculator.calculate_sma(series, period=period),
+                    series.index,
+                )
                 if calculator
                 else pd.Series(dtype=float, index=series.index)
             )
@@ -330,10 +344,16 @@ class UnifiedDataManagerIndicatorsMixin:
         calculator = self._get_indicator_calculator()
         try:
             if calculator and hasattr(calculator, "calculate_ema"):
-                return calculator.calculate_ema(series, span=period)
+                return _series_from_indicator_result(
+                    calculator.calculate_ema(series, period=period),
+                    series.index,
+                )
         except TypeError:
             return (
-                calculator.calculate_ema(series, period=period)
+                _series_from_indicator_result(
+                    calculator.calculate_ema(series, period=period),
+                    series.index,
+                )
                 if calculator
                 else pd.Series(dtype=float, index=series.index)
             )
@@ -353,7 +373,10 @@ class UnifiedDataManagerIndicatorsMixin:
         calculator = self._get_indicator_calculator()
         try:
             if calculator and hasattr(calculator, "calculate_rsi"):
-                return calculator.calculate_rsi(series, period=period)
+                return _series_from_indicator_result(
+                    calculator.calculate_rsi(series, period=period),
+                    series.index,
+                )
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error("RSI 计算失败: %s", e)
         # 简单回退实现

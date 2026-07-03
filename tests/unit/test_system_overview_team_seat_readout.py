@@ -6,11 +6,39 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
 from zui.pages.system_overview_page import _extract_team_seat_readout_from_offline_eval
+
+
+def _required_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    narrowed: dict[str, object] = {}
+    for key, nested_value in value.items():
+        assert isinstance(key, str)
+        narrowed[key] = nested_value
+    return narrowed
+
+
+def _required_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_required_dict(item) for item in value]
+
+
+def _required_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
+
+
+def _readout_dict(source: Mapping[str, object], key: str) -> dict[str, object]:
+    return _required_dict(source.get(key))
+
+
+def _readout_rows(source: Mapping[str, object], key: str) -> list[dict[str, object]]:
+    return _required_rows(source.get(key))
 
 
 def test_extract_team_seat_readout_from_offline_eval() -> None:
@@ -213,67 +241,69 @@ def test_extract_team_seat_readout_from_offline_eval() -> None:
 
     out = _extract_team_seat_readout_from_offline_eval(payload)
     assert isinstance(out, dict)
-    assert out.get("window_end") == "2026-03-07"
-    assert out.get("generated_at") == "2026-03-08T15:00:00Z"
-    assert out.get("same_symbol_count") == 2
-    assert out.get("crowded_industry_count") == 1
-    assert out.get("limited_count") == 1
-    assert out.get("frozen_count") == 1
-    assert out.get("limited_preview") == ["趋势席位（受限）"]
-    assert out.get("frozen_preview") == ["探索席位（冻结）"]
-    assert out.get("legacy_unassigned_symbol_count") == 3
-    assert out.get("evidence_status_line") == "席位账本=缺失；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
-    rows = out.get("trader_feedback_rows") if isinstance(out.get("trader_feedback_rows"), list) else []
+    readout = _required_dict(out)
+    assert readout.get("window_end") == "2026-03-07"
+    assert readout.get("generated_at") == "2026-03-08T15:00:00Z"
+    assert readout.get("same_symbol_count") == 2
+    assert readout.get("crowded_industry_count") == 1
+    assert readout.get("limited_count") == 1
+    assert readout.get("frozen_count") == 1
+    assert readout.get("limited_preview") == ["趋势席位（受限）"]
+    assert readout.get("frozen_preview") == ["探索席位（冻结）"]
+    assert readout.get("legacy_unassigned_symbol_count") == 3
+    assert readout.get("evidence_status_line") == "席位账本=缺失；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
+    rows = _readout_rows(readout, "trader_feedback_rows")
     assert rows[0]["trader"] == "稳健席位"
     assert rows[0]["status"] == "正常"
     assert rows[1]["trader"] == "趋势席位"
     assert rows[1]["constraints"] == "行业过于集中"
-    action_rows = out.get("seat_state_action_rows") if isinstance(out.get("seat_state_action_rows"), list) else []
+    action_rows = _readout_rows(readout, "seat_state_action_rows")
     assert action_rows[0]["trader"] == "稳健席位"
     assert action_rows[0]["headline"] == "席位限制阻断新买入 2 次"
     assert "保留现金均值=30.0%" in str(action_rows[0].get("summary_line") or "")
-    seat_rows = out.get("seat_state_snapshot_rows") if isinstance(out.get("seat_state_snapshot_rows"), list) else []
+    seat_rows = _readout_rows(readout, "seat_state_snapshot_rows")
     assert seat_rows[0]["trader"] == "稳健席位"
     assert seat_rows[0]["approved_buying_power"] == "5,000.00"
-    assert out.get("seat_state_snapshot_summary_line") == "as_of=2026-03-07；seat_count=4；budget=team_seat_budget_v1"
-    explicit_sell_summary = out.get("explicit_sell_summary") if isinstance(out.get("explicit_sell_summary"), dict) else {}
+    assert readout.get("seat_state_snapshot_summary_line") == "as_of=2026-03-07；seat_count=4；budget=team_seat_budget_v1"
+    explicit_sell_summary = _readout_dict(readout, "explicit_sell_summary")
     assert explicit_sell_summary.get("sell_signal_count") == 2
     assert explicit_sell_summary.get("sell_order_count") == 1
     assert explicit_sell_summary.get("explicit_sell_bypass_count") == 1
     assert explicit_sell_summary.get("execution_reason_code") == "sell_only"
     assert explicit_sell_summary.get("execution_reason_human") == "存在显式卖出信号，但今天只有部分真正落成卖单"
-    reduce_summary = out.get("reduce_summary") if isinstance(out.get("reduce_summary"), dict) else {}
+    reduce_summary = _readout_dict(readout, "reduce_summary")
     assert reduce_summary.get("reduce_signal_count") == 1
     assert reduce_summary.get("reduce_order_count") == 0
     assert reduce_summary.get("missing_reduce_order_count") == 1
     assert reduce_summary.get("target_positions_preview") == [{"symbol": "000001.SZ", "target_position": 0.03}]
     assert reduce_summary.get("execution_reason_code") == "no_orders"
     assert reduce_summary.get("execution_reason_human") == "当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
-    order_scope = out.get("order_policy_scope_summary") if isinstance(out.get("order_policy_scope_summary"), dict) else {}
-    assert int(order_scope.get("seat_count") or 0) == 1
-    assert int(order_scope.get("global_count") or 0) == 2
-    assert int((order_scope.get("override_reason_counts") or {}).get("industry_crowding") or 0) == 2
-    assert int((order_scope.get("override_reason_counts_human") or {}).get("行业过于集中") or 0) == 2
+    order_scope = _readout_dict(readout, "order_policy_scope_summary")
+    assert _required_int(order_scope.get("seat_count")) == 1
+    assert _required_int(order_scope.get("global_count")) == 2
+    assert _required_int(_required_dict(order_scope.get("override_reason_counts")).get("industry_crowding")) == 2
+    assert _required_int(_required_dict(order_scope.get("override_reason_counts_human")).get("行业过于集中")) == 2
     assert str(order_scope.get("override_reason_summary_line") or "") == "行业过于集中=2"
-    learned = out.get("learned_fields_verify_readout") if isinstance(out.get("learned_fields_verify_readout"), dict) else {}
+    learned = _readout_dict(readout, "learned_fields_verify_readout")
     assert learned.get("headline") == "部分 trader 已观察到卖出路径，团队验收仍未完成"
     assert "snapshot偏保守=1" in str(learned.get("summary_line") or "")
     assert "桶位贴边=1" in str(learned.get("summary_line") or "")
     assert "完全不会卖" in str(learned.get("note") or "")
     assert "疑似桶位贴边的 trader=stable" in str(learned.get("note") or "")
-    assert "卖出执行=2.0笔" in str((learned.get("rows") or [])[0].get("note") or "")
-    phase25 = out.get("phase25_verify_readout") if isinstance(out.get("phase25_verify_readout"), dict) else {}
+    learned_rows = _readout_rows(learned, "rows")
+    assert "卖出执行=2.0笔" in str(learned_rows[0].get("note") or "")
+    phase25 = _readout_dict(readout, "phase25_verify_readout")
     assert phase25.get("headline") == "P2.5 当前已有学习证据，但赚钱性仍未证明不回退"
     assert phase25.get("claim_boundary") == "当前不能宣称 RL 已在业务上证明更赚钱"
     assert phase25.get("next_focus") == "继续补 preferred horizon 下的收益对照"
     assert "跑赢基准=1/2" in str(phase25.get("summary_line") or "")
     assert "领先指标=探索席位 sharpe=1.25 win_rate=60.0% profit_factor=1.70" in str(phase25.get("summary_line") or "")
-    phase25_rows = phase25.get("rows") if isinstance(phase25.get("rows"), list) else []
+    phase25_rows = _readout_rows(phase25, "rows")
     assert phase25_rows[0]["trader"] == "稳健席位"
     assert phase25_rows[1]["trader"] == "探索席位"
     assert "动作桶=5档（stable_b5_default）" in str(phase25_rows[0]["note"] or "")
     assert "delta=5.0%" in str(phase25_rows[1]["note"] or "")
-    assert out.get("top_constraints") == [
+    assert readout.get("top_constraints") == [
         {"reason": "行业过于集中", "seat_count": 2},
         {"reason": "同一只股票被多个席位同时盯上", "seat_count": 1},
     ]
@@ -319,7 +349,8 @@ def test_extract_team_seat_readout_from_offline_eval_keeps_prefilled_override_su
 
     out = _extract_team_seat_readout_from_offline_eval(payload)
     assert isinstance(out, dict)
-    order_scope = out.get("order_policy_scope_summary") if isinstance(out.get("order_policy_scope_summary"), dict) else {}
+    readout = _required_dict(out)
+    order_scope = _readout_dict(readout, "order_policy_scope_summary")
     assert str(order_scope.get("override_reason_summary_line") or "") == "行业过于集中=1"
 
 
@@ -363,7 +394,8 @@ def test_extract_team_seat_readout_from_offline_eval_keeps_shared_reduce_rows_fo
 
     out = _extract_team_seat_readout_from_offline_eval(payload)
     assert isinstance(out, dict)
-    rows = out.get("seat_state_action_rows") if isinstance(out.get("seat_state_action_rows"), list) else []
+    readout = _required_dict(out)
+    rows = _readout_rows(readout, "seat_state_action_rows")
     assert len(rows) == 1
     assert rows[0]["trader"] == expected_label
     assert rows[0]["headline"] == "已出现最小减仓判断 1 次"
@@ -400,14 +432,15 @@ def test_extract_team_seat_readout_from_offline_eval_surfaces_limited_buy_row() 
     }
     out = _extract_team_seat_readout_from_offline_eval(payload)
     assert isinstance(out, dict)
-    rows = out.get("seat_state_action_rows") if isinstance(out.get("seat_state_action_rows"), list) else []
+    readout = _required_dict(out)
+    rows = _readout_rows(readout, "seat_state_action_rows")
     assert len(rows) == 1
     assert rows[0]["trader"] == "趋势席位"
     assert rows[0]["headline"] == "席位限制缩买 2 次"
     assert "缩买=2" in str(rows[0].get("summary_line") or "")
 
 
-def test_extract_team_seat_readout_from_offline_eval_surfaces_held_add_row(tmp_path: Path, monkeypatch) -> None:
+def test_extract_team_seat_readout_from_offline_eval_surfaces_held_add_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zui.pages.system_overview_page import _extract_team_seat_readout_from_offline_eval
 
     payload = {
@@ -448,25 +481,27 @@ def test_extract_team_seat_readout_from_offline_eval_surfaces_held_add_row(tmp_p
     }
 
     out = _extract_team_seat_readout_from_offline_eval(payload)
-    rows = out.get("seat_state_action_rows") if isinstance(out.get("seat_state_action_rows"), list) else []
+    assert isinstance(out, dict)
+    readout = _required_dict(out)
+    rows = _readout_rows(readout, "seat_state_action_rows")
     assert rows[0]["headline"] == "已出现已持仓后保守加仓 1 次"
     assert "持仓保守加仓=1" in str(rows[0].get("summary_line") or "")
     assert "held原因=保守加仓1次" in str(rows[0].get("summary_line") or "")
     assert "结构化样例=000001.SZ 保守加仓" in str(rows[0].get("note") or "")
-    evidence_rows = out.get("seat_state_action_evidence_rows") if isinstance(out.get("seat_state_action_evidence_rows"), list) else []
+    evidence_rows = _readout_rows(readout, "seat_state_action_evidence_rows")
     assert evidence_rows[0]["席位"] == "稳健席位"
     assert evidence_rows[0]["标的"] == "000001.SZ"
     assert evidence_rows[0]["动作原因"] == "保守加仓"
     assert evidence_rows[0]["当前仓位"] == "9.0%"
     assert evidence_rows[0]["目标仓位"] == "12.0%"
-    comparison_rows = out.get("seat_state_action_comparison_rows") if isinstance(out.get("seat_state_action_comparison_rows"), list) else []
+    comparison_rows = _readout_rows(readout, "seat_state_action_comparison_rows")
     assert comparison_rows[0]["席位"] == "稳健席位"
     assert comparison_rows[0]["主动作"] == "保守加仓"
     assert comparison_rows[0]["动作摘要"] == "已出现已持仓后保守加仓 1 次"
     assert comparison_rows[0]["异常提示"] == "高仓位仍想加仓；趋势偏弱仍想加仓；预算已接近用尽"
-    assert out.get("seat_state_action_comparison_summary_line") == "4席位 held 对比：稳健席位=保守加仓"
-    assert out.get("seat_state_action_alert_summary_line") == "重点盯盘：稳健席位=高仓位仍想加仓；趋势偏弱仍想加仓；预算已接近用尽"
-    assert out.get("held_add_summary_line") == "本轮已观察到持仓后保守加仓：稳健席位 1 次"
+    assert readout.get("seat_state_action_comparison_summary_line") == "4席位 held 对比：稳健席位=保守加仓"
+    assert readout.get("seat_state_action_alert_summary_line") == "重点盯盘：稳健席位=高仓位仍想加仓；趋势偏弱仍想加仓；预算已接近用尽"
+    assert readout.get("held_add_summary_line") == "本轮已观察到持仓后保守加仓：稳健席位 1 次"
 
 
 
@@ -514,7 +549,8 @@ def test_extract_team_seat_readout_from_offline_eval_surfaces_explorer_exit_row(
 
     out = _extract_team_seat_readout_from_offline_eval(payload)
     assert isinstance(out, dict)
-    rows = out.get("seat_state_action_rows") if isinstance(out.get("seat_state_action_rows"), list) else []
+    readout = _required_dict(out)
+    rows = _readout_rows(readout, "seat_state_action_rows")
     assert len(rows) == 1
     assert rows[0]["trader"] == "探索席位"
     assert rows[0]["headline"] == "已出现最小卖出信号 1 只"
@@ -572,9 +608,10 @@ def test_extract_team_seat_readout_from_offline_eval_surfaces_explorer_c2_pass_p
 
     out = _extract_team_seat_readout_from_offline_eval(payload)
     assert isinstance(out, dict)
-    phase25 = out.get("phase25_verify_readout") if isinstance(out.get("phase25_verify_readout"), dict) else {}
+    readout = _required_dict(out)
+    phase25 = _readout_dict(readout, "phase25_verify_readout")
     assert phase25.get("headline") == "P2.5 当前已有学习证据，但赚钱性仍未证明不回退"
-    rows = phase25.get("rows") if isinstance(phase25.get("rows"), list) else []
+    rows = _readout_rows(phase25, "rows")
     assert rows[0]["trader"] == "探索席位"
     assert rows[0]["headline"] == "探索席位 在 60 交易日窗口内暂时跑赢 equal_weight"
     assert "C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%" in str(rows[0].get("note") or "")
@@ -633,9 +670,10 @@ def test_extract_team_seat_readout_from_offline_eval_surfaces_explorer_fail_phas
 
     out = _extract_team_seat_readout_from_offline_eval(payload)
     assert isinstance(out, dict)
-    phase25 = out.get("phase25_verify_readout") if isinstance(out.get("phase25_verify_readout"), dict) else {}
+    readout = _required_dict(out)
+    phase25 = _readout_dict(readout, "phase25_verify_readout")
     assert phase25.get("headline") == "P2.5 验收当前先卡在本地数据覆盖"
-    rows = phase25.get("rows") if isinstance(phase25.get("rows"), list) else []
+    rows = _readout_rows(phase25, "rows")
     assert rows[0]["trader"] == "探索席位"
     assert rows[0]["headline"] == "探索席位 当前先卡在本地数据覆盖，当前不建议补 held_add"
     assert "计划覆盖=100.0%" in str(rows[0].get("note") or "")
@@ -692,8 +730,10 @@ def test_extract_team_seat_readout_from_offline_eval_surfaces_explorer_c2_defer_
     }
 
     out = _extract_team_seat_readout_from_offline_eval(payload)
-    phase25 = out.get("phase25_verify_readout") if isinstance(out.get("phase25_verify_readout"), dict) else {}
-    rows = phase25.get("rows") if isinstance(phase25.get("rows"), list) else []
+    assert isinstance(out, dict)
+    readout = _required_dict(out)
+    phase25 = _readout_dict(readout, "phase25_verify_readout")
+    rows = _readout_rows(phase25, "rows")
     assert rows[0]["trader"] == "探索席位"
     assert "C2对照=实验对照未齐：缺收益/回撤/换手完整对照" in str(rows[0].get("note") or "")
     assert "C2结论=当前可继续观察，不建议立即补 held_add" in str(rows[0].get("note") or "")
@@ -749,11 +789,12 @@ def test_extract_team_seat_readout_from_offline_eval_fail_closes_missing_phase25
 
     out = _extract_team_seat_readout_from_offline_eval(payload)
     assert isinstance(out, dict)
-    phase25 = out.get("phase25_verify_readout") if isinstance(out.get("phase25_verify_readout"), dict) else {}
+    readout = _required_dict(out)
+    phase25 = _readout_dict(readout, "phase25_verify_readout")
     assert phase25.get("headline") == "P2.5 证据不足，当前仅供人工复核"
     assert phase25.get("claim_boundary") == "当前缺少完整业务结论字段，不能宣称已证明更赚钱"
     assert phase25.get("next_focus") == "先补齐 headline / claim_boundary / next_focus 后，再继续业务验收"
     assert "结论字段缺失=headline/claim_boundary/next_focus" in str(phase25.get("summary_line") or "")
-    rows = phase25.get("rows") if isinstance(phase25.get("rows"), list) else []
+    rows = _readout_rows(phase25, "rows")
     assert rows[0]["headline"] == "探索席位 指标摘要缺失，当前仅供人工复核"
     assert rows[0]["note"] == "指标摘要缺失，仅供人工复核"

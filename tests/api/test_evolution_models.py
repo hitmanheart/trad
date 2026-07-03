@@ -18,14 +18,12 @@ class TestStrategyModel:
 
     def test_strategy_creation_valid(self) -> None:
         """测试有效策略创建"""
-        strategy_data = {
-            "strategy_id": "strategy_001",
-            "code": "def my_strategy(): return True",
-            "fitness": 0.85,
-            "metrics": {"return": 0.12, "sharpe": 1.5},
-        }
-
-        strategy = Strategy(**strategy_data)
+        strategy = Strategy(
+            strategy_id="strategy_001",
+            code="def my_strategy(): return True",
+            fitness=0.85,
+            metrics={"return": 0.12, "sharpe": 1.5},
+        )
 
         assert strategy.strategy_id == "strategy_001"
         assert strategy.code == "def my_strategy(): return True"
@@ -36,7 +34,7 @@ class TestStrategyModel:
         """测试策略必需字段验证"""
         # 缺少必需字段应该抛出ValidationError
         with pytest.raises(ValidationError) as exc_info:
-            Strategy()
+            Strategy.model_validate({})
 
         errors = exc_info.value.errors()
         required_fields = {"strategy_id", "code", "fitness", "metrics"}
@@ -54,7 +52,7 @@ class TestStrategyModel:
         }
 
         with pytest.raises(ValidationError) as exc_info:
-            Strategy(**strategy_data)
+            Strategy.model_validate(strategy_data)
 
         errors = exc_info.value.errors()
         fitness_error = next((e for e in errors if e["loc"][0] == "fitness"), None)
@@ -86,14 +84,12 @@ class TestGenerationModel:
             Strategy(strategy_id="s2", code="def s2(): pass", fitness=0.9, metrics={}),
         ]
 
-        generation_data = {
-            "generation_id": "gen_001",
-            "run_id": "run_001",
-            "generation_number": 1,
-            "strategies": strategies,
-        }
-
-        generation = Generation(**generation_data)
+        generation = Generation(
+            generation_id="gen_001",
+            run_id="run_001",
+            generation_number=1,
+            strategies=strategies,
+        )
 
         assert generation.generation_id == "gen_001"
         assert generation.run_id == "run_001"
@@ -103,7 +99,7 @@ class TestGenerationModel:
     def test_generation_required_fields(self) -> None:
         """测试代数必需字段验证"""
         with pytest.raises(ValidationError) as exc_info:
-            Generation()
+            Generation.model_validate({})
 
         errors = exc_info.value.errors()
         required_fields = {"generation_id", "run_id", "generation_number", "strategies"}
@@ -121,7 +117,7 @@ class TestGenerationModel:
         }
 
         with pytest.raises(ValidationError) as exc_info:
-            Generation(**generation_data)
+            Generation.model_validate(generation_data)
 
         errors = exc_info.value.errors()
         number_error = next((e for e in errors if e["loc"][0] == "generation_number"), None)
@@ -143,7 +139,7 @@ class TestGenerationModel:
         }
 
         with pytest.raises(ValidationError):
-            Generation(**generation_data)
+            Generation.model_validate(generation_data)
 
 
 class TestEvolutionRunModel:
@@ -154,15 +150,13 @@ class TestEvolutionRunModel:
         start_time = datetime(2024, 1, 1, 10, 0, 0)
         end_time = datetime(2024, 1, 1, 11, 0, 0)
 
-        run_data = {
-            "run_id": "run_001",
-            "start_time": start_time,
-            "end_time": end_time,
-            "status": "completed",
-            "generations": [],
-        }
-
-        evolution_run = EvolutionRun(**run_data)
+        evolution_run = EvolutionRun(
+            run_id="run_001",
+            start_time=start_time,
+            end_time=end_time,
+            status="completed",
+            generations=[],
+        )
 
         assert evolution_run.run_id == "run_001"
         assert evolution_run.start_time == start_time
@@ -173,7 +167,7 @@ class TestEvolutionRunModel:
     def test_evolution_run_required_fields(self) -> None:
         """测试进化运行必需字段验证"""
         with pytest.raises(ValidationError) as exc_info:
-            EvolutionRun()
+            EvolutionRun.model_validate({})
 
         errors = exc_info.value.errors()
         required_fields = {"run_id", "start_time"}
@@ -183,9 +177,12 @@ class TestEvolutionRunModel:
 
     def test_evolution_run_optional_fields(self) -> None:
         """测试进化运行可选字段"""
-        run_data = {"run_id": "run_001", "start_time": datetime.now()}
-
-        evolution_run = EvolutionRun(**run_data)
+        evolution_run = EvolutionRun(
+            run_id="run_001",
+            start_time=datetime.now(),
+            end_time=None,
+            status="completed",
+        )
 
         # 可选字段应该有默认值
         assert evolution_run.end_time is None
@@ -200,7 +197,7 @@ class TestEvolutionRunModel:
         }
 
         with pytest.raises(ValidationError) as exc_info:
-            EvolutionRun(**run_data)
+            EvolutionRun.model_validate(run_data)
 
         errors = exc_info.value.errors()
         datetime_error = next((e for e in errors if e["loc"][0] == "start_time"), None)
@@ -217,9 +214,13 @@ class TestEvolutionRunModel:
             strategies=[strategy],
         )
 
-        run_data = {"run_id": "run_001", "start_time": datetime.now(), "generations": [generation]}
-
-        evolution_run = EvolutionRun(**run_data)
+        evolution_run = EvolutionRun(
+            run_id="run_001",
+            start_time=datetime.now(),
+            end_time=None,
+            status="completed",
+            generations=[generation],
+        )
 
         assert len(evolution_run.generations) == 1
         assert evolution_run.generations[0].generation_id == "gen_001"

@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Protocol, cast
 
 from zinfra.logging import get_logger
 
@@ -44,6 +44,33 @@ TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+class _TradingPlanOfflineEvalHost(Protocol):
+    def _try_record_offline_eval_to_evolution_monitor(
+        self,
+        *,
+        trace_id: str,
+        offline_eval_last_path: object,
+        preferred_horizon: int,
+    ) -> dict[str, object]: ...
+
+    def create_task(
+        self,
+        task_type: DataUpdateTaskType,
+        *,
+        priority: TaskPriority,
+        metadata: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> str: ...
+
+
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def _maybe_backfill_recent_trader_plans_for_offline_eval(
@@ -85,9 +112,12 @@ def _maybe_backfill_recent_trader_plans_for_offline_eval(
         horizon_trading_days = int(metadata.get("plan_backfill_horizon_trading_days", 60) or 60)
         plan_root = str(metadata.get("plan_root") or "reports/trader_plans")
         snapshot_root = str(metadata.get("snapshot_root") or "runtime_data/stock_selection_history")
+        account_snapshot_root = metadata.get("account_snapshot_root")
         result = backfill_missing_trader_plans(
             plan_root=plan_root,
             snapshot_root=snapshot_root,
+            account_snapshot_root=str(account_snapshot_root) if account_snapshot_root is not None else None,
+            start_date=None,
             end_date=window_end,
             horizon_trading_days=horizon_trading_days,
             trader_types=trader_types,
@@ -145,7 +175,7 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
             scene_type="official_offline_eval_latest",
             write=True,
         )
-        artifacts = profit_path.get("artifacts") if isinstance(profit_path.get("artifacts"), dict) else {}
+        artifacts = _dict_or_empty(profit_path.get("artifacts"))
         item = {
             "generated": True,
             "status": str(profit_path.get("status") or ""),
@@ -170,14 +200,11 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
         )
 
         rootcause = generate_fix_jiaqiang_stage1_rootcause_report(write=True)
-        artifacts = rootcause.get("artifacts") if isinstance(rootcause.get("artifacts"), dict) else {}
-        homogeneity = rootcause.get("homogeneity_section") if isinstance(rootcause.get("homogeneity_section"), dict) else {}
-        readiness = (
-            homogeneity.get("trader_style_divergence_review_readiness")
-            if isinstance(homogeneity.get("trader_style_divergence_review_readiness"), dict)
-            else {}
-        )
-        stage2_split = rootcause.get("stage2_split") if isinstance(rootcause.get("stage2_split"), dict) else {}
+        artifacts = _dict_or_empty(rootcause.get("artifacts"))
+        homogeneity = _dict_or_empty(rootcause.get("homogeneity_section"))
+        readiness = _dict_or_empty(homogeneity.get("trader_style_divergence_review_readiness"))
+        stage2_split = _dict_or_empty(rootcause.get("stage2_split"))
+        rl_closure_readiness = _dict_or_empty(rootcause.get("rl_closure_readiness"))
         item = {
             "generated": True,
             "status": str(rootcause.get("status") or ""),
@@ -187,11 +214,7 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
             "stage2_split_decision": str(stage2_split.get("decision") or ""),
             "trader_style_divergence_readiness": str(readiness.get("status") or ""),
             "official_latest_symbol_count_total": int(readiness.get("official_latest_symbol_count_total") or 0),
-            "rl_closure_readiness_status": str(
-                ((rootcause.get("rl_closure_readiness") or {}).get("status"))
-                if isinstance(rootcause.get("rl_closure_readiness"), dict)
-                else ""
-            ),
+            "rl_closure_readiness_status": str(rl_closure_readiness.get("status") or ""),
         }
         task.metadata["fix_jiaqiang_stage1_rootcause"] = item
         summary["items"]["fix_jiaqiang_stage1_rootcause"] = item
@@ -209,7 +232,7 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
             "status": str(manifest.get("status") or ""),
             "as_of_date": str(manifest.get("as_of_date") or ""),
             "output_path": "runtime_data/context_hub/manifest/context_hub_last.json",
-            "missing_required_assets": list(manifest.get("missing_required_assets") or []),
+            "missing_required_assets": _list_or_empty(manifest.get("missing_required_assets")),
         }
         task.metadata["context_hub_manifest"] = item
         summary["items"]["context_hub_manifest"] = item
@@ -223,7 +246,7 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
 
 
 def _execute_trading_plan_offline_eval(
-    self: object, task: DataUpdateTask, trace_id: str
+    self: _TradingPlanOfflineEvalHost, task: DataUpdateTask, trace_id: str
 ) -> bool:
     """TradingPlan 离线评估证据任务（周末定时跑；不改变交易行为）。
 
@@ -276,7 +299,7 @@ def _execute_trading_plan_offline_eval(
                 )
 
                 progress = generate_weekly_evidence_progress_report(write=True)
-                summ_p = progress.get("summary") if isinstance(progress.get("summary"), dict) else {}
+                summ_p = _dict_or_empty(progress.get("summary"))
                 task.metadata["weekly_evidence_progress"] = {
                     "generated": True,
                     "output_path": str(PROGRESS_LAST).replace("\\", "/"),
@@ -299,7 +322,7 @@ def _execute_trading_plan_offline_eval(
 
                 lookback_years = float(task.metadata.get("raw_snapshot_coverage_lookback_years", 3.0) or 3.0)
                 audit = generate_raw_snapshot_coverage_audit_report(lookback_years=lookback_years, write=True)
-                summ = audit.get("summary") if isinstance(audit.get("summary"), dict) else {}
+                summ = _dict_or_empty(audit.get("summary"))
                 task.metadata["raw_snapshot_coverage_audit"] = {
                     "generated": True,
                     "output_path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
@@ -335,8 +358,8 @@ def _execute_trading_plan_offline_eval(
                     "output_path": str(D1D2_LAST).replace("\\", "/"),
                     "as_of_date": issues.get("as_of_date"),
                     "hard_failed": bool(issues.get("hard_failed")),
-                    "hard_missing": list(issues.get("hard_missing") or []),
-                    "warnings": list(issues.get("warnings") or []),
+                    "hard_missing": _list_or_empty(issues.get("hard_missing")),
+                    "warnings": _list_or_empty(issues.get("warnings")),
                 }
             except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
                 task.metadata["d1d2_evidence_chain"] = {
@@ -383,8 +406,8 @@ def _execute_trading_plan_offline_eval(
                 sample_limit=int(task.metadata.get("coverage_sample_limit", 200) or 200),
                 write=True,
             )
-            stock_daily = cov.get("stock_daily") if isinstance(cov.get("stock_daily"), dict) else {}
-            inputs = cov.get("inputs") if isinstance(cov.get("inputs"), dict) else {}
+            stock_daily = _dict_or_empty(cov.get("stock_daily"))
+            inputs = _dict_or_empty(cov.get("inputs"))
             task.metadata["local_data_coverage"] = {
                 "generated": True,
                 "output_path": str(COVERAGE_LAST).replace("\\", "/"),
@@ -407,12 +430,12 @@ def _execute_trading_plan_offline_eval(
 
             lookback_years = float(task.metadata.get("raw_snapshot_coverage_lookback_years", 3.0) or 3.0)
             audit = generate_raw_snapshot_coverage_audit_report(lookback_years=lookback_years, write=True)
-            summ = audit.get("summary") if isinstance(audit.get("summary"), dict) else {}
+            audit_summary = _dict_or_empty(audit.get("summary"))
             task.metadata["raw_snapshot_coverage_audit"] = {
                 "generated": True,
                 "output_path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
                 "status": str(audit.get("status") or ""),
-                "missing_required_total": int(summ.get("missing_required_total", 0) or 0),
+                "missing_required_total": int(audit_summary.get("missing_required_total", 0) or 0),
             }
         except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
             task.metadata["raw_snapshot_coverage_audit"] = {
@@ -483,7 +506,7 @@ def _execute_trading_plan_offline_eval(
             )
 
             scan = generate_invisible_mainline_scan_report(write=True)
-            summary = scan.get("summary") if isinstance(scan.get("summary"), dict) else {}
+            summary = _dict_or_empty(scan.get("summary"))
             task.metadata["invisible_mainline_scan"] = {
                 "generated": True,
                 "output_path": str(INVISIBLE_SCAN_LAST).replace("\\", "/"),
@@ -505,7 +528,7 @@ def _execute_trading_plan_offline_eval(
             )
 
             audit = generate_import_surface_audit_report(write=True)
-            summ_a = audit.get("summary") if isinstance(audit.get("summary"), dict) else {}
+            summ_a = _dict_or_empty(audit.get("summary"))
             task.metadata["import_surface_audit"] = {
                 "generated": True,
                 "output_path": str(IMPORT_SURFACE_AUDIT_LAST).replace("\\", "/"),
@@ -572,7 +595,7 @@ def _execute_trading_plan_offline_eval(
             rep = generate_score_return_calibration_report(
                 write=True,
             )
-            diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+            diag = _dict_or_empty(rep.get("diagnostics"))
             task.metadata["score_return_calibration"] = {
                 "generated": True,
                 "output_path": str(SCORE_RET_LAST).replace("\\", "/"),
@@ -609,17 +632,16 @@ def _execute_trading_plan_offline_eval(
                 ),
                 write=True,
             )
-            diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
-            gov = rep.get("governed") if isinstance(rep.get("governed"), dict) else {}
+            diag = _dict_or_empty(rep.get("diagnostics"))
+            gov = _dict_or_empty(rep.get("governed"))
+            gov_diagnostics = _dict_or_empty(gov.get("diagnostics"))
             task.metadata["position_sizing_posterior"] = {
                 "generated": True,
                 "output_path": str(PS_POST_LAST).replace("\\", "/"),
                 "status": str(diag.get("status") or ""),
                 "reason": str(diag.get("reason") or ""),
                 "window_end_latest": gov.get("window_end_latest"),
-                "n_windows": int(((gov.get("diagnostics") or {}).get("n_windows")) or 0)
-                if isinstance(gov.get("diagnostics"), dict)
-                else None,
+                "n_windows": int(gov_diagnostics.get("n_windows") or 0),
                 "ready_for_governed_enforce": bool(diag.get("ready_for_governed_enforce")),
             }
         except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
@@ -690,7 +712,7 @@ def _execute_trading_plan_offline_eval(
             )
 
             pe = generate_promotion_evidence_report(write=True)
-            rec = pe.get("recommendation") if isinstance(pe.get("recommendation"), dict) else {}
+            rec = _dict_or_empty(pe.get("recommendation"))
             task.metadata["promotion_evidence"] = {
                 "generated": True,
                 "output_path": str(PROMOTION_LAST).replace("\\", "/"),
@@ -715,17 +737,15 @@ def _execute_trading_plan_offline_eval(
 
             if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_offline_eval":
                 rp = maybe_apply_paper_risk_management_promotion(write=True)
+                gates = _dict_or_empty(rp.get("gates"))
+                decision = _dict_or_empty(rp.get("decision"))
                 task.metadata["paper_risk_management_promotion"] = {
                     "ran": True,
                     "status": str(rp.get("status") or ""),
                     "active_override_path": str(RISK_ACTIVE_OVERRIDE_PATH).replace("\\", "/"),
                     "state_last_path": str(RISK_STATE_LAST_PATH).replace("\\", "/"),
-                    "tier": str((rp.get("gates") or {}).get("tier") or "")
-                    if isinstance(rp.get("gates"), dict)
-                    else "",
-                    "reason": str((rp.get("decision") or {}).get("reason") or "")
-                    if isinstance(rp.get("decision"), dict)
-                    else "",
+                    "tier": str(gates.get("tier") or ""),
+                    "reason": str(decision.get("reason") or ""),
                 }
             else:
                 task.metadata["paper_risk_management_promotion"] = {
@@ -771,7 +791,7 @@ def _execute_trading_plan_offline_eval(
             )
 
             progress = generate_weekly_evidence_progress_report(write=True)
-            summ_p = progress.get("summary") if isinstance(progress.get("summary"), dict) else {}
+            summ_p = _dict_or_empty(progress.get("summary"))
             task.metadata["weekly_evidence_progress"] = {
                 "generated": True,
                 "output_path": str(PROGRESS_LAST).replace("\\", "/"),

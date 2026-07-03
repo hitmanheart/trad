@@ -315,7 +315,7 @@ class BackgroundServiceManager:
             return ServiceType.SYSTEM_MONITOR
         return ServiceType.DATA_UPDATE_SCHEDULER
 
-    def _start_monitor(self):
+    def _start_monitor(self) -> None:
         """Start service monitoring thread"""
         if self._monitor_thread is None or not self._monitor_thread.is_alive():
             self._monitor_thread = threading.Thread(
@@ -324,7 +324,7 @@ class BackgroundServiceManager:
             self._monitor_thread.start()
             logger.info("Service monitor thread started")
 
-    def _monitor_services(self):
+    def _monitor_services(self) -> None:
         """Monitor services health and handle restarts"""
         while not self._monitor_stop_event.wait(10.0):  # Check every 10 seconds
             try:
@@ -333,7 +333,7 @@ class BackgroundServiceManager:
             except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
                 logger.error("Error in service monitor: %s", e)
 
-    def _check_service_health(self, service_id: str, service_info: ServiceInfo):
+    def _check_service_health(self, service_id: str, service_info: ServiceInfo) -> None:
         """Check individual service health"""
         try:
             if service_info.status == ServiceLifecycleState.RUNNING:
@@ -354,7 +354,7 @@ class BackgroundServiceManager:
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error("Error checking health for service %s: %s", service_id, e)
 
-    def _restart_service(self, service_id: str, service_info: ServiceInfo):
+    def _restart_service(self, service_id: str, service_info: ServiceInfo) -> None:
         """Restart a failed service"""
         try:
             service_info.status = ServiceLifecycleState.RESTARTING
@@ -450,7 +450,7 @@ class BackgroundServiceManager:
                 self._services[service_id].error_message = str(e)
             return False
 
-    def _run_service(self, service_id: str, service_info: ServiceInfo):
+    def _run_service(self, service_id: str, service_info: ServiceInfo) -> None:
         """Run service in dedicated thread"""
         try:
             logger.info("Service %s thread started", service_id)

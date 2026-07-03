@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 import pytest
 
+from share.tasks.task_scheduler import TaskContext
+
 
 @pytest.fixture(autouse=True)
 def _stub_post_stock_price_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -151,10 +153,6 @@ class _DummyStatusMgr:
         return {"failed_types": 0}
 
 
-class _Ctx:
-    metadata = {"trace_id": "t_gap_repair_hook"}
-
-
 def test_stock_price_handler_records_gap_repair_diagnostics(monkeypatch: pytest.MonkeyPatch):
     # Patch the web service class that the handler imports at runtime.
     monkeypatch.setattr(
@@ -180,7 +178,8 @@ def test_stock_price_handler_records_gap_repair_diagnostics(monkeypatch: pytest.
         task_type=DataUpdateTaskType.STOCK_PRICE,
         metadata={"download_mode": "daily", "date": "2026-02-13"},
     )
-    DataUpdateSchedulerHandlersMixin()._handle_stock_price_update(task, _Ctx())
+    context = TaskContext(task_id=task.task_id, metadata={"trace_id": "t_gap_repair_hook"})
+    DataUpdateSchedulerHandlersMixin()._handle_stock_price_update(task, context)
 
     assert isinstance(task.metadata.get("stock_daily_snapshot_gap_repair"), dict)
     assert task.metadata["stock_daily_snapshot_gap_repair"]["status"] in {"success", "partial", "detected", "skipped"}
@@ -217,7 +216,8 @@ def test_stock_price_handler_detect_only_when_disabled(monkeypatch: pytest.Monke
             "auto_repair_required_open_day_enabled": False,
         },
     )
-    DataUpdateSchedulerHandlersMixin()._handle_stock_price_update(task, _Ctx())
+    context = TaskContext(task_id=task.task_id, metadata={"trace_id": "t_gap_repair_hook"})
+    DataUpdateSchedulerHandlersMixin()._handle_stock_price_update(task, context)
 
     d = task.metadata.get("stock_daily_snapshot_gap_repair") or {}
     assert int(d.get("max_repair_days") or 0) == 0

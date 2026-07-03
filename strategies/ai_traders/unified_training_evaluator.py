@@ -8,8 +8,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import numpy as np
 import pandas as pd
@@ -61,9 +62,10 @@ TRAINING_EVALUATOR_RUNTIME_EXCEPTIONS = (
 )
 
 HAS_RL_SUPPORT = True
-ConfigDict = dict[str, object]
+ConfigDict = Mapping[str, object]
 JsonDict = dict[str, object]
 TradeHistory = list[JsonDict]
+EvaluationCache = dict[str, list[EvaluationResult]]
 
 
 class _EvaluateProtocol(Protocol):
@@ -80,6 +82,43 @@ class _BacktestProtocol(Protocol):
     ) -> JsonDict: ...
 
 
+_PERFORMANCE_METRIC_INT_FIELDS = {"total_trades", "winning_trades", "losing_trades"}
+
+
+def _as_dict(value: object) -> JsonDict:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_float(value: object, default: float = 0.0) -> float:
+    if isinstance(value, str | int | float):
+        try:
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+    return default
+
+
+def _as_int(value: object, default: int = 0) -> int:
+    if isinstance(value, str | int | float):
+        try:
+            return int(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+    return default
+
+
+def _cache_bucket(cache: EvaluationCache, key: str) -> list[EvaluationResult]:
+    bucket = cache.get(key)
+    if bucket is None:
+        bucket = []
+        cache[key] = bucket
+    return bucket
+
+
+def _empty_if_none(value: str | None) -> str:
+    return "" if value is None else value
+
+
 class UnifiedTrainingEvaluator:
     """训练域内统一评估器：以 share.contracts 为唯一 I/O 契约口径。"""
 
@@ -93,7 +132,7 @@ class UnifiedTrainingEvaluator:
         self.config = dict(config) if isinstance(config, dict) else {}
         self.reward_config = dict(reward_config) if isinstance(reward_config, dict) else {}
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
-        self.evaluation_cache: JsonDict = {}
+        self.evaluation_cache: EvaluationCache = {}
 
         if reward_config:
             self.config.update({"reward_config": reward_config})
@@ -151,12 +190,19 @@ class UnifiedTrainingEvaluator:
 
     def _performance_metrics_from_dict(self, payload: ConfigDict) -> PerformanceMetrics:
         """从 dict 构造 PerformanceMetrics（忽略未知字段）。"""
-        if not isinstance(payload, dict):
+        if not isinstance(payload, Mapping):
             return PerformanceMetrics()
         allowed = set(PerformanceMetrics.__dataclass_fields__.keys())
-        filtered: ConfigDict = {k: v for k, v in payload.items() if k in allowed}
+        filtered: JsonDict = {}
+        for key, value in payload.items():
+            if key not in allowed:
+                continue
+            if key in _PERFORMANCE_METRIC_INT_FIELDS:
+                filtered[key] = _as_int(value)
+            else:
+                filtered[key] = _as_float(value)
         try:
-            return PerformanceMetrics(**filtered)
+            return PerformanceMetrics(**cast(dict[str, Any], filtered))
         except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS:
             return PerformanceMetrics()
 
@@ -340,7 +386,7 @@ class UnifiedTrainingEvaluator:
         if not isinstance(returns, pd.Series):
             returns = pd.Series(returns, dtype=float)
         else:
-            returns = cast(pd.Series, returns.astype(float, copy=False))
+            returns = cast(pd.Series, returns.astype(float))
 
         # 强制数值化并保持 float dtype，避免对象/日期混入
         numeric_returns: pd.Series = pd.Series(pd.to_numeric(returns, errors="coerce"), dtype=float).dropna()
@@ -481,7 +527,7 @@ class UnifiedTrainingEvaluator:
         errors: list[str] = []
         is_valid = False
         try:
-            normalized = self._dict_to_config(config) if isinstance(config, dict) else config
+            normalized = self._dict_to_config(config) if isinstance(config, Mapping) else config
             is_valid = normalized.evaluation_mode in self.get_supported_modes()
         except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS as exc:  # noqa: BLE001
             errors.append(str(exc))
@@ -513,7 +559,7 @@ class UnifiedTrainingEvaluator:
             result.metadata.setdefault("evaluation_type", "rl_enhanced")
             # 兼容 tests 访问 result.metrics
             result.metrics = result.performance_metrics
-            self.evaluation_cache.setdefault("rl", []).append(result)
+            _cache_bucket(self.evaluation_cache, "rl").append(result)
             return result
         except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS as exc:  # noqa: BLE001
             return EvaluationResult(
@@ -552,7 +598,7 @@ class UnifiedTrainingEvaluator:
             )
             result.metadata = dict(result.metadata or {})
             result.metadata.setdefault("evaluation_type", "supervised_enhanced")
-            self.evaluation_cache.setdefault("supervised", []).append(result)
+            _cache_bucket(self.evaluation_cache, "supervised").append(result)
             return result
         except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS as exc:  # noqa: BLE001
             return EvaluationResult(
@@ -566,7 +612,7 @@ class UnifiedTrainingEvaluator:
                 metadata={"evaluation_type": "supervised_enhanced"},
             )
 
-    def get_cached_results(self) -> JsonDict:
+    def get_cached_results(self) -> EvaluationCache:
         return self.evaluation_cache
 
     def compare_models(
@@ -618,7 +664,7 @@ class UnifiedTrainingEvaluator:
         self,
         request: EvaluationRequest | ConfigDict | EvaluationConfig,
     ) -> EvaluationConfig:
-        if isinstance(request, dict):
+        if isinstance(request, Mapping):
             return self._dict_to_config(request)
         if isinstance(request, EvaluationRequest):
             return request.config
@@ -628,10 +674,14 @@ class UnifiedTrainingEvaluator:
         evaluator_type = payload.get("evaluator_type", EvaluatorType.SSOT)
         if isinstance(evaluator_type, str):
             evaluator_type = EvaluatorType(evaluator_type)
+        if not isinstance(evaluator_type, EvaluatorType):
+            evaluator_type = EvaluatorType.SSOT
 
         evaluation_mode = payload.get("evaluation_mode", EvaluationMode.TRAINING)
         if isinstance(evaluation_mode, str):
             evaluation_mode = EvaluationMode(evaluation_mode)
+        if not isinstance(evaluation_mode, EvaluationMode):
+            evaluation_mode = EvaluationMode.TRAINING
 
         return EvaluationConfig(
             evaluator_type=evaluator_type,
@@ -639,10 +689,10 @@ class UnifiedTrainingEvaluator:
             symbol=str(payload.get("symbol") or "DEFAULT"),
             start_date=str(payload.get("start_date") or "2023-01-01"),
             end_date=str(payload.get("end_date") or "2023-12-31"),
-            initial_capital=float(payload.get("initial_capital") or 100000.0),
-            strategy_config=dict(payload.get("strategy_config") or {}),
-            evaluator_specific_config=dict(payload.get("evaluator_specific_config") or {}),
-            metadata=dict(payload.get("metadata") or {}),
+            initial_capital=_as_float(payload.get("initial_capital"), 100000.0),
+            strategy_config=_as_dict(payload.get("strategy_config")),
+            evaluator_specific_config=_as_dict(payload.get("evaluator_specific_config")),
+            metadata=_as_dict(payload.get("metadata")),
         )
 
     def _evaluate_with_ssot(self, request: EvaluationRequest, **kwargs: object) -> EvaluationResult:
@@ -679,7 +729,7 @@ class UnifiedTrainingEvaluator:
                 if getattr(self, "_backtest_engine", None) is None or not callable(
                     getattr(getattr(self, "_backtest_engine", None), "run_backtest", None)
                 ):
-                    self._backtest_engine = BacktestEngine()
+                    self._backtest_engine = cast(_BacktestProtocol, BacktestEngine())
                 evaluator = self._backtest_engine
             except TRAINING_EVALUATOR_RUNTIME_EXCEPTIONS as exc:
                 return self._build_failure_result(
@@ -689,13 +739,14 @@ class UnifiedTrainingEvaluator:
                 )
 
         if evaluator is not None and callable(getattr(evaluator, "run_backtest", None)):
+            backtest_evaluator = cast(_BacktestProtocol, evaluator)
             # 仅透传 BacktestEngine 支持的 kwargs，避免把 evaluate() 的通用入参（例如
             # model_or_engine/test_data）误传给引擎导致 TypeError。
             strategy_instance = kwargs.get("strategy_instance") or getattr(
                 request, "strategy_instance", None
             )
             market_data = kwargs.get("market_data") or getattr(request, "market_data", None)
-            raw = evaluator.run_backtest(
+            raw = backtest_evaluator.run_backtest(
                 request,
                 strategy_instance=strategy_instance,
                 market_data=market_data,
@@ -764,8 +815,11 @@ class UnifiedTrainingEvaluator:
             }
             return self._result_from_evaluator_payload(request, payload, evaluator_mode="backtest")
         if evaluator is not None and callable(getattr(evaluator, "evaluate", None)):
-            payload = evaluator.evaluate(request, **kwargs)
-            return self._result_from_evaluator_payload(request, payload, evaluator_mode="backtest")
+            evaluate_evaluator = cast(_EvaluateProtocol, evaluator)
+            evaluator_payload = evaluate_evaluator.evaluate(request, **kwargs)
+            return self._result_from_evaluator_payload(
+                request, evaluator_payload, evaluator_mode="backtest"
+            )
         return self._build_failure_result(
             request,
             evaluator_mode="backtest",
@@ -900,14 +954,14 @@ class UnifiedTrainingEvaluator:
                     model_or_engine,
                     test_data,
                     config,
-                    enhanced_config=dict(kwargs.get("enhanced_config") or {}),
+                    enhanced_config=_as_dict(kwargs.get("enhanced_config")),
                 )
             elif evaluator_type == EvaluatorType.UNIFIED:
                 result = evaluate_supervised_enhanced(
                     model_or_engine,
                     test_data if isinstance(test_data, dict) else {"X": test_data, "y": None},
                     config,
-                    enhanced_config=dict(kwargs.get("enhanced_config") or {}),
+                    enhanced_config=_as_dict(kwargs.get("enhanced_config")),
                 )
             else:
                 if self._evaluator is None:
@@ -925,12 +979,12 @@ class UnifiedTrainingEvaluator:
             result.evaluation_duration_seconds = duration
             if getattr(result, "success", False):
                 # 契约期望成功时 error_message 为 None
-                result.error_message = None
+                result.error_message = cast(Any, None)
             self.logger.info("评估完成，耗时: %.2f 秒", duration)
             response = EvaluationResponse(result=result, processing_time=duration)
             return response.result if return_result_only else response
 
-        except TRAINING_EVALUATOR_RUNTIME_EXCEPTIONS as exc:
+        except Exception as exc:
             self.logger.error("评估过程出错: %s", exc)
             failed_type = getattr(config, "evaluator_type", EvaluatorType.SSOT)
             exc_str = str(exc)
@@ -980,7 +1034,7 @@ class UnifiedTrainingEvaluator:
         """最小 RL 评估入口（供单测 patch/调用）。"""
         _ = model
         _ = env
-        episodes = int(config.get("episodes", 10)) if isinstance(config, dict) else 10
+        episodes = _as_int(config.get("episodes"), 10) if isinstance(config, Mapping) else 10
         return {
             "total_return": 0.0,
             "sharpe_ratio": 0.0,
@@ -1101,7 +1155,9 @@ class _EnhancedRLEvaluatorStub:
                     if peak:
                         max_dd = max(max_dd, (peak - v) / peak)
                 total_trades = len(trade_history or [])
-                winning_trades = len([t for t in trade_history or [] if t.get("profit", 0) > 0])
+                winning_trades = len(
+                    [t for t in trade_history or [] if _as_float(t.get("profit")) > 0.0]
+                )
                 losing_trades = total_trades - winning_trades
             else:
                 total_return = 0.0

@@ -8,10 +8,19 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import pandas as pd
 import streamlit as st
+
+
+def _to_float_or_none(value: object) -> float | None:
+    try:
+        if isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None
 
 
 def _metric_text(value: object) -> str:
@@ -53,11 +62,7 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
         )
         return
 
-    confidence = None
-    try:
-        confidence = float(market_env.get("confidence")) if market_env.get("confidence") is not None else None
-    except (TypeError, ValueError, OverflowError):
-        confidence = None
+    confidence = _to_float_or_none(market_env.get("confidence"))
 
     idx = str(market_env.get("index_symbol") or "").strip() or "-"
     rows = market_env.get("input_rows")
@@ -162,9 +167,12 @@ def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, A
     else:
         st.caption("状态：成功（本地 SSOT 覆盖满足计划生成/回放的最小要求；允许小幅可解释降级剔除）。")
 
-    excluded = preflight.get("excluded") if isinstance(preflight.get("excluded"), dict) else {}
-    pre = preflight.get("preflight") if isinstance(preflight.get("preflight"), dict) else {}
-    pfe = preflight.get("preflight_error") if isinstance(preflight.get("preflight_error"), dict) else {}
+    excluded_raw = preflight.get("excluded")
+    excluded: dict[str, Any] = excluded_raw if isinstance(excluded_raw, dict) else {}
+    pre_raw = preflight.get("preflight")
+    pre: dict[str, Any] = pre_raw if isinstance(pre_raw, dict) else {}
+    pfe_raw = preflight.get("preflight_error")
+    pfe: dict[str, Any] = pfe_raw if isinstance(pfe_raw, dict) else {}
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
@@ -198,7 +206,8 @@ def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, A
         with st.expander("查看失败证据（只读）", expanded=False):
             st.json(pfe)
 
-    artifacts = preflight.get("artifacts") if isinstance(preflight.get("artifacts"), dict) else {}
+    artifacts_raw = preflight.get("artifacts")
+    artifacts: dict[str, Any] = artifacts_raw if isinstance(artifacts_raw, dict) else {}
     last_path = str(artifacts.get("last") or "").strip()
     if last_path:
         st.caption(f"预检 SSOT 落盘：`{last_path}`（失败也会写，便于排障）")

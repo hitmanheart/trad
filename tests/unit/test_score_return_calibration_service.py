@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -128,6 +129,24 @@ def _official_plan_root(tmp_path: Path) -> Path:
     return tmp_path / "runtime_data" / "reset_archives" / "trading_reset_demo" / "reports__trader_plans"
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _required_dict(value: object) -> dict[str, Any]:
+    assert isinstance(value, dict)
+    return cast(dict[str, Any], value)
+
+
+def _required_float(value: object) -> float:
+    assert isinstance(value, int | float)
+    return float(value)
+
+
 def test_score_return_calibration_success_minimal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import score_return_calibration_service as m
 
@@ -167,24 +186,24 @@ def test_score_return_calibration_success_minimal(tmp_path: Path, monkeypatch: p
         data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
     )
 
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    diag = _dict_or_empty(rep.get("diagnostics"))
     assert str(diag.get("status")) == "success"
     assert bool(diag.get("ready_for_governed_enforce")) is True
     assert int(diag.get("n_samples_total") or 0) == 2
 
     # Check bucketed means: AAA in [0.8,1.0], BBB in [0.0,0.2)
-    r = rep.get("results") if isinstance(rep.get("results"), dict) else {}
-    d = r.get("default") if isinstance(r.get("default"), dict) else {}
-    h5 = d.get("5") if isinstance(d.get("5"), dict) else {}
-    buckets = h5.get("buckets") if isinstance(h5.get("buckets"), list) else []
+    r = _dict_or_empty(rep.get("results"))
+    d = _dict_or_empty(r.get("default"))
+    h5 = _dict_or_empty(d.get("5"))
+    buckets = _list_or_empty(h5.get("buckets"))
     by_id = {str(b.get("bucket_id")): b for b in buckets if isinstance(b, dict)}
 
-    b_hi = by_id.get("[0.80,1.00]")
-    b_lo = by_id.get("[0.00,0.20)")
-    assert b_hi and int(b_hi.get("n_samples") or 0) == 1
-    assert b_lo and int(b_lo.get("n_samples") or 0) == 1
-    assert abs(float(b_hi.get("expected_net_return_mean")) - 0.10) < 1e-9
-    assert abs(float(b_lo.get("expected_net_return_mean")) - (-0.10)) < 1e-9
+    b_hi = _required_dict(by_id.get("[0.80,1.00]"))
+    b_lo = _required_dict(by_id.get("[0.00,0.20)"))
+    assert int(b_hi.get("n_samples") or 0) == 1
+    assert int(b_lo.get("n_samples") or 0) == 1
+    assert abs(_required_float(b_hi.get("expected_net_return_mean")) - 0.10) < 1e-9
+    assert abs(_required_float(b_lo.get("expected_net_return_mean")) - (-0.10)) < 1e-9
 
     # SSOT writes: last + history.
     assert (tmp_path / "score_return_calibration_last.json").exists()
@@ -231,14 +250,14 @@ def test_score_return_calibration_as_of_date_excludes_future_windows(tmp_path: P
         data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
     )
 
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    diag = _dict_or_empty(rep.get("diagnostics"))
     assert str(diag.get("status")) == "success"
     assert int(diag.get("n_samples_total") or 0) == 2
 
     assert str(rep.get("window_end")) == "2026-02-01"
-    inp = rep.get("inputs") if isinstance(rep.get("inputs"), dict) else {}
+    inp = _dict_or_empty(rep.get("inputs"))
     assert str(inp.get("as_of_date")) == "2026-02-15"
-    used = inp.get("window_ends_used") if isinstance(inp.get("window_ends_used"), list) else []
+    used = _list_or_empty(inp.get("window_ends_used"))
     assert "2026-03-01" not in [str(x) for x in used]
 
 
@@ -278,7 +297,7 @@ def test_score_return_calibration_supports_datetime_index_df(tmp_path: Path, mon
         data_manager=_FakeDMIndex(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
     )
 
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    diag = _dict_or_empty(rep.get("diagnostics"))
     assert str(diag.get("status")) == "success"
     assert int(diag.get("n_samples_total") or 0) == 2
 
@@ -334,10 +353,10 @@ def test_score_return_calibration_uses_governed_history_plan_root_only(
         data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
     )
 
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
-    inp = rep.get("inputs") if isinstance(rep.get("inputs"), dict) else {}
-    roots = inp.get("plan_root_by_window_end") if isinstance(inp.get("plan_root_by_window_end"), dict) else {}
-    counts = diag.get("plan_root_resolution_counts") if isinstance(diag.get("plan_root_resolution_counts"), dict) else {}
+    diag = _dict_or_empty(rep.get("diagnostics"))
+    inp = _dict_or_empty(rep.get("inputs"))
+    roots = _dict_or_empty(inp.get("plan_root_by_window_end"))
+    counts = _dict_or_empty(diag.get("plan_root_resolution_counts"))
 
     assert str(diag.get("status")) == "success"
     assert int(diag.get("n_samples_total") or 0) == 2
@@ -389,7 +408,7 @@ def test_score_return_calibration_accepts_final_only_for_official_like_root(
         data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
     )
 
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    diag = _dict_or_empty(rep.get("diagnostics"))
     assert str(diag.get("status")) == "success"
     assert int(diag.get("n_samples_total") or 0) == 2
 
@@ -438,8 +457,8 @@ def test_score_return_calibration_rejects_research_history_plan_root_for_governe
         data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
     )
 
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
-    counts = diag.get("plan_root_resolution_counts") if isinstance(diag.get("plan_root_resolution_counts"), dict) else {}
+    diag = _dict_or_empty(rep.get("diagnostics"))
+    counts = _dict_or_empty(diag.get("plan_root_resolution_counts"))
 
     assert str(diag.get("status")) == "insufficient_calibration_data"
     assert int(diag.get("n_samples_total") or 0) == 0
@@ -481,7 +500,7 @@ def test_score_return_calibration_fail_closed_when_insufficient(tmp_path: Path, 
         data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
     )
 
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    diag = _dict_or_empty(rep.get("diagnostics"))
     assert str(diag.get("status")) == "insufficient_calibration_data"
     assert bool(diag.get("ready_for_governed_enforce")) is False
 
@@ -525,8 +544,8 @@ def test_score_return_calibration_paper_threshold_does_not_relax_governed(
         data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
     )
 
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
-    stale_policy = rep.get("stale_policy") if isinstance(rep.get("stale_policy"), dict) else {}
+    diag = _dict_or_empty(rep.get("diagnostics"))
+    stale_policy = _dict_or_empty(rep.get("stale_policy"))
     assert str(diag.get("status")) == "insufficient_calibration_data"
     assert bool(diag.get("ready_for_governed_enforce")) is False
     assert diag.get("ready_horizons") == []
@@ -579,7 +598,7 @@ def test_score_return_calibration_ready_uses_mature_horizon_not_global_total(
         data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
     )
 
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    diag = _dict_or_empty(rep.get("diagnostics"))
     assert str(diag.get("status")) == "success"
     assert bool(diag.get("ready_for_governed_enforce")) is True
     assert diag.get("samples_by_horizon") == {"5": 2, "60": 0}
@@ -646,8 +665,8 @@ def test_score_return_calibration_excludes_policy_hold_carry_forward_without_sco
         data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (1.00, 100.0)}),
     )
 
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
-    skipped = diag.get("skipped") if isinstance(diag.get("skipped"), dict) else {}
+    diag = _dict_or_empty(rep.get("diagnostics"))
+    skipped = _dict_or_empty(diag.get("skipped"))
     assert int(diag.get("n_samples_total") or 0) == 1
     assert int(skipped.get("policy_carry_forward_without_score") or 0) == 1
     assert int(skipped.get("missing_score") or 0) == 0

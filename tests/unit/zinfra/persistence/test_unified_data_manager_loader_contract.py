@@ -7,10 +7,17 @@
 from __future__ import annotations
 
 import inspect
+from typing import Protocol, cast
 
 import pandas as pd
 
-from zinfra.persistence.unified_data_manager import FundDataLoader, IndexDataLoader, StockDataLoader, get_unified_data_manager
+from zinfra.persistence.unified_data_manager import (
+    FundDataLoader,
+    IndexDataLoader,
+    StockDataLoader,
+    UnifiedDataManager,
+    get_unified_data_manager,
+)
 
 
 class _DataLoaderStub:
@@ -26,7 +33,11 @@ class _DataLoaderStub:
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> dict[str, object | None]:
-        payload = {"symbol": symbol, "start_date": start_date, "end_date": end_date}
+        payload: dict[str, object | None] = {
+            "symbol": symbol,
+            "start_date": start_date,
+            "end_date": end_date,
+        }
         self.calls.append(("stock", payload))
         return payload
 
@@ -37,7 +48,11 @@ class _DataLoaderStub:
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> dict[str, object | None]:
-        payload = {"symbol": symbol, "start_date": start_date, "end_date": end_date}
+        payload: dict[str, object | None] = {
+            "symbol": symbol,
+            "start_date": start_date,
+            "end_date": end_date,
+        }
         self.calls.append(("index", payload))
         return payload
 
@@ -59,6 +74,16 @@ class _FundManagerStub:
             "empty": pd.DataFrame(),
             "active": pd.DataFrame({"value": [1.0]}),
         }
+
+
+class _FundDataManagerSurface(Protocol):
+    def get_fund_data(
+        self,
+        *,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> dict[str, pd.DataFrame]: ...
 
 
 def test_compat_loaders_expose_explicit_return_contract() -> None:
@@ -84,7 +109,8 @@ def test_stock_and_index_loaders_keep_delegating_arguments() -> None:
 
 
 def test_fund_loader_returns_first_non_empty_dataframe() -> None:
-    out = FundDataLoader(_FundManagerStub()).load_data("000001.SZ")
+    manager = cast(UnifiedDataManager, cast(_FundDataManagerSurface, _FundManagerStub()))
+    out = FundDataLoader(manager).load_data("000001.SZ")
 
     assert isinstance(out, pd.DataFrame)
     assert out["value"].tolist() == [1.0]

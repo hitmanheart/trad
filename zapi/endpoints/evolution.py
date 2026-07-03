@@ -81,7 +81,7 @@ def get_all_runs(db: DbDependency) -> list[EvolutionRun]:
     runs = db.get_all_runs()
     if not runs:
         raise HTTPException(status_code=404, detail="No evolution runs found")
-    return runs
+    return [EvolutionRun.model_validate(run) for run in runs]
 
 
 @router.get("/runs/{run_id}/generations", response_model=list[Generation])
@@ -90,7 +90,7 @@ def get_generations_for_run(run_id: str, db: DbDependency) -> list[Generation]:
     generations = db.get_generations_by_run_id(run_id)
     if not generations:
         raise HTTPException(status_code=404, detail=f"No generations found for run_id {run_id}")
-    return generations
+    return [Generation.model_validate(generation) for generation in generations]
 
 
 @router.get("/generations/{generation_id}/best_strategy", response_model=Strategy)
@@ -102,4 +102,4 @@ def get_best_strategy_for_generation(generation_id: str, db: DbDependency) -> St
             status_code=404,
             detail=f"No best strategy found for generation_id {generation_id}",
         )
-    return strategy
+    return Strategy.model_validate(strategy)

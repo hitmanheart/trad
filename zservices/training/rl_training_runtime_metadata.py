@@ -708,6 +708,31 @@ def _resolve_trader_rl_training_runtime_paths(meta: dict[str, Any]) -> tuple[Pat
     return runtime_dir, raw_root, _resolve_symbol_daily_dir(raw_or_symbol_dir=data_root)
 
 
+def _resolve_default_training_as_of_date(meta: dict[str, Any]) -> str:
+    explicit = str(meta.get("as_of_date") or "").strip()
+    if explicit:
+        meta["as_of_date_source"] = "explicit"
+        return explicit
+    runtime_dir = Path(str(meta.get("runtime_dir") or get_path_manager().get_runtime_dir()))
+    snapshot_root = runtime_dir / "stock_selection_history"
+    latest_snapshot_date = ""
+    try:
+        for path in snapshot_root.glob("*_stock_selection_by_trader.json"):
+            name = str(path.name)
+            candidate = name[:10]
+            if len(candidate) == 10 and candidate[4] == "-" and candidate[7] == "-":
+                latest_snapshot_date = max(latest_snapshot_date, candidate)
+    except OSError:
+        latest_snapshot_date = ""
+    if latest_snapshot_date:
+        meta["as_of_date_source"] = "latest_stock_selection_history"
+        meta["as_of_date_fallback_requested_date"] = date.today().isoformat()
+        meta["as_of_date_fallback_snapshot_root"] = str(snapshot_root.as_posix())
+        return latest_snapshot_date
+    meta["as_of_date_source"] = "system_date_fallback"
+    return date.today().isoformat()
+
+
 def _initialize_fundamental_runtime(
     *,
     meta: dict[str, Any],
@@ -1028,7 +1053,7 @@ def _resolve_trader_rl_training_basic_params(
         "window": int(window_days) if window_days is not None else _safe_int(meta.get("window_days"), 80),
         "trigger": str(trigger_source or meta.get("trigger_source") or "manual"),
         "seed": _safe_int(meta.get("seed"), 42),
-        "as_of_date": str(meta.get("as_of_date") or date.today().isoformat()),
+        "as_of_date": _resolve_default_training_as_of_date(meta),
         "max_broad": _safe_int(meta.get("max_broad_symbols"), 200),
         "max_fine": _safe_int(meta.get("max_fine_symbols"), 300),
         "stage1_steps": _safe_int(meta.get("stage1_timesteps"), 50_000),

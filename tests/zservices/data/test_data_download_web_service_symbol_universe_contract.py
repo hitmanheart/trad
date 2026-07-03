@@ -270,24 +270,27 @@ class _DummyCoreForCyqDailySnapshot:
 
 
 class _DummyService:
-    def __init__(self, core: _DummyCore):
+    def __init__(self, core: object):
         self.core = core
 
 
 class _DummyFacade:
-    def __init__(self, core: _DummyCore):
+    def __init__(self, core: object):
         self.service = _DummyService(core)
 
 
 def _stub_asset_index_refresh(monkeypatch) -> list[str]:
     calls: list[str] = []
+
+    def _record_asset_index_refresh(*, date: object) -> dict[str, object]:
+        date_s = str(date)
+        calls.append(date_s)
+        return {"status": "ok", "trade_date": date_s.replace("-", ""), "upserted_count": 0}
+
     monkeypatch.setattr(
         DataDownloadWebService,
         "_refresh_trad_data_asset_index_for_trade_date",
-        staticmethod(
-            lambda *, date: calls.append(str(date))
-            or {"status": "ok", "trade_date": str(date).replace("-", ""), "upserted_count": 0}
-        ),
+        staticmethod(_record_asset_index_refresh),
     )
     monkeypatch.setattr(
         DataDownloadWebService,
@@ -318,16 +321,23 @@ def test_refresh_trad_data_asset_index_for_trade_date_upserts_existing_day(monke
     collection = object()
     calls: list[dict[str, object]] = []
 
+    def _record_get_collection(**kwargs) -> tuple[_Client, object]:  # noqa: ANN003
+        calls.append({"get": kwargs})
+        return client, collection
+
+    def _record_upsert(**kwargs) -> dict[str, object]:  # noqa: ANN003
+        calls.append({"upsert": kwargs})
+        return {"status": "ok", "trade_date": "20260529", "upserted_count": 3}
+
     monkeypatch.setattr(
         index_service,
         "get_trad_data_asset_index_collection",
-        lambda **kwargs: calls.append({"get": kwargs}) or (client, collection),
+        _record_get_collection,
     )
     monkeypatch.setattr(
         index_service,
         "upsert_trad_data_asset_index_for_trade_date",
-        lambda **kwargs: calls.append({"upsert": kwargs})
-        or {"status": "ok", "trade_date": "20260529", "upserted_count": 3},
+        _record_upsert,
     )
 
     out = DataDownloadWebService._refresh_trad_data_asset_index_for_trade_date(date="2026-05-29")
@@ -335,8 +345,10 @@ def test_refresh_trad_data_asset_index_for_trade_date_upserts_existing_day(monke
     assert out["status"] == "ok"
     assert out["trade_date"] == "20260529"
     assert client.closed is True
-    assert calls[1]["upsert"]["trade_date"] == "20260529"
-    assert calls[1]["upsert"]["unified_root"] == "trad_data/unified"
+    upsert_call = calls[1].get("upsert")
+    assert isinstance(upsert_call, dict)
+    assert upsert_call["trade_date"] == "20260529"
+    assert upsert_call["unified_root"] == "trad_data/unified"
 
 
 def test_download_single_day_marks_daily_update_failed_when_interrupted(monkeypatch) -> None:
@@ -710,7 +722,7 @@ class _DummyCoreForInitial:
 
 
 class _DummyFacadeForInitial:
-    def __init__(self, core: _DummyCoreForInitial):
+    def __init__(self, core: object):
         self.service = types.SimpleNamespace(core=core)
 
 

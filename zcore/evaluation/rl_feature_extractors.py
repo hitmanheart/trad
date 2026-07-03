@@ -4,9 +4,22 @@
 融合111目录的优秀设计，支持时序数据的深度特征提取。
 """
 
+from typing import Any
+
 import torch
+from gymnasium import spaces
 from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 from torch import nn
+
+ObservationSpace = spaces.Space[Any]
+
+
+def _observation_shape(observation_space: ObservationSpace) -> tuple[int, ...]:
+    """Return a concrete observation shape required by the feature extractors."""
+    shape = observation_space.shape
+    if shape is None:
+        raise ValueError("observation_space.shape is required")
+    return tuple(int(item) for item in shape)
 
 
 class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
@@ -32,7 +45,7 @@ class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
 
     def __init__(
         self,
-        observation_space: object,
+        observation_space: ObservationSpace,
         features_dim: int = 128,
         conv_channels: int = 32,
         lstm_hidden_size: int = 64,
@@ -43,25 +56,26 @@ class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
         self.conv_channels = conv_channels
         self.lstm_hidden_size = lstm_hidden_size
         self.lstm_num_layers = lstm_num_layers
+        shape = _observation_shape(observation_space)
 
         # 处理不同维度的observation_space
-        if len(observation_space.shape) == 1:
+        if len(shape) == 1:
             # 1维observation_space: (feature_dim,) - 直接使用全连接层
-            feature_size = observation_space.shape[0]
+            feature_size = shape[0]
             self.fc = nn.Linear(feature_size, features_dim)
             self.use_conv_lstm = False
-        elif len(observation_space.shape) == 2:
+        elif len(shape) == 2:
             # 2维observation_space: (window_size, feature_dim)
-            self._window_size, feature_size = observation_space.shape[0], observation_space.shape[1]
+            self._window_size, feature_size = shape[0], shape[1]
             self._setup_conv_lstm_layers(feature_size, features_dim)
             self.use_conv_lstm = True
         else:
             # 3维observation_space: (batch_size, window_size, feature_dim)
-            self._window_size, feature_size = observation_space.shape[1], observation_space.shape[2]
+            self._window_size, feature_size = shape[1], shape[2]
             self._setup_conv_lstm_layers(feature_size, features_dim)
             self.use_conv_lstm = True
 
-    def _setup_conv_lstm_layers(self, feature_size: int, features_dim: int):
+    def _setup_conv_lstm_layers(self, feature_size: int, features_dim: int) -> None:
         """设置卷积和LSTM层"""
         # 1D卷积层：捕获局部特征模式
         self.conv1 = nn.Conv1d(
@@ -144,7 +158,7 @@ class MultiScaleFeatureExtractor(BaseFeaturesExtractor):
 
     def __init__(
         self,
-        observation_space: object,
+        observation_space: ObservationSpace,
         features_dim: int = 128,
         kernel_sizes: list[int] | None = None,
         channels_per_scale: int = 16,
@@ -156,16 +170,17 @@ class MultiScaleFeatureExtractor(BaseFeaturesExtractor):
 
         self.kernel_sizes = kernel_sizes
         self.channels_per_scale = channels_per_scale
+        shape = _observation_shape(observation_space)
 
         # 处理输入维度
-        if len(observation_space.shape) == 1:
+        if len(shape) == 1:
             raise ValueError("MultiScaleFeatureExtractor requires at least 2D input")
-        if len(observation_space.shape) == 2:
-            self.window_size, self.feature_size = observation_space.shape
+        if len(shape) == 2:
+            self.window_size, self.feature_size = shape
         else:
             self.window_size, self.feature_size = (
-                observation_space.shape[1],
-                observation_space.shape[2],
+                shape[1],
+                shape[2],
             )
 
         # 创建多尺度卷积层
@@ -229,22 +244,23 @@ class AttentionFeatureExtractor(BaseFeaturesExtractor):
 
     def __init__(
         self,
-        observation_space: object,
+        observation_space: ObservationSpace,
         features_dim: int = 128,
         attention_heads: int = 4,
         hidden_dim: int = 64,
     ) -> None:
         super().__init__(observation_space, features_dim)
+        shape = _observation_shape(observation_space)
 
         # 处理输入维度
-        if len(observation_space.shape) == 1:
+        if len(shape) == 1:
             raise ValueError("AttentionFeatureExtractor requires at least 2D input")
-        if len(observation_space.shape) == 2:
-            self.window_size, self.feature_size = observation_space.shape
+        if len(shape) == 2:
+            self.window_size, self.feature_size = shape
         else:
             self.window_size, self.feature_size = (
-                observation_space.shape[1],
-                observation_space.shape[2],
+                shape[1],
+                shape[2],
             )
 
         self.attention_heads = attention_heads
@@ -320,7 +336,7 @@ def get_feature_extractor_class(name: str) -> type[BaseFeaturesExtractor]:
 
 def create_feature_extractor(
     name: str,
-    observation_space: object,
+    observation_space: ObservationSpace,
     features_dim: int = 128,
     **kwargs,
 ) -> BaseFeaturesExtractor:

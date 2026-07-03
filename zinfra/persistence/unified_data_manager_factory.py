@@ -1,7 +1,7 @@
 """统一数据管理器工厂类
 
 本模块提供统一的数据管理器创建和管理功能，遵循项目标准工厂模式。
-继承SingletonFactory基类，确保架构一致性和线程安全。
+统一管理全局实例，确保架构一致性和线程安全。
 实现Share层IDataManagerFactory接口，解决循环依赖问题。
 """
 
@@ -11,13 +11,29 @@ from typing import Any
 
 from share.interfaces.i_data_manager_factory import IDataManagerFactory
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
-from zinfra.base.factory_base import SingletonFactory
 
 
-class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataManagerFactory):
+def _as_optional_str(value: object, field_name: str) -> str | None:
+    if value is None or isinstance(value, str):
+        return value
+    raise TypeError(f"{field_name} must be str | None")
+
+
+def _as_optional_config(value: object) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise TypeError("config must be dict[str, Any] | None")
+    return dict(value)
+
+
+_IGNORED_LEGACY_KWARGS = {"source"}
+
+
+class UnifiedDataManagerFactory(IDataManagerFactory):
     """UnifiedDataManager工厂类
 
-    基于SingletonFactory实现，支持：
+    支持：
     - 单例模式：默认返回单例实例
     - 多实例管理：通过instance_key参数管理命名实例
     - 强制新建：通过force_new参数强制创建新实例
@@ -42,12 +58,31 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
             logger: 日志记录器（可选）
 
         """
-        super().__init__(name=self.__class__.__name__, config=config or {}, logger=logger)
-        # 兼容旧代码：使用 self.logger 字段
+        self._name = self.__class__.__name__
+        self._config = config or {}
         self.logger = self._logger
         self.logger.info("初始化%s", self.__class__.__name__)
 
-    def _create_instance(self, **kwargs) -> IUnifiedDataManager:
+    @property
+    def config(self) -> dict[str, Any]:
+        """获取工厂配置副本。"""
+        return self._config.copy()
+
+    @property
+    def _logger(self) -> logging.Logger:
+        return logging.getLogger(self._name)
+
+    def _create_instance(
+        self,
+        *,
+        base_path: str | None = None,
+        cache_dir: str | None = None,
+        data_loader: object = None,
+        config: dict[str, Any] | None = None,
+        config_manager: object | None = None,
+        logger: object | None = None,
+        **kwargs: object,
+    ) -> IUnifiedDataManager:
         """创建UnifiedDataManager实例
 
         Args:
@@ -74,12 +109,21 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
             from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
             # 获取配置 - 如果是类方法调用，使用默认配置
-            base_config = getattr(self, "config", {})
-            merged_config = {**base_config, **kwargs.get("config", {})}
-            kwargs["config"] = merged_config
+            unexpected = sorted(set(kwargs) - _IGNORED_LEGACY_KWARGS)
+            if unexpected:
+                raise TypeError(f"unsupported UnifiedDataManager kwargs: {unexpected}")
+
+            merged_config = {**self.config, **(config or {})}
 
             self.logger.info("创建UnifiedDataManager实例，配置: %s", merged_config)
-            return UnifiedDataManager(**kwargs)
+            return UnifiedDataManager(
+                base_path=base_path,
+                cache_dir=cache_dir,
+                data_loader=data_loader,
+                config=merged_config,
+                config_manager=config_manager,
+                logger=logger,
+            )
         except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error("创建UnifiedDataManager实例失败: %s", e)
             raise
@@ -88,9 +132,8 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
             with self._creation_lock:
                 self._creating = False
 
-    @classmethod
+    @staticmethod
     def get_instance(
-        cls,
         instance_key: str = "default",
         force_new: bool = False,
         **kwargs: object,
@@ -102,20 +145,42 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
         factory = get_unified_data_manager_factory()
         if not isinstance(factory, UnifiedDataManagerFactory):
             raise TypeError("get_unified_data_manager_factory returned unexpected factory type")
+        base_path = _as_optional_str(kwargs.pop("base_path", None), "base_path")
+        cache_dir = _as_optional_str(kwargs.pop("cache_dir", None), "cache_dir")
+        data_loader = kwargs.pop("data_loader", None)
+        config = _as_optional_config(kwargs.pop("config", None))
+        config_manager = kwargs.pop("config_manager", None)
+        logger = kwargs.pop("logger", None)
 
-        with cls._managers_lock:
+        with UnifiedDataManagerFactory._managers_lock:
             if instance_key == "default":
-                if cls._default_instance is not None and not force_new:
-                    return cls._default_instance
+                if UnifiedDataManagerFactory._default_instance is not None and not force_new:
+                    return UnifiedDataManagerFactory._default_instance
 
-                cls._default_instance = factory.create_instance(**kwargs)
-                return cls._default_instance
+                UnifiedDataManagerFactory._default_instance = factory.create_instance(
+                    base_path=base_path,
+                    cache_dir=cache_dir,
+                    data_loader=data_loader,
+                    config=config,
+                    config_manager=config_manager,
+                    logger=logger,
+                    **kwargs,
+                )
+                return UnifiedDataManagerFactory._default_instance
 
-            if instance_key in cls._managers and not force_new:
-                return cls._managers[instance_key]
+            if instance_key in UnifiedDataManagerFactory._managers and not force_new:
+                return UnifiedDataManagerFactory._managers[instance_key]
 
-            manager = factory.create_instance(**kwargs)
-            cls._managers[instance_key] = manager
+            manager = factory.create_instance(
+                base_path=base_path,
+                cache_dir=cache_dir,
+                data_loader=data_loader,
+                config=config,
+                config_manager=config_manager,
+                logger=logger,
+                **kwargs,
+            )
+            UnifiedDataManagerFactory._managers[instance_key] = manager
             return manager
 
     def create_instance(
@@ -124,7 +189,9 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
         cache_dir: str | None = None,
         data_loader: object = None,
         config: dict[str, Any] | None = None,
-        **kwargs,
+        config_manager: object | None = None,
+        logger: object | None = None,
+        **kwargs: object,
     ) -> IUnifiedDataManager:
         """创建数据管理器实例（Share层接口实现）
 
@@ -138,14 +205,15 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
         Returns:
             新的数据管理器实例
         """
-        create_kwargs = {
-            "base_path": base_path,
-            "cache_dir": cache_dir,
-            "data_loader": data_loader,
-            "config": config or {},
+        return self._create_instance(
+            base_path=base_path,
+            cache_dir=cache_dir,
+            data_loader=data_loader,
+            config=config or {},
+            config_manager=config_manager,
+            logger=logger,
             **kwargs,
-        }
-        return self._create_instance(**create_kwargs)
+        )
 
     def reset_factory(self) -> None:
         """重置工厂状态（Share层接口实现）"""

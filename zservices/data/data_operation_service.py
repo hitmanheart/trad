@@ -93,7 +93,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             "data_dir",
             resolve_data_dir(default=DEFAULT_DATA_DIR),
         )
-        self.data_status_checker = DataStatusChecker(data_dir, self.config_manager)
+        self.data_status_checker = DataStatusChecker(str(data_dir), self.config_manager)
 
         # 组件延迟实例缓存
         self._dsm: IUnifiedDataManager | None = None
@@ -154,9 +154,13 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             ServiceOrchestrator: 服务编排器实例
         """
         if not self.service_orchestrator:
+            from zservices.governance.service_factory import get_service_factory
             from zservices.governance.service_orchestrator import ServiceOrchestrator
 
-            self.service_orchestrator = ServiceOrchestrator()
+            self.service_orchestrator = ServiceOrchestrator(
+                service_factory=get_service_factory(),
+                config_manager=self.config_manager,
+            )
             self.logger.debug("服务编排器初始化完成")
 
         return self.service_orchestrator

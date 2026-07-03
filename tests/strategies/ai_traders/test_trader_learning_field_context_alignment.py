@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Protocol
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -26,7 +27,20 @@ from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 
-TraderFactory = Callable[[], object]
+
+class _LearningFieldsTrader(Protocol):
+    config: dict[str, object]
+    logger: object
+
+    def generate_learning_fields(
+        self,
+        ohlcv: pd.DataFrame,
+        prediction: dict[str, object] | None = None,
+        portfolio_context: dict[str, object] | None = None,
+    ) -> dict[str, object]: ...
+
+
+TraderFactory = Callable[[], _LearningFieldsTrader]
 
 
 def _make_ohlcv_with_sector() -> pd.DataFrame:
@@ -75,6 +89,10 @@ def _portfolio_context() -> dict[str, object]:
     }
 
 
+def _dict_or_empty(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
 @pytest.mark.parametrize(
     ("trader_name", "factory"),
     [
@@ -102,7 +120,7 @@ def test_all_traders_emit_shared_contextual_learning_feature_snapshot(
         portfolio_context=_portfolio_context(),
     )
 
-    tech = out.get("technical_feature_snapshot") if isinstance(out.get("technical_feature_snapshot"), dict) else {}
+    tech = _dict_or_empty(out.get("technical_feature_snapshot"))
     assert str(tech.get("feature_version") or "") == "technical_feature_snapshot_v1"
     assert float(tech.get("ma5") or 0.0) > 0.0
     assert float(tech.get("sector_pct_change") or 0.0) == pytest.approx(0.012)

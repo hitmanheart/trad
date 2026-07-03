@@ -34,6 +34,22 @@ ENTITY_RELATION_RECOVERABLE_EXCEPTIONS = (
 )
 
 
+def _as_string_list_map(value: object) -> dict[str, list[str]]:
+    if not isinstance(value, dict):
+        raise ValueError("配置必须是字典格式")
+
+    out: dict[str, list[str]] = {}
+    for key, raw_items in value.items():
+        if not isinstance(key, str):
+            raise ValueError("配置键必须是字符串格式")
+        if not isinstance(raw_items, list):
+            raise ValueError(f"配置项 '{key}' 的值必须是列表格式")
+        if not all(isinstance(item, str) for item in raw_items):
+            raise ValueError(f"配置项 '{key}' 的列表值必须全部是字符串格式")
+        out[key] = raw_items
+    return out
+
+
 @dataclass
 class Entity:
     """实体数据类"""
@@ -74,6 +90,8 @@ class EntityRelationExtractor:
 
         self.config_path = config_path
         self.config_manager = YamlConfigManager()
+        self.predefined_entities: dict[str, list[str]] = {}
+        self.relation_patterns: dict[str, list[str]] = {}
 
         # 加载配置
         self._load_configuration()
@@ -91,10 +109,16 @@ class EntityRelationExtractor:
             config_data = self.config_manager.load_config(str(config_file))
 
             # 提取实体词典
-            self.predefined_entities = config_data.get("entities", {})
+            try:
+                self.predefined_entities = _as_string_list_map(config_data.get("entities", {}))
+            except ValueError as e:
+                raise ValueError(str(e).replace("配置", "entities配置", 1)) from e
 
             # 提取关系模式
-            self.relation_patterns = config_data.get("relations", {})
+            try:
+                self.relation_patterns = _as_string_list_map(config_data.get("relations", {}))
+            except ValueError as e:
+                raise ValueError(str(e).replace("配置", "relations配置", 1)) from e
 
             # 验证配置完整性
             self._validate_configuration()
@@ -160,11 +184,11 @@ class EntityRelationExtractor:
         Returns:
             dict: 配置信息摘要
         """
-        entity_stats = {
+        entity_stats: dict[str, int] = {
             entity_type: len(entities) for entity_type, entities in self.predefined_entities.items()
         }
 
-        relation_stats = {
+        relation_stats: dict[str, int] = {
             relation_type: len(patterns)
             for relation_type, patterns in self.relation_patterns.items()
         }
@@ -188,7 +212,7 @@ class EntityRelationExtractor:
         Returns:
             list[Entity]: 提取的实体列表
         """
-        entities = []
+        entities: list[Entity] = []
 
         for entity_type, entity_list in self.predefined_entities.items():
             for entity_text in entity_list:
@@ -226,7 +250,7 @@ class EntityRelationExtractor:
         if entities is None:
             entities = self.extract_entities(text)
 
-        relations = []
+        relations: list[Relation] = []
 
         for relation_type, patterns in self.relation_patterns.items():
             for pattern in patterns:
@@ -256,6 +280,12 @@ class EntityRelationExtractor:
                     self.logger.warning("关系模式匹配错误 '%s': %s", pattern, e)
 
         return relations
+
+    def extract_entities_and_relations(self, text: str) -> tuple[list[Entity], list[Relation]]:
+        """一次性提取实体和关系，供新闻分析器消费。"""
+        entities = self.extract_entities(text)
+        relations = self.extract_relations(text, entities)
+        return entities, relations
 
     def _find_entity_by_text(self, text: str, entities: list[Entity]) -> Entity | None:
         """根据文本查找实体
@@ -289,11 +319,11 @@ class EntityRelationExtractor:
             relations = self.extract_relations(text, entities)
 
             # 统计信息
-            entity_stats = {}
+            entity_stats: dict[str, int] = {}
             for entity in entities:
                 entity_stats[entity.type] = entity_stats.get(entity.type, 0) + 1
 
-            relation_stats = {}
+            relation_stats: dict[str, int] = {}
             for relation in relations:
                 relation_stats[relation.predicate] = relation_stats.get(relation.predicate, 0) + 1
 

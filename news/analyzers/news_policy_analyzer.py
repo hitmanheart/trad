@@ -5,8 +5,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import yaml
-from sklearn.feature_extraction.text import TfidfVectorizer
-from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+from sklearn.feature_extraction.text import TfidfVectorizer  # type: ignore[import-untyped]
+from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer  # type: ignore[import-untyped]
 
 from trad_data.data_cache import DataCache
 from zinfra.logging.log_config import get_logger
@@ -38,7 +38,7 @@ class NewsPolicyAnalyzer:
         news_loader: BaseNewsLoader,
         entity_extractor: EntityRelationExtractor,
         config_path: str = "news_analyzer_config.yaml",
-    ):
+    ) -> None:
         """初始化分析器。
 
         :param news_loader: 实现了 BaseNewsLoader 接口的新闻加载器实例。
@@ -68,7 +68,8 @@ class NewsPolicyAnalyzer:
             current_dir = os.path.dirname(__file__)
             full_path = os.path.join(current_dir, config_path)
             with open(full_path, encoding="utf-8") as f:
-                config = yaml.safe_load(f)
+                raw_config = yaml.safe_load(f)
+            config = raw_config if isinstance(raw_config, dict) else {}
             logger.info("Successfully loaded news config from %s", full_path)
             return config
         except FileNotFoundError:
@@ -150,14 +151,14 @@ class NewsPolicyAnalyzer:
             # 使用标准接口替代兼容接口
             cache_key = "news_impact:all_news"
             news_df = self.data_cache.get(cache_key)
-            if news_df is not None and not news_df.empty:
+            if isinstance(news_df, pd.DataFrame) and not news_df.empty:
                 logger.info("Loaded %s cached news items.", len(news_df))
                 return news_df
         except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
             logger.error("Failed to load cached news: %s", e)
         return pd.DataFrame()
 
-    def _save_news_to_cache(self):
+    def _save_news_to_cache(self) -> None:
         """将新闻数据保存到缓存。"""
         try:
             if not self.news_cache.empty:
@@ -174,14 +175,14 @@ class NewsPolicyAnalyzer:
             # 使用标准接口替代兼容接口
             cache_key = "policy_impact:all_policies"
             policy_df = self.data_cache.get(cache_key)
-            if policy_df is not None and not policy_df.empty:
+            if isinstance(policy_df, pd.DataFrame) and not policy_df.empty:
                 logger.info("Loaded %s cached policy items.", len(policy_df))
                 return policy_df
         except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
             logger.error("Failed to load cached policies: %s", e)
         return pd.DataFrame()
 
-    def _save_policies_to_cache(self):
+    def _save_policies_to_cache(self) -> None:
         """将政策数据保存到缓存。"""
         try:
             if not self.policy_cache.empty:
@@ -194,7 +195,7 @@ class NewsPolicyAnalyzer:
 
     def analyze_sentiment(self, text: str) -> float:
         """通用情感分析。"""
-        return vader_analyzer.polarity_scores(text)["compound"]
+        return float(vader_analyzer.polarity_scores(text)["compound"])
 
     def evaluate_news_impact(
         self,
@@ -225,7 +226,7 @@ class NewsPolicyAnalyzer:
 
         entities, relations = self.entity_extractor.extract_entities_and_relations(full_text)
 
-        max_duration = self.config.get("news_max_duration", 3)
+        max_duration = int(self.config.get("news_max_duration", 3))
 
         result = {
             "date": news_date,
@@ -282,7 +283,7 @@ class NewsPolicyAnalyzer:
 
         entities, relations = self.entity_extractor.extract_entities_and_relations(full_text)
 
-        max_duration = self.config.get("policy_max_duration", 7)
+        max_duration = int(self.config.get("policy_max_duration", 7))
 
         result = {
             "date": policy_date,
@@ -311,8 +312,8 @@ class NewsPolicyAnalyzer:
         self,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs,
-    ) -> list[dict]:
+        **kwargs: Any,
+    ) -> list[dict[str, Any]]:
         """通过注入的新闻加载器获取最新新闻。"""
         logger.info(
             "Fetching latest news via %s (start_date: %s, end_date: %s)",
@@ -338,11 +339,12 @@ class NewsPolicyAnalyzer:
                 return []
 
             # 确保返回的数据格式符合要求
-            formatted_list = []
+            formatted_list: list[dict[str, Any]] = []
             for item in news_list:
                 if all(k in item for k in ["date", "title", "content", "source"]):
-                    item["date"] = pd.to_datetime(item["date"]).date()
-                    formatted_list.append(item)
+                    formatted_item = dict(item)
+                    formatted_item["date"] = pd.to_datetime(formatted_item["date"]).date()
+                    formatted_list.append(formatted_item)
                 else:
                     logger.warning("Skipping malformed news item: %s", item)
 
@@ -362,22 +364,25 @@ class NewsPolicyAnalyzer:
 
     def _get_source_weight(self, source: str) -> float:
         """获取新闻来源权重。"""
-        return self.source_weights.get("sources", {}).get(
+        sources = self.source_weights.get("sources", {})
+        if not isinstance(sources, dict):
+            sources = {}
+        return float(sources.get(
             source,
             self.source_weights.get("default_weight", 1.0),
-        )
+        ))
 
     def _calculate_decay_factor(self, days_since: int, max_duration: int) -> float:
         """计算时效衰减因子。"""
         if days_since < 0 or days_since >= max_duration:
             return 0.0
         decay_rate = self.config.get("decay_rate", 0.5)
-        return max(0, 1 - (days_since / max_duration) ** decay_rate)
+        return float(max(0, 1 - (days_since / max_duration) ** float(decay_rate)))
 
     def get_impact_on_date(self, target_date: date) -> list[dict[str, Any]]:
         """获取特定日期的综合影响。"""
         target_date = self._coerce_date(target_date)
-        relevant_impacts = []
+        relevant_impacts: list[dict[str, Any]] = []
 
         # 处理新闻
         for _, row in self.news_cache.iterrows():
@@ -385,7 +390,7 @@ class NewsPolicyAnalyzer:
             max_duration = row["impact_duration"]
             decay_factor = self._calculate_decay_factor(days_since, max_duration)
             if decay_factor > 0:
-                impact = row.to_dict()
+                impact = {str(key): value for key, value in row.to_dict().items()}
                 impact["decayed_impact_score"] = row["impact_score"] * decay_factor
                 relevant_impacts.append(impact)
 
@@ -395,7 +400,7 @@ class NewsPolicyAnalyzer:
             max_duration = row["impact_duration"]
             decay_factor = self._calculate_decay_factor(days_since, max_duration)
             if decay_factor > 0:
-                impact = row.to_dict()
+                impact = {str(key): value for key, value in row.to_dict().items()}
                 impact["decayed_impact_score"] = row["impact_score"] * decay_factor
                 relevant_impacts.append(impact)
 
@@ -426,7 +431,7 @@ class NewsPolicyAnalyzer:
         total_signal = 0.0
         total_weight = 0.0
 
-        scores = [item["decayed_impact_score"] for item in impacts]
+        scores = [float(item["decayed_impact_score"]) for item in impacts]
 
         # 归一化得分
         if max(scores) > min(scores):
@@ -473,6 +478,7 @@ class NewsPolicyAnalyzer:
 if __name__ == "__main__":
     # 确保配置文件路径正确
     config_file = "news_analyzer_config.yaml"
+    news_loader: BaseNewsLoader
 
     # 1. 动态导入并实例化新闻加载器
     # 在实际应用中，这里可以根据配置选择不同的加载器
@@ -485,10 +491,16 @@ if __name__ == "__main__":
 
         # 在无法导入时，可以提供一个备用的空加载器
         class EmptyLoader(BaseNewsLoader):
-            def fetch_news_data(self, **kwargs) -> list[dict[str, Any]]:
+            def fetch_news_data(self, **kwargs: Any) -> list[dict[str, Any]]:
                 return []
 
-            def fetch_latest_news(self, **kwargs) -> list[dict[str, Any]]:
+            def fetch_latest_news(
+                self,
+                start_date: str | None = None,
+                end_date: str | None = None,
+                **kwargs: Any,
+            ) -> list[dict[str, Any]]:
+                _ = (start_date, end_date, kwargs)
                 return []
 
         news_loader = EmptyLoader()

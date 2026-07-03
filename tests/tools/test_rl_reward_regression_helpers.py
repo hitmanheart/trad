@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
@@ -20,6 +21,41 @@ from tools.run_rl_training_from_schedule import (
     _parse_run_id_mapping,
     _resolve_regression_baseline_path,
 )
+
+JsonObject = Mapping[str, object]
+
+
+def _json_object_from_path(path: Path) -> JsonObject:
+    value: object = json.loads(path.read_text(encoding="utf-8"))
+    assert isinstance(value, dict)
+    return value
+
+
+def _get_object(mapping: JsonObject, key: str) -> object:
+    return mapping.get(key)
+
+
+def _get_json_object(mapping: JsonObject, key: str) -> JsonObject:
+    value = _get_object(mapping, key)
+    assert isinstance(value, dict)
+    return value
+
+
+def _get_json_list(mapping: JsonObject, key: str) -> list[object]:
+    value = _get_object(mapping, key)
+    assert isinstance(value, list)
+    return value
+
+
+def _int_or_zero(value: object) -> int:
+    if not value:
+        return 0
+    assert isinstance(value, str | bytes | bytearray | int | float)
+    return int(value)
+
+
+def _str_or_empty(value: object) -> str:
+    return str(value or "")
 
 
 def test_extract_regression_metrics_minimal() -> None:
@@ -229,25 +265,29 @@ def test_regression_dry_run_keeps_formal_schedule_meta(tmp_path, monkeypatch) ->
     assert rc == 0
     last = Path("runtime_data/tmp/rl_reward_regression_last.json")
     assert last.exists()
-    obj = json.loads(last.read_text(encoding="utf-8"))
-    formal_path = Path(str(obj.get("formal_result_path") or "")) if isinstance(obj, dict) else Path()
+    obj = _json_object_from_path(last)
+    formal_path = Path(_str_or_empty(_get_object(obj, "formal_result_path")))
     assert formal_path.exists()
-    formal_obj = json.loads(formal_path.read_text(encoding="utf-8"))
-    by_tt = formal_obj.get("results_by_trader_type") if isinstance(formal_obj, dict) else {}
-    node = by_tt.get("stable") if isinstance(by_tt, dict) else {}
-    planned = node.get("planned") if isinstance(node, dict) else {}
-    meta = planned.get("meta") if isinstance(planned, dict) else {}
-    assert int(meta.get("stage1_timesteps") or 0) == 50000
-    assert int(meta.get("stage2_timesteps") or 0) == 20000
-    assert int(meta.get("eval_episodes") or 0) == 6
-    assert int(meta.get("max_broad_symbols") or 0) == 240
-    assert int(meta.get("max_fine_symbols") or 0) == 360
-    assert int(meta.get("window_size") or 0) == 64
-    assert int(meta.get("min_rows_required") or 0) == 120
-    assert str(meta.get("mode") or "") == "formal"
-    assert str(meta.get("schedule_mode") or "") == "formal"
-    assert str(meta.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    assert str(meta.get("observation_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    formal_obj = _json_object_from_path(formal_path)
+    by_tt = _get_json_object(formal_obj, "results_by_trader_type")
+    node = _get_json_object(by_tt, "stable")
+    planned = _get_json_object(node, "planned")
+    meta = _get_json_object(planned, "meta")
+    assert _int_or_zero(_get_object(meta, "stage1_timesteps")) == 50000
+    assert _int_or_zero(_get_object(meta, "stage2_timesteps")) == 20000
+    assert _int_or_zero(_get_object(meta, "eval_episodes")) == 6
+    assert _int_or_zero(_get_object(meta, "max_broad_symbols")) == 240
+    assert _int_or_zero(_get_object(meta, "max_fine_symbols")) == 360
+    assert _int_or_zero(_get_object(meta, "window_size")) == 64
+    assert _int_or_zero(_get_object(meta, "min_rows_required")) == 120
+    assert _str_or_empty(_get_object(meta, "mode")) == "formal"
+    assert _str_or_empty(_get_object(meta, "schedule_mode")) == "formal"
+    assert _str_or_empty(_get_object(meta, "observation_schema_version")) == (
+        RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    )
+    assert _str_or_empty(_get_object(meta, "observation_profile")) == (
+        RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    )
 
 
 def test_smoke_dry_run_applies_small_pool_guardrails(tmp_path, monkeypatch) -> None:
@@ -300,15 +340,15 @@ def test_smoke_dry_run_applies_small_pool_guardrails(tmp_path, monkeypatch) -> N
     assert rc == 0
     last = Path("runtime_data/tmp/rl_training_batch_last.json")
     assert last.exists()
-    obj = json.loads(last.read_text(encoding="utf-8"))
-    by_tt = obj.get("results_by_trader_type") if isinstance(obj, dict) else {}
-    node = by_tt.get("stable") if isinstance(by_tt, dict) else {}
-    planned = node.get("planned") if isinstance(node, dict) else {}
-    meta = planned.get("meta") if isinstance(planned, dict) else {}
-    assert int(meta.get("max_broad_symbols") or 0) == 20
-    assert int(meta.get("max_fine_symbols") or 0) == 20
-    assert int(meta.get("window_size") or 0) == 20
-    assert int(meta.get("min_rows_required") or 0) == 30
+    obj = _json_object_from_path(last)
+    by_tt = _get_json_object(obj, "results_by_trader_type")
+    node = _get_json_object(by_tt, "stable")
+    planned = _get_json_object(node, "planned")
+    meta = _get_json_object(planned, "meta")
+    assert _int_or_zero(_get_object(meta, "max_broad_symbols")) == 20
+    assert _int_or_zero(_get_object(meta, "max_fine_symbols")) == 20
+    assert _int_or_zero(_get_object(meta, "window_size")) == 20
+    assert _int_or_zero(_get_object(meta, "min_rows_required")) == 30
 
 
 
@@ -442,23 +482,27 @@ def test_formal_run_writes_repeat_results_when_schedule_requests_multiple_runs(t
     )
 
     assert tool.main() == 0
-    assert [int(item.get("seed") or 0) for item in calls] == [42, 47]
-    assert str(calls[0].get("repeat_selection_mode") or "") == "new_pool"
-    assert str(calls[1].get("repeat_selection_mode") or "") == "same_pool"
-    assert str(calls[1].get("selection_reuse_run_id") or "") == "rl_stable_repeat_1"
+    assert [_int_or_zero(_get_object(item, "seed")) for item in calls] == [42, 47]
+    assert _str_or_empty(_get_object(calls[0], "repeat_selection_mode")) == "new_pool"
+    assert _str_or_empty(_get_object(calls[1], "repeat_selection_mode")) == "same_pool"
+    assert _str_or_empty(_get_object(calls[1], "selection_reuse_run_id")) == "rl_stable_repeat_1"
 
-    batch = json.loads(Path("runtime_data/tmp/rl_training_batch_last.json").read_text(encoding="utf-8"))
-    node = (((batch.get("results_by_trader_type") or {}).get("stable")) or {})
-    repeat_summary = node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {}
-    repeat_results = node.get("repeat_results") if isinstance(node.get("repeat_results"), list) else []
-    assert str(node.get("status") or "") == "done"
-    assert int(repeat_summary.get("repeat_runs_planned") or 0) == 2
-    assert int(repeat_summary.get("repeat_runs_completed") or 0) == 2
-    assert int(repeat_summary.get("promoted_runs") or 0) == 2
+    batch = _json_object_from_path(Path("runtime_data/tmp/rl_training_batch_last.json"))
+    by_tt = _get_json_object(batch, "results_by_trader_type")
+    node = _get_json_object(by_tt, "stable")
+    repeat_summary = _get_json_object(node, "repeat_summary")
+    repeat_results = _get_json_list(node, "repeat_results")
+    assert _str_or_empty(_get_object(node, "status")) == "done"
+    assert _int_or_zero(_get_object(repeat_summary, "repeat_runs_planned")) == 2
+    assert _int_or_zero(_get_object(repeat_summary, "repeat_runs_completed")) == 2
+    assert _int_or_zero(_get_object(repeat_summary, "promoted_runs")) == 2
     assert len(repeat_results) == 2
-    assert int((repeat_results[1] or {}).get("seed") or 0) == 47
-    assert str((repeat_results[1] or {}).get("repeat_selection_mode") or "") == "same_pool"
-    assert str((node.get("result") or {}).get("run_id") or "") == "rl_stable_repeat_2"
+    second_repeat = repeat_results[1]
+    assert isinstance(second_repeat, dict)
+    assert _int_or_zero(_get_object(second_repeat, "seed")) == 47
+    assert _str_or_empty(_get_object(second_repeat, "repeat_selection_mode")) == "same_pool"
+    result = _get_json_object(node, "result")
+    assert _str_or_empty(_get_object(result, "run_id")) == "rl_stable_repeat_2"
 
 
 def test_parse_run_id_mapping_supports_single_and_mapping() -> None:
@@ -577,11 +621,12 @@ def test_formal_dry_run_records_selection_reuse_and_compare_baseline(tmp_path, m
     rc = tool.main()
     assert rc == 0
     last = Path("runtime_data/tmp/rl_training_batch_last.json")
-    obj = json.loads(last.read_text(encoding="utf-8"))
-    node = ((obj.get("results_by_trader_type") or {}).get("stable") or {})
-    planned = node.get("planned") if isinstance(node, dict) else {}
-    meta = planned.get("meta") if isinstance(planned, dict) else {}
-    assert str(meta.get("selection_reuse_run_id") or "") == "stable_control_run_001"
-    assert bool(meta.get("selection_reuse_required")) is True
-    assert "选股池=复用" in str(meta.get("selection_reuse_summary_line") or "")
-    assert str(meta.get("compare_baseline_run_id") or "") == "stable_control_run_001"
+    obj = _json_object_from_path(last)
+    by_tt = _get_json_object(obj, "results_by_trader_type")
+    node = _get_json_object(by_tt, "stable")
+    planned = _get_json_object(node, "planned")
+    meta = _get_json_object(planned, "meta")
+    assert _str_or_empty(_get_object(meta, "selection_reuse_run_id")) == "stable_control_run_001"
+    assert bool(_get_object(meta, "selection_reuse_required")) is True
+    assert "选股池=复用" in _str_or_empty(_get_object(meta, "selection_reuse_summary_line"))
+    assert _str_or_empty(_get_object(meta, "compare_baseline_run_id")) == "stable_control_run_001"

@@ -130,26 +130,37 @@ def test_sector_env_validation_marks_proxy_window_as_research_only(monkeypatch) 
         config=SectorValidationConfig(min_rows_for_governed_reference=120, min_feature_non_null_rate=0.9),
     )
     summary = out.get("summary") or {}
+    assert isinstance(summary, dict)
     assert out.get("status") == "research_only"
     assert summary.get("member_snapshot_proxy_window_used") is True
     assert summary.get("member_snapshot_date_count") == 3
     assert summary.get("historical_member_backfill_feasible") is False
     member_history_audit = summary.get("member_history_audit") or {}
+    assert isinstance(member_history_audit, dict)
     assert member_history_audit.get("historical_member_backfill_feasible") is False
     assert member_history_audit.get("partial_snapshot_replay_feasible") is True
     assert member_history_audit.get("historical_member_backfill_reason") == "membership_effective_dates_missing_snapshot_archive_only"
-    assert "rl_observation_input" in member_history_audit.get("must_not_read_as")
+    member_must_not_read_as = member_history_audit.get("must_not_read_as")
+    assert isinstance(member_must_not_read_as, list)
+    assert "rl_observation_input" in member_must_not_read_as
     assert summary.get("ready_for_governed_reference") is False
     assert summary.get("claim_boundary") == "research_only_member_snapshot_proxy"
     assert isinstance(out.get("feature_checks"), dict)
     assert "sector_heat_strength" in out["feature_checks"]
     resonance = out.get("resonance_shadow_summary") or {}
+    assert isinstance(resonance, dict)
     assert resonance.get("status") == "ready"
     assert resonance.get("no_behavior_change") is True
-    assert "rl_observation_input" in resonance.get("must_not_read_as")
-    assert "sector_heat_level_code_replacement" not in (resonance.get("must_not_read_as") or [])
-    assert "sector_heat_level_code" not in (resonance.get("switch_counts") or {})
-    assert "sector_heat_level_code" not in (resonance.get("latest") or {})
+    resonance_must_not_read_as = resonance.get("must_not_read_as")
+    assert isinstance(resonance_must_not_read_as, list)
+    assert "rl_observation_input" in resonance_must_not_read_as
+    assert "sector_heat_level_code_replacement" not in resonance_must_not_read_as
+    resonance_switch_counts = resonance.get("switch_counts")
+    assert isinstance(resonance_switch_counts, dict)
+    assert "sector_heat_level_code" not in resonance_switch_counts
+    resonance_latest = resonance.get("latest")
+    assert isinstance(resonance_latest, dict)
+    assert "sector_heat_level_code" not in resonance_latest
 
 
 def test_sector_env_validation_can_mark_ready_when_boundary_is_clean(monkeypatch) -> None:
@@ -170,16 +181,25 @@ def test_sector_env_validation_can_mark_ready_when_boundary_is_clean(monkeypatch
         config=SectorValidationConfig(min_rows_for_governed_reference=100, min_feature_non_null_rate=0.8),
     )
     summary = out.get("summary") or {}
+    assert isinstance(summary, dict)
     assert out.get("status") == "ok"
     assert summary.get("member_snapshot_proxy_window_used") is False
-    assert summary.get("governed_reference_candidate_rows") >= 100
+    governed_reference_candidate_rows = summary.get("governed_reference_candidate_rows")
+    assert isinstance(governed_reference_candidate_rows, int)
+    assert governed_reference_candidate_rows >= 100
     member_history_audit = summary.get("member_history_audit") or {}
+    assert isinstance(member_history_audit, dict)
     assert member_history_audit.get("historical_member_backfill_feasible") is True
     assert member_history_audit.get("pre_snapshot_history_governed_safe") is True
-    assert "in_date" in member_history_audit.get("membership_effective_date_columns")
+    membership_effective_date_columns = member_history_audit.get("membership_effective_date_columns")
+    assert isinstance(membership_effective_date_columns, list)
+    assert "in_date" in membership_effective_date_columns
     assert summary.get("ready_for_governed_reference") is True
     assert summary.get("claim_boundary") == "governed_reference_ready"
     resonance = out.get("resonance_shadow_summary") or {}
+    assert isinstance(resonance, dict)
     assert resonance.get("formal_consumers_changed") is False
-    assert "sector_heat_resonance_level_code" in resonance.get("switch_counts")
-    assert "sector_heat_level_code" not in resonance.get("switch_counts")
+    resonance_switch_counts = resonance.get("switch_counts")
+    assert isinstance(resonance_switch_counts, dict)
+    assert "sector_heat_resonance_level_code" in resonance_switch_counts
+    assert "sector_heat_level_code" not in resonance_switch_counts

@@ -8,13 +8,37 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TypeAlias
 
 import pytest
 
 from zui.pages.promotion_review_page import _load_team_seat_feedback_review
 
+JsonDict: TypeAlias = dict[str, object]
 
-def test_load_team_seat_feedback_review_reads_offline_eval(tmp_path: Path, monkeypatch) -> None:
+
+def _as_dict(value: object) -> JsonDict:
+    assert isinstance(value, dict)
+    return {str(key): item_value for key, item_value in value.items()}
+
+
+def _dict_value(source: JsonDict, key: str) -> JsonDict:
+    return _as_dict(source.get(key))
+
+
+def _row_list(source: JsonDict, key: str) -> list[JsonDict]:
+    value = source.get(key)
+    assert isinstance(value, list)
+    return [_as_dict(item) for item in value]
+
+
+def _int_field(source: JsonDict, key: str) -> int:
+    value = source.get(key)
+    assert isinstance(value, int | str)
+    return int(value)
+
+
+def test_load_team_seat_feedback_review_reads_offline_eval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -180,49 +204,49 @@ def test_load_team_seat_feedback_review_reads_offline_eval(tmp_path: Path, monke
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _load_team_seat_feedback_review()
-    assert isinstance(out, dict)
+    out = _as_dict(_load_team_seat_feedback_review())
     assert out.get("window_end") == "2026-03-07"
-    rows = out.get("trader_feedback_rows") if isinstance(out.get("trader_feedback_rows"), list) else []
+    rows = _row_list(out, "trader_feedback_rows")
     assert rows[0]["trader"] == "稳健席位"
     assert rows[0]["status"] == "正常"
-    action_rows = out.get("seat_state_action_rows") if isinstance(out.get("seat_state_action_rows"), list) else []
+    action_rows = _row_list(out, "seat_state_action_rows")
     assert action_rows[0]["trader"] == "稳健席位"
     assert action_rows[0]["headline"] == "席位限制阻断新买入 1 次"
-    seat_rows = out.get("seat_state_snapshot_rows") if isinstance(out.get("seat_state_snapshot_rows"), list) else []
+    seat_rows = _row_list(out, "seat_state_snapshot_rows")
     assert seat_rows[0]["approved_buying_power"] == "3,456.00"
     assert out.get("seat_state_snapshot_summary_line") == "as_of=2026-03-07；seat_count=2；budget=team_seat_budget_v1"
-    explicit_sell_summary = out.get("explicit_sell_summary") if isinstance(out.get("explicit_sell_summary"), dict) else {}
+    explicit_sell_summary = _dict_value(out, "explicit_sell_summary")
     assert explicit_sell_summary.get("sell_signal_count") == 1
     assert explicit_sell_summary.get("sell_order_count") == 0
     assert explicit_sell_summary.get("missing_sell_order_count") == 1
     assert explicit_sell_summary.get("execution_reason_code") == "no_orders"
     assert explicit_sell_summary.get("execution_reason_human") == "当前仍按日内分批推进，今天可能因 A 股一手凑整未落单"
-    reduce_summary = out.get("reduce_summary") if isinstance(out.get("reduce_summary"), dict) else {}
+    reduce_summary = _dict_value(out, "reduce_summary")
     assert reduce_summary.get("reduce_signal_count") == 2
     assert reduce_summary.get("reduce_order_count") == 1
     assert reduce_summary.get("missing_reduce_order_count") == 1
     assert reduce_summary.get("target_positions_preview") == [{"symbol": "000001.SZ", "target_position": 0.03}, {"symbol": "000002.SZ", "target_position": 0.05}]
     assert reduce_summary.get("execution_reason_code") == "buy_and_sell"
     assert reduce_summary.get("execution_reason_human") == "当天同时生成了买卖单，但减仓今天只有部分真正落成卖单"
-    order_scope = out.get("order_policy_scope_summary") if isinstance(out.get("order_policy_scope_summary"), dict) else {}
-    assert int(order_scope.get("seat_count") or 0) == 1
-    assert int(order_scope.get("global_count") or 0) == 1
-    assert int((order_scope.get("override_reason_counts") or {}).get("industry_crowding") or 0) == 1
-    assert int((order_scope.get("override_reason_counts_human") or {}).get("行业过于集中") or 0) == 1
+    order_scope = _dict_value(out, "order_policy_scope_summary")
+    assert _int_field(order_scope, "seat_count") == 1
+    assert _int_field(order_scope, "global_count") == 1
+    assert _int_field(_dict_value(order_scope, "override_reason_counts"), "industry_crowding") == 1
+    assert _int_field(_dict_value(order_scope, "override_reason_counts_human"), "行业过于集中") == 1
     assert str(order_scope.get("override_reason_summary_line") or "") == "行业过于集中=1"
-    learned = out.get("learned_fields_verify_readout") if isinstance(out.get("learned_fields_verify_readout"), dict) else {}
+    learned = _dict_value(out, "learned_fields_verify_readout")
     assert learned.get("headline") == "部分 trader 已观察到卖出路径，团队验收仍未完成"
     assert "snapshot偏保守=1" in str(learned.get("summary_line") or "")
     assert "桶位贴边=1" in str(learned.get("summary_line") or "")
     assert "完全不会卖" in str(learned.get("note") or "")
     assert "疑似桶位贴边的 trader=stable" in str(learned.get("note") or "")
-    assert "卖出执行=2.0笔" in str((learned.get("rows") or [])[0].get("note") or "")
-    phase25 = out.get("phase25_verify_readout") if isinstance(out.get("phase25_verify_readout"), dict) else {}
+    learned_rows = _row_list(learned, "rows")
+    assert "卖出执行=2.0笔" in str(learned_rows[0].get("note") or "")
+    phase25 = _dict_value(out, "phase25_verify_readout")
     assert phase25.get("headline") == "P2.5 当前已有学习证据，但赚钱性仍未证明不回退"
     assert "跑赢基准=1/2" in str(phase25.get("summary_line") or "")
     assert "领先指标=探索席位 sharpe=1.25 win_rate=60.0% profit_factor=1.70" in str(phase25.get("summary_line") or "")
-    phase25_rows = phase25.get("rows") if isinstance(phase25.get("rows"), list) else []
+    phase25_rows = _row_list(phase25, "rows")
     assert phase25_rows[0]["trader"] == "稳健席位"
     assert phase25_rows[1]["trader"] == "探索席位"
     assert "动作桶=5档（stable_b5_default）" in str(phase25_rows[0]["note"] or "")
@@ -240,7 +264,7 @@ def test_load_team_seat_feedback_review_reads_offline_eval(tmp_path: Path, monke
 )
 def test_load_team_seat_feedback_review_keeps_shared_reduce_rows_for_core_traders(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
     trader_key: str,
     expected_label: str,
 ) -> None:
@@ -274,9 +298,8 @@ def test_load_team_seat_feedback_review_keeps_shared_reduce_rows_for_core_trader
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _load_team_seat_feedback_review()
-    assert isinstance(out, dict)
-    rows = out.get("seat_state_action_rows") if isinstance(out.get("seat_state_action_rows"), list) else []
+    out = _as_dict(_load_team_seat_feedback_review())
+    rows = _row_list(out, "seat_state_action_rows")
     assert len(rows) == 1
     assert rows[0]["trader"] == expected_label
     assert rows[0]["headline"] == "已出现最小减仓判断 1 次"
@@ -286,7 +309,7 @@ def test_load_team_seat_feedback_review_keeps_shared_reduce_rows_for_core_trader
 
 
 
-def test_load_team_seat_feedback_review_surfaces_limited_buy_rows(tmp_path: Path, monkeypatch) -> None:
+def test_load_team_seat_feedback_review_surfaces_limited_buy_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.chdir(tmp_path)
@@ -317,16 +340,15 @@ def test_load_team_seat_feedback_review_surfaces_limited_buy_rows(tmp_path: Path
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _load_team_seat_feedback_review()
-    assert isinstance(out, dict)
-    rows = out.get("seat_state_action_rows") if isinstance(out.get("seat_state_action_rows"), list) else []
+    out = _as_dict(_load_team_seat_feedback_review())
+    rows = _row_list(out, "seat_state_action_rows")
     assert len(rows) == 1
     assert rows[0]["trader"] == "趋势席位"
     assert rows[0]["headline"] == "席位限制缩买 2 次"
     assert "缩买=2" in str(rows[0].get("summary_line") or "")
 
 
-def test_load_team_seat_feedback_review_surfaces_held_add_row(tmp_path: Path, monkeypatch) -> None:
+def test_load_team_seat_feedback_review_surfaces_held_add_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zui.pages.promotion_review_page import _load_team_seat_feedback_review
 
     runtime_dir = tmp_path / "runtime_data"
@@ -370,19 +392,19 @@ def test_load_team_seat_feedback_review_surfaces_held_add_row(tmp_path: Path, mo
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     monkeypatch.chdir(tmp_path)
 
-    out = _load_team_seat_feedback_review()
-    rows = out.get("seat_state_action_rows") if isinstance(out.get("seat_state_action_rows"), list) else []
+    out = _as_dict(_load_team_seat_feedback_review())
+    rows = _row_list(out, "seat_state_action_rows")
     assert rows[0]["headline"] == "已出现已持仓后保守加仓 1 次"
     assert "持仓保守加仓=1" in str(rows[0].get("summary_line") or "")
     assert "held原因=保守加仓1次" in str(rows[0].get("summary_line") or "")
     assert "结构化样例=000001.SZ 保守加仓" in str(rows[0].get("note") or "")
-    evidence_rows = out.get("seat_state_action_evidence_rows") if isinstance(out.get("seat_state_action_evidence_rows"), list) else []
+    evidence_rows = _row_list(out, "seat_state_action_evidence_rows")
     assert evidence_rows[0]["席位"] == "稳健席位"
     assert evidence_rows[0]["标的"] == "000001.SZ"
     assert evidence_rows[0]["动作原因"] == "保守加仓"
     assert evidence_rows[0]["当前仓位"] == "9.0%"
     assert evidence_rows[0]["目标仓位"] == "12.0%"
-    comparison_rows = out.get("seat_state_action_comparison_rows") if isinstance(out.get("seat_state_action_comparison_rows"), list) else []
+    comparison_rows = _row_list(out, "seat_state_action_comparison_rows")
     assert comparison_rows[0]["席位"] == "稳健席位"
     assert comparison_rows[0]["主动作"] == "保守加仓"
     assert comparison_rows[0]["动作摘要"] == "已出现已持仓后保守加仓 1 次"
@@ -409,7 +431,7 @@ def test_promotion_review_action_summary_line_keeps_headline_and_details() -> No
     assert summary == "稳健席位=已出现已持仓后保守加仓 1 次（buy=1；hold=0；sell=0；持仓保守加仓=1；保留现金均值=15.0%）"
 
 
-def test_load_team_seat_feedback_review_surfaces_explorer_keep_row(tmp_path: Path, monkeypatch) -> None:
+def test_load_team_seat_feedback_review_surfaces_explorer_keep_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.chdir(tmp_path)
@@ -439,16 +461,15 @@ def test_load_team_seat_feedback_review_surfaces_explorer_keep_row(tmp_path: Pat
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _load_team_seat_feedback_review()
-    assert isinstance(out, dict)
-    rows = out.get("seat_state_action_rows") if isinstance(out.get("seat_state_action_rows"), list) else []
+    out = _as_dict(_load_team_seat_feedback_review())
+    rows = _row_list(out, "seat_state_action_rows")
     assert len(rows) == 1
     assert rows[0]["trader"] == "探索席位"
     assert rows[0]["headline"] == "今天以持仓观察为主（2 次）"
     assert "持仓继续观察=2" in str(rows[0].get("summary_line") or "")
     assert "已有持仓继续观察=2" in str(rows[0].get("note") or "")
 
-def test_load_team_seat_feedback_review_surfaces_explorer_c2_pass_phase25_row(tmp_path: Path, monkeypatch) -> None:
+def test_load_team_seat_feedback_review_surfaces_explorer_c2_pass_phase25_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -501,13 +522,12 @@ def test_load_team_seat_feedback_review_surfaces_explorer_c2_pass_phase25_row(tm
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _load_team_seat_feedback_review()
-    assert isinstance(out, dict)
-    phase25 = out.get("phase25_verify_readout") if isinstance(out.get("phase25_verify_readout"), dict) else {}
+    out = _as_dict(_load_team_seat_feedback_review())
+    phase25 = _dict_value(out, "phase25_verify_readout")
     assert phase25.get("headline") == "P2.5 当前已有学习证据，但赚钱性仍未证明不回退"
     assert phase25.get("claim_boundary") == "当前不能宣称 RL 已在业务上证明更赚钱"
     assert phase25.get("next_focus") == "继续补 preferred horizon 下的收益对照"
-    rows = phase25.get("rows") if isinstance(phase25.get("rows"), list) else []
+    rows = _row_list(phase25, "rows")
     assert rows[0]["trader"] == "探索席位"
     assert rows[0]["headline"] == "探索席位 在 60 交易日窗口内暂时跑赢 equal_weight"
     assert "C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%" in str(rows[0].get("note") or "")
@@ -515,7 +535,7 @@ def test_load_team_seat_feedback_review_surfaces_explorer_c2_pass_phase25_row(tm
     assert "C2结论=可进入最小 held_add 实验" in str(rows[0].get("note") or "")
 
 
-def test_load_team_seat_feedback_review_surfaces_explorer_defer_phase25_row(tmp_path: Path, monkeypatch) -> None:
+def test_load_team_seat_feedback_review_surfaces_explorer_defer_phase25_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -568,17 +588,16 @@ def test_load_team_seat_feedback_review_surfaces_explorer_defer_phase25_row(tmp_
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _load_team_seat_feedback_review()
-    assert isinstance(out, dict)
-    phase25 = out.get("phase25_verify_readout") if isinstance(out.get("phase25_verify_readout"), dict) else {}
+    out = _as_dict(_load_team_seat_feedback_review())
+    phase25 = _dict_value(out, "phase25_verify_readout")
     assert phase25.get("headline") == "P2.5 当前已有学习证据，但赚钱性仍未证明不回退"
-    rows = phase25.get("rows") if isinstance(phase25.get("rows"), list) else []
+    rows = _row_list(phase25, "rows")
     assert rows[0]["trader"] == "探索席位"
     assert rows[0]["headline"] == "探索席位 在 60 交易日窗口内仍未跑赢 equal_weight，当前不建议立即补 held_add"
     assert "delta=-2.0%" in str(rows[0].get("note") or "")
 
 
-def test_load_team_seat_feedback_review_surfaces_explorer_c2_defer_phase25_row(tmp_path: Path, monkeypatch) -> None:
+def test_load_team_seat_feedback_review_surfaces_explorer_c2_defer_phase25_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -631,15 +650,15 @@ def test_load_team_seat_feedback_review_surfaces_explorer_c2_defer_phase25_row(t
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _load_team_seat_feedback_review()
-    phase25 = out.get("phase25_verify_readout") if isinstance(out.get("phase25_verify_readout"), dict) else {}
-    rows = phase25.get("rows") if isinstance(phase25.get("rows"), list) else []
+    out = _as_dict(_load_team_seat_feedback_review())
+    phase25 = _dict_value(out, "phase25_verify_readout")
+    rows = _row_list(phase25, "rows")
     assert rows[0]["trader"] == "探索席位"
     assert "C2对照=实验对照未齐：缺收益/回撤/换手完整对照" in str(rows[0].get("note") or "")
     assert "C2结论=当前可继续观察，不建议立即补 held_add" in str(rows[0].get("note") or "")
 
 
-def test_load_team_seat_feedback_review_surfaces_explorer_fail_phase25_row(tmp_path: Path, monkeypatch) -> None:
+def test_load_team_seat_feedback_review_surfaces_explorer_fail_phase25_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -692,9 +711,9 @@ def test_load_team_seat_feedback_review_surfaces_explorer_fail_phase25_row(tmp_p
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _load_team_seat_feedback_review()
-    phase25 = out.get("phase25_verify_readout") if isinstance(out.get("phase25_verify_readout"), dict) else {}
-    rows = phase25.get("rows") if isinstance(phase25.get("rows"), list) else []
+    out = _as_dict(_load_team_seat_feedback_review())
+    phase25 = _dict_value(out, "phase25_verify_readout")
+    rows = _row_list(phase25, "rows")
     assert rows[0]["trader"] == "探索席位"
     assert rows[0]["headline"] == "探索席位 当前先卡在本地数据覆盖，当前不建议补 held_add"
     assert "计划覆盖=100.0%" in str(rows[0].get("note") or "")

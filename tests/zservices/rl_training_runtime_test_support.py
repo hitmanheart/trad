@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Generator
 from pathlib import Path
 
 import pandas as pd
@@ -145,7 +146,7 @@ def _stub_formal_universe_loader(monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _suppress_risk_manager_warning_noise() -> None:
+def _suppress_risk_manager_warning_noise() -> Generator[None]:
     logger = logging.getLogger("risk_manager")
     old_level = logger.level
     logger.setLevel(logging.ERROR)

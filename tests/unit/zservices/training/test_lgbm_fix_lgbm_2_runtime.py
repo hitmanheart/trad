@@ -72,6 +72,16 @@ class _PickleableDummyRanker:
         return np.arange(len(X), dtype=float)
 
 
+class _DummyLightgbmSklearnModule(types.ModuleType):
+    LGBMRanker = _PickleableDummyRanker
+
+
+def _require_str_list(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return value
+
+
 def _prepare_lgbm_runtime_dirs(tmp_path: Path) -> tuple[Path, Path]:
     runtime_dir = tmp_path / "runtime"
     model_dir = tmp_path / "models"
@@ -82,7 +92,7 @@ def _prepare_lgbm_runtime_dirs(tmp_path: Path) -> tuple[Path, Path]:
 
 def _install_dummy_lightgbm(monkeypatch) -> None:
     lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
     lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
     monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
     monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
@@ -441,7 +451,7 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert res["style_fit_source_mode"] == "supervised"
     assert res["style_fit_shadow_version_id"] == "supervised_shadow::lgbm_ranker__2026-03-26__demo_job"
     fit_sample_weight = _PickleableDummyRanker.last_fit_kwargs.get("sample_weight")
-    assert fit_sample_weight is not None
+    assert isinstance(fit_sample_weight, np.ndarray)
     assert float(fit_sample_weight[0]) > float(fit_sample_weight[-1])
 
     manifest_path = Path(str(res["manifest_path"]))
@@ -823,7 +833,7 @@ def test_train_lgbm_runtime_allows_formal_stable_multi_horizon_label_by_default(
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
     lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
     lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
     monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
     monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
@@ -961,7 +971,7 @@ def test_train_lgbm_runtime_allows_formal_stable_quality_floor_label_by_default(
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
     lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
     lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
     monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
     monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
@@ -1100,7 +1110,7 @@ def test_train_lgbm_runtime_accepts_formal_explorer_multi_horizon_label_by_defau
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
     lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
     lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
     monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
     monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
@@ -1230,7 +1240,7 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
     model_dir.mkdir(parents=True, exist_ok=True)
 
     lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
     lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
     monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
     monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
@@ -1362,7 +1372,7 @@ def test_train_lgbm_runtime_repair_soft_drop_can_continue_experiment(tmp_path, m
     model_dir.mkdir(parents=True, exist_ok=True)
 
     lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
     lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
     monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
     monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
@@ -1512,7 +1522,7 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
     model_dir.mkdir(parents=True, exist_ok=True)
 
     lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
     lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
     monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
     monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
@@ -1617,8 +1627,10 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
     assert len(build_calls) == 2
     stable_call = next(call for call in build_calls if call["traders"] == ["stable"])
     trend_call = next(call for call in build_calls if call["traders"] == ["trend"])
-    assert "crash_tail_ratio_20d" not in stable_call["feature_cols"]
-    assert "crash_tail_ratio_20d" in trend_call["feature_cols"]
+    stable_feature_cols = _require_str_list(stable_call["feature_cols"])
+    trend_feature_cols = _require_str_list(trend_call["feature_cols"])
+    assert "crash_tail_ratio_20d" not in stable_feature_cols
+    assert "crash_tail_ratio_20d" in trend_feature_cols
     assert res["feature_scope_by_trader"]["stable"] == "stable_minus_crash_tail_v1"
     assert res["feature_scope_signature_by_trader"]["trend"] == "shared_scope_all_traders"
     assert res["scope_evidence_run_ids"] == ["selector_quality_repair_225238"]
@@ -1648,7 +1660,7 @@ def test_train_lgbm_runtime_defaults_v11_1_to_stable_heat_and_non_stable_energy(
     model_dir.mkdir(parents=True, exist_ok=True)
 
     lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
     lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
     monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
     monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
@@ -1736,12 +1748,14 @@ def test_train_lgbm_runtime_defaults_v11_1_to_stable_heat_and_non_stable_energy(
     assert res["success"] is True
     stable_call = next(call for call in build_calls if call["traders"] == ["stable"])
     trend_call = next(call for call in build_calls if call["traders"] == ["trend"])
+    stable_feature_cols = _require_str_list(stable_call["feature_cols"])
+    trend_feature_cols = _require_str_list(trend_call["feature_cols"])
     for name in ("structure_pullback_quality", "structure_distribution_risk_score"):
-        assert name in stable_call["feature_cols"]
-        assert name in trend_call["feature_cols"]
+        assert name in stable_feature_cols
+        assert name in trend_feature_cols
     for name in ("relative_strength_20d", "volume_ratio_10d"):
-        assert name in stable_call["feature_cols"]
-        assert name not in trend_call["feature_cols"]
+        assert name in stable_feature_cols
+        assert name not in trend_feature_cols
     for name in (
         "amount_ratio_10v10",
         "volume_ratio_10v10",
@@ -1749,8 +1763,8 @@ def test_train_lgbm_runtime_defaults_v11_1_to_stable_heat_and_non_stable_energy(
         "energy_stall_risk",
         "quiet_pullback_quality",
     ):
-        assert name not in stable_call["feature_cols"]
-        assert name in trend_call["feature_cols"]
+        assert name not in stable_feature_cols
+        assert name in trend_feature_cols
     assert res["feature_set_version"] == "stock_selection_features_v11_1_energy_profile_trader_specific"
     assert res["feature_scope_by_trader"]["stable"] == "stable_v11_1_structure_plus_market_heat_no_energy_v1"
     assert res["feature_scope_by_trader"]["trend"] == "trend_v11_1_structure_plus_energy_v1"
@@ -1779,7 +1793,7 @@ def test_train_lgbm_runtime_supports_explicit_v7_sector_resonance_candidate_feat
     model_dir.mkdir(parents=True, exist_ok=True)
 
     lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
     lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
     monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
     monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
@@ -1873,10 +1887,11 @@ def test_train_lgbm_runtime_supports_explicit_v7_sector_resonance_candidate_feat
 
     assert res["success"] is True
     assert build_calls[0]["feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
-    assert "sector_heat_resonance_score" in build_calls[0]["feature_cols"]
-    assert "sector_heat_resonance_level_code" not in build_calls[0]["feature_cols"]
-    assert "sector_heat_trend_phase_code" not in build_calls[0]["feature_cols"]
-    assert "sector_heat_level_code" not in build_calls[0]["feature_cols"]
+    feature_cols = _require_str_list(build_calls[0]["feature_cols"])
+    assert "sector_heat_resonance_score" in feature_cols
+    assert "sector_heat_resonance_level_code" not in feature_cols
+    assert "sector_heat_trend_phase_code" not in feature_cols
+    assert "sector_heat_level_code" not in feature_cols
     assert res["feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
     assert res["feature_contract_source"] == "candidate_v7_sector_resonance_preset"
     manifest = json.loads(Path(str(res["manifest_path"])).read_text(encoding="utf-8"))
@@ -2029,7 +2044,7 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
     lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
     lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
     monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
     monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
@@ -2504,7 +2519,7 @@ def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_pa
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
     lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
     lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
     monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
     monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
@@ -2656,7 +2671,7 @@ def test_train_lgbm_runtime_label_only_paired_control_trains_target_trader(tmp_p
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
     lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
     lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
     monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
     monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)

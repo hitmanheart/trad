@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import logging
+from threading import Event
+from typing import cast
 
 import pytest
 
@@ -26,15 +28,18 @@ class _SinglePassStopEvent:
         return False
 
 
-def test_catalog_refresh_service_logs_refresh_error(caplog: pytest.LogCaptureFixture) -> None:
+def test_catalog_refresh_service_logs_refresh_error(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     caplog.set_level(logging.WARNING)
     service = CatalogRefreshService()
-    service._stop_event = _SinglePassStopEvent()
+    service._stop_event = cast(Event, _SinglePassStopEvent())
 
     def _boom() -> None:
         raise RuntimeError("refresh boom")
 
-    service._perform_refresh = _boom
+    monkeypatch.setattr(service, "_perform_refresh", _boom)
 
     service._refresh_loop()
 

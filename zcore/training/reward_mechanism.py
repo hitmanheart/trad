@@ -8,6 +8,7 @@
 """
 
 import logging
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import uuid4
@@ -31,6 +32,15 @@ REWARD_MECHANISM_RECOVERABLE_EXCEPTIONS = (
 def _generate_trace_id() -> str:
     # Local trace id generator to avoid hard dependency on share.di (being retired).
     return uuid4().hex
+
+
+def _as_float(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, (str, bytes, bytearray, int, float, np.number)):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 class RewardSignal:
@@ -148,7 +158,7 @@ class RiskAdjustedRewardFunction(BaseRewardFunction):
                     if np.std(excess_returns) > 0
                     else 0.0
                 )
-                return sharpe_ratio * self.weight
+                return float(sharpe_ratio * self.weight)
         return 0.0
 
 
@@ -231,7 +241,7 @@ class RewardMechanism(UnifiedBaseManager):
         self._reward_clipping = self._config.get("reward_clipping", {"min": -10.0, "max": 10.0})
 
         # 统计信息
-        self._reward_stats = {
+        self._reward_stats: dict[str, Any] = {
             "total_rewards": 0,
             "positive_rewards": 0,
             "negative_rewards": 0,
@@ -301,7 +311,12 @@ class RewardMechanism(UnifiedBaseManager):
         if callable(reward_function) and not hasattr(reward_function, "calculate"):
             # 创建一个简单的包装器
             class CallableRewardFunction(BaseRewardFunction):
-                def __init__(self, func: object, name: str, weight: float = 1.0) -> None:
+                def __init__(
+                    self,
+                    func: Callable[[object], object],
+                    name: str,
+                    weight: float = 1.0,
+                ) -> None:
                     super().__init__(name, weight)
                     self.func = func
 
@@ -314,10 +329,16 @@ class RewardMechanism(UnifiedBaseManager):
                 ) -> float:
                     # 对于简单的可调用对象，只传递 returns 参数
                     if context and "returns" in context:
-                        return self.func(context["returns"])
+                        return _as_float(self.func(context["returns"]))
                     return 0.0
 
             reward_function = CallableRewardFunction(reward_function, name, weight or 1.0)
+
+        if not hasattr(reward_function, "calculate") or not hasattr(
+            reward_function,
+            "get_function_info",
+        ):
+            raise TypeError(f"奖励函数 {name} 不符合 RewardFunction 协议")
 
         self._reward_functions[name] = reward_function
 
@@ -364,7 +385,7 @@ class RewardMechanism(UnifiedBaseManager):
             reward_types = list(self._reward_functions.keys())
 
         total_reward = 0.0
-        reward_components = {}
+        reward_components: dict[str, dict[str, object]] = {}
 
         # 计算各个奖励组件
         for reward_type in reward_types:
@@ -441,8 +462,8 @@ class RewardMechanism(UnifiedBaseManager):
         n = len(self._reward_history)
         if n > 0:
             rewards = [signal.reward_value for signal in self._reward_history]
-            self._reward_stats["average_reward"] = np.mean(rewards)
-            self._reward_stats["reward_variance"] = np.var(rewards)
+            self._reward_stats["average_reward"] = float(np.mean(rewards))
+            self._reward_stats["reward_variance"] = float(np.var(rewards))
 
     def get_reward_function(self, name: str) -> RewardFunction | None:
         """获取奖励函数
@@ -514,10 +535,10 @@ class RewardMechanism(UnifiedBaseManager):
             recent_rewards = [signal.reward_value for signal in self._reward_history[-100:]]
             stats.update(
                 {
-                    "recent_average": np.mean(recent_rewards),
-                    "recent_std": np.std(recent_rewards),
-                    "recent_min": np.min(recent_rewards),
-                    "recent_max": np.max(recent_rewards),
+                    "recent_average": float(np.mean(recent_rewards)),
+                    "recent_std": float(np.std(recent_rewards)),
+                    "recent_min": float(np.min(recent_rewards)),
+                    "recent_max": float(np.max(recent_rewards)),
                     "total_history_length": len(self._reward_history),
                 }
             )
@@ -621,8 +642,8 @@ class RewardMechanism(UnifiedBaseManager):
                 "total_rewards": len(rewards),
                 "positive_rewards": sum(1 for r in rewards if r > 0),
                 "negative_rewards": sum(1 for r in rewards if r < 0),
-                "average_reward": np.mean(rewards),
-                "reward_variance": np.var(rewards),
+                "average_reward": float(np.mean(rewards)),
+                "reward_variance": float(np.var(rewards)),
             }
 
         cleared_count = original_count - len(self._reward_history)

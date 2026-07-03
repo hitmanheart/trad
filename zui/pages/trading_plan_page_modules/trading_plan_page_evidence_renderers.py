@@ -137,48 +137,101 @@ def _call_seat_state_readout(name: str, /, *args: object, **kwargs: object) -> o
 
 
 def _build_signal_held_snapshot_brief(row: dict[str, Any] | None) -> str:
-    return _call_seat_state_readout("_build_signal_held_snapshot_brief", row)
+    result = _call_seat_state_readout("_build_signal_held_snapshot_brief", row)
+    return result if isinstance(result, str) else str(result or "")
 
 
 def _build_single_trader_seat_state_action_readout(
     trader_name: str,
     summary: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
-    return _call_seat_state_readout("_build_single_trader_seat_state_action_readout", trader_name, summary)
+    result = _call_seat_state_readout("_build_single_trader_seat_state_action_readout", trader_name, summary)
+    return result if isinstance(result, dict) else None
 
 
 def _build_team_trader_seat_state_action_rows(
     window_by_trader: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
-    return _call_seat_state_readout("_build_team_trader_seat_state_action_rows", window_by_trader)
+    result = _call_seat_state_readout("_build_team_trader_seat_state_action_rows", window_by_trader)
+    return [row for row in _as_list(result) if isinstance(row, dict)]
 
 
 def _build_team_trader_seat_state_action_evidence_rows(
     action_rows: list[dict[str, Any]] | None,
 ) -> list[dict[str, str]]:
-    return _call_seat_state_readout("_build_team_trader_seat_state_action_evidence_rows", action_rows)
+    result = _call_seat_state_readout("_build_team_trader_seat_state_action_evidence_rows", action_rows)
+    return [{str(k): str(v) for k, v in row.items()} for row in _as_list(result) if isinstance(row, dict)]
 
 
 def _build_team_trader_held_reasoning_comparison_rows(
     action_rows: list[dict[str, Any]] | None,
 ) -> list[dict[str, str]]:
-    return _call_seat_state_readout("_build_team_trader_held_reasoning_comparison_rows", action_rows)
+    result = _call_seat_state_readout("_build_team_trader_held_reasoning_comparison_rows", action_rows)
+    return [{str(k): str(v) for k, v in row.items()} for row in _as_list(result) if isinstance(row, dict)]
 
 
 def _build_team_trader_held_reasoning_comparison_summary_line(
     rows: list[dict[str, Any]] | None,
 ) -> str:
-    return _call_seat_state_readout("_build_team_trader_held_reasoning_comparison_summary_line", rows)
+    result = _call_seat_state_readout("_build_team_trader_held_reasoning_comparison_summary_line", rows)
+    return result if isinstance(result, str) else str(result or "")
 
 
 def _build_team_trader_held_reasoning_alert_summary_line(
     rows: list[dict[str, Any]] | None,
 ) -> str:
-    return _call_seat_state_readout("_build_team_trader_held_reasoning_alert_summary_line", rows)
+    result = _call_seat_state_readout("_build_team_trader_held_reasoning_alert_summary_line", rows)
+    return result if isinstance(result, str) else str(result or "")
 
 
 def _build_team_trader_held_add_summary_line(action_rows: list[dict[str, Any]] | None) -> str:
-    return _call_seat_state_readout("_build_team_trader_held_add_summary_line", action_rows)
+    result = _call_seat_state_readout("_build_team_trader_held_add_summary_line", action_rows)
+    return result if isinstance(result, str) else str(result or "")
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _dict_child_value(payload: object, key: str) -> dict[str, Any]:
+    return _as_dict(_as_dict(payload).get(key))
+
+
+def _list_child_value(payload: object, key: str) -> list[Any]:
+    return _as_list(_as_dict(payload).get(key))
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, (str, int, float)):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _float_or_none(value: object) -> float | None:
+    if value is None:
+        return None
+    if not isinstance(value, (str, int, float)):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    if not isinstance(value, (str, int, float)):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def _dict_child(payload: dict[str, Any] | None, key: str) -> dict[str, Any]:
@@ -187,7 +240,7 @@ def _dict_child(payload: dict[str, Any] | None, key: str) -> dict[str, Any]:
 
 
 def _nonempty_str_list(values: object) -> list[str]:
-    return [str(item).strip() for item in (values or []) if str(item).strip()]
+    return [str(item).strip() for item in _as_list(values) if str(item).strip()]
 
 
 def _ordered_trader_keys(per_trader: dict[str, Any]) -> list[str]:
@@ -234,21 +287,11 @@ def _build_market_regime_position_overlay_rows(ps: dict[str, Any] | None) -> lis
     overlay = payload.get("market_regime_position_overlay_v1")
     if not isinstance(overlay, dict) or not overlay:
         return []
-    returns = overlay.get("returns") if isinstance(overlay.get("returns"), dict) else {}
-    cap_4_read = (
-        payload.get("position_cap_4_state_read")
-        if isinstance(payload.get("position_cap_4_state_read"), dict)
-        else {}
-    )
+    returns = _dict_child_value(overlay, "returns")
+    cap_4_read = _dict_child_value(payload, "position_cap_4_state_read")
     if not cap_4_read:
-        cap_4_read = (
-            overlay.get("position_cap_4_state_read")
-            if isinstance(overlay.get("position_cap_4_state_read"), dict)
-            else {}
-        )
-    multi_index_state = (
-        overlay.get("multi_index_readonly_state") if isinstance(overlay.get("multi_index_readonly_state"), dict) else {}
-    )
+        cap_4_read = _dict_child_value(overlay, "position_cap_4_state_read")
+    multi_index_state = _dict_child_value(overlay, "multi_index_readonly_state")
     bucket_4_state = str(cap_4_read.get("bucket_4_state") or multi_index_state.get("bucket_4_state") or "").strip()
     cap_if_promoted = cap_4_read.get("cap_if_promoted", multi_index_state.get("cap_if_promoted"))
     return [
@@ -276,7 +319,7 @@ def _humanize_override_reason_counts(reason_counts: dict[str, Any] | None) -> tu
     human_counts: dict[str, int] = {}
     for key, value in raw.items():
         label = _label_constraint(key) if str(key or "").strip() else "未知覆盖原因"
-        count = int(value or 0)
+        count = _int_or_default(value)
         if count <= 0:
             continue
         human_counts[label] = int(human_counts.get(label, 0) or 0) + count
@@ -293,7 +336,7 @@ def _label_evidence_status(status: object) -> str:
 
 def _build_bucket_contract_brief(training_evidence: dict[str, Any] | None) -> str:
     payload = training_evidence if isinstance(training_evidence, dict) else {}
-    bucket_count = int(payload.get("seat_target_bucket_count_effective") or 0)
+    bucket_count = _int_or_default(payload.get("seat_target_bucket_count_effective"))
     label = str(payload.get("bucket_experiment_label") or "").strip()
     if bucket_count <= 0:
         return ""
@@ -304,7 +347,7 @@ def _build_bucket_contract_brief(training_evidence: dict[str, Any] | None) -> st
 
 def _build_d1_observation_contract_brief(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
     diag = diagnostics if isinstance(diagnostics, dict) else {}
-    summary = diag.get("learned_fields_team_summary") if isinstance(diag.get("learned_fields_team_summary"), dict) else {}
+    summary = _dict_child_value(diag, "learned_fields_team_summary")
     if not summary:
         return None
     dominant_schema = str(summary.get("dominant_observation_schema_version") or "").strip()
@@ -312,16 +355,16 @@ def _build_d1_observation_contract_brief(diagnostics: dict[str, Any] | None) -> 
     dominant_builder = str(summary.get("dominant_shadow_observation_builder_id") or "").strip()
     dominant_bucket_count = str(summary.get("dominant_seat_target_bucket_count") or "").strip()
     dominant_bucket_label = str(summary.get("dominant_bucket_experiment_label") or "").strip()
-    traders_with_contract = int(summary.get("traders_with_observation_contract") or 0)
-    traders_total = int(summary.get("traders_total") or 0)
-    ready_count = int(summary.get("d1_observation_context_ready_count_total") or 0)
+    traders_with_contract = _int_or_default(summary.get("traders_with_observation_contract"))
+    traders_total = _int_or_default(summary.get("traders_total"))
+    ready_count = _int_or_default(summary.get("d1_observation_context_ready_count_total"))
     if not dominant_schema and not dominant_feature_set and ready_count <= 0:
         return None
 
-    schema_counts = summary.get("observation_schema_version_counts_total") if isinstance(summary.get("observation_schema_version_counts_total"), dict) else {}
-    feature_set_counts = summary.get("feature_set_id_counts_total") if isinstance(summary.get("feature_set_id_counts_total"), dict) else {}
-    bucket_count_counts = summary.get("seat_target_bucket_count_counts_total") if isinstance(summary.get("seat_target_bucket_count_counts_total"), dict) else {}
-    bucket_label_counts = summary.get("bucket_experiment_label_counts_total") if isinstance(summary.get("bucket_experiment_label_counts_total"), dict) else {}
+    schema_counts = _dict_child_value(summary, "observation_schema_version_counts_total")
+    feature_set_counts = _dict_child_value(summary, "feature_set_id_counts_total")
+    bucket_count_counts = _dict_child_value(summary, "seat_target_bucket_count_counts_total")
+    bucket_label_counts = _dict_child_value(summary, "bucket_experiment_label_counts_total")
     schema_variant_count = int(len([k for k in schema_counts.keys() if str(k).strip()]))
     feature_set_variant_count = int(len([k for k in feature_set_counts.keys() if str(k).strip()]))
     bucket_variant_count = int(len([k for k in bucket_count_counts.keys() if str(k).strip()]))
@@ -357,17 +400,17 @@ def _build_d1_observation_contract_brief(diagnostics: dict[str, Any] | None) -> 
     if ready_count <= 0:
         note_bits.append("今天虽然留了 observation 身份证，但还没形成完整 ready observation 证据")
     rows: list[dict[str, Any]] = []
-    by_trader = summary.get("by_trader") if isinstance(summary.get("by_trader"), dict) else {}
+    by_trader = _dict_child_value(summary, "by_trader")
     ordered = [x for x in ["stable", "trend", "opportunistic", "explorer"] if x in by_trader] + [x for x in by_trader.keys() if x not in {"stable", "trend", "opportunistic", "explorer"}]
     for trader_name in ordered:
-        row = by_trader.get(trader_name) if isinstance(by_trader.get(trader_name), dict) else {}
+        row = _dict_child_value(by_trader, trader_name)
         if not row:
             continue
         row_schema = str(row.get("dominant_observation_schema_version") or "").strip()
         row_feature_set = str(row.get("dominant_feature_set_id") or "").strip()
         row_bucket_count = str(row.get("dominant_seat_target_bucket_count") or "").strip()
         row_bucket_label = str(row.get("dominant_bucket_experiment_label") or "").strip()
-        row_ready = int(row.get("d1_observation_context_ready_count") or 0)
+        row_ready = _int_or_default(row.get("d1_observation_context_ready_count"))
         if not row_schema and not row_feature_set and row_ready <= 0:
             continue
         row_bits = []
@@ -396,7 +439,7 @@ def _build_d1_observation_contract_brief(diagnostics: dict[str, Any] | None) -> 
 
 def _build_budget_evidence_status_line(budget: dict[str, Any] | None) -> str:
     payload = budget if isinstance(budget, dict) else {}
-    evidence = payload.get("evidence_source_summary") if isinstance(payload.get("evidence_source_summary"), dict) else {}
+    evidence = _dict_child_value(payload, "evidence_source_summary")
     if not evidence:
         return ""
 
@@ -417,15 +460,11 @@ def _build_budget_evidence_status_line(budget: dict[str, Any] | None) -> str:
 
 def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) -> list[dict[str, Any]]:
     payload = diagnostics if isinstance(diagnostics, dict) else {}
-    team_budget = payload.get("team_seat_budget") if isinstance(payload.get("team_seat_budget"), dict) else {}
+    team_budget = _dict_child_value(payload, "team_seat_budget")
     if not team_budget:
-        team_budget = payload.get("team_seat_budget_summary") if isinstance(payload.get("team_seat_budget_summary"), dict) else {}
-    seats = team_budget.get("seats") if isinstance(team_budget.get("seats"), dict) else {}
-    evidence = (
-        team_budget.get("evidence_source_summary")
-        if isinstance(team_budget.get("evidence_source_summary"), dict)
-        else {}
-    )
+        team_budget = _dict_child_value(payload, "team_seat_budget_summary")
+    seats = _dict_child_value(team_budget, "seats")
+    evidence = _dict_child_value(team_budget, "evidence_source_summary")
     merged_keys = list(dict.fromkeys(
         ["stable", "trend", "opportunistic", "explorer"]
         + [str(x) for x in seats.keys() if str(x)]
@@ -435,32 +474,32 @@ def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) ->
         trader_name = str(trader_key or "").strip()
         if not trader_name or trader_name == "data_manager":
             continue
-        seat_row = seats.get(trader_name) if isinstance(seats.get(trader_name), dict) else {}
+        seat_row = _dict_child_value(seats, trader_name)
         if not seat_row:
             continue
-        perf = seat_row.get("performance_evidence") if isinstance(seat_row.get("performance_evidence"), dict) else {}
+        perf = _dict_child_value(seat_row, "performance_evidence")
         constraints = [
             _label_constraint(x)
-            for x in (seat_row.get("constraints_applied") or [])
+            for x in _as_list(seat_row.get("constraints_applied"))
             if str(x)
         ]
-        horizons = [str(int(x)) for x in (perf.get("available_horizons") or []) if str(x)]
+        horizons = [str(_int_or_default(x)) for x in _as_list(perf.get("available_horizons")) if str(x)]
         performance_text = _label_evidence_status(perf.get("status"))
         if horizons:
             performance_text = performance_text + "（" + "/".join(horizons) + "日）"
         evidence_status_line = _build_budget_evidence_status_line(
             {
                 "evidence_source_summary": {
-                    "seat_ledger_status": ((evidence.get("seat_ledger") or {}).get("status") if isinstance(evidence.get("seat_ledger"), dict) else None),
-                    "account_exposure_status": ((evidence.get("account_exposure") or {}).get("status") if isinstance(evidence.get("account_exposure"), dict) else None),
-                    "performance_evidence_status": ((evidence.get("performance_evidence") or {}).get("status") if isinstance(evidence.get("performance_evidence"), dict) else None),
-                    "risk_hard_limits_status": ((evidence.get("risk_hard_limits") or {}).get("status") if isinstance(evidence.get("risk_hard_limits"), dict) else None),
+                    "seat_ledger_status": _dict_child_value(evidence, "seat_ledger").get("status"),
+                    "account_exposure_status": _dict_child_value(evidence, "account_exposure").get("status"),
+                    "performance_evidence_status": _dict_child_value(evidence, "performance_evidence").get("status"),
+                    "risk_hard_limits_status": _dict_child_value(evidence, "risk_hard_limits").get("status"),
                 },
             }
         )
         try:
             deployable_cash_value = seat_row.get("deployable_cash")
-            deployable_cash_text = f"{float(deployable_cash_value):,.2f}" if deployable_cash_value is not None else "未知"
+            deployable_cash_text = f"{_float_or_default(deployable_cash_value):,.2f}" if deployable_cash_value is not None else "未知"
         except (TypeError, ValueError, OverflowError):
             deployable_cash_text = str(seat_row.get("deployable_cash") or "未知")
         rows.append(
@@ -468,11 +507,11 @@ def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) ->
                 "trader": _label_trader(trader_name),
                 "seat_id": trader_name,
                 "status": _label_status(seat_row.get("status")),
-                "assigned_signals": int(seat_row.get("owned_signal_count") or 0),
-                "current_position_count": int(seat_row.get("current_position_count") or 0),
+                "assigned_signals": _int_or_default(seat_row.get("owned_signal_count")),
+                "current_position_count": _int_or_default(seat_row.get("current_position_count")),
                 "constraints": "；".join(constraints) if constraints else "无明显限制",
                 "deployable_cash": deployable_cash_text,
-                "positions": int(seat_row.get("current_position_count") or 0),
+                "positions": _int_or_default(seat_row.get("current_position_count")),
                 "performance": performance_text,
                 "evidence": evidence_status_line or "暂无证据来源摘要",
             }
@@ -481,12 +520,10 @@ def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) ->
 
 
 def _fmt_money_readout(value: object) -> str:
-    try:
-        if value is None or value == "":
-            return "未知"
-        return f"{float(value):,.2f}"
-    except (TypeError, ValueError, OverflowError):
-        return str(value or "未知")
+    if value is None or value == "":
+        return "未知"
+    number = _float_or_none(value)
+    return f"{number:,.2f}" if number is not None else str(value or "未知")
 
 
 def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
@@ -518,19 +555,15 @@ def _load_structure_intent_research_summary_for_display() -> dict[str, Any]:
 
 
 def _fmt_pct_text(value: object) -> str:
-    try:
-        if value is None or value == "":
-            return "未知"
-        return f"{float(value) * 100.0:.2f}%"
-    except (TypeError, ValueError, OverflowError):
-        return str(value or "未知")
+    if value is None or value == "":
+        return "未知"
+    number = _float_or_none(value)
+    return f"{number * 100.0:.2f}%" if number is not None else str(value or "未知")
 
 
 def _fmt_pct_metric(value: object) -> str:
-    try:
-        return f"{float(value) * 100.0:.1f}%"
-    except (TypeError, ValueError, OverflowError):
-        return "未知"
+    number = _float_or_none(value)
+    return f"{number * 100.0:.1f}%" if number is not None else "未知"
 
 
 def _humanize_position_sizing_reason(reason: object) -> str:
@@ -635,7 +668,7 @@ def _learning_intent_source_label(row: dict[str, Any] | None) -> str:
 
 def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[list[dict[str, Any]], str]:
     payload = full_plan if isinstance(full_plan, dict) else {}
-    signal_rows = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    signal_rows = _list_child_value(payload, "signals")
     rows: list[dict[str, Any]] = []
     blocked_count = 0
     for row in signal_rows[:30]:
@@ -860,28 +893,28 @@ def _build_step_c_shadow_readout(full_plan: dict[str, Any] | None) -> dict[str, 
 
 def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dict[str, Any]:
     payload = full_plan if isinstance(full_plan, dict) else {}
-    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-    ps = diagnostics.get("position_sizing") if isinstance(diagnostics.get("position_sizing"), dict) else {}
-    rs = diagnostics.get("rebalance_scheduler") if isinstance(diagnostics.get("rebalance_scheduler"), dict) else {}
-    generation_limits = diagnostics.get("generation_limits") if isinstance(diagnostics.get("generation_limits"), dict) else {}
-    position_budget = diagnostics.get("position_budget") if isinstance(diagnostics.get("position_budget"), dict) else {}
-    trading_policy = payload.get("trading_policy") if isinstance(payload.get("trading_policy"), dict) else {}
+    diagnostics = _dict_child_value(payload, "diagnostics")
+    ps = _dict_child_value(diagnostics, "position_sizing")
+    rs = _dict_child_value(diagnostics, "rebalance_scheduler")
+    generation_limits = _dict_child_value(diagnostics, "generation_limits")
+    position_budget = _dict_child_value(diagnostics, "position_budget")
+    trading_policy = _dict_child_value(payload, "trading_policy")
 
     weekly_review = _try_read_json_dict(Path("runtime_data") / "weekly_governance_review_last.json") or {}
-    weekly_results = weekly_review.get("results") if isinstance(weekly_review.get("results"), dict) else {}
+    weekly_results = _dict_child_value(weekly_review, "results")
     auto_review = (
         weekly_results.get("position_sizing_auto_review")
         if isinstance(weekly_results.get("position_sizing_auto_review"), dict)
         else {}
     )
-    compare_refresh = auto_review.get("compare_refresh") if isinstance(auto_review.get("compare_refresh"), dict) else {}
-    compare_batch_summary = compare_refresh.get("batch_summary") if isinstance(compare_refresh.get("batch_summary"), dict) else {}
-    auto_policy = auto_review.get("policy") if isinstance(auto_review.get("policy"), dict) else {}
-    promotion = auto_review.get("promotion") if isinstance(auto_review.get("promotion"), dict) else {}
+    compare_refresh = _dict_child_value(auto_review, "compare_refresh")
+    compare_batch_summary = _dict_child_value(compare_refresh, "batch_summary")
+    auto_policy = _dict_child_value(auto_review, "policy")
+    promotion = _dict_child_value(auto_review, "promotion")
 
     decision_rows = []
     if ps:
-        formal_boundary = ps.get("formal_boundary") if isinstance(ps.get("formal_boundary"), dict) else {}
+        formal_boundary = _dict_child_value(ps, "formal_boundary")
         decision_rows = [
             {
                 "字段": "请求模式",
@@ -949,7 +982,7 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
                 )
 
     auto_rows = []
-    auto_mode_resolution = ps.get("auto_mode_resolution") if isinstance(ps.get("auto_mode_resolution"), dict) else {}
+    auto_mode_resolution = _dict_child_value(ps, "auto_mode_resolution")
     if auto_mode_resolution:
         auto_rows = [
             {"字段": "auto 解析状态", "值": str(auto_mode_resolution.get("status") or "未知")},
@@ -964,10 +997,10 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
     market_regime_rows = _build_market_regime_position_overlay_rows(ps)
 
     bayes_rows = []
-    bayes_gate = ps.get("bayes_gate") if isinstance(ps.get("bayes_gate"), dict) else {}
+    bayes_gate = _dict_child_value(ps, "bayes_gate")
     if bayes_gate:
-        cal = bayes_gate.get("calibration") if isinstance(bayes_gate.get("calibration"), dict) else {}
-        post = bayes_gate.get("posterior") if isinstance(bayes_gate.get("posterior"), dict) else {}
+        cal = _dict_child_value(bayes_gate, "calibration")
+        post = _dict_child_value(bayes_gate, "posterior")
         bayes_rows = [
             {"字段": "Bayes 门禁状态", "值": str(bayes_gate.get("status") or "未知")},
             {"字段": "Bayes 被请求模式", "值": str(bayes_gate.get("selected_mode") or "未知")},
@@ -980,11 +1013,7 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
 
     governance_rows = []
     if auto_review:
-        reason_metrics = (
-            compare_batch_summary.get("reason_metrics")
-            if isinstance(compare_batch_summary.get("reason_metrics"), dict)
-            else {}
-        )
+        reason_metrics = _dict_child_value(compare_batch_summary, "reason_metrics")
         governance_rows = [
             {"字段": "本周自动复评状态", "值": str(auto_review.get("status") or "未知")},
             {"字段": "对比结果刷新状态", "值": str(compare_refresh.get("status") or "未知")},
@@ -998,14 +1027,13 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
 
     downstream_rows = []
     if trading_policy or generation_limits or position_budget or rs:
-        generation_limits_derived = (
-            generation_limits.get("derived") if isinstance(generation_limits.get("derived"), dict) else {}
-        )
+        generation_limits_derived = _dict_child_value(generation_limits, "derived")
+        market_regime_position = _dict_child_value(trading_policy, "market_regime_position")
         downstream_rows = [
             {
                 "层": "交易政策",
                 "说明": (
-                    f"市场四态={((trading_policy.get('market_regime_position') or {}).get('bucket_4_state') or '未知')}；"
+                    f"市场四态={market_regime_position.get('bucket_4_state') or '未知'}；"
                     f"目标现金比例={_fmt_pct_text(trading_policy.get('target_cash_ratio'))}"
                     + (
                         f"；{str(trading_policy.get('continuation_summary_line') or '').strip()}"
@@ -1038,7 +1066,7 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
         ]
 
     per_symbol_rows: list[dict[str, Any]] = []
-    per_symbol = ps.get("per_symbol") if isinstance(ps.get("per_symbol"), dict) else {}
+    per_symbol = _dict_child_value(ps, "per_symbol")
     for sym, row in per_symbol.items():
         if not isinstance(row, dict):
             continue
@@ -1047,11 +1075,11 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
                 "标的": str(sym),
                 "原始目标仓位": _fmt_pct_text(row.get("base_target_position")),
                 "Kelly 上限": _fmt_pct_text(row.get("kelly_cap")),
-                "后验放大系数": (f"{float(row.get('posterior_scale')):.3f}" if row.get("posterior_scale") is not None else "未知"),
-                "后验收缩系数": (f"{float(row.get('posterior_shrink')):.3f}" if row.get("posterior_shrink") is not None else "未知"),
-                "分桶收缩系数": (f"{float(row.get('bucket_shrink')):.3f}" if row.get("bucket_shrink") is not None else "未知"),
+                "后验放大系数": (f"{_float_or_default(row.get('posterior_scale')):.3f}" if row.get("posterior_scale") is not None else "未知"),
+                "后验收缩系数": (f"{_float_or_default(row.get('posterior_shrink')):.3f}" if row.get("posterior_shrink") is not None else "未知"),
+                "分桶收缩系数": (f"{_float_or_default(row.get('bucket_shrink')):.3f}" if row.get("bucket_shrink") is not None else "未知"),
                 "最终目标仓位": _fmt_pct_text(row.get("final_target_position")),
-                "原因": "；".join([_humanize_position_sizing_reason(x) for x in (row.get("reasons") or []) if str(x)]) or "无",
+                "原因": "；".join([_humanize_position_sizing_reason(x) for x in _as_list(row.get("reasons")) if str(x)]) or "无",
             }
         )
     per_symbol_rows.sort(key=lambda r: (0 if r.get("原始目标仓位") != r.get("最终目标仓位") else 1, str(r.get("标的") or "")))
@@ -1059,7 +1087,7 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
     portfolio_context_guard = _build_portfolio_context_guard_readout(payload)
     step_c_shadow_readout = _build_step_c_shadow_readout(payload)
 
-    formal_boundary = ps.get("formal_boundary") if isinstance(ps.get("formal_boundary"), dict) else {}
+    formal_boundary = _dict_child_value(ps, "formal_boundary")
     mode_effective = _humanize_position_sizing_mode(ps.get("mode_effective"), formal_boundary=formal_boundary)
     headline = f"今天最终仓位模式：{mode_effective}"
     if promotion:
@@ -1104,7 +1132,7 @@ def render_position_sizing_reason_sheet(*, full_plan: dict[str, Any]) -> None:
     decision_map = _rows_to_map(sheet.get("decision_rows"))
     bayes_map = _rows_to_map(sheet.get("bayes_rows"))
     governance_map = _rows_to_map(sheet.get("governance_rows"))
-    downstream_rows = sheet.get("downstream_rows") if isinstance(sheet.get("downstream_rows"), list) else []
+    downstream_rows = _list_child_value(sheet, "downstream_rows")
     downstream_layers = "、".join(
         [str(row.get("层") or "").strip() for row in downstream_rows if isinstance(row, dict) and str(row.get("层") or "").strip()]
     )
@@ -1166,8 +1194,8 @@ def render_position_sizing_reason_sheet(*, full_plan: dict[str, Any]) -> None:
 
 def _build_seat_state_snapshot_readout(trader_evidence: dict[str, Any] | None) -> dict[str, Any] | None:
     payload = trader_evidence if isinstance(trader_evidence, dict) else {}
-    summary = payload.get("seat_state_snapshot_summary") if isinstance(payload.get("seat_state_snapshot_summary"), dict) else {}
-    by_trader = payload.get("seat_state_snapshot_summary_by_trader") if isinstance(payload.get("seat_state_snapshot_summary_by_trader"), dict) else {}
+    summary = _dict_child_value(payload, "seat_state_snapshot_summary")
+    by_trader = _dict_child_value(payload, "seat_state_snapshot_summary_by_trader")
     if not summary and not by_trader:
         return None
 
@@ -1180,31 +1208,33 @@ def _build_seat_state_snapshot_readout(trader_evidence: dict[str, Any] | None) -
         trader_name = str(trader_key or "").strip()
         if not trader_name:
             continue
-        node = by_trader.get(trader_name) if isinstance(by_trader.get(trader_name), dict) else {}
+        node = _dict_child_value(by_trader, trader_name)
         if not node:
             continue
         constraints = [
             _label_constraint(x)
-            for x in (node.get("constraints_applied") or [])
+            for x in _as_list(node.get("constraints_applied"))
             if str(x)
         ]
-        positions_summary = node.get("positions_summary") if isinstance(node.get("positions_summary"), dict) else {}
-        evidence_status_line = _build_budget_evidence_status_line({"evidence_source_summary": dict(node.get("evidence_source_summary") or {})})
+        positions_summary = _dict_child_value(node, "positions_summary")
+        evidence_status_line = _build_budget_evidence_status_line(
+            {"evidence_source_summary": _dict_child_value(node, "evidence_source_summary")}
+        )
         performance_text = _label_evidence_status(node.get("performance_evidence_status"))
         rows.append(
             {
                 "trader": _label_trader(trader_name),
                 "seat_id": trader_name,
                 "status": _label_status(node.get("status")),
-                "assigned_signals": int(node.get("assigned_signal_count") or 0),
+                "assigned_signals": _int_or_default(node.get("assigned_signal_count")),
                 "approved_buying_power": _fmt_money_readout(node.get("approved_buying_power")),
                 "deployable_cash": _fmt_money_readout(node.get("deployable_cash")),
                 "committed_capital": _fmt_money_readout(node.get("committed_capital")),
-                "current_position_count": int(positions_summary.get("symbol_count") or 0),
+                "current_position_count": _int_or_default(positions_summary.get("symbol_count")),
                 "positions": (
-                    f"总{int(positions_summary.get('symbol_count') or 0)} / "
-                    f"可卖{int(positions_summary.get('sellable_symbol_count') or 0)} / "
-                    f"锁定{int(positions_summary.get('locked_symbol_count') or 0)}"
+                    f"总{_int_or_default(positions_summary.get('symbol_count'))} / "
+                    f"可卖{_int_or_default(positions_summary.get('sellable_symbol_count'))} / "
+                    f"锁定{_int_or_default(positions_summary.get('locked_symbol_count'))}"
                 ),
                 "constraints": "；".join(constraints) if constraints else "无明显限制",
                 "performance": performance_text,
@@ -1212,12 +1242,12 @@ def _build_seat_state_snapshot_readout(trader_evidence: dict[str, Any] | None) -
             }
         )
 
-    source_versions = summary.get("source_versions") if isinstance(summary.get("source_versions"), dict) else {}
+    source_versions = _dict_child_value(summary, "source_versions")
     summary_line_bits: list[str] = []
     if summary.get("as_of_date"):
         summary_line_bits.append(f"计划日={summary.get('as_of_date')}")
     if summary.get("seat_count") is not None:
-        summary_line_bits.append(f"席位数={int(summary.get('seat_count') or 0)}")
+        summary_line_bits.append(f"席位数={_int_or_default(summary.get('seat_count'))}")
     budget_version = str(source_versions.get("budget_version") or "").strip()
     if budget_version:
         summary_line_bits.append(f"预算版本={budget_version}")
@@ -1293,19 +1323,11 @@ def _humanize_explicit_sell_row_missing_reason(*, reason_code: str | None, sched
     signal = signal_row if isinstance(signal_row, dict) else {}
     urgency_source = str(sched.get("local_urgency_source") or "").strip().lower()
 
-    def _as_float(value: object) -> float | None:
-        try:
-            if value is None:
-                return None
-            return float(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-
-    current_position = _as_float(sched.get("current_position"))
-    final_target = _as_float(sched.get("final_target_position"))
-    scheduled_target = _as_float(sched.get("scheduled_target_today"))
-    sellable_shares = _as_float(signal.get("sellable_shares"))
-    locked_shares_today = _as_float(signal.get("locked_shares_today"))
+    current_position = _float_or_none(sched.get("current_position"))
+    final_target = _float_or_none(sched.get("final_target_position"))
+    scheduled_target = _float_or_none(sched.get("scheduled_target_today"))
+    sellable_shares = _float_or_none(signal.get("sellable_shares"))
+    locked_shares_today = _float_or_none(signal.get("locked_shares_today"))
 
     if sellable_shares is not None and sellable_shares <= 0.0 and locked_shares_today is not None and locked_shares_today > 0.0:
         return "今天不可卖，新增仓位仍在锁定中（T+1）"
@@ -1373,19 +1395,11 @@ def _humanize_reduce_row_missing_reason(*, reason_code: str | None, sched_row: d
     sched = sched_row if isinstance(sched_row, dict) else {}
     signal = signal_row if isinstance(signal_row, dict) else {}
 
-    def _as_float(value: object) -> float | None:
-        try:
-            if value is None:
-                return None
-            return float(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-
-    current_position = _as_float(sched.get("current_position"))
-    final_target = _as_float(sched.get("final_target_position"))
-    scheduled_target = _as_float(sched.get("scheduled_target_today"))
-    sellable_shares = _as_float(signal.get("sellable_shares"))
-    locked_shares_today = _as_float(signal.get("locked_shares_today"))
+    current_position = _float_or_none(sched.get("current_position"))
+    final_target = _float_or_none(sched.get("final_target_position"))
+    scheduled_target = _float_or_none(sched.get("scheduled_target_today"))
+    sellable_shares = _float_or_none(signal.get("sellable_shares"))
+    locked_shares_today = _float_or_none(signal.get("locked_shares_today"))
 
     if sellable_shares is not None and sellable_shares <= 0.0 and locked_shares_today is not None and locked_shares_today > 0.0:
         return "今天不可卖，新增仓位仍在锁定中（T+1）"
@@ -1449,10 +1463,10 @@ def _build_observation_resolution_note(training_evidence: dict[str, Any] | None)
     latest_complete_trade_date = str(payload.get("latest_complete_trade_date") or "").strip()
     latest_date_based_trade_date = str(payload.get("latest_date_based_complete_trade_date") or "").strip()
     resolution_status = str(payload.get("observation_latest_complete_trade_date_resolution_status") or "").strip().lower()
-    suspend_exempt_count = int(payload.get("observation_cyq_suspend_exempt_symbol_count") or 0)
+    suspend_exempt_count = _int_or_default(payload.get("observation_cyq_suspend_exempt_symbol_count"))
     suspend_exempt_sample = [
         str(x).strip()
-        for x in (payload.get("observation_cyq_suspend_exempt_symbols_sample") or [])
+        for x in _as_list(payload.get("observation_cyq_suspend_exempt_symbols_sample"))
         if str(x).strip()
     ]
 
@@ -1474,7 +1488,7 @@ def _build_observation_resolution_note(training_evidence: dict[str, Any] | None)
 
 def _build_signal_observation_brief(row: dict[str, Any] | None) -> str:
     payload = row if isinstance(row, dict) else {}
-    training_evidence = payload.get("training_evidence") if isinstance(payload.get("training_evidence"), dict) else {}
+    training_evidence = _dict_child_value(payload, "training_evidence")
     schema = str(training_evidence.get("observation_schema_version") or "").strip()
     feature_set_id = str(training_evidence.get("feature_set_id") or "").strip()
     latest_complete_trade_date = str(training_evidence.get("latest_complete_trade_date") or "").strip()
@@ -1524,14 +1538,11 @@ def _build_signal_top_line(row: dict[str, Any] | None) -> str:
     seat_action_mode = str(payload.get("seat_action_mode") or "").strip().lower()
     has_position = bool(payload.get("has_position"))
     learning_intent_present = payload.get("local_intended_target_position_before_position_sizing") is not None
-    try:
-        target_position = float(
-            payload.get("local_intended_target_position_before_position_sizing")
-            if learning_intent_present
-            else payload.get("target_position") or 0.0
-        )
-    except (TypeError, ValueError, OverflowError):
-        target_position = 0.0
+    target_position = _float_or_default(
+        payload.get("local_intended_target_position_before_position_sizing")
+        if learning_intent_present
+        else payload.get("target_position") or 0.0
+    )
 
     if reasoning.startswith("held_add_minimal(") or (has_position and seat_action_mode in {"active_buy", "limited_buy"} and signal_action not in {"reduce", "sell"}):
         action_label = "已持仓后保守加仓"
@@ -1591,10 +1602,10 @@ def _build_explicit_sell_readout(
         return None
 
     diag = diagnostics if isinstance(diagnostics, dict) else {}
-    exec_diag = diag.get("executable_orders") if isinstance(diag.get("executable_orders"), dict) else {}
-    sched = exec_diag.get("rebalance_scheduler") if isinstance(exec_diag.get("rebalance_scheduler"), dict) else {}
-    sched_per_symbol = sched.get("per_symbol") if isinstance(sched.get("per_symbol"), dict) else {}
-    exec_summary = exec_diag.get("summary") if isinstance(exec_diag.get("summary"), dict) else {}
+    exec_diag = _dict_child_value(diag, "executable_orders")
+    sched = _dict_child_value(exec_diag, "rebalance_scheduler")
+    sched_per_symbol = _dict_child_value(sched, "per_symbol")
+    exec_summary = _dict_child_value(exec_diag, "summary")
 
     sell_order_symbols = {
         str(row.get("symbol") or "").strip()
@@ -1609,7 +1620,7 @@ def _build_explicit_sell_readout(
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
             continue
-        sched_row = sched_per_symbol.get(symbol) if isinstance(sched_per_symbol.get(symbol), dict) else {}
+        sched_row = _dict_child_value(sched_per_symbol, symbol)
         urgency_source = str(sched_row.get("local_urgency_source") or "").strip()
         executed = symbol in sell_order_symbols
         if executed:
@@ -1684,10 +1695,10 @@ def _build_reduce_readout(
         return None
 
     diag = diagnostics if isinstance(diagnostics, dict) else {}
-    exec_diag = diag.get("executable_orders") if isinstance(diag.get("executable_orders"), dict) else {}
-    sched = exec_diag.get("rebalance_scheduler") if isinstance(exec_diag.get("rebalance_scheduler"), dict) else {}
-    sched_per_symbol = sched.get("per_symbol") if isinstance(sched.get("per_symbol"), dict) else {}
-    exec_summary = exec_diag.get("summary") if isinstance(exec_diag.get("summary"), dict) else {}
+    exec_diag = _dict_child_value(diag, "executable_orders")
+    sched = _dict_child_value(exec_diag, "rebalance_scheduler")
+    sched_per_symbol = _dict_child_value(sched, "per_symbol")
+    exec_summary = _dict_child_value(exec_diag, "summary")
 
     sell_order_symbols = {
         str(row.get("symbol") or "").strip()
@@ -1701,7 +1712,7 @@ def _build_reduce_readout(
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
             continue
-        sched_row = sched_per_symbol.get(symbol) if isinstance(sched_per_symbol.get(symbol), dict) else {}
+        sched_row = _dict_child_value(sched_per_symbol, symbol)
         urgency_source = str(sched_row.get("local_urgency_source") or "").strip()
         executed = symbol in sell_order_symbols
         if executed:
@@ -1715,14 +1726,7 @@ def _build_reduce_readout(
             "execution": "已生成卖单" if executed else "今天未生成卖单",
             "scheduler": scheduler_text,
         }
-        try:
-            target_position = (
-                float(row.get("local_intended_target_position_before_position_sizing"))
-                if row.get("local_intended_target_position_before_position_sizing") is not None
-                else None
-            )
-        except (TypeError, ValueError, OverflowError):
-            target_position = None
+        target_position = _float_or_none(row.get("local_intended_target_position_before_position_sizing"))
         if target_position is not None:
             row_readout["学习意图仓位"] = f"{target_position * 100:.1f}%"
             target_source = _learning_intent_source_label(row)
@@ -1820,35 +1824,35 @@ def _build_order_policy_scope_readout(orders: list[dict[str, Any]] | None) -> di
 
 def _build_learned_fields_verify_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
     diag = diagnostics if isinstance(diagnostics, dict) else {}
-    summary = diag.get("learned_fields_verify_summary") if isinstance(diag.get("learned_fields_verify_summary"), dict) else {}
+    summary = _dict_child_value(diag, "learned_fields_verify_summary")
     if not summary:
         return None
-    readout = summary.get("business_readout") if isinstance(summary.get("business_readout"), dict) else {}
-    by_trader = summary.get("by_trader") if isinstance(summary.get("by_trader"), dict) else {}
+    readout = _dict_child_value(summary, "business_readout")
+    by_trader = _dict_child_value(summary, "by_trader")
     summary_bits = [
-        f"trader={int(summary.get('traders_total') or 0)}",
-        f"ready={int(summary.get('traders_ready_for_min_shadow_verify') or 0)}",
-        f"sell_path={int(summary.get('traders_with_shadow_sell_path_observed') or 0)}",
+        f"trader={_int_or_default(summary.get('traders_total'))}",
+        f"ready={_int_or_default(summary.get('traders_ready_for_min_shadow_verify'))}",
+        f"sell_path={_int_or_default(summary.get('traders_with_shadow_sell_path_observed'))}",
     ]
-    missing = summary.get("traders_missing_sell_side_evidence") if isinstance(summary.get("traders_missing_sell_side_evidence"), list) else []
+    missing = _list_child_value(summary, "traders_missing_sell_side_evidence")
     if missing:
         summary_bits.append("缺卖出证据=" + ",".join(str(x) for x in missing if str(x)))
-    snapshot_missing = int(summary.get("traders_with_eval_sell_but_shadow_snapshot_missing_count") or 0)
+    snapshot_missing = _int_or_default(summary.get("traders_with_eval_sell_but_shadow_snapshot_missing_count"))
     if snapshot_missing > 0:
         summary_bits.append(f"snapshot偏保守={snapshot_missing}")
-    risk_response_count = int(summary.get("traders_with_risk_response_observed_count") or 0)
+    risk_response_count = _int_or_default(summary.get("traders_with_risk_response_observed_count"))
     if risk_response_count > 0:
         summary_bits.append(f"风险响应={risk_response_count}")
-    buy_reallocation_count = int(summary.get("traders_with_buy_reallocation_observed_count") or 0)
+    buy_reallocation_count = _int_or_default(summary.get("traders_with_buy_reallocation_observed_count"))
     if buy_reallocation_count > 0:
         summary_bits.append(f"买入回填={buy_reallocation_count}")
-    cash_reserve_count = int(summary.get("traders_with_cash_reserve_observed_count") or 0)
+    cash_reserve_count = _int_or_default(summary.get("traders_with_cash_reserve_observed_count"))
     if cash_reserve_count > 0:
         summary_bits.append(f"现金留存={cash_reserve_count}")
-    stop_loss_adding_risk_count = int(summary.get("traders_with_stop_loss_adding_risk_count") or 0)
+    stop_loss_adding_risk_count = _int_or_default(summary.get("traders_with_stop_loss_adding_risk_count"))
     if stop_loss_adding_risk_count > 0:
         summary_bits.append(f"止损逆加仓={stop_loss_adding_risk_count}")
-    bucket_saturation_count = int(summary.get("traders_with_bucket_saturation_suspected_count") or 0)
+    bucket_saturation_count = _int_or_default(summary.get("traders_with_bucket_saturation_suspected_count"))
     if bucket_saturation_count > 0:
         summary_bits.append(f"桶位贴边={bucket_saturation_count}")
     d1_observation_contract = _build_d1_observation_contract_brief(diag)
@@ -1860,10 +1864,10 @@ def _build_learned_fields_verify_readout(diagnostics: dict[str, Any] | None) -> 
     rows: list[dict[str, Any]] = []
     ordered = [x for x in ["stable", "trend", "opportunistic", "explorer"] if x in by_trader] + [x for x in by_trader.keys() if x not in {"stable", "trend", "opportunistic", "explorer"}]
     for trader_name in ordered:
-        item = by_trader.get(trader_name) if isinstance(by_trader.get(trader_name), dict) else {}
+        item = _dict_child_value(by_trader, trader_name)
         if not item:
             continue
-        item_readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}
+        item_readout = _dict_child_value(item, "business_readout")
         rows.append(
             {
                 "trader": _label_trader(trader_name),
@@ -1874,7 +1878,7 @@ def _build_learned_fields_verify_readout(diagnostics: dict[str, Any] | None) -> 
         )
 
     if isinstance(d1_observation_contract, dict):
-        for row in (d1_observation_contract.get("rows") or []):
+        for row in _list_child_value(d1_observation_contract, "rows"):
             if not isinstance(row, dict):
                 continue
             rows.append(
@@ -1895,7 +1899,7 @@ def _build_learned_fields_verify_readout(diagnostics: dict[str, Any] | None) -> 
                 str(x).strip()
                 for x in [
                     str(readout.get("note") or ""),
-                    str((d1_observation_contract or {}).get("note") or ""),
+                    str(_as_dict(d1_observation_contract).get("note") or ""),
                 ]
                 if str(x).strip()
             ]
@@ -1907,7 +1911,8 @@ def _build_learned_fields_verify_readout(diagnostics: dict[str, Any] | None) -> 
 
 
 def _build_phase25_leading_metrics_summary(offline: dict[str, Any] | None) -> str:
-    by_trader = offline.get("by_trader") if isinstance((offline or {}).get("by_trader"), dict) else {}
+    offline_payload = offline if isinstance(offline, dict) else {}
+    by_trader = _dict_child_value(offline_payload, "by_trader")
     best_key: tuple[float, float, str] | None = None
     best_label = ""
     best_snapshot: dict[str, Any] | None = None
@@ -1916,15 +1921,9 @@ def _build_phase25_leading_metrics_summary(offline: dict[str, Any] | None) -> st
             continue
         if str(item.get("decision") or "").strip().lower() != "pass":
             continue
-        snapshot = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
-        try:
-            delta = float(snapshot.get("delta_vs_equal_weight"))
-        except (TypeError, ValueError, OverflowError):
-            delta = float("-inf")
-        try:
-            sharpe = float(snapshot.get("sharpe_ratio"))
-        except (TypeError, ValueError, OverflowError):
-            sharpe = float("-inf")
+        snapshot = _dict_child_value(item, "evidence_snapshot")
+        delta = _float_or_default(snapshot.get("delta_vs_equal_weight"), float("-inf"))
+        sharpe = _float_or_default(snapshot.get("sharpe_ratio"), float("-inf"))
         rank_key = (float(delta), float(sharpe), str(trader_name))
         if best_key is None or rank_key > best_key:
             best_key = rank_key
@@ -1935,21 +1934,15 @@ def _build_phase25_leading_metrics_summary(offline: dict[str, Any] | None) -> st
         return ""
 
     metric_bits: list[str] = []
-    try:
-        if best_snapshot.get("sharpe_ratio") is not None:
-            metric_bits.append(f"sharpe={float(best_snapshot.get('sharpe_ratio')):.2f}")
-    except (TypeError, ValueError, OverflowError):
-        pass
-    try:
-        if best_snapshot.get("win_rate") is not None:
-            metric_bits.append(f"win_rate={float(best_snapshot.get('win_rate')) * 100.0:.1f}%")
-    except (TypeError, ValueError, OverflowError):
-        pass
-    try:
-        if best_snapshot.get("profit_factor") is not None:
-            metric_bits.append(f"profit_factor={float(best_snapshot.get('profit_factor')):.2f}")
-    except (TypeError, ValueError, OverflowError):
-        pass
+    sharpe_value = _float_or_none(best_snapshot.get("sharpe_ratio"))
+    if sharpe_value is not None:
+        metric_bits.append(f"sharpe={sharpe_value:.2f}")
+    win_rate_value = _float_or_none(best_snapshot.get("win_rate"))
+    if win_rate_value is not None:
+        metric_bits.append(f"win_rate={win_rate_value * 100.0:.1f}%")
+    profit_factor_value = _float_or_none(best_snapshot.get("profit_factor"))
+    if profit_factor_value is not None:
+        metric_bits.append(f"profit_factor={profit_factor_value:.2f}")
     if not metric_bits:
         return ""
     return f"领先指标={best_label} " + " ".join(metric_bits)
@@ -1957,14 +1950,14 @@ def _build_phase25_leading_metrics_summary(offline: dict[str, Any] | None) -> st
 
 def _build_phase25_verify_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
     diag = diagnostics if isinstance(diagnostics, dict) else {}
-    summary = diag.get("phase25_verify_summary") if isinstance(diag.get("phase25_verify_summary"), dict) else {}
+    summary = _dict_child_value(diag, "phase25_verify_summary")
     if not summary:
         return None
 
-    readout = summary.get("business_readout") if isinstance(summary.get("business_readout"), dict) else {}
-    offline = summary.get("offline_eval_verify_summary") if isinstance(summary.get("offline_eval_verify_summary"), dict) else {}
-    training = summary.get("training_sufficiency_summary") if isinstance(summary.get("training_sufficiency_summary"), dict) else {}
-    promotion = summary.get("promotion_verify_summary") if isinstance(summary.get("promotion_verify_summary"), dict) else {}
+    readout = _dict_child_value(summary, "business_readout")
+    offline = _dict_child_value(summary, "offline_eval_verify_summary")
+    training = _dict_child_value(summary, "training_sufficiency_summary")
+    promotion = _dict_child_value(summary, "promotion_verify_summary")
 
     summary_bits: list[str] = []
     training_status = str(training.get("status") or "").strip()
@@ -1977,8 +1970,8 @@ def _build_phase25_verify_readout(diagnostics: dict[str, Any] | None) -> dict[st
         summary_bits.append(f"训练={training_status}")
     if offline_status:
         summary_bits.append(f"赚钱回放={offline_status}")
-    beat_eq = int(offline.get("traders_beating_equal_weight") or 0)
-    traders_total = int(offline.get("traders_total") or 0)
+    beat_eq = _int_or_default(offline.get("traders_beating_equal_weight"))
+    traders_total = _int_or_default(offline.get("traders_total"))
     if traders_total > 0:
         summary_bits.append(f"跑赢基准={beat_eq}/{traders_total}")
     leading_metrics = _build_phase25_leading_metrics_summary(offline)
@@ -2004,14 +1997,14 @@ def _build_phase25_verify_readout(diagnostics: dict[str, Any] | None) -> dict[st
         summary_bits.append(top_note)
 
     rows: list[dict[str, Any]] = []
-    by_trader = offline.get("by_trader") if isinstance(offline.get("by_trader"), dict) else {}
+    by_trader = _dict_child_value(offline, "by_trader")
     ordered = [x for x in ["stable", "trend", "opportunistic", "explorer"] if x in by_trader] + [x for x in by_trader.keys() if x not in {"stable", "trend", "opportunistic", "explorer"}]
     for trader_name in ordered:
-        item = by_trader.get(trader_name) if isinstance(by_trader.get(trader_name), dict) else {}
+        item = _dict_child_value(by_trader, trader_name)
         if not item:
             continue
-        item_readout = item.get("business_readout") if isinstance(item.get("business_readout"), dict) else {}
-        item_snapshot = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
+        item_readout = _dict_child_value(item, "business_readout")
+        item_snapshot = _dict_child_value(item, "evidence_snapshot")
         item_headline = str(item_readout.get("headline") or "").strip()
         item_note = str(item_readout.get("note") or "").strip()
         if not item_headline:
@@ -2037,51 +2030,51 @@ def _build_phase25_verify_readout(diagnostics: dict[str, Any] | None) -> dict[st
 
 def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
     d = diagnostics if isinstance(diagnostics, dict) else {}
-    exposure = d.get("team_account_exposure") if isinstance(d.get("team_account_exposure"), dict) else {}
-    budget = d.get("team_seat_budget") if isinstance(d.get("team_seat_budget"), dict) else {}
-    budget_summary = d.get("team_seat_budget_summary") if isinstance(d.get("team_seat_budget_summary"), dict) else {}
-    if not exposure and isinstance(d.get("team_account_exposure_summary"), dict):
-        exposure = dict(d.get("team_account_exposure_summary") or {})
+    exposure = _dict_child_value(d, "team_account_exposure")
+    budget = _dict_child_value(d, "team_seat_budget")
+    budget_summary = _dict_child_value(d, "team_seat_budget_summary")
+    if not exposure:
+        exposure = _dict_child_value(d, "team_account_exposure_summary")
     if not budget and budget_summary:
         budget = dict(budget_summary)
     if not exposure and not budget:
         return None
 
-    same_symbol = exposure.get("same_symbol") if isinstance(exposure.get("same_symbol"), dict) else {}
-    industry = exposure.get("industry_exposure") if isinstance(exposure.get("industry_exposure"), dict) else {}
-    theme = exposure.get("theme_exposure") if isinstance(exposure.get("theme_exposure"), dict) else {}
-    exposure_summary = exposure.get("summary") if isinstance(exposure.get("summary"), dict) else {}
+    same_symbol = _dict_child_value(exposure, "same_symbol")
+    industry = _dict_child_value(exposure, "industry_exposure")
+    theme = _dict_child_value(exposure, "theme_exposure")
+    exposure_summary = _dict_child_value(exposure, "summary")
 
-    seats = budget.get("seats") if isinstance(budget.get("seats"), dict) else {}
-    global_budget = budget.get("global_budget") if isinstance(budget.get("global_budget"), dict) else {}
+    seats = _dict_child_value(budget, "seats")
+    global_budget = _dict_child_value(budget, "global_budget")
     evidence_status_line = _build_budget_evidence_status_line(budget)
-    if not evidence_status_line and isinstance(budget_summary.get("evidence_source_summary"), dict):
+    if not evidence_status_line and _dict_child_value(budget_summary, "evidence_source_summary"):
         evidence_status_line = _build_budget_evidence_status_line(
-            {"evidence_source_summary": dict(budget_summary.get("evidence_source_summary") or {})}
+            {"evidence_source_summary": _dict_child_value(budget_summary, "evidence_source_summary")}
         )
 
-    same_symbol_count = int(
+    same_symbol_count = _int_or_default(
         exposure_summary.get("same_symbol_multi_seat_count")
         or same_symbol.get("multi_seat_symbol_count")
         or exposure.get("same_symbol_multi_seat_count")
-        or 0
     )
-    crowded_industry_count = int(
+    crowded_industry_count = _int_or_default(
         exposure_summary.get("crowded_industry_count")
-        or len(industry.get("crowded") or [])
+        or len(_as_list(industry.get("crowded")))
         or exposure.get("crowded_industry_count")
-        or 0
     )
-    crowded_theme_count = int(
+    crowded_theme_count = _int_or_default(
         exposure_summary.get("crowded_theme_count")
-        or len(theme.get("crowded") or [])
+        or len(_as_list(theme.get("crowded")))
         or exposure.get("crowded_theme_count")
-        or 0
     )
 
-    same_symbol_preview = [str(x) for x in (same_symbol.get("multi_seat_symbols") or exposure.get("same_symbol_multi_seat_preview") or [])[:5] if str(x)]
-    crowded_industry_preview = [str(x) for x in (industry.get("crowded") or exposure.get("crowded_industry_preview") or [])[:5] if str(x)]
-    crowded_theme_preview = [str(x) for x in (theme.get("crowded") or exposure.get("crowded_theme_preview") or [])[:5] if str(x)]
+    same_symbol_preview_source = _as_list(same_symbol.get("multi_seat_symbols")) or _as_list(exposure.get("same_symbol_multi_seat_preview"))
+    crowded_industry_preview_source = _as_list(industry.get("crowded")) or _as_list(exposure.get("crowded_industry_preview"))
+    crowded_theme_preview_source = _as_list(theme.get("crowded")) or _as_list(exposure.get("crowded_theme_preview"))
+    same_symbol_preview = [str(x) for x in same_symbol_preview_source[:5] if str(x)]
+    crowded_industry_preview = [str(x) for x in crowded_industry_preview_source[:5] if str(x)]
+    crowded_theme_preview = [str(x) for x in crowded_theme_preview_source[:5] if str(x)]
 
     active_seats: list[str] = []
     limited_seats: list[str] = []
@@ -2102,7 +2095,7 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
                 frozen_seats.append(labeled)
             else:
                 limited_seats.append(labeled)
-            for reason in row.get("constraints_applied") or []:
+            for reason in _as_list(row.get("constraints_applied")):
                 reason_key = str(reason or "").strip()
                 if not reason_key:
                     continue
@@ -2112,39 +2105,46 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
                 {"reason": _label_constraint(k), "seat_count": int(v)}
                 for k, v in constraint_counts.items()
             ],
-            key=lambda item: (-int(item.get("seat_count") or 0), str(item.get("reason") or "")),
+            key=lambda item: (-_int_or_default(item.get("seat_count")), str(item.get("reason") or "")),
         )[:5]
     else:
-        active_seats = [f"{_label_trader(x)}（正常）" for x in ((budget.get("active_seats_preview") or budget_summary.get("active_seats_preview") or [])[:5]) if str(x)]
-        limited_seats = [f"{_label_trader(x)}（受限）" for x in ((budget.get("limited_seats_preview") or budget_summary.get("limited_seats_preview") or [])[:5]) if str(x)]
-        frozen_seats = [f"{_label_trader(x)}（冻结）" for x in ((budget.get("frozen_seats_preview") or budget_summary.get("frozen_seats_preview") or [])[:5]) if str(x)]
-        for row in ((budget.get("top_constraints") or budget_summary.get("top_constraints") or [])[:5]):
+        active_seats_source = _as_list(budget.get("active_seats_preview")) or _as_list(budget_summary.get("active_seats_preview"))
+        limited_seats_source = _as_list(budget.get("limited_seats_preview")) or _as_list(budget_summary.get("limited_seats_preview"))
+        frozen_seats_source = _as_list(budget.get("frozen_seats_preview")) or _as_list(budget_summary.get("frozen_seats_preview"))
+        top_constraints_source = _as_list(budget.get("top_constraints")) or _as_list(budget_summary.get("top_constraints"))
+        active_seats = [f"{_label_trader(x)}（正常）" for x in active_seats_source[:5] if str(x)]
+        limited_seats = [f"{_label_trader(x)}（受限）" for x in limited_seats_source[:5] if str(x)]
+        frozen_seats = [f"{_label_trader(x)}（冻结）" for x in frozen_seats_source[:5] if str(x)]
+        for row in top_constraints_source[:5]:
             if not isinstance(row, dict):
                 continue
             top_constraints.append(
                 {
                     "reason": _label_constraint(row.get("reason")),
-                    "seat_count": int(row.get("seat_count") or 0),
+                    "seat_count": _int_or_default(row.get("seat_count")),
                 }
             )
 
-    limited_count = int(budget.get("limited_seat_count") or budget_summary.get("limited_seat_count") or len(limited_seats))
-    frozen_count = int(budget.get("frozen_seat_count") or budget_summary.get("frozen_seat_count") or len(frozen_seats))
-    active_count = int(budget.get("active_seat_count") or budget_summary.get("active_seat_count") or len(active_seats))
-    seat_count = int(budget.get("seat_count") or budget_summary.get("seat_count") or len(seats) or (active_count + limited_count + frozen_count))
-    if not active_seats and isinstance(budget_summary.get("active_seats_preview"), list):
-        active_seats = [f"{_label_trader(x)}（正常）" for x in (budget_summary.get("active_seats_preview") or [])[:5] if str(x)]
-    if len(limited_seats) < limited_count and isinstance(budget_summary.get("limited_seats_preview"), list):
-        limited_seats = [f"{_label_trader(x)}（受限）" for x in (budget_summary.get("limited_seats_preview") or [])[:5] if str(x)]
-    if len(frozen_seats) < frozen_count and isinstance(budget_summary.get("frozen_seats_preview"), list):
-        frozen_seats = [f"{_label_trader(x)}（冻结）" for x in (budget_summary.get("frozen_seats_preview") or [])[:5] if str(x)]
-    if (not top_constraints or len(seats) < seat_count) and isinstance(budget_summary.get("top_constraints"), list):
+    limited_count = _int_or_default(budget.get("limited_seat_count") or budget_summary.get("limited_seat_count") or len(limited_seats))
+    frozen_count = _int_or_default(budget.get("frozen_seat_count") or budget_summary.get("frozen_seat_count") or len(frozen_seats))
+    active_count = _int_or_default(budget.get("active_seat_count") or budget_summary.get("active_seat_count") or len(active_seats))
+    seat_count = _int_or_default(budget.get("seat_count") or budget_summary.get("seat_count") or len(seats) or (active_count + limited_count + frozen_count))
+    active_preview = _list_child_value(budget_summary, "active_seats_preview")
+    limited_preview = _list_child_value(budget_summary, "limited_seats_preview")
+    frozen_preview = _list_child_value(budget_summary, "frozen_seats_preview")
+    if not active_seats and active_preview:
+        active_seats = [f"{_label_trader(x)}（正常）" for x in active_preview[:5] if str(x)]
+    if len(limited_seats) < limited_count and limited_preview:
+        limited_seats = [f"{_label_trader(x)}（受限）" for x in limited_preview[:5] if str(x)]
+    if len(frozen_seats) < frozen_count and frozen_preview:
+        frozen_seats = [f"{_label_trader(x)}（冻结）" for x in frozen_preview[:5] if str(x)]
+    if (not top_constraints or len(seats) < seat_count) and _list_child_value(budget_summary, "top_constraints"):
         top_constraints = [
             {
                 "reason": _label_constraint(row.get("reason")),
-                "seat_count": int(row.get("seat_count") or 0),
+                "seat_count": _int_or_default(row.get("seat_count")),
             }
-            for row in (budget_summary.get("top_constraints") or [])[:5]
+            for row in _list_child_value(budget_summary, "top_constraints")[:5]
             if isinstance(row, dict)
         ]
 
@@ -2163,17 +2163,15 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
         "limited_preview": limited_seats[:5],
         "frozen_preview": frozen_seats[:5],
         "top_constraints": top_constraints,
-        "shared_symbol_count": int(
+        "shared_symbol_count": _int_or_default(
             global_budget.get("shared_symbol_count")
             or budget.get("shared_symbol_count")
             or budget_summary.get("shared_symbol_count")
-            or 0
         ),
-        "legacy_unassigned_symbol_count": int(
+        "legacy_unassigned_symbol_count": _int_or_default(
             global_budget.get("legacy_unassigned_symbol_count")
             or budget.get("legacy_unassigned_symbol_count")
             or budget_summary.get("legacy_unassigned_symbol_count")
-            or 0
         ),
         "evidence_status_line": evidence_status_line,
         "exposure_status": str(exposure.get("status") or ""),
@@ -2185,18 +2183,10 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
 
 def _build_h2_soft_gate_ui_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
     payload = full_plan if isinstance(full_plan, dict) else {}
-    gate = (
-        payload.get("held_action_same_direction_assist_gate")
-        if isinstance(payload.get("held_action_same_direction_assist_gate"), dict)
-        else {}
-    )
-    compare = (
-        payload.get("held_action_same_direction_assist_apply_candidate_compare")
-        if isinstance(payload.get("held_action_same_direction_assist_apply_candidate_compare"), dict)
-        else {}
-    )
-    gate_soft = gate.get("soft_gate_readout") if isinstance(gate.get("soft_gate_readout"), dict) else {}
-    compare_soft = compare.get("soft_gate_readout") if isinstance(compare.get("soft_gate_readout"), dict) else {}
+    gate = _dict_child_value(payload, "held_action_same_direction_assist_gate")
+    compare = _dict_child_value(payload, "held_action_same_direction_assist_apply_candidate_compare")
+    gate_soft = _dict_child_value(gate, "soft_gate_readout")
+    compare_soft = _dict_child_value(compare, "soft_gate_readout")
     if not gate_soft and not compare_soft:
         return None
 
@@ -2245,8 +2235,8 @@ def _build_h2_soft_gate_ui_readout(full_plan: dict[str, Any] | None) -> dict[str
         ],
         "must_not_read_as": sorted(
             set(
-                [str(item or "") for item in (gate_soft.get("must_not_read_as") or []) if str(item or "")]
-                + [str(item or "") for item in (compare_soft.get("must_not_read_as") or []) if str(item or "")]
+                [str(item or "") for item in _as_list(gate_soft.get("must_not_read_as")) if str(item or "")]
+                + [str(item or "") for item in _as_list(compare_soft.get("must_not_read_as")) if str(item or "")]
             )
         ),
     }
@@ -2260,7 +2250,7 @@ def _render_exposure_cash_utilization_summary(diagnostics: dict[str, Any]) -> No
 
         gl_status = str(gl.get("status") or "").strip().lower()
         gl_reason = str(gl.get("reason") or "").strip()
-        derived = gl.get("derived") if isinstance(gl.get("derived"), dict) else {}
+        derived = _dict_child_value(gl, "derived")
 
         if gl_status != "success":
             msg = f"生成上限状态：{gl_status or '未知'}"
@@ -2276,16 +2266,12 @@ def _render_exposure_cash_utilization_summary(diagnostics: dict[str, Any]) -> No
             with c3:
                 st.metric(
                     "单 Trader 最大订单数（有效）",
-                    int(derived.get("max_orders_per_trader_effective") or 0),
+                    _int_or_default(derived.get("max_orders_per_trader_effective")),
                 )
 
             pv = str(derived.get("policy_version") or "").strip()
             risk = str(derived.get("risk_level") or "").strip()
-            market_regime = (
-                derived.get("market_regime_position")
-                if isinstance(derived.get("market_regime_position"), dict)
-                else {}
-            )
+            market_regime = _dict_child_value(derived, "market_regime_position")
             bucket_4_state = str(market_regime.get("bucket_4_state") or "").strip() or "unknown"
             if pv or risk:
                 st.write(
@@ -2318,7 +2304,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
     src = full_plan.get("_source") or {}
     diagnostics = full_plan.get("diagnostics") or {}
     signals = full_plan.get("signals") or []
-    orders = ((full_plan.get("trading_plan") or {}).get("orders") if isinstance(full_plan.get("trading_plan"), dict) else []) or []
+    orders = _list_child_value(_dict_child_value(full_plan, "trading_plan"), "orders")
     trader_evidence = full_plan.get("trader_evidence") if isinstance(full_plan.get("trader_evidence"), dict) else {}
 
     if not isinstance(src, dict):
@@ -2338,10 +2324,10 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             st.markdown("**H2 同方向辅助｜赚钱软门禁读板**")
             st.caption("人话：这里是赚钱健康提醒，不是 H2 只读辅助失败；不会改订单、仓位或 held 主裁决。")
             st.write(str(h2_soft_gate.get("headline") or ""))
-            rows = h2_soft_gate.get("rows") if isinstance(h2_soft_gate.get("rows"), list) else []
-            if rows:
-                st.table(rows)
-            must_not = [str(item or "") for item in (h2_soft_gate.get("must_not_read_as") or []) if str(item or "")]
+            h2_rows = _list_child_value(h2_soft_gate, "rows")
+            if h2_rows:
+                st.table(h2_rows)
+            must_not = [str(item or "") for item in _list_child_value(h2_soft_gate, "must_not_read_as") if str(item or "")]
             if must_not:
                 st.caption("不得误读为：" + " / ".join(must_not[:6]))
 
@@ -2350,7 +2336,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         if not isinstance(cv, dict):
             cv = {}
         ok = bool(cv.get("ok")) if cv else None
-        issues = cv.get("issues") if isinstance(cv.get("issues"), list) else []
+        issues = _list_child_value(cv, "issues")
         issue_count = int(len(issues))
 
         c1, c2, c3 = st.columns(3)
@@ -2364,7 +2350,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         with c2:
             st.metric("契约问题数", issue_count)
         with c3:
-            st.metric("信号条数", int(len(signals)))
+            st.metric("信号条数", len(signals))
 
         if issues:
             st.write("契约问题（最多展示前 5 条）：")
@@ -2373,7 +2359,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
 
         # --- Source summary
         plan_path = str(src.get("plan_path") or "").strip()
-        pm = src.get("plan_metadata") if isinstance(src.get("plan_metadata"), dict) else {}
+        pm = _dict_child_value(src, "plan_metadata")
         generator_id = str(pm.get("generator_id") or "").strip()
         gate_version_id = str(pm.get("gate_version_id") or "").strip()
         workflow_id = str(pm.get("workflow_id") or "").strip()
@@ -2401,10 +2387,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                     continue
                 row = dict(s)
                 sym = str(row.get("symbol") or "").strip()
-                try:
-                    tp = float(row.get("target_position") or 0.0)
-                except (TypeError, ValueError, OverflowError):
-                    tp = 0.0
+                tp = _float_or_default(row.get("target_position"))
                 if tp > 0.0:
                     pos += 1
                     gross += float(tp)
@@ -2426,7 +2409,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 summary_line = str(sell_readout.get("summary_line") or "").strip()
                 if summary_line:
                     st.write(summary_line)
-                sell_rows = sell_readout.get("rows") if isinstance(sell_readout.get("rows"), list) else []
+                sell_rows = _list_child_value(sell_readout, "rows")
                 if sell_rows:
                     st.table(sell_rows)
 
@@ -2437,7 +2420,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 summary_line = str(reduce_readout.get("summary_line") or "").strip()
                 if summary_line:
                     st.write(summary_line)
-                reduce_rows = reduce_readout.get("rows") if isinstance(reduce_readout.get("rows"), list) else []
+                reduce_rows = _list_child_value(reduce_readout, "rows")
                 if reduce_rows:
                     st.table(reduce_rows)
 
@@ -2478,7 +2461,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
 
         ps = diagnostics.get("position_sizing")
         if isinstance(ps, dict) and ps:
-            ps_boundary = ps.get("formal_boundary") if isinstance(ps.get("formal_boundary"), dict) else {}
+            ps_boundary = _dict_child_value(ps, "formal_boundary")
             st.markdown("**仓位上限（PositionSizer）**")
             st.caption('人话：计划目标会先过"上限/风险 cap"形成 sizing 后目标；shadow 模式仅展示不影响订单。')
             st.write(
@@ -2492,30 +2475,30 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 st.markdown("**市场仓位状态（只读事实）**")
                 st.caption("人话：当前只使用指数价格事实解释单票上限；不读取低置信 MarketEnv，不新增选股条件。")
                 st.table(market_regime_rows)
-            per = ps.get("per_symbol") if isinstance(ps.get("per_symbol"), dict) else {}
+            per = _dict_child_value(ps, "per_symbol")
             if per:
-                rows: list[dict[str, Any]] = []
+                ps_rows: list[dict[str, Any]] = []
                 for sym, row in per.items():
                     if not isinstance(row, dict):
                         continue
-                    rows.append(
+                    ps_rows.append(
                         {
                             "标的": str(sym),
                             "原始目标仓位": row.get("base_target_position"),
                             "仓位上限": row.get("kelly_cap"),
                             "调整后目标仓位": row.get("final_target_position"),
                             "波动率": row.get("volatility_annualized"),
-                            "原因": ",".join([str(x) for x in (row.get("reasons") or []) if str(x)])[:60],
+                            "原因": ",".join([str(x) for x in _as_list(row.get("reasons")) if str(x)])[:60],
                         }
                     )
                 # Top display: capped ones first, then by base weight desc.
-                rows.sort(
+                ps_rows.sort(
                     key=lambda r: (
                         0 if (r.get("原始目标仓位") != r.get("调整后目标仓位")) else 1,
-                        -float(r.get("原始目标仓位") or 0.0),
+                        -_float_or_default(r.get("原始目标仓位")),
                     )
                 )
-                st.table(rows[:10])
+                st.table(ps_rows[:10])
 
         rs = diagnostics.get("rebalance_scheduler")
         if isinstance(rs, dict) and rs:
@@ -2526,19 +2509,19 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 f"｜实际应用方式：`{rs.get('apply_mode_effective')}`（请求=`{rs.get('apply_mode_requested')}`）"
                 f"｜状态：`{rs.get('status')}`｜原因：`{rs.get('reason')}`"
             )
-            constraints = rs.get("constraints") if isinstance(rs.get("constraints"), dict) else {}
+            constraints = _dict_child_value(rs, "constraints")
             if constraints:
                 try:
                     st.write(f"- 每日最大成交占比：`{constraints.get('max_trade_fraction_per_day')}`")
                 except (TypeError, ValueError, OverflowError):
                     pass
-            per = rs.get("per_symbol") if isinstance(rs.get("per_symbol"), dict) else {}
+            per = _dict_child_value(rs, "per_symbol")
             if per:
-                rows: list[dict[str, Any]] = []
+                rs_rows: list[dict[str, Any]] = []
                 for sym, row in per.items():
                     if not isinstance(row, dict):
                         continue
-                    rows.append(
+                    rs_rows.append(
                         {
                             "标的": str(sym),
                             "当前仓位": row.get("current_position"),
@@ -2546,11 +2529,11 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                             "推进速度": row.get("local_urgency_before_rebalance_scheduler"),
                             "今日阶段目标": row.get("scheduled_target_today"),
                             "今日推进量": row.get("scheduled_delta_today"),
-                            "阻断原因": ",".join([str(x) for x in (row.get("blocked_reasons") or []) if str(x)])[:60],
+                            "阻断原因": ",".join([str(x) for x in _as_list(row.get("blocked_reasons")) if str(x)])[:60],
                         }
                     )
-                rows.sort(key=lambda r: abs(float(r.get("今日推进量") or 0.0)), reverse=True)
-                st.table(rows[:10])
+                rs_rows.sort(key=lambda r: abs(_float_or_default(r.get("今日推进量"))), reverse=True)
+                st.table(rs_rows[:10])
 
         ep = diagnostics.get("exit_policy")
         if isinstance(ep, dict) and ep:
@@ -2575,7 +2558,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 f"｜窗口数：`{ep.get('calibration_n_windows')}`"
                 f"｜总样本数：`{ep.get('calibration_n_samples_total')}`"
             )
-            rd = ep.get("reason_details") if isinstance(ep.get("reason_details"), dict) else {}
+            rd = _dict_child_value(ep, "reason_details")
             if rd:
                 # Keep it readable: show a compact numeric summary, raw JSON remains in the plan file.
                 st.write(
@@ -2605,37 +2588,37 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 except (TypeError, ValueError, OverflowError):
                     pass
 
-            summ = ep.get("summary") if isinstance(ep.get("summary"), dict) else {}
+            summ = _dict_child_value(ep, "summary")
             if summ:
-                ac = summ.get("action_counts") if isinstance(summ.get("action_counts"), dict) else {}
-                ex = summ.get("examples") if isinstance(summ.get("examples"), dict) else {}
+                ac = _dict_child_value(summ, "action_counts")
+                ex = _dict_child_value(summ, "examples")
                 c1, c2, c3 = st.columns(3)
                 with c1:
-                    st.metric("保持/减仓/卖出", f"{int(ac.get('keep', 0) or 0)}/{int(ac.get('reduce', 0) or 0)}/{int(ac.get('exit', 0) or 0)}")
+                    st.metric("保持/减仓/卖出", f"{_int_or_default(ac.get('keep'))}/{_int_or_default(ac.get('reduce'))}/{_int_or_default(ac.get('exit'))}")
                 with c2:
-                    st.metric("跳过(无分数/无桶)", int(ac.get("skipped", 0) or 0))
+                    st.metric("跳过(无分数/无桶)", _int_or_default(ac.get("skipped")))
                 with c3:
-                    st.metric("本次真实变更票数", int(summ.get("changed_symbols_count", 0) or 0))
+                    st.metric("本次真实变更票数", _int_or_default(summ.get("changed_symbols_count")))
                 if ex:
                     # Keep it readable; avoid huge symbol dumps.
                     st.write(
                         "- 示例(最多各 5 只)："
                         + "｜".join(
                             [
-                                f"卖出={','.join([str(x) for x in (ex.get('exit') or []) if str(x)])}",
-                                f"减仓={','.join([str(x) for x in (ex.get('reduce') or []) if str(x)])}",
-                                f"保持={','.join([str(x) for x in (ex.get('keep') or []) if str(x)])}",
+                                f"卖出={','.join([str(x) for x in _as_list(ex.get('exit')) if str(x)])}",
+                                f"减仓={','.join([str(x) for x in _as_list(ex.get('reduce')) if str(x)])}",
+                                f"保持={','.join([str(x) for x in _as_list(ex.get('keep')) if str(x)])}",
                             ]
                         )
                     )
 
-            per = ep.get("per_symbol") if isinstance(ep.get("per_symbol"), dict) else {}
+            per = _dict_child_value(ep, "per_symbol")
             if per:
-                rows: list[dict[str, Any]] = []
+                ep_rows: list[dict[str, Any]] = []
                 for sym, row in per.items():
                     if not isinstance(row, dict):
                         continue
-                    rows.append(
+                    ep_rows.append(
                         {
                             "标的": str(sym),
                             "分数": row.get("score"),
@@ -2651,22 +2634,16 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                         }
                     )
                 # Show most "risky-looking" first: lowest mean, then by sample count.
-                def _key(r: dict[str, Any]) -> tuple[float, int]:
-                    try:
-                        m = float(r.get("平均收益")) if r.get("平均收益") is not None else 9.0
-                    except (TypeError, ValueError, OverflowError):
-                        m = 9.0
-                    try:
-                        n = int(r.get("样本数") or 0)
-                    except (TypeError, ValueError, OverflowError):
-                        n = 0
+                def _key(r: dict[str, Any]) -> tuple[int, float, int]:
+                    m = _float_or_default(r.get("平均收益"), 9.0) if r.get("平均收益") is not None else 9.0
+                    n = _int_or_default(r.get("样本数"))
                     act = str(r.get("建议动作") or "")
                     # Prefer to surface exit/reduce first (most impactful), then by low mean.
                     act_rank = 0 if act == "exit" else 1 if act == "reduce" else 2 if act == "keep" else 3
                     return (act_rank, m, -n)
 
-                rows.sort(key=_key)
-                st.table(rows[:10])
+                ep_rows.sort(key=_key)
+                st.table(ep_rows[:10])
 
         # --- Team seat / exposure overview (facts-only, human readable)
         team_readout = _build_team_seat_risk_readout(diagnostics)
@@ -2676,37 +2653,40 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
 
             c1, c2, c3, c4 = st.columns(4)
             with c1:
-                st.metric("同票拥挤", int(team_readout.get("same_symbol_count") or 0))
+                st.metric("同票拥挤", _int_or_default(team_readout.get("same_symbol_count")))
             with c2:
-                st.metric("拥挤行业", int(team_readout.get("crowded_industry_count") or 0))
+                st.metric("拥挤行业", _int_or_default(team_readout.get("crowded_industry_count")))
             with c3:
-                st.metric("拥挤主题", int(team_readout.get("crowded_theme_count") or 0))
+                st.metric("拥挤主题", _int_or_default(team_readout.get("crowded_theme_count")))
             with c4:
                 st.metric(
                     "受限/冻结席位",
-                    int(team_readout.get("limited_count") or 0) + int(team_readout.get("frozen_count") or 0),
+                    _int_or_default(team_readout.get("limited_count")) + _int_or_default(team_readout.get("frozen_count")),
                 )
 
-            if int(team_readout.get("same_symbol_count") or 0) > 0 or int(team_readout.get("limited_count") or 0) > 0 or int(team_readout.get("frozen_count") or 0) > 0:
+            if _int_or_default(team_readout.get("same_symbol_count")) > 0 or _int_or_default(team_readout.get("limited_count")) > 0 or _int_or_default(team_readout.get("frozen_count")) > 0:
                 st.warning("今天团队层已经看到一定拥挤或席位限制；这不代表不能交易，但说明总账户要更注意分散和节奏。")
             else:
                 st.success("今天团队层没有看到明显的总账户拥挤或席位冻结信号。")
 
-            if team_readout.get("same_symbol_preview"):
-                st.write("- 同票拥挤预览：" + "、".join([str(x) for x in team_readout.get("same_symbol_preview") or []]))
-            if team_readout.get("crowded_industry_preview"):
-                st.write("- 拥挤行业预览：" + "、".join([str(x) for x in team_readout.get("crowded_industry_preview") or []]))
-            if team_readout.get("crowded_theme_preview"):
-                st.write("- 拥挤主题预览：" + "、".join([str(x) for x in team_readout.get("crowded_theme_preview") or []]))
-            limited_preview = [str(x) for x in (team_readout.get("limited_preview") or [])[:3]]
-            frozen_preview = [str(x) for x in (team_readout.get("frozen_preview") or [])[:3]]
+            same_symbol_preview = _list_child_value(team_readout, "same_symbol_preview")
+            crowded_industry_preview = _list_child_value(team_readout, "crowded_industry_preview")
+            crowded_theme_preview = _list_child_value(team_readout, "crowded_theme_preview")
+            if same_symbol_preview:
+                st.write("- 同票拥挤预览：" + "、".join([str(x) for x in same_symbol_preview]))
+            if crowded_industry_preview:
+                st.write("- 拥挤行业预览：" + "、".join([str(x) for x in crowded_industry_preview]))
+            if crowded_theme_preview:
+                st.write("- 拥挤主题预览：" + "、".join([str(x) for x in crowded_theme_preview]))
+            limited_preview = [str(x) for x in _list_child_value(team_readout, "limited_preview")[:3]]
+            frozen_preview = [str(x) for x in _list_child_value(team_readout, "frozen_preview")[:3]]
             if limited_preview or frozen_preview:
                 st.write("- 受影响席位：" + "、".join(limited_preview + frozen_preview))
-            top_constraints = team_readout.get("top_constraints") if isinstance(team_readout.get("top_constraints"), list) else []
+            top_constraints = _list_child_value(team_readout, "top_constraints")
             if top_constraints:
                 st.write(
                     "- 主要限制原因：" + "；".join([
-                        f"{str(x.get('reason') or '未知')}（{int(x.get('seat_count') or 0)}席位）"
+                        f"{str(x.get('reason') or '未知')}（{_int_or_default(x.get('seat_count'))}席位）"
                         for x in top_constraints[:3]
                         if isinstance(x, dict)
                     ])
@@ -2714,9 +2694,9 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             evidence_status_line = str(team_readout.get("evidence_status_line") or "").strip()
             if evidence_status_line:
                 st.caption("证据来源：" + evidence_status_line)
-            if int(team_readout.get("legacy_unassigned_symbol_count") or 0) > 0:
+            if _int_or_default(team_readout.get("legacy_unassigned_symbol_count")) > 0:
                 st.info(
-                    f"仍有 {int(team_readout.get('legacy_unassigned_symbol_count') or 0)} 只历史持仓还没有稳定归属到具体席位；"
+                    f"仍有 {_int_or_default(team_readout.get('legacy_unassigned_symbol_count'))} 只历史持仓还没有稳定归属到具体席位；"
                     "这会影响团队归因判断，当前应把它看成过渡期事实。"
                 )
 
@@ -2737,8 +2717,8 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             report_path = str(aw.get("report_path") or "").strip()
             window_end = str(aw.get("window_end") or "").strip()
             gap = aw.get("staleness_trading_days")
-            artifacts = aw.get("artifacts") if isinstance(aw.get("artifacts"), dict) else {}
-            carry = aw.get("carry_forward") if isinstance(aw.get("carry_forward"), dict) else {}
+            artifacts = _dict_child_value(aw, "artifacts")
+            carry = _dict_child_value(aw, "carry_forward")
 
             # Prefer explicit timestamps from artifacts/carry-forward payload (facts-only).
             generated_at = str(artifacts.get("generated_at") or "").strip()
@@ -2761,7 +2741,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             if summary_rows:
                 st.table(summary_rows)
 
-            weights = aw.get("weights") if isinstance(aw.get("weights"), dict) else {}
+            weights = _dict_child_value(aw, "weights")
             if weights:
                 # Keep stable order for the known trader types; append unknowns if any.
                 ordered = [t for t in _EXPECTED_TRADER_TYPES if t in weights]
@@ -2770,7 +2750,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                         ordered.append(k)
                 st.table(
                     [
-                        {"Trader": t, "采用权重": float(weights.get(t) or 0.0)}
+                        {"Trader": t, "采用权重": _float_or_default(weights.get(t))}
                         for t in ordered
                     ]
                 )
@@ -2778,17 +2758,17 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         tc = diagnostics.get("team_contributions")
         if isinstance(tc, dict) and tc:
             st.markdown("**各 Trader 观点贡献（只解释来源，不等于最终预算）**")
-            rows = tc.get("by_trader") if isinstance(tc.get("by_trader"), list) else []
-            if rows:
+            contribution_rows = _list_child_value(tc, "by_trader")
+            if contribution_rows:
                 st.table(
                     [
                         {
                             "Trader": str(r.get("trader") or ""),
-                            "采用权重": float(r.get("weight_used") or 0.0),
+                            "采用权重": _float_or_default(r.get("weight_used")),
                             "贡献占比": _fmt_pct_metric(r.get("contribution_pct")),
-                            "入选标的数": int(r.get("symbol_count") or 0),
+                            "入选标的数": _int_or_default(r.get("symbol_count")),
                         }
-                        for r in rows
+                        for r in contribution_rows
                         if isinstance(r, dict)
                     ]
                 )
@@ -2803,7 +2783,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                             "今日状态": str(r.get("status") or ""),
                             "限制原因": str(r.get("constraints") or ""),
                             "可动现金": str(r.get("deployable_cash") or ""),
-                        "持仓数": int(r.get("positions") or 0),
+                        "持仓数": _int_or_default(r.get("positions")),
                         "表现证据": str(r.get("performance") or ""),
                     }
                     for r in trader_feedback_rows
@@ -2818,14 +2798,14 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             st.caption("证据来源以团队席位预算快照为准：" + " | ".join(trader_evidence_briefs))
 
         current_trader_type = str(
-            (full_plan.get("plan_metadata") or {}).get("trader_type")
-            or (src.get("plan_metadata") or {}).get("trader_type")
+            _dict_child_value(full_plan, "plan_metadata").get("trader_type")
+            or _dict_child_value(src, "plan_metadata").get("trader_type")
             or ""
         ).strip()
-        trader_diag = diagnostics.get("trader") if isinstance(diagnostics.get("trader"), dict) else {}
+        trader_diag = _dict_child_value(diagnostics, "trader")
         seat_state_action_readout = _build_single_trader_seat_state_action_readout(
             current_trader_type,
-            trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else None,
+            _dict_child_value(trader_diag, "seat_state_action_summary") or None,
         )
         if isinstance(seat_state_action_readout, dict) and seat_state_action_readout:
             st.markdown("**当前 Trader 席位动作摘要（只读，不等于完整交易能力）**")
@@ -2836,7 +2816,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             note = str(seat_state_action_readout.get("note") or "").strip()
             if note:
                 st.caption("非买入主因：" + note)
-            held_reasoning_rows = seat_state_action_readout.get("held_reasoning_rows") if isinstance(seat_state_action_readout.get("held_reasoning_rows"), list) else []
+            held_reasoning_rows = _list_child_value(seat_state_action_readout, "held_reasoning_rows")
             if held_reasoning_rows:
                 st.caption("结构化 held 证据（人话表格）：")
                 st.table(held_reasoning_rows)
@@ -2855,7 +2835,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                         "持仓摘要": str(r.get("positions") or ""),
                         "限制原因": str(r.get("constraints") or ""),
                     }
-                    for r in (seat_state_readout.get("rows") or [])
+                    for r in _list_child_value(seat_state_readout, "rows")
                     if isinstance(r, dict)
                 ]
             )
@@ -2866,35 +2846,36 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         if isinstance(sh, dict) and sh:
             st.markdown('**同质化指标（越高越像"大家都在做同一件事"）**')
             avg_j = sh.get("avg_pairwise_jaccard")
-            max_pair = sh.get("max_pairwise_jaccard") if isinstance(sh.get("max_pairwise_jaccard"), dict) else {}
-            cs = sh.get("consensus_count_stats") if isinstance(sh.get("consensus_count_stats"), dict) else {}
+            max_pair = _dict_child_value(sh, "max_pairwise_jaccard")
+            cs = _dict_child_value(sh, "consensus_count_stats")
 
             c1, c2, c3 = st.columns(3)
             with c1:
-                st.metric("平均重合度(Jaccard)", f"{float(avg_j):.3f}" if avg_j is not None else "未知")
+                avg_j_value = _float_or_none(avg_j)
+                st.metric("平均重合度(Jaccard)", f"{avg_j_value:.3f}" if avg_j_value is not None else "未知")
             with c2:
                 if max_pair and max_pair.get("jaccard") is not None:
-                    st.metric("最大重合度", f"{float(max_pair.get('jaccard') or 0.0):.3f}")
+                    st.metric("最大重合度", f"{_float_or_default(max_pair.get('jaccard')):.3f}")
                 else:
                     st.metric("最大重合度", "未知")
             with c3:
                 st.metric(
                     "平均共识（参与 Trader 数）",
-                    f"{float(cs.get('avg')):.2f}" if cs.get("avg") is not None else "未知",
+                    f"{_float_or_default(cs.get('avg')):.2f}" if cs.get("avg") is not None else "未知",
                 )
             if max_pair and max_pair.get("a") and max_pair.get("b"):
                 st.write(f"最大重合对：{max_pair.get('a')} vs {max_pair.get('b')}")
 
-            pairs = sh.get("pairwise_jaccard") if isinstance(sh.get("pairwise_jaccard"), list) else []
+            pairs = _list_child_value(sh, "pairwise_jaccard")
             if pairs:
                 st.table(
                     [
                         {
                             "Trader A": str(p.get("a") or ""),
                             "Trader B": str(p.get("b") or ""),
-                            "重合数": int(p.get("intersection") or 0),
-                            "并集数": int(p.get("union") or 0),
-                            "重合度(Jaccard)": f"{float(p.get('jaccard')):.3f}" if p.get("jaccard") is not None else "未知",
+                            "重合数": _int_or_default(p.get("intersection")),
+                            "并集数": _int_or_default(p.get("union")),
+                            "重合度(Jaccard)": f"{_float_or_default(p.get('jaccard')):.3f}" if p.get("jaccard") is not None else "未知",
                         }
                         for p in pairs
                         if isinstance(p, dict)
@@ -2942,7 +2923,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 "fallback_mode": "回退模式",
                 "evolution_monitor": "进化监控（monitoring-only）",
             }
-            rows: list[dict[str, Any]] = []
+            highlight_rows: list[dict[str, Any]] = []
             for k, v in highlights:
                 label = cn.get(k, k)
                 if isinstance(v, dict):
@@ -2965,30 +2946,23 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                     # Special-case: executable order conversion summary
                     extra_bits: list[str] = []
                     if str(k) == "executable_orders":
-                        summ = v.get("summary") if isinstance(v.get("summary"), dict) else {}
-                        if isinstance(summ, dict):
-                            rc = str(summ.get("reason_code") or "")
-                            rc_human = _humanize_executable_orders_reason(rc)
-                            if rc_human:
-                                extra_bits.append(f"执行口径={rc_human}")
-                            br = summ.get("buy_value_ratio_of_decision_value")
-                            tr = summ.get("gross_turnover_ratio_of_decision_value")
-                            try:
-                                if br is not None:
-                                    extra_bits.append(f"买入金额占比={float(br):.2%}")
-                            except (TypeError, ValueError, OverflowError):
-                                pass
-                            try:
-                                if tr is not None:
-                                    extra_bits.append(f"换手占比={float(tr):.2%}")
-                            except (TypeError, ValueError, OverflowError):
-                                pass
+                        summ = _dict_child_value(v, "summary")
+                        rc = str(summ.get("reason_code") or "")
+                        rc_human = _humanize_executable_orders_reason(rc)
+                        if rc_human:
+                            extra_bits.append(f"执行口径={rc_human}")
+                        br = _float_or_none(summ.get("buy_value_ratio_of_decision_value"))
+                        tr = _float_or_none(summ.get("gross_turnover_ratio_of_decision_value"))
+                        if br is not None:
+                            extra_bits.append(f"买入金额占比={br:.2%}")
+                        if tr is not None:
+                            extra_bits.append(f"换手占比={tr:.2%}")
 
                     brief = ", ".join([x for x in [status, reason] if x] + extra_bits) or "（无摘要字段）"
-                    rows.append({"模块": label, "摘要": brief, "数量": count})
+                    highlight_rows.append({"模块": label, "摘要": brief, "数量": count})
                 else:
-                    rows.append({"模块": label, "摘要": str(v), "数量": None})
-            st.table(rows)
+                    highlight_rows.append({"模块": label, "摘要": str(v), "数量": None})
+            st.table(highlight_rows)
         else:
             st.write("（无额外诊断字段）")
 

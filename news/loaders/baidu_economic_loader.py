@@ -5,7 +5,7 @@
 from datetime import datetime
 from typing import Any
 
-import akshare as ak
+import akshare as ak  # type: ignore[import-untyped]
 import pandas as pd
 
 from zinfra.logging.log_config import get_logger
@@ -28,7 +28,7 @@ class BaiduEconomicLoader:
     专注于政策解读、经济数据发布、央行政策等实观层面的信息。
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化百度经济热点加载器"""
         self.source_name = "百度经济热点"
         self.source_weight = 0.9  # 政策类新闻权重较高
@@ -73,7 +73,7 @@ class BaiduEconomicLoader:
             # 数量限制
             economic_df = economic_df.head(limit)
 
-            news_list = []
+            news_list: list[dict[str, Any]] = []
             for _, row in economic_df.iterrows():
                 content = self._build_policy_content(row)
                 news_item = {
@@ -135,7 +135,7 @@ class BaiduEconomicLoader:
     def _fetch_backup_economic_data(self, limit: int) -> list[dict[str, Any]]:
         """备选方案,生成基础的经济新闻数据"""
         logger.info("使用备选方案生成基础经济热点数据")
-        news_list = []
+        news_list: list[dict[str, Any]] = []
         current_date = datetime.now().strftime("%Y-%m-%d")
         topics = [
             "GDP增长数据发布",

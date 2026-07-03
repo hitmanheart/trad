@@ -8,6 +8,7 @@ import json
 import logging
 import pickle
 from pathlib import Path
+from typing import Protocol, cast
 
 import pandas as pd
 
@@ -44,24 +45,42 @@ RL_MODEL_MANAGER_ALGORITHM_LOAD_EXCEPTIONS = (
 )
 
 # 检查stable_baselines3依赖
-SB3BaseAlgorithm: type[object]
+class SB3AlgorithmInstance(Protocol):
+    """Minimum SB3 model surface used by this manager."""
+
+    policy: object
+
+    def save(self, path: str) -> None: ...
+
+
+class SB3AlgorithmClass(Protocol):
+    """Minimum SB3 algorithm class surface used for create/load."""
+
+    def __call__(self, **kwargs: object) -> SB3AlgorithmInstance: ...
+
+    def load(self, path: str) -> SB3AlgorithmInstance: ...
+
+
+SB3BaseAlgorithm: type[SB3AlgorithmInstance]
 try:
     from stable_baselines3 import A2C, DQN, PPO, TD3
-    from stable_baselines3.common.base_class import BaseAlgorithm as SB3BaseAlgorithm
+    from stable_baselines3.common.base_class import BaseAlgorithm as _SB3BaseAlgorithm
+
+    SB3BaseAlgorithm = cast(type[SB3AlgorithmInstance], _SB3BaseAlgorithm)
 
     HAS_SB3_SUPPORT = True
 
     # 算法映射
-    ALGORITHM_MAP: dict[RLAlgorithmType, type[object]] = {
-        RLAlgorithmType.PPO: PPO,
-        RLAlgorithmType.A2C: A2C,
-        RLAlgorithmType.TD3: TD3,
-        RLAlgorithmType.DQN: DQN,
+    ALGORITHM_MAP: dict[RLAlgorithmType, SB3AlgorithmClass] = {
+        RLAlgorithmType.PPO: cast(SB3AlgorithmClass, PPO),
+        RLAlgorithmType.A2C: cast(SB3AlgorithmClass, A2C),
+        RLAlgorithmType.TD3: cast(SB3AlgorithmClass, TD3),
+        RLAlgorithmType.DQN: cast(SB3AlgorithmClass, DQN),
     }
 
 except ImportError:
     HAS_SB3_SUPPORT = False
-    SB3BaseAlgorithm = object
+    SB3BaseAlgorithm = cast(type[SB3AlgorithmInstance], object)
     ALGORITHM_MAP = {}
     logger.warning("stable_baselines3未安装，RL模型功能将受限")
 
@@ -76,8 +95,8 @@ class RLModelManager:
     def __init__(self) -> None:
         """初始化模型管理器"""
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
-        self._model_cache = {}
-        self._model_metadata = {}
+        self._model_cache: dict[str, object] = {}
+        self._model_metadata: dict[str, dict[str, object]] = {}
 
         if not HAS_SB3_SUPPORT:
             self.logger.warning("缺少stable_baselines3依赖，模型功能将受限")
@@ -222,10 +241,17 @@ class RLModelManager:
             raise ValueError("env is required to create an RL model (no placeholder model allowed)")
 
         try:
-            algorithm_type = getattr(config, "algorithm_type", None) or getattr(config, "algorithm", None)
+            algorithm_value = getattr(config, "algorithm_type", None) or getattr(
+                config,
+                "algorithm",
+                None,
+            )
+            algorithm_type = algorithm_value if isinstance(algorithm_value, RLAlgorithmType) else None
+            if algorithm_type is None:
+                raise ValueError(f"不支持的算法类型: {algorithm_value}")
             algorithm_class = ALGORITHM_MAP.get(algorithm_type)
             if not algorithm_class:
-                raise ValueError(f"不支持的算法类型: {algorithm_type}")
+                raise ValueError(f"不支持的算法类型: {algorithm_value}")
 
             # 准备模型参数
             model_kwargs: dict[str, object] = {}
@@ -243,7 +269,7 @@ class RLModelManager:
             # 创建模型（生产/证据链路：禁止无环境占位模型）
             model = algorithm_class(env=env, **model_kwargs)
 
-            algo_name = getattr(algorithm_type, "value", str(algorithm_type))
+            algo_name = algorithm_type.value
             self.logger.info("成功创建%s模型", algo_name)
             return model
 
@@ -254,10 +280,16 @@ class RLModelManager:
     def _load_sb3_model(self, model_path: Path, config: RLModelConfig | None) -> object:
         """加载SB3模型"""
         # 尝试从配置或元数据推断算法类型
-        algorithm_type = None
+        algorithm_type: RLAlgorithmType | None = None
 
         if config and (getattr(config, "algorithm_type", None) or getattr(config, "algorithm", None)):
-            algorithm_type = getattr(config, "algorithm_type", None) or getattr(config, "algorithm", None)
+            algorithm_value = getattr(config, "algorithm_type", None) or getattr(
+                config,
+                "algorithm",
+                None,
+            )
+            if isinstance(algorithm_value, RLAlgorithmType):
+                algorithm_type = algorithm_value
         else:
             # 尝试从元数据文件读取
             metadata_path = model_path.with_suffix(".json")

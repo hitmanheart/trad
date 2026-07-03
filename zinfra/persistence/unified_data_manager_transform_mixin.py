@@ -13,7 +13,8 @@
 4. 数据预处理和验证
 """
 
-from typing import Any
+import logging
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
@@ -27,6 +28,11 @@ from share.interfaces import IIndicatorCalculator
 
 
 class UnifiedDataManagerTransformMixin:
+    if TYPE_CHECKING:
+        logger: logging.Logger
+
+        def _get_default_config(self) -> dict[str, Any]: ...
+
     def preprocess_data(
         self,
         data: pd.DataFrame | None,

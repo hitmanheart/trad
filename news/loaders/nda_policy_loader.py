@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import Any
 
-import akshare as ak
+import akshare as ak  # type: ignore[import-untyped]
 import requests
 
 from zinfra.logging.log_config import get_logger
@@ -24,7 +24,7 @@ NDA_POLICY_RECOVERABLE_EXCEPTIONS = (
 class NDAPolicyLoader:
     """国家发改委(NDA)政策解读爬虫"""
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         """初始化NDA政策解读爬虫
         :param config: 配置参数
         """
@@ -74,7 +74,7 @@ class NDAPolicyLoader:
             if news_df is None or news_df.empty:
                 return []
 
-            policy_list = []
+            policy_list: list[dict[str, Any]] = []
             # 获取limit条新闻作为政策相关新闻
             for i, (_, row) in enumerate(news_df.head(limit).iterrows()):
                 date_col = "日期" if "日期" in row else "pub_time" if "pub_time" in row else None
@@ -153,7 +153,7 @@ class NDAPolicyLoader:
         """
         try:
             url = f"{self.config['base_url']}/search"
-            params = {"keywords": ",".join(keywords), "limit": limit}
+            params: dict[str, str | int] = {"keywords": ",".join(keywords), "limit": limit}
 
             logger.info("Searching policy interpretations from NDA with keywords: %s", keywords)
 
@@ -161,7 +161,7 @@ class NDAPolicyLoader:
             response.raise_for_status()
             data = response.json()
 
-            policy_list = []
+            policy_list: list[dict[str, Any]] = []
             for item in data.get("results", []):
                 policy_item = {
                     "date": item.get("publish_date", datetime.now().strftime("%Y-%m-%d")),

@@ -24,7 +24,7 @@ class _FallbackEnv:
         self._step = 0
         return 0
 
-    def step(self, action: object) -> tuple[int, float, bool, dict[str, object]]:
+    def step(self, action: int | float) -> tuple[int, float, bool, dict[str, object]]:
         self._step += 1
         done = self._step >= 2
         return 0, float(action) + 1.0, done, {}

@@ -24,7 +24,7 @@ import os
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex, cast
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -53,6 +53,51 @@ TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _as_dict_rows(value: object) -> list[dict[str, Any]]:
+    return [item for item in _as_list(value) if isinstance(item, dict)]
+
+
+def _as_str_dict_rows(value: object) -> list[dict[str, str]]:
+    return [
+        {str(key): str(cell) for key, cell in item.items()}
+        for item in _as_list(value)
+        if isinstance(item, dict)
+    ]
+
+
+def _float_or_none(value: object) -> float | None:
+    try:
+        if value is None:
+            return None
+        if isinstance(value, (str, bytes, bytearray)):
+            return float(value)
+        return float(cast(SupportsFloat | SupportsIndex, value))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _float_or_zero(value: object) -> float:
+    return _float_or_none(value) or 0.0
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    parsed = _float_or_none(value)
+    if parsed is None:
+        return default
+    try:
+        return int(parsed)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def _read_env_file_value(key: str, *, env_path: Path = Path(".env")) -> str:
@@ -229,27 +274,11 @@ def _build_cognitive_lane_priority_line(priority_order: list[str]) -> str:
 
 
 def _build_trading_plan_experience_display(full_plan: dict[str, Any]) -> dict[str, Any]:
-    warnings = (
-        full_plan.get("active_experience_warnings")
-        if isinstance(full_plan.get("active_experience_warnings"), list)
-        else []
-    )
-    strategy_quality = (
-        full_plan.get("strategy_quality")
-        if isinstance(full_plan.get("strategy_quality"), dict)
-        else {}
-    )
-    summary = (
-        strategy_quality.get("summary")
-        if isinstance(strategy_quality.get("summary"), dict)
-        else {}
-    )
-    review_memory_summary = (
-        full_plan.get("review_memory_summary")
-        if isinstance(full_plan.get("review_memory_summary"), dict)
-        else {}
-    )
-    source = full_plan.get("_source") if isinstance(full_plan.get("_source"), dict) else {}
+    warnings = _as_list(full_plan.get("active_experience_warnings"))
+    strategy_quality = _as_dict(full_plan.get("strategy_quality"))
+    summary = _as_dict(strategy_quality.get("summary"))
+    review_memory_summary = _as_dict(full_plan.get("review_memory_summary"))
+    source = _as_dict(full_plan.get("_source"))
     path_bits: list[str] = []
     review_memory_path = str(source.get("review_memory_path") or "").strip()
     strategy_quality_path = str(source.get("strategy_quality_path") or "").strip()
@@ -267,11 +296,7 @@ def _build_trading_plan_experience_display(full_plan: dict[str, Any]) -> dict[st
         "lane_priority_line": _build_cognitive_lane_priority_line(priority_order if isinstance(priority_order, list) else []),
         "primary_focus_line": f"- 当前最该优先修： {primary_focus_summary}" if primary_focus_summary else "",
         "warning_header": "- 开盘前优先提醒：" if warnings else "",
-        "warning_lines": [
-            _format_trading_plan_warning_line(item)
-            for item in warnings[:3]
-            if isinstance(item, dict)
-        ],
+        "warning_lines": [_format_trading_plan_warning_line(item) for item in _as_dict_rows(warnings)[:3]],
         "source_caption": "来源：" + "；".join(path_bits) if path_bits else "",
     }
 
@@ -305,21 +330,17 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
 
 
 def _format_ratio_metric(value: object) -> str:
-    try:
-        if value is None:
-            return "N/A"
-        return f"{float(value):.1%}"
-    except (TypeError, ValueError, OverflowError):
+    parsed = _float_or_none(value)
+    if parsed is None:
         return "N/A"
+    return f"{parsed:.1%}"
 
 
 def _format_money_metric(value: object) -> str:
-    try:
-        if value is None:
-            return "N/A"
-        return f"¥{float(value):,.2f}"
-    except (TypeError, ValueError, OverflowError):
+    parsed = _float_or_none(value)
+    if parsed is None:
         return "N/A"
+    return f"¥{parsed:,.2f}"
 
 
 def _format_cn_date_label(value: object) -> str:
@@ -362,11 +383,12 @@ def _read_plan_generated_at_for_status(path: Path) -> str:
 
 
 def _plan_file_fingerprint(path: Path) -> str | None:
-    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
-        _plan_file_fingerprint as _impl,
-    )
-
-    return _impl(path)
+    try:
+        if not path.exists() or not path.is_file():
+            return None
+        return hashlib.sha1(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
 
 
 def _resolve_default_effective_role(
@@ -375,15 +397,20 @@ def _resolve_default_effective_role(
     final_path: Path,
     default_path: Path,
 ) -> str:
-    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
-        _resolve_default_effective_role as _impl,
-    )
-
-    return _impl(
-        baseline_path=baseline_path,
-        final_path=final_path,
-        default_path=default_path,
-    )
+    if final_path.exists():
+        return "final"
+    if default_path.exists():
+        default_fp = _plan_file_fingerprint(default_path)
+        baseline_fp = _plan_file_fingerprint(baseline_path)
+        final_fp = _plan_file_fingerprint(final_path)
+        if final_fp and default_fp == final_fp:
+            return "final"
+        if baseline_fp and default_fp == baseline_fp:
+            return "baseline"
+        return "default"
+    if baseline_path.exists():
+        return "baseline"
+    return "missing"
 
 
 def _iter_workflow_plan_date_dirs(plan_root: Path) -> list[tuple[str, Path]]:
@@ -492,9 +519,8 @@ def _humanize_breadth_signal(value: object) -> str:
 
 
 def _humanize_sector_resonance(value: object) -> str:
-    try:
-        score = float(value)
-    except (TypeError, ValueError, OverflowError):
+    score = _float_or_none(value)
+    if score is None:
         return "N/A"
     if score >= 0.7:
         note = "较强"
@@ -621,13 +647,9 @@ def _humanize_arbitration_reason(value: object) -> str:
 
 
 def _build_team_gate_weight_strategy_readout(full_plan: dict[str, Any]) -> dict[str, Any]:
-    diagnostics = full_plan.get("diagnostics") if isinstance(full_plan.get("diagnostics"), dict) else {}
-    team_gate = diagnostics.get("team_gate") if isinstance(diagnostics.get("team_gate"), dict) else {}
-    arbitration = (
-        diagnostics.get("arbitration_weights")
-        if isinstance(diagnostics.get("arbitration_weights"), dict)
-        else {}
-    )
+    diagnostics = _as_dict(full_plan.get("diagnostics"))
+    team_gate = _as_dict(diagnostics.get("team_gate"))
+    arbitration = _as_dict(diagnostics.get("arbitration_weights"))
     weights_raw = team_gate.get("weights_by_trader")
     if not isinstance(weights_raw, dict) or not weights_raw:
         weights_raw = arbitration.get("weights")
@@ -647,18 +669,10 @@ def _build_team_gate_weight_strategy_readout(full_plan: dict[str, Any]) -> dict[
 
     mode = _first_present(team_gate.get("weights_source_mode"), arbitration.get("mode"))
     reason = _first_present(arbitration.get("reason"), team_gate.get("reason"))
-    carry_forward = (
-        arbitration.get("carry_forward")
-        if isinstance(arbitration.get("carry_forward"), dict)
-        else {}
-    )
+    carry_forward = _as_dict(arbitration.get("carry_forward"))
     regularized = bool(carry_forward.get("regularized"))
     regularized_to = str(carry_forward.get("regularized_to") or "").strip()
-    original_weights = (
-        carry_forward.get("original_weights")
-        if isinstance(carry_forward.get("original_weights"), dict)
-        else {}
-    )
+    original_weights = _as_dict(carry_forward.get("original_weights"))
     original_top = ""
     if original_weights:
         try:
@@ -714,11 +728,13 @@ def _build_signal_target_map(raw_plan: dict[str, Any] | None) -> dict[str, float
 
 
 def _fingerprint_jsonable_plan(raw_plan: dict[str, Any] | None) -> str | None:
-    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
-        _fingerprint_jsonable_plan as _impl,
-    )
-
-    return _impl(raw_plan)
+    if not isinstance(raw_plan, dict):
+        return None
+    try:
+        encoded = json.dumps(raw_plan, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+    return hashlib.sha1(encoded).hexdigest()
 
 
 def _resolve_same_day_compare_baseline_plan(
@@ -831,7 +847,7 @@ def _load_stable_env_shadow_summary_for_display() -> dict[str, Any]:
         if path.name == "trading_plan_brief_last.json":
             summary = payload.get("stable_env_shadow_summary")
         else:
-            results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+            results = _as_dict(payload.get("results"))
             summary = results.get("stable_env_shadow_summary")
         if isinstance(summary, dict):
             out = dict(summary)
@@ -856,13 +872,9 @@ def _load_sector_env_validation_for_display() -> dict[str, Any]:
 
 def _build_sector_env_status_readout(sector_env_validation: dict[str, Any] | None) -> dict[str, Any]:
     payload = sector_env_validation if isinstance(sector_env_validation, dict) else {}
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    resonance = (
-        payload.get("resonance_shadow_summary")
-        if isinstance(payload.get("resonance_shadow_summary"), dict)
-        else {}
-    )
-    latest = resonance.get("latest") if isinstance(resonance.get("latest"), dict) else {}
+    summary = _as_dict(payload.get("summary"))
+    resonance = _as_dict(payload.get("resonance_shadow_summary"))
+    latest = _as_dict(resonance.get("latest"))
     if not payload and not summary and not resonance:
         return {}
 
@@ -971,11 +983,12 @@ def _get_learning_intent_source_labels() -> dict[str, str]:
 
 
 def _humanize_position_sizing_mode(value: object, *, formal_boundary: dict[str, Any] | None = None) -> str:
-    return _call_trading_plan_evidence_renderer(
+    result = _call_trading_plan_evidence_renderer(
         "_humanize_position_sizing_mode",
         value,
         formal_boundary=formal_boundary,
     )
+    return result if isinstance(result, str) else str(result or "")
 
 
 def _refresh_view_plan_if_stale(view_plan: dict[str, Any]) -> dict[str, Any]:
@@ -983,13 +996,13 @@ def _refresh_view_plan_if_stale(view_plan: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(view_plan, dict):
         return view_plan
 
-    portfolio = view_plan.get("portfolio") if isinstance(view_plan.get("portfolio"), dict) else {}
+    portfolio = _as_dict(view_plan.get("portfolio"))
     if bool(portfolio.get("_snapshot_available")):
         return view_plan
 
-    source = view_plan.get("_source") if isinstance(view_plan.get("_source"), dict) else {}
+    source = _as_dict(view_plan.get("_source"))
     plan_path = str(source.get("plan_path") or "").strip()
-    plan_meta = source.get("plan_metadata") if isinstance(source.get("plan_metadata"), dict) else {}
+    plan_meta = _as_dict(source.get("plan_metadata"))
     as_of_date = str(view_plan.get("date") or plan_meta.get("as_of_date") or "").strip()
     if not plan_path or not as_of_date:
         return view_plan
@@ -1016,23 +1029,28 @@ def _call_trading_plan_seat_state_readout(name: str, /, *args: object, **kwargs:
 
 
 def _build_d1_observation_contract_brief(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
-    return _call_trading_plan_evidence_renderer("_build_d1_observation_contract_brief", diagnostics)
+    result = _call_trading_plan_evidence_renderer("_build_d1_observation_contract_brief", diagnostics)
+    return result if isinstance(result, dict) else None
 
 
 def _build_signal_observation_brief(row: dict[str, Any] | None) -> str:
-    return _call_trading_plan_evidence_renderer("_build_signal_observation_brief", row)
+    result = _call_trading_plan_evidence_renderer("_build_signal_observation_brief", row)
+    return result if isinstance(result, str) else str(result or "")
 
 
 def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
-    return _call_trading_plan_evidence_renderer("_build_team_seat_risk_readout", diagnostics)
+    result = _call_trading_plan_evidence_renderer("_build_team_seat_risk_readout", diagnostics)
+    return result if isinstance(result, dict) else None
 
 
 def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) -> list[dict[str, Any]]:
-    return _call_trading_plan_evidence_renderer("_build_trader_team_seat_feedback_rows", diagnostics)
+    result = _call_trading_plan_evidence_renderer("_build_trader_team_seat_feedback_rows", diagnostics)
+    return _as_dict_rows(result)
 
 
 def _build_seat_state_snapshot_readout(evidence: dict[str, Any] | None) -> dict[str, Any] | None:
-    return _call_trading_plan_evidence_renderer("_build_seat_state_snapshot_readout", evidence)
+    result = _call_trading_plan_evidence_renderer("_build_seat_state_snapshot_readout", evidence)
+    return result if isinstance(result, dict) else None
 
 
 def _build_opening_overview_readout(
@@ -1044,29 +1062,21 @@ def _build_opening_overview_readout(
 ) -> dict[str, Any]:
     """Build the default-visible pre-open readout from existing read-only facts."""
     payload = full_plan if isinstance(full_plan, dict) else {}
-    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    market_env_raw = payload.get("market_env") if isinstance(payload.get("market_env"), dict) else {}
-    position_budget = diagnostics.get("position_budget") if isinstance(diagnostics.get("position_budget"), dict) else {}
-    generation_limits = diagnostics.get("generation_limits") if isinstance(diagnostics.get("generation_limits"), dict) else {}
-    derived_limits = generation_limits.get("derived") if isinstance(generation_limits.get("derived"), dict) else {}
-    team_budget = diagnostics.get("team_seat_budget") if isinstance(diagnostics.get("team_seat_budget"), dict) else {}
-    global_budget = team_budget.get("global_budget") if isinstance(team_budget.get("global_budget"), dict) else {}
+    diagnostics = _as_dict(payload.get("diagnostics"))
+    trader_evidence = _as_dict(payload.get("trader_evidence"))
+    market_env_raw = _as_dict(payload.get("market_env"))
+    position_budget = _as_dict(diagnostics.get("position_budget"))
+    generation_limits = _as_dict(diagnostics.get("generation_limits"))
+    derived_limits = _as_dict(generation_limits.get("derived"))
+    team_budget = _as_dict(diagnostics.get("team_seat_budget"))
+    global_budget = _as_dict(team_budget.get("global_budget"))
 
     breadth = market_breadth_crosscheck if isinstance(market_breadth_crosscheck, dict) else {}
     stable_shadow = stable_env_shadow if isinstance(stable_env_shadow, dict) else {}
-    sector_resonance = (
-        stable_shadow.get("sector_resonance")
-        if isinstance(stable_shadow.get("sector_resonance"), dict)
-        else {}
-    )
+    sector_resonance = _as_dict(stable_shadow.get("sector_resonance"))
 
     seat_state_readout = _build_seat_state_snapshot_readout(trader_evidence)
-    seat_rows = (
-        seat_state_readout.get("rows")
-        if isinstance(seat_state_readout, dict) and isinstance(seat_state_readout.get("rows"), list)
-        else []
-    )
+    seat_rows = _as_list(seat_state_readout.get("rows")) if isinstance(seat_state_readout, dict) else []
     sector_env = _build_sector_env_status_readout(sector_env_validation)
     market_env = (
         market_env_raw
@@ -1146,12 +1156,13 @@ def _build_explicit_sell_readout(
     diagnostics: dict[str, Any] | None,
     orders: list[dict[str, Any]] | None,
 ) -> dict[str, Any] | None:
-    return _call_trading_plan_evidence_renderer(
+    result = _call_trading_plan_evidence_renderer(
         "_build_explicit_sell_readout",
         signals=signals,
         diagnostics=diagnostics,
         orders=orders,
     )
+    return result if isinstance(result, dict) else None
 
 
 def _build_reduce_readout(
@@ -1160,16 +1171,18 @@ def _build_reduce_readout(
     diagnostics: dict[str, Any] | None,
     orders: list[dict[str, Any]] | None,
 ) -> dict[str, Any] | None:
-    return _call_trading_plan_evidence_renderer(
+    result = _call_trading_plan_evidence_renderer(
         "_build_reduce_readout",
         signals=signals,
         diagnostics=diagnostics,
         orders=orders,
     )
+    return result if isinstance(result, dict) else None
 
 
 def _humanize_executable_orders_reason(reason_code: str | None) -> str:
-    return _call_trading_plan_evidence_renderer("_humanize_executable_orders_reason", reason_code)
+    result = _call_trading_plan_evidence_renderer("_humanize_executable_orders_reason", reason_code)
+    return result if isinstance(result, str) else str(result or "")
 
 
 def _humanize_explicit_sell_execution_reason(
@@ -1178,12 +1191,13 @@ def _humanize_explicit_sell_execution_reason(
     missing_sell_order_count: int,
     explicit_sell_bypass_count: int,
 ) -> str | None:
-    return _call_trading_plan_evidence_renderer(
+    result = _call_trading_plan_evidence_renderer(
         "_humanize_explicit_sell_execution_reason",
         reason_code=reason_code,
         missing_sell_order_count=missing_sell_order_count,
         explicit_sell_bypass_count=explicit_sell_bypass_count,
     )
+    return result if isinstance(result, str) else None
 
 
 def _humanize_reduce_execution_reason(
@@ -1191,45 +1205,60 @@ def _humanize_reduce_execution_reason(
     reason_code: str | None,
     missing_reduce_order_count: int,
 ) -> str | None:
-    return _call_trading_plan_evidence_renderer(
+    result = _call_trading_plan_evidence_renderer(
         "_humanize_reduce_execution_reason",
         reason_code=reason_code,
         missing_reduce_order_count=missing_reduce_order_count,
     )
+    return result if isinstance(result, str) else None
 
 
 def _humanize_override_reason_counts(
     reason_counts: dict[str, Any] | None,
 ) -> tuple[dict[str, int], str]:
-    return _call_trading_plan_evidence_renderer("_humanize_override_reason_counts", reason_counts)
+    result = _call_trading_plan_evidence_renderer("_humanize_override_reason_counts", reason_counts)
+    if not isinstance(result, tuple) or len(result) != 2:
+        return {}, ""
+    counts_raw, label_raw = result
+    counts = {
+        str(key): _int_or_default(value)
+        for key, value in counts_raw.items()
+    } if isinstance(counts_raw, dict) else {}
+    return counts, str(label_raw or "")
 
 
 def _humanize_trader_label(value: object) -> str:
-    return _call_trading_plan_evidence_renderer("_label_trader", value)
+    result = _call_trading_plan_evidence_renderer("_label_trader", value)
+    return result if isinstance(result, str) else str(result or "")
 
 
 def _sell_readout_scope_caption() -> str:
-    return _call_trading_plan_evidence_renderer("_sell_readout_scope_caption")
+    result = _call_trading_plan_evidence_renderer("_sell_readout_scope_caption")
+    return result if isinstance(result, str) else str(result or "")
 
 
 def _build_learned_fields_verify_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
-    return _call_trading_plan_evidence_renderer("_build_learned_fields_verify_readout", diagnostics)
+    result = _call_trading_plan_evidence_renderer("_build_learned_fields_verify_readout", diagnostics)
+    return result if isinstance(result, dict) else None
 
 
 def _build_phase25_verify_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
-    return _call_trading_plan_evidence_renderer("_build_phase25_verify_readout", diagnostics)
+    result = _call_trading_plan_evidence_renderer("_build_phase25_verify_readout", diagnostics)
+    return result if isinstance(result, dict) else None
 
 
 def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dict[str, Any]:
-    return _call_trading_plan_evidence_renderer("_build_position_sizing_reason_sheet", full_plan)
+    result = _call_trading_plan_evidence_renderer("_build_position_sizing_reason_sheet", full_plan)
+    return result if isinstance(result, dict) else {}
 
 
 def _build_h2_soft_gate_ui_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
-    return _call_trading_plan_evidence_renderer("_build_h2_soft_gate_ui_readout", full_plan)
+    result = _call_trading_plan_evidence_renderer("_build_h2_soft_gate_ui_readout", full_plan)
+    return result if isinstance(result, dict) else None
 
 
 def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tuple[str, ...]) -> None:
-    return _call_trading_plan_evidence_renderer(
+    _call_trading_plan_evidence_renderer(
         "render_plan_evidence",
         full_plan=full_plan,
         expected_trader_types=expected_trader_types,
@@ -1240,57 +1269,67 @@ def _build_single_trader_seat_state_action_readout(
     trader_name: str,
     row: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    return _call_trading_plan_seat_state_readout(
+    result = _call_trading_plan_seat_state_readout(
         "_build_single_trader_seat_state_action_readout",
         trader_name,
         row,
     )
+    return result if isinstance(result, dict) else {}
 
 
 def _build_team_trader_seat_state_action_rows(
     window_by_trader: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
-    return _call_trading_plan_seat_state_readout("_build_team_trader_seat_state_action_rows", window_by_trader)
+    result = _call_trading_plan_seat_state_readout("_build_team_trader_seat_state_action_rows", window_by_trader)
+    return _as_dict_rows(result)
 
 
 def _build_team_trader_held_add_summary_line(action_rows: list[dict[str, Any]] | None) -> str:
-    return _call_trading_plan_seat_state_readout("_build_team_trader_held_add_summary_line", action_rows)
+    result = _call_trading_plan_seat_state_readout("_build_team_trader_held_add_summary_line", action_rows)
+    return result if isinstance(result, str) else str(result or "")
 
 
 def _build_team_trader_seat_state_action_evidence_rows(
     action_rows: list[dict[str, Any]] | None,
 ) -> list[dict[str, str]]:
-    return _call_trading_plan_seat_state_readout("_build_team_trader_seat_state_action_evidence_rows", action_rows)
+    result = _call_trading_plan_seat_state_readout("_build_team_trader_seat_state_action_evidence_rows", action_rows)
+    return _as_str_dict_rows(result)
 
 
 def _build_team_trader_held_reasoning_comparison_rows(
     action_rows: list[dict[str, Any]] | None,
 ) -> list[dict[str, str]]:
-    return _call_trading_plan_seat_state_readout("_build_team_trader_held_reasoning_comparison_rows", action_rows)
+    result = _call_trading_plan_seat_state_readout("_build_team_trader_held_reasoning_comparison_rows", action_rows)
+    return _as_str_dict_rows(result)
 
 
 def _build_team_trader_held_reasoning_comparison_summary_line(
     rows: list[dict[str, Any]] | None,
 ) -> str:
-    return _call_trading_plan_seat_state_readout("_build_team_trader_held_reasoning_comparison_summary_line", rows)
+    result = _call_trading_plan_seat_state_readout("_build_team_trader_held_reasoning_comparison_summary_line", rows)
+    return result if isinstance(result, str) else str(result or "")
 
 
 def _build_team_trader_held_reasoning_alert_summary_line(
     rows: list[dict[str, Any]] | None,
 ) -> str:
-    return _call_trading_plan_seat_state_readout("_build_team_trader_held_reasoning_alert_summary_line", rows)
+    result = _call_trading_plan_seat_state_readout("_build_team_trader_held_reasoning_alert_summary_line", rows)
+    return result if isinstance(result, str) else str(result or "")
 
 
 def _build_signal_held_snapshot_brief(row: dict[str, Any] | None) -> str:
-    return _call_trading_plan_seat_state_readout("_build_signal_held_snapshot_brief", row)
+    result = _call_trading_plan_seat_state_readout("_build_signal_held_snapshot_brief", row)
+    return result if isinstance(result, str) else str(result or "")
 
 
 def _build_order_policy_scope_readout(orders: list[dict[str, Any]] | None) -> dict[str, Any] | None:
-    return _call_trading_plan_evidence_renderer("_build_order_policy_scope_readout", orders)
+    result = _call_trading_plan_evidence_renderer("_build_order_policy_scope_readout", orders)
+    return result if isinstance(result, dict) else None
 
 
 def _build_signal_top_line(row: dict[str, Any] | None) -> str:
-    return _call_trading_plan_evidence_renderer("_build_signal_top_line", row)
+    result = _call_trading_plan_evidence_renderer("_build_signal_top_line", row)
+    return result if isinstance(result, str) else str(result or "")
 
 
 class TradingPlanPage(ZBasePage):
@@ -1535,7 +1574,7 @@ class TradingPlanPage(ZBasePage):
         snap_as_of = str(summary.get("as_of_date") or "").strip()
         snap_updated_at = str(summary.get("updated_at") or "")
         status = str(summary.get("status") or "missing").strip().lower()
-        reasons = snap.get("reasons") if isinstance(snap.get("reasons"), list) else []
+        reasons = _as_list(snap.get("reasons"))
         position_count = int(summary.get("position_count") or 0)
 
         c1, c2, c3, c4, c5 = st.columns(5)
@@ -1714,13 +1753,9 @@ class TradingPlanPage(ZBasePage):
                                     "error_message": task_history.get("error_message"),
                                 }
                             )
-                            metadata = task_history.get("metadata") if isinstance(task_history.get("metadata"), dict) else {}
-                            reset_meta = metadata.get("trading_account_reset") if isinstance(metadata.get("trading_account_reset"), dict) else {}
-                            export_meta = (
-                                metadata.get("trading_account_reset_initial_export")
-                                if isinstance(metadata.get("trading_account_reset_initial_export"), dict)
-                                else {}
-                            )
+                            metadata = _as_dict(task_history.get("metadata"))
+                            reset_meta = _as_dict(metadata.get("trading_account_reset"))
+                            export_meta = _as_dict(metadata.get("trading_account_reset_initial_export"))
                             if reset_meta:
                                 st.json(
                                     {
@@ -1870,7 +1905,7 @@ class TradingPlanPage(ZBasePage):
         if not root.exists() or not root.is_dir():
             return []
 
-        plans: list[dict[str, str]] = []
+        plans: list[dict[str, Any]] = []
         cutoff = self._workflow_history_cutoff_date()
         for date_dir in sorted([p for p in root.iterdir() if p.is_dir()]):
             date_str = date_dir.name
@@ -1889,13 +1924,13 @@ class TradingPlanPage(ZBasePage):
                         "plan_role": str(desc.get("role") or ""),
                         "display_label": str(desc.get("display_label") or f.name),
                         "compat_mode": str(desc.get("compat_mode") or ""),
-                        "sort_priority": int(desc.get("sort_priority") if desc.get("sort_priority") is not None else 99),
+                        "sort_priority": _int_or_default(desc.get("sort_priority"), 99),
                     }
                 )
         plans.sort(
             key=lambda item: (
                 str(item.get("date") or ""),
-                int(item.get("sort_priority") if item.get("sort_priority") is not None else 99),
+                _int_or_default(item.get("sort_priority"), 99),
                 str(item.get("file_name") or ""),
             )
         )
@@ -2180,8 +2215,8 @@ class TradingPlanPage(ZBasePage):
     def _render_current_holdings_vs_plan_section(self, full_plan: dict[str, Any]) -> None:
         holdings = _load_current_holdings_readout()
         order_rows = _build_executable_order_summary_rows(full_plan)
-        holdings_rows = holdings.get("rows") if isinstance(holdings.get("rows"), list) else []
-        holdings_count = int(holdings.get("row_count") or len(holdings_rows) or 0)
+        holdings_rows = _as_dict_rows(holdings.get("rows"))
+        holdings_count = _int_or_default(holdings.get("row_count"), len(holdings_rows))
         plan_date_label = _format_cn_date_label(full_plan.get("display_date") or full_plan.get("date"))
         st.markdown("### 🧩 当前持仓和今日交易计划")
 
@@ -2279,13 +2314,13 @@ class TradingPlanPage(ZBasePage):
                 "</div>",
                 unsafe_allow_html=True,
             )
-        portfolio = full_plan.get("portfolio", {})
+        portfolio = _as_dict(full_plan.get("portfolio"))
         portfolio_snapshot_available = bool(portfolio.get("_snapshot_available"))
         compare_view = _build_trader_raw_plan_compare_view(full_plan)
 
         if isinstance(compare_view, dict) and compare_view.get("available"):
-            raw_layer = compare_view.get("raw_layer") if isinstance(compare_view.get("raw_layer"), dict) else {}
-            formal_layer = compare_view.get("formal_layer") if isinstance(compare_view.get("formal_layer"), dict) else {}
+            raw_layer = _as_dict(compare_view.get("raw_layer"))
+            formal_layer = _as_dict(compare_view.get("formal_layer"))
             name_map = _load_stock_name_map_for_ui()
             left, right = st.columns(2)
 
@@ -2298,7 +2333,7 @@ class TradingPlanPage(ZBasePage):
                     st.metric("当前现金余额", _format_money_metric(raw_layer.get("available_cash")))
                 with c3:
                     st.metric("持仓市值", _format_money_metric(raw_layer.get("position_value")))
-                raw_ratio = float(raw_layer.get("position_ratio") or 0.0)
+                raw_ratio = _float_or_zero(raw_layer.get("position_ratio"))
                 st.progress(raw_ratio, text=f"原始计划仓位: {raw_ratio:.1%}")
                 c4, c5, c6 = st.columns(3)
                 with c4:
@@ -2311,14 +2346,14 @@ class TradingPlanPage(ZBasePage):
                 if scope_note:
                     st.caption(scope_note)
                 st.caption("这里只是同一账户基准下的原始意图对照，不是另一套真实账户；因此总资产口径与右侧一致，区别在于现金分配、持仓市值和最终是否被采纳。")
-                per_trader_rows = raw_layer.get("per_trader_rows") if isinstance(raw_layer.get("per_trader_rows"), list) else []
+                per_trader_rows = _as_dict_rows(raw_layer.get("per_trader_rows"))
                 if per_trader_rows:
                     st.table(
                         [
                             {
                                 "席位": str(row.get("trader") or ""),
                                 "计划总仓位": _format_ratio_metric(row.get("raw_target_gross")),
-                                "股票数": int(row.get("raw_symbol_count") or 0),
+                                "股票数": _int_or_default(row.get("raw_symbol_count")),
                             }
                             for row in per_trader_rows
                             if isinstance(row, dict)
@@ -2334,7 +2369,7 @@ class TradingPlanPage(ZBasePage):
                     st.metric("当前现金余额", _format_money_metric(formal_layer.get("available_cash")) if portfolio_snapshot_available else "-")
                 with f3:
                     st.metric("持仓市值", _format_money_metric(formal_layer.get("position_value")) if portfolio_snapshot_available else "-")
-                formal_ratio = float(formal_layer.get("position_ratio") or 0.0)
+                formal_ratio = _float_or_zero(formal_layer.get("position_ratio"))
                 if portfolio_snapshot_available:
                     st.progress(formal_ratio, text=f"最终计划仓位: {formal_ratio:.1%}")
                 else:
@@ -2350,9 +2385,8 @@ class TradingPlanPage(ZBasePage):
                 if formal_scope_note:
                     st.caption(formal_scope_note)
 
-            raw_rows = raw_layer.get("rows") if isinstance(raw_layer.get("rows"), list) else []
             ordered_raw_rows = sorted(
-                [row for row in raw_rows if isinstance(row, dict)],
+                _as_dict_rows(raw_layer.get("rows")),
                 key=lambda row: (
                     str(row.get("owner_trader") or ""),
                     str(row.get("source_traders") or ""),
@@ -2403,7 +2437,7 @@ class TradingPlanPage(ZBasePage):
                 _format_money_metric(portfolio.get("position_value")) if portfolio_snapshot_available else "-",
             )
 
-        current_ratio = portfolio.get("current_position_ratio", 0)
+        current_ratio = _float_or_zero(portfolio.get("current_position_ratio"))
         if portfolio_snapshot_available:
             st.progress(current_ratio, text=f"当前仓位: {current_ratio:.1%}")
         else:
@@ -2463,9 +2497,9 @@ class TradingPlanPage(ZBasePage):
             stable_env_shadow=stable_env_shadow,
             sector_env_validation=sector_env_validation,
         )
-        market = readout.get("market") if isinstance(readout.get("market"), dict) else {}
-        budget = readout.get("budget") if isinstance(readout.get("budget"), dict) else {}
-        trader_rows = readout.get("trader_rows") if isinstance(readout.get("trader_rows"), list) else []
+        market = _as_dict(readout.get("market"))
+        budget = _as_dict(readout.get("budget"))
+        trader_rows = _as_list(readout.get("trader_rows"))
 
         st.markdown("### 🧭 开盘前总览")
         st.info("先看这块：快速判断今天市场强弱、板块共振、整体还能用多少仓位，以及各 Trader 席位是否受限。")
@@ -2522,23 +2556,11 @@ class TradingPlanPage(ZBasePage):
 
     def _render_experience_readout(self, full_plan: dict[str, Any]) -> None:
         """渲染长期记忆提醒与滚动质量摘要（只读）。"""
-        warnings = (
-            full_plan.get("active_experience_warnings")
-            if isinstance(full_plan.get("active_experience_warnings"), list)
-            else []
-        )
-        strategy_quality = (
-            full_plan.get("strategy_quality")
-            if isinstance(full_plan.get("strategy_quality"), dict)
-            else {}
-        )
+        warnings = _as_list(full_plan.get("active_experience_warnings"))
+        strategy_quality = _as_dict(full_plan.get("strategy_quality"))
         if not warnings and not strategy_quality:
             return
-        summary = (
-            strategy_quality.get("summary")
-            if isinstance(strategy_quality.get("summary"), dict)
-            else {}
-        )
+        summary = _as_dict(strategy_quality.get("summary"))
 
         st.markdown("#### 🧠 长期记忆与复盘提醒")
         st.caption("说明：这里只读展示 `review_memory / strategy_quality` 的长期记忆结果，不会自动改今日交易计划。")
@@ -2546,9 +2568,9 @@ class TradingPlanPage(ZBasePage):
         if summary:
             c1, c2, c3 = st.columns(3)
             with c1:
-                st.metric("样本案卷数", int(summary.get("case_count") or 0))
+                st.metric("样本案卷数", _int_or_default(summary.get("case_count")))
             with c2:
-                st.metric("高频问题类型", int(summary.get("issue_type_count") or 0))
+                st.metric("高频问题类型", _int_or_default(summary.get("issue_type_count")))
             with c3:
                 st.metric(
                     "当前首要修复点",
@@ -2562,7 +2584,7 @@ class TradingPlanPage(ZBasePage):
             st.write(str(display.get("primary_focus_line") or ""))
         if str(display.get("warning_header") or "").strip():
             st.write(str(display.get("warning_header") or ""))
-            for line in display.get("warning_lines") or []:
+            for line in _as_list(display.get("warning_lines")):
                 st.write(str(line))
         if str(display.get("source_caption") or "").strip():
             st.caption(str(display.get("source_caption") or ""))
@@ -2584,11 +2606,7 @@ class TradingPlanPage(ZBasePage):
                 shadow = stable_env_shadow if isinstance(stable_env_shadow, dict) else {}
                 st.markdown("#### S3 稳定环境影子摘要（只读）")
                 s1, s2, s3 = st.columns(3)
-                sector_resonance = (
-                    shadow.get("sector_resonance")
-                    if isinstance(shadow.get("sector_resonance"), dict)
-                    else {}
-                )
+                sector_resonance = _as_dict(shadow.get("sector_resonance"))
                 with s1:
                     st.metric("影子结论", _display_text_or_dash(shadow.get("stable_env_shadow_hint")))
                 with s2:
@@ -2609,7 +2627,7 @@ class TradingPlanPage(ZBasePage):
 
     @staticmethod
     def _plan_section_key_suffix(full_plan: dict[str, Any]) -> str:
-        source = full_plan.get("_source") if isinstance(full_plan.get("_source"), dict) else {}
+        source = _as_dict(full_plan.get("_source"))
         raw = "|".join(
             [
                 str(full_plan.get("date") or ""),

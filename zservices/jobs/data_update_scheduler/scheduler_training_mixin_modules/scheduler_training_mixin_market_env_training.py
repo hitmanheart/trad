@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol
 
 from zinfra.logging import get_logger
 
@@ -38,6 +38,25 @@ MARKET_ENV_TRAINING_TASK_EXCEPTIONS = (
     RuntimeError,
 )
 
+
+class _TrainingFailureHost(Protocol):
+    def _should_skip_training_failure(self, *, error_message: str) -> tuple[bool, str]: ...
+
+    def _emit_training_skipped_alert(
+        self,
+        *,
+        trace_id: str,
+        task: DataUpdateTask,
+        task_name: str,
+        error_message: str,
+        reason: str,
+    ) -> None: ...
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
 def _refresh_market_breadth_daily_facts(*, as_of_date: object) -> dict[str, Any]:
     try:
         from zservices.market_env.market_breadth_service import generate_market_breadth_daily_report
@@ -46,7 +65,7 @@ def _refresh_market_breadth_daily_facts(*, as_of_date: object) -> dict[str, Any]
             as_of_date=str(as_of_date or "") or None,
             write=True,
         )
-        artifacts = report.get("artifacts") if isinstance(report.get("artifacts"), dict) else {}
+        artifacts = _as_dict(report.get("artifacts"))
         return {
             "generated": str(report.get("status") or "") in {"ready", "partial"},
             "status": str(report.get("status") or ""),
@@ -76,7 +95,7 @@ def _refresh_sector_resonance_daily_facts(*, as_of_date: object) -> dict[str, An
             as_of_date=str(as_of_date or "") or None,
             write=True,
         )
-        artifacts = report.get("artifacts") if isinstance(report.get("artifacts"), dict) else {}
+        artifacts = _as_dict(report.get("artifacts"))
         return {
             "generated": str(report.get("status") or "") == "ready",
             "status": str(report.get("status") or ""),
@@ -100,7 +119,7 @@ def _refresh_sector_resonance_daily_facts(*, as_of_date: object) -> dict[str, An
 
 
 def _execute_market_env_training_task(
-    self: object, task: DataUpdateTask, trace_id: str
+    self: _TrainingFailureHost, task: DataUpdateTask, trace_id: str
 ) -> bool:
     """执行 MarketEnv 环境模型训练任务。
 

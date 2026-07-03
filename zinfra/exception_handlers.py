@@ -684,6 +684,7 @@ def exception_handler(
                             extra=context,
                         )
                         time.sleep(retry_delay)
+                return fallback_value
             else:
                 # 其他策略
                 try:

@@ -4,7 +4,7 @@ Test technical indicator calculation interface definition and contract validatio
 """
 
 from abc import ABC
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TypeAlias
 
 import numpy as np
@@ -19,6 +19,13 @@ IndicatorConfig: TypeAlias = dict[str, IndicatorParams]
 IndicatorInfo: TypeAlias = dict[str, str | IndicatorParams | Callable[..., IndicatorFrame]]
 
 
+def _int_param(params: Mapping[str, int | float | str], name: str, default: int) -> int:
+    value = params.get(name, default)
+    if not isinstance(value, int):
+        raise TypeError(f"{name} must be int")
+    return value
+
+
 class TestIIndicatorCalculatorInterface:
     """Test IIndicatorCalculator interface definition"""
 
@@ -26,9 +33,8 @@ class TestIIndicatorCalculatorInterface:
         """Test interface is abstract class"""
         assert issubclass(IIndicatorCalculator, ABC)
 
-        # Verify cannot instantiate directly
-        with pytest.raises(TypeError):
-            IIndicatorCalculator()
+        # Verify the interface remains abstract without instantiating it.
+        assert IIndicatorCalculator.__abstractmethods__
 
     def test_interface_has_required_methods(self) -> None:
         """Test interface contains required abstract methods"""
@@ -83,22 +89,22 @@ class MockIndicatorCalculator(IIndicatorCalculator):
         result = data.copy()
 
         if indicator_name == "SMA":
-            period = params.get("period", 20)
+            period = _int_param(params, "period", 20)
             result[f"SMA_{period}"] = data["close"].rolling(window=period).mean()
         elif indicator_name == "EMA":
-            period = params.get("period", 12)
+            period = _int_param(params, "period", 12)
             result[f"EMA_{period}"] = data["close"].ewm(span=period).mean()
         elif indicator_name == "RSI":
-            period = params.get("period", 14)
+            period = _int_param(params, "period", 14)
             delta = data["close"].diff()
             gain = (delta.where(delta > 0, 0)).rolling(window=period).mean()
             loss = (-delta.where(delta < 0, 0)).rolling(window=period).mean()
             rs = gain / loss
             result[f"RSI_{period}"] = 100 - (100 / (1 + rs))
         elif indicator_name == "MACD":
-            fast = params.get("fast", 12)
-            slow = params.get("slow", 26)
-            signal = params.get("signal", 9)
+            fast = _int_param(params, "fast", 12)
+            slow = _int_param(params, "slow", 26)
+            signal = _int_param(params, "signal", 9)
             ema_fast = data["close"].ewm(span=fast).mean()
             ema_slow = data["close"].ewm(span=slow).mean()
             macd_line = ema_fast - ema_slow
@@ -350,7 +356,11 @@ class TestIIndicatorCalculatorContract:
         sample_data: IndicatorFrame,
     ) -> None:
         """Test batch indicator calculation"""
-        indicators_config = {"SMA": {"period": 20}, "EMA": {"period": 12}, "RSI": {"period": 14}}
+        indicators_config: IndicatorConfig = {
+            "SMA": {"period": 20},
+            "EMA": {"period": 12},
+            "RSI": {"period": 14},
+        }
 
         result = calculator.calculate_indicators(sample_data, indicators_config)
 

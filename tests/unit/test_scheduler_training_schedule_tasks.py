@@ -9,9 +9,9 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
-from types import SimpleNamespace
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSchedulerConfig
 from zservices.jobs.data_update_scheduler.scheduler_core_mixin import DataUpdateSchedulerCoreMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
@@ -23,7 +23,7 @@ class _Scheduler(DataUpdateSchedulerCoreMixin):
         self.queued: list[DataUpdateTask] = []
         self.pending_workflow_tasks: dict[str, DataUpdateTask] = {}
         self.lock = threading.Lock()
-        self.config = SimpleNamespace(schedule_config={})
+        self.config = DataUpdateSchedulerConfig(schedule_config={})
 
     def create_task(self, task_type, *, priority, metadata=None, **kwargs):
         self.created.append(

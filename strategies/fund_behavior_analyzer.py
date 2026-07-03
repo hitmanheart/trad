@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Protocol, cast
 
 import pandas as pd
 from sklearn.cluster import DBSCAN
@@ -44,6 +44,16 @@ FUND_BEHAVIOR_OPTIONAL_CONFIG_EXCEPTIONS = (
 )
 
 
+class _FundDataManagerLike(Protocol):
+    def get_fund_data(
+        self,
+        *,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+    ) -> object: ...
+
+
 class FundBehaviorAnalyzer:
     """资金行为分析官增强版，负责识别机构、游资和外资的资金动向、行为模式及影响力度，
     整合融资融券、沪深港通、港股通和大宗交易数据，提供估值、成长和盈利能力分析
@@ -83,7 +93,7 @@ class FundBehaviorAnalyzer:
         )
 
         # 初始化数据管理器，用于获取资金数据
-        self.data_manager = data_manager or get_unified_data_manager()
+        self.data_manager = cast(_FundDataManagerLike, data_manager or get_unified_data_manager())
 
         self.behavior_patterns = {
             "accumulation": "机构持续吸籌模式",
@@ -594,9 +604,9 @@ class FundBehaviorAnalyzer:
             # 找最低点
             if "close" in recent_data.columns:
                 min_idx = recent_data["close"].idxmin()
-                min_pos = recent_data.index.get_loc(min_idx)
+                loc = recent_data.index.get_loc(min_idx)
                 # 如果最低点在中间位置（不是最后），说明有反转
-                if min_pos < len(recent_data) - 2:
+                if isinstance(loc, int) and loc < len(recent_data) - 2:
                     confidence += 0.2
                     evidence["rule3"] = "检测到V型反转，符合洗盘后拉升"
                 else:
@@ -628,7 +638,7 @@ class FundBehaviorAnalyzer:
     ) -> dict:
         """检测出货模式：主力持续流出 + 价格滞涨或下跌"""
         confidence = 0.0
-        evidence = {}
+        evidence: dict[str, str | int] = {}
 
         # 规则1：主力净流出为负
         if main_net_flow < 0:
@@ -768,7 +778,7 @@ class FundBehaviorAnalyzer:
 
     def _analyze_lhb_seats(self, lhb_data: pd.DataFrame) -> dict:
         """分析龙虎榜席位明细（top_inst格式）"""
-        evidence = {}
+        evidence: dict[str, str | int] = {}
 
         # 游资席位特征：营业部名称中包含"证券"、"路"等
         hot_money_keywords = ["证券", "路", "大道", "街"]
@@ -787,8 +797,8 @@ class FundBehaviorAnalyzer:
         institution_buy = 0
         institution_sell = 0
 
-        hot_money_seats = []
-        institution_seats = []
+        hot_money_seats: list[dict[str, str | float | None]] = []
+        institution_seats: list[dict[str, str | float]] = []
 
         for _, row in lhb_data.iterrows():
             exalter = str(row.get("exalter", ""))
@@ -840,7 +850,7 @@ class FundBehaviorAnalyzer:
             evidence["lhb_主力类型"] = "混合资金"
 
         # 如果有知名游资参与
-        famous_participants = [s["famous"] for s in hot_money_seats if s.get("famous")]
+        famous_participants = [str(s["famous"]) for s in hot_money_seats if s.get("famous")]
         if famous_participants:
             evidence["lhb_知名游资"] = ", ".join(famous_participants)
 
@@ -848,7 +858,7 @@ class FundBehaviorAnalyzer:
 
     def _analyze_lhb_aggregate(self, lhb_data: pd.DataFrame) -> dict:
         """分析龙虎榜汇总数据（top_list格式）"""
-        evidence = {}
+        evidence: dict[str, str] = {}
 
         # 汇总统计
         total_net_amount = lhb_data["net_amount"].sum()
@@ -861,8 +871,8 @@ class FundBehaviorAnalyzer:
 
         # 分析上榜原因
         if "reason" in lhb_data.columns:
-            reasons = lhb_data["reason"].value_counts().to_dict()
-            top_reason = max(reasons, key=reasons.get) if reasons else "未知"
+            reason_counts = {str(k): int(v) for k, v in lhb_data["reason"].value_counts().to_dict().items()}
+            top_reason = max(reason_counts, key=lambda reason: reason_counts[reason]) if reason_counts else "未知"
             evidence["lhb_上榜原因"] = top_reason
 
             # 判断上榜性质
@@ -921,7 +931,7 @@ class FundBehaviorAnalyzer:
             standardized_output = self._standardize_output(basic_analysis)
 
             # 3. 验证输出格式
-            is_valid, error_msg = validate_output(standardized_output)
+            is_valid, error_msg = validate_output(dict(standardized_output))
             if not is_valid:
                 logger.error("输出格式验证失败: %s", error_msg)
                 raise ValueError(f"输出格式不符合契约: {error_msg}")

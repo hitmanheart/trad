@@ -84,6 +84,28 @@ def _text_or_dash(value: object) -> str:
     return text or "-"
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _dict_field(payload: dict[str, Any] | None, key: str) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {}
+    return _dict_or_empty(payload.get(key))
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _list_field(payload: dict[str, Any] | None, key: str) -> list[Any]:
+    if not isinstance(payload, dict):
+        return []
+    return _list_or_empty(payload.get(key))
+
+
 def _load_review_artifact_snapshot(
     *,
     file_name: str,
@@ -164,66 +186,32 @@ def _build_review_cognitive_summary(
     cloud_review: dict[str, Any] | None = None,
     rl_attribution: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    case_meta = (
-        review_case_pack.get("case_meta")
-        if isinstance(review_case_pack, dict) and isinstance(review_case_pack.get("case_meta"), dict)
-        else {}
-    )
-    hypotheses = (
-        list(review_case_pack.get("local_hypothesis_candidates") or [])
-        if isinstance(review_case_pack, dict)
-        else []
-    )
-    warnings = (
-        list(review_memory.get("active_experience_warnings") or [])[:3]
-        if isinstance(review_memory, dict)
-        else []
-    )
-    quality_summary = (
-        strategy_quality.get("summary")
-        if isinstance(strategy_quality, dict) and isinstance(strategy_quality.get("summary"), dict)
-        else {}
-    )
-    memory_summary = (
-        review_memory.get("summary")
-        if isinstance(review_memory, dict) and isinstance(review_memory.get("summary"), dict)
-        else {}
-    )
-    primary_cause = (
-        cloud_review.get("primary_cause")
-        if isinstance(cloud_review, dict) and isinstance(cloud_review.get("primary_cause"), dict)
-        else {}
-    )
-    rl_global_summary = (
-        rl_attribution.get("global_summary")
-        if isinstance(rl_attribution, dict) and isinstance(rl_attribution.get("global_summary"), dict)
-        else {}
-    )
-    governance_summary = (
-        review_case_pack.get("governance_summary")
-        if isinstance(review_case_pack, dict) and isinstance(review_case_pack.get("governance_summary"), dict)
-        else {}
-    )
-    governance_market_env = (
-        governance_summary.get("current_market_env_governance_summary")
-        if isinstance(governance_summary.get("current_market_env_governance_summary"), dict)
-        else {}
-    )
-    governance_t_track_pre_review = (
-        governance_summary.get("distribution_t_track_formal_pre_review")
-        if isinstance(governance_summary.get("distribution_t_track_formal_pre_review"), dict)
-        else {}
-    )
-    governance_phase5_gate_review = (
-        governance_summary.get("distribution_phase5_gate_review")
-        if isinstance(governance_summary.get("distribution_phase5_gate_review"), dict)
-        else {}
-    )
-    governance_market_env_metrics = (
-        governance_market_env.get("metrics")
-        if isinstance(governance_market_env.get("metrics"), dict)
-        else {}
-    )
+    case_meta = _dict_field(review_case_pack, "case_meta")
+    hypotheses = _list_field(review_case_pack, "local_hypothesis_candidates")
+    warnings = _list_field(review_memory, "active_experience_warnings")[:3]
+    quality_summary = _dict_field(strategy_quality, "summary")
+    memory_summary = _dict_field(review_memory, "summary")
+    primary_cause = _dict_field(cloud_review, "primary_cause")
+    rl_global_summary = _dict_field(rl_attribution, "global_summary")
+    governance_summary = _dict_field(review_case_pack, "governance_summary")
+    governance_market_env = _dict_field(governance_summary, "current_market_env_governance_summary")
+    governance_t_track_pre_review = _dict_field(governance_summary, "distribution_t_track_formal_pre_review")
+    governance_phase5_gate_review = _dict_field(governance_summary, "distribution_phase5_gate_review")
+    governance_market_env_metrics = _dict_field(governance_market_env, "metrics")
+    memory_priority_order = _list_field(memory_summary, "source_lane_priority_order")
+    quality_priority_order = _list_field(quality_summary, "source_lane_priority_order")
+    cloud_attribution_breakdown = _list_field(cloud_review, "attribution_breakdown")[:3]
+    cloud_recommendations = [str(x) for x in _list_field(cloud_review, "recommendations") if str(x)][:3]
+    rl_root_cause_priority = [
+        item for item in _list_field(rl_attribution, "root_cause_priority")[:3] if isinstance(item, dict)
+    ]
+    rl_by_trader = _dict_field(rl_attribution, "by_trader")
+    t_track_blocking_reasons = _list_field(governance_t_track_pre_review, "blocking_reasons")
+    positive_tracks = _list_field(governance_phase5_gate_review, "positive_tracks")
+    blocker_tracks = _list_field(governance_phase5_gate_review, "blocker_tracks")
+    caution_tracks = _list_field(governance_phase5_gate_review, "caution_tracks")
+    ready_tracks = _list_field(governance_phase5_gate_review, "ready_for_manual_review_tracks")
+    track_review_summaries = _list_field(governance_phase5_gate_review, "track_review_summaries")
     return {
         "case_id": str(case_meta.get("case_id") or ""),
         "as_of_date": str(case_meta.get("as_of_date") or ""),
@@ -240,41 +228,21 @@ def _build_review_cognitive_summary(
         "issue_type_count": int(quality_summary.get("issue_type_count") or 0),
         "primary_focus_code": str(quality_summary.get("primary_focus_code") or ""),
         "primary_focus_summary": str(quality_summary.get("primary_focus_summary") or ""),
-        "source_lane_priority_order": (
-            list(memory_summary.get("source_lane_priority_order") or [])
-            if isinstance(memory_summary.get("source_lane_priority_order"), list)
-            else list(quality_summary.get("source_lane_priority_order") or [])
-        ),
+        "source_lane_priority_order": memory_priority_order if memory_priority_order else quality_priority_order,
         "cloud_guard_grade": str(cloud_review.get("guard_grade") or "") if isinstance(cloud_review, dict) else "",
         "cloud_review_scene": str(cloud_review.get("review_scene") or "") if isinstance(cloud_review, dict) else "",
         "cloud_evidence_level": str(cloud_review.get("evidence_level") or "") if isinstance(cloud_review, dict) else "",
         "cloud_window_end": str(cloud_review.get("window_end") or "") if isinstance(cloud_review, dict) else "",
         "cloud_primary_cause_code": str(primary_cause.get("code") or ""),
         "cloud_primary_cause_summary": str(primary_cause.get("summary") or ""),
-        "cloud_attribution_breakdown": (
-            list(cloud_review.get("attribution_breakdown") or [])[:3]
-            if isinstance(cloud_review, dict) and isinstance(cloud_review.get("attribution_breakdown"), list)
-            else []
-        ),
-        "cloud_recommendations": (
-            [str(x) for x in (cloud_review.get("recommendations") or []) if str(x)][:3]
-            if isinstance(cloud_review, dict)
-            else []
-        ),
+        "cloud_attribution_breakdown": cloud_attribution_breakdown,
+        "cloud_recommendations": cloud_recommendations,
         "rl_attribution_status": str(rl_attribution.get("status") or "") if isinstance(rl_attribution, dict) else "",
         "rl_attribution_headline": str(rl_global_summary.get("headline") or ""),
         "rl_attribution_claim_boundary": str(rl_global_summary.get("claim_boundary") or ""),
         "rl_attribution_next_focus": str(rl_global_summary.get("next_focus") or ""),
-        "rl_attribution_root_cause_priority": (
-            [item for item in list(rl_attribution.get("root_cause_priority") or [])[:3] if isinstance(item, dict)]
-            if isinstance(rl_attribution, dict)
-            else []
-        ),
-        "rl_attribution_by_trader": (
-            rl_attribution.get("by_trader")
-            if isinstance(rl_attribution, dict) and isinstance(rl_attribution.get("by_trader"), dict)
-            else {}
-        ),
+        "rl_attribution_root_cause_priority": rl_root_cause_priority,
+        "rl_attribution_by_trader": rl_by_trader,
         "governance_market_env_status": str(governance_market_env.get("status") or ""),
         "governance_market_env_scope": str(governance_market_env.get("scope") or ""),
         "governance_market_env_summary_boundary": str(governance_market_env.get("summary_boundary") or ""),
@@ -299,59 +267,21 @@ def _build_review_cognitive_summary(
             governance_t_track_pre_review.get("manual_signoff_required")
         ),
         "governance_t_track_summary_line": str(governance_t_track_pre_review.get("summary_line") or ""),
-        "governance_t_track_blocking_reasons": (
-            list(governance_t_track_pre_review.get("blocking_reasons") or [])
-            if isinstance(governance_t_track_pre_review.get("blocking_reasons"), list)
-            else []
-        ),
+        "governance_t_track_blocking_reasons": t_track_blocking_reasons,
         "governance_phase5_status": str(governance_phase5_gate_review.get("status") or ""),
         "governance_phase5_decision_hint": str(governance_phase5_gate_review.get("decision_hint") or ""),
         "governance_phase5_summary_line": str(governance_phase5_gate_review.get("summary_line") or ""),
-        "governance_phase5_positive_tracks": (
-            [
-                str(item)
-                for item in list(governance_phase5_gate_review.get("positive_tracks") or [])
-                if str(item).strip() == "t_track"
-            ]
-            if isinstance(governance_phase5_gate_review.get("positive_tracks"), list)
-            else []
-        ),
-        "governance_phase5_blocker_tracks": (
-            [
-                str(item)
-                for item in list(governance_phase5_gate_review.get("blocker_tracks") or [])
-                if str(item).strip() == "t_track"
-            ]
-            if isinstance(governance_phase5_gate_review.get("blocker_tracks"), list)
-            else []
-        ),
-        "governance_phase5_caution_tracks": (
-            [
-                str(item)
-                for item in list(governance_phase5_gate_review.get("caution_tracks") or [])
-                if str(item).strip() == "t_track"
-            ]
-            if isinstance(governance_phase5_gate_review.get("caution_tracks"), list)
-            else []
-        ),
-        "governance_phase5_ready_for_manual_review_tracks": (
-            [
-                str(item)
-                for item in list(governance_phase5_gate_review.get("ready_for_manual_review_tracks") or [])
-                if str(item).strip() == "t_track"
-            ]
-            if isinstance(governance_phase5_gate_review.get("ready_for_manual_review_tracks"), list)
-            else []
-        ),
-        "governance_phase5_track_review_summaries": (
-            [
-                item
-                for item in list(governance_phase5_gate_review.get("track_review_summaries") or [])
-                if isinstance(item, dict) and str(item.get("track_id") or "").strip() == "t_track"
-            ]
-            if isinstance(governance_phase5_gate_review.get("track_review_summaries"), list)
-            else []
-        ),
+        "governance_phase5_positive_tracks": [str(item) for item in positive_tracks if str(item).strip() == "t_track"],
+        "governance_phase5_blocker_tracks": [str(item) for item in blocker_tracks if str(item).strip() == "t_track"],
+        "governance_phase5_caution_tracks": [str(item) for item in caution_tracks if str(item).strip() == "t_track"],
+        "governance_phase5_ready_for_manual_review_tracks": [
+            str(item) for item in ready_tracks if str(item).strip() == "t_track"
+        ],
+        "governance_phase5_track_review_summaries": [
+            item
+            for item in track_review_summaries
+            if isinstance(item, dict) and str(item.get("track_id") or "").strip() == "t_track"
+        ],
         "review_case_pack_path": str(review_case_pack.get("_snapshot_path") or "") if isinstance(review_case_pack, dict) else "",
         "review_memory_path": str(review_memory.get("_snapshot_path") or "") if isinstance(review_memory, dict) else "",
         "strategy_quality_path": str(strategy_quality.get("_snapshot_path") or "") if isinstance(strategy_quality, dict) else "",
@@ -418,7 +348,7 @@ def _build_rl_attribution_trader_lines(
 ) -> list[str]:
     ordered: list[str] = []
     for item in priority_items[:2]:
-        refs = item.get("evidence_refs") if isinstance(item.get("evidence_refs"), list) else []
+        refs = _list_field(item, "evidence_refs")
         for ref in refs:
             trader_type = str(ref).split(".")[-1].strip().lower()
             if trader_type and trader_type in by_trader and trader_type not in ordered:
@@ -471,41 +401,21 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
     if int(cognitive_summary.get("local_hypothesis_count") or 0) > 0:
         case_bits.append(f"候选原因数={int(cognitive_summary.get('local_hypothesis_count') or 0)}")
 
-    hypothesis_codes = (
-        cognitive_summary.get("local_hypothesis_codes")
-        if isinstance(cognitive_summary.get("local_hypothesis_codes"), list)
-        else []
-    )
-    warnings = cognitive_summary.get("warnings") if isinstance(cognitive_summary.get("warnings"), list) else []
-    cloud_recommendations = (
-        cognitive_summary.get("cloud_recommendations")
-        if isinstance(cognitive_summary.get("cloud_recommendations"), list)
-        else []
-    )
+    hypothesis_codes = _list_field(cognitive_summary, "local_hypothesis_codes")
+    warnings = _list_field(cognitive_summary, "warnings")
+    cloud_recommendations = _list_field(cognitive_summary, "cloud_recommendations")
     primary_focus_summary = str(cognitive_summary.get("primary_focus_summary") or "").strip()
     cloud_primary_cause_summary = str(cognitive_summary.get("cloud_primary_cause_summary") or "").strip()
     cloud_scene = str(cognitive_summary.get("cloud_review_scene") or "").strip()
     cloud_scene_desc = _describe_cloud_review_scene(cloud_scene)
     cloud_evidence = str(cognitive_summary.get("cloud_evidence_level") or "").strip()
     cloud_window_end = str(cognitive_summary.get("cloud_window_end") or "").strip()
-    cloud_attribution_breakdown = (
-        cognitive_summary.get("cloud_attribution_breakdown")
-        if isinstance(cognitive_summary.get("cloud_attribution_breakdown"), list)
-        else []
-    )
+    cloud_attribution_breakdown = _list_field(cognitive_summary, "cloud_attribution_breakdown")
     rl_headline = str(cognitive_summary.get("rl_attribution_headline") or "").strip()
     rl_claim_boundary = str(cognitive_summary.get("rl_attribution_claim_boundary") or "").strip()
     rl_next_focus = str(cognitive_summary.get("rl_attribution_next_focus") or "").strip()
-    rl_root_cause_priority = (
-        cognitive_summary.get("rl_attribution_root_cause_priority")
-        if isinstance(cognitive_summary.get("rl_attribution_root_cause_priority"), list)
-        else []
-    )
-    rl_by_trader = (
-        cognitive_summary.get("rl_attribution_by_trader")
-        if isinstance(cognitive_summary.get("rl_attribution_by_trader"), dict)
-        else {}
-    )
+    rl_root_cause_priority = _list_field(cognitive_summary, "rl_attribution_root_cause_priority")
+    rl_by_trader = _dict_field(cognitive_summary, "rl_attribution_by_trader")
     rl_priority_lines = []
     for item in rl_root_cause_priority[:3]:
         if not isinstance(item, dict):
@@ -559,9 +469,7 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
     t_track_summary_line = str(cognitive_summary.get("governance_t_track_summary_line") or "").strip()
     t_track_boundary = str(cognitive_summary.get("governance_t_track_recommended_usage_boundary") or "").strip()
     t_track_blockers = [
-        str(item).strip()
-        for item in list(cognitive_summary.get("governance_t_track_blocking_reasons") or [])
-        if str(item).strip()
+        str(item).strip() for item in _list_field(cognitive_summary, "governance_t_track_blocking_reasons") if str(item).strip()
     ]
     phase5_status = str(cognitive_summary.get("governance_phase5_status") or "").strip()
     phase5_decision_hint = str(cognitive_summary.get("governance_phase5_decision_hint") or "").strip()
@@ -579,7 +487,7 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
                 str(item.get("summary_line") or "").strip(),
             ]
         ).strip("｜")
-        for item in list(cognitive_summary.get("governance_phase5_track_review_summaries") or [])
+        for item in _list_field(cognitive_summary, "governance_phase5_track_review_summaries")
         if isinstance(item, dict)
         and (
             str(item.get("track_id") or "").strip()
@@ -591,9 +499,7 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
     blocks: dict[str, Any] = {
         "case_summary_line": "- 案卷摘要：" + "；".join(case_bits) if case_bits else "",
         "lane_priority_line": _build_cognitive_lane_priority_line(
-            cognitive_summary.get("source_lane_priority_order")
-            if isinstance(cognitive_summary.get("source_lane_priority_order"), list)
-            else []
+            [str(item) for item in _list_field(cognitive_summary, "source_lane_priority_order")]
         ),
         "hypothesis_line": "- 本地候选原因：" + "、".join([str(x) for x in hypothesis_codes if str(x)]) if any(str(x) for x in hypothesis_codes) else "",
         "primary_focus_line": f"- 当前最该优先修： {primary_focus_summary}" if primary_focus_summary else "",
@@ -779,6 +685,8 @@ def _fmt_float(x: object) -> str:
     try:
         if x is None:
             return "-"
+        if not isinstance(x, (str, int, float)):
+            return "-"
         return f"{float(x):.4f}"
     except (TypeError, ValueError, OverflowError):
         return "-"
@@ -795,13 +703,13 @@ def _render_stock_selector_auto_promotion_notice(payload: dict[str, Any] | None)
         st.caption(f"期望文件：`{STOCK_SELECTOR_AUTO_PROMOTION_LAST.as_posix()}`")
         return
 
-    decision = payload.get("decision") if isinstance(payload.get("decision"), dict) else {}
-    current_after = payload.get("current_after") if isinstance(payload.get("current_after"), dict) else {}
-    gate = payload.get("gate") if isinstance(payload.get("gate"), dict) else {}
-    recent_window = payload.get("recent_window") if isinstance(payload.get("recent_window"), dict) else {}
-    version_change = payload.get("version_change") if isinstance(payload.get("version_change"), dict) else {}
-    notice = payload.get("notice") if isinstance(payload.get("notice"), dict) else {}
-    cleanup = payload.get("artifact_cleanup") if isinstance(payload.get("artifact_cleanup"), dict) else {}
+    decision = _dict_field(payload, "decision")
+    current_after = _dict_field(payload, "current_after")
+    gate = _dict_field(payload, "gate")
+    recent_window = _dict_field(payload, "recent_window")
+    version_change = _dict_field(payload, "version_change")
+    notice = _dict_field(payload, "notice")
+    cleanup = _dict_field(payload, "artifact_cleanup")
 
     cols = st.columns(4)
     cols[0].metric("通知状态", _status_text(payload.get("status")))
@@ -811,7 +719,7 @@ def _render_stock_selector_auto_promotion_notice(payload: dict[str, Any] | None)
 
     if notice.get("summary"):
         st.caption(str(notice.get("summary") or ""))
-    changed_fields = version_change.get("changed_fields") if isinstance(version_change.get("changed_fields"), list) else []
+    changed_fields = _list_field(version_change, "changed_fields")
     if changed_fields:
         st.write("- 版本变化：" + "、".join([str(x) for x in changed_fields if str(x).strip()]))
     st.write(
@@ -853,14 +761,14 @@ def _render_stock_selector_auto_promotion_notice(payload: dict[str, Any] | None)
 
 
 def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
-    ex = payload.get("execution_sanity") if isinstance(payload.get("execution_sanity"), dict) else {}
+    ex = _dict_field(payload, "execution_sanity")
     if not ex:
         return
 
     st.subheader("执行可交易性/成本（只读摘要）")
     st.caption(describe_execution_sanity_scope_caption())
     status = str(ex.get("status") or "")
-    summ = ex.get("summary") if isinstance(ex.get("summary"), dict) else {}
+    summ = _dict_field(ex, "summary")
     orders_total = summ.get("orders_total")
     orders_rejected = summ.get("orders_rejected")
     cash_partial = summ.get("cash_constrained_partial_fill")
@@ -878,27 +786,27 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
     elif str(status).strip().lower() == "warn":
         st.info("提示：存在少量拒单，请重点关注拒单原因是否来自口径/数据/市场状态。")
 
-    top_cat = summ.get("top_rejection_reason_categories") if isinstance(summ.get("top_rejection_reason_categories"), list) else []
+    top_cat = _list_field(summ, "top_rejection_reason_categories")
     if top_cat:
         txt = ", ".join(f"{humanize_rejection_reason_category(str((it or {}).get('key') or ''))}:{int((it or {}).get('count') or 0)}" for it in top_cat if isinstance(it, dict))
         if txt.strip():
             st.caption(f"拒单原因分类（汇总，top）：{txt}")
 
-    by_trader = ex.get("by_trader") if isinstance(ex.get("by_trader"), dict) else {}
+    by_trader = _dict_field(ex, "by_trader")
     if by_trader:
         rows: list[dict[str, Any]] = []
         for tt in sorted(by_trader.keys()):
-            info = by_trader.get(tt) if isinstance(by_trader.get(tt), dict) else {}
-            orders = info.get("orders") if isinstance(info.get("orders"), dict) else {}
-            cost = info.get("cost") if isinstance(info.get("cost"), dict) else {}
-            top_reasons = orders.get("top_rejection_reasons") if isinstance(orders.get("top_rejection_reasons"), list) else []
+            info = _dict_field(by_trader, str(tt))
+            orders = _dict_field(info, "orders")
+            cost = _dict_field(info, "cost")
+            top_reasons = _list_field(orders, "top_rejection_reasons")
             top_reason = ""
             if top_reasons and isinstance(top_reasons[0], dict):
                 top_reason = str(top_reasons[0].get("reason") or "")
-            top_cats = orders.get("top_rejection_reason_categories") if isinstance(orders.get("top_rejection_reason_categories"), list) else []
-            top_cat = ""
+            top_cats = _list_field(orders, "top_rejection_reason_categories")
+            top_cat_label = ""
             if top_cats and isinstance(top_cats[0], dict):
-                top_cat = humanize_rejection_reason_category(str(top_cats[0].get("key") or ""))
+                top_cat_label = humanize_rejection_reason_category(str(top_cats[0].get("key") or ""))
             rows.append(
                 {
                     "Trader": tt,
@@ -909,7 +817,7 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
                     "拒单占比": orders.get("rejected_ratio"),
                     "现金不足部分成交": orders.get("cash_constrained_partial_fill"),
                     "主要拒单原因": top_reason,
-                    "主要拒单分类": top_cat,
+                    "主要拒单分类": top_cat_label,
                     "换手率": cost.get("turnover"),
                     "总费用": cost.get("fees_total"),
                     "滑点成本": cost.get("slippage_cost_abs"),
@@ -920,14 +828,12 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
             st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
     calib = (
-        payload.get("execution_sanity_calibration")
-        if isinstance(payload.get("execution_sanity_calibration"), dict)
-        else {}
+        _dict_field(payload, "execution_sanity_calibration")
     )
     if calib:
         st.subheader("阈值校准（只读事实：基于已有离线评估历史）")
-        obs = calib.get("observed") if isinstance(calib.get("observed"), dict) else {}
-        thr = calib.get("thresholds_current") if isinstance(calib.get("thresholds_current"), dict) else {}
+        obs = _dict_field(calib, "observed")
+        thr = _dict_field(calib, "thresholds_current")
         cc1, cc2, cc3 = st.columns(3)
         with cc1:
             st.metric("已观测报告数", str(obs.get("reports_seen") if obs else "-"))
@@ -946,7 +852,7 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
 
 
 def _render_fitness_summary(payload: dict[str, Any]) -> None:
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    summary = _dict_field(payload, "summary")
     if not summary:
         return
 
@@ -959,8 +865,8 @@ def _render_fitness_summary(payload: dict[str, Any]) -> None:
     with c2:
         st.metric("平均评分差(governed-candidate)", _fmt_float(avg_fit))
 
-    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
-    fp = inputs.get("fitness_policy") if isinstance(inputs.get("fitness_policy"), dict) else {}
+    inputs = _dict_field(payload, "inputs")
+    fp = _dict_field(inputs, "fitness_policy")
     if fp:
         st.caption(
             "统一评分策略(fitness_policy，只读快照): "
@@ -1025,7 +931,7 @@ class PromotionReviewPage(ZBasePage):
         item_id = promotion_evidence_item_id(payload)
         st.subheader("摘要（只读）")
         cols = st.columns(3)
-        rec = payload.get("recommendation") if isinstance(payload.get("recommendation"), dict) else {}
+        rec = _dict_field(payload, "recommendation")
         cols[0].metric("晋升建议", _text_or_dash(rec.get("decision")))
         cols[1].metric("晋升状态", _status_text(rec.get("status")))
         cols[2].metric("生成时间（UTC）", _text_or_dash(payload.get("generated_at")))
@@ -1033,8 +939,8 @@ class PromotionReviewPage(ZBasePage):
         if rec.get("reason"):
             st.write(f"建议原因：`{rec.get('reason')}`")
 
-        inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
-        pg = inputs.get("profitability_gate") if isinstance(inputs.get("profitability_gate"), dict) else {}
+        inputs = _dict_field(payload, "inputs")
+        pg = _dict_field(inputs, "profitability_gate")
         if pg:
             st.caption(
                 "赚钱门槛(profitability_gate，只读阈值快照): "
@@ -1042,9 +948,9 @@ class PromotionReviewPage(ZBasePage):
                 f"窗口(horizons)={pg.get('horizons')}, "
                 f"最小收益差(epsilon_ret)={pg.get('epsilon_ret')}"
             )
-        pg_obj = payload.get("profitability_gate") if isinstance(payload.get("profitability_gate"), dict) else {}
+        pg_obj = _dict_field(payload, "profitability_gate")
         if pg_obj:
-            pg_inputs = pg_obj.get("inputs") if isinstance(pg_obj.get("inputs"), dict) else {}
+            pg_inputs = _dict_field(pg_obj, "inputs")
             st.caption(
                 "赚钱门槛(profitability_gate，只读结果): "
                 f"状态(status)={pg_obj.get('status')}，原因(reason)={pg_obj.get('reason')}，"
@@ -1064,7 +970,7 @@ class PromotionReviewPage(ZBasePage):
         if isinstance(team_review, dict) and team_review:
             st.subheader("团队席位反馈（只读验收卡片）")
             st.caption("这块用于辅助晋升/切换复核：最近一轮离线评估对应的团队计划里，哪些 Trader 当天已受限、原因是什么。")
-            rows = team_review.get("trader_feedback_rows") if isinstance(team_review.get("trader_feedback_rows"), list) else []
+            rows = _list_field(team_review, "trader_feedback_rows")
             if rows:
                 st.dataframe(
                     pd.DataFrame([
@@ -1081,7 +987,7 @@ class PromotionReviewPage(ZBasePage):
                     use_container_width=True,
                     hide_index=True,
                 )
-            action_rows = team_review.get("seat_state_action_rows") if isinstance(team_review.get("seat_state_action_rows"), list) else []
+            action_rows = _list_field(team_review, "seat_state_action_rows")
             if action_rows:
                 st.caption("这块补充回答：今天少买/不买，到底是 Trader 自己过滤，还是席位预算/冻结在起作用。")
                 st.dataframe(
@@ -1098,7 +1004,7 @@ class PromotionReviewPage(ZBasePage):
                     use_container_width=True,
                     hide_index=True,
                 )
-            seat_state_rows = team_review.get("seat_state_snapshot_rows") if isinstance(team_review.get("seat_state_snapshot_rows"), list) else []
+            seat_state_rows = _list_field(team_review, "seat_state_snapshot_rows")
             if seat_state_rows:
                 st.caption("这块补充回答：团队批准后，每个席位今天理论上还能动多少、已占用多少资本。")
                 st.dataframe(
@@ -1117,7 +1023,7 @@ class PromotionReviewPage(ZBasePage):
                     use_container_width=True,
                     hide_index=True,
                 )
-            seat_state_action_rows = team_review.get("seat_state_action_rows") if isinstance(team_review.get("seat_state_action_rows"), list) else []
+            seat_state_action_rows = _list_field(team_review, "seat_state_action_rows")
             if seat_state_action_rows:
                 st.write("- Trader 席位动作：" + "；".join([
                     f"{str(r.get('trader') or '')}={str(r.get('headline') or '')}"
@@ -1125,11 +1031,11 @@ class PromotionReviewPage(ZBasePage):
                     for r in seat_state_action_rows[:3]
                     if isinstance(r, dict)
                 ]))
-            action_evidence_rows = team_review.get("seat_state_action_evidence_rows") if isinstance(team_review.get("seat_state_action_evidence_rows"), list) else []
+            action_evidence_rows = _list_field(team_review, "seat_state_action_evidence_rows")
             if action_evidence_rows:
                 st.caption("结构化 held 证据：这能帮助审核时直接看出仓位、目标和预算事实。")
                 st.table(action_evidence_rows[:6])
-            comparison_rows = team_review.get("seat_state_action_comparison_rows") if isinstance(team_review.get("seat_state_action_comparison_rows"), list) else []
+            comparison_rows = _list_field(team_review, "seat_state_action_comparison_rows")
             comparison_summary_line = str(team_review.get("seat_state_action_comparison_summary_line") or "").strip()
             alert_summary_line = str(team_review.get("seat_state_action_alert_summary_line") or "").strip()
             if comparison_rows:
@@ -1142,13 +1048,13 @@ class PromotionReviewPage(ZBasePage):
             held_add_summary_line = str(team_review.get("held_add_summary_line") or "").strip()
             if held_add_summary_line:
                 st.write("- 加仓动作摘要：" + held_add_summary_line)
-            phase25_readout = team_review.get("phase25_verify_readout") if isinstance(team_review.get("phase25_verify_readout"), dict) else {}
+            phase25_readout = _dict_field(team_review, "phase25_verify_readout")
             if phase25_readout:
                 st.write("- 学习/赚钱验收：" + str(phase25_readout.get("headline") or ""))
                 phase25_summary_line = str(phase25_readout.get("summary_line") or "").strip()
                 if phase25_summary_line:
                     st.caption("验收摘要：" + phase25_summary_line)
-                phase25_rows = phase25_readout.get("rows") if isinstance(phase25_readout.get("rows"), list) else []
+                phase25_rows = _list_field(phase25_readout, "rows")
                 if phase25_rows:
                     st.write("- Trader 赚钱验证：" + "；".join([
                         f"{str(r.get('trader') or '')}={str(r.get('headline') or '')}"
@@ -1158,7 +1064,7 @@ class PromotionReviewPage(ZBasePage):
             evidence_status_line = str(team_review.get("evidence_status_line") or "").strip()
             if evidence_status_line:
                 st.caption("证据来源：" + evidence_status_line)
-            order_policy_scope_summary = team_review.get("order_policy_scope_summary") if isinstance(team_review.get("order_policy_scope_summary"), dict) else {}
+            order_policy_scope_summary = _dict_field(team_review, "order_policy_scope_summary")
             if order_policy_scope_summary:
                 st.caption("这块补充回答：今天下单到底主要是席位自主，还是被全局护栏/覆盖改过。")
                 bits = [
@@ -1170,26 +1076,18 @@ class PromotionReviewPage(ZBasePage):
                 st.write("- 订单动作归因：" + "；".join(bits))
                 override_summary_line = str(order_policy_scope_summary.get("override_reason_summary_line") or "").strip()
                 if not override_summary_line:
-                    override_counts_human = (
-                        order_policy_scope_summary.get("override_reason_counts_human")
-                        if isinstance(order_policy_scope_summary.get("override_reason_counts_human"), dict)
-                        else {}
-                    )
+                    override_counts_human = _dict_field(order_policy_scope_summary, "override_reason_counts_human")
                     override_counts = (
                         override_counts_human
                         if override_counts_human
-                        else (
-                            order_policy_scope_summary.get("override_reason_counts")
-                            if isinstance(order_policy_scope_summary.get("override_reason_counts"), dict)
-                            else {}
-                        )
+                        else _dict_field(order_policy_scope_summary, "override_reason_counts")
                     )
                     if override_counts:
                         ordered = sorted(override_counts.items(), key=lambda kv: (-int(kv[1] or 0), str(kv[0] or "")))
                         override_summary_line = "；".join([f"{str(k)}={int(v or 0)}" for k, v in ordered[:3]])
                 if override_summary_line:
                     st.caption("全局覆盖主因：" + override_summary_line)
-            explicit_sell_summary = team_review.get("explicit_sell_summary") if isinstance(team_review.get("explicit_sell_summary"), dict) else {}
+            explicit_sell_summary = _dict_field(team_review, "explicit_sell_summary")
             if explicit_sell_summary:
                 st.caption("这块补充回答：最近一轮团队计划里，显式清仓有没有真正落成卖单。")
                 bits = [
@@ -1209,7 +1107,7 @@ class PromotionReviewPage(ZBasePage):
                     st.caption("卖出执行摘要：" + reason_human)
                 elif reason_code:
                     st.caption("卖出执行摘要：" + reason_code)
-            reduce_summary = team_review.get("reduce_summary") if isinstance(team_review.get("reduce_summary"), dict) else {}
+            reduce_summary = _dict_field(team_review, "reduce_summary")
             if reduce_summary:
                 st.caption("这块补充回答：最近一轮团队计划里，减仓建议有没有真正落成卖单。")
                 bits = [
@@ -1219,7 +1117,7 @@ class PromotionReviewPage(ZBasePage):
                 missing_count = int(reduce_summary.get('missing_reduce_order_count') or 0)
                 if missing_count > 0:
                     bits.append(f"未落减仓卖单 {missing_count} 条")
-                preview_rows = reduce_summary.get('target_positions_preview') if isinstance(reduce_summary.get('target_positions_preview'), list) else []
+                preview_rows = _list_field(reduce_summary, "target_positions_preview")
                 preview_bits = []
                 for row in preview_rows[:2]:
                     if not isinstance(row, dict):
@@ -1240,7 +1138,7 @@ class PromotionReviewPage(ZBasePage):
                     st.caption("减仓执行摘要：" + reason_human)
                 elif reason_code:
                     st.caption("减仓执行摘要：" + reason_code)
-            learned_fields_verify_readout = team_review.get("learned_fields_verify_readout") if isinstance(team_review.get("learned_fields_verify_readout"), dict) else {}
+            learned_fields_verify_readout = _dict_field(team_review, "learned_fields_verify_readout")
             if learned_fields_verify_readout:
                 st.caption("这块补充回答：卖出影子快照没出现 sell 时，是否只是 snapshot 口径偏保守。")
                 headline = str(learned_fields_verify_readout.get("headline") or "").strip()
@@ -1361,12 +1259,12 @@ class PromotionReviewPage(ZBasePage):
                 st.caption(str(display_blocks.get("source_caption") or ""))
 
         st.subheader("Paper lane 自动演进回执（只读）")
-        pae = _read_json(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {}
+        paper_receipt = _read_json(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {}
         c5 = st.columns(1)[0]
         with c5:
-            st.metric("Paper 自动进化状态", _status_text(pae.get("status")))
-            if pae.get("window_end"):
-                st.caption(f"窗口终点：`{pae.get('window_end')}`")
+            st.metric("Paper 自动进化状态", _status_text(paper_receipt.get("status")))
+            if paper_receipt.get("window_end"):
+                st.caption(f"窗口终点：`{paper_receipt.get('window_end')}`")
 
         with st.expander("查看 Paper 回执全文（只读）", expanded=False):
             st.write(
@@ -1374,8 +1272,8 @@ class PromotionReviewPage(ZBasePage):
                     "paper_auto_evolution_last": str(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json"),
                 }
             )
-            if pae:
-                st.json(pae)
+            if paper_receipt:
+                st.json(paper_receipt)
 
         st.subheader("证据正文（只读 JSON）")
         st.json(payload)
@@ -1407,11 +1305,11 @@ class PromotionReviewPage(ZBasePage):
         # Paper lane: TradingPolicy 自动进化需要独立 ack（强流程）。
         st.divider()
         st.subheader("Paper 自动进化（TradingPolicy）审核")
-        pae = _read_json(PAPER_AUTO_EVOLUTION_LAST)
-        if isinstance(pae, dict) and pae:
-            status_pae = str(pae.get("status") or "").strip().lower() or "unknown"
-            decision_pae = pae.get("decision") if isinstance(pae.get("decision"), dict) else {}
-            window_end = str(pae.get("window_end") or "").strip()
+        paper_ack_payload = _read_json(PAPER_AUTO_EVOLUTION_LAST)
+        if isinstance(paper_ack_payload, dict) and paper_ack_payload:
+            status_pae = str(paper_ack_payload.get("status") or "").strip().lower() or "unknown"
+            decision_pae = _dict_field(paper_ack_payload, "decision")
+            window_end = str(paper_ack_payload.get("window_end") or "").strip()
             if status_pae == "pending_review" and str(decision_pae.get("reason") or "") == "awaiting_manual_ack":
                 pae_item_id = paper_auto_evolution_item_id(window_end=window_end)
                 acked_pae = bool(is_acknowledged(item_id=pae_item_id))

@@ -11,7 +11,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex, cast
 
 import pandas as pd
 
@@ -28,9 +28,12 @@ def _extract_paper_feedback_summary() -> dict[str, Any]:
     if not isinstance(obj, dict) or not obj:
         return {"status": "missing", "path": str(PAPER_FEEDBACK_LAST).replace("\\", "/")}
 
-    paper = obj.get("paper") if isinstance(obj.get("paper"), dict) else {}
-    summ = obj.get("summary") if isinstance(obj.get("summary"), dict) else {}
-    mb = obj.get("metrics_basic") if isinstance(obj.get("metrics_basic"), dict) else {}
+    paper_raw = obj.get("paper")
+    summ_raw = obj.get("summary")
+    mb_raw = obj.get("metrics_basic")
+    paper: dict[str, Any] = paper_raw if isinstance(paper_raw, dict) else {}
+    summ: dict[str, Any] = summ_raw if isinstance(summ_raw, dict) else {}
+    mb: dict[str, Any] = mb_raw if isinstance(mb_raw, dict) else {}
 
     return {
         "status": str(obj.get("status") or "unknown"),
@@ -58,8 +61,13 @@ def _now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-def _safe_float(value: object, default: float = 0.0) -> float:
+def _safe_float(
+    value: str | bytes | bytearray | SupportsFloat | SupportsIndex | None,
+    default: float = 0.0,
+) -> float:
     """将输入稳健收敛为 float，异常值回退到默认值。"""
+    if value is None:
+        return float(default)
     try:
         parsed = float(value)
     except (TypeError, ValueError):
@@ -187,7 +195,7 @@ class EvolutionMonitorService:
             return pd.DataFrame()
 
         if trader_types:
-            allowed = {_normalize_trader_type(t) for t in trader_types}
+            allowed = {normalize_trader_type(t) for t in trader_types}
             df = df[df["trader_type"].astype(str).str.lower().isin(allowed)]
 
         try:
@@ -349,9 +357,10 @@ class EvolutionMonitorService:
         path = Path(self._cfg.history_path)
         path.parent.mkdir(parents=True, exist_ok=True)
 
+        updated_at = _now_iso()
         payload = {
             "schema_version": int(self._cfg.schema_version),
-            "updated_at": _now_iso(),
+            "updated_at": updated_at,
             "current_generation": int(self.current_generation),
             "performance_archive": {
                 tt: {str(gen): list(records) for gen, records in (gen_map or {}).items()}
@@ -359,7 +368,7 @@ class EvolutionMonitorService:
             },
         }
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        self._last_persist_at = payload["updated_at"]
+        self._last_persist_at = updated_at
 
     def _load_from_disk(self) -> None:
         path = Path(self._cfg.history_path)
@@ -390,7 +399,7 @@ class EvolutionMonitorService:
                     continue
                 if not isinstance(recs, list):
                     continue
-                out_gen_map[gen] = [dict(r) for r in recs if isinstance(r, dict)]
+                out_gen_map[gen] = [dict(cast(dict[str, Any], r)) for r in recs if isinstance(r, dict)]
                 if gen > current_gen:
                     current_gen = gen
             if out_gen_map:

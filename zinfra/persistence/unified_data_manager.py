@@ -7,6 +7,7 @@
 """
 
 from datetime import datetime
+from typing import Protocol, cast
 
 import pandas as pd
 
@@ -28,6 +29,26 @@ def _normalize_date_arg(value: str | datetime | None) -> str | None:
     return value
 
 
+class _StockLoaderLike(Protocol):
+    def load_stock_data(
+        self,
+        *,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> object: ...
+
+
+class _IndexLoaderLike(Protocol):
+    def load_index_data(
+        self,
+        *,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> object: ...
+
+
 class StockDataLoader:
     """兼容性加载器（测试 patch 点）：统一股票数据加载入口。
 
@@ -43,7 +64,8 @@ class StockDataLoader:
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> object:
-        return self._data_loader.load_stock_data(
+        loader = cast(_StockLoaderLike, self._data_loader)
+        return loader.load_stock_data(
             symbol=symbol, start_date=start_date, end_date=end_date
         )
 
@@ -60,7 +82,8 @@ class IndexDataLoader:
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> object:
-        return self._data_loader.load_index_data(
+        loader = cast(_IndexLoaderLike, self._data_loader)
+        return loader.load_index_data(
             symbol=symbol, start_date=start_date, end_date=end_date
         )
 

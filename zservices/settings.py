@@ -50,15 +50,20 @@ class _SettingsHolder:
 _SETTINGS_HOLDER = _SettingsHolder()
 
 
+def _config_dict_or_empty(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
 def _load_settings() -> UnifiedSettings:
     """从 ConfigManager 加载并校验配置, 返回 UnifiedSettings 实例.
     - 保持当前单一事实来源（SSOT）为 ConfigManager
     - 如果校验失败, 记录错误并回退到透传字典（尽量避免中断运行）
     """
-    cfg_dict = unified_config_manager.get_config()
+    raw_config = unified_config_manager.get_config()
+    cfg_dict = _config_dict_or_empty(raw_config)
 
     # 处理cfg_dict为None的情况
-    if cfg_dict is None:
+    if raw_config is None:
         _logger.warning("配置加载失败, 使用默认配置")
         cfg_dict = {
             "log_level": "INFO",

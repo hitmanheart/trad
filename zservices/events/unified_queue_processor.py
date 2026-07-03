@@ -25,7 +25,7 @@ from zinfra.logging import get_logger
 
 from .event_queue import EventQueue
 from .event_types import EventType
-from .events import DataSaveEvent
+from .events import DataSaveEvent, Event
 
 QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -37,6 +37,7 @@ QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS = (
 )
 
 logger = get_logger(__name__)
+EventProcessor = Callable[[list[Event], str | None], None]
 
 
 @dataclass
@@ -122,9 +123,9 @@ class UnifiedQueueProcessor:
         }
 
         # Registered processors: event_type -> callable
-        self._processors: dict[EventType, Callable] = {}
+        self._processors: dict[EventType, EventProcessor] = {}
 
-    def register_processor(self, event_type: EventType, processor: Callable) -> None:
+    def register_processor(self, event_type: EventType, processor: EventProcessor) -> None:
         """Register an event processor for a given event type."""
         self._processors[event_type] = processor
 
@@ -165,6 +166,8 @@ class UnifiedQueueProcessor:
 
             # Only special-handle DataSaveEvent; others go to the normal queue
             if not isinstance(event, DataSaveEvent):
+                if not isinstance(event, Event):
+                    return False
                 self.event_queue.put(event)
                 return True
 
@@ -218,7 +221,7 @@ class UnifiedQueueProcessor:
         except (OSError, TypeError, ValueError):
             return None
 
-    def _schedule_batch_processing(self):
+    def _schedule_batch_processing(self) -> None:
         """Schedule batch processing."""
         if self._batch_timer:
             self._batch_timer.cancel()
@@ -236,7 +239,7 @@ class UnifiedQueueProcessor:
             self._batch_timer = threading.Timer(self.debounce_seconds, self._process_batch)
             self._batch_timer.start()
 
-    def _process_batch(self):
+    def _process_batch(self) -> None:
         """Process the current batch."""
         with self._lock:
             if not self._pending_tasks:
@@ -266,7 +269,7 @@ class UnifiedQueueProcessor:
 
         try:
             # Execute the batch
-            self._execute_batch(current_batch, wal_entry["batch_id"])
+            self._execute_batch(current_batch, str(wal_entry["batch_id"]))
 
             # Update processed fingerprint set and stats
             with self._lock:
@@ -277,7 +280,7 @@ class UnifiedQueueProcessor:
                 self._stats["files_processed"] += len(current_batch)
 
             # Clear WAL entry
-            self._clear_wal_entry(wal_entry["batch_id"])
+            self._clear_wal_entry(str(wal_entry["batch_id"]))
 
         except QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS as e:
             # Record error
@@ -286,12 +289,13 @@ class UnifiedQueueProcessor:
 
             logger.exception("Batch processing failed: %s", e)
 
-    def _execute_batch(self, batch: dict[str, ProcessingTask], batch_id: str):
+    def _execute_batch(self, batch: dict[str, ProcessingTask], batch_id: str) -> None:
         """Execute batch tasks."""
         # Group events by type
-        events_by_type = defaultdict(list)
+        events_by_type: defaultdict[EventType, list[Event]] = defaultdict(list)
         for task in batch.values():
-            events_by_type[task.event.type].append(task.event)
+            if isinstance(task.event, Event):
+                events_by_type[task.event.type].append(task.event)
 
         # Call corresponding processors
         for event_type, events in events_by_type.items():
@@ -299,7 +303,7 @@ class UnifiedQueueProcessor:
                 processor = self._processors[event_type]
                 processor(events, batch_id)
 
-    def _write_wal_entry(self, entry: dict[str, Any]):
+    def _write_wal_entry(self, entry: dict[str, Any]) -> None:
         """Write WAL entry."""
         try:
             os.makedirs(os.path.dirname(self.wal_file_path), exist_ok=True)
@@ -308,7 +312,7 @@ class UnifiedQueueProcessor:
         except (OSError, TypeError, ValueError) as e:
             logger.exception("WAL write failed: %s", e)
 
-    def _clear_wal_entry(self, batch_id: str):
+    def _clear_wal_entry(self, batch_id: str) -> None:
         """Clear completed WAL entry."""
         try:
             if not os.path.exists(self.wal_file_path):
@@ -329,12 +333,12 @@ class UnifiedQueueProcessor:
         except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             logger.exception("WAL clear failed: %s", e)
 
-    def _recover_from_wal(self):
+    def _recover_from_wal(self) -> int:
         """Recover unfinished tasks from WAL."""
         recovered_count = 0
         try:
             if not os.path.exists(self.wal_file_path):
-                return
+                return 0
 
             with open(self.wal_file_path, encoding="utf-8") as f:
                 lines = f.readlines()
@@ -343,13 +347,16 @@ class UnifiedQueueProcessor:
             for line in lines:
                 if line.strip():
                     try:
-                        entry = json.loads(line)
-                        batch_id = entry.get("batch_id")
-                        tasks_data = entry.get("tasks", [])
+                        raw_entry = json.loads(line)
+                        entry = dict(raw_entry) if isinstance(raw_entry, dict) else {}
+                        batch_id = str(entry.get("batch_id") or "")
+                        raw_tasks_data = entry.get("tasks")
+                        tasks_data = list(raw_tasks_data) if isinstance(raw_tasks_data, list) else []
 
                         # Rebuild event objects
-                        recovered_events: list[Any] = []
-                        for t in tasks_data:
+                        recovered_events: list[Event] = []
+                        for raw_task in tasks_data:
+                            t = dict(raw_task) if isinstance(raw_task, dict) else {}
                             etype_value = t.get("event_type")
                             try:
                                 event_type = EventType(etype_value)
@@ -358,9 +365,13 @@ class UnifiedQueueProcessor:
 
                             if event_type == EventType.DATA_SAVE:
                                 event = DataSaveEvent(
-                                    file_path=t.get("file_path"),
-                                    data_type=t.get("data_type"),
-                                    metadata=t.get("metadata", {}),
+                                    file_path=str(t.get("file_path") or ""),
+                                    data_type=str(t.get("data_type") or ""),
+                                    metadata=(
+                                        dict(metadata)
+                                        if isinstance((metadata := t.get("metadata")), dict)
+                                        else {}
+                                    ),
                                 )
                                 recovered_events.append(event)
 
@@ -393,7 +404,7 @@ class UnifiedQueueProcessor:
 
         return recovered_count
 
-    def _worker_loop(self):
+    def _worker_loop(self) -> None:
         """Worker thread main loop."""
         while self._running:
             try:

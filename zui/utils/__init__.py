@@ -32,10 +32,12 @@ def _resolve_refresh_manager_getter(
 try:
     # 尽量使用真实的统一刷新管理器（契约优先）
     from zinfra.web_performance.smart_refresh_engine import (
-        unified_refresh_manager as _imported_refresh_module,
+        unified_refresh_manager as _runtime_refresh_module,
     )
 except ImportError:
-    _imported_refresh_module = None
+    _imported_refresh_module: ModuleType | None = None
+else:
+    _imported_refresh_module = _runtime_refresh_module
 
 get_refresh_manager = _resolve_refresh_manager_getter(_imported_refresh_module)
 

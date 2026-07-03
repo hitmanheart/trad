@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import numbers
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -219,6 +220,17 @@ def _clip_unit_series(values: pd.Series) -> pd.Series:
     return pd.to_numeric(values, errors="coerce").clip(lower=0.0, upper=1.0)
 
 
+def _float_or_nan(value: object) -> float:
+    if isinstance(value, (str, bytes, bytearray, numbers.Real)):
+        raw_value = value
+    else:
+        return float("nan")
+    try:
+        return float(raw_value)
+    except (TypeError, ValueError, OverflowError):
+        return float("nan")
+
+
 def _empty_behavior_feature_payload() -> dict[str, float]:
     return {col: float("nan") for col in STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS}
 
@@ -327,7 +339,7 @@ def _compute_symbol_behavior(
     skew = 0.0
     if len(ret20) >= 3:
         try:
-            skew_raw = float(ret20.skew())
+            skew_raw = _float_or_nan(ret20.skew())
             skew = 0.0 if not np.isfinite(skew_raw) else float(skew_raw)
         except (TypeError, ValueError, OverflowError):
             skew = 0.0
@@ -409,7 +421,7 @@ def build_stock_behavior_frame_for_date(
     close_wide = close_panel.pivot_table(index="trade_date", columns="symbol", values="close", aggfunc="last").sort_index()
     stock_return_20d_wide = close_wide.pct_change(20)
     market_return_20d_by_date = {
-        pd.Timestamp(idx).normalize(): float(value)
+        pd.Timestamp(str(idx)).normalize(): float(value)
         for idx, value in stock_return_20d_wide.mean(axis=1, skipna=True).dropna().items()
         if np.isfinite(float(value))
     }

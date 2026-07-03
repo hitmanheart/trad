@@ -7,6 +7,7 @@ import logging
 import re
 import subprocess
 from collections import defaultdict
+from collections.abc import MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -45,7 +46,7 @@ class CommitAnalysis:
 class CommitAnalyzer:
     """提交分析器"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化分析器"""
         self.logger = logging.getLogger(__name__)
 
@@ -103,7 +104,7 @@ class CommitAnalyzer:
 
     def _analyze_files(self) -> list[FileAnalysis]:
         """分析文件变更"""
-        analyses = []
+        analyses: list[FileAnalysis] = []
 
         try:
             # 获取文件状态
@@ -306,7 +307,7 @@ class CommitAnalyzer:
 
     def _suggest_commit_type(self, file_analyses: list[FileAnalysis]) -> str:
         """建议提交类型"""
-        type_scores = defaultdict(int)
+        type_scores: MutableMapping[str, int] = defaultdict(int)
 
         for file_analysis in file_analyses:
             path_lower = file_analysis.path.lower()

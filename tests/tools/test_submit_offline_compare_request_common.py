@@ -7,8 +7,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Protocol, cast
 
 from tools.submit_offline_compare_request_common import submit_offline_compare_request
+
+
+class _CapturedPaths(Protocol):
+    base_dir: Path
 
 
 def test_submit_offline_compare_request_forwards_payload_and_base_dir(monkeypatch) -> None:
@@ -31,4 +36,5 @@ def test_submit_offline_compare_request_forwards_payload_and_base_dir(monkeypatc
     assert captured["request_type"] == "phase0_offline_compare"
     assert captured["payload"] == {"window_end": "2026-06-18"}
     assert captured["source"] == "cli:test"
-    assert captured["paths"].base_dir == Path("runtime_data/task_requests")
+    paths = cast(_CapturedPaths, captured["paths"])
+    assert paths.base_dir == Path("runtime_data/task_requests")

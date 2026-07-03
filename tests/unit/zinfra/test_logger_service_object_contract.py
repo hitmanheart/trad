@@ -50,9 +50,9 @@ def test_logger_service_merges_context_into_extra_fields() -> None:
     service.info("trade context", symbol="SPY")
 
     record = handler.records[-1]
-    assert record.strategy == "stable"
-    assert record.score == 0.7
-    assert record.symbol == "SPY"
+    assert record.__dict__["strategy"] == "stable"
+    assert record.__dict__["score"] == 0.7
+    assert record.__dict__["symbol"] == "SPY"
 
 
 def test_logger_service_keeps_exception_extra_fields() -> None:
@@ -62,7 +62,7 @@ def test_logger_service_keeps_exception_extra_fields() -> None:
     service.error("failed", exception=error, stage="load")
 
     record = handler.records[-1]
-    assert record.stage == "load"
-    assert record.exception == "broken"
-    assert record.exception_type == "RuntimeError"
+    assert record.__dict__["stage"] == "load"
+    assert record.__dict__["exception"] == "broken"
+    assert record.__dict__["exception_type"] == "RuntimeError"
     assert record.exc_info is not None

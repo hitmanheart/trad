@@ -81,7 +81,9 @@ def test_preprocess_data_keeps_default_transform_behavior() -> None:
     assert out.index.name == "date"
     assert pd.isna(out["close"].iloc[0])
     assert out["close"].iloc[1] == 2.0
-    harness.logger.error.assert_not_called()
+    logger = harness.logger
+    assert isinstance(logger, Mock)
+    logger.error.assert_not_called()
 
 
 def test_preprocess_data_keeps_none_passthrough() -> None:

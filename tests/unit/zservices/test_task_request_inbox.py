@@ -26,12 +26,14 @@ class _FakeScheduler:
 
     def create_task(
         self,
-        task_type: object,
+        task_type: DataUpdateTaskType,
         *,
-        priority: object,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        depends_on: list[str] | None = None,
         metadata: dict[str, Any] | None = None,
-        **_: object,
+        **kwargs: Any,
     ) -> str:
+        _ = (depends_on, kwargs)
         tid = f"task_{len(self.created) + 1}"
         self.created.append((task_type, priority, dict(metadata or {})))
         return tid

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import inspect
+from typing import Any, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -25,6 +26,18 @@ def _build_price_df(close_values: list[float]) -> pd.DataFrame:
             "volume": [1_000_000] * len(close_values),
         }
     )
+
+
+class _PredictTraderRlTargetRowsKwargs(TypedDict):
+    trader_type: str
+    as_of_date: str
+    ranked_symbols: list[str]
+    effective_scores: dict[str, float]
+    selection_scores_raw: dict[str, float]
+    symbol_to_df: dict[str, pd.DataFrame]
+    portfolio_context: dict[str, Any] | None
+    owned_symbol_positions: dict[str, dict[str, Any]] | None
+    registry_path: str
 
 
 def test_rl_serving_formal_entry_signature_excludes_final_decision_fields() -> None:
@@ -1221,10 +1234,11 @@ def test_effective_scores_rank_based_candidate_scores_empty_input_returns_empty_
     from zservices.training import rl_serving_runtime as mod
 
     scores = mod.derive_effective_scores_rank_based_candidate_scores(
-        ranked_symbols=["", "  ", None],
+        ranked_symbols=["", "  "],
     )
 
     assert scores == {}
+    assert mod.derive_effective_scores_rank_based_candidate_scores(ranked_symbols=None) == {}
 
 
 def test_ranked_symbols_shadow_summary_uses_deterministic_shadow_order(monkeypatch) -> None:
@@ -1653,7 +1667,9 @@ def test_predict_trader_rl_target_rows_attaches_distribution_risk_candidate_feat
     )
 
     assert str(called.get("runtime_root") or "") == "runtime_data"
-    assert list((called.get("symbol_to_df") or {}).keys()) == ["AAA.SZ"]
+    called_symbol_to_df = called.get("symbol_to_df")
+    assert isinstance(called_symbol_to_df, dict)
+    assert list(called_symbol_to_df.keys()) == ["AAA.SZ"]
 
 
 def test_build_runtime_env_observation_uses_seat_native_market_state_full_vector() -> None:
@@ -1739,7 +1755,9 @@ def test_build_runtime_env_observation_uses_seat_native_market_state_full_vector
         source="seat_portfolio_env_live_state",
     )
 
-    assert helper_obs.shape == tuple(helper_env.observation_space.shape)
+    helper_observation_shape = helper_env.observation_space.shape
+    assert helper_observation_shape is not None
+    assert helper_obs.shape == tuple(helper_observation_shape)
     np.testing.assert_allclose(helper_obs[: len(helper_market_state)], helper_market_state, rtol=1e-6, atol=1e-6)
 
 
@@ -1924,8 +1942,12 @@ def test_training_and_serving_seat_env_snapshots_match_for_same_empty_seat_world
     )
 
     assert serving_obs.shape == training_obs.shape
-    assert tuple(training_env.observation_space.shape) == tuple(training_obs.shape)
-    assert tuple(serving_env.observation_space.shape) == tuple(serving_obs.shape)
+    training_observation_shape = training_env.observation_space.shape
+    serving_observation_shape = serving_env.observation_space.shape
+    assert training_observation_shape is not None
+    assert serving_observation_shape is not None
+    assert tuple(training_observation_shape) == tuple(training_obs.shape)
+    assert tuple(serving_observation_shape) == tuple(serving_obs.shape)
     assert str(live_state.get("status") or "") == "ready"
     assert live_state.get("positions") == {"AAA.SZ": 0.0, "BBB.SZ": 0.0}
     assert live_state.get("avg_costs") == {"AAA.SZ": 0.0, "BBB.SZ": 0.0}
@@ -2281,7 +2303,7 @@ def test_rl_serving_runtime_opportunistic_research_candidate_a_can_override_hold
 
     monkeypatch.setattr(behavior_mod, "StockBehaviorProvider", _Provider)
 
-    kwargs = {
+    kwargs: _PredictTraderRlTargetRowsKwargs = {
         "trader_type": "opportunistic",
         "as_of_date": "2026-04-03",
         "ranked_symbols": ["AAA.SZ"],

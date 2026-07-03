@@ -13,11 +13,50 @@ import os
 import uuid
 from collections import deque
 from dataclasses import fields
-from typing import Any
+from typing import Any, Protocol
 
 from .runner import enqueue_task
 from .state_store import DataUpdateTask
 from .task_defs import _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS, DataUpdateTaskType, TaskPriority
+
+TaskQueueMap = dict[TaskPriority, deque[DataUpdateTask]]
+TaskMap = dict[str, DataUpdateTask]
+
+
+class _LoggerLike(Protocol):
+    def info(self, msg: str, *args: object, **kwargs: object) -> object: ...
+
+    def warning(self, msg: str, *args: object, **kwargs: object) -> object: ...
+
+    def error(self, msg: str, *args: object, **kwargs: object) -> object: ...
+
+
+class _SchedulerConfigLike(Protocol):
+    history_dir: str
+    history_retention_days: int
+
+
+class _LockLike(Protocol):
+    def __enter__(self) -> object: ...
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: object,
+    ) -> object: ...
+
+
+class _SchedulerTaskStateHost(Protocol):
+    logger: _LoggerLike
+    lock: _LockLike
+    config: _SchedulerConfigLike
+    task_queues: TaskQueueMap
+    running_tasks: TaskMap
+    completed_tasks: TaskMap
+    pending_workflow_tasks: TaskMap
+    scheduler_boot_id: str
+    scheduler_started_at_utc: str
 
 
 class SchedulerTaskStateService:
@@ -28,10 +67,10 @@ class SchedulerTaskStateService:
     - 这样 runner、helper、测试可以继续按旧入口消费，不要求本轮一起大改。
     """
 
-    def __init__(self, *, host: object) -> None:
+    def __init__(self, *, host: _SchedulerTaskStateHost) -> None:
         self._host = host
 
-    def build_initial_state(self) -> dict[str, Any]:
+    def build_initial_state(self) -> dict[str, object]:
         return {
             "task_queues": {
                 TaskPriority.EMERGENCY: deque(),
@@ -47,14 +86,20 @@ class SchedulerTaskStateService:
     def initialize_state(self) -> None:
         host = self._host
         state = self.build_initial_state()
-        host.task_queues = state["task_queues"]
-        host.running_tasks = state["running_tasks"]
-        host.completed_tasks = state["completed_tasks"]
-        host.pending_workflow_tasks = state["pending_workflow_tasks"]
+        task_queues = state["task_queues"]
+        running_tasks = state["running_tasks"]
+        completed_tasks = state["completed_tasks"]
+        pending_workflow_tasks = state["pending_workflow_tasks"]
+        host.task_queues = task_queues if isinstance(task_queues, dict) else {}
+        host.running_tasks = running_tasks if isinstance(running_tasks, dict) else {}
+        host.completed_tasks = completed_tasks if isinstance(completed_tasks, dict) else {}
+        host.pending_workflow_tasks = (
+            pending_workflow_tasks if isinstance(pending_workflow_tasks, dict) else {}
+        )
 
-    def ensure_pending_workflow_tasks(self) -> dict[str, DataUpdateTask]:
+    def ensure_pending_workflow_tasks(self) -> TaskMap:
         host = self._host
-        pending = getattr(host, "pending_workflow_tasks", None)
+        pending = host.pending_workflow_tasks
         if not isinstance(pending, dict):
             pending = {}
             host.pending_workflow_tasks = pending

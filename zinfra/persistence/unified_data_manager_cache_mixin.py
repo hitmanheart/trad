@@ -13,6 +13,7 @@
 4. 数据预处理和验证
 """
 
+import logging
 import os
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -36,9 +37,18 @@ class UnifiedDataManagerCacheMixin:
         cache: ICacheManager
         cache_metadata: dict[str, dict[str, object]]
         cache_dir: str
-        logger: object
+        logger: logging.Logger
 
         def get_config_value(self, key: str, default: object = None) -> object: ...
+
+    @staticmethod
+    def _metadata_number(metadata: dict[str, object], key: str, default: float = 0.0) -> float:
+        value = metadata.get(key, default)
+        if isinstance(value, bool):
+            return float(default)
+        if isinstance(value, (int, float)):
+            return float(value)
+        return float(default)
 
     def _get_cache(self, key: str) -> object | None:
         """获取缓存数据"""
@@ -84,12 +94,12 @@ class UnifiedDataManagerCacheMixin:
         if isinstance(self.get_config_value("max_cache_size", None), (int, float)):
             self._check_cache_size()
 
-    def _is_cache_valid(self, metadata: dict) -> bool:
+    def _is_cache_valid(self, metadata: dict[str, object]) -> bool:
         """检查缓存是否有效"""
         if not metadata:
             return False
 
-        cache_time = metadata.get("timestamp", 0)
+        cache_time = self._metadata_number(metadata, "timestamp")
         current_time = datetime.now().timestamp()
         ttl_seconds = self._get_cache_ttl_seconds()
         return ttl_seconds > 0 and (current_time - cache_time) < ttl_seconds
@@ -100,11 +110,52 @@ class UnifiedDataManagerCacheMixin:
         if isinstance(ttl, (int, float)) and ttl > 0:
             return float(ttl)
         expiry_days = self.get_config_value("cache_expiry_days", 7)
-        try:
-            days = float(expiry_days)
-            return days * 24 * 3600 if days > 0 else 0
-        except (TypeError, ValueError):
-            return 0
+        if isinstance(expiry_days, (int, float, str)):
+            try:
+                days = float(expiry_days)
+                return days * 24 * 3600 if days > 0 else 0
+            except ValueError:
+                return 0
+        return 0
+
+    @staticmethod
+    def _config_positive_float(value: object, default: float) -> float:
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, (int, float)) and value > 0:
+            return float(value)
+        return default
+
+    @classmethod
+    def _coerce_cache_metadata(cls, loaded: object) -> dict[str, dict[str, object]]:
+        if not isinstance(loaded, dict):
+            raise ValueError("缓存元数据格式错误")
+
+        narrowed: dict[str, dict[str, object]] = {}
+        for raw_key, raw_metadata in loaded.items():
+            if not isinstance(raw_key, str) or not isinstance(raw_metadata, dict):
+                continue
+            metadata: dict[str, object] = {}
+            for meta_key, meta_value in raw_metadata.items():
+                if isinstance(meta_key, str):
+                    metadata[meta_key] = meta_value
+            narrowed[raw_key] = metadata
+        return narrowed
+
+    @staticmethod
+    def _metadata_total_size_mb(cache_metadata: dict[str, dict[str, object]]) -> float:
+        total_bytes = sum(
+            UnifiedDataManagerCacheMixin._metadata_number(meta, "size")
+            for meta in cache_metadata.values()
+        )
+        return total_bytes / (1024 * 1024)
+
+    @staticmethod
+    def _metadata_timestamp(cache_metadata: dict[str, dict[str, object]], key: str) -> float:
+        return UnifiedDataManagerCacheMixin._metadata_number(
+            cache_metadata.get(key, {}),
+            "timestamp",
+        )
 
     def _check_cache_size(self) -> None:
         """检查并清理缓存大小"""
@@ -116,7 +167,7 @@ class UnifiedDataManagerCacheMixin:
                 if self.cache_metadata:
                     oldest_key = sorted(
                         self.cache_metadata.keys(),
-                        key=lambda k: self.cache_metadata[k].get("timestamp", 0),
+                        key=lambda k: self._metadata_timestamp(self.cache_metadata, k),
                     )[0]
                     self.cache.delete(oldest_key)
                     if oldest_key in self.cache_metadata:
@@ -126,15 +177,14 @@ class UnifiedDataManagerCacheMixin:
             return
 
         max_size_mb = self.get_config_value("max_cache_size_mb", 1000)
-        current_size_mb = sum(meta.get("size", 0) for meta in self.cache_metadata.values()) / (
-            1024 * 1024
-        )
+        max_size_mb_float = self._config_positive_float(max_size_mb, 1000.0)
+        current_size_mb = self._metadata_total_size_mb(self.cache_metadata)
 
-        if current_size_mb > max_size_mb:
+        if current_size_mb > max_size_mb_float:
             # 按时间戳排序，删除最旧的缓存
             sorted_keys = sorted(
                 self.cache_metadata.keys(),
-                key=lambda k: self.cache_metadata[k].get("timestamp", 0),
+                key=lambda k: self._metadata_timestamp(self.cache_metadata, k),
             )
 
             # 删除一半的缓存
@@ -170,11 +220,9 @@ class UnifiedDataManagerCacheMixin:
             with open(metadata_file, encoding="utf-8") as f:
                 loaded = json.load(f)
 
-            if isinstance(loaded, dict):
-                self.cache_metadata.clear()
-                self.cache_metadata.update(loaded)
-            else:
-                raise ValueError("缓存元数据格式错误")
+            narrowed = self._coerce_cache_metadata(loaded)
+            self.cache_metadata.clear()
+            self.cache_metadata.update(narrowed)
         except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as e:
             # 自愈：损坏时重置为空，避免重复 WARN 噪声
             self.logger.warning("加载缓存元数据失败 %s: %s，将重置为空", metadata_file, e)
@@ -217,9 +265,7 @@ class UnifiedDataManagerCacheMixin:
 
     def get_cache_info(self) -> dict:
         """获取缓存信息"""
-        total_size_mb = sum(meta.get("size", 0) for meta in self.cache_metadata.values()) / (
-            1024 * 1024
-        )
+        total_size_mb = self._metadata_total_size_mb(self.cache_metadata)
 
         return {
             "cache_count": self.cache.get_size(),

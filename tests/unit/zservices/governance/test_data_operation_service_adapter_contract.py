@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import get_type_hints
+from typing import cast, get_type_hints
 
 from zservices.governance.adapters.data_operation_service_adapter import (
     DataOperationServiceAdapter,
@@ -72,7 +72,7 @@ def test_data_operation_adapter_lifecycle_methods_use_typed_contracts() -> None:
 def test_data_operation_adapter_config_and_shutdown_preserve_behavior() -> None:
     adapter = DataOperationServiceAdapter(config_manager=_ConfigManager())
     service = _Service()
-    adapter._service = service  # noqa: SLF001
+    adapter._service = cast(_DataOperationServiceLike, service)  # noqa: SLF001
 
     assert adapter.get_config("services.data_operation_service.health_check_interval", 300) == 12
     assert adapter.get_config("missing", "fallback") == "fallback"

@@ -13,30 +13,90 @@ import json
 import sys
 import types
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Protocol, cast
 from unittest.mock import Mock
 
 import pytest
 
+
+class _DotenvModule(Protocol):
+    load_dotenv: object
+
+
+class _PsutilModule(Protocol):
+    cpu_percent: object
+    virtual_memory: object
+
+
+class _JiebaModule(Protocol):
+    cut: object
+    lcut: object
+
+
 # Optional deps stubs (keep this test isolated from environment differences).
 if "dotenv" not in sys.modules:
-    sys.modules["dotenv"] = types.SimpleNamespace(load_dotenv=lambda *_, **__: None)
+    dotenv_mod = ModuleType("dotenv")
+    cast(_DotenvModule, dotenv_mod).load_dotenv = lambda *_, **__: None
+    sys.modules["dotenv"] = dotenv_mod
 
 if "psutil" not in sys.modules:
-    sys.modules["psutil"] = types.SimpleNamespace(
-        cpu_percent=lambda *_, **__: 0.0,
-        virtual_memory=lambda: types.SimpleNamespace(percent=0.0),
-    )
+    psutil_mod = ModuleType("psutil")
+    psutil_stub = cast(_PsutilModule, psutil_mod)
+    psutil_stub.cpu_percent = lambda *_, **__: 0.0
+    psutil_stub.virtual_memory = lambda: types.SimpleNamespace(percent=0.0)
+    sys.modules["psutil"] = psutil_mod
 
 if "jieba" not in sys.modules:
-    sys.modules["jieba"] = types.SimpleNamespace(
-        cut=lambda text, *_, **__: text.split(),
-        lcut=lambda text, *_, **__: text.split(),
-    )
+    jieba_mod = ModuleType("jieba")
+    jieba_stub = cast(_JiebaModule, jieba_mod)
+    jieba_stub.cut = lambda text, *_, **__: text.split()
+    jieba_stub.lcut = lambda text, *_, **__: text.split()
+    sys.modules["jieba"] = jieba_mod
 
 
 from share.types import DataType as GapDataType  # noqa: E402
 from zservices.data.core.metadata_manager import MetadataManager  # noqa: E402
 from zservices.data.gap_analysis_service import GapAnalysisService  # noqa: E402
+
+
+class _GapAnalysisServiceForTest(Protocol):
+    logger: object
+    metadata_manager: object
+    cache_manager: object
+    meta_factory: object
+
+    def get_existing_dates(
+        self,
+        symbol: str,
+        data_type: GapDataType,
+        start_date: str,
+        end_date: str,
+    ) -> list[str] | None: ...
+
+    def get_expected_dates(self, data_type: GapDataType, start_date: str, end_date: str) -> list[str]: ...
+
+    def check_metadata_integrity(
+        self,
+        symbols: list[str],
+        data_type: GapDataType,
+        *,
+        trace_id: str,
+        force_refresh: bool,
+    ) -> dict[str, Any]: ...
+
+
+def _new_gap_service() -> _GapAnalysisServiceForTest:
+    return cast(_GapAnalysisServiceForTest, GapAnalysisService.__new__(GapAnalysisService))
+
+
+class _GapAnalysisServiceWithExpectedDates(GapAnalysisService):
+    def get_expected_dates(self, data_type: GapDataType, start_date: str, end_date: str) -> list[str]:
+        return [start_date] if start_date == end_date else [start_date, end_date]
+
+
+def _new_gap_service_with_expected_dates() -> _GapAnalysisServiceForTest:
+    return cast(_GapAnalysisServiceForTest, _GapAnalysisServiceWithExpectedDates.__new__(_GapAnalysisServiceWithExpectedDates))
 
 
 def _write_symbol_based_meta(*, root: Path, data_type: GapDataType, symbol: str) -> None:
@@ -75,13 +135,9 @@ def test_get_existing_dates_prefers_ssot_and_avoids_legacy(tmp_path, monkeypatch
 
     mm = MetadataManager(metadata_root=str(meta_root))
 
-    svc = GapAnalysisService.__new__(GapAnalysisService)
+    svc = _new_gap_service_with_expected_dates()
     svc.logger = Mock()
     svc.metadata_manager = mm
-
-    # get_existing_dates 会调用 get_expected_dates 来构造"存在日期集合"。
-    # 这里用简单实现避免依赖交易日历服务。
-    svc.get_expected_dates = lambda _dt, s, e: [s] if s == e else [s, e]
 
     class _LegacyFactory:
         def get_manager(self, *_args, **_kwargs):
@@ -97,7 +153,7 @@ def test_get_existing_dates_returns_none_when_metadata_manager_missing(monkeypat
     """metadata_manager 缺失时返回 None（避免产生虚假缺口）。"""
     symbol = "000001.SZ"
 
-    svc = GapAnalysisService.__new__(GapAnalysisService)
+    svc = _new_gap_service()
     svc.logger = Mock()
     svc.metadata_manager = None
 
@@ -112,7 +168,7 @@ def test_metadata_integrity_check_prefers_ssot(tmp_path, monkeypatch) -> None:
     _write_symbol_based_meta(root=meta_root, data_type=GapDataType.STOCK, symbol=symbol)
     mm = MetadataManager(metadata_root=str(meta_root))
 
-    svc = GapAnalysisService.__new__(GapAnalysisService)
+    svc = _new_gap_service()
     svc.logger = Mock()
     svc.metadata_manager = mm
     svc.cache_manager = None
@@ -149,10 +205,9 @@ def test_get_existing_dates_symbol_based_uses_index_mapping_cache(tmp_path) -> N
         def get_metadata(self, data_type, key):  # noqa: ANN001, ANN201
             raise AssertionError("symbol_based SSOT path should not call get_metadata per symbol")
 
-    svc = GapAnalysisService.__new__(GapAnalysisService)
+    svc = _new_gap_service_with_expected_dates()
     svc.logger = Mock()
     svc.metadata_manager = _NoPerSymbolMetadataMM(mm)
-    svc.get_expected_dates = lambda _dt, s, e: [s] if s == e else [s, e]
 
     out1 = svc.get_existing_dates(symbol, GapDataType.STOCK, "2025-01-02", "2025-01-02")
     out2 = svc.get_existing_dates(symbol, GapDataType.STOCK, "2025-01-02", "2025-01-02")

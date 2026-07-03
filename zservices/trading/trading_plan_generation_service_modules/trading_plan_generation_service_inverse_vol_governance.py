@@ -9,10 +9,15 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, Protocol, cast
 
-if TYPE_CHECKING:  # pragma: no cover
-    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+class _InverseVolConfigLike(Protocol):
+    @property
+    def max_position_size(self) -> float: ...
+
+    @property
+    def target_gross_exposure(self) -> float: ...
 
 
 def _dict_or_empty(value: object) -> dict[str, Any]:
@@ -56,7 +61,7 @@ def _apply_inverse_vol_governance_to_signals(
     *,
     signals: dict[str, dict[str, Any]],
     vol_evidence: dict[str, Any],
-    cfg: TradingPlanGenerationConfig,
+    cfg: _InverseVolConfigLike,
     cap: float,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     """Apply a deterministic inverse-vol sizing governance to signals (governed artifacts only).

@@ -67,7 +67,9 @@ class DataQualityReport:
     def get_summary(self) -> dict[str, Any]:
         if not self.enabled:
             return {}
-        summary = self.report.get("summary", {})
+        summary = self.report.get("summary")
+        if not isinstance(summary, dict):
+            return {}
         initial_rows = int(summary.get("initial_rows", 0) or 0)
         initial_cols = int(summary.get("initial_cols", 0) or 0)
         total_missing = int(summary.get("total_missing_values", 0) or 0)
@@ -79,7 +81,7 @@ class DataQualityReport:
         else:
             summary["total_missing_ratio"] = 0.0
             summary["total_outlier_ratio"] = 0.0
-        return summary
+        return dict(summary)
 
     def save(self) -> None:
         if not self.enabled:

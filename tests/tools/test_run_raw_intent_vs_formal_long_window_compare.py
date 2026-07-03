@@ -10,15 +10,31 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tools import run_raw_intent_vs_formal_long_window_compare as m
 
 
-def _write_json(path: Path, payload: dict[str, object]) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _as_int(value: object, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
 
 
 def _install_auto_bootstrap_current_incumbents_source(
@@ -394,9 +410,9 @@ def test_run_raw_intent_vs_formal_long_window_compare_uses_two_round_research_ch
     assert str(adapter_calls[0]["sandbox_plan_root"]).endswith("sandbox/compare/raw_intent")
     compare_calls = [call for call in paper_calls if "compare/" in str(call.get("plan_root") or "")]
     assert len(compare_calls) == 2
-    assert all(int(call["horizon"]) == 2 for call in paper_calls)
+    assert all(_as_int(call["horizon"]) == 2 for call in paper_calls)
     assert all(str(call.get("initial_account_snapshot_path") or "").endswith("sandbox/round2/accounting/account_snapshot_history/2026-03-03_account_snapshot.json") for call in compare_calls)
-    assert all(int(call.get("market_data_min_bars") or 0) == 2 for call in compare_calls)
+    assert all(_as_int(call.get("market_data_min_bars")) == 2 for call in compare_calls)
 
     out_path = tmp_path / "sandbox" / "raw_intent_vs_formal_long_window_compare_last.json"
     assert out_path.exists()
@@ -499,54 +515,51 @@ def test_run_raw_intent_vs_formal_long_window_compare_forwards_research_trading_
             },
         },
     )
-    monkeypatch.setattr(
-        m,
-        "build_isolated_account_snapshots_from_portfolio_history",
-        lambda **kwargs: (
-            _write_json(
-                Path(str(kwargs.get("snapshot_root") or "")) / "2026-03-03_account_snapshot.json",
-                {
-                    "as_of_date": "2026-03-03",
-                    "cash": 100000.0,
-                    "current_portfolio_value": 100000.0,
-                    "positions": {},
-                },
-            ),
-            _write_json(
-                Path(str(kwargs.get("snapshot_root") or "")) / "2026-03-04_account_snapshot.json",
-                {
-                    "as_of_date": "2026-03-04",
-                    "cash": 99000.0,
-                    "current_portfolio_value": 101000.0,
-                    "positions": {},
-                },
-            ),
-            {"status": "ok"},
-        )[-1],
-    )
-    monkeypatch.setattr(
-        m,
-        "build_raw_trader_plan_sandbox",
-        lambda **kwargs: (
-            _write_json(
-                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-03" / "trading_plan_final.json",
-                {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
-            ),
-            _write_json(
-                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-04" / "trading_plan_final.json",
-                {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
-            ),
-            _write_json(
-                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-03" / "trading_plan_final.json",
-                {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
-            ),
-            _write_json(
-                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-04" / "trading_plan_final.json",
-                {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
-            ),
-            {"status": "ok", "counts": {"written": 2}},
-        )[-1],
-    )
+    def _fake_build_account_snapshots(**kwargs: object) -> dict[str, object]:
+        snapshot_root = Path(str(kwargs.get("snapshot_root") or ""))
+        _write_json(
+            snapshot_root / "2026-03-03_account_snapshot.json",
+            {
+                "as_of_date": "2026-03-03",
+                "cash": 100000.0,
+                "current_portfolio_value": 100000.0,
+                "positions": {},
+            },
+        )
+        _write_json(
+            snapshot_root / "2026-03-04_account_snapshot.json",
+            {
+                "as_of_date": "2026-03-04",
+                "cash": 99000.0,
+                "current_portfolio_value": 101000.0,
+                "positions": {},
+            },
+        )
+        return {"status": "ok"}
+
+    def _fake_build_raw_sandbox(**kwargs: object) -> dict[str, object]:
+        sandbox_plan_root = Path(str(kwargs["sandbox_plan_root"]))
+        formal_resolved_plan_root = Path(str(kwargs["formal_resolved_plan_root"]))
+        _write_json(
+            sandbox_plan_root / "2026-03-03" / "trading_plan_final.json",
+            {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
+        )
+        _write_json(
+            sandbox_plan_root / "2026-03-04" / "trading_plan_final.json",
+            {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+        )
+        _write_json(
+            formal_resolved_plan_root / "2026-03-03" / "trading_plan_final.json",
+            {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
+        )
+        _write_json(
+            formal_resolved_plan_root / "2026-03-04" / "trading_plan_final.json",
+            {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+        )
+        return {"status": "ok", "counts": {"written": 2}}
+
+    monkeypatch.setattr(m, "build_isolated_account_snapshots_from_portfolio_history", _fake_build_account_snapshots)
+    monkeypatch.setattr(m, "build_raw_trader_plan_sandbox", _fake_build_raw_sandbox)
 
     monkeypatch.setattr(
         "sys.argv",
@@ -2547,29 +2560,28 @@ def test_run_raw_intent_vs_formal_long_window_compare_continue_partial_reuses_pr
         }
 
     monkeypatch.setattr(m, "_run_prepare_only_replay_segments", _fake_round2_prepare)
-    monkeypatch.setattr(
-        m,
-        "build_raw_trader_plan_sandbox",
-        lambda **kwargs: (
-            _write_json(
-                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-03" / "trading_plan_final.json",
-                {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
-            ),
-            _write_json(
-                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-04" / "trading_plan_final.json",
-                {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
-            ),
-            _write_json(
-                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-03" / "trading_plan_final.json",
-                {"signals": [{"symbol": "AAA", "target_position": 0.08}]},
-            ),
-            _write_json(
-                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-04" / "trading_plan_final.json",
-                {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
-            ),
-            {"status": "ok", "counts": {"written": 2}}
-        )[-1],
-    )
+    def _fake_build_raw_sandbox(**kwargs: object) -> dict[str, object]:
+        sandbox_plan_root = Path(str(kwargs["sandbox_plan_root"]))
+        formal_resolved_plan_root = Path(str(kwargs["formal_resolved_plan_root"]))
+        _write_json(
+            sandbox_plan_root / "2026-03-03" / "trading_plan_final.json",
+            {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
+        )
+        _write_json(
+            sandbox_plan_root / "2026-03-04" / "trading_plan_final.json",
+            {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+        )
+        _write_json(
+            formal_resolved_plan_root / "2026-03-03" / "trading_plan_final.json",
+            {"signals": [{"symbol": "AAA", "target_position": 0.08}]},
+        )
+        _write_json(
+            formal_resolved_plan_root / "2026-03-04" / "trading_plan_final.json",
+            {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+        )
+        return {"status": "ok", "counts": {"written": 2}}
+
+    monkeypatch.setattr(m, "build_raw_trader_plan_sandbox", _fake_build_raw_sandbox)
 
     monkeypatch.setattr(
         "sys.argv",

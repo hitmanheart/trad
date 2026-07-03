@@ -13,7 +13,7 @@ import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from tests.unit.zservices.trader_plan_export_test_helpers import (
     apply_basic_trader_plan_export_monkeypatches,
@@ -22,6 +22,9 @@ from tests.unit.zservices.trader_plan_export_test_helpers import (
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import TaskPriority
+
+if TYPE_CHECKING:
+    from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import _SchedulerLike
 
 
 class _Scheduler:
@@ -46,6 +49,10 @@ class _Scheduler:
             "output_path": str(task.metadata.get("output_path") or ""),
         }
         return True
+
+
+def _scheduler_like(scheduler: _Scheduler) -> _SchedulerLike:
+    return cast("_SchedulerLike", scheduler)
 
 
 def _prepare_common_monkeypatches(monkeypatch) -> None:
@@ -186,7 +193,7 @@ def test_execute_trader_plan_export_downgrades_formal_active_without_manual_sign
         },
     )
 
-    ok = execute_trader_plan_export(scheduler, task, "trace-distribution-adjustment")
+    ok = execute_trader_plan_export(_scheduler_like(scheduler), task, "trace-distribution-adjustment")
 
     assert ok is True
     assert len(adjustment_calls) == 1
@@ -240,10 +247,10 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_man
     )
 
     adjustment_calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(
-        "zservices.preflight.distribution_t_track_plan_adjustment_service.generate_distribution_t_track_plan_adjustment",
-        lambda **kwargs: adjustment_calls.append(dict(kwargs))
-        or {
+
+    def _fake_formal_adjustment(**kwargs: Any) -> dict[str, Any]:
+        adjustment_calls.append(dict(kwargs))
+        return {
             "status": "ready",
             "distribution_plan_adjustment": {
                 "adjustment_status": "final_applied_formal",
@@ -253,7 +260,11 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_man
                 "adjusted_symbols": ["002407.SZ"],
                 "blocked_symbols": [],
             },
-        },
+        }
+
+    monkeypatch.setattr(
+        "zservices.preflight.distribution_t_track_plan_adjustment_service.generate_distribution_t_track_plan_adjustment",
+        _fake_formal_adjustment,
     )
     monkeypatch.setattr(
         "zservices.preflight.trading_plan_briefing_service.generate_trading_plan_briefing_report",
@@ -275,7 +286,7 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_man
         },
     )
 
-    ok = execute_trader_plan_export(scheduler, task, "trace-distribution-adjustment-signed")
+    ok = execute_trader_plan_export(_scheduler_like(scheduler), task, "trace-distribution-adjustment-signed")
 
     assert ok is True
     assert len(adjustment_calls) == 1
@@ -316,10 +327,10 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_aut
     )
 
     adjustment_calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(
-        "zservices.preflight.distribution_t_track_plan_adjustment_service.generate_distribution_t_track_plan_adjustment",
-        lambda **kwargs: adjustment_calls.append(dict(kwargs))
-        or {
+
+    def _fake_auto_adjustment(**kwargs: Any) -> dict[str, Any]:
+        adjustment_calls.append(dict(kwargs))
+        return {
             "status": "ready",
             "distribution_plan_adjustment": {
                 "adjustment_status": "final_applied_formal",
@@ -329,7 +340,11 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_aut
                 "adjusted_symbols": ["002407.SZ"],
                 "blocked_symbols": [],
             },
-        },
+        }
+
+    monkeypatch.setattr(
+        "zservices.preflight.distribution_t_track_plan_adjustment_service.generate_distribution_t_track_plan_adjustment",
+        _fake_auto_adjustment,
     )
     monkeypatch.setattr(
         "zservices.preflight.trading_plan_briefing_service.generate_trading_plan_briefing_report",
@@ -351,7 +366,7 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_aut
         },
     )
 
-    ok = execute_trader_plan_export(scheduler, task, "trace-distribution-adjustment-auto-signed")
+    ok = execute_trader_plan_export(_scheduler_like(scheduler), task, "trace-distribution-adjustment-auto-signed")
 
     assert ok is True
     assert len(adjustment_calls) == 1
@@ -417,7 +432,7 @@ def test_execute_trader_plan_export_skips_distribution_t_track_adjustment_by_def
         priority=TaskPriority.LOW,
     )
 
-    ok = execute_trader_plan_export(scheduler, task, "trace-distribution-adjustment-disabled")
+    ok = execute_trader_plan_export(_scheduler_like(scheduler), task, "trace-distribution-adjustment-disabled")
 
     assert ok is True
     assert "distribution_t_track_adjustment_refresh" not in task.metadata

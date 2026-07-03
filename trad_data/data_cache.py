@@ -2,50 +2,19 @@ import logging
 import os
 import time
 from collections import defaultdict
-from collections.abc import Callable
-from contextlib import AbstractContextManager
 from threading import Lock
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import Any, ClassVar, Protocol, cast
 
-import psutil
+import psutil  # type: ignore[import-untyped]
 
-cache_operation_monitor: Any
-cache_exception_handler: Any
-cache_operation_context: Any
+from trad_data.cache_decorators import (
+    cache_exception_handler,
+    cache_operation_monitor,
+)
 
-if TYPE_CHECKING:
-    from trad_data.cache_decorators import (
-        cache_exception_handler,
-        cache_operation_context,
-        cache_operation_monitor,
-    )
-else:
-    # 导入缓存装饰器；无则提供类型兼容的降级实现。
-    try:
-        from trad_data.cache_decorators import (
-            cache_exception_handler,
-            cache_operation_context,
-            cache_operation_monitor,
-        )
-    except ImportError:
-        def cache_operation_monitor(operation_type: str = "unknown") -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-            def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
-                return func
 
-            return decorator
-
-        def cache_exception_handler(
-            fallback_value: object | None = None, log_errors: bool = True
-        ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-            def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
-                return func
-
-            return decorator
-
-        def cache_operation_context(operation_name: str, key: str | None = None) -> AbstractContextManager[Any]:
-            from contextlib import nullcontext
-
-            return nullcontext()
+class _QualityReportLike(Protocol):
+    def to_dict(self) -> dict[str, Any]: ...
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +86,7 @@ class DataCache:
     # 业务接口：保存数据质量报告（尽力而为，不抛异常）
     def save_quality_report(self, report: object) -> None:
         try:
-            data = report.to_dict()
+            data = cast(_QualityReportLike, report).to_dict()
         except (AttributeError, TypeError, ValueError):
             data = {"report": str(report)}
 
@@ -133,7 +102,7 @@ class DataCache:
         try:
             if key in self._kv_dict:
                 self._record_hit()
-                return self._kv_dict[key]
+                return cast(object, self._kv_dict[key])
 
             self._record_miss()
             return default
@@ -339,7 +308,7 @@ class DataCache:
             self._performance_history.clear()
             self._last_stats_time = time.time()
 
-    def configure_alerts(self, **kwargs) -> None:
+    def configure_alerts(self, **kwargs: int | float) -> None:
         """配置报警阈值"""
         for key, value in kwargs.items():
             if key in self._alert_config:
@@ -359,7 +328,7 @@ class DataCache:
 
         """
         start_time = time.time()
-        result = {}
+        result: dict[str, Any] = {}
 
         try:
             for key in keys:

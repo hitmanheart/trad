@@ -164,6 +164,34 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
     return _stock_selection_try_read_json_dict(path)
 
 
+def _dict_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _to_float_or_none(value: object) -> float | None:
+    try:
+        if value is None:
+            return None
+        if isinstance(value, (str, bytes, int, float)):
+            return float(value)
+        return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _try_read_json_dict_from_object(path: object) -> dict[str, Any] | None:
+    if isinstance(path, Path):
+        return _try_read_json_dict(path)
+    raw = str(path or "").strip()
+    if not raw:
+        return None
+    return _try_read_json_dict(Path(raw))
+
+
 def _status_text(value: object) -> str:
     text = str(value or "").strip()
     if not text:
@@ -242,16 +270,16 @@ def _load_context_hub_index_readout() -> dict[str, Any]:
     try:
         from zservices.preflight.asset_manifest.index_service import generate_context_hub_manifest
 
-        manifest = generate_context_hub_manifest(write=False)
-        assets = manifest.get("assets") if isinstance(manifest.get("assets"), list) else []
-        topic_order = manifest.get("topic_order") if isinstance(manifest.get("topic_order"), list) else []
-        missing_required = manifest.get("missing_required_assets")
+        manifest = _dict_or_empty(generate_context_hub_manifest(write=False))
+        assets = _list_or_empty(manifest.get("assets"))
+        topic_order = _list_or_empty(manifest.get("topic_order"))
+        manifest_missing_required = _list_or_empty(manifest.get("missing_required_assets"))
         payload = {
             "source": "file",
             "status": str(manifest.get("status") or "unknown"),
             "asset_count": len([item for item in assets if isinstance(item, dict)]),
             "topic_count": len(topic_order),
-            "missing_required_count": len(missing_required) if isinstance(missing_required, list) else 0,
+            "missing_required_count": len(manifest_missing_required),
         }
         if cache_service is not None:
             cache_service.readout_cache_set_json(context_hub_key, payload)
@@ -372,13 +400,12 @@ def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
         latest: dict[str, dict[str, Any]] = {}
         for item in items:
             enriched = dict(item)
-            metadata = enriched.get("metadata") if isinstance(enriched.get("metadata"), dict) else {}
+            metadata = _dict_or_empty(enriched.get("metadata"))
             lifecycle = get_rl_observation_schema_lifecycle(metadata.get("observation_schema_version"))
-            if isinstance(metadata, dict):
-                metadata = dict(metadata)
-                metadata.setdefault("observation_schema_lifecycle", str(lifecycle.get("lifecycle") or "unknown"))
-                metadata.setdefault("observation_schema_history_only", bool(lifecycle.get("history_only")))
-                enriched["metadata"] = metadata
+            metadata = dict(metadata)
+            metadata.setdefault("observation_schema_lifecycle", str(lifecycle.get("lifecycle") or "unknown"))
+            metadata.setdefault("observation_schema_history_only", bool(lifecycle.get("history_only")))
+            enriched["metadata"] = metadata
             tt = str(item.get("trader_type") or "").strip().lower()
             if not tt:
                 continue
@@ -394,17 +421,13 @@ def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
 
 
 def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
-    results = (
-        batch_obj.get("results_by_trader_type")
-        if isinstance(batch_obj, dict) and isinstance(batch_obj.get("results_by_trader_type"), dict)
-        else {}
-    )
+    results = _dict_or_empty(_dict_or_empty(batch_obj).get("results_by_trader_type"))
     purposes: set[str] = set()
     for node in results.values():
         if not isinstance(node, dict):
             continue
-        planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
-        meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
+        planned = _dict_or_empty(node.get("planned"))
+        meta = _dict_or_empty(planned.get("meta"))
         purpose = str(meta.get("request_purpose") or "").strip().lower()
         if purpose:
             purposes.add(purpose)
@@ -469,7 +492,7 @@ def _load_latest_rl_manual_compat_training_report() -> dict[str, Any] | None:
 
     latest_path = Path("runtime_data") / "tmp" / "rl_manual_compat_training_last.json"
     legacy_latest_path = Path("runtime_data") / "tmp" / "rl_high_budget_training_last.json"
-    candidates: list[tuple[tuple[str, str, str], dict[str, Any]]] = []
+    candidates: list[tuple[tuple[str, str, str, str], dict[str, Any]]] = []
 
     def _append_candidate(path: Path) -> None:
         payload = _try_read_json_dict(path)
@@ -660,12 +683,8 @@ def _build_rl_workspace_entry_summary(
     schema_versions = [item for item in schema_versions if item]
     latest_schema = max(schema_versions) if schema_versions else "-"
     manual_training = rl_manual_compat_last if isinstance(rl_manual_compat_last, dict) else {}
-    acceptance = (
-        manual_training.get("acceptance_summary")
-        if isinstance(manual_training.get("acceptance_summary"), dict)
-        else {}
-    )
-    promoted = list(acceptance.get("promoted_traders") or [])
+    acceptance = _dict_or_empty(manual_training.get("acceptance_summary"))
+    promoted = _list_or_empty(acceptance.get("promoted_traders"))
     return {
         "latest_ready_trader_count": int(ready_count),
         "latest_schema": latest_schema,
@@ -693,12 +712,10 @@ def _normalize_utc_text(value: object) -> str:
 
 
 def _format_eta_compact(seconds: object) -> str:
-    try:
-        if seconds is None:
-            return "-"
-        total = max(int(float(seconds)), 0)
-    except (TypeError, ValueError, OverflowError):
+    coerced = _to_float_or_none(seconds)
+    if coerced is None:
         return "-"
+    total = max(int(coerced), 0)
     hours, rem = divmod(total, 3600)
     minutes, _secs = divmod(rem, 60)
     if hours > 0:
@@ -707,12 +724,10 @@ def _format_eta_compact(seconds: object) -> str:
 
 
 def _format_progress_pct(value: object) -> str:
-    try:
-        if value is None:
-            return "-"
-        return f"{float(value):.1f}%"
-    except (TypeError, ValueError, OverflowError):
+    coerced = _to_float_or_none(value)
+    if coerced is None:
         return "-"
+    return f"{coerced:.1f}%"
 
 
 def _load_manifest_summary(manifest_path: object) -> dict[str, Any]:
@@ -735,12 +750,7 @@ def _build_rl_regular_training_workbench_row(latest_by_trader: dict[str, dict[st
 
 
 def _coerce_float(value: object) -> float | None:
-    try:
-        if value is None:
-            return None
-        return float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
+    return _to_float_or_none(value)
 
 
 def _format_metric_float(value: object, *, digits: int = 6) -> str:
@@ -998,7 +1008,7 @@ class SystemOverviewPage(ZBasePage):
         render_paper_trading_summary_section(
             st=st,
             paper_last=paper_last,
-            try_read_json_dict=_try_read_json_dict,
+            try_read_json_dict=_try_read_json_dict_from_object,
         )
 
         st.divider()
@@ -1071,7 +1081,7 @@ class SystemOverviewPage(ZBasePage):
             status_text=_status_text,
         )
 
-        services = get_background_services_status()
+        services = [dict(item) for item in get_background_services_status()]
         all_status: object | None = None
         if self.service_orchestrator is not None:
             try:

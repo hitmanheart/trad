@@ -83,8 +83,9 @@ def _akshare_hist_df() -> pd.DataFrame:
     )
 
 
-def _assert_non_empty(df: pd.DataFrame | None, source: str) -> None:
+def _assert_non_empty(df: pd.DataFrame | None, source: str) -> pd.DataFrame:
     assert df is not None and not df.empty, f"{source} returns empty data"
+    return df
 
 
 def _assert_complete_symbol_format(df: pd.DataFrame, source: str) -> None:
@@ -147,8 +148,8 @@ class TestDataSourceSymbolUnificationE2E:
             akshare_list = akshare_loader.fetch_stock_list()
 
             # Verify data sources return valid data
-            _assert_non_empty(baostock_list, "BaostockLoader")
-            _assert_non_empty(akshare_list, "AkshareLoader")
+            baostock_list = _assert_non_empty(baostock_list, "BaostockLoader")
+            akshare_list = _assert_non_empty(akshare_list, "AkshareLoader")
 
             # Verify symbol format unification
             _assert_complete_symbol_format(baostock_list, "BaostockLoader")
@@ -265,8 +266,8 @@ class TestDataSourceSymbolUnificationE2E:
             akshare_list = akshare_loader.fetch_stock_list()
 
             # Verify data sources return valid data
-            _assert_non_empty(baostock_list, "BaostockLoader")
-            _assert_non_empty(akshare_list, "AkshareLoader")
+            baostock_list = _assert_non_empty(baostock_list, "BaostockLoader")
+            akshare_list = _assert_non_empty(akshare_list, "AkshareLoader")
 
             # Regression verification: ensure no 6-digit format symbols
             _assert_no_six_digit_symbols(baostock_list, "BaostockLoader")

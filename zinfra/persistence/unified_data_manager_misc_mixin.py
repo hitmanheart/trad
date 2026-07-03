@@ -13,9 +13,10 @@
 4. 数据预处理和验证
 """
 
-from collections.abc import Callable, MutableMapping
+import logging
+from collections.abc import Callable
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     pass
@@ -31,8 +32,8 @@ import pandas as pd
 
 class UnifiedDataManagerMiscMixin:
     # Type-only contract for mixin composition (avoid mypy attr-defined noise).
-    logger: object
-    _config: MutableMapping[str, object]
+    logger: logging.Logger
+    _config: dict[str, object]
     _custom_indicators: dict[str, Callable[..., pd.Series]]
 
     def get_loader(self) -> object:
@@ -47,13 +48,15 @@ class UnifiedDataManagerMiscMixin:
             end_date: str | None = ...,
             frequency: str = ...,
             source: str | None = ...,
+            with_indicators: bool = ...,
+            indicator_configs: list[dict[str, Any]] | None = ...,
             use_cache: bool = ...,
             force_refresh: bool = ...,
             **kwargs: object,
         ) -> pd.DataFrame | None: ...
 
         def get_config_value(self, key: str, default: object = ...) -> object: ...
-        def _ensure_series(self, value: object) -> pd.Series: ...
+        def _ensure_series(self, data: pd.DataFrame | pd.Series, column: str = ...) -> pd.Series: ...
 
     def validate_data(self, data: pd.DataFrame, data_type: str = "stock") -> bool:
         """验证数据质量

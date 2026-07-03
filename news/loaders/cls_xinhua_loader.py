@@ -2,15 +2,30 @@
 
 import datetime
 import logging
-from typing import Any
+from collections.abc import Iterable
+from typing import Any, Protocol, cast
 
-import feedparser
+import feedparser  # type: ignore[import-untyped]
 import requests
 from bs4 import BeautifulSoup
 
 from news.loaders.base_news_loader import BaseNewsLoader
 
 logger = logging.getLogger(__name__)
+
+RequestParams = dict[str, str | int]
+
+
+class _FeedTag(Protocol):
+    term: str
+
+
+class _FeedEntry(Protocol):
+    title: str
+    summary: str
+    link: str
+    published: str
+    tags: Iterable[_FeedTag]
 
 CLS_XINHUA_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -26,7 +41,7 @@ CLS_XINHUA_RECOVERABLE_EXCEPTIONS = (
 class CLSXinhuaNewsLoader(BaseNewsLoader):
     """财联社和新华社新闻加载器"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.cls_base_url = "https://www.cls.cn"
         self.xinhua_rss_url = "http://www.news.cn/rss/finance.xml"
@@ -43,16 +58,16 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
 
     def fetch_news_data(
         self,
-        stock_codes: list[str] | None = None,
-        keywords: list[str] | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        limit: int = 50,
+        **kwargs: Any,
     ) -> list[dict[str, Any]]:
         """获取财联社和新华社新闻数据
         由于这两个是实时性机构，start_date和end_date参数可能不适用于历史数据查询
         """
-        news_list = []
+        stock_codes = cast(list[str] | None, kwargs.get("stock_codes"))
+        keywords = cast(list[str] | None, kwargs.get("keywords"))
+        limit = int(kwargs.get("limit", 50))
+        _ = (kwargs.get("start_date"), kwargs.get("end_date"))
+        news_list: list[dict[str, Any]] = []
         try:
             cls_news = self.fetch_cls_news(stock_codes, keywords, limit // 2)
             news_list.extend(cls_news)
@@ -76,11 +91,12 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
         limit: int = 25,
     ) -> list[dict[str, Any]]:
         """获取财联社新闻"""
-        news_list = []
+        news_list: list[dict[str, Any]] = []
         try:
+            _ = stock_codes
             # 构建搜索URL
             search_url = f"{self.cls_base_url}/api/sw"
-            params = {
+            params: RequestParams = {
                 "app": "CailianpressWeb",
                 "os": "web",
                 "sv": "7.7.5",
@@ -114,8 +130,9 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
         limit: int = 25,
     ) -> list[dict[str, Any]]:
         """获取新华社RSS新闻"""
-        news_list = []
+        news_list: list[dict[str, Any]] = []
         try:
+            _ = stock_codes
             feed = feedparser.parse(self.xinhua_rss_url)
 
             for entry in feed.entries[:limit]:
@@ -128,7 +145,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
 
         return news_list
 
-    def _parse_cls_article(self, article: dict) -> dict[str, Any] | None:
+    def _parse_cls_article(self, article: dict[str, Any]) -> dict[str, Any] | None:
         """解析财联社文章"""
         try:
             return {
@@ -144,7 +161,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
             logger.error("解析财联社文章时发生错误: %s", e)
             return None
 
-    def _parse_xinhua_entry(self, entry: object) -> dict[str, Any] | None:
+    def _parse_xinhua_entry(self, entry: _FeedEntry) -> dict[str, Any] | None:
         """解析新华社RSS条目"""
         try:
             return {
@@ -160,7 +177,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
             logger.error("解析新华社RSS条目时发生错误: %s", e)
             return None
 
-    def _parse_cls_date(self, date_str: str) -> datetime.datetime:
+    def _parse_cls_date(self, date_str: object) -> datetime.datetime:
         """解析财联社日期格式"""
         try:
             if isinstance(date_str, int):
@@ -206,7 +223,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
             logger.error("清理HTML内容时发生错误: %s", e)
             return html_content
 
-    def _filter_by_keywords(self, news_item: dict, keywords: list[str] | None) -> bool:
+    def _filter_by_keywords(self, news_item: dict[str, Any], keywords: list[str] | None) -> bool:
         """根据关键词过滤新闻"""
         if not keywords:
             return True

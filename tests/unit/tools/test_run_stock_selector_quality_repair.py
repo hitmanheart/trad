@@ -8,10 +8,15 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import Any, Protocol, cast
+
+from _pytest.monkeypatch import MonkeyPatch
 
 from tests.unit.tools.stock_selector_quality_repair_test_helpers import (
     _build_positive_research_only_label_delta_plan,
@@ -26,6 +31,89 @@ from tests.unit.tools.stock_selector_quality_repair_test_helpers import (
     _write_priority_rootcause_rows,
     _write_quality_history,
 )
+
+JsonDict = dict[str, Any]
+
+
+class _RepairToolModule(Protocol):
+    DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS: int
+    SUPPORTED_ALIGNMENT_MODES: set[str]
+    _selector_quality_repair_flow_helpers: ModuleType
+
+    _paired_control_shared_dataset_cache_root: Callable[[], Path]
+    _resolve_paths: Callable[[Path], dict[str, Path]]
+    _build_experiment_accounting_domain_note: Callable[..., tuple[str, str]]
+    _build_experiment_accounting_change_items: Callable[..., list[JsonDict]]
+    _build_experiment_accounting: Callable[..., JsonDict]
+    _build_feature_scope_hypothesis_by_trader: Callable[..., JsonDict]
+    _build_shared_dataset_cache_dir_candidates: Callable[..., list[Path]]
+    _safe_path_segment: Callable[[str], str]
+    _split_csv: Callable[..., list[str]]
+    _utc_now_iso: Callable[[], str]
+    _safe_read_json: Callable[[Path], JsonDict | None]
+    _safe_write_json: Callable[[Path, JsonDict], None]
+    _prune_unreferenced_frozen_snapshots: Callable[..., object]
+    _prune_shared_dataset_cache_dirs_for_runs: Callable[..., object]
+    _prune_paired_control_history: Callable[..., object]
+    _extract_paired_control_identity: Callable[..., tuple[str, str]]
+    _collect_report_frozen_snapshot_paths: Callable[..., list[str]]
+    _load_json_text_or_path: Callable[[str], JsonDict | None]
+    _build_selector_repair_cli_kwargs: Callable[..., JsonDict]
+    _build_parser: Callable[[], argparse.ArgumentParser]
+    _resolve_latest_manifest_path: Callable[[Path], Path | None]
+    _normalize_alignment_mode: Callable[[str | None], str]
+    _apply_selector_quality_repair_request_context: Callable[..., JsonDict]
+    _build_effective_paired_control_scope_spec: Callable[..., tuple[JsonDict, JsonDict]]
+    _effective_scope_ids_by_trader: Callable[..., JsonDict]
+    _build_priority_repair_summary_line: Callable[..., str]
+    _resolve_priority_repair_recommendation_status: Callable[..., str]
+    _build_priority_repair_recommendation_row: Callable[..., JsonDict]
+    _priority_repair_delta_status: Callable[[float | None], str]
+    _load_priority_repair_record_quality_payload: Callable[..., JsonDict]
+    _build_priority_repair_review_context: Callable[..., JsonDict]
+    _resolve_priority_repair_status_from_context: Callable[..., tuple[str, str, list[JsonDict]]]
+    _build_priority_repair_followup_command_context: Callable[..., tuple[str, str, JsonDict, bool]]
+    _resolve_priority_repair_recommendation_context: Callable[..., JsonDict]
+    _build_priority_repair_recommendation_from_priority_row: Callable[..., tuple[JsonDict | None, str | None]]
+    _build_priority_repair_plan: Callable[..., JsonDict]
+    _build_priority_repair_label_context: Callable[..., JsonDict]
+    _build_priority_repair_paired_delta_summary: Callable[..., JsonDict]
+    _factor_matrix_record_has_factor_or_label_delta: Callable[..., bool]
+    _resolve_factor_matrix_record_status: Callable[..., str]
+    _extract_factor_matrix_paired_control_identity: Callable[..., tuple[str, str]]
+    _build_factor_matrix_final_score_snapshot: Callable[..., JsonDict]
+    _build_factor_matrix_experiment_record: Callable[..., JsonDict]
+    _load_report_manifest_for_factor_matrix: Callable[..., tuple[JsonDict, str]]
+    _extract_scope_details_by_trader: Callable[..., JsonDict]
+    _extract_matrix_trader_final_score: Callable[..., JsonDict]
+    _matrix_pair_record_map: Callable[..., dict[tuple[str, str], JsonDict]]
+    _matrix_record_matches_current_production: Callable[..., bool]
+    _matrix_review_record: Callable[..., JsonDict]
+    _initialize_factor_matrix_header: Callable[..., None]
+    _build_factor_matrix_update_result: Callable[..., JsonDict]
+    _sync_factor_matrix_current_production_from_registry: Callable[..., None]
+    _apply_factor_matrix_current_production: Callable[..., None]
+    _apply_factor_matrix_current_production_when_adopted: Callable[..., None]
+    _apply_factor_matrix_experiment_record: Callable[..., JsonDict]
+    _refresh_factor_matrix_experiment_buckets: Callable[..., None]
+    _collect_factor_matrix_update_context: Callable[..., JsonDict]
+    _collect_factor_matrix_rebuild_history_rows: Callable[..., list[tuple[str, str, JsonDict]]]
+    _build_factor_matrix_rebuild_no_history_result: Callable[..., JsonDict]
+    _build_factor_matrix_rebuild_failed_result: Callable[..., JsonDict]
+    _build_factor_matrix_rebuild_success_result: Callable[..., JsonDict]
+    _update_stock_selector_factor_matrix: Callable[..., JsonDict]
+    _rebuild_stock_selector_factor_matrix_from_history: Callable[..., JsonDict]
+    _build_paired_control_baseline_guard: Callable[..., JsonDict]
+    _build_paired_control_baseline_guard_failure_result: Callable[..., JsonDict]
+    _run_selector_quality_repair_execution: Callable[..., tuple[JsonDict, JsonDict]]
+    _run_selector_quality_repair_guarded_execution: Callable[..., tuple[JsonDict, JsonDict]]
+    _run_selector_quality_repair_adopt_step: Callable[..., JsonDict]
+    run_stock_selector_quality_repair: Callable[..., JsonDict]
+
+
+def _repair_tool() -> _RepairToolModule:
+    module = importlib.import_module("tools.run_stock_selector_quality_repair")
+    return cast(_RepairToolModule, module)
 
 
 def test_stock_selector_quality_repair_cli_top_level_functions_stay_allowlisted() -> None:
@@ -225,8 +313,8 @@ def test_run_stock_selector_quality_repair_builds_review_report(tmp_path: Path) 
     assert (runtime_dir / "stock_selector_quality_repair_last.json").exists()
 
 
-def test_shared_dataset_cache_root_prefers_env_override(tmp_path: Path, monkeypatch) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+def test_shared_dataset_cache_root_prefers_env_override(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     override_root = tmp_path / "selector_quality_cache_local"
@@ -239,7 +327,7 @@ def test_shared_dataset_cache_root_prefers_env_override(tmp_path: Path, monkeypa
 
 
 def test_resolve_paths_uses_flow_helper_and_preserves_runtime_contract(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     out = repair_tool._resolve_paths(tmp_path)
@@ -253,7 +341,7 @@ def test_resolve_paths_uses_flow_helper_and_preserves_runtime_contract(tmp_path:
 
 
 def test_flow_helper_config_does_not_backfill_own_helpers() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     original_resolve_paths = flow_helpers._resolve_paths
@@ -280,7 +368,7 @@ def test_flow_helper_config_does_not_backfill_own_helpers() -> None:
 
 
 def test_build_experiment_accounting_domain_note_uses_flow_helper() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert (
@@ -511,7 +599,7 @@ def test_build_experiment_accounting_feature_set_change_item_keeps_contract() ->
 
 
 def test_build_experiment_accounting_change_items_uses_flow_helper_and_preserves_payload() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert (
@@ -607,7 +695,7 @@ def test_build_experiment_accounting_change_items_uses_flow_helper_and_preserves
 
 
 def test_build_experiment_accounting_uses_flow_helper_and_preserves_payload() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._build_experiment_accounting is flow_helpers._build_experiment_accounting
@@ -809,7 +897,7 @@ def test_selector_quality_repair_acceptance_evidence_paths_do_not_reuse_manifest
     }
 
 
-def test_selector_quality_repair_report_core_and_delivery_fields_keep_contract(monkeypatch) -> None:
+def test_selector_quality_repair_report_core_and_delivery_fields_keep_contract(monkeypatch: MonkeyPatch) -> None:
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     monkeypatch.setattr(flow_helpers, "_utc_now_iso", lambda: "2026-06-20T03:14:00Z")
@@ -879,7 +967,7 @@ def test_selector_quality_repair_report_core_and_delivery_fields_keep_contract(m
 
 
 def test_build_feature_scope_hypothesis_uses_flow_helper_and_preserves_payload() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     out = repair_tool._build_feature_scope_hypothesis_by_trader(
@@ -910,7 +998,7 @@ def test_build_feature_scope_hypothesis_uses_flow_helper_and_preserves_payload()
 
 
 def test_build_shared_dataset_cache_dir_candidates_skips_kept_run_ids(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._safe_path_segment is flow_helpers._safe_path_segment
@@ -933,9 +1021,9 @@ def test_build_shared_dataset_cache_dir_candidates_skips_kept_run_ids(tmp_path: 
 
 def test_prune_paired_control_history_uses_flow_helper_and_preserves_retention(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: MonkeyPatch,
 ) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
     from tools.stock_selector_quality_repair_presets import PAIRED_CONTROL_BASELINE_ROLE
 
@@ -1016,7 +1104,7 @@ def test_prune_paired_control_history_uses_flow_helper_and_preserves_retention(
 
 
 def test_split_csv_uses_flow_helper_and_preserves_cli_defaults() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._split_csv is flow_helpers._split_csv
@@ -1026,7 +1114,7 @@ def test_split_csv_uses_flow_helper_and_preserves_cli_defaults() -> None:
 
 
 def test_json_io_helpers_use_flow_helper_and_preserve_shell_semantics(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     out_path = tmp_path / "nested" / "payload.json"
@@ -1043,7 +1131,7 @@ def test_json_io_helpers_use_flow_helper_and_preserve_shell_semantics(tmp_path: 
 
 
 def test_paired_control_report_extractors_use_flow_helper_and_preserve_payload() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers, stock_selector_quality_repair_paired_scope_helpers as scope_helpers
 
     report = {
@@ -1088,7 +1176,7 @@ def test_paired_control_report_extractors_use_flow_helper_and_preserve_payload()
 
 
 def test_priority_repair_label_context_uses_priority_helper_and_preserves_status_mapping() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_priority_plan_helpers as priority_helpers
 
     assert repair_tool._priority_repair_delta_status is priority_helpers._priority_repair_delta_status
@@ -1113,7 +1201,7 @@ def test_priority_repair_label_context_uses_priority_helper_and_preserves_status
 def test_priority_repair_quality_payload_loader_uses_priority_helper_and_preserves_fallbacks(
     tmp_path: Path,
 ) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_priority_plan_helpers as priority_helpers
 
     runtime_dir = tmp_path / "runtime_data"
@@ -1142,7 +1230,7 @@ def test_priority_repair_quality_payload_loader_uses_priority_helper_and_preserv
 def test_priority_repair_paired_delta_summary_uses_priority_helper_and_preserves_payload(
     tmp_path: Path,
 ) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_priority_plan_helpers as priority_helpers
 
     runtime_dir = tmp_path / "runtime_data"
@@ -1206,7 +1294,7 @@ def test_priority_repair_paired_delta_summary_uses_priority_helper_and_preserves
 def test_priority_repair_review_context_uses_priority_helper_and_preserves_readout(
     tmp_path: Path,
 ) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_priority_plan_helpers as priority_helpers
 
     runtime_dir = tmp_path / "runtime_data"
@@ -1262,7 +1350,7 @@ def test_priority_repair_review_context_uses_priority_helper_and_preserves_reado
 
 
 def test_load_json_text_or_path_uses_flow_helper_and_preserves_cli_semantics(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     json_path = tmp_path / "scope.json"
@@ -1283,7 +1371,7 @@ def test_load_json_text_or_path_uses_flow_helper_and_preserves_cli_semantics(tmp
 def test_build_selector_repair_cli_kwargs_uses_flow_helper_and_preserves_cli_mapping(
     tmp_path: Path,
 ) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     manifest_path = tmp_path / "manifest.json"
@@ -1356,7 +1444,7 @@ def test_build_selector_repair_cli_kwargs_uses_flow_helper_and_preserves_cli_map
 
 
 def test_build_parser_uses_flow_helper_and_preserves_core_cli_defaults() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._build_parser is flow_helpers._build_parser
@@ -1387,7 +1475,7 @@ def test_build_parser_uses_flow_helper_and_preserves_core_cli_defaults() -> None
 
 
 def test_resolve_latest_manifest_path_uses_flow_helper_and_prefers_newest_mtime(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     manifest_dir = tmp_path / "stock_selection_lgbm_ranker"
@@ -1408,7 +1496,7 @@ def test_resolve_latest_manifest_path_uses_flow_helper_and_prefers_newest_mtime(
 
 
 def test_normalize_alignment_mode_uses_flow_helper_and_preserves_cli_fallbacks() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._normalize_alignment_mode is flow_helpers._normalize_alignment_mode
@@ -1421,7 +1509,7 @@ def test_normalize_alignment_mode_uses_flow_helper_and_preserves_cli_fallbacks()
 
 
 def test_apply_selector_quality_repair_request_context_uses_flow_helper_and_preserves_payload() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert (
@@ -1456,7 +1544,7 @@ def test_apply_selector_quality_repair_request_context_uses_flow_helper_and_pres
 
 
 def test_build_effective_paired_control_scope_spec_uses_flow_helper_and_preserves_payload() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers, stock_selector_quality_repair_paired_scope_helpers as scope_helpers
 
     assert (
@@ -1499,7 +1587,7 @@ def test_build_effective_paired_control_scope_spec_uses_flow_helper_and_preserve
 
 
 def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers, stock_selector_quality_repair_priority_plan_helpers as priority_helpers
 
     assert repair_tool._build_priority_repair_summary_line is flow_helpers._build_priority_repair_summary_line
@@ -1558,8 +1646,7 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
 
 
 def test_priority_repair_plan_marks_old_explorer_scope_insufficient_and_observes_weak_label_evidence(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+    repair_tool = _repair_tool()
     runtime_dir = tmp_path / "runtime_data"
     rootcause_payload = _write_priority_rootcause(
         runtime_dir,
@@ -1638,8 +1725,7 @@ def test_priority_repair_plan_marks_old_explorer_scope_insufficient_and_observes
 
 
 def test_priority_repair_plan_suggests_formal_label_for_negative_opportunistic_scope(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+    repair_tool = _repair_tool()
     runtime_dir = tmp_path / "runtime_data"
     plan = _build_priority_repair_scope_delta_plan(
         repair_tool,
@@ -1669,8 +1755,7 @@ def test_priority_repair_plan_suggests_formal_label_for_negative_opportunistic_s
 
 
 def test_priority_repair_plan_marks_latest_negative_stable_scope_as_do_not_adopt_without_rerun(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+    repair_tool = _repair_tool()
     runtime_dir = tmp_path / "runtime_data"
     rootcause_payload = _write_priority_rootcause(
         runtime_dir,
@@ -1763,8 +1848,7 @@ def test_priority_repair_plan_marks_latest_negative_stable_scope_as_do_not_adopt
 
 
 def test_priority_repair_plan_marks_positive_research_only_result_as_production_candidate(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+    repair_tool = _repair_tool()
     runtime_dir = tmp_path / "runtime_data"
     plan = _build_positive_research_only_label_delta_plan(
         repair_tool,
@@ -1795,7 +1879,7 @@ def test_priority_repair_plan_marks_positive_research_only_result_as_production_
 
 
 def test_factor_matrix_shell_helpers_use_flow_helper_and_preserve_payload() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert (
@@ -1885,7 +1969,7 @@ def test_factor_matrix_shell_helpers_use_flow_helper_and_preserve_payload() -> N
 
 
 def test_apply_factor_matrix_experiment_record_uses_flow_helper_and_preserves_payload() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._apply_factor_matrix_experiment_record is (
@@ -1942,7 +2026,7 @@ def test_apply_factor_matrix_experiment_record_uses_flow_helper_and_preserves_pa
 
 
 def test_factor_matrix_manifest_loader_uses_flow_helper_and_preserves_priority(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._load_report_manifest_for_factor_matrix is flow_helpers._load_report_manifest_for_factor_matrix
@@ -1990,7 +2074,7 @@ def test_factor_matrix_manifest_loader_uses_flow_helper_and_preserves_priority(t
 
 
 def test_factor_matrix_scope_details_uses_flow_helper_and_preserves_fallbacks() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._extract_scope_details_by_trader is flow_helpers._extract_scope_details_by_trader
@@ -2032,7 +2116,7 @@ def test_factor_matrix_scope_details_uses_flow_helper_and_preserves_fallbacks() 
 
 
 def test_factor_matrix_review_read_helpers_use_flow_helper_and_preserve_payload() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._extract_matrix_trader_final_score is flow_helpers._extract_matrix_trader_final_score
@@ -2074,7 +2158,7 @@ def test_factor_matrix_review_read_helpers_use_flow_helper_and_preserve_payload(
 
 
 def test_factor_matrix_review_status_helpers_use_flow_helper_and_preserve_payload() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert (
@@ -2199,13 +2283,13 @@ def test_factor_matrix_review_status_helpers_use_flow_helper_and_preserve_payloa
 
 
 def test_factor_matrix_header_and_result_helpers_use_flow_helper_and_preserve_payload(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._initialize_factor_matrix_header is flow_helpers._initialize_factor_matrix_header
     assert repair_tool._build_factor_matrix_update_result is flow_helpers._build_factor_matrix_update_result
 
-    matrix = {"negative_factors_by_trader": {"stable": ["old"]}}
+    matrix: JsonDict = {"negative_factors_by_trader": {"stable": ["old"]}}
     repair_tool._initialize_factor_matrix_header(matrix=matrix, generated_at="2026-06-20T00:00:00+00:00")
 
     assert matrix["schema_version"] == "stock_selector_factor_matrix_v1"
@@ -2235,7 +2319,7 @@ def test_factor_matrix_header_and_result_helpers_use_flow_helper_and_preserve_pa
 
 
 def test_apply_factor_matrix_current_production_uses_flow_helper_and_preserves_payload() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._apply_factor_matrix_current_production is (
@@ -2296,7 +2380,7 @@ def test_apply_factor_matrix_current_production_uses_flow_helper_and_preserves_p
 
 
 def test_apply_factor_matrix_current_production_when_adopted_uses_flow_helper_and_preserves_payload() -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._apply_factor_matrix_current_production_when_adopted is (
@@ -2343,7 +2427,7 @@ def test_apply_factor_matrix_current_production_when_adopted_uses_flow_helper_an
 def test_sync_factor_matrix_current_production_from_registry_uses_flow_helper_and_preserves_payload(
     tmp_path: Path,
 ) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._sync_factor_matrix_current_production_from_registry is (
@@ -2395,8 +2479,8 @@ def test_sync_factor_matrix_current_production_from_registry_uses_flow_helper_an
     assert matrix["per_trader_scopes"]["trend"][0]["production_version_id"] == "selector_v3"
 
 
-def test_factor_matrix_update_context_uses_flow_helper_and_preserves_payload(tmp_path: Path, monkeypatch) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+def test_factor_matrix_update_context_uses_flow_helper_and_preserves_payload(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._collect_factor_matrix_update_context is flow_helpers._collect_factor_matrix_update_context
@@ -2447,7 +2531,7 @@ def test_factor_matrix_update_context_uses_flow_helper_and_preserves_payload(tmp
 def test_collect_factor_matrix_rebuild_history_rows_uses_flow_helper_and_filters_invalid(
     tmp_path: Path,
 ) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._collect_factor_matrix_rebuild_history_rows is (
@@ -2475,7 +2559,7 @@ def test_collect_factor_matrix_rebuild_history_rows_uses_flow_helper_and_filters
 def test_factor_matrix_rebuild_result_helpers_use_flow_helper_and_preserve_payload(
     tmp_path: Path,
 ) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
+    repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
 
     assert repair_tool._build_factor_matrix_rebuild_no_history_result is (
@@ -2536,9 +2620,8 @@ def test_factor_matrix_rebuild_result_helpers_use_flow_helper_and_preserve_paylo
     }
 
 
-def test_run_stock_selector_quality_repair_can_retrain_and_adopt(tmp_path: Path, monkeypatch) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+def test_run_stock_selector_quality_repair_can_retrain_and_adopt(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    repair_tool = _repair_tool()
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     manifest_path = runtime_dir / "stock_selection_lgbm_ranker" / "2026-04-13_lgbm_ranker_manifest__demo.json"
@@ -2570,9 +2653,8 @@ def test_run_stock_selector_quality_repair_can_retrain_and_adopt(tmp_path: Path,
     assert out["adopt_result"]["version_id_after"] == "selector_v2"
 
 
-def test_run_stock_selector_quality_repair_updates_independent_factor_matrix(tmp_path: Path, monkeypatch) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+def test_run_stock_selector_quality_repair_updates_independent_factor_matrix(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    repair_tool = _repair_tool()
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     manifest_path = runtime_dir / "stock_selection_lgbm_ranker" / "2026-04-13_lgbm_ranker_manifest__demo_scope.json"
@@ -2693,8 +2775,7 @@ def test_run_stock_selector_quality_repair_updates_independent_factor_matrix(tmp
 
 
 def test_rebuild_factor_matrix_from_history_returns_no_history_when_empty(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+    repair_tool = _repair_tool()
     runtime_dir = tmp_path / "runtime_data"
     history_dir = runtime_dir / "stock_selector_quality_repair_history"
     matrix_path = runtime_dir / "stock_selector_factor_matrix.json"
@@ -2715,9 +2796,8 @@ def test_rebuild_factor_matrix_from_history_returns_no_history_when_empty(tmp_pa
     assert not matrix_path.exists()
 
 
-def test_rebuild_factor_matrix_from_history_returns_failed_when_staging_missing(tmp_path: Path, monkeypatch) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+def test_rebuild_factor_matrix_from_history_returns_failed_when_staging_missing(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    repair_tool = _repair_tool()
     runtime_dir = tmp_path / "runtime_data"
     history_dir = runtime_dir / "stock_selector_quality_repair_history"
     matrix_path = runtime_dir / "stock_selector_factor_matrix.json"
@@ -2749,8 +2829,7 @@ def test_rebuild_factor_matrix_from_history_returns_failed_when_staging_missing(
 
 
 def test_rebuild_factor_matrix_from_history_records_pending_experiments(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+    repair_tool = _repair_tool()
     runtime_dir = tmp_path / "runtime_data"
     history_dir = runtime_dir / "stock_selector_quality_repair_history"
     manifest_path = runtime_dir / "stock_selection_lgbm_ranker" / "demo_pending_manifest.json"
@@ -2867,8 +2946,7 @@ def test_rebuild_factor_matrix_from_history_records_pending_experiments(tmp_path
     )
 
 def test_factor_matrix_rebuild_splits_rejected_and_weak_observe_from_pending(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+    repair_tool = _repair_tool()
     runtime_dir = tmp_path / "runtime_data"
     history_dir = runtime_dir / "stock_selector_quality_repair_history"
     manifest_path = runtime_dir / "stock_selection_lgbm_ranker" / "demo_pending_manifest.json"
@@ -2993,9 +3071,8 @@ def test_factor_matrix_rebuild_splits_rejected_and_weak_observe_from_pending(tmp
     } == {"do_not_adopt", "design_next_hypothesis_or_keep_observing"}
 
 
-def test_run_stock_selector_quality_repair_report_prefers_frozen_snapshot_path(tmp_path: Path, monkeypatch) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+def test_run_stock_selector_quality_repair_report_prefers_frozen_snapshot_path(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    repair_tool = _repair_tool()
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     monkeypatch.setattr(
@@ -3032,9 +3109,8 @@ def test_run_stock_selector_quality_repair_report_prefers_frozen_snapshot_path(t
     assert out["stock_selection_quality_history_path"] == "runtime_data/stock_selection_quality_history/demo_history.json"
 
 
-def test_run_stock_selector_quality_repair_failed_retrain_does_not_fallback_to_old_quality(tmp_path: Path, monkeypatch) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+def test_run_stock_selector_quality_repair_failed_retrain_does_not_fallback_to_old_quality(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    repair_tool = _repair_tool()
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     model_dir.mkdir(parents=True, exist_ok=True)
@@ -3094,10 +3170,9 @@ def test_run_stock_selector_quality_repair_failed_retrain_does_not_fallback_to_o
 
 def test_run_stock_selector_quality_repair_blocks_candidate_when_baseline_incomplete(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: MonkeyPatch,
 ) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+    repair_tool = _repair_tool()
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
     _write_json(
         runtime_dir / "stock_selector_factor_matrix.json",
@@ -3117,7 +3192,7 @@ def test_run_stock_selector_quality_repair_blocks_candidate_when_baseline_incomp
     )
     called = {"retrain": False}
 
-    def _fake_retrain(**kwargs):  # noqa: ANN003
+    def _fake_retrain(**kwargs: object) -> JsonDict:
         called["retrain"] = True
         return _successful_retrain_result()
 
@@ -3145,13 +3220,12 @@ def test_run_stock_selector_quality_repair_blocks_candidate_when_baseline_incomp
 
 def test_run_selector_quality_repair_guarded_execution_uses_flow_helper_hooks(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: MonkeyPatch,
 ) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+    repair_tool = _repair_tool()
     captured: dict[str, Any] = {}
 
-    def _fake_guarded_execution_with_hooks(**kwargs):  # noqa: ANN003
+    def _fake_guarded_execution_with_hooks(**kwargs: object) -> tuple[JsonDict, JsonDict]:
         captured.update(kwargs)
         return {"success": True, "source": "retrain"}, {"success": True, "source": "adopt"}
 
@@ -3191,13 +3265,12 @@ def test_run_selector_quality_repair_guarded_execution_uses_flow_helper_hooks(
 
 def test_run_stock_selector_quality_repair_uses_flow_helper_hook(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: MonkeyPatch,
 ) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+    repair_tool = _repair_tool()
     captured: dict[str, Any] = {}
 
-    def _fake_run_with_hooks(**kwargs):  # noqa: ANN003
+    def _fake_run_with_hooks(**kwargs: object) -> JsonDict:
         captured.update(kwargs)
         return {"status": "ok", "source": "flow_helper"}
 
@@ -3251,14 +3324,13 @@ def test_run_stock_selector_quality_repair_uses_flow_helper_hook(
     assert captured["guarded_execution_func"] is repair_tool._run_selector_quality_repair_guarded_execution
 
 
-def test_run_selector_quality_repair_adopt_step_passes_target_trader_types(tmp_path: Path, monkeypatch) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
+def test_run_selector_quality_repair_adopt_step_passes_target_trader_types(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    repair_tool = _repair_tool()
     manifest_path = tmp_path / "manifest.json"
     _write_json(manifest_path, {"as_of_date": "2026-04-13", "models": []})
     captured: dict[str, Any] = {}
 
-    def _fake_adopt(**kwargs):  # noqa: ANN003
+    def _fake_adopt(**kwargs: object) -> JsonDict:
         captured.update(kwargs)
         return {"success": True, "version_id_after": "selector_targeted"}
 

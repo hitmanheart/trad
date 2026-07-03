@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import TypedDict
 
 import pytest
 from pydantic import ValidationError
@@ -22,6 +23,24 @@ from share.contracts.training_contracts import (
     TrainingMode,
     TrainingResult,
 )
+
+
+class TrainingConfigExtraData(TypedDict):
+    """TrainingConfig extra 字段兼容性测试数据。"""
+
+    algorithm: str
+    epochs: int
+    custom_field: str
+    another_custom: int
+
+
+class EvaluationMetricsExtraData(TypedDict):
+    """EvaluationMetrics extra 字段兼容性测试数据。"""
+
+    accuracy: float
+    loss: float
+    custom_metric: float
+    domain_specific_score: float
 
 
 class TestTrainingContractsStructure:
@@ -220,14 +239,14 @@ class TestContractCompatibility:
 
     def test_training_config_extra_fields_allowed(self) -> None:
         """测试TrainingConfig允许额外字段"""
-        config_data = {
+        config_data: TrainingConfigExtraData = {
             "algorithm": "ppo",
             "epochs": 200,
             "custom_field": "custom_value",  # 额外字段
             "another_custom": 42,
         }
 
-        config = TrainingConfig(**config_data)
+        config = TrainingConfig.model_validate(config_data)
 
         # 验证额外字段被保留
         assert hasattr(config, "custom_field")
@@ -254,14 +273,14 @@ class TestContractCompatibility:
 
     def test_evaluation_metrics_extra_fields(self) -> None:
         """测试EvaluationMetrics允许额外指标"""
-        metrics_data = {
+        metrics_data: EvaluationMetricsExtraData = {
             "accuracy": 0.95,
             "loss": 0.05,
             "custom_metric": 0.88,  # 自定义指标
             "domain_specific_score": 42.5,
         }
 
-        metrics = EvaluationMetrics(**metrics_data)
+        metrics = EvaluationMetrics.model_validate(metrics_data)
 
         # 验证额外指标被保留
         assert metrics.accuracy == 0.95
@@ -331,7 +350,7 @@ class TestContractIntegration:
         assert config_dict["epochs"] == 100
 
         # 测试反序列化
-        restored_config = TrainingConfig(**config_dict)
+        restored_config = TrainingConfig.model_validate(config_dict)
         assert restored_config.algorithm == TrainingAlgorithm.PPO
         assert restored_config.epochs == 100
         assert restored_config.rl_params == config.rl_params

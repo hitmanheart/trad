@@ -21,6 +21,7 @@ import pandas as pd
 from config.path_manager import PathManager
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
+from zcore.execution.i_portfolio import IPortfolio
 from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingVenue
 from zcore.signal_to_order import SignalConverter
 from zinfra.persistence.structures import OrderRequest, OrderSide, Signal
@@ -340,7 +341,8 @@ class RealDailyBacktestEngine:
                     end_date=end_date,
                     context={"engine": "RealDailyBacktestEngine", "universe_size": 1},
                 )
-                available = {d.strftime("%Y-%m-%d") for d in df.index.normalize()}
+                normalized_index = pd.DatetimeIndex(pd.to_datetime(df.index, errors="coerce")).normalize()
+                available = {d.strftime("%Y-%m-%d") for d in normalized_index}
                 missing = [d for d in dates if d not in available]
                 if missing:
                     raise DataReadinessError(
@@ -398,7 +400,7 @@ class RealDailyBacktestEngine:
 
         venue = PaperTradingVenue(
             name=f"real_daily_backtest:{default_symbol}",
-            config=self._build_venue_config(config),
+            config=dict(self._build_venue_config(config)),
         )
         if isinstance(initial_account_snapshot, dict) and initial_account_snapshot:
             self._seed_portfolio_from_account_snapshot(
@@ -452,8 +454,8 @@ class RealDailyBacktestEngine:
                 prev_dt = trading_dates[idx - 1]
                 prev_close_map: dict[str, float] = {}
                 for sym in universe:
-                    prev_bar = data_by_symbol[sym].loc[prev_dt]
-                    prev_close_map[sym] = float(prev_bar["close"])
+                    prev_bar = self._market_bar_for_date(data_by_symbol[sym], prev_dt)
+                    prev_close_map[sym] = self._bar_float(prev_bar, "close")
                 venue.set_previous_close_prices(prev_close_map)
 
             # Inject real price limits and suspension data for today.
@@ -469,21 +471,21 @@ class RealDailyBacktestEngine:
                 if asset_id not in data_by_symbol:
                     raise ValueError(f"OrderRequest references asset outside universe: {asset_id}")
 
-                bar = data_by_symbol[asset_id].loc[dt]
+                bar = self._market_bar_for_date(data_by_symbol[asset_id], dt)
                 venue.update_market_data(
                     {
                         "symbol": asset_id,
-                        "open": float(bar["open"]),
-                        "high": float(bar["high"]),
-                        "low": float(bar["low"]),
-                        "close": float(bar["close"]),
-                        "volume": float(bar.get("volume", 0.0) or 0.0),
+                        "open": self._bar_float(bar, "open"),
+                        "high": self._bar_float(bar, "high"),
+                        "low": self._bar_float(bar, "low"),
+                        "close": self._bar_float(bar, "close"),
+                        "volume": self._bar_float(bar, "volume", default=0.0),
                     }
                 )
                 order = self._make_order_from_request(
                     req,
                     symbol=asset_id,
-                    open_price=float(bar["open"]),
+                    open_price=self._bar_float(bar, "open"),
                     ts=exec_dt,
                 )
                 oid = venue.send_order(order)
@@ -509,7 +511,7 @@ class RealDailyBacktestEngine:
                     trade_history.append(cast(BacktestTradeHistoryRow, td))
 
             # --- 2) End-of-day valuation at close ---
-            close_prices = {sym: float(data_by_symbol[sym].loc[dt]["close"]) for sym in universe}
+            close_prices = {sym: self._bar_float(self._market_bar_for_date(data_by_symbol[sym], dt), "close") for sym in universe}
             value_dt = self._compute_portfolio_value_multi(venue=venue, close_prices=close_prices)
             if prev_value is not None and prev_value > 0.0:
                 daily_returns.append((value_dt / prev_value) - 1.0)
@@ -566,11 +568,11 @@ class RealDailyBacktestEngine:
 
             snapshot: dict[str, MarketBarSnapshot] = {
                 sym: {
-                    "open": float(data_by_symbol[sym].loc[dt]["open"]),
-                    "high": float(data_by_symbol[sym].loc[dt]["high"]),
-                    "low": float(data_by_symbol[sym].loc[dt]["low"]),
-                    "close": float(data_by_symbol[sym].loc[dt]["close"]),
-                    "last_price": float(data_by_symbol[sym].loc[dt]["close"]),
+                    "open": self._bar_float(self._market_bar_for_date(data_by_symbol[sym], dt), "open"),
+                    "high": self._bar_float(self._market_bar_for_date(data_by_symbol[sym], dt), "high"),
+                    "low": self._bar_float(self._market_bar_for_date(data_by_symbol[sym], dt), "low"),
+                    "close": self._bar_float(self._market_bar_for_date(data_by_symbol[sym], dt), "close"),
+                    "last_price": self._bar_float(self._market_bar_for_date(data_by_symbol[sym], dt), "close"),
                 }
                 for sym in universe
             }
@@ -604,7 +606,7 @@ class RealDailyBacktestEngine:
             }
             pending_orders = signal_converter.convert(
                 signals,
-                portfolio=venue.portfolio,
+                portfolio=cast(IPortfolio, venue.portfolio),
                 latest_market_data=latest_market_data,
             )
 
@@ -631,12 +633,8 @@ class RealDailyBacktestEngine:
                     ),
                 },
                 "policy": {
-                    "execution_time": getattr(policy, "execution_time", None).isoformat()
-                    if getattr(policy, "execution_time", None) is not None
-                    else None,
-                    "valuation_time": getattr(policy, "valuation_time", None).isoformat()
-                    if getattr(policy, "valuation_time", None) is not None
-                    else None,
+                    "execution_time": policy.execution_time.isoformat(),
+                    "valuation_time": policy.valuation_time.isoformat(),
                 },
             },
             "symbol": default_symbol,
@@ -736,8 +734,9 @@ class RealDailyBacktestEngine:
         data = data.dropna(subset=["open", "high", "low", "close"])
         data = data.sort_index()
         try:
-            data.index = pd.to_datetime(data.index, errors="coerce").normalize()
-            data = data[~data.index.isna()]
+            data.index = pd.DatetimeIndex(pd.to_datetime(data.index, errors="coerce")).normalize()
+            valid_index = pd.notna(data.index)
+            data = data.loc[valid_index]
         except (TypeError, ValueError, AttributeError):
             pass
 
@@ -780,7 +779,8 @@ class RealDailyBacktestEngine:
         portfolio_snapshot: PortfolioSnapshot | None = None,
     ) -> dict[str, float]:
         if strategy_instance is None:
-            target = float((config.strategy_config or {}).get("target_position", 1.0) or 1.0)
+            raw_strategy_config = config.strategy_config if isinstance(config.strategy_config, dict) else {}
+            target = self._safe_float(raw_strategy_config.get("target_position", 1.0) or 1.0)
             return {symbol: self._clamp_long_only(target)}
 
         # Preferred interface: BaseStrategy.generate_signals(timestamp, market_snapshot, market_data, portfolio_snapshot)
@@ -812,7 +812,7 @@ class RealDailyBacktestEngine:
             if "target_position" in obj or "position" in obj:
                 val = obj.get("target_position", obj.get("position", 0.0))
                 try:
-                    return {symbol: self._clamp_long_only(float(val))}
+                    return {symbol: self._clamp_long_only(self._safe_float(val))}
                 except (TypeError, ValueError, OverflowError):
                     return {symbol: 0.0}
 
@@ -833,18 +833,18 @@ class RealDailyBacktestEngine:
 
         # list[Signal] or list[dict]
         if isinstance(obj, list):
-            out: dict[str, float] = {}
+            list_out: dict[str, float] = {}
             for item in obj:
                 if isinstance(item, Signal):
-                    out[item.symbol] = float(item.target_position)
+                    list_out[item.symbol] = float(item.target_position)
                     continue
                 if isinstance(item, dict):
                     sym = item.get("symbol") or item.get("asset_id") or symbol
                     try:
-                        out[str(sym)] = float(item.get("target_position", 0.0) or 0.0)
+                        list_out[str(sym)] = float(item.get("target_position", 0.0) or 0.0)
                     except (TypeError, ValueError, OverflowError):
-                        out[str(sym)] = 0.0
-            return self._normalise_long_only_weights(out)
+                        list_out[str(sym)] = 0.0
+            return self._normalise_long_only_weights(list_out)
 
         raise ValueError("Unsupported signal output type for backtest engine")
 
@@ -894,7 +894,8 @@ class RealDailyBacktestEngine:
         venue.portfolio.set_cash(cash)
 
         as_of_date = self._parse_snapshot_date(snapshot.get("as_of_date"))
-        positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+        raw_positions = snapshot.get("positions")
+        positions = raw_positions if isinstance(raw_positions, dict) else {}
         for symbol, row in positions.items():
             symbol_text = str(symbol or "").strip()
             if not symbol_text:
@@ -939,14 +940,14 @@ class RealDailyBacktestEngine:
     ) -> list[BacktestPositionLotInput]:
         if not isinstance(row, dict):
             return []
-        seat_holdings = row.get("seat_holdings") if isinstance(row.get("seat_holdings"), list) else []
+        raw_seat_holdings = row.get("seat_holdings")
+        seat_holdings = raw_seat_holdings if isinstance(raw_seat_holdings, list) else []
         out: list[BacktestPositionLotInput] = []
         for holding in seat_holdings:
             if not isinstance(holding, dict):
                 continue
-            purchase_lots = (
-                holding.get("purchase_lots") if isinstance(holding.get("purchase_lots"), list) else []
-            )
+            raw_purchase_lots = holding.get("purchase_lots")
+            purchase_lots = raw_purchase_lots if isinstance(raw_purchase_lots, list) else []
             for lot in purchase_lots:
                 if not isinstance(lot, dict):
                     continue
@@ -982,6 +983,24 @@ class RealDailyBacktestEngine:
             return float(value)
         except (TypeError, ValueError, OverflowError):
             return 0.0
+
+    def _bar_float(self, row: pd.Series[Any], key: str, *, default: float | None = None) -> float:
+        value = row.get(key, default)
+        if isinstance(value, pd.Series):
+            value = value.iloc[0] if not value.empty else default
+        if value is None:
+            if default is None:
+                raise ValueError(f"Market data missing scalar field: {key}")
+            return float(default)
+        return self._safe_float(value)
+
+    def _market_bar_for_date(self, df: pd.DataFrame, dt: pd.Timestamp) -> pd.Series[Any]:
+        row = df.loc[dt]
+        if isinstance(row, pd.DataFrame):
+            if row.empty:
+                raise ValueError(f"Market data missing bar for date: {dt}")
+            return row.iloc[0]
+        return row
 
     def _make_order_from_request(
         self,
@@ -1074,7 +1093,7 @@ class RealDailyBacktestEngine:
         name = getattr(strategy_instance, "name", None)
         if isinstance(name, str) and name:
             return name
-        return strategy_instance.__class__.__name__
+        return str(strategy_instance.__class__.__name__)
 
     @staticmethod
     def _load_stk_limit_snapshot(trade_date_yyyymmdd: str) -> dict[str, dict[str, float]]:

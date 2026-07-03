@@ -87,7 +87,7 @@ class DataBaseline:
     stock_details: dict[str, dict[str, Any]]  # 每只股票的详细信息
     trading_days: list[str]  # 交易日列表
 
-    def get(self, key: str, default=None):
+    def get(self, key: str, default: object | None = None) -> object | None:
         """字典兼容接口: 获取属性
         Args:
             key: 属性名
@@ -126,7 +126,7 @@ class DataBaselineService:
         self,
         stock_pool_manager: StockPoolManager | None = None,
         data_loader: DataLoader | None = None,
-    ):
+    ) -> None:
         self.logger = get_logger(self.__class__.__name__)
         self.stock_pool_manager = stock_pool_manager or StockPoolManager("data_baseline_stock_pool")
         self.data_loader = data_loader or DataLoader(manager_name="data_baseline_data_loader")
@@ -142,7 +142,7 @@ class DataBaselineService:
         self._baseline_cache = BaselineResultCache()
         self.logger.info("DataBaselineService 初始化完成")
 
-    def _generate_config_hash(self, **kwargs) -> str:
+    def _generate_config_hash(self, **kwargs: object) -> str:
         """生成配置哈希
 
         Args:
@@ -194,6 +194,10 @@ class DataBaselineService:
             # 检查缓存
             cached_baseline = self._baseline_cache.get_result(test_name, config_hash)
             if cached_baseline is not None:
+                if not isinstance(cached_baseline, dict):
+                    raise TypeError(
+                        f"基准结果缓存格式错误: expected dict, got {type(cached_baseline).__name__}"
+                    )
                 self.logger.info(f"基准结果缓存命中: {data_type.value}, {start_date} ~ {end_date}")
                 # 记录缓存命中审计日志
                 audit_logger.log(
@@ -643,7 +647,7 @@ class DataBaselineService:
             trace_id=trace_id,
         )
 
-    def clear_cache(self):
+    def clear_cache(self) -> None:
         """清空缓存"""
         self._stock_lifecycle_cache.clear()
         self._trading_days_cache.clear()
@@ -663,6 +667,6 @@ def get_data_baseline_service() -> DataBaselineService:
         _DATA_BASELINE_SERVICE_HOLDER.service = DataBaselineService()
     return _DATA_BASELINE_SERVICE_HOLDER.service
 
-def set_data_baseline_service(service: DataBaselineService):
+def set_data_baseline_service(service: DataBaselineService | None) -> None:
     """设置数据基准服务实例(用于测试)"""
     _DATA_BASELINE_SERVICE_HOLDER.service = service

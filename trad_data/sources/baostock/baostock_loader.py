@@ -350,12 +350,15 @@ class BaostockLoader(BaseDataLoader):
         data_type = kwargs.get("data_type", "daily")
 
         if data_type == "daily":
-            return self.load_stock_daily(symbol, start_date, end_date, **kwargs)
+            result = self.load_stock_daily(symbol, start_date, end_date, **kwargs)
+            return result if isinstance(result, pd.DataFrame) else pd.DataFrame()
         if data_type == "minute":
             freq = kwargs.get("freq", "5min")
-            return self.load_stock_minute(symbol, start_date, end_date, freq, **kwargs)
+            result = self.load_stock_minute(symbol, start_date, end_date, freq, **kwargs)
+            return result if isinstance(result, pd.DataFrame) else pd.DataFrame()
         if data_type == "basic":
-            return self.load_stock_basic(**kwargs)
+            result = self.load_stock_basic(**kwargs)
+            return result if isinstance(result, pd.DataFrame) else pd.DataFrame()
         logger.warning("Unsupported data type: %s", data_type)
         return pd.DataFrame()
 

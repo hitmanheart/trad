@@ -9,12 +9,19 @@
 """
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol
 
 import pandas as pd
 
-from zcore.rules.governance.canary_policy import BaseCanaryPolicy
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+
+
+class _CanaryPolicyLike(Protocol):
+    def evaluate(
+        self,
+        champion_performance: pd.DataFrame,
+        challenger_performance: pd.DataFrame,
+    ) -> dict[str, Any]: ...
 
 
 class CanaryManager(UnifiedBaseManager):
@@ -35,10 +42,7 @@ class CanaryManager(UnifiedBaseManager):
 
     def _initialize(
         self,
-        champion_strategy_id: str,
-        challenger_strategy_id: str,
-        policy: BaseCanaryPolicy,
-        **kwargs,
+        **kwargs: object,
     ) -> None:
         """初始化CanaryManager
 
@@ -49,9 +53,18 @@ class CanaryManager(UnifiedBaseManager):
             **kwargs: 其他初始化参数
 
         """
+        champion_strategy_id = kwargs.get("champion_strategy_id")
+        challenger_strategy_id = kwargs.get("challenger_strategy_id")
+        policy = kwargs.get("policy")
+        if not isinstance(champion_strategy_id, str):
+            raise ValueError("champion_strategy_id is required")
+        if not isinstance(challenger_strategy_id, str):
+            raise ValueError("challenger_strategy_id is required")
+        if not hasattr(policy, "evaluate") or not callable(policy.evaluate):
+            raise ValueError("policy must provide evaluate")
         self.champion_strategy_id = champion_strategy_id
         self.challenger_strategy_id = challenger_strategy_id
-        self.policy = policy
+        self.policy: _CanaryPolicyLike = policy
         self.history: list[dict[str, Any]] = []
 
         self.logger.info(
@@ -97,8 +110,8 @@ class CanaryManager(UnifiedBaseManager):
         evaluation_result = self.policy.evaluate(
             champion_performance,
             challenger_performance,
-            market_context=market_context,
         )
+        evaluation_result["market_context"] = market_context
 
         decision_details = {
             "decision": evaluation_result.get("decision", "MAINTAIN"),

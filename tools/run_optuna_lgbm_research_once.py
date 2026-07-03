@@ -142,8 +142,10 @@ def _resolve_param_specs(
     section: str,
     allowed_keys: list[str],
 ) -> dict[str, dict[str, Any]]:
-    param_space = config_payload.get("param_space") if isinstance(config_payload.get("param_space"), dict) else {}
-    section_payload = param_space.get(section) if isinstance(param_space.get(section), dict) else {}
+    param_space_raw = config_payload.get("param_space")
+    param_space = param_space_raw if isinstance(param_space_raw, dict) else {}
+    section_payload_raw = param_space.get(section)
+    section_payload = section_payload_raw if isinstance(section_payload_raw, dict) else {}
     if not section_payload:
         raise ValueError(f"missing_param_space_section:{section}")
     specs: dict[str, dict[str, Any]] = {}
@@ -162,18 +164,18 @@ def _resolve_param_specs(
 def _suggest_value(trial: Any, name: str, spec: dict[str, Any]) -> Any:
     kind = str(spec.get("type") or "").strip().lower()
     if kind == "int":
-        low = int(spec["low"])
-        high = int(spec["high"])
-        step = int(spec.get("step") or 1)
-        return int(trial.suggest_int(name, low, high, step=step))
+        int_low = int(spec["low"])
+        int_high = int(spec["high"])
+        int_step = int(spec.get("step") or 1)
+        return int(trial.suggest_int(name, int_low, int_high, step=int_step))
     if kind == "float":
-        low = float(spec["low"])
-        high = float(spec["high"])
+        float_low = float(spec["low"])
+        float_high = float(spec["high"])
         log = bool(spec.get("log", False))
-        step = spec.get("step")
-        if step is None:
-            return float(trial.suggest_float(name, low, high, log=log))
-        return float(trial.suggest_float(name, low, high, step=float(step), log=log))
+        float_step = spec.get("step")
+        if float_step is None:
+            return float(trial.suggest_float(name, float_low, float_high, log=log))
+        return float(trial.suggest_float(name, float_low, float_high, step=float(float_step), log=log))
     if kind == "categorical":
         values = list(spec.get("values") or [])
         if not values:
@@ -192,7 +194,8 @@ def _extract_future_diag_metric(
     metric_key: str = "future_excess_return_vs_equal_weight_mean",
 ) -> float | None:
     payload = dict(split_payload or {})
-    horizon_payload = payload.get(horizon_key) if isinstance(payload.get(horizon_key), dict) else {}
+    horizon_payload_raw = payload.get(horizon_key)
+    horizon_payload = horizon_payload_raw if isinstance(horizon_payload_raw, dict) else {}
     value = horizon_payload.get(metric_key)
     return float(value) if isinstance(value, (int, float)) else None
 
@@ -224,8 +227,10 @@ def _build_secondary_acceptance_snapshot(
         )
         if not isinstance(matched, dict):
             continue
-        future_diag = matched.get("future_return_diagnostics") if isinstance(matched.get("future_return_diagnostics"), dict) else {}
-        val_payload = future_diag.get("val") if isinstance(future_diag.get("val"), dict) else {}
+        future_diag_raw = matched.get("future_return_diagnostics")
+        future_diag = future_diag_raw if isinstance(future_diag_raw, dict) else {}
+        val_payload_raw = future_diag.get("val")
+        val_payload = val_payload_raw if isinstance(val_payload_raw, dict) else {}
         priorities = tuple(_LGBM_STYLE_HORIZON_PRIORITY.get(trader_type, ("20d", "10d", "60d")))
         primary_key = str(priorities[0])
         support_keys = [str(x) for x in priorities[1:]]
@@ -280,7 +285,8 @@ def _extract_objective_snapshot(
     ranked_by_trader: dict[str, float] = {}
     for item in models:
         trader_type = str(item.get("trader_type") or "").strip().lower()
-        ranking_metrics = item.get("ranking_metrics") if isinstance(item.get("ranking_metrics"), dict) else {}
+        ranking_metrics_raw = item.get("ranking_metrics")
+        ranking_metrics = ranking_metrics_raw if isinstance(ranking_metrics_raw, dict) else {}
         score = ranking_metrics.get("val_ndcg@10")
         if trader_type and isinstance(score, (int, float)):
             ranked_by_trader[trader_type] = float(score)
@@ -338,7 +344,9 @@ def run_optuna_lgbm_research_once(
 ) -> dict[str, Any]:
     config_payload = _load_optuna_config(config_path)
     param_specs = _resolve_param_specs(config_payload, section=section, allowed_keys=allowed_keys)
-    direction = str((config_payload.get("hpo_settings") or {}).get("direction") or "maximize").strip().lower()
+    hpo_settings_raw = config_payload.get("hpo_settings")
+    hpo_settings = hpo_settings_raw if isinstance(hpo_settings_raw, dict) else {}
+    direction = str(hpo_settings.get("direction") or "maximize").strip().lower()
     if direction not in {"maximize", "minimize"}:
         raise ValueError(f"unsupported_direction:{direction}")
     normalized_objective_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE
@@ -473,6 +481,12 @@ def run_optuna_lgbm_research_once(
     completed_trials = [item for item in trial_records if str(item.get("status") or "") == "completed"]
     failed_trials = [item for item in trial_records if str(item.get("status") or "") == "failed"]
     best_trial_record = max(completed_trials, key=lambda item: float(item.get("objective_value") or float("-inf"))) if completed_trials else None
+    best_params = dict(best_trial_record.get("params_requested") or {}) if best_trial_record is not None else {}
+    best_value = None
+    if best_trial_record is not None:
+        best_value_raw = best_trial_record.get("objective_value")
+        if isinstance(best_value_raw, (int, float)):
+            best_value = float(best_value_raw)
 
     summary = {
         "schema_version": _MANIFEST_VERSION,
@@ -499,8 +513,8 @@ def run_optuna_lgbm_research_once(
         "completed_trial_count": int(len(completed_trials)),
         "failed_trial_count": int(len(failed_trials)),
         "best_trial": dict(best_trial_record or {}),
-        "best_params": dict((best_trial_record or {}).get("params_requested") or {}),
-        "best_value": float(best_trial_record.get("objective_value")) if best_trial_record else None,
+        "best_params": best_params,
+        "best_value": best_value,
         "caught_error": str(caught_error or ""),
         "artifacts": {
             "experiment_root": _normalize_path(experiment_root),
@@ -536,8 +550,8 @@ def run_optuna_lgbm_research_once(
         "val_window_months": int(effective_val_window_months),
         "test_window_months": int(effective_test_window_months),
         "best_trial": dict(best_trial_record or {}),
-        "best_params": dict(summary["best_params"] or {}),
-        "best_value": summary["best_value"],
+        "best_params": dict(best_params),
+        "best_value": best_value,
         "trial_count": int(len(trial_records)),
         "completed_trial_count": int(len(completed_trials)),
         "failed_trial_count": int(len(failed_trials)),

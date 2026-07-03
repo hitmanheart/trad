@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -114,7 +115,11 @@ class CyqFeatureProvider:
             out["cyq_cost_band_width"] = (
                 pd.to_numeric(df["cost_85pct"], errors="coerce") - pd.to_numeric(df["cost_15pct"], errors="coerce")
             ).round(10).astype(float).to_numpy()
-        out = out[~out.index.isna()].sort_index()
+        out_index = pd.DatetimeIndex(out.index)
+        valid_mask = out_index.notna()
+        out = out.loc[valid_mask].copy()
+        out.index = out_index[valid_mask]
+        out = out.sort_index()
         return out
 
     def attach_cyq_features_to_stock_df(
@@ -128,14 +133,19 @@ class CyqFeatureProvider:
         if not isinstance(stock_df.index, pd.DatetimeIndex):
             try:
                 base = stock_df.copy()
-                base.index = pd.to_datetime(base.index, errors="coerce")
-                base = base[~base.index.isna()]
+                converted_index = pd.DatetimeIndex(pd.to_datetime(base.index, errors="coerce"))
+                valid_mask = converted_index.notna()
+                base = base.loc[valid_mask].copy()
+                base.index = converted_index[valid_mask]
                 stock_df = base
             except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                 return stock_df
 
-        start = stock_df.index.min()
-        end = stock_df.index.max()
+        stock_index = stock_df.index
+        if not isinstance(stock_index, pd.DatetimeIndex):
+            return stock_df
+        start = stock_index.min()
+        end = stock_index.max()
         if pd.isna(start) or pd.isna(end):
             return stock_df
 
@@ -152,9 +162,9 @@ class CyqFeatureProvider:
             return out
 
         orig_index = out.index
-        out.index = out.index.normalize()
+        out.index = cast(pd.DatetimeIndex, out.index).normalize()
         feat2 = feat.copy()
-        feat2.index = pd.to_datetime(feat2.index, errors="coerce").normalize()
+        feat2.index = pd.DatetimeIndex(pd.to_datetime(feat2.index, errors="coerce")).normalize()
         join_cols = [c for c in ("cyq_winner_rate", "cyq_cost_50pct", "cyq_cost_band_width") if c in feat2.columns]
         out = out.join(feat2[join_cols], how="left")
 

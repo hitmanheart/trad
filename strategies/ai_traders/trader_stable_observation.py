@@ -529,10 +529,12 @@ def build_symbol_price_date_fast_view(*, data: pd.DataFrame) -> dict[str, Any]:
     except _FAST_VIEW_NUMERIC_ARRAY_EXCEPTIONS:
         close_values = None
     try:
+        raw_date_values: object
         if "date" in getattr(frame, "columns", []):
-            raw_dates = pd.to_datetime(frame["date"], errors="coerce")
+            raw_date_values = frame["date"]
         else:
-            raw_dates = pd.to_datetime(getattr(frame, "index", []), errors="coerce")
+            raw_date_values = list(getattr(frame, "index", []))
+        raw_dates = pd.to_datetime(raw_date_values, errors="coerce")
         date_values = [
             (pd.Timestamp(item) if not pd.isna(item) else None)
             for item in list(raw_dates)
@@ -849,7 +851,8 @@ def build_symbol_market_observation_view(
             )
         parts.append(np.nan_to_num(raw_fundamental[: len(fundamental_names)], nan=0.0, posinf=0.0, neginf=0.0))
         market_state = np.concatenate(parts) if len(parts) > 1 else parts[0]
-        market_feature_names = list(non_fundamental_feature_names[: len(precomputed_row)]) if precomputed_market_state_matrix is not None else list(non_fundamental_feature_names)
+        precomputed_len = len(precomputed_row) if precomputed_row is not None else 0
+        market_feature_names = list(non_fundamental_feature_names[:precomputed_len]) if precomputed_market_state_matrix is not None else list(non_fundamental_feature_names)
         rebuilt_feature_names = []
         non_fund_idx = 0
         fund_idx = 0

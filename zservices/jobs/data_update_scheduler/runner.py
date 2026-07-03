@@ -6,18 +6,75 @@ import datetime
 import os
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future
+from typing import Protocol, TypeAlias, cast, overload
 
 from share.tasks.task_scheduler import TaskContext
+from share.types import TaskStatus
 from zinfra.base.audit import generate_trace_id
 from zservices.governance.alerting.alert_ssot import write_alert_fact
 from zservices.preflight.scheduler_preflight_guard.index_service import (
     run_data_update_task_preflight,
 )
 
+from .scheduler_config import DataUpdateSchedulerConfig
 from .state_store import DataUpdateTask
-from .task_defs import DataUpdateTaskType
+from .task_defs import DataUpdateTaskType, TaskPriority
 
 TaskHandler = Callable[[DataUpdateTask, TaskContext], None]
+TaskCallback: TypeAlias = Callable[[DataUpdateTask, TaskContext], None]
+
+
+class _SchedulerLogger(Protocol):
+    def info(self, msg: object, *args: object, **kwargs: object) -> None: ...
+    def warning(self, msg: object, *args: object, **kwargs: object) -> None: ...
+    def error(self, msg: object, *args: object, **kwargs: object) -> None: ...
+    def debug(self, msg: object, *args: object, **kwargs: object) -> None: ...
+
+
+class _TaskQueue(Protocol):
+    def __bool__(self) -> bool: ...
+    def popleft(self) -> DataUpdateTask: ...
+    def append(self, task: DataUpdateTask) -> None: ...
+
+
+class _TaskExecutor(Protocol):
+    def submit(
+        self,
+        fn: Callable[[_LegacySchedulerRunnerHost, DataUpdateTask], None],
+        scheduler: _LegacySchedulerRunnerHost,
+        task: DataUpdateTask,
+    ) -> Future[object]: ...
+
+
+class _SchedulerLock(Protocol):
+    def __enter__(self) -> object: ...
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: object,
+    ) -> object: ...
+
+
+class _SchedulerRunnerHost(Protocol):
+    TaskStatus: type[TaskStatus]
+    completed_tasks: dict[str, DataUpdateTask]
+    config: DataUpdateSchedulerConfig
+    executor: _TaskExecutor
+    lock: _SchedulerLock
+    logger: _SchedulerLogger
+    pending_workflow_tasks: dict[str, DataUpdateTask]
+    running_tasks: dict[str, DataUpdateTask]
+    task_callbacks: dict[str, list[TaskCallback]]
+    task_queues: dict[TaskPriority, _TaskQueue]
+
+    def get_task_handler(self, task_type: DataUpdateTaskType) -> TaskHandler | None: ...
+    def persist_task_history(self, task: DataUpdateTask) -> None: ...
+
+
+class _LegacySchedulerRunnerHost(_SchedulerRunnerHost, Protocol):
+    def _persist_task_history(self, task: DataUpdateTask) -> None: ...
 
 SCHEDULER_RUNNER_TASK_EXECUTION_EXCEPTIONS = (
     ImportError,
@@ -46,26 +103,30 @@ def _task_marked_timeout(task: DataUpdateTask) -> bool:
     return isinstance(timeout_meta, dict) and bool(timeout_meta.get("timed_out"))
 
 
-def _persist_task_history(scheduler: object, task: DataUpdateTask) -> None:
-    persist = getattr(scheduler, "persist_task_history", None)
+def _persist_task_history(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> None:
+    persist: object = getattr(scheduler, "persist_task_history", None)
     if callable(persist):
         persist(task)
         return
     scheduler._persist_task_history(task)  # noqa: SLF001 - compatibility with existing scheduler fakes
 
 
-def _get_task_handler(scheduler: object, task_type: DataUpdateTaskType) -> TaskHandler | None:
-    get_handler = getattr(scheduler, "get_task_handler", None)
+def _get_task_handler(
+    scheduler: _LegacySchedulerRunnerHost, task_type: DataUpdateTaskType
+) -> TaskHandler | None:
+    get_handler: object = getattr(scheduler, "get_task_handler", None)
     if callable(get_handler):
-        return get_handler(task_type)
-    handlers = getattr(scheduler, "_task_handlers", {})  # noqa: SLF001 - compatibility with existing scheduler fakes
-    get = getattr(handlers, "get", None)
+        handler = get_handler(task_type)
+        return cast(TaskHandler | None, handler)
+    handlers: object = getattr(scheduler, "_task_handlers", {})  # noqa: SLF001 - compatibility with existing scheduler fakes
+    get: object = getattr(handlers, "get", None)
     if callable(get):
-        return get(task_type)
+        handler = get(task_type)
+        return cast(TaskHandler | None, handler)
     return None
 
 
-def _resolve_task_timeout_seconds(scheduler: object, task: DataUpdateTask) -> int:
+def _resolve_task_timeout_seconds(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> int:
     default_timeout = int(getattr(getattr(scheduler, "config", None), "task_timeout", 0) or 0)
     metadata = getattr(task, "metadata", None)
     if not isinstance(metadata, dict):
@@ -78,7 +139,7 @@ def _resolve_task_timeout_seconds(scheduler: object, task: DataUpdateTask) -> in
     return override if override > 0 else default_timeout
 
 
-def expire_timed_out_running_tasks(scheduler: object) -> list[DataUpdateTask]:
+def expire_timed_out_running_tasks(scheduler: _LegacySchedulerRunnerHost) -> list[DataUpdateTask]:
     now = datetime.datetime.now()
     expired = []
     running = getattr(scheduler, "running_tasks", {})
@@ -137,9 +198,9 @@ def expire_timed_out_running_tasks(scheduler: object) -> list[DataUpdateTask]:
     return expired
 
 
-def get_runnable_tasks(scheduler: object) -> list[DataUpdateTask]:
+def get_runnable_tasks(scheduler: _LegacySchedulerRunnerHost) -> list[DataUpdateTask]:
     expire_timed_out_running_tasks(scheduler)
-    runnable_tasks = []
+    runnable_tasks: list[DataUpdateTask] = []
     for priority in scheduler.task_queues:
         queue = scheduler.task_queues[priority]
         while queue and len(runnable_tasks) < scheduler.config.max_concurrent_tasks:
@@ -159,7 +220,9 @@ def _current_execution_lane() -> str:
     return str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "formal").strip() or "formal"
 
 
-def _should_skip_task_for_execution_lane(scheduler: object, task: DataUpdateTask) -> bool:
+def _should_skip_task_for_execution_lane(
+    scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask
+) -> bool:
     metadata = getattr(task, "metadata", None) or {}
     if not isinstance(metadata, dict):
         return False
@@ -197,7 +260,7 @@ def _should_skip_task_for_execution_lane(scheduler: object, task: DataUpdateTask
     return True
 
 
-def start_task_execution(scheduler: object, task: DataUpdateTask) -> None:
+def start_task_execution(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> None:
     task.status = scheduler.TaskStatus.RUNNING
     task.started_at = datetime.datetime.now()
     scheduler.running_tasks[task.task_id] = task
@@ -205,7 +268,7 @@ def start_task_execution(scheduler: object, task: DataUpdateTask) -> None:
     scheduler.executor.submit(execute_task, scheduler, task)
 
 
-def execute_task(scheduler: object, task: DataUpdateTask) -> None:
+def execute_task(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> None:
     logger = scheduler.logger
     logger.info("开始执行任务: %s (%s)", task.task_id, task.task_type)
     # 使用 TaskContext 作为通用上下文载体，将 trace_id 放入 metadata 中
@@ -291,7 +354,7 @@ def execute_task(scheduler: object, task: DataUpdateTask) -> None:
 
 
 def _trigger_callbacks(
-    scheduler: object, event: str, task: DataUpdateTask, context: TaskContext
+    scheduler: _LegacySchedulerRunnerHost, event: str, task: DataUpdateTask, context: TaskContext
 ) -> None:
     callbacks = scheduler.task_callbacks.get(event, [])
     for callback in callbacks:
@@ -301,7 +364,7 @@ def _trigger_callbacks(
             scheduler.logger.warning("回调执行失败: %s, 错误: %s", event, e)
 
 
-def _handle_task_retry(scheduler: object, task: DataUpdateTask) -> bool:
+def _handle_task_retry(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> bool:
     """Return True if a retry was scheduled, False otherwise."""
     if scheduler.config.enable_retry and task.retry_count < task.max_retries:
         task.retry_count += 1
@@ -321,7 +384,7 @@ def _handle_task_retry(scheduler: object, task: DataUpdateTask) -> bool:
     return False
 
 
-def _retry_task(scheduler: object, task: DataUpdateTask) -> None:
+def _retry_task(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> None:
     with scheduler.lock:
         task.status = scheduler.TaskStatus.PENDING
         task.error_message = None
@@ -330,7 +393,7 @@ def _retry_task(scheduler: object, task: DataUpdateTask) -> None:
     _persist_task_history(scheduler, task)
 
 
-def _process_dependent_tasks(scheduler: object, task: DataUpdateTask) -> None:
+def _process_dependent_tasks(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> None:
     # Allow upstream tasks to explicitly abort downstream execution (e.g. daily_workflow
     # data_collection on non-trading days). This prevents noisy failures and SSOT pollution.
     try:
@@ -346,7 +409,7 @@ def _process_dependent_tasks(scheduler: object, task: DataUpdateTask) -> None:
             scheduler.pending_workflow_tasks.pop(dependent_task_id, None)
 
 
-def _are_dependencies_met(scheduler: object, task: DataUpdateTask) -> bool:
+def _are_dependencies_met(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> bool:
     if not task.depends_on:
         return True
     for dep_id in task.depends_on:
@@ -356,18 +419,27 @@ def _are_dependencies_met(scheduler: object, task: DataUpdateTask) -> bool:
     return True
 
 
+@overload
+def enqueue_task(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> None: ...
+
+
+@overload
+def enqueue_task(scheduler: object, task: DataUpdateTask) -> None: ...
+
+
 def enqueue_task(scheduler: object, task: DataUpdateTask) -> None:
-    queue = scheduler.task_queues.get(task.priority)
+    host = cast(_LegacySchedulerRunnerHost, scheduler)
+    queue = host.task_queues.get(task.priority)
     if queue is not None:
         queue.append(task)
-        scheduler.logger.info(
+        host.logger.info(
             "任务入队: %s (%s), 优先级: %s",
             task.task_id,
             task.task_type,
             task.priority,
         )
     else:
-        scheduler.logger.error("未知的任务优先级: %s", task.priority)
+        host.logger.error("未知的任务优先级: %s", task.priority)
 
 
 __all__ = [

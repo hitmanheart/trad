@@ -74,11 +74,17 @@ class GapAnalysisCacheMixin:
                   return None
               cache_key = self._generate_cache_key(symbols, data_type, use_full_market, start_date, end_date)
               cached_data = cache_manager.get(cache_key)
-              if cached_data:
-                  gaps = [GapInfo(**gap_data) for gap_data in cached_data["gaps"]]
-                  cached_data["gaps"] = gaps
-                  cached_data["gate_decision"] = GateDecision(cached_data["gate_decision"])
-                  return GapAnalysisResult(**cached_data)
+              if isinstance(cached_data, dict) and cached_data:
+                  result_data = dict(cached_data)
+                  raw_gaps = result_data.get("gaps")
+                  gaps = [
+                      GapInfo(**gap_data)
+                      for gap_data in (raw_gaps if isinstance(raw_gaps, list) else [])
+                      if isinstance(gap_data, dict)
+                  ]
+                  result_data["gaps"] = gaps
+                  result_data["gate_decision"] = GateDecision(result_data["gate_decision"])
+                  return GapAnalysisResult(**result_data)
           except (RuntimeError, KeyError, TypeError, ValueError, AttributeError) as e:
               self.logger.warning(f"缓存读取失败: {e}", extra={"trace_id": trace_id})
           return None

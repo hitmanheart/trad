@@ -4,8 +4,11 @@
 文件职责：验证 GapDetector 在 symbol-based 缺口诊断中优先复用 metadata 索引映射，而非逐 symbol 重查 metadata。
 """
 
+from typing import cast
+
 from share.types.business.data_types import DataType
 from zservices.data.core.gap_detector import GapDetector
+from zservices.data.core.metadata_manager import MetadataManager
 
 
 class _StubMetadataManager:
@@ -33,7 +36,7 @@ class _StubMetadataManager:
 
 def test_gap_detector_symbol_batch_reuses_index_mapping() -> None:
     mm = _StubMetadataManager()
-    detector = GapDetector(metadata_manager=mm)
+    detector = GapDetector(metadata_manager=cast(MetadataManager, mm))
 
     out = detector.detect_gaps(
         data_type=DataType.STOCK,

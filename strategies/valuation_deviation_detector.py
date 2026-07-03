@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, TypeAlias
 
 import numpy as np
 import pandas as pd
@@ -18,6 +18,8 @@ READONLY_VALUATION_DEVIATION_EXCEPTIONS = (
     FloatingPointError,
     OverflowError,
 )
+
+_DeviationSignal: TypeAlias = dict[str, str | float]
 
 
 @dataclass
@@ -263,7 +265,9 @@ class ValuationDeviationDetector:
 
     def _identify_deviation_signals(self, percentile_result: dict) -> dict:
         """识别估值偏差信号"""
-        signals = {"undervalued_signals": [], "overvalued_signals": [], "neutral_signals": []}
+        undervalued_signals: list[_DeviationSignal] = []
+        overvalued_signals: list[_DeviationSignal] = []
+        neutral_signals: list[_DeviationSignal] = []
 
         # 取短期分位数，主要关注
         short_term = percentile_result["percentiles"].get("short_term", {})
@@ -273,7 +277,7 @@ class ValuationDeviationDetector:
                 percentile = short_term[metric]
 
                 if percentile <= self.config.undervalued_percentile * 100:
-                    signals["undervalued_signals"].append(
+                    undervalued_signals.append(
                         {
                             "metric": metric.replace("_percentile", ""),
                             "percentile": percentile,
@@ -284,7 +288,7 @@ class ValuationDeviationDetector:
                         },
                     )
                 elif percentile >= self.config.overvalued_percentile * 100:
-                    signals["overvalued_signals"].append(
+                    overvalued_signals.append(
                         {
                             "metric": metric.replace("_percentile", ""),
                             "percentile": percentile,
@@ -295,28 +299,32 @@ class ValuationDeviationDetector:
                         },
                     )
                 else:
-                    signals["neutral_signals"].append(
+                    neutral_signals.append(
                         {"metric": metric.replace("_percentile", ""), "percentile": percentile},
                     )
 
         # 计算信号强度
-        if signals["undervalued_signals"]:
+        if undervalued_signals:
             undervalued_strength = float(
-                np.mean([s["signal_strength"] for s in signals["undervalued_signals"]]),
+                np.mean([float(s["signal_strength"]) for s in undervalued_signals]),
             )
         else:
             undervalued_strength = 0.0
-        signals["undervalued_strength"] = undervalued_strength
 
-        if signals["overvalued_signals"]:
+        if overvalued_signals:
             overvalued_strength = float(
-                np.mean([s["signal_strength"] for s in signals["overvalued_signals"]]),
+                np.mean([float(s["signal_strength"]) for s in overvalued_signals]),
             )
         else:
             overvalued_strength = 0.0
-        signals["overvalued_strength"] = overvalued_strength
 
-        return signals
+        return {
+            "undervalued_signals": undervalued_signals,
+            "overvalued_signals": overvalued_signals,
+            "neutral_signals": neutral_signals,
+            "undervalued_strength": undervalued_strength,
+            "overvalued_strength": overvalued_strength,
+        }
 
     def _analyze_fund_behavior(
         self,

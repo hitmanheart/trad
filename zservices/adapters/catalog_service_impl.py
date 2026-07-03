@@ -2,10 +2,117 @@
 实现ICatalogService接口，内部委托给zinfra.persistence.CatalogService。
 遵循适配器模式，提供统一的目录管理服务。"""
 
+from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 
 from share.interfaces import CatalogEntry, CatalogSnapshot, ICatalogService
 from zinfra.logging import get_logger
+
+
+@runtime_checkable
+class _ZInfraCatalogEntry(Protocol):
+    file_path: str
+    file_size: int
+    mtime: datetime
+    metadata: Mapping[str, object]
+
+
+class _ZInfraCatalogSnapshot(Protocol):
+    entries: Sequence[_ZInfraCatalogEntry]
+    created_at: datetime
+
+
+@runtime_checkable
+class _ZInfraCatalogService(Protocol):
+    def create_snapshot(self, data_dir: Path) -> _ZInfraCatalogSnapshot:
+        """创建底层目录快照。"""
+
+
+class _UnavailableCatalogService(ICatalogService):
+    """Import 失败时的显式不可用实现，保持调用点原有错误路径。"""
+
+    def create_snapshot(self, data_dir: Path, include_metadata: bool = True) -> CatalogSnapshot:
+        raise RuntimeError("zinfra CatalogService 不可用")
+
+    def get_snapshot(self, snapshot_id: str) -> CatalogSnapshot | None:
+        raise RuntimeError("zinfra CatalogService 不可用")
+
+    def list_snapshots(self, data_dir: Path | None = None) -> list[CatalogSnapshot]:
+        raise RuntimeError("zinfra CatalogService 不可用")
+
+    def delete_snapshot(self, snapshot_id: str) -> bool:
+        raise RuntimeError("zinfra CatalogService 不可用")
+
+    def scan_directory(self, data_dir: Path, recursive: bool = True) -> list[CatalogEntry]:
+        raise RuntimeError("zinfra CatalogService 不可用")
+
+    def get_entry(self, file_path: Path) -> CatalogEntry | None:
+        raise RuntimeError("zinfra CatalogService 不可用")
+
+    def detect_changes(self, snapshot_id: str, current_dir: Path) -> dict[str, list[CatalogEntry]]:
+        raise RuntimeError("zinfra CatalogService 不可用")
+
+    def cleanup_old_snapshots(self, keep_count: int = 10) -> int:
+        raise RuntimeError("zinfra CatalogService 不可用")
+
+
+class _ZInfraCatalogServiceAdapter(ICatalogService):
+    """把 zinfra 轻量 CatalogService 适配到 share 层 ICatalogService。"""
+
+    def __init__(self, catalog_service: object) -> None:
+        if not isinstance(catalog_service, _ZInfraCatalogService):
+            raise TypeError("catalog_service 必须提供 create_snapshot(data_dir)")
+        self._catalog_service = catalog_service
+
+    def create_snapshot(self, data_dir: Path, include_metadata: bool = True) -> CatalogSnapshot:
+        snapshot = self._catalog_service.create_snapshot(data_dir)
+        entries = [self._convert_zinfra_entry(entry) for entry in snapshot.entries]
+        created_at = snapshot.created_at
+        metadata: dict[str, object] = {}
+        if include_metadata:
+            metadata["source"] = "zinfra.persistence.catalog_service"
+        return CatalogSnapshot(
+            snapshot_id=f"zinfra_{created_at.strftime('%Y%m%d_%H%M%S_%f')}",
+            created_at=created_at,
+            data_dir=data_dir,
+            entries=entries,
+            total_size=sum(entry.size for entry in entries),
+            total_files=len(entries),
+            metadata=metadata,
+        )
+
+    def get_snapshot(self, snapshot_id: str) -> CatalogSnapshot | None:
+        raise AttributeError("zinfra CatalogService 不支持 get_snapshot")
+
+    def list_snapshots(self, data_dir: Path | None = None) -> list[CatalogSnapshot]:
+        raise AttributeError("zinfra CatalogService 不支持 list_snapshots")
+
+    def delete_snapshot(self, snapshot_id: str) -> bool:
+        raise AttributeError("zinfra CatalogService 不支持 delete_snapshot")
+
+    def scan_directory(self, data_dir: Path, recursive: bool = True) -> list[CatalogEntry]:
+        raise AttributeError("zinfra CatalogService 不支持 scan_directory")
+
+    def get_entry(self, file_path: Path) -> CatalogEntry | None:
+        raise AttributeError("zinfra CatalogService 不支持 get_entry")
+
+    def detect_changes(self, snapshot_id: str, current_dir: Path) -> dict[str, list[CatalogEntry]]:
+        raise AttributeError("zinfra CatalogService 不支持 detect_changes")
+
+    def cleanup_old_snapshots(self, keep_count: int = 10) -> int:
+        raise AttributeError("zinfra CatalogService 不支持 cleanup_old_snapshots")
+
+    def _convert_zinfra_entry(self, entry: _ZInfraCatalogEntry) -> CatalogEntry:
+        checksum = entry.metadata.get("checksum", "")
+        return CatalogEntry(
+            path=Path(entry.file_path),
+            size=entry.file_size,
+            modified_time=entry.mtime,
+            checksum=checksum if isinstance(checksum, str) else "",
+            metadata=dict(entry.metadata),
+        )
 
 
 class CatalogServiceImpl(ICatalogService):
@@ -14,7 +121,7 @@ class CatalogServiceImpl(ICatalogService):
     内部委托给zinfra.persistence.CatalogService进行具体实现。
     """
 
-    def __init__(self, catalog_service: ICatalogService | None = None) -> None:
+    def __init__(self, catalog_service: ICatalogService | object | None = None) -> None:
         """初始化目录服务实现
         Args:
             catalog_service: 目录服务实例，None时自动创建
@@ -24,9 +131,11 @@ class CatalogServiceImpl(ICatalogService):
             try:
                 from zinfra.persistence.catalog_service import CatalogService
 
-                catalog_service = CatalogService()
+                catalog_service = _ZInfraCatalogServiceAdapter(CatalogService())
             except ImportError:
-                catalog_service = None
+                catalog_service = _UnavailableCatalogService()
+        elif not isinstance(catalog_service, ICatalogService):
+            catalog_service = _ZInfraCatalogServiceAdapter(catalog_service)
 
         self._catalog_service = catalog_service
         self.logger = get_logger(self.__class__.__name__)
@@ -43,7 +152,10 @@ class CatalogServiceImpl(ICatalogService):
         """
         try:
             self.logger.info("创建目录快照: %s", data_dir)
-            snapshot = self._catalog_service.create_snapshot(data_dir)
+            snapshot = self._catalog_service.create_snapshot(
+                data_dir,
+                include_metadata=include_metadata,
+            )
 
             # 转换为标准接口格式
             return CatalogSnapshot(

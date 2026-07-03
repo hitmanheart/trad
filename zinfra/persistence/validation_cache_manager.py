@@ -2,7 +2,25 @@
 
 import hashlib
 import threading
-from typing import Any
+from typing import Any, Protocol, cast
+
+
+class _CacheBackend(Protocol):
+    def get(self, key: str) -> object | None: ...
+
+    def set(self, key: str, value: object, ttl: int) -> bool: ...
+
+
+class _PerformanceMonitor(Protocol):
+    def update_cache_metrics(self, cache_hits: int, cache_misses: int) -> None: ...
+
+    def get_performance_report(self) -> dict[str, object]: ...
+
+    def is_healthy(self) -> bool: ...
+
+
+class _SerializableResult(Protocol):
+    def to_dict(self) -> object: ...
 
 
 class ValidationCacheManager:
@@ -16,10 +34,13 @@ class ValidationCacheManager:
             from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
 
             cache_strategy_manager = get_cache_strategy_manager()
-            self.cache_manager = cache_strategy_manager.get_cache_manager("default")
+            self.cache_manager: _CacheBackend = cast(
+                _CacheBackend,
+                cache_strategy_manager.get_cache_manager("default"),
+            )
         else:
-            self.cache_manager = cache_manager
-        self.performance_monitor = performance_monitor
+            self.cache_manager = cast(_CacheBackend, cache_manager)
+        self.performance_monitor = cast(_PerformanceMonitor | None, performance_monitor)
         self.default_ttl = default_ttl
         self._lock = threading.RLock()
         # 缓存统计
@@ -44,7 +65,7 @@ class ValidationCacheManager:
         rules_str = str(sorted([str(rule) for rule in rules]))
         return hashlib.md5(rules_str.encode()).hexdigest()
 
-    def _generate_file_identifier(self, file_path: str, pattern: str = None) -> str:
+    def _generate_file_identifier(self, file_path: str, pattern: str | None = None) -> str:
         """生成文件标识符"""
         import os
 
@@ -130,7 +151,7 @@ class ValidationCacheManager:
             cache_key = self._generate_cache_key(data_type, file_identifier, rules_hash)
 
             # 缓存结果
-            cache_data = result.to_dict() if hasattr(result, "to_dict") else result
+            cache_data = cast(_SerializableResult, result).to_dict() if hasattr(result, "to_dict") else result
             success = self.cache_manager.set(cache_key, cache_data, ttl or self.default_ttl)
 
             if success:
@@ -143,7 +164,7 @@ class ValidationCacheManager:
 
     def get_cache_stats(self) -> dict[str, Any]:
         """获取缓存统计信息"""
-        stats = {
+        stats: dict[str, object] = {
             "cache_hits": self._cache_hits,
             "cache_misses": self._cache_misses,
             "cache_saves": self._cache_saves,
