@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.tools.optuna_research_test_helpers import (
     _AssertingStorageOptunaModule,
     _FakeOptunaModule,
@@ -1859,6 +1861,16 @@ def test_main_supports_json_output(tmp_path: Path, monkeypatch, capsys) -> None:
     assert rc == 0
     assert payload["study_id"] == "optuna_stable_demo"
     assert str(captured["config_path"]) == str(Path("/tmp/optuna-config.json").resolve())
+
+
+def test_main_rejects_zero_trials_before_training(monkeypatch) -> None:
+    monkeypatch.setattr("sys.argv", ["run_optuna_research_once.py", "--n-trials", "0"])
+
+    with pytest.raises(SystemExit) as exc_info:
+        m.main()
+
+    assert isinstance(exc_info.value.code, int)
+    assert exc_info.value.code == 2
 
 
 def test_main_supports_text_output(monkeypatch, capsys) -> None:

@@ -60,6 +60,28 @@ def test_create_scheduled_task_keeps_default_and_custom_metadata_for_special_job
     assert task.metadata["schedule_job_id"] == "weekly_governance_review"
 
 
+def test_create_scheduled_task_monthly_macro_snapshot_uses_global_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.jobs.data_update_scheduler import scheduler_core_mixin as core_mixin
+
+    monkeypatch.setattr(core_mixin, "is_daily_scheduler_enabled", lambda: True)
+    scheduler = DataUpdateScheduler(
+        config=DataUpdateSchedulerConfig(history_dir=str(tmp_path / "history")),
+    )
+
+    scheduler._create_scheduled_task("monthly_macro_snapshot_update")
+
+    queue = cast(Any, scheduler).task_queues[TaskPriority.NORMAL]
+    assert len(queue) == 1
+    task = queue[0]
+    assert task.task_type.value == "stock_price"
+    assert task.metadata["download_mode"] == "global_snapshot"
+    assert task.metadata["data_types"] == ["macro"]
+    assert task.metadata["schedule_job_id"] == "monthly_macro_snapshot_update"
+
+
 def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_enqueues_formal_active_export(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

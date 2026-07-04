@@ -1,4 +1,3 @@
-import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypedDict, cast
@@ -40,8 +39,9 @@ from strategies.ai_traders.trader_runtime_contracts import TraderRuntimeStatusPa
 from strategies.ai_traders.trader_runtime_support import (
     build_runtime_status_summary,
 )
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 FORMAL_RL_TRAINING_ENTRYPOINT = "zservices/training/rl_training_runtime.py"
 LEGACY_TRAINING_BOUNDARY = "legacy_compatibility_only"

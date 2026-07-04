@@ -2,9 +2,8 @@
 已迁移到统一UI组件架构，支持依赖注入和上下文渲染
 """
 
-from contextlib import nullcontext
-from contextlib import AbstractContextManager
-from typing import Any
+from contextlib import AbstractContextManager, nullcontext
+from typing import Any, cast
 
 import pandas as pd
 import streamlit as st
@@ -72,8 +71,8 @@ class DataStatisticsComponent(BaseUIComponent):
         normalized: list[AbstractContextManager[object]] = []
         for idx in range(count):
             tab = tabs_list[idx] if idx < len(tabs_list) else nullcontext()
-            if hasattr(tab, "__enter__"):
-                normalized.append(tab)
+            if hasattr(tab, "__enter__") and hasattr(tab, "__exit__"):
+                normalized.append(cast(AbstractContextManager[object], tab))
             else:
                 normalized.append(nullcontext())
         return normalized

@@ -15,6 +15,7 @@ import pytest
 from zui.pages.promotion_review_page import (
     _build_review_cognitive_display_blocks,
     _build_review_cognitive_summary,
+    _format_backtest_validity_line,
     _load_cloud_review_snapshot,
     _load_review_case_pack_snapshot,
     _load_review_memory_snapshot,
@@ -34,6 +35,24 @@ def test_promotion_review_status_text_humanizes_common_codes() -> None:
     assert _status_text("pending_review") == "等待人工审核"
     assert _status_text("fail") == "失败"
     assert _status_text("") == "暂缺"
+
+
+def test_promotion_review_formats_backtest_validity_with_symbol_samples() -> None:
+    line = _format_backtest_validity_line(
+        {
+            "review_status": "requires_manual_review",
+            "manual_review_required": True,
+            "reasons": ["delisting_or_inactive_symbol_present"],
+            "delisting_affected_count": 1,
+            "delisting_affected_symbols_sample": ["000003.SZ"],
+            "adj_factor_missing_count": 1,
+            "adj_factor_missing_symbols_sample": ["000002.SZ"],
+        }
+    )
+
+    assert "需人工复核=是" in line
+    assert "退市/非上市样例=000003.SZ" in line
+    assert "缺复权样例=000002.SZ" in line
 
 
 def test_promotion_review_loaders_prefer_matching_history_by_window_end(

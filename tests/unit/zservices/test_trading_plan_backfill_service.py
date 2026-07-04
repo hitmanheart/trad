@@ -53,8 +53,11 @@ def test_backfill_missing_trader_plans_only_writes_missing_files(
         output = tmp_path / output_dir
         output.mkdir(parents=True, exist_ok=True)
         for trader_type in trader_types:
-            filename = "trading_plan_default.json" if trader_type == "default" else f"trading_plan_{trader_type}.json"
-            (output / filename).write_text(
+            svc.plan_path_for(
+                plan_root=plan_root,
+                as_of=svc._parse_iso_date(as_of_date),
+                trader_type=str(trader_type),
+            ).write_text(
                 json.dumps({"trading_plan": {"status": "success", "as_of_date": as_of_date, "trader": trader_type}}),
                 encoding="utf-8",
             )
@@ -77,7 +80,7 @@ def test_backfill_missing_trader_plans_only_writes_missing_files(
     assert result.missing_files_total == 2
     assert result.files_written == 2
     assert result.errors == 0
-    assert (plan_root / "2026-01-08" / "trading_plan_default.json").exists()
+    assert (plan_root / "2026-01-08" / "trading_plan_final.json").exists()
     assert (plan_root / "2026-01-08" / "trading_plan_stable.json").exists()
     assert json.loads(existing_path.read_text(encoding="utf-8")) == existing_payload
 

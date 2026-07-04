@@ -1199,7 +1199,7 @@ def _resolve_window_end_day_from_plan_dirs(*, days: list[date]) -> tuple[date, d
         cal = get_calendar_service()
     except (RuntimeError, TypeError, ValueError, AttributeError):
         diag["status"] = "fallback"
-        diag["reason"] = "calendar_unavailable_fallback_to_latest_dir_day"
+        diag["reason"] = "trading_calendar_unavailable_fallback_to_latest_dir_day"
         return requested, diag
 
     for d in reversed(days):
@@ -1300,6 +1300,9 @@ def _plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
         )
         if resolved is not None:
             return resolved
+        legacy_replay_path = dirname / "trading_plan_default.json"
+        if not _is_official_formal_plan_root(plan_root) and legacy_replay_path.exists():
+            return legacy_replay_path
         return dirname / FORMAL_TEAM_PLAN_FILE
     return dirname / f"trading_plan_{trader_type}.json"
 
@@ -1753,6 +1756,7 @@ def _extract_execution_diagnostics(
             "portfolio_history": getattr(result, "portfolio_history", []) or [],
             "trade_history": getattr(result, "trade_history", []) or [],
             "order_history": ef.get("order_history") or [],
+            "engine_facts": dict(ef),
         }
 
     return _impl(result=result, signals_by_date=signals_by_date, window_end=window_end)

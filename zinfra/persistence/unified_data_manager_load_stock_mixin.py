@@ -236,7 +236,7 @@ class UnifiedDataManagerLoadStockMixin:
 
             return data_frame
 
-        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
+        except Exception as e:
             self.logger.error("加载股票数据失败 %s: %s", symbol, e)
             return None
 

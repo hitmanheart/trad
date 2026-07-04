@@ -10,7 +10,7 @@ import logging
 import os
 import sys
 import warnings
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -103,6 +103,54 @@ TEST_CONFIG = {
     },
 }
 
+AUTO_UNIT_MARKER_TOP_LEVEL_DIRS = frozenset(
+    {
+        "backtest",
+        "base",
+        "config",
+        "contracts",
+        "core",
+        "indicators",
+        "news",
+        "services",
+        "strategies",
+        "tools",
+        "trad_data",
+        "ui",
+        "unit",
+        "zapi",
+        "zinfra",
+    }
+)
+AUTO_UNIT_MARKER_FILE_PATHS = frozenset(
+    {
+        "tests/api/test_evolution_models.py",
+    }
+)
+AUTO_INTEGRATION_MARKER_FILE_PATHS = frozenset(
+    {
+        "tests/api/test_endpoints.py",
+    }
+)
+AUTO_UNIT_MARKER_DIR_PATHS = frozenset(
+    {
+        "tests/zservices/governance",
+        "tests/zservices/handlers",
+        "tests/zservices/market_env",
+        "tests/zservices/preflight",
+        "tests/zservices/services",
+        "tests/zservices/visualization",
+    }
+)
+AUTO_UNIT_MARKER_FILE_PREFIXES = tuple(f"{path}/" for path in AUTO_UNIT_MARKER_DIR_PATHS)
+AUTO_UNIT_MARKER_FILE_PATHS_EXTRA = frozenset(
+    {
+        "tests/zservices/jobs/test_scheduler_helpers.py",
+        "tests/zservices/jobs/test_task_queue_manager_config.py",
+        "tests/zservices/jobs/test_tradability_snapshot_gate_config.py",
+    }
+)
+
 
 def pytest_configure(config: pytest.Config) -> None:
     """Register markers并统一告警过滤（测试层降噪，不影响生产逻辑）"""
@@ -152,6 +200,63 @@ def pytest_configure(config: pytest.Config) -> None:
         category=RuntimeWarning,
         module="zcore.training.reward_mechanism",
     )
+
+
+def _auto_layer_marker_for_path(path: Path) -> str | None:
+    """Return the pytest layer marker implied by a test file path."""
+    normalized = path.as_posix()
+    if (
+        normalized in AUTO_UNIT_MARKER_FILE_PATHS
+        or normalized in AUTO_UNIT_MARKER_FILE_PATHS_EXTRA
+        or normalized.startswith(AUTO_UNIT_MARKER_FILE_PREFIXES)
+    ):
+        return "unit"
+    if normalized in AUTO_INTEGRATION_MARKER_FILE_PATHS:
+        return "integration"
+    parts = tuple(normalized.split("/"))
+    if len(parts) < 2 or parts[0] != "tests":
+        return None
+    if parts[1] in AUTO_UNIT_MARKER_TOP_LEVEL_DIRS:
+        return "unit"
+    if parts[1] == "integration" or "integration" in parts[1:-1]:
+        return "integration"
+    if parts[1] == "e2e" or "e2e" in parts[1:-1]:
+        return "e2e"
+    return None
+
+
+def _test_path_relative_to_project(path: Path) -> Path | None:
+    if not path.is_absolute():
+        return path
+    try:
+        return path.relative_to(PROJECT_ROOT)
+    except ValueError:
+        return None
+
+
+def _test_path_from_item(item: pytest.Item) -> Path | None:
+    node_path = str(getattr(item, "nodeid", "")).split("::", 1)[0]
+    if node_path:
+        return Path(node_path)
+    return _test_path_relative_to_project(Path(str(item.fspath)))
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_collection_modifyitems(
+    config: pytest.Config,
+    items: list[pytest.Item],
+) -> Generator[None, None, None]:
+    """Add unit/integration/e2e markers from test paths before -m filtering."""
+    del config
+    for item in items:
+        rel_path = _test_path_from_item(item)
+        if rel_path is None:
+            continue
+        layer = _auto_layer_marker_for_path(rel_path)
+        if layer:
+            item.add_marker(getattr(pytest.mark, layer))
+            item.keywords[layer] = True
+    yield
 
 
 @pytest.fixture(scope="session")

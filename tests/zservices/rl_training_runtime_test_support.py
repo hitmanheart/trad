@@ -225,6 +225,7 @@ def _build_training_runtime_metadata(
         "runtime_dir": str(runtime_dir),
         "data_root": str(data_root),
         "universe_symbols": list(universe_symbols),
+        "as_of_date": "2026-04-18",
         "enable_sector_features": False,
         "enable_cyq_features": False,
         "max_broad_symbols": len(universe_symbols),

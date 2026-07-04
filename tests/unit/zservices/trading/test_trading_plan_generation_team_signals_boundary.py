@@ -10,6 +10,10 @@ import ast
 from pathlib import Path
 
 _TEAM_SIGNALS_TOP_LEVEL_FUNCTIONS = [
+    "_dict_or_empty",
+    "_optional_dict",
+    "_string_or_empty",
+    "_safe_float",
     "_verify_module",
     "_load_team_learned_fields_verify_summary",
     "_attach_phase25_observation_context",

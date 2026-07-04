@@ -7,10 +7,14 @@
 ## 覆盖率门禁（Coverage Gate）
 
 - 背景：当前仓库覆盖率基线不高，但我们仍然需要一个“可落地”的质量门禁，避免覆盖率倒退。
+- 当前全仓硬门禁 SSOT：`docs/quality/coverage_baseline.json`。`pyproject.toml` 不再声明 `fail_under`，避免把长期目标误读成当前 CI 硬阻断。
 - 做法：CI 读取 `reports/coverage/coverage.xml` 的 `line-rate/branch-rate`，并与 `docs/quality/coverage_baseline.json` 做对比：
   - 只允许“不低于 baseline”（no-regression）
   - 同时有一个保底下限（min_floor），防止意外大幅下降
-- 当前口径：`85%` 行覆盖和 `70%` 分支覆盖是核心正式链路长期目标，不是当前全仓硬门禁。
+- 当前口径：
+  - 全仓当前硬门禁：baseline no-regression；当前基线为行覆盖 `65%`、分支覆盖 `50%`，低于 2026-07-05 本地 Docker/app 全仓实测 `67.12%` / `51.21%`，保留少量运行抖动余量。
+  - 核心正式链路长期目标：行覆盖 `85%`、分支覆盖 `70%`；分支覆盖天然更难，允许低于行覆盖，但必须覆盖关键分支、失败路径和回退路径。
+  - 非核心链路：只补关键入口、空态、错误路径、契约和防回流测试，不为覆盖率数字硬补低价值用例。
 - 分层推进：
   - 资金、订单、仓位、risk、正式交易计划、正式调度：长期按高覆盖目标推进，必须先补业务行为测试。
   - readout、diagnostics、tools：优先补契约测试和边界行为测试，完成一批再小幅 ratchet baseline。

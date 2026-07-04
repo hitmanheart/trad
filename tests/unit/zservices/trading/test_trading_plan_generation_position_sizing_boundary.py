@@ -12,6 +12,8 @@ from pathlib import Path
 _POSITION_SIZING_TOP_LEVEL_FUNCTIONS = [
     "_median",
     "_try_float",
+    "_dict_or_empty",
+    "_list_or_empty",
     "_score_threshold_for_overlay_exposure",
     "_load_market_breadth_overlay_fact",
     "_stock_daily_paths_until",

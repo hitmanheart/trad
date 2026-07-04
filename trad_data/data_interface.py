@@ -130,7 +130,9 @@ class StandardDataFormat:
             df["report_date"],
         ):
             return False
-        if "symbol" in df.columns and df["symbol"].dtype != object:
+        if "symbol" in df.columns and (
+            df["symbol"].dtype != object and not pd.api.types.is_string_dtype(df["symbol"])
+        ):
             return False
 
         try:

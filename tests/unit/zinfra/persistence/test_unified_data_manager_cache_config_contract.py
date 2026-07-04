@@ -15,7 +15,7 @@ import pandas as pd
 from share.interfaces import IIndicatorCalculator
 from share.interfaces.i_cache_manager import ICacheManager
 from zinfra.persistence.unified_data_manager_cache_mixin import UnifiedDataManagerCacheMixin
-from zinfra.persistence.unified_data_manager_config_mixin import UnifiedDataManagerConfigMixin
+from zinfra.persistence.unified_data_manager_config_mixin import IndicatorBatchAdapter, UnifiedDataManagerConfigMixin
 
 
 class _CacheBackend:
@@ -118,13 +118,13 @@ def test_cache_config_methods_expose_object_contract() -> None:
     technical_indicators_property = UnifiedDataManagerConfigMixin.__dict__["technical_indicators"]
     assert isinstance(technical_indicators_property, property)
     assert technical_indicators_property.fget is not None
-    assert inspect.signature(technical_indicators_property.fget).return_annotation is object
+    assert inspect.signature(technical_indicators_property.fget).return_annotation is IndicatorBatchAdapter
     init_sig = inspect.signature(UnifiedDataManagerConfigMixin)
     initialize_sig = inspect.signature(UnifiedDataManagerConfigMixin._initialize)
     assert init_sig.parameters["data_loader"].annotation == object | None
     assert init_sig.parameters["config_manager"].annotation == object | None
     assert init_sig.parameters["logger"].annotation == object | None
-    assert initialize_sig.parameters["data_loader"].annotation == object | None
+    assert initialize_sig.parameters["kwargs"].annotation is object
 
 
 def test_cache_mixin_keeps_object_payload_round_trip() -> None:

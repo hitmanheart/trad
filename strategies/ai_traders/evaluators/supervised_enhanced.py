@@ -3,7 +3,6 @@
 """
 
 import datetime
-import logging
 from typing import Any, Protocol, cast
 from unittest.mock import Mock
 
@@ -29,8 +28,9 @@ except ImportError:
 
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationResult
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SUPERVISED_ENHANCED_EVALUATION_EXCEPTIONS = (
     AttributeError,

@@ -240,8 +240,21 @@
 ## 9. 当前数据类型特例样本
 
 - `DataType.MACRO`
-  - 当前正式口径优先使用 `pro.cn_cpi`。
-  - 不允许因为 `cn_cpi` 不可用，就回退混用到 `pro.shibor` 冒充同一数据类型。
+  - 当前正式口径为 `macro_v2`：复用既有 `DataType.MACRO`、`global_versioned`
+    下载入口和 metadata 基础设施；正式长期落盘路径为
+    `trad_data/unified/raw/macro/yearly/{YYYY}_macro.csv`。
+  - 文件按自然年分区保存宏观事实长表：`2025_macro.csv` 只保存 2025 年事实，
+    `2026_macro.csv` 保存 2026 年已可得事实并在本年度后续刷新；进入 2027 年后生成
+    `2027_macro.csv`。不得再把 `macro/{YYYYMMDD}_macro.csv` 运行日快照作为正式长期口径。
+  - 周期性更新复用 DataUpdateScheduler 既有 `global_snapshot` 机制：
+    `monthly_macro_snapshot_update` 每月 8 日 03:10 触发，实际仍走
+    `download_global_versioned(DataType.MACRO, force=True)`，由 `DataType.MACRO` 分支写入年度分区。
+  - 字段口径固定为事实长表：`as_of_date / period / frequency / indicator_name /
+    value / unit / source / api_name / schema_version / publish_lag_policy`。
+  - `cn_cpi / cn_ppi / cn_m / sf_month / cn_pmi / shibor` 属于同一个
+    `macro_v2` 契约内的明确指标集合，不再把 `shibor` 作为 `cn_cpi` 不可用时的 fallback。
+  - 第一阶段只允许数据层和只读诊断使用；禁止直接接入正式 MarketEnv active profile、
+    RL observation、订单、仓位、Team Gate 或 trader 权重。
 - `stock / index_daily / stock_fundamental / institutional_flow`
   - 这些更接近“日期驱动 + 写入日期版本文件”的统一主链样式。
 - `stock_technical`

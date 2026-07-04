@@ -4,6 +4,7 @@
 
 import threading
 import time
+import weakref
 from collections import defaultdict, deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -16,6 +17,8 @@ from zinfra.logging import get_logger
 
 from .optimization_strategy_manager import OptimizationLevel, OptimizationResult, OptimizationType
 from .performance_analyzer import IssueSeverity, PerformanceAnalyzer, PerformanceIssue
+
+_OPTIMIZATION_SCHEDULER_INSTANCES: weakref.WeakSet["OptimizationScheduler"] = weakref.WeakSet()
 
 
 class TaskPriority(Enum):
@@ -138,6 +141,7 @@ class OptimizationScheduler:
         self._task_callbacks: dict[str, list[Callable]] = defaultdict(list)
 
         self.logger.info("优化调度器初始化完成，最大工作线程数: %s", max_workers)
+        _OPTIMIZATION_SCHEDULER_INSTANCES.add(self)
 
     def start(self) -> None:
         """启动调度器"""
@@ -735,3 +739,15 @@ def get_optimization_scheduler() -> OptimizationScheduler:
         _OPTIMIZATION_SCHEDULER_KEY,
         OptimizationScheduler,
     )
+
+
+def shutdown_all_optimization_schedulers_for_tests() -> None:
+    """Stop OptimizationScheduler instances left behind by tests."""
+    for scheduler in list(_OPTIMIZATION_SCHEDULER_INSTANCES):
+        try:
+            if scheduler._is_running:
+                scheduler.stop(wait_for_completion=False)
+            else:
+                scheduler._executor.shutdown(wait=False, cancel_futures=True)
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+            continue

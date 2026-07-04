@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tools import run_optuna_research_batch as m
 
 
@@ -27,6 +29,23 @@ def test_optuna_config_registers_trend_risk_exit_repair_section() -> None:
     assert section["preferred_holding_count_max"]["high"] == 6
     assert section["turnover_penalty_coef"]["values"] == [0.00045, 0.0006]
     assert section["fine_selection_priority_ratio"]["values"] == [0.25, 0.3]
+
+
+def test_optuna_config_registers_trend_churn_repair_section() -> None:
+    payload = json.loads(Path("config/optuna_research_config.json").read_text(encoding="utf-8"))
+    section_targets = payload.get("section_targets")
+    assert isinstance(section_targets, dict)
+    assert section_targets.get("schedule_overrides_trend_churn_repair_v1") == "schedule_overrides"
+
+    param_space = payload.get("param_space")
+    assert isinstance(param_space, dict)
+    section = param_space.get("schedule_overrides_trend_churn_repair_v1")
+    assert isinstance(section, dict)
+    assert section["turnover_penalty_coef"]["values"] == [0.0006, 0.0008]
+    assert section["preferred_holding_count_min"]["low"] == 3
+    assert section["preferred_holding_count_max"]["high"] == 5
+    assert section["max_position_size"]["values"] == [0.35, 0.45]
+    assert section["fine_selection_min_ordered_count"]["values"] == [96, 128]
 
 
 def _child_summary(
@@ -1154,3 +1173,13 @@ def test_main_supports_batch_json_output(monkeypatch, capsys) -> None:
 
     assert rc == 0
     assert out["batch_id"] == "optuna_batch_demo"
+
+
+def test_main_rejects_zero_trials_before_child_processes(monkeypatch) -> None:
+    monkeypatch.setattr("sys.argv", ["run_optuna_research_batch.py", "--n-trials", "0"])
+
+    with pytest.raises(SystemExit) as exc_info:
+        m.main()
+
+    assert isinstance(exc_info.value.code, int)
+    assert exc_info.value.code == 2

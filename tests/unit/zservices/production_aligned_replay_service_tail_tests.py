@@ -16,11 +16,6 @@ from tests.unit.zservices.production_aligned_replay_test_helpers import write_pl
 
 def _write_replay_plan_file(plan_root: Path, day: str, trader_type: str) -> None:
     write_plan_file(plan_root, day, trader_type)
-    if trader_type == "default":
-        day_dir = plan_root / day
-        default_path = day_dir / "trading_plan_default.json"
-        final_path = day_dir / "trading_plan_final.json"
-        final_path.write_text(default_path.read_text(encoding="utf-8"), encoding="utf-8")
 
 
 def test_production_aligned_replay_account_snapshot_root_accepts_accounting_dir(

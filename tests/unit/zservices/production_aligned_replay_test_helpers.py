@@ -7,15 +7,16 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
+
+from zservices.trading.trading_plan_backfill_service import plan_path_for
 
 
 def write_plan_file(plan_root: Path, day: str, trader_type: str) -> None:
-    day_dir = plan_root / day
+    day_dir = plan_root / str(day)
     day_dir.mkdir(parents=True, exist_ok=True)
-    # production_aligned_replay 使用隔离 replay 根；team default 在这里仍是有效样本，不代表 official current formal。
-    name = "trading_plan_default.json" if trader_type == "default" else f"trading_plan_{trader_type}.json"
-    (day_dir / name).write_text(
+    plan_path_for(plan_root=plan_root, as_of=date.fromisoformat(str(day)), trader_type=trader_type).write_text(
         json.dumps(
             {"trading_plan": {"status": "ok"}, "signals": [{"symbol": "000001.SZ", "target_position": 0.1}]},
             ensure_ascii=False,

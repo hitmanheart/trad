@@ -29,19 +29,20 @@ def test_build_rl_attribution_cli_defaults_and_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     module = _load_module()
-    calls: list[tuple[str, str, bool]] = []
+    calls: list[tuple[str, str, str, bool]] = []
 
     def _fake_generate(
         *,
+        artifact_kind: str,
         input_root: str | Path,
         output_root: str | Path,
         write: bool = False,
         **_kwargs: Any,
     ) -> dict[str, Any]:
-        calls.append((Path(input_root).as_posix(), Path(output_root).as_posix(), bool(write)))
+        calls.append((artifact_kind, Path(input_root).as_posix(), Path(output_root).as_posix(), bool(write)))
         return {"status": "ok", "as_of_date": "2026-04-03"}
 
-    monkeypatch.setattr(module, "generate_rl_attribution", _fake_generate)
+    monkeypatch.setattr(module, "generate_review_readout_artifact", _fake_generate)
 
     code = module.main([])
     captured = capsys.readouterr().out
@@ -51,7 +52,7 @@ def test_build_rl_attribution_cli_defaults_and_output(
     assert "input_root runtime_data" in captured
     assert "output_root runtime_data" in captured
     assert "RL 根因导航" in captured
-    assert calls == [("runtime_data", "runtime_data", True)]
+    assert calls == [("rl_attribution", "runtime_data", "runtime_data", True)]
 
 
 def test_build_rl_attribution_cli_returns_nonzero_when_missing_inputs(
@@ -63,7 +64,7 @@ def test_build_rl_attribution_cli_returns_nonzero_when_missing_inputs(
     def _fake_generate(**_kwargs: Any) -> dict[str, Any]:
         return {"status": "partial_missing_inputs", "as_of_date": "", "missing_inputs": ["offline_eval"]}
 
-    monkeypatch.setattr(module, "generate_rl_attribution", _fake_generate)
+    monkeypatch.setattr(module, "generate_review_readout_artifact", _fake_generate)
 
     code = module.main([])
     captured = capsys.readouterr().out

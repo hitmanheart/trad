@@ -3,9 +3,9 @@
   "file_name": "coverage_baseline.json",
   "purpose": "CI coverage baseline gate (no-regression). Bump intentionally when raising the quality bar.",
   "schema_version": 1,
-  "generated_at": "2026-02-04",
-  "line_rate": 0.414,
-  "branch_rate": 0.2541,
+  "generated_at": "2026-07-05",
+  "line_rate": 0.65,
+  "branch_rate": 0.5,
   "min_floor": {
     "line_rate": 0.4,
     "branch_rate": 0.2

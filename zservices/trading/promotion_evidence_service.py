@@ -973,6 +973,7 @@ def _compute_execution_sanity(
 
         orders = _dict_or_empty(diag.get("orders"))
         cost = _dict_or_empty(diag.get("cost"))
+        backtest_validity = _dict_or_empty(diag.get("backtest_validity"))
 
         o_total = _safe_int(orders.get("total"))
         o_rejected = _safe_int(orders.get("rejected")) or 0
@@ -1005,7 +1006,10 @@ def _compute_execution_sanity(
 
         status = "pass"
         reason = "ok"
-        if o_total is None:
+        if bool(backtest_validity.get("manual_review_required")):
+            status = "fail"
+            reason = "backtest_validity_requires_manual_review"
+        elif o_total is None:
             status = "insufficient_data"
             reason = "missing_orders_total"
         elif o_cash_partial > 0:
@@ -1055,6 +1059,7 @@ def _compute_execution_sanity(
                 "fees_total": _safe_float(cost.get("fees_total")),
                 "slippage_cost_abs": _safe_float(cost.get("slippage_cost_abs")),
             },
+            "backtest_validity": dict(backtest_validity),
         }
 
         if isinstance(o_total, int):

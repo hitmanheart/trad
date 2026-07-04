@@ -54,3 +54,113 @@ def test_extract_execution_diagnostics_includes_cash_utilization_and_hints() -> 
     assert "现金占比偏高" in joined or "资金使用效率偏低" in joined
     assert "计划明显轻仓/空仓" in joined or "计划偏轻仓" in joined
     assert "订单拒绝" in joined
+
+
+def test_extract_execution_diagnostics_surfaces_lifecycle_and_adjustment_facts() -> None:
+    result = {
+        "portfolio_history": [
+            {"date": "2026-01-01", "portfolio_value": 100.0, "cash": 100.0},
+        ],
+        "trade_history": [],
+        "order_history": [],
+        "engine_facts": {
+            "adjustment": {
+                "status": "partial",
+                "method": "adj_factor_forward_adjustment",
+                "applied_count": 1,
+                "missing_count": 1,
+                "invalid_count": 0,
+                "missing_symbols_sample": ["000002.SZ"],
+            },
+            "delisting": {
+                "status": "ok",
+                "affected_count": 1,
+                "affected_symbols_sample": ["000003.SZ"],
+                "unknown_count": 0,
+            },
+            "delisting_valuation": {
+                "status": "applied",
+                "event_count": 1,
+                "affected_count": 1,
+                "affected_symbols_sample": ["000003.SZ"],
+                "impact_value_total": 1234.5,
+            },
+        },
+    }
+
+    diag = _extract_execution_diagnostics(
+        result=result,
+        signals_by_date={"2026-01-01": []},
+        window_end="2026-01-01",
+    )
+
+    data_quality = diag.get("data_quality")
+    assert isinstance(data_quality, dict)
+    adjustment = data_quality.get("adjustment")
+    assert isinstance(adjustment, dict)
+    assert adjustment.get("missing_count") == 1
+    delisting = data_quality.get("delisting")
+    assert isinstance(delisting, dict)
+    assert delisting.get("affected_count") == 1
+    delisting_valuation = data_quality.get("delisting_valuation")
+    assert isinstance(delisting_valuation, dict)
+    assert delisting_valuation.get("event_count") == 1
+
+    validity = diag.get("backtest_validity")
+    assert isinstance(validity, dict)
+    assert validity.get("is_qualified") is False
+    assert validity.get("review_status") == "requires_manual_review"
+    assert validity.get("manual_review_required") is True
+    assert "delisting_or_inactive_symbol_present" in list(validity.get("reasons") or [])
+    assert "adj_factor_incomplete" in list(validity.get("reasons") or [])
+    assert validity.get("delisting_affected_count") == 1
+    assert validity.get("delisting_affected_symbols_sample") == ["000003.SZ"]
+    assert "delisting_zero_valuation_applied" in list(validity.get("reasons") or [])
+    assert validity.get("delisting_zero_valuation_event_count") == 1
+    assert validity.get("delisting_zero_valuation_symbols_sample") == ["000003.SZ"]
+    assert validity.get("delisting_zero_valuation_impact_value_total") == 1234.5
+    assert validity.get("adj_factor_missing_count") == 1
+    assert validity.get("adj_factor_missing_symbols_sample") == ["000002.SZ"]
+
+    hints = diag.get("hints")
+    assert isinstance(hints, list)
+    joined = "\n".join(str(x) for x in hints)
+    assert "退市/非上市状态风险" in joined
+    assert "退市持仓保守估值" in joined
+    assert "复权因子不完整" in joined
+
+
+def test_extract_execution_diagnostics_keeps_adj_factor_gap_as_non_blocking_fact() -> None:
+    result = {
+        "portfolio_history": [
+            {"date": "2026-01-01", "portfolio_value": 100.0, "cash": 100.0},
+        ],
+        "trade_history": [],
+        "order_history": [],
+        "engine_facts": {
+            "adjustment": {
+                "status": "partial",
+                "missing_count": 1,
+                "invalid_count": 0,
+                "missing_symbols_sample": ["000002.SZ"],
+            },
+            "delisting": {
+                "status": "ok",
+                "affected_count": 0,
+                "affected_symbols_sample": [],
+            },
+        },
+    }
+
+    diag = _extract_execution_diagnostics(
+        result=result,
+        signals_by_date={"2026-01-01": []},
+        window_end="2026-01-01",
+    )
+
+    validity = diag.get("backtest_validity")
+    assert isinstance(validity, dict)
+    assert validity.get("is_qualified") is True
+    assert validity.get("review_status") == "ok"
+    assert validity.get("manual_review_required") is False
+    assert list(validity.get("reasons") or []) == ["adj_factor_incomplete"]

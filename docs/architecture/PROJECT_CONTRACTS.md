@@ -588,9 +588,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 监督式训练标签固定为 `style_fit_shadow_label_trader_aligned_v1`，并留痕 `sample_weight_policy_by_trader / sample_weight_summary_by_trader`、`feature_cols_by_trader`、`label_spec_by_trader`；缺 trader 级标定时只能写 `missing_supervised_calibration` 并降低证据等级。
     - `selector_money_first_v2_aux_read` 只做辅助真钱读板，不得替代风格主证据；旧 `style_fit` 专用 compare 总分服务、计划层专项复核入口和旧人工规则均已退役。
   - 自 `2026-04-18` 起，`held_action_score shadow` 只允许作为已持仓动作解释资产存在：
-    - 固定输出：`runtime_data/tmp/held_action_score_report_last.json` 与 `runtime_data/tmp/held_action_score_report_history/*.json`
-    - 固定输入：正式交易计划中的 `signals[*].held_reasoning_snapshot`、`signals[*].seat_action_mode`、`signals[*].owner_trader`、`diagnostics.trader.seat_state_action_summary` 与 `trader_evidence.diagnostics.trader.seat_state_action_summary`
-    - 固定字段：`schema_version=held_action_score_v0`、`evidence_mode=shadow`、`formal_use_allowed=false`、`rl_visibility=readonly_candidate`
+    - 固定输出：`runtime_data/tmp/held_action_score_report_last.json` 与 `runtime_data/tmp/held_action_score_report_history/*.json`；固定输入为正式计划的 held reasoning / seat action / owner trader / seat-state summary；固定字段为 `schema_version=held_action_score_v0 / evidence_mode=shadow / formal_use_allowed=false / rl_visibility=readonly_candidate`。
     - 允许追加只读冲突诊断：`formal_action_semantics / same_sell_family_with_formal_plan / strong_formal_action_semantics_conflict` 只用于提示"正式 plan 已明确减仓/清仓，但监督式 shadow 仍唱反调"的样本；不得据此直接改正式持仓裁决或下单。
     - 允许在 `shadow / formal_candidate / H2 same_direction_assist` 范围内追加有界语义桥接：若正式 plan 已给出强 `exit/reduce` 语义，而监督式 shadow 仍输出 `keep`，可以只读方式补 `raw_model_action_hint / action_bridge_applied / action_bridge_version / action_bridge_reason`，并把最终 `action_hint` 有界收口到正式卖方家族；该桥接只能服务同向辅助证据，不得直接改正式订单或把 shadow 升级成主裁决。
     - 固定刷新入口：`zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py::execute_trader_plan_export`；正式计划文件成功落盘后，必须 best-effort 调用 `generate_held_action_score_report(...)` 刷新 `held_action_score_refresh` metadata，失败只允许记日志与 metadata，不得阻断计划导出主链
@@ -600,17 +598,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 训练频率默认只允许 `weekly shadow retrain`；禁止挂到每日计划导出后做日更重训。
     - 训练前必须先刷新 `runtime_data/tmp/held_action_label_learnability_last.json`，并显式判断本周是否有足够新增有效样本；样本不足时允许跳过重训，只刷新读板。
     - 训练样本来源只允许来自正式语义一致的三层：`reports/trader_plans` official 历史、正式语义 replay/alignment 历史、`runtime_data/reset_archives/trading_reset_*/reports__trader_plans`；禁止混入无法确认语义的一次性 sandbox 计划。
-    - 训练 artifact / manifest 必须显式留痕：
-      - `held_action_source_mode=supervised_shadow`
-      - `held_action_shadow_version_id`
-      - `held_action_shadow_label_version`
-      - `held_action_shadow_artifact_path`
-      - `held_action_shadow_trained_at`
-      - `sample_window_months`
-      - `sample_sources`
-      - `sample_count_by_trader`
-      - `label_horizons`
-      - `feature_cols_by_trader`
+    - 训练 artifact / manifest 必须显式留痕：`held_action_source_mode=supervised_shadow / held_action_shadow_version_id / held_action_shadow_label_version / held_action_shadow_artifact_path / held_action_shadow_trained_at / sample_window_months / sample_sources / sample_count_by_trader / label_horizons / feature_cols_by_trader`。
     - 保留策略：至少保留 `latest + 最近 3 次成功版本`；若本轮重训失败，只允许写 `held_action_shadow_status=stale_previous_version_kept` 并继续保留上一版成功 artifact，禁止清空 `latest`。
     - 4 个 trader 必须共用同一训练入口、同一 manifest 结构与同一读板协议；允许成熟度不同，但不得长期拆成两套体系。
     - 4 个 trader 的成熟度和回退必须写入同一份 artifact；样本不足时显式写 `insufficient_samples / fallback_reason` 并允许读板回退 `rule_shadow_baseline`；不得按 trader 拆成两套训练/回退轨道。
@@ -810,7 +798,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
         - 行为变更只允许通过显式 policy 字段驱动（例如 `diagnostics.trading_policy`），并且必须落盘：`version` + 参数快照 + 触发原因；禁止隐式"兜底/猜测"改变 orders。
         - `diagnostics.market_env` 可以作为 TradingPolicy 的输入证据之一；其映射必须 deterministic 且可回放，避免"中性=缺数据"的误解。
         - 自 2026-05-14 起，若正式 `position_sizing.position_cap_4_state_read` 可用，TradingPolicy 的正式风险档推导必须优先复用该四档事实；若四档事实缺失，则只允许走 `market_env_behavior_gate` 的保守回退或 `market_regime_missing_conservative_default`，不得再把 `diagnostics.market_env.risk_level` 当正式回退来源。必须在 `diagnostics.trading_policy` 落盘 `risk_level_source` 与 `market_regime_position`，避免把低置信旧字段误读成真实中风险。人话：强/普通/弱/极端弱这条正式市场强弱线，优先级要高于旧 `risk_level`，缺正式事实时宁可保守，也不再信低置信风险标签。
-        - TradingPolicy 仅允许作用于团队正式计划；各 trader 单独计划（per-trader artifacts）保持 evidence-only（避免重复换手/重复清仓）。任何非 canonical 团队正式计划调用都必须 fail-closed 原样返回，不得把同一套账户层裁剪误接到 per-trader/evidence-only 计划。
+        - TradingPolicy 仅允许作用于团队正式计划；各 trader 单独计划（per-trader artifacts）保持 evidence-only（避免重复换手/重复清仓）。任何非 canonical `default/team` 调用都必须 fail-closed 原样返回；任何非 canonical 团队正式计划调用也必须 fail-closed 原样返回，不得把同一套账户层裁剪误接到 per-trader/evidence-only 计划。
         - `market_env` 的 `cap_factor` 仍保留为 governed artifacts 建议来源；当 TradingPolicy 启用时，风险预算以 `diagnostics.trading_policy` 的落盘参数快照为准（而非隐式推断）。
         - Phase 0/1 可观测（facts-only，强约束：禁止静默降级）
           - `diagnostics.degradation_events: list[str]`：当模块"请求 enforce"但实际未生效/回落 shadow/被跳过时，必须在此留痕。
@@ -1010,6 +998,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - `score_ema3_ema5_raw_v1` 趋势 override writer 已退役删除：历史结论只保留为"组合平滑未证明可正式替换 `_analyze_trend`"，不得恢复 `--write-market-env-trend-override-candidate-pointer` tmp pointer writer，也不得把该失败候选改名后接入正式 `_analyze_trend`、daily facts、active pointer、latest/history/manifest、训练 target、RL observation/reward/action/label/serving、订单、仓位、Team Gate 或 selector registry。若未来重新研究趋势尖刺，必须另起 facts-only 诊断设计与停止条件。
   - `market_env_daily_facts` 正式生成链必须 fail-closed：模型未加载、模型未训练、`_predict_with_model` 失败或特征不可用时，不得调用规则 fallback 生成 `fallback_prediction / fallback_error_default` 行，不得把模型不可用包装成正常 MarketEnv 环境判断；允许写出 `insufficient_lookback_no_prediction` 这类非预测来源用于窗口不足的历史起始行，但不得读作模型置信或交易信号。既有 CSV 只有在模型特征列、逐行 `market_env_prediction_source` 与 `market_env_probability_distribution_json` 都完整时才允许按 up-to-date 复用；缺来源或概率向量必须重建，不得让旧 cache 冒充可校准模型输出。若后续要设计降级，必须另起正式消费者阻断/人工复核契约。
   - `runtime_data/market_breadth_daily_last.json`（+ history）允许作为市场涨跌家数广度 facts-only SSOT：只读复用 `trad_data/unified/raw/stock/stock_daily/daily/{YYYYMMDD}_stock_daily.csv::pct_chg`，回答"全市场上涨/下跌/平盘数量、breadth、rolling breadth、health_state"，并在 `market_state_crosscheck` 中只读合并 `market_env_daily_facts + ths_daily + stock_daily` 的 index/sector/stock 三源方向。第一阶段只允许人工复盘、周治理、三源交叉验证、`trading_plan_brief.market_breadth_crosscheck` 和 `weekly_governance_review.results.market_breadth_crosscheck` 摘要读取；禁止直接改写交易计划、真实 `cap_factor`、仲裁权重、selector registry、RL reward / observation / action / label / serving、订单或仓位。失败时不得清空上一版 latest，不得覆盖 `market_env_daily_facts_last.json`。
+  - `DataType.MACRO` 当前正式数据契约升级为 `macro_v2`：继续复用既有 unified data `global_versioned` 下载入口和 metadata 基础设施，但正式长期落盘路径收口为 `trad_data/unified/raw/macro/yearly/{YYYY}_macro.csv` 自然年分区；`macro/{YYYYMMDD}_macro.csv` 运行日快照不得作为正式长期口径。生产者为 `zservices/data/extensions/tushare_download_handler.py::_download_macro`，数据源为 Tushare `cn_cpi / cn_ppi / cn_m / sf_month / cn_pmi / shibor`；字段固定为 `as_of_date / period / frequency / indicator_name / value / unit / source / api_name / schema_version / publish_lag_policy`。周期性更新复用 DataUpdateScheduler 既有 `global_snapshot` 机制：`monthly_macro_snapshot_update` 每月 8 日 03:10 触发，仍走 `download_global_versioned(DataType.MACRO, force=True)`，由 `DataType.MACRO` 分支刷新年度分区文件。第一阶段 `macro_v2` 只允许数据层、只读诊断、宏观 regime 切片和人工复盘读取；禁止直接接入正式 MarketEnv active profile、RL observation/reward/action/label/serving、订单、仓位、Team Gate、trader 权重或 selector registry。若未来要消费，必须先用 no-write 证据证明对 trader 表现切片、回撤解释或风险预算有增益。
   - `tools/diagnostics/backfill_market_breadth_daily_history.py` 只允许作为 market breadth facts-only 历史回填包装：按交易日复用 `generate_market_breadth_daily_report`，输出仍限 `runtime_data/market_breadth_daily_history/` 与 `runtime_data/market_breadth_daily_last.json`；它只能为 `raw_snapshot_coverage_audit.market_breadth_history` 提供覆盖证据，不得直接接 RL、训练、交易、订单、仓位、Team Gate 或 selector registry。
   - `trading_plan_brief.market_breadth_crosscheck` 是只读展示字段，只允许复制 `market_breadth_daily` 的 `status / signal / risk_note / index_direction / sector_direction / stock_direction / breadth / health_state / source_path / no_behavior_change` 等摘要；系统概览只允许在"周评审一键治理产物"区展示同源的 signal / breadth / 三源方向。不得自行重算市场广度，不得把 `YELLOW/RED/DIVERGENT` 解释为硬门禁，不得改变 `orders_summary / team_weights / risk_boundary / RL Step C` 任何行为字段。
   - `market_env_validation.market_breadth_confirmation` 只允许作为 MarketEnv 判断的只读校验摘要，回答"MarketEnv 方向是否被个股上涨参与度确认"；不得写回 `market_env_daily_facts_last.json`，不得改 MarketEnv 训练特征、active pointer、RL observation 或交易计划。若未来要把 breadth 变成 MarketEnv / RL 输入，必须先以 shadow feature 形式做多窗口离线验证，并证明扣费后收益、回撤或方向语义验证有增益。
@@ -1577,6 +1566,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 若环境里装了 `make`，允许使用等价别名：`make unit-fast TESTS='tests/unit/...'`
     - 人话说明：这不是第二套测试框架，只是给"小改动快速验收"关闭覆盖率总账，避免被损坏/残留的 coverage sqlite 分片拖住。
     - 禁止误用：全量质量闸门、覆盖率基线、CI 总体验收仍使用默认 `pytest -q`
+    - `pytest -m unit/integration/e2e` 只允许作为目录自动派生 marker 的辅助筛选：`tests/unit` 以及 `tests/contracts / tests/core / tests/tools / tests/ui / tests/backtest / tests/trad_data / tests/zinfra / tests/strategies / tests/news / tests/services` 等低争议本地测试目录派生 `unit`；`tests/zservices/governance / handlers / market_env / preflight / services / visualization` 和少数 jobs 配置类文件可派生 `unit`，但 `tests/zservices` 整体不得强行归 unit，`data / jobs / trading / training` 等混合/偏重目录仍以 `service-heavy` profile 或显式目标测试为推荐入口；`tests/api/test_evolution_models.py` 作为模型本地验证派生 `unit`，`tests/api/test_endpoints.py` 作为 FastAPI endpoint 测试派生 `integration`；`tests/integration` 与 `tests/**/integration` 派生 `integration`，`tests/e2e` 与 `tests/**/e2e` 派生 `e2e`；不得把 marker 筛选包装成新的正式分层测试体系。
     - 自 `2026-04-19` 起，默认 `pytest -q` 若未显式设置 `COVERAGE_FILE`，会在 Python 启动层自动为每个 pytest 进程分配独立 coverage 基础文件：Docker 内默认落到 `/tmp/trad_coverage/.coverage.pytest.*`，宿主机 / 非 Docker 默认落到 `reports/coverage/.coverage.pytest.*`；人话：以后就算同时开两条 Docker pytest，也不会再因为共写一个 coverage sqlite 假失败。若 CI/人工明确设置了 `COVERAGE_FILE`，则显式值优先。
     - 页面认知层推荐样例：完整命令维护在 `README.md` 的 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`，本文件只保留"小批量子集 pytest 必须写入 `runtime_data/test/*` 且不得覆盖正式 latest"的契约。
   - 推荐统一入口：`tools/diagnostics/cognitive_review_smoke.py`

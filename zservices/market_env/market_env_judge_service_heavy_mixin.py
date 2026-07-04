@@ -32,6 +32,8 @@ from share.types.market_environment_types import (
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+_FALLBACK_COUNTERS: dict[str, int] = {}
+_FALLBACK_EVIDENCE_MODULE_KEY = "zservices.market_env.market_env_judge_service"
 _RECOVERABLE_MARKET_ENV_DISPLAY_EXCEPTIONS = (
     AttributeError,
     ImportError,
@@ -55,6 +57,20 @@ _RECOVERABLE_MARKET_ENV_JUDGE_EXCEPTIONS = (
 )
 from zcore.market_env.feature_engineering import FeatureConfig
 from zcore.market_env.ml_models import ModelConfig
+
+
+def _record_market_env_fallback(counter_name: str) -> None:
+    count = int(_FALLBACK_COUNTERS.get(counter_name, 0)) + 1
+    _FALLBACK_COUNTERS[counter_name] = count
+    try:
+        from zinfra.utils.fallback_evidence import write_fallback_evidence
+
+        write_fallback_evidence(
+            module_key=_FALLBACK_EVIDENCE_MODULE_KEY,
+            counters=_FALLBACK_COUNTERS,
+        )
+    except _RECOVERABLE_MARKET_ENV_DISPLAY_EXCEPTIONS:
+        return
 
 
 class _ServiceConfigLike(Protocol):
@@ -138,6 +154,30 @@ class MarketEnvJudgeServiceHeavyMixin:
           ) -> float: ...
         def _features_to_dict(self, features: MarketStateFeatures) -> dict[str, object]: ...
 
+    def _default_market_env_output(
+        self,
+        *,
+        timestamp: datetime,
+        processing_time_ms: float,
+        fallback_reason: str,
+    ) -> MarketEnvJudgeOutputContract:
+        _record_market_env_fallback(counter_name=str(fallback_reason or "unknown"))
+        default_output = dict(self._get_default_output(timestamp))
+        return MarketEnvJudgeOutputContract(
+            environment=default_output["environment"],
+            confidence=float(default_output["confidence"]),
+            probability_distribution=self._normalize_probability_distribution(
+                default_output.get("probability_distribution"),
+                preferred_env=default_output.get("environment"),
+            ),
+            volatility_state=default_output["volatility_state"],
+            trend_direction=default_output["trend_direction"],
+            trend_strength=float(default_output["trend_strength"]),
+            timestamp=timestamp,
+            processing_time_ms=float(processing_time_ms),
+            model_version=getattr(self.config, "model_version", None),
+        )
+
     def judge_market_state(
         self,
         index_data: pd.DataFrame,
@@ -166,13 +206,26 @@ class MarketEnvJudgeServiceHeavyMixin:
         ts = timestamp or datetime.now()
 
         if not isinstance(index_data, pd.DataFrame):
-            raise ValueError("index_data is not a pandas DataFrame")
+            return self._default_market_env_output(
+                timestamp=ts,
+                processing_time_ms=(time.time() - start_time) * 1000.0,
+                fallback_reason="index_data_not_dataframe",
+            )
         if index_data.empty:
-            raise ValueError("index_data is empty")
+            return self._default_market_env_output(
+                timestamp=ts,
+                processing_time_ms=(time.time() - start_time) * 1000.0,
+                fallback_reason="index_data_empty",
+            )
+        if "trade_date" not in index_data.columns and isinstance(index_data.index, pd.DatetimeIndex):
+            index_data = index_data.copy()
+            index_data["trade_date"] = index_data.index.strftime("%Y%m%d")
         required_cols = {"trade_date", "close"}
         if not required_cols.issubset(set(index_data.columns)):
-            raise ValueError(
-                f"index_data missing required columns: {sorted(required_cols - set(index_data.columns))}"
+            return self._default_market_env_output(
+                timestamp=ts,
+                processing_time_ms=(time.time() - start_time) * 1000.0,
+                fallback_reason="index_data_missing_required_columns",
             )
 
         # SSOT 默认启用：若调用方未显式提供板块数据，则按 trade_date 从本地 unified/raw 加载。
@@ -226,7 +279,11 @@ class MarketEnvJudgeServiceHeavyMixin:
 
             # 2. 环境预测
             if not (self._is_model_loaded and self.is_model_trained()):
-                raise RuntimeError("market_env_model_not_loaded_or_not_trained")
+                return self._default_market_env_output(
+                    timestamp=ts,
+                    processing_time_ms=(time.time() - start_time) * 1000.0,
+                    fallback_reason="market_env_model_not_loaded_or_not_trained",
+                )
             try:
                 # 尝试使用机器学习模型预测
                 if isinstance(features, UnifiedMarketFeatures):

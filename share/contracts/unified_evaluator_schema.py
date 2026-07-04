@@ -113,7 +113,7 @@ class EvaluationConfig:
 
 @dataclass
 class PerformanceMetrics:
-    """40-field performance metrics schema shared across evaluators.
+    """44-field performance metrics schema shared across evaluators.
 
     The schema encapsulates traditional quant metrics, AI-evolution signals, and RL-specific
     diagnostics. Class-level helpers expose MetricType-based groupings so downstream code can

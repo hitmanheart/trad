@@ -26,7 +26,7 @@ def test_build_plan_fs_diagnostics_buckets_missing_and_empty_signals(tmp_path: P
 
     # 2026-01-02: plan exists, but empty signals (valid cash-only day)
     _write_json(
-        plan_root / "2026-01-02" / "trading_plan_default.json",
+        plan_root / "2026-01-02" / "trading_plan_final.json",
         {"signals": []},
     )
 

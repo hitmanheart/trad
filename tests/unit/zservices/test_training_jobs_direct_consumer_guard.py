@@ -64,6 +64,8 @@ def test_training_direct_consumers_stay_explicitly_allowlisted() -> None:
         ("tools/run_optuna_research_once.py", "zservices.training.rl_training_runtime"),
         ("tools/run_rl_manual_compat_training.py", "zservices.training.training_activity_runtime"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime"),
+        ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_data"),
+        ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_observation"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_schedule"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.training_activity_runtime"),
         ("tools/show_rl_training_batch_summary.py", "zservices.training.rl_training_runtime_schedule"),

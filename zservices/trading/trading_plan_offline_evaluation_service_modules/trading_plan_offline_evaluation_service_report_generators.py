@@ -26,10 +26,7 @@ from share.validation import (
 )
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zinfra.logging import get_logger
-from zservices.trading.trade_gate_offline_compare_service import ReplaySignalsStrategy, compute_basic_metrics
-from zservices.trading.trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_policy_tuning_support import (
-    TradingPolicyTuningConfig,
-)
+from zservices.trading.trade_gate_offline_compare_service import compute_basic_metrics
 
 # NOTE: 禁止在 internal module 顶层使用 from canonical import name（会导致静态绑定与 monkeypatch drift）。
 
@@ -762,6 +759,7 @@ def generate_paper_trading_last_report(
             "portfolio_history": portfolio_history,
             "trade_history": trade_history,
             "order_history": order_history,
+            "engine_facts": {},
         }
         out["status"] = "partial_data" if dropped else "ok"
         out["result"] = {
@@ -815,7 +813,7 @@ def generate_paper_trading_last_report(
                 res = _svc_helper("_run_backtest_via_unified")(
                     ue,
                     config=cfg,
-                    strategy_instance=ReplaySignalsStrategy(
+                    strategy_instance=_svc_helper("ReplaySignalsStrategy")(
                         signals_by_date=signals_by_date,
                         name="PaperTradingReplay",
                     ),
@@ -857,6 +855,7 @@ def generate_paper_trading_last_report(
             "portfolio_history": portfolio_history,
             "trade_history": trade_history,
             "order_history": order_history,
+            "engine_facts": dict(ef),
         }
         out["status"] = "partial_data" if dropped else "ok"
         out["result"] = {
@@ -1093,18 +1092,10 @@ def generate_trading_plan_offline_evaluation_report(
         if wed not in days_all:
             available_leq = [d for d in days_all if d <= wed]
             latest_leq = available_leq[-1].isoformat() if available_leq else ""
-            if not available_leq:
-                raise RuntimeError(
-                    "requested window_end plan day missing: "
-                    f"plan_root={plan_root_path} window_end={window_end} latest_available_leq={latest_leq}"
-                )
-            window_end_day = available_leq[-1]
-            days = [d for d in days_all if d <= window_end_day]
-            window_end_resolution = {
-                "requested_window_end": str(window_end),
-                "resolved_window_end_day": window_end_day.isoformat(),
-                "reason": "fallback_to_latest_available_leq",
-            }
+            raise RuntimeError(
+                "requested window_end plan day missing: "
+                f"plan_root={plan_root_path} window_end={window_end} latest_available_leq={latest_leq}"
+            )
         else:
             days = [d for d in days_all if d <= wed]
             window_end_day = wed
@@ -1553,7 +1544,7 @@ def generate_trading_plan_offline_evaluation_report(
                     res = _svc_helper("_run_backtest_via_unified")(
                         ue,
                         config=cfg_local,
-                        strategy_instance=ReplaySignalsStrategy(
+                        strategy_instance=_svc_helper("ReplaySignalsStrategy")(
                             signals_by_date=sbd,
                             name=name,
                         ),
@@ -1703,7 +1694,7 @@ def generate_trading_policy_tuning_report(
     horizon_trading_days: int = 60,
     window_end: str | None = None,
     write: bool = True,
-    tuning: TradingPolicyTuningConfig | None = None,
+    tuning: Any | None = None,
 ) -> dict[str, Any]:
     """Generate a facts-only TradingPolicy tuning report (composite score grid scan).
 
@@ -1714,7 +1705,9 @@ def generate_trading_policy_tuning_report(
     if not days:
         raise RuntimeError(f"No plan day directories found under: {plan_root_path}")
 
-    cfg_t = tuning or TradingPolicyTuningConfig(horizon_trading_days=int(horizon_trading_days))
+    cfg_t = tuning or _svc_helper("TradingPolicyTuningConfig")(
+        horizon_trading_days=int(horizon_trading_days)
+    )
     hz = int(cfg_t.horizon_trading_days)
 
     # Optional override for batch analysis (fix-RL-1 Phase 1.6):

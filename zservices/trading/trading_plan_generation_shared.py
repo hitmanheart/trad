@@ -15,7 +15,7 @@ from enum import Enum
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, SupportsFloat, SupportsIndex, cast
 
 from config import unified_config_v2 as unified_config
 from share.contracts.model_version_contracts import (
@@ -96,7 +96,7 @@ def try_float_or_none(value: object) -> float | None:
     try:
         if value is None:
             return None
-        if isinstance(value, (str, int, float)):
+        if isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
             return float(value)
         return None
     except (TypeError, ValueError, OverflowError):
@@ -154,6 +154,298 @@ def summarize_bucket_action_usage(bucket_usage: dict[str, Any] | None) -> dict[s
         "bucket_dominant_bucket": dominant_bucket,
         "bucket_saturation_suspected": bool(bucket_saturation_suspected),
         "bucket_action_usage_summary_line": summary_line,
+    }
+
+
+def try_str_or_none(value: object) -> str | None:
+    try:
+        text = str(value or "").strip()
+    except (TypeError, ValueError):
+        return None
+    return text if text else None
+
+
+def normalize_bucket_values(raw: object) -> list[float]:
+    values = raw if isinstance(raw, (list, tuple)) else []
+    out: list[float] = []
+    for item in values:
+        try:
+            out.append(float(item))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return out
+
+
+def summarize_bucket_contract(
+    *,
+    meta: dict[str, Any],
+    bucket_usage: dict[str, Any] | None,
+) -> dict[str, Any]:
+    raw = meta if isinstance(meta, dict) else {}
+    usage = bucket_usage if isinstance(bucket_usage, dict) else {}
+    bucket_values = normalize_bucket_values(raw.get("seat_target_position_buckets_effective"))
+    if not bucket_values:
+        bucket_values = normalize_bucket_values(usage.get("configured_target_position_buckets"))
+    bucket_count = int(raw.get("seat_target_bucket_count_effective") or 0)
+    if bucket_count <= 0:
+        bucket_count = int(len(bucket_values) or int(usage.get("configured_bucket_count") or 0))
+    bucket_label = try_str_or_none(raw.get("bucket_experiment_label"))
+
+    summary_line = None
+    if bucket_count > 0:
+        summary_line = f"动作档位={bucket_count}档"
+        if bucket_label:
+            summary_line += f"｜实验={bucket_label}"
+
+    return {
+        "bucket_experiment_label": bucket_label,
+        "seat_target_bucket_count_effective": int(max(0, bucket_count)),
+        "seat_target_position_buckets_effective": list(bucket_values),
+        "bucket_contract_summary_line": summary_line,
+    }
+
+
+def summarize_action_space_identity(
+    *,
+    meta: dict[str, Any],
+    action_diagnostics: dict[str, Any] | None,
+) -> dict[str, Any]:
+    raw_meta = meta if isinstance(meta, dict) else {}
+    raw_diag = action_diagnostics if isinstance(action_diagnostics, dict) else {}
+    summary = dict_or_empty(raw_diag.get("action_space_summary"))
+
+    family = try_str_or_none(raw_meta.get("action_space_family")) or try_str_or_none(summary.get("family"))
+    version = try_str_or_none(raw_meta.get("action_space_version")) or try_str_or_none(summary.get("version"))
+    projection_mode = try_str_or_none(raw_meta.get("action_space_projection_mode")) or try_str_or_none(
+        summary.get("projection_mode")
+    )
+    summary_line = try_str_or_none(summary.get("summary_line"))
+    if not summary_line and family and version and projection_mode:
+        summary_line = f"动作空间={family}({version})｜投影={projection_mode}"
+    return {
+        "action_space_family": family,
+        "action_space_version": version,
+        "action_space_projection_mode": projection_mode,
+        "action_space_summary_found": bool(summary_line),
+        "action_space_summary_line": summary_line,
+    }
+
+
+def summarize_registry_write_gate(
+    *,
+    meta: dict[str, Any],
+    metrics: dict[str, Any],
+) -> dict[str, Any]:
+    raw_meta = meta if isinstance(meta, dict) else {}
+    raw_metrics = metrics if isinstance(metrics, dict) else {}
+    gate = dict_or_empty(raw_meta.get("registry_write_gate"))
+    compare = dict_or_empty(raw_metrics.get("compare"))
+    promotion_decision = dict_or_empty(compare.get("promotion_decision"))
+    compare_summary = dict_or_empty(raw_meta.get("compare_summary"))
+    gate_found = bool(gate)
+    allowed = gate.get("allowed") if gate_found else None
+    status = try_str_or_none(gate.get("status")) if gate_found else None
+    reason = try_str_or_none(gate.get("reason")) or try_str_or_none(promotion_decision.get("reason"))
+    compare_status = (
+        try_str_or_none(gate.get("compare_summary_status"))
+        or try_str_or_none(compare_summary.get("status"))
+    )
+    summary_line = None
+    if gate_found:
+        if bool(allowed):
+            summary_line = f"正式上岗门禁=放行｜compare_summary={compare_status or 'ready'}"
+        elif str(reason or "") == "compare_summary_not_ready":
+            summary_line = f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
+        elif str(reason or "") == "compare_baseline_as_of_date_missing":
+            current_as_of_date = try_str_or_none(gate.get("current_as_of_date"))
+            summary_line = (
+                "正式上岗门禁=阻断｜原因=冠军对照窗口日期缺失"
+                f"｜current={current_as_of_date or 'unknown'}"
+            )
+        elif str(reason or "") == "compare_baseline_as_of_date_mismatch":
+            baseline_as_of_date = try_str_or_none(gate.get("compare_baseline_as_of_date"))
+            current_as_of_date = try_str_or_none(gate.get("current_as_of_date"))
+            summary_line = (
+                "正式上岗门禁=阻断｜原因=冠军对照窗口不是当前交易日"
+                f"｜baseline={baseline_as_of_date or 'unknown'}｜current={current_as_of_date or 'unknown'}"
+            )
+        else:
+            summary_line = f"正式上岗门禁=阻断｜原因={reason or '未满足晋升条件'}"
+    elif str(reason or "") == "challenger_compare_summary_not_ready":
+        summary_line = f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
+    return {
+        "registry_write_gate_found": bool(gate_found),
+        "registry_write_gate_allowed": allowed if isinstance(allowed, bool) else None,
+        "registry_write_gate_status": status,
+        "registry_write_gate_reason": reason,
+        "registry_write_gate_compare_summary_status": compare_status,
+        "registry_write_gate_summary_line": summary_line,
+    }
+
+
+def summarize_risk_response_diagnostics(risk_response: dict[str, Any] | None) -> dict[str, Any]:
+    raw = risk_response if isinstance(risk_response, dict) else {}
+    by_signal = dict_or_empty(raw.get("by_signal"))
+
+    def _node(signal: str) -> dict[str, Any]:
+        item = dict_or_empty(by_signal.get(signal))
+        return {
+            "seen_count": int(item.get("seen_count_total") or 0),
+            "de_risk_rate": clamp01_or_none(item.get("de_risk_rate")),
+            "adding_risk_rate": clamp01_or_none(item.get("adding_risk_rate")),
+            "avg_de_risk_ratio": clamp01_or_none(item.get("avg_de_risk_ratio")),
+        }
+
+    stop_loss = _node("stop_loss")
+    take_profit = _node("take_profit")
+    rows: list[str] = []
+    for label, item in (("止损", stop_loss), ("止盈", take_profit)):
+        seen = int(item.get("seen_count") or 0)
+        if seen <= 0:
+            continue
+        bits = [f"{label}响应={seen}次"]
+        de_risk_rate = item.get("de_risk_rate")
+        adding_risk_rate = item.get("adding_risk_rate")
+        avg_de_risk_ratio = item.get("avg_de_risk_ratio")
+        if de_risk_rate is not None:
+            bits.append(f"主动降仓={float(de_risk_rate) * 100.0:.1f}%")
+        if adding_risk_rate is not None:
+            bits.append(f"逆势加仓={float(adding_risk_rate) * 100.0:.1f}%")
+        if avg_de_risk_ratio is not None:
+            bits.append(f"平均降仓={float(avg_de_risk_ratio) * 100.0:.1f}%")
+        rows.append("｜".join(bits))
+
+    return {
+        "risk_response_observed": bool(rows),
+        "risk_response_summary_line": "；".join(rows) if rows else None,
+        "risk_stop_loss_seen_count": int(stop_loss.get("seen_count") or 0),
+        "risk_stop_loss_de_risk_rate": stop_loss.get("de_risk_rate"),
+        "risk_stop_loss_adding_risk_rate": stop_loss.get("adding_risk_rate"),
+        "risk_stop_loss_avg_de_risk_ratio": stop_loss.get("avg_de_risk_ratio"),
+        "risk_take_profit_seen_count": int(take_profit.get("seen_count") or 0),
+        "risk_take_profit_de_risk_rate": take_profit.get("de_risk_rate"),
+        "risk_take_profit_adding_risk_rate": take_profit.get("adding_risk_rate"),
+        "risk_take_profit_avg_de_risk_ratio": take_profit.get("avg_de_risk_ratio"),
+    }
+
+
+def summarize_buy_execution_diagnostics(buy_execution: dict[str, Any] | None) -> dict[str, Any]:
+    raw = buy_execution if isinstance(buy_execution, dict) else {}
+    request_count_mean = try_float_or_none(raw.get("buy_request_count_mean"))
+    trade_count_mean = try_float_or_none(raw.get("buy_trade_count_mean"))
+    partial_fill_count_mean = try_float_or_none(raw.get("buy_partial_fill_count_mean"))
+    fill_ratio_total_mean = clamp01_or_none(raw.get("buy_fill_ratio_total_mean"))
+    reallocation_fill_count_mean = try_float_or_none(raw.get("buy_reallocation_fill_count_mean"))
+    reallocated_value_total_mean = try_float_or_none(raw.get("buy_reallocated_value_total_mean"))
+    buy_execution_observed = bool((request_count_mean or 0.0) > 0.0)
+    buy_reallocation_observed = bool(
+        (reallocation_fill_count_mean or 0.0) > 0.0
+        and (reallocated_value_total_mean or 0.0) > 0.0
+    )
+
+    summary_line = None
+    if buy_execution_observed:
+        bits: list[str] = []
+        if fill_ratio_total_mean is not None:
+            bits.append(f"买入满足率={float(fill_ratio_total_mean) * 100.0:.1f}%")
+        if trade_count_mean is not None and request_count_mean is not None and request_count_mean > 0.0:
+            bits.append(f"成交请求={float(trade_count_mean):.1f}/{float(request_count_mean):.1f}")
+        if partial_fill_count_mean is not None and partial_fill_count_mean > 0.0:
+            bits.append(f"部分成交均值={float(partial_fill_count_mean):.1f}")
+        if buy_reallocation_observed:
+            bits.append(f"二次回填={float(reallocation_fill_count_mean or 0.0):.1f}次")
+            bits.append(f"回填金额={float(reallocated_value_total_mean or 0.0):.1f}")
+        summary_line = "｜".join(bits) if bits else None
+
+    return {
+        "buy_execution_observed": bool(buy_execution_observed),
+        "buy_reallocation_observed": bool(buy_reallocation_observed),
+        "buy_request_count_mean": request_count_mean,
+        "buy_trade_count_mean": trade_count_mean,
+        "buy_partial_fill_count_mean": partial_fill_count_mean,
+        "buy_fill_ratio_total_mean": fill_ratio_total_mean,
+        "buy_reallocation_fill_count_mean": reallocation_fill_count_mean,
+        "buy_reallocated_value_total_mean": reallocated_value_total_mean,
+        "buy_execution_summary_line": summary_line,
+    }
+
+
+def summarize_cash_reserve_diagnostics(cash_reserve: dict[str, Any] | None) -> dict[str, Any]:
+    raw = cash_reserve if isinstance(cash_reserve, dict) else {}
+    cash_reserve_step_count_mean = try_float_or_none(raw.get("cash_reserve_step_count_mean"))
+    cash_reserve_pressured_step_count_mean = try_float_or_none(raw.get("cash_reserve_pressured_step_count_mean"))
+    cash_reserve_ratio_mean = clamp01_or_none(raw.get("cash_reserve_ratio_mean"))
+    reserved_cash_target_mean = try_float_or_none(raw.get("reserved_cash_target_mean"))
+    deployable_cash_target_hint_mean = try_float_or_none(raw.get("deployable_cash_target_hint_mean"))
+    cash_reserve_observed = bool(
+        (cash_reserve_ratio_mean or 0.0) > 0.0
+        or (reserved_cash_target_mean or 0.0) > 0.0
+        or (cash_reserve_pressured_step_count_mean or 0.0) > 0.0
+    )
+
+    summary_line = None
+    if cash_reserve_observed:
+        bits: list[str] = []
+        if cash_reserve_ratio_mean is not None:
+            bits.append(f"现金保留提示={float(cash_reserve_ratio_mean) * 100.0:.1f}%")
+        if reserved_cash_target_mean is not None:
+            bits.append(f"目标留现={float(reserved_cash_target_mean):.1f}")
+        if deployable_cash_target_hint_mean is not None:
+            bits.append(f"可动用提示={float(deployable_cash_target_hint_mean):.1f}")
+        if cash_reserve_pressured_step_count_mean is not None and cash_reserve_pressured_step_count_mean > 0.0:
+            bits.append(f"留现压力步数={float(cash_reserve_pressured_step_count_mean):.1f}")
+        summary_line = "｜".join(bits) if bits else None
+
+    return {
+        "cash_reserve_observed": bool(cash_reserve_observed),
+        "cash_reserve_step_count_mean": cash_reserve_step_count_mean,
+        "cash_reserve_pressured_step_count_mean": cash_reserve_pressured_step_count_mean,
+        "cash_reserve_ratio_mean": cash_reserve_ratio_mean,
+        "reserved_cash_target_mean": reserved_cash_target_mean,
+        "deployable_cash_target_hint_mean": deployable_cash_target_hint_mean,
+        "cash_reserve_summary_line": summary_line,
+    }
+
+
+def summarize_sell_execution_diagnostics(sell_execution: dict[str, Any] | None) -> dict[str, Any]:
+    raw = sell_execution if isinstance(sell_execution, dict) else {}
+    sell_trade_count_mean = try_float_or_none(raw.get("sell_trade_count_mean"))
+    sell_stop_loss_count_mean = try_float_or_none(raw.get("sell_stop_loss_count_mean"))
+    sell_take_profit_count_mean = try_float_or_none(raw.get("sell_take_profit_count_mean"))
+    sell_rebalance_count_mean = try_float_or_none(raw.get("sell_rebalance_count_mean"))
+    sell_realized_pnl_ratio_mean = try_float_or_none(raw.get("sell_realized_pnl_ratio_mean"))
+    sell_stop_loss_realized_pnl_ratio_mean = try_float_or_none(raw.get("sell_stop_loss_realized_pnl_ratio_mean"))
+    sell_take_profit_realized_pnl_ratio_mean = try_float_or_none(raw.get("sell_take_profit_realized_pnl_ratio_mean"))
+    sell_rebalance_realized_pnl_ratio_mean = try_float_or_none(raw.get("sell_rebalance_realized_pnl_ratio_mean"))
+    sell_execution_observed = bool((sell_trade_count_mean or 0.0) > 0.0)
+
+    summary_line = None
+    if sell_execution_observed:
+        bits: list[str] = [f"卖出执行={float(sell_trade_count_mean or 0.0):.1f}笔"]
+        signal_bits: list[str] = []
+        if (sell_stop_loss_count_mean or 0.0) > 0.0:
+            signal_bits.append(f"止损={float(sell_stop_loss_count_mean or 0.0):.1f}")
+        if (sell_take_profit_count_mean or 0.0) > 0.0:
+            signal_bits.append(f"止盈={float(sell_take_profit_count_mean or 0.0):.1f}")
+        if (sell_rebalance_count_mean or 0.0) > 0.0:
+            signal_bits.append(f"调仓={float(sell_rebalance_count_mean or 0.0):.1f}")
+        if signal_bits:
+            bits.append("信号=" + "/".join(signal_bits))
+        if sell_realized_pnl_ratio_mean is not None:
+            bits.append(f"平均已实现盈亏={float(sell_realized_pnl_ratio_mean) * 100.0:.1f}%")
+        summary_line = "｜".join(bits)
+
+    return {
+        "sell_execution_observed": bool(sell_execution_observed),
+        "sell_trade_count_mean": sell_trade_count_mean,
+        "sell_stop_loss_count_mean": sell_stop_loss_count_mean,
+        "sell_take_profit_count_mean": sell_take_profit_count_mean,
+        "sell_rebalance_count_mean": sell_rebalance_count_mean,
+        "sell_realized_pnl_ratio_mean": sell_realized_pnl_ratio_mean,
+        "sell_stop_loss_realized_pnl_ratio_mean": sell_stop_loss_realized_pnl_ratio_mean,
+        "sell_take_profit_realized_pnl_ratio_mean": sell_take_profit_realized_pnl_ratio_mean,
+        "sell_rebalance_realized_pnl_ratio_mean": sell_rebalance_realized_pnl_ratio_mean,
+        "sell_execution_summary_line": summary_line,
     }
 
 

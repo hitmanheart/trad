@@ -547,6 +547,58 @@ def test_execution_sanity_failure_overrides_recommendation(tmp_path: Path, monke
     assert rec.get("execution_sanity_status") == "fail"
 
 
+def test_backtest_validity_manual_review_blocks_auto_promotion_evidence(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    rep = _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15)
+    stable_60 = rep["results"]["stable__60"]
+    stable_60["candidate"]["execution_diagnostics"] = {
+        **_mk_execution_diag(total=10, rejected=0, cash_partial=0),
+        "backtest_validity": {
+            "is_qualified": False,
+            "review_status": "requires_manual_review",
+            "manual_review_required": True,
+            "reasons": ["delisting_or_inactive_symbol_present"],
+            "delisting_affected_count": 1,
+            "delisting_affected_symbols_sample": ["000003.SZ"],
+            "facts_only": True,
+        },
+    }
+    _write_json(offline_eval_last, rep)
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+
+    assert out["profitability_gate"]["status"] == "pass"
+    assert out["execution_sanity"]["status"] == "fail"
+    stable = out["execution_sanity"]["by_trader"]["stable"]
+    assert stable["reason"] == "backtest_validity_requires_manual_review"
+    assert stable["backtest_validity"]["manual_review_required"] is True
+    assert stable["backtest_validity"]["delisting_affected_symbols_sample"] == ["000003.SZ"]
+    rec = out["recommendation"]
+    assert rec["decision"] == "propose_pause_and_investigate"
+    assert rec["reason"] == "execution_sanity_failed"
+
+    _write_json(Path("runtime_data") / "promotion_evidence_last.json", out)
+    from zui.services.manual_review_data_service import list_pending_manual_reviews
+
+    pending = list_pending_manual_reviews()
+    item = next(it for it in pending if getattr(it, "page_key", "") == "promotion_review")
+    assert "000003.SZ" in item.summary
+    assert "回测有效性" in item.summary
+    assert "退市/非上市标的样例" in str(item.action_hint)
+
+
 def test_execution_sanity_rejected_count_rule_only_applies_to_small_samples(tmp_path: Path, monkeypatch) -> None:
     """回归保护：当订单数已达到 ratio 判定阈值时，不应再用 rejected_count>=2 直接判 FAIL。"""
 

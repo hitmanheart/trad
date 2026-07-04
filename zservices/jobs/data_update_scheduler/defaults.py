@@ -57,6 +57,9 @@ DEFAULT_SCHEDULE_CONFIG = {
     # 板块快照（ths_index/ths_member）：weekly 归档一次，降低"按历史 as_of 回放时取不到 <= 快照"
     # 导致板块成分口径 fallback（近似）概率。该任务只写 unified/raw 的 global_versioned 快照，不改变业务语义。
     "weekly_sector_snapshot_update": "20 3 * * sun",
+    # 宏观事实（macro_v2）：每月 8 日刷新自然年分区文件（macro/yearly/{YYYY}_macro.csv）；
+    # 月度指标通常有发布滞后，8 日刷新可覆盖已发布数据，SHIBOR 日频随同窗口刷新。
+    "monthly_macro_snapshot_update": "10 3 8 * *",
     # MarketEnv 环境模型训练：每周触发、默认双周执行（由 handler 按 cadence_weeks 门禁），为 RL/trader 环境事实提供可回放证据
     "market_env_training": "40 3 * * sun",
     # SectorEnv 环境校准：每周触发、默认双周执行（由 handler 按 cadence_weeks 门禁）

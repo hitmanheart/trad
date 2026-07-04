@@ -433,6 +433,26 @@ def _resolve_training_run_manifest_path_from_run_id(run_id: str) -> str:
     return ""
 
 
+def _resolve_selection_reuse_manifest_path(meta: dict[str, Any], *, baseline_run_id: str) -> str:
+    selection_reuse_run_id = _safe_str(meta.get("selection_reuse_run_id"))
+    if not selection_reuse_run_id or selection_reuse_run_id != _safe_str(baseline_run_id):
+        return ""
+    selection_reuse_artifact_path = _safe_str(meta.get("selection_reuse_artifact_path"))
+    if not selection_reuse_artifact_path:
+        selection_control = meta.get("selection_control")
+        selection_control = selection_control if isinstance(selection_control, dict) else {}
+        selection_reuse_artifact_path = _safe_str(selection_control.get("selection_reuse_artifact_path"))
+    if not selection_reuse_artifact_path:
+        return ""
+    manifest_path = Path(selection_reuse_artifact_path).parent / "manifest.json"
+    try:
+        if manifest_path.exists():
+            return str(manifest_path)
+    except READONLY_METADATA_EXCEPTIONS:
+        return ""
+    return ""
+
+
 def _resolve_baseline_identity_from_manifest(
     *,
     baseline_manifest_path: str,
@@ -1522,6 +1542,8 @@ def _resolve_optimization_context(
             and selection_reuse_run_id == baseline_run_id
         ):
             baseline_source = "selection_reuse_control"
+        if not baseline_manifest_path and baseline_run_id:
+            baseline_manifest_path = _resolve_selection_reuse_manifest_path(meta, baseline_run_id=baseline_run_id)
         if not baseline_manifest_path and baseline_run_id:
             baseline_manifest_path = _resolve_training_run_manifest_path_from_run_id(baseline_run_id)
         baseline_as_of_date = explicit_baseline_as_of_date

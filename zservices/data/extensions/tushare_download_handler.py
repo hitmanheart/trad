@@ -27,6 +27,12 @@ _API_RATE_LIMITS_PER_MINUTE: dict[str, int] = {
     "index_daily": 300,
     "top_list": 200,
     "block_trade": 200,
+    "cn_cpi": 10,
+    "cn_ppi": 10,
+    "cn_m": 10,
+    "sf_month": 10,
+    "cn_pmi": 10,
+    "shibor": 200,
 }
 _API_RATE_LOCKS_GUARD = threading.Lock()
 _API_RATE_LOCKS: dict[str, threading.Lock] = {}
@@ -676,72 +682,198 @@ class TushareDownloadHandler:
             return None
         return loader.load_stock_basic()
 
-    @staticmethod
-    def _download_macro() -> pd.DataFrame:
-        """下载宏观数据（当前：CPI 最新月快照）并归一到历史 SSOT 列结构。
+    def _download_macro(self) -> pd.DataFrame:
+        """下载 macro_v2 宏观事实长表。
 
-        说明：
-        - 本项目的 macro SSOT 事实文件是按“运行日版本”落盘：
-          trad_data/unified/raw/macro/{YYYYMMDD}_macro.csv
-        - 单文件内容为“最新月”的 1 行快照（降低体积，便于每日闭环引用）。
+        `DataType.MACRO` 继续复用既有下载入口；下载结果由统一下载核心按自然年拆分到
+        `trad_data/unified/raw/macro/yearly/{YYYY}_macro.csv`，第一阶段只供数据层和只读诊断使用。
         """
-        import re
-
-        import akshare as ak
-
-        df = ak.macro_china_cpi()
-        if df is None or df.empty:
+        loader = self.tushare_loader
+        if loader is None:
+            return pd.DataFrame()
+        pro = getattr(loader, "pro", None)
+        if pro is None:
             return pd.DataFrame()
 
-        # Akshare 部分列名可能带前后空格，先清理。
-        df = df.rename(columns=lambda c: c.strip() if isinstance(c, str) else c).copy()
+        now = pd.Timestamp.now()
+        start_year = int(now.year) - 1
+        start_m = f"{start_year}01"
+        end_m = f"{int(now.year)}{int(now.month):02d}"
+        start_date = f"{start_year}0101"
+        end_date = now.strftime("%Y%m%d")
+        as_of_date = now.strftime("%Y%m%d")
+        wait = getattr(loader, "_wait_rate_limit", None)
 
-        if "月份" not in df.columns:
-            raise ValueError("macro_china_cpi returned unexpected schema: missing column '月份'")
+        def call_api(api_name: str, **kwargs: object) -> pd.DataFrame:
+            return self._call_with_retries(
+                api_name=api_name,
+                call=lambda: getattr(pro, api_name)(**kwargs),
+                wait=wait,
+                log_label=f"macro_v2 {api_name}",
+            )
 
-        def to_yyyymm(v: object) -> str | None:
-            if not isinstance(v, str):
-                return None
-            m = re.match(r"^(\d{4})年(\d{1,2})月", v.strip())
-            if not m:
-                return None
-            year = int(m.group(1))
-            month = int(m.group(2))
-            return f"{year}{month:02d}"
+        frames = [
+            self._macro_monthly_rows(
+                df=call_api("cn_cpi", start_m=start_m, end_m=end_m),
+                as_of_date=as_of_date,
+                api_name="cn_cpi",
+                period_col="month",
+                indicator_map={
+                    "nt_yoy": ("cpi_nt_yoy", "pct"),
+                    "nt_mom": ("cpi_nt_mom", "pct"),
+                    "nt_val": ("cpi_nt_val", "index"),
+                },
+            ),
+            self._macro_monthly_rows(
+                df=call_api("cn_ppi", start_m=start_m, end_m=end_m),
+                as_of_date=as_of_date,
+                api_name="cn_ppi",
+                period_col="month",
+                indicator_map={
+                    "ppi_yoy": ("ppi_yoy", "pct"),
+                    "ppi_mom": ("ppi_mom", "pct"),
+                },
+            ),
+            self._macro_monthly_rows(
+                df=call_api("cn_m", start_m=start_m, end_m=end_m),
+                as_of_date=as_of_date,
+                api_name="cn_m",
+                period_col="month",
+                indicator_map={
+                    "m1_yoy": ("m1_yoy", "pct"),
+                    "m2_yoy": ("m2_yoy", "pct"),
+                    "m1_mom": ("m1_mom", "pct"),
+                    "m2_mom": ("m2_mom", "pct"),
+                },
+            ),
+            self._macro_monthly_rows(
+                df=call_api("sf_month", start_m=start_m, end_m=end_m),
+                as_of_date=as_of_date,
+                api_name="sf_month",
+                period_col="month",
+                indicator_map={
+                    "inc_month": ("social_financing_inc_month", "100m_cny"),
+                    "inc_cumval": ("social_financing_inc_cumval", "100m_cny"),
+                    "stk_endval": ("social_financing_stock_endval", "tn_cny"),
+                },
+            ),
+            self._macro_monthly_rows(
+                df=call_api("cn_pmi", start_m=start_m, end_m=end_m),
+                as_of_date=as_of_date,
+                api_name="cn_pmi",
+                period_col="MONTH",
+                indicator_map={
+                    "PMI010000": ("pmi_manufacturing", "index"),
+                    "PMI020000": ("pmi_non_manufacturing", "index"),
+                    "PMI030000": ("pmi_composite", "index"),
+                },
+            ),
+            self._macro_daily_rows(
+                df=call_api("shibor", start_date=start_date, end_date=end_date),
+                as_of_date=as_of_date,
+                api_name="shibor",
+                period_col="date",
+                indicator_map={
+                    "on": ("shibor_on", "pct"),
+                    "1w": ("shibor_1w", "pct"),
+                    "1m": ("shibor_1m", "pct"),
+                    "3m": ("shibor_3m", "pct"),
+                    "1y": ("shibor_1y", "pct"),
+                },
+            ),
+        ]
 
-        df["_yyyymm"] = df["月份"].map(to_yyyymm)
-        df = df[df["_yyyymm"].notna()].copy()
-        if df.empty:
+        non_empty = [frame for frame in frames if frame is not None and not frame.empty]
+        if not non_empty:
             return pd.DataFrame()
 
-        # 最新月：排序后取最后一行（更稳健，不依赖上游排序）。
-        df = df.sort_values(by=["_yyyymm"], ascending=True, kind="mergesort")
-        latest = df.iloc[-1]
+        out = pd.concat(non_empty, ignore_index=True)
+        out = out.dropna(subset=["period", "indicator_name", "value"]).copy()
+        out["value"] = pd.to_numeric(out["value"], errors="coerce")
+        out = out.dropna(subset=["value"]).copy()
+        return out.sort_values(
+            by=["frequency", "period", "api_name", "indicator_name"],
+            ascending=[False, True, True, True],
+            kind="mergesort",
+        ).reset_index(drop=True)
 
-        out = pd.DataFrame(
-            [
-                {
-                    "month": latest["_yyyymm"],
-                    "nt_val": latest.get("全国-当月"),
-                    "nt_yoy": latest.get("全国-同比增长"),
-                    "nt_mom": latest.get("全国-环比增长"),
-                    "nt_accu": latest.get("全国-累计"),
-                    "town_val": latest.get("城市-当月"),
-                    "town_yoy": latest.get("城市-同比增长"),
-                    "town_mom": latest.get("城市-环比增长"),
-                    "town_accu": latest.get("城市-累计"),
-                    "cnt_val": latest.get("农村-当月"),
-                    "cnt_yoy": latest.get("农村-同比增长"),
-                    "cnt_mom": latest.get("农村-环比增长"),
-                    "cnt_accu": latest.get("农村-累计"),
-                }
-            ]
+    @staticmethod
+    def _macro_monthly_rows(
+        *,
+        df: pd.DataFrame | None,
+        as_of_date: str,
+        api_name: str,
+        period_col: str,
+        indicator_map: dict[str, tuple[str, str]],
+    ) -> pd.DataFrame:
+        return TushareDownloadHandler._macro_long_rows(
+            df=df,
+            as_of_date=as_of_date,
+            api_name=api_name,
+            period_col=period_col,
+            frequency="monthly",
+            indicator_map=indicator_map,
         )
-        for c in out.columns:
-            if c == "month":
+
+    @staticmethod
+    def _macro_daily_rows(
+        *,
+        df: pd.DataFrame | None,
+        as_of_date: str,
+        api_name: str,
+        period_col: str,
+        indicator_map: dict[str, tuple[str, str]],
+    ) -> pd.DataFrame:
+        return TushareDownloadHandler._macro_long_rows(
+            df=df,
+            as_of_date=as_of_date,
+            api_name=api_name,
+            period_col=period_col,
+            frequency="daily",
+            indicator_map=indicator_map,
+        )
+
+    @staticmethod
+    def _macro_long_rows(
+        *,
+        df: pd.DataFrame | None,
+        as_of_date: str,
+        api_name: str,
+        period_col: str,
+        frequency: str,
+        indicator_map: dict[str, tuple[str, str]],
+    ) -> pd.DataFrame:
+        if df is None or getattr(df, "empty", True):
+            return pd.DataFrame()
+        if period_col not in df.columns:
+            raise ValueError(f"{api_name} returned unexpected schema: missing column {period_col!r}")
+
+        rows: list[dict[str, object]] = []
+        for _, row in df.copy().iterrows():
+            period = str(row.get(period_col) or "").strip()
+            if not period:
                 continue
-            out[c] = pd.to_numeric(out[c], errors="coerce")
-        return out
+            for source_col, (indicator_name, unit) in indicator_map.items():
+                if source_col not in df.columns:
+                    continue
+                value = pd.to_numeric(pd.Series([row.get(source_col)]), errors="coerce").iloc[0]
+                if pd.isna(value):
+                    continue
+                rows.append(
+                    {
+                        "as_of_date": as_of_date,
+                        "period": period,
+                        "frequency": frequency,
+                        "indicator_name": indicator_name,
+                        "value": float(value),
+                        "unit": unit,
+                        "source": "tushare",
+                        "api_name": api_name,
+                        "schema_version": "macro_v2",
+                        "publish_lag_policy": "available_as_reported",
+                    }
+                )
+        return pd.DataFrame(rows)
 
     def _download_share_capital(
         self,

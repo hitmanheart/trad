@@ -974,6 +974,7 @@ def _apply_position_sizing_to_signals(
             auto_res["status"] = "degraded"
             auto_res["selected_mode_applied"] = "kelly_cap_only"
             auto_res["reason"] = "auto_policy_missing_default_kelly_cap_only"
+        diag["auto_mode_resolution"] = auto_res
 
     candidate_modes = {
         "bayes_kelly",
@@ -1126,6 +1127,7 @@ def _apply_position_sizing_to_signals(
         elif mode_req in {MARKET_REGIME_POSITION_OVERLAY_V1, MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1}:
             formal_boundary["successor_target_candidate_used_for_behavior"] = None
             formal_boundary["successor_target_candidate_role"] = "not_requested"
+        diag["formal_boundary"] = formal_boundary
         for sym, sig in (signals or {}).items():
             if not isinstance(sig, dict):
                 continue
@@ -1405,6 +1407,8 @@ def _apply_position_sizing_to_signals(
         post_ready = bool(post_diag.get("ready_for_governed_enforce"))
         cal_gate["ready_for_governed_enforce"] = bool(calib_ready)
         post_gate["ready_for_governed_enforce"] = bool(post_ready)
+        bayes_gate["calibration"] = cal_gate
+        bayes_gate["posterior"] = post_gate
 
         if calib is None:
             bayes_degrade_reason = "missing_score_return_calibration"

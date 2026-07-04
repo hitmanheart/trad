@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -578,7 +578,7 @@ def test_trading_plan_offline_eval_supports_window_end_and_history_only_write(mo
         {"signals": [{"symbol": "000001.SZ", "target_position": 0.4}]},
     )
 
-    # When requesting an explicit window_end, the report must respect it (or fall back explicitly).
+    # When requesting an explicit window_end, the report must respect that exact plan day.
     rep = svc.generate_trading_plan_offline_evaluation_report(
         plan_root=str(plan_root),
         window_end="2026-01-02",
@@ -591,17 +591,15 @@ def test_trading_plan_offline_eval_supports_window_end_and_history_only_write(mo
     assert rep["inputs"]["window_end_resolution"]["reason"] == "requested_day_exists"
     assert rep["inputs"]["available_days"] == ["2026-01-02"]
 
-    rep2 = svc.generate_trading_plan_offline_evaluation_report(
-        plan_root=str(plan_root),
-        window_end="2026-01-04",
-        trader_types=["stable"],
-        horizons=[1],
-        write=False,
-        index_symbol=None,
-    )
-    assert rep2["window_end"] == "2026-01-03"
-    assert rep2["inputs"]["window_end_resolution"]["reason"] == "fallback_to_latest_available_leq"
-    assert rep2["inputs"]["available_days"] == ["2026-01-02", "2026-01-03"]
+    with pytest.raises(RuntimeError, match="requested window_end plan day missing"):
+        svc.generate_trading_plan_offline_evaluation_report(
+            plan_root=str(plan_root),
+            window_end="2026-01-04",
+            trader_types=["stable"],
+            horizons=[1],
+            write=False,
+            index_symbol=None,
+        )
 
     # Verify history-only write does not overwrite OUT_LAST (important for backfill).
     out_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"

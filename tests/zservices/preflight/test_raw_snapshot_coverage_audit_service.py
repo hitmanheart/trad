@@ -159,6 +159,55 @@ def test_raw_snapshot_coverage_audit_includes_d_stage_sector_moneyflow_datasets(
     assert required_map["margin_detail_snapshot"] is False
 
 
+def test_raw_snapshot_coverage_audit_uses_macro_yearly_layout(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DatasetSpec,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    cal = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(cal, open_days=["20260703"])
+    macro_dir = tmp_path / "trad_data" / "unified" / "raw" / "macro" / "yearly"
+    macro_dir.mkdir(parents=True, exist_ok=True)
+    (macro_dir / "2025_macro.csv").write_text(
+        "period,indicator_name,value\n202501,m2_yoy,7.0\n",
+        encoding="utf-8",
+    )
+    (macro_dir / "2026_macro.csv").write_text(
+        "period,indicator_name,value\n20260703,shibor_3m,1.4\n",
+        encoding="utf-8",
+    )
+    old_dir = tmp_path / "trad_data" / "unified" / "raw" / "macro"
+    (old_dir / "20260704_macro.csv").write_text(
+        "period,indicator_name,value\n20260704,legacy,1\n",
+        encoding="utf-8",
+    )
+
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260703",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=cal,
+        datasets=[
+            DatasetSpec(
+                key="stock_daily_snapshot",
+                rel_dir="trad_data/unified/raw/stock/stock_daily/daily",
+                filename_regex=r"^(\d{8})_stock_daily\.csv$",
+                required_each_open_day=True,
+                note="required",
+            )
+        ],
+    )
+
+    macro = payload["macro"]
+    assert macro["key"] == "macro_yearly"
+    assert macro["storage_layout"] == "macro_yearly"
+    assert macro["available_years"] == ["2025", "2026"]
+    assert macro["current_year_present"] is True
+    assert macro["latest_available_period"] == "20260703"
+
+
 def test_raw_snapshot_coverage_audit_reports_rl_raw_env_fact_readiness(tmp_path: Path) -> None:
     from zservices.preflight.raw_snapshot_coverage_audit_service import (
         DatasetSpec,

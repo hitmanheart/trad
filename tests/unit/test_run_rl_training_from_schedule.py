@@ -36,6 +36,13 @@ def _as_str_object_dict(value: object) -> dict[str, object]:
     return {str(key): item for key, item in value.items()}
 
 
+def _patch_scheduled_training_job(monkeypatch, mod: object, fake_job: object) -> None:
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    monkeypatch.setattr(mod, "run_scheduled_trader_rl_training_job", fake_job)
+    monkeypatch.setattr(helpers, "run_scheduled_trader_rl_training_job", fake_job)
+
+
 def _build_args(**overrides: object) -> Namespace:
     payload = {
         "device": "cpu",
@@ -1653,9 +1660,9 @@ def test_main_serial_parent_publishes_live_active_task_updates(monkeypatch, tmp_
             "per_trader": {},
         },
     )
-    monkeypatch.setattr(
+    _patch_scheduled_training_job(
+        monkeypatch,
         mod,
-        "run_scheduled_trader_rl_training_job",
         lambda **kwargs: {
             "success": True,
             "run_id": f"rl_{kwargs['trader_type']}_test_1",
@@ -2006,7 +2013,7 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
             "promotion_decision": {"decision": "keep_incumbent"},
         }
 
-    monkeypatch.setattr(mod, "run_scheduled_trader_rl_training_job", _fake_run_scheduled_trader_rl_training_job)
+    _patch_scheduled_training_job(monkeypatch, mod, _fake_run_scheduled_trader_rl_training_job)
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -2141,7 +2148,7 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
             "promotion_decision": {"decision": "keep_incumbent"},
         }
 
-    monkeypatch.setattr(mod, "run_scheduled_trader_rl_training_job", _fake_run_scheduled_trader_rl_training_job)
+    _patch_scheduled_training_job(monkeypatch, mod, _fake_run_scheduled_trader_rl_training_job)
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -2212,9 +2219,9 @@ def test_main_inner_child_run_does_not_publish_active_task(monkeypatch, tmp_path
         _fake_remove_active_training_task,
     )
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
-    monkeypatch.setattr(
+    _patch_scheduled_training_job(
+        monkeypatch,
         mod,
-        "run_scheduled_trader_rl_training_job",
         lambda **kwargs: {
             "success": True,
             "run_id": "rl_stable_test_1",
@@ -2260,9 +2267,9 @@ def test_main_inner_child_run_writes_finished_at_utc(monkeypatch, tmp_path, caps
     )
 
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
-    monkeypatch.setattr(
+    _patch_scheduled_training_job(
+        monkeypatch,
         mod,
-        "run_scheduled_trader_rl_training_job",
         lambda **kwargs: {
             "success": True,
             "run_id": "rl_stable_test_finished",
@@ -2316,9 +2323,9 @@ def test_main_inner_child_run_does_not_overwrite_batch_last(monkeypatch, tmp_pat
     last_path.write_text('{"batch_id":"outer_parent","status":"running"}\n', encoding="utf-8")
 
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
-    monkeypatch.setattr(
+    _patch_scheduled_training_job(
+        monkeypatch,
         mod,
-        "run_scheduled_trader_rl_training_job",
         lambda **kwargs: {
             "success": True,
             "run_id": "rl_stable_test_finished",
@@ -2376,9 +2383,9 @@ def test_main_diagnostic_schedule_does_not_overwrite_last_pointers(monkeypatch, 
 
     receipts: list[dict[str, object]] = []
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: receipts.append(dict(kwargs)))
-    monkeypatch.setattr(
+    _patch_scheduled_training_job(
+        monkeypatch,
         mod,
-        "run_scheduled_trader_rl_training_job",
         lambda **kwargs: {
             "success": True,
             "run_id": "rl_stable_diag_finished",
@@ -2447,9 +2454,9 @@ def test_main_formal_evidence_batch_does_not_overwrite_last_pointers(monkeypatch
 
     receipts: list[dict[str, object]] = []
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: receipts.append(dict(kwargs)))
-    monkeypatch.setattr(
+    _patch_scheduled_training_job(
+        monkeypatch,
         mod,
-        "run_scheduled_trader_rl_training_job",
         lambda **kwargs: {
             "success": True,
             "run_id": "rl_explorer_formal_evidence_finished",
@@ -2521,9 +2528,9 @@ def test_main_manual_compat_child_batch_without_request_purpose_does_not_overwri
 
     receipts: list[dict[str, object]] = []
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: receipts.append(dict(kwargs)))
-    monkeypatch.setattr(
+    _patch_scheduled_training_job(
+        monkeypatch,
         mod,
-        "run_scheduled_trader_rl_training_job",
         lambda **kwargs: {
             "success": True,
             "run_id": "rl_explorer_manual_compat_child_finished",
@@ -2608,9 +2615,9 @@ def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, 
             "per_trader": {},
         },
     )
-    monkeypatch.setattr(
+    _patch_scheduled_training_job(
+        monkeypatch,
         mod,
-        "run_scheduled_trader_rl_training_job",
         lambda **kwargs: {
             "success": True,
             "run_id": "rl_stable_test_preflight",

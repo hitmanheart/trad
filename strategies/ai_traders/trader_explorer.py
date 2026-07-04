@@ -16,15 +16,15 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 import pandas as pd
 
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
 from strategies.ai_traders.trader_runtime_contracts import TraderSignalPayload
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 TRADER_EXPLORER_NUMERIC_EXCEPTIONS = (
     TypeError,
     ValueError,

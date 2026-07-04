@@ -77,16 +77,15 @@ _HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "he
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_held_action_helpers import (
-        _attach_held_action_h3_formal_owner_handoff_to_signals,
-        _attach_held_action_same_direction_assist_to_signals,
-        _attach_held_add_experiment_runtime_diagnostics,
-        _build_held_add_experiment_diagnostics,
-        _build_held_add_experiment_full_plan,
-        _build_held_add_experiment_plan_inputs,
-        _resolve_held_add_experiment_context,
-    )
     from zservices.trading.trading_policy_service import TradingPolicyExecutionConfig
+
+    _attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., Any]
+    _attach_held_action_same_direction_assist_to_signals: Callable[..., Any]
+    _attach_held_add_experiment_runtime_diagnostics: Callable[..., Any]
+    _build_held_add_experiment_diagnostics: Callable[..., Any]
+    _build_held_add_experiment_full_plan: Callable[..., Any]
+    _build_held_add_experiment_plan_inputs: Callable[..., Any]
+    _resolve_held_add_experiment_context: Callable[..., Any]
 
 
 class _RiskManagerLike(Protocol):

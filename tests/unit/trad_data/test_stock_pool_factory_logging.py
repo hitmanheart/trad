@@ -9,13 +9,14 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from trad_data.loader.data_loader import DataLoader
 from trad_data.stock_pool_factory import StockPoolManagerFactory
 
 
 def test_create_data_loader_logs_selected_source() -> None:
     factory = StockPoolManagerFactory()
     factory.logger = Mock()
-    loader = Mock()
+    loader = DataLoader(source="akshare")
     manager = Mock()
     manager.get_loader.return_value = loader
 
@@ -42,7 +43,7 @@ def test_create_data_loader_logs_selected_source() -> None:
 def test_create_data_loader_logs_warning_and_falls_back_on_config_error() -> None:
     factory = StockPoolManagerFactory()
     factory.logger = Mock()
-    loader = Mock()
+    loader = DataLoader(source="tushare")
     manager = Mock()
     manager.get_loader.return_value = loader
     error = RuntimeError("bad config")

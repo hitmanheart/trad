@@ -4,7 +4,7 @@
 文件名：check_rl_optuna_batch_readiness.py
 文件职责：
 - 只读检查 RL Optuna 较重 4-trader research-only 批次当前是否具备启动条件；
-- 汇总 scheduler_iofast 冲突进程、最近一次 RL Optuna batch 对齐结果与阻塞项；
+- 汇总训练相关容器冲突进程、最近一次 RL Optuna batch 对齐结果与阻塞项；
 - 可选把 readiness 摘要写入 runtime_data/tmp，供新人、新 AI 与 UI 直接读取。
 """
 
@@ -28,6 +28,7 @@ from zui.services.optional_capabilities_data_service import build_optional_capab
 
 _STATUS_ARTIFACT_NAME = "rl_optuna_batch_readiness.json"
 _FORMAL_TRADERS = ("stable", "trend", "opportunistic", "explorer")
+_CONFLICT_CONTAINERS = ("scheduler_iofast", "app")
 _CONFLICT_PATTERNS = (
     "run_raw_intent_vs_formal_long_window_compare",
     "run_optuna_research",
@@ -72,6 +73,23 @@ def get_readiness_artifact_path(*, runtime_root: Path | None = None) -> Path:
     return root / "tmp" / _STATUS_ARTIFACT_NAME
 
 
+def _scan_local_proc_conflicts() -> list[str]:
+    proc_root = Path("/proc")
+    if not proc_root.exists():
+        return []
+    matches: list[str] = []
+    for cmdline_path in proc_root.glob("[0-9]*/cmdline"):
+        try:
+            cmdline = cmdline_path.read_bytes().replace(b"\0", b" ").decode("utf-8", errors="ignore").strip()
+        except OSError:
+            continue
+        if not cmdline:
+            continue
+        if any(pattern in cmdline for pattern in _CONFLICT_PATTERNS):
+            matches.append(f"local_proc:{cmdline}")
+    return matches
+
+
 def _scan_scheduler_iofast_conflicts_from_runtime(repo_root: Path) -> dict[str, Any]:
     runtime_root = repo_root / "runtime_data"
     conflicts: list[str] = []
@@ -106,6 +124,8 @@ def _scan_scheduler_iofast_conflicts_from_runtime(repo_root: Path) -> dict[str, 
             f"runtime_replay:production_aligned_replay:{replay_channel or 'default'}:status={replay_status}"
         )
 
+    conflicts.extend(_scan_local_proc_conflicts())
+
     return {
         "status": "busy" if conflicts else "ok",
         "returncode": 0,
@@ -116,25 +136,17 @@ def _scan_scheduler_iofast_conflicts_from_runtime(repo_root: Path) -> dict[str, 
     }
 
 
-def _scan_scheduler_iofast_conflicts(repo_root: Path) -> dict[str, Any]:
-    shell_script = (
-        "for d in /proc/[0-9]*; do "
-        "if [ -r \"$d/cmdline\" ]; then tr \"\\000\" \" \" < \"$d/cmdline\"; echo; fi; "
-        "done"
+def _scan_container_conflicts(repo_root: Path, container_name: str, shell_script: str) -> dict[str, Any]:
+    proc = subprocess.run(
+        ["docker", "compose", "exec", "-T", container_name, "sh", "-lc", shell_script],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    try:
-        proc = subprocess.run(
-            ["docker", "compose", "exec", "-T", "scheduler_iofast", "sh", "-lc", shell_script],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except (FileNotFoundError, OSError):
-        return _scan_scheduler_iofast_conflicts_from_runtime(repo_root)
     stdout_lines = [str(line).strip() for line in str(proc.stdout or "").splitlines() if str(line).strip()]
     matches = [
-        line
+        f"{container_name}:{line}"
         for line in stdout_lines
         if any(pattern in line for pattern in _CONFLICT_PATTERNS)
     ]
@@ -142,15 +154,56 @@ def _scan_scheduler_iofast_conflicts(repo_root: Path) -> dict[str, Any]:
     error = ""
     if int(proc.returncode or 0) != 0:
         status = "scan_failed"
-        error = str(proc.stderr or "").strip() or f"docker_compose_exec_failed:{proc.returncode}"
+        error = str(proc.stderr or "").strip() or f"docker_compose_exec_failed:{container_name}:{proc.returncode}"
     elif matches:
         status = "busy"
     return {
+        "container": str(container_name),
         "status": status,
         "returncode": int(proc.returncode or 0),
         "conflicting_processes": matches,
         "stderr": error,
         "scan_mode": "docker_compose_exec",
+    }
+
+
+def _scan_scheduler_iofast_conflicts(repo_root: Path) -> dict[str, Any]:
+    shell_script = (
+        "for d in /proc/[0-9]*; do "
+        "if [ -r \"$d/cmdline\" ]; then tr \"\\000\" \" \" < \"$d/cmdline\"; echo; fi; "
+        "done"
+    )
+    container_scans: list[dict[str, Any]] = []
+    try:
+        for container_name in _CONFLICT_CONTAINERS:
+            container_scans.append(_scan_container_conflicts(repo_root, container_name, shell_script))
+    except (FileNotFoundError, OSError):
+        return _scan_scheduler_iofast_conflicts_from_runtime(repo_root)
+    matches = [
+        str(item)
+        for scan in container_scans
+        for item in list(scan.get("conflicting_processes") or [])
+        if str(item).strip()
+    ]
+    scan_errors = [
+        str(scan.get("stderr") or "")
+        for scan in container_scans
+        if str(scan.get("status") or "") == "scan_failed" and str(scan.get("stderr") or "").strip()
+    ]
+    status = "ok"
+    error = ""
+    if scan_errors:
+        status = "scan_failed"
+        error = " | ".join(scan_errors)
+    elif matches:
+        status = "busy"
+    return {
+        "status": status,
+        "returncode": 0 if not scan_errors else 1,
+        "conflicting_processes": matches,
+        "stderr": error,
+        "scan_mode": "docker_compose_exec",
+        "containers": container_scans,
     }
 
 
@@ -223,9 +276,9 @@ def build_rl_optuna_batch_readiness(
         blockers.extend(_build_alignment_blockers(alignment_rows))
 
     if str(process_scan.get("status") or "") == "busy":
-        blockers.append("scheduler_iofast_busy_with_conflicting_tasks")
+        blockers.append("training_container_busy_with_conflicting_tasks")
     elif str(process_scan.get("status") or "") == "scan_failed":
-        warnings.append(f"scheduler_iofast_scan_failed:{process_scan.get('stderr') or 'unknown'}")
+        warnings.append(f"training_container_scan_failed:{process_scan.get('stderr') or 'unknown'}")
 
     readiness_status = "ready" if not blockers else "not_ready"
     return {
@@ -289,7 +342,7 @@ def build_rl_optuna_batch_readiness(
         "warnings": warnings,
         "guidance": (
             "ready 表示：最近一次成功完成的 4-trader RL Optuna batch 已完成、4 个 trader 均与 incumbent 签名兼容对齐，"
-            "且 scheduler_iofast 当前没有冲突长跑。"
+            "且 scheduler_iofast / app 当前没有冲突长跑。"
         ),
     }
 

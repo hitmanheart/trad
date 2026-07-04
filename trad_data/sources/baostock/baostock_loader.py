@@ -172,7 +172,7 @@ class BaostockLoader(BaseDataLoader):
 
             return df
 
-        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
+        except Exception as e:
             logger.error("Failed to load daily stock data for %s from Baostock: %s", symbol, e)
             return None
 

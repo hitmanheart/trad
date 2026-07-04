@@ -778,6 +778,35 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
                 return VolatilityState.LOW
         return VolatilityState.MEDIUM
 
+    def _fallback_prediction(self, features: MarketStateFeatures) -> dict[str, Any]:
+        """兼容旧内部测试/调用面的规则回退预测。"""
+        trend_direction, trend_strength = self._analyze_trend(features)
+        volatility_state = self._analyze_volatility_state(features)
+        environment = ShareMarketEnvironment.NEUTRAL
+        if trend_direction == TrendDirection.UPWARD:
+            environment = ShareMarketEnvironment.TREND_UP
+        elif trend_direction == TrendDirection.DOWNWARD:
+            environment = ShareMarketEnvironment.TREND_DOWN
+        elif volatility_state == VolatilityState.HIGH:
+            environment = ShareMarketEnvironment.HIGH_VOLATILITY
+        elif volatility_state == VolatilityState.LOW:
+            environment = ShareMarketEnvironment.LOW_VOLATILITY
+        return {
+            "environment": environment,
+            "confidence": 0.5,
+            "confidence_semantics": "legacy_rule_fallback",
+            "legacy_cross_axis_confidence": 0.5,
+            "probability_distribution": self._normalize_probability_distribution(
+                {environment: 1.0},
+                preferred_env=environment,
+            ),
+            "volatility_state": volatility_state,
+            "trend_direction": trend_direction,
+            "trend_strength": float(trend_strength),
+            "features": self._features_to_dict(features),
+            "processing_time_ms": 0.0,
+        }
+
     def _analyze_trend(self, features: MarketStateFeatures) -> tuple[TrendDirection, float]:
         """分析趋势"""
         components: list[float] = []

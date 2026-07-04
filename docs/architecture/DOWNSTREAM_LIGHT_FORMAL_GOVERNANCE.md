@@ -102,7 +102,7 @@
 - 当前正式 apply 盘点锚点：
   - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py::_apply_position_sizing_and_exit_policy_to_canonical_default_team_signals`
   - `zservices/trading/trading_plan_generation_service.py::_apply_position_sizing_to_signals`
-  - `zservices/trading/position_sizing_mode_offline_compare_service.py::_write_fair_replay_position_sizing_plan`
+  - `zservices/trading/position_sizing_mode_offline_compare_service.py::write_fair_replay_position_sizing_plan`
 - 当前正式边界：
   - `formal_boundary.target_owner_effective=upstream_target_position`
   - `formal_boundary.behavior_scope_effective=cap_shrink_fail_closed_only`

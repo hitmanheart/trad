@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import weakref
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -32,6 +33,7 @@ REFRESH_SCHEDULER_NON_RECOVERABLE_EXCEPTIONS = (
     SystemExit,
     GeneratorExit,
 )
+_REFRESH_SCHEDULER_INSTANCES: weakref.WeakSet[RefreshScheduler] = weakref.WeakSet()
 
 
 class TaskType(Enum):
@@ -106,6 +108,7 @@ class RefreshScheduler:
         self.stats = SchedulerStats()
         self.stats_lock = threading.Lock()
         self.queue_lock = threading.Lock()
+        _REFRESH_SCHEDULER_INSTANCES.add(self)
 
     def start(self) -> None:
         if self.is_running:
@@ -222,3 +225,15 @@ class RefreshScheduler:
                         self.stats.failed_tasks += 1
 
         self.executor.submit(run_task)
+
+
+def shutdown_all_refresh_schedulers_for_tests() -> None:
+    """Stop RefreshScheduler instances left behind by tests."""
+    for scheduler in list(_REFRESH_SCHEDULER_INSTANCES):
+        try:
+            if scheduler.is_running:
+                scheduler.stop()
+            else:
+                scheduler.executor.shutdown(wait=False, cancel_futures=True)
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+            continue

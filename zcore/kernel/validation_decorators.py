@@ -22,13 +22,7 @@ from .contracts import DataContract, ServiceContract
 logger = logging.getLogger(__name__)
 F = TypeVar("F", bound=Callable[..., Any])
 DecoratedService = TypeVar("DecoratedService", bound=type | Callable[..., Any])
-CONTRACT_VALIDATION_EXCEPTIONS = (
-    RuntimeError,
-    TypeError,
-    ValueError,
-    KeyError,
-    AttributeError,
-)
+CONTRACT_VALIDATION_EXCEPTIONS = (Exception,)
 
 
 @dataclass(frozen=True)

@@ -249,10 +249,10 @@ def test_rl_serving_shadow_field_resolver_marks_legacy_compat(monkeypatch) -> No
 
     from zservices.trading.trading_plan_generation_service import (
         TradingPlanGenerationConfig,
-        _resolve_rl_serving_readonly_candidate_shadow_field_from_ssot,
+        resolve_rl_serving_readonly_candidate_shadow_field_from_ssot,
     )
 
-    value, diag = _resolve_rl_serving_readonly_candidate_shadow_field_from_ssot(
+    value, diag = resolve_rl_serving_readonly_candidate_shadow_field_from_ssot(
         __import__("config.unified_config_v2", fromlist=["get_config_value"]).get_config_value,
         TradingPlanGenerationConfig(),
     )

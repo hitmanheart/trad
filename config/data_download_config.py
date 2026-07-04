@@ -241,7 +241,7 @@ STORAGE_MODE_CONFIG = {
     DataType.INSTITUTIONAL_FLOW: "event_based",
     DataType.STOCK_BASIC: "global_versioned",
     DataType.SHARE_CAPITAL: "symbol_based",  # 新增：股本结构存储模式
-    DataType.MACRO: "global_versioned",  # 新增：宏观数据存储模式
+    DataType.MACRO: "global_versioned",  # 宏观事实：下载入口复用 global_versioned，落盘按自然年分区
     DataType.STK_LIMIT: "date_based",
     DataType.SUSPEND: "date_based",
     DataType.ADJ_FACTOR: "date_based",

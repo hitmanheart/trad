@@ -111,15 +111,17 @@ class TestRandomUtils(unittest.TestCase):
         # Verify results are different
         self.assertNotEqual(result1, result2)
 
-    @patch("os.environ")
-    def test_set_global_seed_environment_variable(self, mock_environ):
+    def test_set_global_seed_environment_variable(self):
         """Test setting environment variable"""
         seed = 12345
 
-        set_global_seed(seed)
+        with patch.dict("os.environ", {}, clear=True):
+            set_global_seed(seed)
 
-        # Verify PYTHONHASHSEED is set
-        mock_environ.__setitem__.assert_called_with("PYTHONHASHSEED", str(seed))
+            # Verify PYTHONHASHSEED is set without replacing the environment mapping.
+            import os
+
+            self.assertEqual(os.environ["PYTHONHASHSEED"], str(seed))
 
     def test_set_global_seed_calls_random_seed(self):
         """Test set_global_seed calls random.seed"""

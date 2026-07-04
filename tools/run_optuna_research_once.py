@@ -2710,6 +2710,9 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     args = parser.parse_args()
 
+    if int(args.n_trials) < 1:
+        parser.error("--n-trials must be >= 1; use JSON parsing or config validation commands for no-train checks")
+
     symbols = [str(item).strip() for item in str(args.symbols or "").split(",") if str(item).strip()]
     summary = run_optuna_research_once(
         config_path=Path(str(args.optuna_config)).resolve(),
@@ -2718,7 +2721,7 @@ def main() -> int:
         trader_type=str(args.trader_type).strip().lower() or "stable",
         section=str(args.param_section).strip(),
         allowed_keys=_normalize_allowed_keys(_DEFAULT_ALLOWED_KEYS, args.allowed_keys),
-        n_trials=max(1, int(args.n_trials)),
+        n_trials=int(args.n_trials),
         timeout_sec=(int(args.timeout_sec) if int(args.timeout_sec) > 0 else None),
         schedule_mode=str(args.schedule_mode).strip().lower() or "smoke",
         stage1_timesteps=max(1, int(args.stage1_timesteps)),

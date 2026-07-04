@@ -516,9 +516,22 @@ class MetadataManager:
             }
         elif storage_mode == "global_versioned":
             index = self._metadata_index(metadata, storage_mode)
-            latest = max(index.keys()) if index else None
+            macro_yearly_index = {
+                k: v
+                for k, v in index.items()
+                if (
+                    data_type == DataType.MACRO
+                    and isinstance(k, str)
+                    and len(k) == 4
+                    and k.isdigit()
+                    and isinstance(v, dict)
+                    and str(v.get("file_path") or "").startswith("macro/yearly/")
+                )
+            }
+            active_index = macro_yearly_index or index
+            latest = max(active_index.keys()) if active_index else None
             metadata["statistics"] = {
-                "total_versions": len(index),
+                "total_versions": len(active_index),
                 "latest_version_date": latest,
-                "total_records": index[latest].get("record_count", 0) if latest else 0,
+                "total_records": active_index[latest].get("record_count", 0) if latest else 0,
             }

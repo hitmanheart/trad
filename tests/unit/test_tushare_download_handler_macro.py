@@ -1,12 +1,11 @@
 """
 文件路径：tests/unit/test_tushare_download_handler_macro.py
 文件名：test_tushare_download_handler_macro.py
-主要功能：验证宏观数据（macro）下载逻辑的"真能力"与落盘契约列结构（不走外网）。
+主要功能：验证宏观数据（macro_v2）下载逻辑与落盘契约列结构（不走外网）。
 """
 
 from __future__ import annotations
 
-import sys
 import types
 
 import pandas as pd
@@ -15,65 +14,70 @@ import pytest
 from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
 
 
-def test_download_macro_normalizes_latest_month_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Arrange: stub akshare.macro_china_cpi to avoid network and stabilize schema.
-    fake_ak = types.SimpleNamespace(
-        macro_china_cpi=lambda: pd.DataFrame(
-            [
-                {
-                    "月份": "2025年11月份",
-                    "全国-当月": 100.7,
-                    "全国-同比增长": 0.7,
-                    "全国-环比增长": -0.1,
-                    "全国-累计": 100.0,
-                    " 城市-当月": 100.7,  # note the leading space (real-world quirk)
-                    "城市-同比增长": 0.7,
-                    "城市-环比增长": -0.1,
-                    "城市-累计": 100.0,
-                    "农村-当月": 100.4,
-                    "农村-同比增长": 0.4,
-                    "农村-环比增长": 0.0,
-                    "农村-累计": 99.7,
-                },
-                {
-                    "月份": "2025年12月份",
-                    "全国-当月": 100.8,
-                    "全国-同比增长": 0.8,
-                    "全国-环比增长": 0.2,
-                    "全国-累计": 100.0,
-                    " 城市-当月": 100.9,
-                    "城市-同比增长": 0.9,
-                    "城市-环比增长": 0.2,
-                    "城市-累计": 100.1,
-                    "农村-当月": 100.6,
-                    "农村-同比增长": 0.6,
-                    "农村-环比增长": 0.2,
-                    "农村-累计": 99.8,
-                },
-            ]
-        )
+def test_download_macro_v2_builds_long_fact_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = __import__("zservices.data.extensions.tushare_download_handler", fromlist=["pd"])
+
+    class _FakeTimestamp(pd.Timestamp):
+        @classmethod
+        def now(cls, tz=None):  # noqa: ANN001
+            return pd.Timestamp("2026-07-04")
+
+    monkeypatch.setattr(mod.pd, "Timestamp", _FakeTimestamp)
+
+    responses = {
+        "cn_cpi": pd.DataFrame([{"month": "202605", "nt_yoy": 1.2, "nt_mom": -0.1, "nt_val": 100.8}]),
+        "cn_ppi": pd.DataFrame([{"month": "202605", "ppi_yoy": 3.9, "ppi_mom": 0.5}]),
+        "cn_m": pd.DataFrame([{"month": "202605", "m1_yoy": 5.5, "m2_yoy": 8.6, "m1_mom": 0.27, "m2_mom": 0.18}]),
+        "sf_month": pd.DataFrame([{"month": "202605", "inc_month": 20293.0, "inc_cumval": 174800.0, "stk_endval": 458.81}]),
+        "cn_pmi": pd.DataFrame([{"MONTH": "202605", "PMI010000": 49.5, "PMI020000": 50.2, "PMI030000": 50.7}]),
+        "shibor": pd.DataFrame([{"date": "20260630", "on": 1.31, "1w": 1.42, "1m": 1.45, "3m": 1.51, "1y": 1.62}]),
+    }
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_api(api_name: str, **kwargs: object) -> pd.DataFrame:
+        calls.append((api_name, dict(kwargs)))
+        return responses[api_name]
+
+    pro = types.SimpleNamespace(
+        cn_cpi=lambda **kwargs: fake_api("cn_cpi", **kwargs),
+        cn_ppi=lambda **kwargs: fake_api("cn_ppi", **kwargs),
+        cn_m=lambda **kwargs: fake_api("cn_m", **kwargs),
+        sf_month=lambda **kwargs: fake_api("sf_month", **kwargs),
+        cn_pmi=lambda **kwargs: fake_api("cn_pmi", **kwargs),
+        shibor=lambda **kwargs: fake_api("shibor", **kwargs),
     )
-    monkeypatch.setitem(sys.modules, "akshare", fake_ak)
+    handler = object.__new__(TushareDownloadHandler)
+    handler.tushare_loader = types.SimpleNamespace(
+        pro=pro,
+        rate_limit_retry_count=1,
+        base_retry_delay=0,
+        max_retry_delay=0,
+    )
+    monkeypatch.setattr(handler, "_call_with_retries", lambda *, api_name, call, wait=None, log_label: call())
 
     # Act
-    df = TushareDownloadHandler._download_macro()
+    df = handler._download_macro()
 
-    # Assert: 1-row snapshot with stable SSOT columns.
+    # Assert: macro_v2 long table with stable SSOT columns.
     assert isinstance(df, pd.DataFrame)
-    assert len(df) == 1
-    assert df.loc[0, "month"] == "202512"
     assert set(df.columns) == {
-        "month",
-        "nt_val",
-        "nt_yoy",
-        "nt_mom",
-        "nt_accu",
-        "town_val",
-        "town_yoy",
-        "town_mom",
-        "town_accu",
-        "cnt_val",
-        "cnt_yoy",
-        "cnt_mom",
-        "cnt_accu",
+        "as_of_date",
+        "period",
+        "frequency",
+        "indicator_name",
+        "value",
+        "unit",
+        "source",
+        "api_name",
+        "schema_version",
+        "publish_lag_policy",
     }
+    assert set(df["schema_version"]) == {"macro_v2"}
+    assert set(df["source"]) == {"tushare"}
+    assert {"cpi_nt_yoy", "ppi_yoy", "m2_yoy", "social_financing_inc_month", "pmi_manufacturing", "shibor_3m"} <= set(
+        df["indicator_name"]
+    )
+    assert df[df["indicator_name"] == "shibor_3m"].iloc[0]["frequency"] == "daily"
+    assert df[df["indicator_name"] == "m2_yoy"].iloc[0]["frequency"] == "monthly"
+    assert ("cn_cpi", {"start_m": "202501", "end_m": "202607"}) in calls
+    assert ("shibor", {"start_date": "20250101", "end_date": "20260704"}) in calls

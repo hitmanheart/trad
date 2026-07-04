@@ -2135,7 +2135,12 @@ class TradingPlanPage(ZBasePage):
             udm = get_local_unified_data_manager()
             end = datetime.now().strftime("%Y-%m-%d")
             start = (datetime.now() - timedelta(days=60)).strftime("%Y-%m-%d")
-            index_data = udm.get_index_data(symbol=symbol, start_date=start, end_date=end)
+            if hasattr(udm, "get_index_data"):
+                index_data = udm.get_index_data(symbol=symbol, start_date=start, end_date=end)
+            elif hasattr(udm, "load_index_data"):
+                index_data = udm.load_index_data(symbol=symbol, start_date=start, end_date=end)
+            else:
+                index_data = None
         except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
             index_data = None
 

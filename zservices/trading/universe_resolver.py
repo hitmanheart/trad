@@ -175,6 +175,25 @@ class UniverseResolver:
             return []
         return []
 
+    def get_stock_by_symbol(self, symbol: str) -> AssetInfo | None:
+        """Legacy lookup helper used by UI/data diagnostics."""
+        normalized = str(symbol or "").strip()
+        if not normalized:
+            return None
+        for asset in self.get_all_stocks():
+            if asset.symbol == normalized:
+                return asset
+        return None
+
+    def get_stocks_by_exchange(self, exchange: str) -> list[AssetInfo]:
+        """Return stocks whose exchange matches SSE/SZSE or legacy SH/SZ aliases."""
+        normalized = str(exchange or "").strip().upper()
+        if not normalized:
+            return self.get_all_stocks()
+        alias_map = {"SH": "SSE", "SZ": "SZSE"}
+        expected = alias_map.get(normalized, normalized)
+        return [asset for asset in self.get_all_stocks() if str(asset.exchange).upper() == expected]
+
     def resolve(self, asset_type: AssetType | str | None = None) -> list[AssetInfo]:
         """Legacy contract entrypoint: resolve a universe for a given asset type.
 

@@ -467,6 +467,15 @@ def test_promotion_evidence_summary_section_renders_gate_execution_and_ack() -> 
                     "cash_constrained_partial_fill": 2,
                     "top_rejection_reason_categories": [{"key": "cash"}],
                 },
+                "by_trader": {
+                    "stable": {
+                        "backtest_validity": {
+                            "manual_review_required": True,
+                            "reasons": ["delisting_or_inactive_symbol_present"],
+                            "delisting_affected_symbols_sample": ["000003.SZ"],
+                        }
+                    }
+                },
             },
         },
         source_path_text="runtime_data/promotion_evidence_last.json",
@@ -486,6 +495,7 @@ def test_promotion_evidence_summary_section_renders_gate_execution_and_ack() -> 
     assert any("状态=insufficient_data" in item for item in fake_st.captions)
     assert any("Trader 证据（只读完整性）" in item for item in fake_st.captions)
     assert any("主要拒单原因=资金不足/现金受限" in item for item in fake_st.captions)
+    assert any("000003.SZ" in item and "回测有效性" in item for item in fake_st.captions)
     assert "执行口径说明" in fake_st.captions
     assert "来源文件(SSOT): `runtime_data/promotion_evidence_last.json`" in fake_st.captions
 

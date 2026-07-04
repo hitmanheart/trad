@@ -233,29 +233,39 @@ def _audit_one(
 
 
 def _audit_macro(*, root_dir: Path, end_day: str) -> dict[str, Any]:
-    macro_dir = root_dir / "trad_data/unified/raw/macro"
-    pat = re.compile(r"^(\d{8})_macro\.csv$")
-    versions: list[str] = []
+    macro_dir = root_dir / "trad_data/unified/raw/macro/yearly"
+    pat = re.compile(r"^(\d{4})_macro\.csv$")
+    years: list[str] = []
+    latest_period: str | None = None
     if macro_dir.exists():
         for p in macro_dir.glob("*.csv"):
             m = pat.match(p.name)
-            if m:
-                versions.append(m.group(1))
-    versions = sorted(set(versions))
-    latest = versions[-1] if versions else None
-    lag_days: int | None = None
-    if latest:
-        try:
-            lag_days = (datetime.strptime(end_day, "%Y%m%d") - datetime.strptime(latest, "%Y%m%d")).days
-        except ValueError:
-            lag_days = None
+            if not m:
+                continue
+            years.append(m.group(1))
+            try:
+                with p.open("r", encoding="utf-8", newline="") as fh:
+                    reader = csv.DictReader(fh)
+                    for row in reader:
+                        period = str(row.get("period") or "").strip()
+                        if period and (latest_period is None or period > latest_period):
+                            latest_period = period
+            except (OSError, RuntimeError, TypeError, ValueError, csv.Error):
+                continue
+    years = sorted(set(years))
+    current_year = str(end_day)[:4]
     return {
-        "key": "macro_global_versioned",
+        "key": "macro_yearly",
         "dir": macro_dir.as_posix(),
-        "note": "宏观数据（global_versioned）；关注“最近版本日期”与滞后天数",
-        "latest_version_day": latest,
-        "versions_total": len(versions),
-        "lag_days_vs_end_day": lag_days,
+        "note": "宏观事实（macro_v2）；正式长期口径为自然年分区 macro/yearly/{YYYY}_macro.csv",
+        "storage_layout": "macro_yearly",
+        "available_years": years,
+        "current_year": current_year,
+        "current_year_present": current_year in years,
+        "latest_year": years[-1] if years else None,
+        "latest_available_period": latest_period,
+        "years_total": len(years),
+        "status": "ready" if current_year in years else "missing",
     }
 
 

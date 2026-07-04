@@ -731,6 +731,8 @@ class DataUpdateSchedulerCoreMixin:
             "weekly_redownload": DataUpdateTaskType.STOCK_PRICE,
             # 板块（ths_index/ths_member）为 global_versioned：weekly 归档一次，降低按历史 as_of 回放时取不到 <= 快照的概率。
             "weekly_sector_snapshot_update": DataUpdateTaskType.STOCK_PRICE,
+            # 宏观（macro_v2）复用 global_snapshot 调度入口，落盘由 DataType.MACRO 分支写入年度分区。
+            "monthly_macro_snapshot_update": DataUpdateTaskType.STOCK_PRICE,
             "market_env_training": DataUpdateTaskType.MARKET_ENV_TRAINING,
             "sector_env_training": DataUpdateTaskType.MARKET_ENV_TRAINING,
             "weekly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
@@ -767,6 +769,18 @@ class DataUpdateSchedulerCoreMixin:
                         "download_mode": "sector_snapshot",
                         "years": 0.01,  # small positive value; download_initial_data will only run global_versioned types
                         "data_types": ["ths_index", "ths_member"],
+                        "schedule_job_id": str(job_id),
+                    },
+                )
+            elif job_id == "monthly_macro_snapshot_update":
+                # Macro v2 archival: refresh yearly macro fact partitions once a month.
+                # It reuses the existing global_snapshot handler; DataType.MACRO writes macro/yearly/{YYYY}_macro.csv.
+                self.create_task(
+                    task_type,
+                    metadata={
+                        "download_mode": "global_snapshot",
+                        "years": 0.01,
+                        "data_types": ["macro"],
                         "schedule_job_id": str(job_id),
                     },
                 )

@@ -401,10 +401,14 @@ class UnifiedDataManagerConfigMixin:
                 ) -> pd.DataFrame:
                     _ = symbol
                     _ = use_cache
-                    if isinstance(self._calculator, IIndicatorCalculator):
+                    params = configs if isinstance(configs, dict) else {}
+                    calculator = self._calculator
+                    if calculator is not None and hasattr(calculator, "calculate_indicators"):
+                        result_data = calculator.calculate_indicators(data, params)
+                        return result_data if isinstance(result_data, pd.DataFrame) else data
+                    if isinstance(calculator, IIndicatorCalculator):
                         input_data: dict[str, Any] = {"data": data}
-                        params = configs if isinstance(configs, dict) else {}
-                        result = self._calculator.batch_calculate(
+                        result = calculator.batch_calculate(
                             indicators=list(params.keys()),
                             data=input_data,
                             params=cast(dict[str, dict[str, Any]], params),

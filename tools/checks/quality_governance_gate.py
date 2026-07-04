@@ -829,6 +829,13 @@ def _get_number(mapping: JsonObject, key: str) -> float:
     return 0.0
 
 
+def _get_optional_float(mapping: JsonObject, key: str) -> float | None:
+    value = mapping.get(key)
+    if isinstance(value, int | float):
+        return float(value)
+    return None
+
+
 def _get_list(mapping: JsonObject, key: str) -> list[object]:
     value = mapping.get(key)
     if isinstance(value, list):
@@ -883,8 +890,12 @@ def _pyproject_coverage(pyproject: JsonObject) -> JsonObject:
     tool = _get_mapping(pyproject, "tool")
     coverage = _get_mapping(tool, "coverage")
     report = _get_mapping(coverage, "report")
-    fail_under = _get_float(report, "fail_under")
-    return {"fail_under": fail_under}
+    fail_under = _get_optional_float(report, "fail_under")
+    return {
+        "fail_under": fail_under,
+        "is_full_repo_gate_source": False,
+        "gate_source": "docs/quality/coverage_baseline.json",
+    }
 
 
 def _strict_island_modules(strict_sections: list[str]) -> list[str]:
@@ -1027,6 +1038,7 @@ def build_quality_governance_report(repo_root: Path) -> JsonObject:
             "pyproject": _pyproject_coverage(pyproject),
             "ci_gate_mode": _coverage_ci_gate_mode(ci_text),
             "long_term_target": {"line_rate": 0.85, "branch_rate": 0.70},
+            "critical_path_target": {"line_rate": 0.85, "branch_rate": 0.70},
             "current_full_repo_gate": "baseline_no_regression",
         },
         "mypy_governance": _mypy_governance(repo_root, ci_text),
@@ -1045,6 +1057,9 @@ def _summary(report: JsonObject) -> JsonObject:
     return {
         "coverage_ci_gate_mode": _get_str(coverage, "ci_gate_mode"),
         "coverage_full_repo_gate": _get_str(coverage, "current_full_repo_gate"),
+        "coverage_pyproject_fail_under": _get_mapping(coverage, "pyproject").get("fail_under"),
+        "coverage_long_term_line_target": _get_mapping(coverage, "long_term_target").get("line_rate"),
+        "coverage_long_term_branch_target": _get_mapping(coverage, "long_term_target").get("branch_rate"),
         "mypy_global_ignore_errors": bool(mypy.get("global_ignore_errors")),
         "mypy_strict_island_count": _get_int(mypy, "strict_island_count"),
         "mypy_production_strict_island_count": _get_int(

@@ -106,6 +106,42 @@ def _list_field(payload: dict[str, Any] | None, key: str) -> list[Any]:
     return _list_or_empty(payload.get(key))
 
 
+def _clean_text_list(value: object, *, limit: int = 5) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        text = str(item or "").strip()
+        if text:
+            out.append(text)
+        if len(out) >= int(limit):
+            break
+    return out
+
+
+def _format_backtest_validity_line(validity: dict[str, Any]) -> str:
+    if not validity:
+        return ""
+    reasons = _clean_text_list(validity.get("reasons"))
+    delisting_symbols = _clean_text_list(validity.get("delisting_affected_symbols_sample"))
+    missing_adj_symbols = _clean_text_list(validity.get("adj_factor_missing_symbols_sample"))
+    parts = [
+        f"回测有效性={_status_text(validity.get('review_status'))}",
+        f"需人工复核={'是' if bool(validity.get('manual_review_required')) else '否'}",
+    ]
+    if reasons:
+        parts.append(f"原因={','.join(reasons)}")
+    if validity.get("delisting_affected_count") is not None:
+        parts.append(f"退市/非上市标的数={validity.get('delisting_affected_count')}")
+    if delisting_symbols:
+        parts.append(f"退市/非上市样例={','.join(delisting_symbols)}")
+    if validity.get("adj_factor_missing_count") is not None:
+        parts.append(f"缺复权因子数={validity.get('adj_factor_missing_count')}")
+    if missing_adj_symbols:
+        parts.append(f"缺复权样例={','.join(missing_adj_symbols)}")
+    return "，".join(parts)
+
+
 def _load_review_artifact_snapshot(
     *,
     file_name: str,
@@ -812,6 +848,7 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
                     "Trader": tt,
                     "执行状态": _status_text(info.get("status")),
                     "执行原因": str(info.get("reason") or ""),
+                    "回测有效性": _format_backtest_validity_line(_dict_field(info, "backtest_validity")),
                     "订单总数": orders.get("total"),
                     "拒单数": orders.get("rejected"),
                     "拒单占比": orders.get("rejected_ratio"),

@@ -71,6 +71,50 @@ def _install_fast_training_stub(monkeypatch) -> None:
     )
 
 
+def _install_fast_eval_flow_stub(monkeypatch, tmp_path: Path) -> None:
+    def _fake_eval_flow(*, runtime_context: dict) -> dict:
+        meta = dict(runtime_context["meta"])
+        artifact_id = "fake_eval_artifact"
+        return {
+            "meta": meta,
+            "optimization_context": {},
+            "eval_metrics": {"success": True, "stubbed": True},
+            "quality_passed": True,
+            "quality_gate_payload": {"passed": True, "stubbed": True},
+            "evidence_gate": {"status": "stubbed"},
+            "challenger_compare_summary": {"status": "stubbed"},
+            "challenger_compare_score": 0.0,
+            "compare_incumbent_candidate": None,
+            "promotion_decision": {"decision": "test_stub", "promoted": False},
+            "bootstrap_incumbent_decision": {"decision": "test_stub"},
+            "artifact_id": artifact_id,
+            "learning_fields_shadow_path": str(tmp_path / "learning_fields_shadow.json"),
+            "learning_fields_shadow_summary": {"status": "stubbed"},
+            "completed_manifest_stages": {
+                "stage1": {"timesteps": 0, "broad_stats": {}},
+                "stage2": {"timesteps": 0, "fine_stats": {}},
+                "artifact": {"model_key": "fake_model", "artifact_id": artifact_id},
+            },
+            "completed_manifest_metrics": {
+                "eval": {"success": True, "stubbed": True},
+                "quality_gate": {"passed": True, "stubbed": True},
+                "evidence_gate": {"status": "stubbed"},
+                "compare": {
+                    "challenger_summary": {"status": "stubbed"},
+                    "challenger_score": 0.0,
+                    "incumbent_candidate": None,
+                    "optimization_context": {},
+                    "promotion_decision": {"decision": "test_stub", "promoted": False},
+                },
+            },
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._helper_run_post_training_eval_flow_from_runtime_context",
+        _fake_eval_flow,
+    )
+
+
 def test_split_broad_symbols_for_training_keeps_semantics_but_centralizes_logic() -> None:
     symbols = [f"{i:06d}.SZ" for i in range(1, 11)]
     out = _split_broad_symbols_for_training(
@@ -109,8 +153,10 @@ def _write_stock_daily_csv(path: Path, symbol: str, *, n: int = 220) -> None:
 def test_holdout_split_recorded_in_manifest(tmp_path: Path, monkeypatch) -> None:
     """Manifest selection must record holdout_count and broad_train_count."""
     _install_fast_training_stub(monkeypatch)
+    _install_fast_eval_flow_stub(monkeypatch, tmp_path)
     data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
     runtime_dir = tmp_path / "runtime_data"
+    monkeypatch.setenv("RL_TRAINING_PREPARED_CACHE_ROOT", str(tmp_path / "rl_training_prepared_cache"))
 
     # Need enough symbols for a meaningful holdout split (20% of 10 = 2)
     symbols = [f"{i:06d}.SZ" for i in range(1, 11)]

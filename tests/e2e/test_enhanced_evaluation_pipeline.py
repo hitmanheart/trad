@@ -3,7 +3,7 @@ E2E tests for enhanced evaluation pipeline
 
 Verify the complete evaluation process from model input to metric output, ensuring:
 1. Completeness of RL and supervised learning evaluation pipelines
-2. Correct output of 40-field metric system
+2. Correct output of 44-field metric system
 3. Persistence and traceability of evaluation results
 """
 
@@ -63,11 +63,13 @@ class TestEnhancedEvaluationPipeline:
     @pytest.fixture
     def mock_supervised_model(self):
         """Create mock supervised learning model"""
-        model = Mock()
-        # Mock prediction result: price change direction
-        model.predict = Mock(return_value=np.random.uniform(-0.1, 0.1, 20))
-        model.__class__.__name__ = "MockSupervisedModel"
-        return model
+        class SupervisedProtocolModel:
+            model_name = "SupervisedProtocolModel"
+
+            def predict(self, X):
+                return np.random.uniform(-0.1, 0.1, len(X))
+
+        return SupervisedProtocolModel()
 
     @pytest.fixture
     def mock_trading_env(self):
@@ -139,8 +141,8 @@ class TestEnhancedEvaluationPipeline:
             # Verify metric completeness
             assert isinstance(result.metrics, PerformanceMetrics)
             metrics_dict = result.metrics.to_dict()
-            assert len(metrics_dict) == 40, (
-                f"Metric count should be 40, actual is {len(metrics_dict)}"
+            assert len(metrics_dict) == 44, (
+                f"Metric count should be 44, actual is {len(metrics_dict)}"
             )
 
             # Verify RL-specific metrics
@@ -188,8 +190,8 @@ class TestEnhancedEvaluationPipeline:
             # Verify metric completeness
             assert isinstance(result.metrics, PerformanceMetrics)
             metrics_dict = result.metrics.to_dict()
-            assert len(metrics_dict) == 40, (
-                f"Metric count should be 40, actual is {len(metrics_dict)}"
+            assert len(metrics_dict) == 44, (
+                f"Metric count should be 44, actual is {len(metrics_dict)}"
             )
 
             # Verify prediction accuracy metrics (passed through metadata)
@@ -301,7 +303,7 @@ class TestEnhancedEvaluationPipeline:
             assert loaded_data["success"] is True
             assert loaded_data["model_type"] == "RL"
             assert loaded_data["metrics"] is not None
-            assert len(loaded_data["metrics"]) == 40
+            assert len(loaded_data["metrics"]) == 44
 
     def test_evaluation_traceability(
         self, enhanced_evaluator_config, mock_rl_model, mock_trading_env
@@ -436,9 +438,9 @@ class TestEvaluationQualityGates:
         """Test metrics completeness gate"""
         metrics = PerformanceMetrics()
 
-        # Verify 40-field completeness
+        # Verify 44-field completeness
         metrics_dict = metrics.to_dict()
-        assert len(metrics_dict) == 40, "Metrics completeness gate failed: insufficient field count"
+        assert len(metrics_dict) == 44, "Metrics completeness gate failed: unexpected field count"
 
         # Verify existence of key metric groups
         required_groups = [

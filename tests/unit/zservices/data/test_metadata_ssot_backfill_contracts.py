@@ -153,6 +153,46 @@ def test_metadata_manager_get_index_mapping_returns_storage_mode_specific_index(
     assert margin_index["20240102"]["record_count"] == 10
 
 
+def test_metadata_manager_macro_statistics_prefer_yearly_layout(tmp_path: Path) -> None:
+    mm = MetadataManager(metadata_root=str(tmp_path))
+
+    mm.update_metadata(
+        data_type=DataType.MACRO,
+        key="20260202",
+        file_path="macro/20260202_macro.csv",
+        start_date="20260202",
+        end_date="20260202",
+        record_count=1,
+        file_size_kb=0.17,
+        downloaded=True,
+    )
+    mm.update_metadata(
+        data_type=DataType.MACRO,
+        key="2025",
+        file_path="macro/yearly/2025_macro.csv",
+        start_date="20250101",
+        end_date="20251231",
+        record_count=1408,
+        file_size_kb=125.79,
+        downloaded=True,
+    )
+    mm.update_metadata(
+        data_type=DataType.MACRO,
+        key="2026",
+        file_path="macro/yearly/2026_macro.csv",
+        start_date="20260101",
+        end_date="20261231",
+        record_count=685,
+        file_size_kb=61.3,
+        downloaded=True,
+    )
+
+    stats = mm.get_statistics(DataType.MACRO)
+    assert stats["total_versions"] == 2
+    assert stats["latest_version_date"] == "2026"
+    assert stats["total_records"] == 685
+
+
 def test_update_metadata_no_data_preserves_existing_symbol_file_metadata(tmp_path: Path) -> None:
     core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
     core.data_root = tmp_path / "trad_data" / "unified" / "raw"

@@ -131,4 +131,7 @@ def cleanup_invalid_coverage_fragments(project_root: Path) -> None:
             except OSError:
                 pass
 
-    _prune_old_pytest_coverage_fragments(coverage_dir)
+    _prune_old_pytest_coverage_fragments(
+        coverage_dir,
+        keep=_PYTEST_COVERAGE_FRAGMENT_KEEP,
+    )

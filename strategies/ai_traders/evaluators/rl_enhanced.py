@@ -4,7 +4,6 @@
 
 import datetime
 import importlib
-import logging
 from collections.abc import Callable
 from types import ModuleType
 from typing import Protocol, TypeGuard, cast
@@ -33,8 +32,9 @@ from share.contracts.evaluation_contracts import (
     EvaluatorType,
 )
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
+from zinfra.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 RL_ENHANCED_ENV_CHECK_EXCEPTIONS = (TypeError, ValueError, AttributeError)
 RL_ENHANCED_EVALUATION_EXCEPTIONS = (

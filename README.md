@@ -79,6 +79,7 @@
       - `pytest -q` = 正式默认验收（保留默认 coverage / branch 统计）
       - `pytest -q -o addopts='' <tests>` = 小批量快速验证（关闭默认 coverage 总账，只适合局部改动）
       - `python tools/checks/run_test_profile.py <smoke|unit-core|unit-fast|service-heavy|full-collect|all-no-cov>` = 分层快速反馈入口；默认关闭 coverage，不能冒充正式全量质量门禁
+      - `pytest -m unit/integration/e2e` = 辅助筛选：marker 由 `tests/conftest.py` 按测试文件目录自动派生，只用于快速缩小范围；`unit` 覆盖 `tests/unit` 和 contracts/core/tools/ui/strategies/news/services 以及部分 zservices 白名单目录，正式默认验收和推荐分层入口仍以上面两条为准
   - `market12 / market4_probe` 决策结论、当前 LGBM 阶段收口与相关历史追溯，统一看上面的"归档追溯入口"；这里仅保留当前正式口径与版本纪律
   - 当前交易能力增强与 RL 职责收口入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
   - RL 职责迁移状态核对表（重要，避免把只读诊断误当正式能力）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
@@ -389,6 +390,7 @@
 ## 5) 质量闸门（容器内执行）
 - 正式默认验收：Docker/app 内 `pytest -q`，保留 `pytest.ini` 的 timeout / coverage / branch 统计；小改动可先跑目标 ruff、目标 pytest 子集与 diff-check，但不能把子集冒充全量质量闸门。
 - 分层快速反馈：Docker/app 内 `python tools/checks/run_test_profile.py --list` 查看可用 profile；`smoke / unit-core / unit-fast / service-heavy / full-collect / all-no-cov` 默认关闭 coverage，只用于提速定位和日常反馈，正式结论仍以 `pytest -q` 或明确的目标测试组合为准。
+- marker 辅助筛选：`pytest -m unit/integration/e2e` 由测试目录自动标记提供，不要求手工给每个测试文件打标；`tests/zservices` 只允许白名单子目录/文件归 unit，整体仍以 `service-heavy` profile 为推荐入口。该能力只解决临时筛选，不替代 profile 或正式全量验收。
 - 代码卫生：语法、ruff、changed-files hygiene、mypy 迁移期口径和 coverage/shadow 细则以 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 为准；README 不再重复维护长命令。
 - mypy 当前已取消全局 `ignore_errors` 和迁移期错误码屏蔽，默认全仓扫描会真实检查；strict island / production true-strict 统计继续作为 no-regression 读板，用于防止已治理模块回退。
 - 周末证据链快速自检是 facts-only，用于验证 `offline_eval -> promotion_evidence -> paper lane` 建议链路；具体入口看 `tools/readme-tools.md`。

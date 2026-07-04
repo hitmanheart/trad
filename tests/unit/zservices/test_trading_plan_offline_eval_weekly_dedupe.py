@@ -148,7 +148,7 @@ def test_offline_eval_explicit_window_end_requires_exact_plan_day(tmp_path: Path
         )
 
 
-def test_offline_eval_default_window_requires_trading_calendar(
+def test_offline_eval_default_window_falls_back_when_trading_calendar_unavailable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -158,11 +158,16 @@ def test_offline_eval_default_window_requires_trading_calendar(
     _write_min_plan_day(plan_root, "2026-03-05")
     monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no_calendar")))
 
-    with pytest.raises(RuntimeError, match="trading calendar unavailable"):
-        svc.generate_trading_plan_offline_evaluation_report(
-            plan_root=str(plan_root),
-            write=False,
-        )
+    out = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        write=False,
+    )
+
+    assert out["window_end"] == "2026-03-05"
+    assert out["inputs"]["window_end_resolution"]["status"] == "fallback"
+    assert out["inputs"]["window_end_resolution"]["reason"] == (
+        "trading_calendar_unavailable_fallback_to_latest_dir_day"
+    )
 
 
 def test_build_window_end_plan_input_consistency_snapshot_marks_stale_for_missing_or_mismatched_metadata(
@@ -188,7 +193,7 @@ def test_build_window_end_plan_input_consistency_snapshot_marks_stale_for_missin
         {"current": {"version_id": "selector_v2"}},
     )
     _write_json(
-        plan_dir / "trading_plan_default.json",
+        plan_dir / "trading_plan_final.json",
         {
             "plan_metadata": {
                 "generated_at": "",

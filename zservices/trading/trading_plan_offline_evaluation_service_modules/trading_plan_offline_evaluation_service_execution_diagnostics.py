@@ -15,6 +15,19 @@ def _as_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _clean_string_list(value: object, *, limit: int = 10) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        text = str(item or "").strip()
+        if text:
+            out.append(text)
+        if len(out) >= int(limit):
+            break
+    return out
+
+
 def _try_float(x: object) -> float | None:
     if x is None or not isinstance(x, int | float | str):
         return None
@@ -67,12 +80,63 @@ def _compute_cash_utilization(portfolio_history: object) -> dict[str, Any]:
     }
 
 
+def _build_backtest_validity(*, data_quality: dict[str, Any]) -> dict[str, Any]:
+    delisting = _as_dict(data_quality.get("delisting"))
+    delisting_valuation = _as_dict(data_quality.get("delisting_valuation"))
+    adjustment = _as_dict(data_quality.get("adjustment"))
+
+    reasons: list[str] = []
+    try:
+        delisting_affected = int(delisting.get("affected_count") or 0)
+    except (TypeError, ValueError, OverflowError):
+        delisting_affected = 0
+    try:
+        adj_missing = int(adjustment.get("missing_count") or 0)
+        adj_invalid = int(adjustment.get("invalid_count") or 0)
+    except (TypeError, ValueError, OverflowError):
+        adj_missing, adj_invalid = 0, 0
+
+    if delisting_affected > 0:
+        reasons.append("delisting_or_inactive_symbol_present")
+    try:
+        delisting_valuation_events = int(delisting_valuation.get("event_count") or 0)
+    except (TypeError, ValueError, OverflowError):
+        delisting_valuation_events = 0
+    if delisting_valuation_events > 0:
+        reasons.append("delisting_zero_valuation_applied")
+    if adj_missing > 0 or adj_invalid > 0:
+        reasons.append("adj_factor_incomplete")
+
+    requires_manual_review = delisting_affected > 0 or delisting_valuation_events > 0
+    return {
+        "is_qualified": not requires_manual_review,
+        "review_status": "requires_manual_review" if requires_manual_review else "ok",
+        "manual_review_required": bool(requires_manual_review),
+        "reasons": list(reasons),
+        "delisting_affected_count": int(delisting_affected),
+        "delisting_affected_symbols_sample": _clean_string_list(delisting.get("affected_symbols_sample")),
+        "delisting_zero_valuation_event_count": int(delisting_valuation_events),
+        "delisting_zero_valuation_symbols_sample": _clean_string_list(
+            delisting_valuation.get("affected_symbols_sample")
+        ),
+        "delisting_zero_valuation_impact_value_total": _try_float(
+            delisting_valuation.get("impact_value_total")
+        ),
+        "adj_factor_missing_count": int(adj_missing),
+        "adj_factor_invalid_count": int(adj_invalid),
+        "adj_factor_missing_symbols_sample": _clean_string_list(adjustment.get("missing_symbols_sample")),
+        "adj_factor_invalid_symbols_sample": _clean_string_list(adjustment.get("invalid_symbols_sample")),
+        "facts_only": True,
+    }
+
+
 def _build_hints(
     *,
     cash_utilization: dict[str, Any],
     signals_window: dict[str, Any],
     orders_rejected: int,
     rejection_reason_counts: dict[str, int],
+    data_quality: dict[str, Any],
 ) -> list[str]:
     """基于 facts-only 指标给出可解释提示（不做任何数据虚构）。"""
     hints: list[str] = []
@@ -102,6 +166,36 @@ def _build_hints(
         )
         tail = f"；原因统计：{reasons}" if reasons else ""
         hints.append(f"订单拒绝：窗口内共拒绝 {int(orders_rejected)} 笔{tail}。")
+
+    delisting = _as_dict(data_quality.get("delisting"))
+    try:
+        delisting_affected = int(delisting.get("affected_count") or 0)
+    except (TypeError, ValueError, OverflowError):
+        delisting_affected = 0
+    if delisting_affected > 0:
+        sample = ", ".join(str(x) for x in (delisting.get("affected_symbols_sample") or [])[:5])
+        tail = f"；样本：{sample}" if sample else ""
+        hints.append(f"退市/非上市状态风险：回测标的中命中 {delisting_affected} 只{tail}。")
+    delisting_valuation = _as_dict(data_quality.get("delisting_valuation"))
+    try:
+        delisting_valuation_events = int(delisting_valuation.get("event_count") or 0)
+    except (TypeError, ValueError, OverflowError):
+        delisting_valuation_events = 0
+    if delisting_valuation_events > 0:
+        sample = ", ".join(str(x) for x in (delisting_valuation.get("affected_symbols_sample") or [])[:5])
+        tail = f"；样本：{sample}" if sample else ""
+        hints.append(f"退市持仓保守估值：已对 {delisting_valuation_events} 条持仓估值事件按 0 计价{tail}。")
+
+    adjustment = _as_dict(data_quality.get("adjustment"))
+    try:
+        adj_missing = int(adjustment.get("missing_count") or 0)
+        adj_invalid = int(adjustment.get("invalid_count") or 0)
+    except (TypeError, ValueError, OverflowError):
+        adj_missing, adj_invalid = 0, 0
+    if adj_missing > 0 or adj_invalid > 0:
+        hints.append(
+            f"复权因子不完整：缺失 {adj_missing} 只，非法 {adj_invalid} 只；缺失标的会保留原始价格。"
+        )
 
     return hints
 
@@ -247,11 +341,24 @@ def extract_execution_diagnostics(
                 last_day_nonzero += 1
                 last_day_sum_w += float(w)
 
+    engine_facts = _as_dict(result.get("engine_facts"))
+    adjustment_facts = _as_dict(engine_facts.get("adjustment"))
+    delisting_facts = _as_dict(engine_facts.get("delisting"))
+    delisting_valuation_facts = _as_dict(engine_facts.get("delisting_valuation"))
+    data_quality = {
+        "adjustment": dict(adjustment_facts),
+        "delisting": dict(delisting_facts),
+        "delisting_valuation": dict(delisting_valuation_facts),
+        "facts_only": True,
+    }
+    backtest_validity = _build_backtest_validity(data_quality=dict(data_quality))
+
     hints = _build_hints(
         cash_utilization=dict(cash_utilization) if isinstance(cash_utilization, dict) else {},
         signals_window=dict(signals_window),
         orders_rejected=int(orders_rejected),
         rejection_reason_counts=dict(rejection_reason_counts),
+        data_quality=dict(data_quality),
     )
 
     return {
@@ -282,6 +389,8 @@ def extract_execution_diagnostics(
             "sum_target_position": float(last_day_sum_w),
             "facts_only": True,
         },
+        "data_quality": dict(data_quality),
+        "backtest_validity": dict(backtest_validity),
         "hints": list(hints),
         "facts_only": True,
     }

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+import pytest
 
 
 def _write_csv(path: Path, df: pd.DataFrame) -> None:
@@ -20,6 +21,16 @@ def _write_csv(path: Path, df: pd.DataFrame) -> None:
 
 def _as_dict(value: Any) -> dict[Any, Any]:
     return value if isinstance(value, dict) else {}
+
+
+@pytest.fixture(autouse=True)
+def _restore_d1_preflight_local_udm_provider() -> None:
+    import zinfra.persistence.unified_data_manager as udm_mod
+    import zservices.preflight.d1_observation_preflight_service as svc
+
+    svc.get_local_unified_data_manager = udm_mod.get_local_unified_data_manager
+    yield
+    svc.get_local_unified_data_manager = udm_mod.get_local_unified_data_manager
 
 
 def test_d1_observation_preflight_selects_latest_complete_trade_date(monkeypatch, tmp_path) -> None:

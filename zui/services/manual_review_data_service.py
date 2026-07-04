@@ -131,6 +131,38 @@ def _int_or_zero(raw: object) -> int:
         return 0
 
 
+def _summarize_backtest_validity_for_review(backtest_validity: dict[str, Any]) -> str:
+    if not backtest_validity:
+        return ""
+    if not bool(backtest_validity.get("manual_review_required")):
+        return ""
+
+    reasons = _clean_string_list(backtest_validity.get("reasons"))
+    symbols = _clean_string_list(backtest_validity.get("delisting_affected_symbols_sample"))[:5]
+    delisting_count = _int_or_zero(backtest_validity.get("delisting_affected_count"))
+    parts = ["回测有效性需要人工复核"]
+    if reasons:
+        parts.append(f"原因={','.join(reasons)}")
+    if delisting_count > 0:
+        parts.append(f"退市/非上市标的数={delisting_count}")
+    if symbols:
+        parts.append(f"样例={','.join(symbols)}")
+    return "；".join(parts)
+
+
+def _promotion_backtest_validity_review_line(payload: dict[str, Any]) -> str:
+    execution_sanity = _dict_or_empty(payload.get("execution_sanity"))
+    by_trader = _dict_or_empty(execution_sanity.get("by_trader"))
+    lines: list[str] = []
+    for trader in sorted(by_trader.keys()):
+        row = _dict_or_empty(by_trader.get(trader))
+        validity = _dict_or_empty(row.get("backtest_validity"))
+        line = _summarize_backtest_validity_for_review(validity)
+        if line:
+            lines.append(f"{_label_trader(trader)}：{line}")
+    return "；".join(lines[:4])
+
+
 def _label_distribution_track(track_id: object) -> str:
     key = str(track_id or "").strip().lower()
     return _DISTRIBUTION_TRACK_LABELS.get(key, key or "未知轨")
@@ -295,12 +327,20 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             reason = str(rec.get("reason") or "").strip()
             summary = (f"原因={reason}" if reason else "存在新的晋升/切换证据")
             action_hint = "建议：进入「晋升证据审核详情」查看门禁/证据；确认后仅记录 ack（不会自动切换/晋升）。"
+            validity_line = _promotion_backtest_validity_review_line(pe)
+            if validity_line:
+                summary = f"{summary}；{validity_line}"
             if decision2 == "propose_pause_and_investigate":
                 severity = "error"
                 action_hint = (
                     "建议：先排查原因（常见：证据缺失、门禁失败、数据覆盖问题、计划产物缺失）；"
                     "必要时先补齐数据/计划产物，再复跑证据链。"
                 )
+                if validity_line:
+                    action_hint = (
+                        "建议：先核对回测有效性里列出的退市/非上市标的样例；"
+                        "确认数据生命周期与复权事实后，再决定是否采信该窗口收益。"
+                    )
             else:
                 severity = "warning" if decision2 == "propose_enforce_governed" else "info"
             title = (

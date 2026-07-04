@@ -172,7 +172,7 @@ def test_fix_downstream_1_records_position_sizing_and_rebalance_scheduler_apply_
         "`PositionSizing / RebalanceScheduler` 正式 apply 路径已完成一轮代码事实盘点",
         "`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py::_apply_position_sizing_and_exit_policy_to_canonical_default_team_signals`",
         "`zservices/trading/trading_plan_generation_service.py::_apply_position_sizing_to_signals`",
-        "`zservices/trading/position_sizing_mode_offline_compare_service.py::_write_fair_replay_position_sizing_plan`",
+        "`zservices/trading/position_sizing_mode_offline_compare_service.py::write_fair_replay_position_sizing_plan`",
         "`formal_boundary.target_owner_effective=upstream_target_position`",
         "`formal_boundary.behavior_scope_effective=cap_shrink_fail_closed_only`",
         "`diagnostic_only`",
@@ -184,7 +184,7 @@ def test_fix_downstream_1_records_position_sizing_and_rebalance_scheduler_apply_
         assert snippet in doc
 
 
-def test_position_sizing_apply_callers_stay_within_formal_chain_wrapper_and_compare_service() -> None:
+def test_position_sizing_apply_callers_stay_within_formal_chain_wrapper_only() -> None:
     callers: list[str] = []
     for path in sorted(Path("zservices").rglob("*.py")):
         rel_path = path.as_posix()
@@ -193,7 +193,6 @@ def test_position_sizing_apply_callers_stay_within_formal_chain_wrapper_and_comp
             callers.append(rel_path)
 
     assert callers == [
-        "zservices/trading/position_sizing_mode_offline_compare_service.py",
         "zservices/trading/trading_plan_generation_service.py",
         "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py",
     ]
@@ -205,8 +204,9 @@ def test_position_sizing_apply_callers_stay_within_formal_chain_wrapper_and_comp
         encoding="utf-8"
     )
     assert "apply_position_sizing_to_signals(" in generate_source
-    assert "_write_fair_replay_position_sizing_plan" in compare_source
-    assert "_apply_position_sizing_to_signals(" in compare_source
+    assert "write_fair_replay_position_sizing_plan" in compare_source
+    assert "apply_position_sizing_to_signals(" in compare_source
+    assert "_apply_position_sizing_to_signals(" not in compare_source
 
 
 def test_rebalance_scheduler_apply_callers_stay_within_order_builder_only() -> None:

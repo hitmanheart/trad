@@ -14,10 +14,10 @@ import zservices.validation.validation_service_factory as factory_mod
 def test_validation_factory_partially_loads_available_optional_rule_classes() -> None:
     factory = cast(Any, factory_mod.ValidationServiceFactory)()
 
-    assert factory_mod.RequiredFieldsRule is not None
-    assert factory_mod.DataTypeValidationRule is not None
-    assert factory_mod.RangeValidationRule is None
-    assert factory_mod.DataQualityRule is None
+    assert factory._rule_class("RequiredFieldsRule") is not None
+    assert factory._rule_class("DataTypeValidationRule") is not None
+    assert factory._rule_class("RangeValidationRule") is None
+    assert factory._rule_class("DataQualityRule") is None
     assert "RangeValidationRule" in factory.optional_rule_classes_missing[
         "zinfra.persistence.validation_rules.basic_validation_rules"
     ]
@@ -36,8 +36,8 @@ def test_validation_factory_loads_concrete_optional_rules_and_records_missing_ru
         "zinfra.persistence.validation_rules.quality_validation_rules"
     ]
 
-    assert factory_mod.PriceConsistencyRule is not None
-    assert factory_mod.OutlierDetectionRule is not None
+    assert factory._rule_class("PriceConsistencyRule") is not None
+    assert factory._rule_class("OutlierDetectionRule") is not None
     assert "StockDataBusinessRule" in business_missing
     assert "FundDataBusinessRule" in business_missing
     assert "DataQualityRule" in quality_missing

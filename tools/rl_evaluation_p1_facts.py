@@ -478,11 +478,12 @@ def build_plan_input_consistency_facts(
 
     from zservices.trading.trading_plan_offline_evaluation_service import (
         _build_window_end_plan_input_consistency_snapshot,
-        get_latest_plan_window_end,
+        _list_plan_days,
     )
 
     resolved_plan_root = Path(plan_root) if plan_root is not None else (Path("reports") / "trader_plans")
-    latest_window_end = str(get_latest_plan_window_end(plan_root=str(resolved_plan_root).replace("\\", "/")) or "").strip()
+    plan_days = _list_plan_days(resolved_plan_root)
+    latest_window_end = plan_days[-1].isoformat() if plan_days else ""
     if not latest_window_end:
         return {
             "status": "missing_plan_window",
@@ -500,7 +501,7 @@ def build_plan_input_consistency_facts(
     snapshot = _build_window_end_plan_input_consistency_snapshot(
         plan_root=resolved_plan_root,
         window_end_day=_date.fromisoformat(latest_window_end),
-        trader_types=["default", str(trader)],
+        trader_types=[str(trader)],
     )
     by_trader = _as_dict(snapshot.get("by_trader"))
     trader_key = str(trader) if str(trader) in by_trader else "default" if "default" in by_trader else ""
@@ -554,7 +555,11 @@ def build_rl_evaluation_p1_facts(
         manifest_meta=current_meta,
         training_runs_root=training_runs_root,
     )
-    plan_input_consistency = build_plan_input_consistency_facts(trader=trader)
+    derived_root = Path(offline_eval_last_path).parent.parent
+    plan_input_consistency = build_plan_input_consistency_facts(
+        trader=trader,
+        plan_root=derived_root / "reports" / "trader_plans",
+    )
     market_stage_fit = build_market_stage_fit_facts(
         baseline_delta=baseline_delta,
         multi_window_consistency=multi_window,

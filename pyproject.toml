@@ -102,7 +102,8 @@ omit = [
 ]
 
 [tool.coverage.report]
-fail_under = 85
+# Full-repo CI coverage gate is baseline no-regression in docs/quality/coverage_baseline.json.
+# Long-term critical-path targets are documented in docs/quality/quality_gates.md.
 show_missing = true
 skip_covered = false
 

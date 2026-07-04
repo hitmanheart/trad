@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zinfra/persistence/test_data_loader_impl_object_contract.py
 文件名：test_data_loader_impl_object_contract.py
-文件职责：验证 DataLoaderImpl 对齐 IDataManager 的开放 object 数据契约。
+文件职责：验证 DataLoaderImpl 对齐 IDataManager 的开放 object 数据契约与缓存运行时协议。
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from typing import Protocol, cast
 
 import pandas as pd
 
+from zinfra.persistence import data_loader_impl
 from zinfra.persistence.data_loader_impl import DataLoaderImpl
 
 
@@ -41,7 +42,7 @@ class _DataLoaderWithMarketDataSource(Protocol):
 
 def test_data_loader_impl_open_data_methods_follow_object_contract() -> None:
     init_sig = inspect.signature(DataLoaderImpl)
-    assert init_sig.parameters["cache_manager"].annotation == object | None
+    assert init_sig.parameters["cache_manager"].annotation == data_loader_impl._CacheManagerRuntime | None
     assert init_sig.parameters["validation_provider"].annotation == object | None
     assert init_sig.parameters["config_manager"].annotation == object | None
 

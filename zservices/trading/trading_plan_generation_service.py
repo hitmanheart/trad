@@ -344,7 +344,7 @@ def _get_trading_plan_bool_config(
     )
 
 
-def _resolve_rl_serving_readonly_candidate_shadow_field_from_ssot(
+def resolve_rl_serving_readonly_candidate_shadow_field_from_ssot(
     get_config_value: Any,
     cfg: TradingPlanGenerationConfig,
 ) -> tuple[str, dict[str, Any]]:
@@ -381,6 +381,11 @@ def _resolve_rl_serving_readonly_candidate_shadow_field_from_ssot(
         "legacy_key_present": legacy_value not in {None, ""},
         "formal_entry_only": True,
     }
+
+
+_resolve_rl_serving_readonly_candidate_shadow_field_from_ssot = (
+    resolve_rl_serving_readonly_candidate_shadow_field_from_ssot
+)
 
 
 def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerationConfig:
@@ -440,7 +445,7 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
             str(raw_trader_rl_registry_path or "").strip()
             or "runtime_data/trader_rl_incumbent_registry.json"
         )
-        rl_shadow_field, _rl_shadow_diag = _resolve_rl_serving_readonly_candidate_shadow_field_from_ssot(
+        rl_shadow_field, _rl_shadow_diag = resolve_rl_serving_readonly_candidate_shadow_field_from_ssot(
             get_config_value,
             cfg,
         )

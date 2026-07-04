@@ -19,14 +19,18 @@ def test_quality_governance_report_matches_current_quality_gate_contract() -> No
     assert isinstance(coverage, dict)
     baseline = coverage["baseline"]
     assert isinstance(baseline, dict)
-    assert baseline["line_rate"] == 0.414
-    assert baseline["branch_rate"] == 0.2541
+    assert baseline["line_rate"] == 0.65
+    assert baseline["branch_rate"] == 0.5
     assert coverage["ci_gate_mode"] == "baseline_no_regression"
     assert coverage["current_full_repo_gate"] == "baseline_no_regression"
+    assert coverage["long_term_target"] == {"line_rate": 0.85, "branch_rate": 0.70}
+    assert coverage["critical_path_target"] == {"line_rate": 0.85, "branch_rate": 0.70}
 
     pyproject_coverage = coverage["pyproject"]
     assert isinstance(pyproject_coverage, dict)
-    assert pyproject_coverage["fail_under"] == 85.0
+    assert pyproject_coverage["fail_under"] is None
+    assert pyproject_coverage["is_full_repo_gate_source"] is False
+    assert pyproject_coverage["gate_source"] == "docs/quality/coverage_baseline.json"
 
 
 def test_quality_governance_report_marks_mypy_as_full_repo_checked_gate() -> None:
@@ -433,6 +437,9 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     out = capsys.readouterr().out
     payload = json.loads(out)
     assert payload["coverage_ci_gate_mode"] == "baseline_no_regression"
+    assert payload["coverage_pyproject_fail_under"] is None
+    assert payload["coverage_long_term_line_target"] == 0.85
+    assert payload["coverage_long_term_branch_target"] == 0.70
     assert payload["mypy_global_ignore_errors"] is False
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66

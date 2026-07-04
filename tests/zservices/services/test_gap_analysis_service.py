@@ -45,8 +45,8 @@ class TestGapAnalysisService:
         json.dump(self.config_data, self.temp_config)
         self.temp_config.close()
 
-        # Create service instance - using correct constructor
-        self.service = Mock(spec=GapAnalysisService)
+        # Create service instance with mocked dependencies.
+        self.service = GapAnalysisService()
         self.service.logger = Mock()
         self.service.data_root = Path("/tmp/test_data")
         self.service.meta_factory = Mock()
@@ -329,11 +329,11 @@ class TestGapAnalysisService:
             assert result.trace_id == "test_trace_001"
 
     def test_validate_input_parameters(self):
-        """Test input parameter validation"""
-        # Test valid parameters
-        self.service._validate_input_parameters(
+        """Test explicit symbols are accepted by the current resolver contract."""
+        result = self.service._resolve_target_symbols(
             symbols=["AAPL", "GOOGL"], data_type=GapDataType.STOCK, use_full_market=False
         )
+        assert result == ["AAPL", "GOOGL"]
 
     def test_resolve_target_symbols_stock(self):
         """Test target symbol resolution for stock type"""
@@ -347,10 +347,8 @@ class TestGapAnalysisService:
 
     def test_resolve_target_symbols_fund(self):
         """Test target symbol resolution for fund type"""
-        with patch.object(self.service, "data_baseline_service") as mock_baseline:
-            mock_baseline.calculate_baseline.return_value = Mock(
-                stock_details={"000001.SZ": {}, "000002.SZ": {}}
-            )
+        with patch.object(self.service, "universe_resolver") as mock_resolver:
+            mock_resolver.get_symbols_by_type.return_value = ["000001.SZ", "000002.SZ"]
 
             result = self.service._resolve_target_symbols(
                 symbols=None, data_type=GapDataType.FUND_DATA, use_full_market=True
@@ -369,12 +367,18 @@ class TestGapAnalysisService:
 
     def test_analyze_gaps_for_symbols(self):
         """Test gap analysis for symbols"""
-        with patch.object(self.service, "data_baseline_service") as mock_baseline:
-            mock_baseline.calculate_baseline.return_value = Mock(
-                total_stocks=100, active_stocks=95, stock_details={"000001.SZ": {"gaps": []}}
-            )
+        service = GapAnalysisService()
+        service.logger = Mock()
+        service.data_baseline_service = Mock()
+        service.data_baseline_service.calculate_baseline.return_value = Mock(
+            total_stocks=100, active_stocks=95, stock_details={"000001.SZ": {"gaps": []}}
+        )
 
-            result = self.service._analyze_gaps_for_symbols(
+        with (
+            patch.object(service, "_calculate_date_range", return_value=("2024-01-01", "2024-01-02")),
+            patch.object(service, "_detect_gaps", return_value=[]),
+        ):
+            result = service._analyze_gaps_for_symbols(
                 symbols=["000001.SZ"],
                 data_type=GapDataType.STOCK,
                 trace_id="test_trace",
@@ -384,8 +388,8 @@ class TestGapAnalysisService:
 
     def test_convert_to_baseline_data_type(self):
         """Test data type conversion"""
-        result = self.service._convert_to_baseline_data_type(GapDataType.STOCK, "test_trace")
-        assert isinstance(result, str)
+        result = self.service._map_gap_to_baseline_type(GapDataType.STOCK)
+        assert result is not None
 
     def test_apply_gate_strategy(self):
         """Test gate strategy application"""
@@ -399,9 +403,7 @@ class TestGapAnalysisService:
             )
         ]
 
-        decision, message = self.service._apply_gate_strategy(
-            gaps=gaps, estimated_time_minutes=5.0, estimated_volume_mb=100
-        )
+        decision, message = self.service._make_gate_decision(gaps=gaps, estimated_time=5.0, estimated_volume=100)
         assert isinstance(decision, GateDecision)
         assert isinstance(message, str)
 
@@ -417,7 +419,7 @@ class TestGapAnalysisService:
             )
         ]
 
-        result = self.service._estimate_processing_time(gaps, GapDataType.STOCK)
+        result, _ = self.service._estimate_download_requirements(gaps, GapDataType.STOCK)
         assert isinstance(result, int | float)
 
     def test_estimate_data_volume(self):
@@ -432,7 +434,7 @@ class TestGapAnalysisService:
             )
         ]
 
-        result = self.service._estimate_data_volume(gaps, GapDataType.STOCK)
+        _, result = self.service._estimate_download_requirements(gaps, GapDataType.STOCK)
         assert isinstance(result, int)
 
     def test_ensure_dependency_health(self):
@@ -440,7 +442,7 @@ class TestGapAnalysisService:
         self.service._ensure_dependency_health("test_trace", force_refresh=False)
 
     def test_analyze_all_data_types(self):
-        """Test batch data type analysis"""
+        """Test batch data type analysis through the current analyze_gaps entrypoint"""
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
                 data_type="stock",
@@ -457,11 +459,12 @@ class TestGapAnalysisService:
                 cache_hit=False,
             )
 
-            result = self.service.analyze_all_data_types(
-                data_types=[GapDataType.STOCK, GapDataType.FUND_DATA],
-                symbols=["000001.SZ"],
-                trace_id="test_trace",
-            )
+            result = {
+                data_type.value: self.service.analyze_gaps(
+                    symbols=["000001.SZ"], data_type=data_type, trace_id="test_trace"
+                )
+                for data_type in [GapDataType.STOCK, GapDataType.FUND_DATA]
+            }
             assert isinstance(result, dict)
 
     def test_analyze_gaps_empty_stock_list(self):

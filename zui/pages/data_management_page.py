@@ -231,7 +231,9 @@ class DataManagementPage(BasePage, DownloadMixin):
         return self._is_any_download_running()
 
     def _refresh_download_cache_summary(self) -> dict[str, Any]:
-        results = DownloadMixin._refresh_download_caches(self)  # noqa: SLF001
+        results = self._refresh_download_caches()
+        if isinstance(results, dict):
+            return dict(results)
         success_count = sum(1 for x in results if x)
         error_count = sum(1 for x in results if not x)
         return {"success_count": success_count, "error_count": error_count, "errors": []}
@@ -242,7 +244,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
         st.progress(0)
         st.success(
-            f"已刷新缓存 {results.get('success_count', 0)}/{max(total, 1)} 项"
+            f"Successfully refreshed {results.get('success_count', 0)}/{max(total, 1)} caches"
         )
 
     def _get_default_config(self) -> dict[str, Any]:

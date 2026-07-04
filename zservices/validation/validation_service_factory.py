@@ -39,19 +39,6 @@ class _ValidationRuleClass(Protocol):
     def __call__(self, *args: Any, **kwargs: Any) -> ValidationRule: ...
 
 
-RequiredFieldsRule: _ValidationRuleClass | None = None
-DataTypeValidationRule: _ValidationRuleClass | None = None
-RangeValidationRule: _ValidationRuleClass | None = None
-NullValueRule: _ValidationRuleClass | None = None
-DataQualityRule: _ValidationRuleClass | None = None
-OutlierDetectionRule: _ValidationRuleClass | None = None
-TimeSeriesValidationRule: _ValidationRuleClass | None = None
-StockDataBusinessRule: _ValidationRuleClass | None = None
-FundDataBusinessRule: _ValidationRuleClass | None = None
-PriceConsistencyRule: _ValidationRuleClass | None = None
-EnhancedStockValidationRule: _ValidationRuleClass | None = None
-
-
 class ValidationServiceFactory:
     """统一数据验证服务工厂
 
@@ -102,32 +89,6 @@ class ValidationServiceFactory:
                 )
 
         self._rule_classes = loaded
-        self._sync_module_rule_aliases()
-
-    def _sync_module_rule_aliases(self) -> None:
-        global DataQualityRule
-        global DataTypeValidationRule
-        global EnhancedStockValidationRule
-        global FundDataBusinessRule
-        global NullValueRule
-        global OutlierDetectionRule
-        global PriceConsistencyRule
-        global RangeValidationRule
-        global RequiredFieldsRule
-        global StockDataBusinessRule
-        global TimeSeriesValidationRule
-
-        RequiredFieldsRule = self._rule_class("RequiredFieldsRule")
-        DataTypeValidationRule = self._rule_class("DataTypeValidationRule")
-        RangeValidationRule = self._rule_class("RangeValidationRule")
-        NullValueRule = self._rule_class("NullValueRule")
-        DataQualityRule = self._rule_class("DataQualityRule")
-        OutlierDetectionRule = self._rule_class("OutlierDetectionRule")
-        TimeSeriesValidationRule = self._rule_class("TimeSeriesValidationRule")
-        StockDataBusinessRule = self._rule_class("StockDataBusinessRule")
-        FundDataBusinessRule = self._rule_class("FundDataBusinessRule")
-        PriceConsistencyRule = self._rule_class("PriceConsistencyRule")
-        EnhancedStockValidationRule = self._rule_class("EnhancedStockValidationRule")
 
     def _rule_class(self, name: str) -> _ValidationRuleClass | None:
         rule_class = self._rule_classes.get(name)

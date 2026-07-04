@@ -1445,6 +1445,11 @@ def run_scheduled_trader_rl_training_job(
     }
     selection_artifact_path.write_text(json.dumps(selection_artifact_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     meta["selection_artifact_path"] = str(selection_artifact_path.as_posix())
+    meta["selection_mode"] = str(selection_mode)
+    meta["selection_reuse_run_id"] = selection_reuse_run_id or None
+    meta["selection_reuse_artifact_path"] = (
+        str(selection_reuse_effective_path.as_posix()) if selection_reuse_effective_path is not None else ""
+    )
     meta["selection_control"] = {
         "mode": selection_mode,
         "selection_reuse_run_id": selection_reuse_run_id or None,

@@ -29,6 +29,19 @@ def _list_or_empty(value: object) -> JsonList:
     return list(value) if isinstance(value, list) else []
 
 
+def _clean_text_list(value: object, *, limit: int = 5) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        text = str(item or "").strip()
+        if text:
+            out.append(text)
+        if len(out) >= int(limit):
+            break
+    return out
+
+
 def _float_or_none(value: object) -> float | None:
     if not isinstance(value, (str, bytes, bytearray, int, float)):
         return None
@@ -630,11 +643,23 @@ def render_promotion_evidence_summary_section(
         top_cat_txt = ""
         if top_cat2 and isinstance(top_cat2[0], dict):
             top_cat_txt = humanize_rejection_reason_category(str(top_cat2[0].get("key") or ""))
+        validity_review_lines: list[str] = []
+        for trader, row in sorted(_dict_or_empty(ex2.get("by_trader")).items()):
+            info = _dict_or_empty(row)
+            validity = _dict_or_empty(info.get("backtest_validity"))
+            if not bool(validity.get("manual_review_required")):
+                continue
+            symbols = _clean_text_list(validity.get("delisting_affected_symbols_sample"))
+            reasons = _clean_text_list(validity.get("reasons"))
+            tail = f"，样例={','.join(symbols)}" if symbols else ""
+            reason_text = f"，原因={','.join(reasons)}" if reasons else ""
+            validity_review_lines.append(f"{trader}:需人工复核{reason_text}{tail}")
         st.caption(
             "执行可交易性摘要（execution_sanity，只读）："
             f"状态={status_text(ex2.get('status'))}，拒单数={summ_ex2.get('orders_rejected')}，"
             f"现金不足部分成交={summ_ex2.get('cash_constrained_partial_fill')}"
             + (f"，主要拒单原因={top_cat_txt}" if top_cat_txt else "")
+            + (f"，回测有效性={'；'.join(validity_review_lines[:4])}" if validity_review_lines else "")
         )
         st.caption(describe_execution_sanity_scope_caption())
 

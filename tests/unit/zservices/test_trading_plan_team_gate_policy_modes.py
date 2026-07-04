@@ -413,8 +413,8 @@ def test_market_env_weight_policy_shadow_does_not_change_generated_signals(tmp_p
         prefer_governed_output=False,
     )
 
-    p_off = json.loads((out_off / "trading_plan_default.json").read_text(encoding="utf-8"))
-    p_shadow = json.loads((out_shadow / "trading_plan_default.json").read_text(encoding="utf-8"))
+    p_off = json.loads((out_off / "trading_plan_final.json").read_text(encoding="utf-8"))
+    p_shadow = json.loads((out_shadow / "trading_plan_final.json").read_text(encoding="utf-8"))
 
     # Signals must be identical between off and shadow.
     assert (p_off.get("signals") or []) == (p_shadow.get("signals") or [])
@@ -691,8 +691,8 @@ def test_market_env_weight_policy_apply_noops_when_policy_is_stale(tmp_path, mon
         prefer_governed_output=False,
     )
 
-    p_off = json.loads((out_off / "trading_plan_default.json").read_text(encoding="utf-8"))
-    p_apply = json.loads((out_apply / "trading_plan_default.json").read_text(encoding="utf-8"))
+    p_off = json.loads((out_off / "trading_plan_final.json").read_text(encoding="utf-8"))
+    p_apply = json.loads((out_apply / "trading_plan_final.json").read_text(encoding="utf-8"))
 
     # Stale policy must not change the signals in apply mode (fail-safe).
     assert (p_off.get("signals") or []) == (p_apply.get("signals") or [])

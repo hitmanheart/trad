@@ -118,6 +118,25 @@ def _estimate_formal_reference_start_date(*, as_of_date: str, horizons: list[int
     return (end_day - timedelta(days=calendar_lookback_days)).isoformat()
 
 
+def _account_snapshot_root_has_as_of_date(*, account_snapshot_root: str, as_of_date: str) -> bool:
+    root_text = str(account_snapshot_root or "").strip()
+    as_of = str(as_of_date or "").strip()
+    if not root_text or not as_of:
+        return False
+    root = Path(root_text)
+    candidates = [root]
+    if root_text.startswith("/app/"):
+        candidates.append(Path(root_text.removeprefix("/app/")))
+    for candidate in candidates:
+        hist_dir = candidate if candidate.name == "account_snapshot_history" else candidate / "account_snapshot_history"
+        try:
+            if (hist_dir / f"{as_of}_account_snapshot.json").exists():
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _resolve_formal_reference_account_snapshot_root(*, runtime_dir: Path, as_of_date: str) -> str:
     target_suffix = str(as_of_date or "").replace("-", "")
     runtime_dirs: list[Path] = [runtime_dir]
@@ -155,7 +174,10 @@ def _resolve_formal_reference_account_snapshot_root(*, runtime_dir: Path, as_of_
         request_raw = payload.get("request")
         request_payload = request_raw if isinstance(request_raw, dict) else {}
         account_snapshot_root = str(request_payload.get("account_snapshot_root") or "").strip()
-        if account_snapshot_root:
+        if account_snapshot_root and _account_snapshot_root_has_as_of_date(
+            account_snapshot_root=account_snapshot_root,
+            as_of_date=str(as_of_date),
+        ):
             return account_snapshot_root
     return ""
 
@@ -683,6 +705,29 @@ def _execute_formal_reference_eval_sidecar(
             "replay_report_reason": str(replay_reason),
             "offline_eval_history_path": str(offline_eval_history_path),
         }
+    result_payload_raw = offline_eval_payload.get(f"{str(trader_type)}__25")
+    results_payload_raw = offline_eval_payload.get("results")
+    results_payload = results_payload_raw if isinstance(results_payload_raw, dict) else {}
+    nested_result_payload_raw = results_payload.get(f"{str(trader_type)}__25")
+    result_payload = (
+        result_payload_raw
+        if isinstance(result_payload_raw, dict)
+        else nested_result_payload_raw if isinstance(nested_result_payload_raw, dict) else {}
+    )
+    requested_window_end = str(request_payload.get("end_date") or "").strip()
+    compare_window_end = str(result_payload.get("window_end") or offline_eval_payload.get("window_end") or "").strip()
+    if requested_window_end and compare_window_end != requested_window_end:
+        return {
+            "status": "error",
+            "reason": "formal_reference_offline_eval_window_mismatch",
+            "request_path": str(request_path.as_posix()),
+            "offline_eval_history_path": str(offline_eval_history_path),
+            "requested_window_end": str(requested_window_end),
+            "compare_window_end": str(compare_window_end),
+            "replay_report": replay_report,
+            "replay_report_status": str(replay_report.get("status") or ""),
+            "replay_report_reason": str(replay_reason),
+        }
     formal_reference_eval = {
         "status": "executed",
         "reason": "formal_reference_replay_completed",
@@ -704,8 +749,6 @@ def _execute_formal_reference_eval_sidecar(
         replay_report=replay_report,
         formal_reference_eval=formal_reference_eval,
     )
-    result_payload_raw = offline_eval_payload.get(f"{str(trader_type)}__25")
-    result_payload = result_payload_raw if isinstance(result_payload_raw, dict) else {}
     formal_reference_eval["compare_window_end"] = str(
         result_payload.get("window_end") or offline_eval_payload.get("window_end") or ""
     )
@@ -1427,8 +1470,13 @@ def run_post_training_eval_flow(
         optimization_context=dict(optimization_context),
         promotion_decision=dict(promotion_decision),
     )
+    meta_out = dict(meta)
+    manifest_meta = manifest.metadata if isinstance(manifest.metadata, dict) else {}
+    for diagnostics_key in ("reward_decomposition_report", "reward_knob_influence_audit"):
+        if diagnostics_key in manifest_meta:
+            meta_out[diagnostics_key] = manifest_meta[diagnostics_key]
     return {
-        "meta": dict(meta),
+        "meta": meta_out,
         "optimization_context": dict(optimization_context),
         "eval_metrics": dict(eval_metrics),
         "recent_eval_metrics": dict(recent_eval_metrics),

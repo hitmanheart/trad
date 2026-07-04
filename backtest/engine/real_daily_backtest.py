@@ -54,6 +54,7 @@ REAL_DAILY_BACKTEST_CSV_READ_EXCEPTIONS = (
     TypeError,
     pd.errors.ParserError,
 )
+_EMPTY_TEXT_TOKENS = {"", "nan", "none", "null", "nat"}
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,11 @@ class BacktestCashEventInput(TypedDict, total=False):
     type: str
     amount: float
     event_id: object
+
+
+class DelistingValuationPolicyRow(TypedDict):
+    delist_date: date
+    list_status: str
 
 
 class BacktestInitialAccountSnapshot(TypedDict, total=False):
@@ -364,7 +370,16 @@ class RealDailyBacktestEngine:
         universe = ensure_universe_ready(sorted(data_by_symbol.keys()))
 
         # Apply forward-adjusted prices using adj_factor (前复权).
-        data_by_symbol = self._apply_adj_factor(data_by_symbol)
+        data_by_symbol, adjustment_facts = self._apply_adj_factor(data_by_symbol)
+        delisting_facts = self._build_delisting_facts(
+            universe=universe,
+            as_of_yyyymmdd=self._date_text_to_yyyymmdd(end_date) or self._date_text_to_yyyymmdd(start_date),
+        )
+        delisting_valuation_policy = self._build_delisting_valuation_policy(
+            universe=universe,
+            as_of_yyyymmdd=self._date_text_to_yyyymmdd(end_date) or self._date_text_to_yyyymmdd(start_date),
+        )
+        delisting_valuation_events: list[dict[str, object]] = []
 
         # Perf (best-effort): allow strategies to precompute indicator columns on the full window once,
         # so per-day slices can reuse them (no repeated full-history recompute).
@@ -511,7 +526,14 @@ class RealDailyBacktestEngine:
                     trade_history.append(cast(BacktestTradeHistoryRow, td))
 
             # --- 2) End-of-day valuation at close ---
-            close_prices = {sym: self._bar_float(self._market_bar_for_date(data_by_symbol[sym], dt), "close") for sym in universe}
+            close_prices_raw = {sym: self._bar_float(self._market_bar_for_date(data_by_symbol[sym], dt), "close") for sym in universe}
+            close_prices, valuation_events = self._apply_delisting_valuation_policy(
+                venue=venue,
+                close_prices=close_prices_raw,
+                valuation_date=dt.date(),
+                policy=delisting_valuation_policy,
+            )
+            delisting_valuation_events.extend(valuation_events)
             value_dt = self._compute_portfolio_value_multi(venue=venue, close_prices=close_prices)
             if prev_value is not None and prev_value > 0.0:
                 daily_returns.append((value_dt / prev_value) - 1.0)
@@ -651,6 +673,9 @@ class RealDailyBacktestEngine:
             "strategy_name": self._strategy_name(strategy_instance),
             "engine_facts": {
                 "precompute": precompute_facts,
+                "adjustment": adjustment_facts,
+                "delisting": delisting_facts,
+                "delisting_valuation": self._build_delisting_valuation_facts(delisting_valuation_events),
             },
         }
 
@@ -1034,6 +1059,72 @@ class RealDailyBacktestEngine:
             total += qty * float(price)
         return float(total)
 
+    def _apply_delisting_valuation_policy(
+        self,
+        *,
+        venue: PaperTradingVenue,
+        close_prices: dict[str, float],
+        valuation_date: date,
+        policy: dict[str, DelistingValuationPolicyRow],
+    ) -> tuple[dict[str, float], list[dict[str, object]]]:
+        """Conservative valuation: explicitly delisted held shares are worth zero after delist_date.
+
+        This is valuation-only. It does not fabricate sell trades or mutate portfolio lots.
+        """
+        adjusted = dict(close_prices or {})
+        events: list[dict[str, object]] = []
+        if not policy:
+            return adjusted, events
+
+        for sym, row in policy.items():
+            delist_date = row["delist_date"]
+            if valuation_date < delist_date:
+                continue
+            qty = float(venue.portfolio.get_total_position(sym))
+            if qty <= 0.0:
+                continue
+            previous_price = float(adjusted.get(sym) or 0.0)
+            if previous_price <= 0.0:
+                continue
+            adjusted[sym] = 0.0
+            events.append(
+                {
+                    "date": valuation_date.isoformat(),
+                    "symbol": str(sym),
+                    "quantity": float(qty),
+                    "previous_close_price": float(previous_price),
+                    "valuation_price": 0.0,
+                    "impact_value": float(qty * previous_price),
+                    "delist_date": delist_date.isoformat(),
+                    "list_status": str(row.get("list_status") or ""),
+                    "method": "explicit_delist_date_zero_valuation",
+                    "facts_only": True,
+                }
+            )
+        return adjusted, events
+
+    @staticmethod
+    def _build_delisting_valuation_facts(events: list[dict[str, object]]) -> dict[str, object]:
+        affected_symbols = sorted({str(row.get("symbol") or "") for row in events if str(row.get("symbol") or "").strip()})
+        impact_total = 0.0
+        for row in events:
+            try:
+                raw_impact = row.get("impact_value")
+                if isinstance(raw_impact, (str, bytes, bytearray, int, float)):
+                    impact_total += float(raw_impact)
+            except (TypeError, ValueError, OverflowError):
+                continue
+        return {
+            "status": "applied" if events else "none",
+            "method": "explicit_delist_date_zero_valuation",
+            "event_count": int(len(events)),
+            "affected_count": int(len(affected_symbols)),
+            "affected_symbols_sample": affected_symbols[:10],
+            "impact_value_total": float(impact_total),
+            "events_sample": events[:10],
+            "facts_only": True,
+        }
+
     def _resolve_universe(self, config: EvaluationConfig) -> list[str]:
         for src in (
             getattr(config, "strategy_config", None),
@@ -1128,22 +1219,32 @@ class RealDailyBacktestEngine:
 
     def _apply_adj_factor(
         self, data_by_symbol: dict[str, pd.DataFrame]
-    ) -> dict[str, pd.DataFrame]:
+    ) -> tuple[dict[str, pd.DataFrame], dict[str, object]]:
         """Apply forward-adjustment (前复权) to OHLC prices using adj_factor.
 
         Formula: adj_price = price * (adj_factor / latest_adj_factor)
         Graceful: if adj_factor data is unavailable for a symbol, keep raw prices.
         """
         result: dict[str, pd.DataFrame] = {}
+        applied_symbols: list[str] = []
+        missing_symbols: list[str] = []
+        invalid_symbols: list[str] = []
         for sym, df in data_by_symbol.items():
             adj_df = self._load_adj_factor_for_symbol(sym)
             if adj_df is None or adj_df.empty or "adj_factor" not in adj_df.columns:
                 result[sym] = df
+                missing_symbols.append(str(sym))
                 continue
 
-            latest_factor = float(adj_df["adj_factor"].iloc[-1])
+            try:
+                latest_factor = float(adj_df["adj_factor"].iloc[-1])
+            except (TypeError, ValueError, OverflowError):
+                result[sym] = df
+                invalid_symbols.append(str(sym))
+                continue
             if latest_factor <= 0:
                 result[sym] = df
+                invalid_symbols.append(str(sym))
                 continue
 
             adjusted = df.copy()
@@ -1156,7 +1257,178 @@ class RealDailyBacktestEngine:
                     adjusted[col] = (adjusted[col] * ratio).round(4)
 
             result[sym] = adjusted
-        return result
+            applied_symbols.append(str(sym))
+        facts: dict[str, object] = {
+            "status": "ok" if not missing_symbols and not invalid_symbols else "partial",
+            "method": "adj_factor_forward_adjustment",
+            "applied_count": int(len(applied_symbols)),
+            "missing_count": int(len(missing_symbols)),
+            "invalid_count": int(len(invalid_symbols)),
+            "applied_symbols_sample": applied_symbols[:10],
+            "missing_symbols_sample": missing_symbols[:10],
+            "invalid_symbols_sample": invalid_symbols[:10],
+        }
+        return result, facts
+
+    @staticmethod
+    def _date_text_to_yyyymmdd(value: object) -> str:
+        raw = str(value or "").strip()
+        if len(raw) == 8 and raw.isdigit():
+            return raw
+        try:
+            dt = pd.to_datetime(raw, errors="coerce")
+        except (TypeError, ValueError, OverflowError):
+            return ""
+        if pd.isna(dt):
+            return ""
+        return pd.Timestamp(dt).strftime("%Y%m%d")
+
+    @staticmethod
+    def _parse_stock_basic_snapshot_yyyymmdd(path: Path) -> str:
+        name = path.name
+        if not name.startswith("stock_basic_") or not name.endswith(".csv"):
+            return ""
+        ymd = name[len("stock_basic_") : -len(".csv")][:8]
+        return ymd if len(ymd) == 8 and ymd.isdigit() else ""
+
+    @classmethod
+    def _load_stock_lifecycle_snapshot(
+        cls,
+        *,
+        as_of_yyyymmdd: str,
+    ) -> tuple[pd.DataFrame, dict[str, object]]:
+        basic_dir = PathManager().get_data_dir("raw") / "stock" / "basic"
+        diag: dict[str, object] = {
+            "status": "missing",
+            "dir": str(basic_dir).replace("\\", "/"),
+            "path": "",
+            "as_of_yyyymmdd": str(as_of_yyyymmdd or ""),
+        }
+        if not as_of_yyyymmdd or not basic_dir.exists():
+            return pd.DataFrame(), diag
+
+        candidates: list[tuple[str, Path]] = []
+        for path in basic_dir.glob("stock_basic_*.csv"):
+            ymd = cls._parse_stock_basic_snapshot_yyyymmdd(path)
+            if ymd and ymd <= as_of_yyyymmdd:
+                candidates.append((ymd, path))
+        if not candidates:
+            return pd.DataFrame(), diag
+
+        snapshot_yyyymmdd, path = sorted(candidates, key=lambda x: x[0])[-1]
+        try:
+            df = pd.read_csv(path)
+        except REAL_DAILY_BACKTEST_CSV_READ_EXCEPTIONS:
+            return pd.DataFrame(), diag
+
+        if df is None or df.empty:
+            return pd.DataFrame(), diag
+
+        diag.update(
+            {
+                "status": "ok",
+                "path": str(path).replace("\\", "/"),
+                "snapshot_yyyymmdd": str(snapshot_yyyymmdd),
+            }
+        )
+        return df, diag
+
+    @classmethod
+    def _build_delisting_facts(
+        cls,
+        *,
+        universe: list[str],
+        as_of_yyyymmdd: str,
+    ) -> dict[str, object]:
+        df, source = cls._load_stock_lifecycle_snapshot(as_of_yyyymmdd=as_of_yyyymmdd)
+        facts: dict[str, object] = {
+            "status": "missing",
+            "source": dict(source),
+            "affected_count": 0,
+            "affected_symbols_sample": [],
+            "unknown_count": int(len(universe)),
+            "unknown_symbols_sample": list(universe)[:10],
+        }
+        if df.empty:
+            return facts
+
+        symbol_col = "ts_code" if "ts_code" in df.columns else "symbol" if "symbol" in df.columns else ""
+        if not symbol_col:
+            facts["status"] = "missing_symbol_column"
+            return facts
+
+        rows: dict[str, dict[str, object]] = {}
+        for raw_row in df.to_dict(orient="records"):
+            row = {str(k): v for k, v in raw_row.items()}
+            sym = str(row.get(symbol_col) or "").strip()
+            if sym:
+                rows[sym] = row
+
+        affected: list[str] = []
+        unknown: list[str] = []
+        for sym in universe:
+            lifecycle_row = rows.get(str(sym))
+            if lifecycle_row is None:
+                unknown.append(str(sym))
+                continue
+
+            list_status = str(lifecycle_row.get("list_status") or "").strip().upper()
+            delist_raw = lifecycle_row.get("delist_date")
+            delist_text = str(delist_raw or "").strip().lower()
+            has_delist_date = delist_raw is not None and delist_text not in _EMPTY_TEXT_TOKENS
+            inactive = bool(list_status and list_status not in {"L"} and list_status.lower() not in _EMPTY_TEXT_TOKENS)
+            if inactive or has_delist_date:
+                affected.append(str(sym))
+
+        facts.update(
+            {
+                "status": "ok",
+                "affected_count": int(len(affected)),
+                "affected_symbols_sample": affected[:10],
+                "unknown_count": int(len(unknown)),
+                "unknown_symbols_sample": unknown[:10],
+            }
+        )
+        return facts
+
+    @classmethod
+    def _build_delisting_valuation_policy(
+        cls,
+        *,
+        universe: list[str],
+        as_of_yyyymmdd: str,
+    ) -> dict[str, DelistingValuationPolicyRow]:
+        df, _source = cls._load_stock_lifecycle_snapshot(as_of_yyyymmdd=as_of_yyyymmdd)
+        if df.empty:
+            return {}
+
+        symbol_col = "ts_code" if "ts_code" in df.columns else "symbol" if "symbol" in df.columns else ""
+        if not symbol_col:
+            return {}
+
+        allowed = {str(sym) for sym in universe}
+        out: dict[str, DelistingValuationPolicyRow] = {}
+        for raw_row in df.to_dict(orient="records"):
+            row = {str(k): v for k, v in raw_row.items()}
+            sym = str(row.get(symbol_col) or "").strip()
+            if sym not in allowed:
+                continue
+            delist_raw = row.get("delist_date")
+            delist_text = str(delist_raw or "").strip().lower()
+            if delist_raw is None or delist_text in _EMPTY_TEXT_TOKENS:
+                continue
+            ymd = cls._date_text_to_yyyymmdd(delist_raw)
+            if not ymd:
+                continue
+            try:
+                delist_date = date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
+            except ValueError:
+                continue
+            out[sym] = {
+                "delist_date": delist_date,
+                "list_status": str(row.get("list_status") or "").strip().upper(),
+            }
+        return out
 
 
 __all__ = ["RealDailyBacktestEngine", "BacktestRunPolicy"]

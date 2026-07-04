@@ -17,6 +17,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from zservices.trading.trading_plan_generation_shared import FORMAL_FINAL_PLAN_FILE
+
 
 class _FakeUnifiedDataManagerIndexMissing:
     def get_stock_data(
@@ -172,7 +174,7 @@ def test_missing_index_data_records_market_env_skipped(tmp_path, monkeypatch) ->
         prefer_governed_output=False,
     )
 
-    canonical = Path(out_dir) / "trading_plan_default.json"
+    canonical = Path(out_dir) / FORMAL_FINAL_PLAN_FILE
     governed = Path(out_dir) / "trading_plan_governed_final.json"
     legacy_governed = Path(out_dir) / "trading_plan_governed_default.json"
     assert canonical.exists()
@@ -234,7 +236,7 @@ def test_missing_offline_eval_report_is_observable(tmp_path, monkeypatch) -> Non
         prefer_governed_output=False,
     )
 
-    canonical = Path(out_dir) / "trading_plan_default.json"
+    canonical = Path(out_dir) / FORMAL_FINAL_PLAN_FILE
     assert canonical.exists()
     payload = json.loads(canonical.read_text(encoding="utf-8"))
     diag = payload.get("diagnostics") or {}

@@ -190,6 +190,8 @@
   - 基础数值 / 读取工具：
     - `_median`
     - `_try_float`
+    - `_dict_or_empty`
+    - `_list_or_empty`
     - `_clamp01`
     - `_load_json_dict`
     - 暂停原因：这些是仓位计算链共用基础函数；若迁移，必须先确认 monkeypatch/import surface 与异常降级语义不变。

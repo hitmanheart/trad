@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from zservices.training.rl_training_runtime_data import (
     _RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT,
@@ -19,6 +20,12 @@ from zservices.training.rl_training_runtime_data import (
     _prune_rl_training_prepared_cache_dir,
     _resolve_symbol_daily_dir,
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_prepared_cache_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT.clear()
+    monkeypatch.setenv("RL_TRAINING_PREPARED_CACHE_ROOT", str(tmp_path / "prepared_cache"))
 
 
 def _write_csv(path: Path, rows: list[dict]) -> None:

@@ -137,6 +137,35 @@ class TestStateManager:
             self.logger.debug("Failed to reset AppConfig: %s", e)
 
         try:
+            # Reset lazy unified config cache without loading config files.
+            import config.unified_config_v2 as unified_config
+
+            manager = unified_config.config_manager
+            manager._config = None
+            manager._config_data = None
+            manager._main_config_data = None
+            manager._main_config_path = None
+            manager._dirty_non_persistable_paths = set()
+            reset_list.append("UnifiedConfigV2")
+        except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
+            self.logger.debug("Failed to reset UnifiedConfigV2: %s", e)
+
+        try:
+            # Stop web performance background schedulers before resetting DI.
+            from zinfra.web_performance.optimization_engine.optimization_scheduler import (
+                shutdown_all_optimization_schedulers_for_tests,
+            )
+            from zinfra.web_performance.smart_refresh_engine.refresh_scheduler import (
+                shutdown_all_refresh_schedulers_for_tests,
+            )
+
+            shutdown_all_refresh_schedulers_for_tests()
+            shutdown_all_optimization_schedulers_for_tests()
+            reset_list.append("WebPerformanceSchedulers")
+        except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
+            self.logger.debug("Failed to reset WebPerformanceSchedulers: %s", e)
+
+        try:
             # Reset Container
             from zinfra.di.bootstrap import reset_container
 
@@ -149,8 +178,10 @@ class TestStateManager:
             # Reset UnifiedDataManagerFactory
             from zinfra.persistence.unified_data_manager_factory import (
                 get_unified_data_manager_factory,
+                reset_unified_data_manager_factory,
             )
 
+            reset_unified_data_manager_factory()
             factory = get_unified_data_manager_factory()
             if isinstance(factory, _ClearInstancesFactory):
                 factory.clear_instances()

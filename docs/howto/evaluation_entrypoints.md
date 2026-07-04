@@ -11,6 +11,7 @@
 ## 0. 评估口径总约束（先看）
 
 - **执行口径 SSOT**：T+1 开盘执行，参考 `backtest/engine/real_daily_backtest.py`
+  - 退市估值口径：若本地 `stock_basic` 生命周期快照存在明确 `delist_date`，且回测持仓在 `delist_date` 当日或之后仍未退出，`RealDailyBacktestEngine` 仅在收盘估值层按 0 计价并输出 `engine_facts.delisting_valuation`；不伪造卖出成交、不改写订单历史。无明确 `delist_date` 的非上市/异常状态只输出 facts/manual review，不自动归零。
 - **统一评估契约 SSOT**：`share/contracts/evaluation_contracts.py`
 - **统一评估器（训练域）**：`strategies/ai_traders/unified_training_evaluator.py`
 - **禁止静默降级**：缺依赖/缺数据必须显式失败或输出 facts-only diagnostics（见 `docs/architecture/PROJECT_CONTRACTS.md`）
@@ -117,7 +118,7 @@
     - 默认不覆盖 `trading_plan_offline_eval_last.json`；
     - 默认不伪造缺件；
     - `alignment_mode` 当前不要依赖隐含默认值理解业务语义：
-      - service `ProductionAlignedReplayRequest` 默认仍是 `historical-baseline`
+      - service `ProductionAlignedReplayRequest` 默认 `alignment_mode=historical-baseline`；普通历史证据回放可直接读取历史真实计划证据
       - CLI `tools/run_production_aligned_replay.py` 默认已显式收口到 `formal-current`
     - 当前执行纪律：
       - 普通历史证据回放，显式写 `alignment_mode=historical-baseline`

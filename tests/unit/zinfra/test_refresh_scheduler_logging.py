@@ -14,6 +14,7 @@ from typing import Literal, Protocol, cast
 import pytest
 
 from share.types import TaskStatus
+from zinfra.web_performance.smart_refresh_engine import refresh_scheduler as refresh_scheduler_module
 from zinfra.web_performance.smart_refresh_engine.refresh_scheduler import RefreshScheduler
 
 
@@ -56,10 +57,7 @@ def test_refresh_scheduler_logs_recoverable_loop_error(
     def _stop_after_error(_seconds: float) -> None:
         scheduler.is_running = False
 
-    monkeypatch.setattr(
-        "zinfra.web_performance.smart_refresh_engine.refresh_scheduler.time.sleep",
-        _stop_after_error,
-    )
+    monkeypatch.setattr(refresh_scheduler_module.time, "sleep", _stop_after_error)
 
     scheduler._scheduler_loop()
 

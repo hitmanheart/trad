@@ -93,22 +93,23 @@ class TestUnifiedDataManagerFactory(unittest.TestCase):
 
         def create_instance():
             factory = UnifiedDataManagerFactory()
-            with patch('zinfra.persistence.unified_data_manager.UnifiedDataManager') as mock_class:
-                mock_instance = MagicMock()
-                mock_class.return_value = mock_instance
-                instance = factory.get_instance()
-                instances.append(instance)
+            instance = factory.get_instance()
+            instances.append(instance)
 
-        # Create multiple threads to get instances simultaneously
-        threads = []
-        for _ in range(10):
-            thread = threading.Thread(target=create_instance)
-            threads.append(thread)
-            thread.start()
+        with patch('zinfra.persistence.unified_data_manager.UnifiedDataManager') as mock_class:
+            mock_instance = MagicMock()
+            mock_class.return_value = mock_instance
 
-        # Wait for all threads to complete
-        for thread in threads:
-            thread.join()
+            # Create multiple threads to get instances simultaneously.
+            threads = []
+            for _ in range(10):
+                thread = threading.Thread(target=create_instance)
+                threads.append(thread)
+                thread.start()
+
+            # Wait for all threads to complete
+            for thread in threads:
+                thread.join()
 
         # Verify all instances are the same (in singleton mode)
         if instances:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import cast
 
 import pandas as pd
 import pytest
@@ -128,6 +129,13 @@ def _final_portfolio_value(out: dict[str, object]) -> float:
     last = hist[-1]
     assert isinstance(last, dict)
     return float(last.get("portfolio_value") or 0.0)
+
+
+def _float_field(row: dict[str, object], key: str) -> float:
+    value = row.get(key)
+    if isinstance(value, (str, bytes, bytearray, int, float)):
+        return float(value)
+    return 0.0
 
 
 def test_real_daily_backtest_updates_portfolio_positions_and_daily_returns() -> None:
@@ -360,3 +368,162 @@ def test_real_daily_backtest_allows_multi_asset_market_data_min_bars_override(
     portfolio_history = out.get("portfolio_history")
     assert isinstance(portfolio_history, list)
     assert len(portfolio_history) == 2
+
+
+def test_real_daily_backtest_adj_factor_prevents_split_drop_fact(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = RealDailyBacktestEngine()
+    raw = pd.DataFrame(
+        {
+            "open": [100.0, 50.0],
+            "high": [100.0, 50.0],
+            "low": [100.0, 50.0],
+            "close": [100.0, 50.0],
+            "volume": [1000.0, 1000.0],
+        },
+        index=pd.to_datetime(["2024-01-02", "2024-01-03"]),
+    )
+    adj = pd.DataFrame(
+        {"adj_factor": [1.0, 2.0]},
+        index=pd.to_datetime(["2024-01-02", "2024-01-03"]),
+    )
+
+    def _fake_load_adj_factor(_symbol: str) -> pd.DataFrame:
+        return adj
+
+    monkeypatch.setattr(
+        RealDailyBacktestEngine,
+        "_load_adj_factor_for_symbol",
+        staticmethod(_fake_load_adj_factor),
+    )
+    out, facts = engine._apply_adj_factor({"000001.SZ": raw})
+
+    adjusted = out["000001.SZ"]
+    close_day1 = adjusted.loc[pd.Timestamp("2024-01-02"), "close"]
+    close_day2 = adjusted.loc[pd.Timestamp("2024-01-03"), "close"]
+    assert float(cast(float, close_day1)) == 50.0
+    assert float(cast(float, close_day2)) == 50.0
+    assert facts["status"] == "ok"
+    assert facts["applied_count"] == 1
+    assert facts["missing_count"] == 0
+
+
+def test_real_daily_backtest_adj_factor_missing_is_observable(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = RealDailyBacktestEngine()
+    raw = _make_market_data().set_index("date")
+
+    def _fake_load_adj_factor(_symbol: str) -> pd.DataFrame | None:
+        return None
+
+    monkeypatch.setattr(
+        RealDailyBacktestEngine,
+        "_load_adj_factor_for_symbol",
+        staticmethod(_fake_load_adj_factor),
+    )
+    out, facts = engine._apply_adj_factor({"000001.SZ": raw})
+
+    assert out["000001.SZ"].equals(raw)
+    assert facts["status"] == "partial"
+    assert facts["applied_count"] == 0
+    assert facts["missing_count"] == 1
+    assert facts["missing_symbols_sample"] == ["000001.SZ"]
+
+
+def test_real_daily_backtest_delisting_facts_surface_inactive_symbol(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lifecycle = pd.DataFrame(
+        [
+            {"ts_code": "000001.SZ", "list_status": "L", "delist_date": None},
+            {"ts_code": "000002.SZ", "list_status": "D", "delist_date": "20240103"},
+        ]
+    )
+
+    monkeypatch.setattr(
+        RealDailyBacktestEngine,
+        "_load_stock_lifecycle_snapshot",
+        classmethod(
+            lambda cls, *, as_of_yyyymmdd: (
+                lifecycle,
+                {
+                    "status": "ok",
+                    "path": "trad_data/unified/raw/stock/basic/stock_basic_20240103.csv",
+                    "as_of_yyyymmdd": as_of_yyyymmdd,
+                },
+            )
+        ),
+    )
+
+    facts = RealDailyBacktestEngine._build_delisting_facts(
+        universe=["000001.SZ", "000002.SZ", "000003.SZ"],
+        as_of_yyyymmdd="20240103",
+    )
+
+    assert facts["status"] == "ok"
+    assert facts["affected_count"] == 1
+    assert facts["affected_symbols_sample"] == ["000002.SZ"]
+    assert facts["unknown_count"] == 1
+    assert facts["unknown_symbols_sample"] == ["000003.SZ"]
+
+
+def test_real_daily_backtest_zero_values_explicitly_delisted_holding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = RealDailyBacktestEngine()
+    symbol = "000001.SZ"
+    lifecycle = pd.DataFrame(
+        [
+            {"ts_code": symbol, "list_status": "D", "delist_date": "20240103"},
+        ]
+    )
+    monkeypatch.setattr(
+        RealDailyBacktestEngine,
+        "_load_stock_lifecycle_snapshot",
+        classmethod(
+            lambda cls, *, as_of_yyyymmdd: (
+                lifecycle,
+                {
+                    "status": "ok",
+                    "path": "trad_data/unified/raw/stock/basic/stock_basic_20240104.csv",
+                    "as_of_yyyymmdd": as_of_yyyymmdd,
+                },
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        RealDailyBacktestEngine,
+        "_load_adj_factor_for_symbol",
+        staticmethod(lambda _symbol: None),
+    )
+    cfg = EvaluationConfig(
+        evaluator_type=EvaluatorType.BACKTEST,
+        evaluation_mode=EvaluationMode.BACKTEST,
+        symbol=symbol,
+        initial_capital=100000.0,
+        commission=0.0,
+        slippage=0.0,
+        evaluator_specific_config={
+            "initial_account_snapshot": {
+                "as_of_date": "2024-01-02",
+                "cash": 0.0,
+                "current_portfolio_value": 10000.0,
+                "positions": {symbol: {"shares": 1000.0, "cost_price": 10.0}},
+            }
+        },
+    )
+
+    out = engine.run_backtest(cfg, strategy_instance=_BuyAndHoldStrategy(symbol=symbol), market_data=_make_market_data())
+
+    portfolio_history = out.get("portfolio_history")
+    assert isinstance(portfolio_history, list)
+    assert _float_field(cast(dict[str, object], portfolio_history[0]), "portfolio_value") > 0.0
+    assert _float_field(cast(dict[str, object], portfolio_history[1]), "portfolio_value") == 0.0
+    trade_history = out.get("trade_history")
+    assert isinstance(trade_history, list)
+    assert trade_history == []
+    facts = out.get("engine_facts")
+    assert isinstance(facts, dict)
+    valuation = facts.get("delisting_valuation")
+    assert isinstance(valuation, dict)
+    assert valuation["status"] == "applied"
+    assert valuation["affected_symbols_sample"] == [symbol]
+    assert float(valuation["impact_value_total"]) > 0.0

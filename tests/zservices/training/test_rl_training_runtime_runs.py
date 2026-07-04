@@ -76,8 +76,9 @@ def _fake_model_store() -> ModelArtifactStore:
 
 
 @pytest.fixture(autouse=True)
-def _fast_training_runtime(monkeypatch) -> None:
+def _fast_training_runtime(monkeypatch, tmp_path: Path) -> None:
     _install_fast_training_stub(monkeypatch)
+    monkeypatch.setenv("RL_TRAINING_PREPARED_CACHE_ROOT", str(tmp_path / "rl_training_prepared_cache"))
 
 
 globals().update(
@@ -774,6 +775,20 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         "zservices.training.rl_training_runtime._evaluate_promotion_decision",
+        lambda **_kwargs: {
+            "decision": "promote_initial_incumbent",
+            "promoted": True,
+            "reason": "forced_promote_for_registry_write_test",
+            "decision_reasons": ["forced_promote_for_registry_write_test"],
+            "challenger_artifact_id": "forced",
+            "challenger_compare_summary": {},
+            "challenger_compare_score": 0.0,
+            "compare_score_formula": {},
+            "rollback_ready": True,
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers._evaluate_promotion_decision",
         lambda **_kwargs: {
             "decision": "promote_initial_incumbent",
             "promoted": True,
@@ -2535,6 +2550,14 @@ def test_rl_training_runtime_prefers_explicit_compare_baseline_even_without_base
 def test_rl_training_runtime_prioritizes_trader_candidate_order_for_stage2(tmp_path: Path, monkeypatch) -> None:
     symbols = ["000001.SZ", "000002.SZ", "000003.SZ", "000004.SZ"]
     candidate_symbols = ["000004.SZ", "000003.SZ", "000002.SZ", "000001.SZ"]
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._load_universe_symbols_from_stock_pool",
+        lambda: list(symbols),
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
+        lambda: list(symbols),
+    )
     _data_root, runtime_dir, _symbols, res = _run_training_fixture(
         tmp_path,
         symbols=symbols,
@@ -2549,15 +2572,6 @@ def test_rl_training_runtime_prioritizes_trader_candidate_order_for_stage2(tmp_p
             "fine_selection_min_ordered_count": 2,
             "fine_selection_backfill_shuffle": True,
         },
-    )
-
-    monkeypatch.setattr(
-        "zservices.training.rl_training_runtime._load_universe_symbols_from_stock_pool",
-        lambda: list(symbols),
-    )
-    monkeypatch.setattr(
-        "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
-        lambda: list(symbols),
     )
 
     assert res.get("success") is True
@@ -2863,7 +2877,25 @@ def test_rl_training_runtime_marks_action_diagnostics_degraded_when_action_space
         _patched_action_space_identity,
     )
     monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers._build_action_space_identity",
+        _patched_action_space_identity,
+    )
+    monkeypatch.setattr(
         "zservices.training.rl_training_runtime._evaluate_promotion_decision",
+        lambda **_kwargs: {
+            "decision": "promote_initial_incumbent",
+            "promoted": True,
+            "reason": "forced_promote_for_registry_gate_test",
+            "decision_reasons": ["forced_promote_for_registry_gate_test"],
+            "challenger_artifact_id": "forced",
+            "challenger_compare_summary": {},
+            "challenger_compare_score": 0.0,
+            "compare_score_formula": {},
+            "rollback_ready": True,
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers._evaluate_promotion_decision",
         lambda **_kwargs: {
             "decision": "promote_initial_incumbent",
             "promoted": True,

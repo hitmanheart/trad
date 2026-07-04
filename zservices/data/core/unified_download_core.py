@@ -277,14 +277,18 @@ class UnifiedDataDownloadCore(UnifiedManager):
         *,
         force: bool = False,
     ) -> DownloadResult:
-        """下载 global_versioned 类型数据（例如 stock_basic）。
+        """下载 global_versioned 类型数据（例如 stock_basic / macro）。
 
         说明：
         - global_versioned 不依赖 symbols；每次下载生成一个带版本日期的文件。
         - 为保持既有行为：force 参数目前仅用于 `跳过/不跳过` 的语义，不覆盖旧版本文件。
+        - DataType.MACRO 复用该入口，但写入自然年分区文件，不生成运行日版本快照。
         """
         start_time = datetime.now()
         try:
+            if data_type == DataType.MACRO:
+                return self._download_macro_yearly(force=force, start_time=start_time)
+
             # 以 `今日版本` 作为写入目标是否存在的判断依据
             rel_path = self._get_global_versioned_rel_path(data_type=data_type)
             full_path = self.data_root / rel_path
@@ -383,6 +387,114 @@ class UnifiedDataDownloadCore(UnifiedManager):
             return DownloadResult(
                 status=DownloadStatus.FAILED,
                 data_type=data_type.value,
+                total_symbols=1,
+                completed_symbols=0,
+                duration_seconds=(datetime.now() - start_time).total_seconds(),
+                error_message=str(e),
+            )
+
+    def _download_macro_yearly(
+        self,
+        *,
+        force: bool,
+        start_time: datetime,
+    ) -> DownloadResult:
+        """下载 macro_v2 并按自然年分区写入。
+
+        宏观数据是历史事实表，不使用运行日版本快照；仍复用
+        `download_global_versioned(DataType.MACRO)` 入口以保持 UI/调度链路稳定。
+        """
+        try:
+            refresh_mode = "force" if force else "refresh"
+            df = self.tushare_handler.download(data_type=DataType.MACRO)
+            if df is None or getattr(df, "empty", True):
+                return DownloadResult(
+                    status=DownloadStatus.FAILED,
+                    data_type=DataType.MACRO.value,
+                    total_symbols=1,
+                    completed_symbols=0,
+                    duration_seconds=(datetime.now() - start_time).total_seconds(),
+                    error_message="empty provider result for macro yearly",
+                )
+            if "period" not in df.columns:
+                return DownloadResult(
+                    status=DownloadStatus.FAILED,
+                    data_type=DataType.MACRO.value,
+                    total_symbols=1,
+                    completed_symbols=0,
+                    duration_seconds=(datetime.now() - start_time).total_seconds(),
+                    error_message="macro yearly missing required column: period",
+                )
+
+            out = df.copy()
+            out["_year"] = out["period"].astype(str).str.slice(0, 4)
+            out = out[out["_year"].str.fullmatch(r"\d{4}", na=False)].copy()
+            if out.empty:
+                return DownloadResult(
+                    status=DownloadStatus.FAILED,
+                    data_type=DataType.MACRO.value,
+                    total_symbols=1,
+                    completed_symbols=0,
+                    duration_seconds=(datetime.now() - start_time).total_seconds(),
+                    error_message="macro yearly no valid period year",
+                )
+
+            yearly_dir = self.data_root / "macro" / "yearly"
+            self._ensure_target_parent_writable(
+                full_path=yearly_dir / "write_guard.tmp",
+                data_type=DataType.MACRO,
+            )
+            yearly_dir.mkdir(parents=True, exist_ok=True)
+
+            written: list[dict[str, object]] = []
+            for year, group in out.groupby("_year", sort=True):
+                rel_path = f"macro/yearly/{year}_macro.csv"
+                full_path = self.data_root / rel_path
+
+                clean = group.drop(columns=["_year"]).sort_values(
+                    by=["period", "frequency", "api_name", "indicator_name"],
+                    kind="mergesort",
+                )
+                clean.to_csv(full_path, index=False, encoding="utf-8")
+                file_size_kb = round(full_path.stat().st_size / 1024.0, 2)
+                self.metadata_manager.update_metadata(
+                    data_type=DataType.MACRO,
+                    key=str(year),
+                    file_path=rel_path,
+                    start_date=f"{year}0101",
+                    end_date=f"{year}1231",
+                    record_count=int(len(clean)),
+                    file_size_kb=file_size_kb,
+                    downloaded=True,
+                )
+                written.append(
+                    {
+                        "year": str(year),
+                        "relative_path": rel_path,
+                        "file_path": str(full_path),
+                        "record_count": int(len(clean)),
+                        "file_size_kb": file_size_kb,
+                    }
+                )
+
+            self.metadata_manager.save(DataType.MACRO)
+            return DownloadResult(
+                status=DownloadStatus.COMPLETED,
+                data_type=DataType.MACRO.value,
+                total_symbols=1,
+                completed_symbols=1,
+                duration_seconds=(datetime.now() - start_time).total_seconds(),
+                metadata={
+                    "storage_layout": "macro_yearly",
+                    "refresh_mode": refresh_mode,
+                    "written_files": written,
+                    "record_count": int(sum(int(item.get("record_count") or 0) for item in written)),
+                },
+            )
+        except DOWNLOAD_RESULT_REPORT_EXCEPTIONS as e:
+            return DownloadResult(
+                status=DownloadStatus.FAILED,
+                data_type=DataType.MACRO.value,
                 total_symbols=1,
                 completed_symbols=0,
                 duration_seconds=(datetime.now() - start_time).total_seconds(),
@@ -1462,8 +1574,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
     def _get_global_versioned_rel_path(self, *, data_type: DataType) -> str:
         version = datetime.now().strftime("%Y%m%d")
         if data_type == DataType.MACRO:
-            # Historical SSOT: macro snapshots are stored as
-            # trad_data/unified/raw/macro/{YYYYMMDD}_macro.csv
+            # Legacy helper retained for old path resolution callers; macro_v2 writes through
+            # _download_macro_yearly() to trad_data/unified/raw/macro/yearly/{YYYY}_macro.csv.
             return f"macro/{version}_macro.csv"
 
         # SSOT: for all other global_versioned types, use unified_storage_layout subdir.

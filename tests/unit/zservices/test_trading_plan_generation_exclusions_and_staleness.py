@@ -102,7 +102,7 @@ def test_excluded_symbols_are_filtered_out_before_team_plan_generation(tmp_path,
         prefer_governed_output=False,
     )
 
-    payload = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
+    payload = json.loads(Path(m.plan_path_for(str(out_dir), None)).read_text(encoding="utf-8"))
     # Prefer asserting on signals (SSOT for replay); orders may be empty in unit tests
     # due to missing local pricing snapshots.
     signals = payload.get("signals") or []
@@ -201,7 +201,7 @@ def test_stale_offline_eval_report_is_ignored_by_weight_loader(tmp_path, monkeyp
         prefer_governed_output=False,
     )
 
-    payload = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
+    payload = json.loads(Path(m.plan_path_for(str(out_dir), None)).read_text(encoding="utf-8"))
     aw = (payload.get("diagnostics") or {}).get("arbitration_weights") or {}
     assert aw.get("enabled") is True
     assert str(aw.get("reason") or "") == "offline_eval_stale"
@@ -303,7 +303,7 @@ def test_offline_eval_future_window_end_is_rejected_for_historical_as_of(tmp_pat
         prefer_governed_output=False,
     )
 
-    payload = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
+    payload = json.loads(Path(m.plan_path_for(str(out_dir), None)).read_text(encoding="utf-8"))
     aw = (payload.get("diagnostics") or {}).get("arbitration_weights") or {}
     assert aw.get("enabled") is True
     assert str(aw.get("reason") or "") == "offline_eval_future_window_end"

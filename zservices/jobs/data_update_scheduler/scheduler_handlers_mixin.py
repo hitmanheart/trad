@@ -550,8 +550,8 @@ class DataUpdateSchedulerHandlersMixin:
                         "total_days": result.get("total_days"),
                         "success_days": result.get("success_days"),
                         "failed_days": result.get("failed_days"),
-                        # global_versioned（例如 stock_basic/macro）只会下载一次，
-                        # 但属于关键 SSOT 能力；把结果显式挂在任务 metadata 便于 UI 展示。
+                        # global_versioned（例如 stock_basic/macro）只会触发一次；
+                        # macro 复用该入口但落盘为年度分区。把结果显式挂在任务 metadata 便于 UI 展示。
                         "global_results": result.get("global_results"),
                         "trace_id": trace_id,
                     }
@@ -732,7 +732,7 @@ class DataUpdateSchedulerHandlersMixin:
                                 "success": ok == len(days),
                                 "success_days": ok,
                                 "total_days": len(days),
-                                "results": weekly_results,
+                                "results": results,
                                 "reason": "two_consecutive_incomplete_trading_days",
                             }
                         )

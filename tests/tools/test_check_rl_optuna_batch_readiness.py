@@ -94,7 +94,7 @@ def test_build_rl_optuna_batch_readiness_marks_not_ready_for_alignment_and_busy_
     out = m.build_rl_optuna_batch_readiness(repo_root=repo_root, runtime_root=runtime_root)
 
     assert out["status"] == "not_ready"
-    assert "scheduler_iofast_busy_with_conflicting_tasks" in out["blockers"]
+    assert "training_container_busy_with_conflicting_tasks" in out["blockers"]
     assert any("rl_optuna_alignment_not_ready:stable" in item for item in out["blockers"])
     assert any(
         "root_cause_hints=training_manifest_enables_distribution_risk_candidate_features_but_current_registry_incumbent_does_not"
@@ -355,3 +355,61 @@ def test_scan_scheduler_iofast_conflicts_falls_back_to_runtime_when_docker_unava
     assert any("runtime_progress:rl_optuna_batch:optuna_batch_running_demo:status=running" == item for item in out["conflicting_processes"])
     assert any("runtime_active_training:rl_manual_compat_training:demo_task" == item for item in out["conflicting_processes"])
     assert any("runtime_replay:production_aligned_replay:demo_compare:status=running" == item for item in out["conflicting_processes"])
+
+
+def test_scan_scheduler_iofast_conflicts_runtime_fallback_reads_local_proc(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    (repo_root / "runtime_data" / "tmp").mkdir(parents=True, exist_ok=True)
+
+    def _raise_docker_missing(*args, **kwargs):
+        del args, kwargs
+        raise FileNotFoundError("docker")
+
+    monkeypatch.setattr(m.subprocess, "run", _raise_docker_missing)
+    monkeypatch.setattr(m, "build_rl_optuna_batch_progress", lambda **kwargs: {"status": "completed"})
+    monkeypatch.setattr(m, "list_active_training_tasks", lambda **kwargs: [])
+    monkeypatch.setattr(
+        m,
+        "_scan_local_proc_conflicts",
+        lambda: ["local_proc:python tools/run_optuna_research_once.py --trader-type trend"],
+    )
+
+    out = m._scan_scheduler_iofast_conflicts(repo_root)
+
+    assert out["status"] == "busy"
+    assert out["scan_mode"] == "runtime_fallback"
+    assert any("local_proc:python tools/run_optuna_research_once.py" in item for item in out["conflicting_processes"])
+
+
+def test_scan_training_container_conflicts_includes_app_container(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    calls: list[str] = []
+
+    class _Proc:
+        def __init__(self, *, stdout: str, returncode: int = 0, stderr: str = "") -> None:
+            self.stdout = stdout
+            self.returncode = returncode
+            self.stderr = stderr
+
+    def _fake_run(args, **kwargs):
+        del kwargs
+        container = str(args[4])
+        calls.append(container)
+        if container == "app":
+            return _Proc(stdout="python tools/run_optuna_research_once.py --trader-type trend\n")
+        return _Proc(stdout="sleep infinity\n")
+
+    monkeypatch.setattr(m.subprocess, "run", _fake_run)
+
+    out = m._scan_scheduler_iofast_conflicts(repo_root)
+
+    assert calls == ["scheduler_iofast", "app"]
+    assert out["status"] == "busy"
+    assert any("app:python tools/run_optuna_research_once.py" in item for item in out["conflicting_processes"])
+    assert len(out["containers"]) == 2
