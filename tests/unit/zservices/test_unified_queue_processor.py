@@ -47,6 +47,47 @@ def test_write_wal_entry_logs_error_when_write_fails(
     assert "WAL write failed: disk full" in caplog.text
 
 
+def test_write_wal_entry_persists_typed_json_line(tmp_path: Path) -> None:
+    wal_path = tmp_path / "metadata_update.wal"
+    processor = UnifiedQueueProcessor(
+        event_queue=EventQueue(),
+        wal_file_path=wal_path.as_posix(),
+    )
+
+    processor._write_wal_entry(  # noqa: SLF001
+        {
+            "timestamp": "2026-07-06T14:35:00",
+            "batch_id": "batch_2",
+            "tasks": [
+                {
+                    "file_path": "runtime_data/foo.json",
+                    "event_type": EventType.DATA_SAVE.value,
+                    "fingerprint": "fp",
+                    "data_type": "stock_data",
+                    "metadata": {"source": "test"},
+                }
+            ],
+        }
+    )
+
+    rows = [json.loads(line) for line in wal_path.read_text(encoding="utf-8").splitlines()]
+    assert rows == [
+        {
+            "timestamp": "2026-07-06T14:35:00",
+            "batch_id": "batch_2",
+            "tasks": [
+                {
+                    "file_path": "runtime_data/foo.json",
+                    "event_type": EventType.DATA_SAVE.value,
+                    "fingerprint": "fp",
+                    "data_type": "stock_data",
+                    "metadata": {"source": "test"},
+                }
+            ],
+        }
+    ]
+
+
 def test_recover_from_wal_logs_recovery_completion(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
@@ -91,6 +132,27 @@ def test_recover_from_wal_logs_recovery_completion(
     assert wal_path.read_text(encoding="utf-8") == ""
     assert "Recovered WAL entry: batch_1 (1 events)" in caplog.text
     assert "WAL recovery completed, recovered 1 batches" in caplog.text
+
+
+def test_recover_from_wal_skips_unknown_event_type(tmp_path: Path) -> None:
+    wal_path = tmp_path / "metadata_update.wal"
+    wal_path.write_text(
+        json.dumps(
+            {
+                "batch_id": "batch_bad",
+                "tasks": [{"file_path": "runtime_data/foo.json", "event_type": "UNKNOWN"}],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    processor = UnifiedQueueProcessor(
+        event_queue=EventQueue(),
+        wal_file_path=wal_path.as_posix(),
+    )
+
+    assert processor._recover_from_wal() == 0  # noqa: SLF001
 
 
 def test_queue_processor_lifecycle_methods_use_none_return_contract(
