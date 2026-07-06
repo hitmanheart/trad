@@ -6,12 +6,12 @@
 
 from __future__ import annotations
 
-import sys
 import types
 from typing import Any, cast
 
 import pandas as pd
 import pytest
+import tushare as ts
 
 from trad_data.sources.tushare.tushare_config import TushareConfig
 from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
@@ -82,7 +82,8 @@ def test_trading_calendar_service_init_tushare_reads_secret_provider(monkeypatch
         set_token=lambda token: captured.setdefault("token", token),
         pro_api=lambda: captured.setdefault("client", _FakeTushareClient()),
     )
-    monkeypatch.setitem(sys.modules, "tushare", fake_tushare)
+    monkeypatch.setattr(ts, "set_token", fake_tushare.set_token)
+    monkeypatch.setattr(ts, "pro_api", fake_tushare.pro_api)
 
     svc = cast(Any, TradingCalendarService)()
     days = svc.get_from_tushare("2025-01-02", "2025-01-03")

@@ -460,8 +460,6 @@ class TestEnhancedRewardMechanism:
         assert "total_reward" in breakdown
         assert calculation_time < 5.0  # Should be done in less than 5 seconds
 
-        print(f"Performance test completed in {calculation_time:.2f} seconds")
-
     def test_mechanism_thread_safety(self, mechanism, sample_data):
         """Test mechanism thread safety"""
         import concurrent.futures

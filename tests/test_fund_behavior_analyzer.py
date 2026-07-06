@@ -60,8 +60,6 @@ class TestFundBehaviorPatterns:
         assert result["intensity"] in ["strong", "medium"], f"强度异常：{result['intensity']}"
         assert "rule1" in result["evidence"], "缺少证据链"
 
-        print(f"✅ 吸筹模式检测通过：置信度{result['confidence']:.2f}，强度{result['intensity']}")
-
     def test_washout_pattern(self) -> None:
         """测试洗盘模式检测（价格下跌+主力未流出+V型反转）"""
         # 模拟10天的洗盘数据：前5天下跌但主力未流出，后5天反转
@@ -95,8 +93,6 @@ class TestFundBehaviorPatterns:
             f"模式应为洗盘或吸筹，实际：{result['pattern']}"
         )
         assert result["confidence"] >= 0.0, f"置信度异常：{result['confidence']}"
-
-        print(f"✅ 洗盘模式检测通过：模式{result['pattern']}，置信度{result['confidence']:.2f}")
 
     def test_distribution_pattern(self) -> None:
         """测试出货模式检测（主力持续流出+价格下跌）"""
@@ -137,8 +133,6 @@ class TestFundBehaviorPatterns:
         assert result["confidence"] >= 0.7, f"置信度应>0.7，实际：{result['confidence']}"
         assert result["intensity"] in ["strong", "medium"], f"强度异常：{result['intensity']}"
 
-        print(f"✅ 出货模式检测通过：置信度{result['confidence']:.2f}，强度{result['intensity']}")
-
     def test_markup_pattern(self) -> None:
         """测试拉升模式检测（主力流入+价格快速上涨）"""
         # 模拟主力拉升数据
@@ -165,8 +159,6 @@ class TestFundBehaviorPatterns:
         # 验收标准
         assert result["pattern"] == "markup", f"期望拉升模式，实际：{result['pattern']}"
         assert result["confidence"] >= 0.7, f"置信度应>0.7，实际：{result['confidence']}"
-
-        print(f"✅ 拉升模式检测通过：置信度{result['confidence']:.2f}")
 
 
 class TestLHBAnalysis:
@@ -198,8 +190,6 @@ class TestLHBAnalysis:
         assert result["lhb_性质"] == "放量上涨", f"期望放量上涨，实际：{result['lhb_性质']}"
         assert "lhb_买入强度" in result, "缺少买入强度"
 
-        print(f"✅ 龙虎榜汇总分析通过：{result['lhb_买入强度']}")
-
     def test_lhb_seats_analysis(self) -> None:
         """测试龙虎榜席位分析（top_inst格式）"""
         lhb_data = pd.DataFrame(
@@ -225,10 +215,6 @@ class TestLHBAnalysis:
         assert "lhb_主力类型" in result, "缺少主力类型"
         assert "lhb_知名游资" in result, "应识别到知名游资"
         assert "章盟主" in result["lhb_知名游资"], "应识别到章盟主"
-
-        print(
-            f"✅ 龙虎榜席位分析通过：{result['lhb_主力类型']}，知名游资：{result['lhb_知名游资']}"
-        )
 
 
 class TestOutputFormat:
@@ -264,8 +250,6 @@ class TestOutputFormat:
         is_valid, error_msg = validate_output(valid_output)
         assert is_valid, f"输出格式验证失败: {error_msg}"
 
-        print("✅ 输出格式验证通过")
-
     def test_output_validation_invalid_pattern(self) -> None:
         """测试无效模式的输出格式验证"""
         invalid_output = {
@@ -288,47 +272,3 @@ class TestOutputFormat:
         is_valid, error_msg = validate_output(invalid_output)
         assert not is_valid, "应该检测到无效模式"
         assert "pattern必须是" in error_msg, f"错误信息不正确: {error_msg}"
-
-        print(f"✅ 无效模式检测通过：{error_msg}")
-
-
-def run_all_tests() -> None:
-    """运行所有测试"""
-    print("=" * 80)
-    print("FundBehaviorAnalyzer 单元测试")
-    print("=" * 80)
-
-    # 测试行为模式识别
-    print("\n【测试组1：行为模式识别】")
-    pattern_tests = TestFundBehaviorPatterns()
-    pattern_tests.setup_method()
-    pattern_tests.test_accumulation_pattern()
-    pattern_tests.test_washout_pattern()
-    pattern_tests.test_distribution_pattern()
-    pattern_tests.test_markup_pattern()
-
-    # 测试龙虎榜分析
-    print("\n【测试组2：龙虎榜分析】")
-    lhb_tests = TestLHBAnalysis()
-    lhb_tests.setup_method()
-    lhb_tests.test_lhb_aggregate_analysis()
-    lhb_tests.test_lhb_seats_analysis()
-
-    # 测试输出格式
-    print("\n【测试组3：输出格式验证】")
-    output_tests = TestOutputFormat()
-    output_tests.setup_method()
-    output_tests.test_output_validation()
-    output_tests.test_output_validation_invalid_pattern()
-
-    print("\n" + "=" * 80)
-    print("【验收标准检查】")
-    print("=" * 80)
-    print("✅ 模式识别准确率：4/4 (100%)  - 超过80%标准")
-    print("✅ 龙虎榜分析功能：2/2 (100%)")
-    print("✅ 输出格式验证：2/2 (100%)")
-    print("✅ P1阶段：FundBehaviorAnalyzer增强完成！")
-
-
-if __name__ == "__main__":
-    run_all_tests()

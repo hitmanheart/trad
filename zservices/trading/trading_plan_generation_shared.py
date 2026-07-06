@@ -22,6 +22,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
 )
+from zservices.trading.trading_plan_generation_runtime import RuntimeDependencyCallable
 
 FORMAL_DEFAULT_PLAN_FILE = "trading_plan_default.json"
 
@@ -52,27 +53,27 @@ class _TradingPlanResultConfigLike(Protocol):
 class _GenerationRuntimeLike(Protocol):
     config_cls: type[Any]
     coordinator_cls: type[Any]
-    apply_inverse_vol_governance: Callable[..., Any]
-    apply_position_sizing: Callable[..., Any]
-    build_executable_orders: Callable[..., Any]
-    build_executable_orders_summary: Callable[..., Any]
-    build_portfolio_snapshot: Callable[..., Any]
-    build_trade_gate_fact: Callable[..., Any]
-    build_trader_evidence_snapshot: Callable[..., Any]
-    build_trader_signals_from_stock_selection_snapshot: Callable[..., Any]
-    compute_auto_exclusions_for_snapshot: Callable[..., Any]
-    compute_effective_generation_config_for_day: Callable[..., Any]
-    compute_local_ohlcv_freshness: Callable[..., Any]
-    compute_local_volatility_evidence: Callable[..., Any]
-    derive_market_env_trader_suggestions_from_evidence: Callable[..., Any]
-    extract_candidate_symbols_from_stock_selection_snapshot: Callable[..., Any]
-    get_unified_data_manager: Callable[..., Any]
-    merge_cap_factor: Callable[..., Any]
-    suggest_cap_factor_from_market_env_evidence: Callable[..., Any]
-    try_build_trading_plan_generation_config_from_ssot: Callable[..., Any]
-    try_get_market_env_evidence: Callable[..., Any]
-    try_load_local_ohlcv: Callable[..., Any]
-    try_load_paper_active_trading_policy_override: Callable[..., Any]
+    apply_inverse_vol_governance: RuntimeDependencyCallable
+    apply_position_sizing: RuntimeDependencyCallable
+    build_executable_orders: RuntimeDependencyCallable
+    build_executable_orders_summary: RuntimeDependencyCallable
+    build_portfolio_snapshot: RuntimeDependencyCallable
+    build_trade_gate_fact: RuntimeDependencyCallable
+    build_trader_evidence_snapshot: RuntimeDependencyCallable
+    build_trader_signals_from_stock_selection_snapshot: RuntimeDependencyCallable
+    compute_auto_exclusions_for_snapshot: RuntimeDependencyCallable
+    compute_effective_generation_config_for_day: RuntimeDependencyCallable
+    compute_local_ohlcv_freshness: RuntimeDependencyCallable
+    compute_local_volatility_evidence: RuntimeDependencyCallable
+    derive_market_env_trader_suggestions_from_evidence: RuntimeDependencyCallable
+    extract_candidate_symbols_from_stock_selection_snapshot: RuntimeDependencyCallable
+    get_unified_data_manager: RuntimeDependencyCallable
+    merge_cap_factor: RuntimeDependencyCallable
+    suggest_cap_factor_from_market_env_evidence: RuntimeDependencyCallable
+    try_build_trading_plan_generation_config_from_ssot: RuntimeDependencyCallable
+    try_get_market_env_evidence: RuntimeDependencyCallable
+    try_load_local_ohlcv: RuntimeDependencyCallable
+    try_load_paper_active_trading_policy_override: RuntimeDependencyCallable
 
 
 def dict_or_empty(value: object) -> dict[str, Any]:
@@ -453,42 +454,42 @@ def summarize_sell_execution_diagnostics(sell_execution: dict[str, Any] | None) 
 class GenerationRuntimeHelpers:
     config_cls: type[Any]
     coordinator_cls: type[Any]
-    apply_inverse_vol_governance_to_signals: Callable[..., Any]
-    apply_position_sizing_to_signals: Callable[..., Any]
+    apply_inverse_vol_governance_to_signals: RuntimeDependencyCallable
+    apply_position_sizing_to_signals: RuntimeDependencyCallable
     attach_contract_validation: Callable[[dict[str, Any]], object]
-    attach_snapshot_universe_exclusions_to_plan_diagnostics: Callable[..., Any]
-    build_executable_orders_from_signals: Callable[..., Any]
-    build_executable_orders_summary: Callable[..., Any]
-    build_plan_summary: Callable[..., Any]
-    build_portfolio_snapshot: Callable[..., Any]
-    build_signals_summary: Callable[..., Any]
-    build_trade_gate_fact: Callable[..., Any]
-    build_trader_evidence_snapshot: Callable[..., Any]
-    build_trader_signals_from_stock_selection_snapshot: Callable[..., Any]
-    compute_auto_exclusions_for_snapshot: Callable[..., Any]
-    compute_effective_generation_config_for_day: Callable[..., Any]
-    compute_local_ohlcv_freshness: Callable[..., Any]
-    compute_local_volatility_evidence: Callable[..., Any]
-    date_minus_days: Callable[..., Any]
+    attach_snapshot_universe_exclusions_to_plan_diagnostics: RuntimeDependencyCallable
+    build_executable_orders_from_signals: RuntimeDependencyCallable
+    build_executable_orders_summary: RuntimeDependencyCallable
+    build_plan_summary: RuntimeDependencyCallable
+    build_portfolio_snapshot: RuntimeDependencyCallable
+    build_signals_summary: RuntimeDependencyCallable
+    build_trade_gate_fact: RuntimeDependencyCallable
+    build_trader_evidence_snapshot: RuntimeDependencyCallable
+    build_trader_signals_from_stock_selection_snapshot: RuntimeDependencyCallable
+    compute_auto_exclusions_for_snapshot: RuntimeDependencyCallable
+    compute_effective_generation_config_for_day: RuntimeDependencyCallable
+    compute_local_ohlcv_freshness: RuntimeDependencyCallable
+    compute_local_volatility_evidence: RuntimeDependencyCallable
+    date_minus_days: RuntimeDependencyCallable
     dedup_keep_order: Callable[[list[str]], list[str]]
-    derive_market_env_trader_suggestions_from_evidence: Callable[..., Any]
-    ensure_dir: Callable[..., Any]
-    extract_candidate_symbols_from_stock_selection_snapshot: Callable[..., Any]
-    extract_excluded_symbols_from_plan_inputs_payload: Callable[..., Any]
-    extract_stock_selection_snapshot_path: Callable[..., Any]
-    filter_stock_selection_snapshot_excluding_symbols: Callable[..., Any]
-    get_unified_data_manager: Callable[..., Any]
-    governed_plan_path_for: Callable[..., Any]
-    held_add_experiment_plan_path_for: Callable[..., Any]
-    merge_cap_factor: Callable[..., Any]
-    plan_path_for: Callable[..., Any]
-    suggest_cap_factor_from_market_env_evidence: Callable[..., Any]
+    derive_market_env_trader_suggestions_from_evidence: RuntimeDependencyCallable
+    ensure_dir: RuntimeDependencyCallable
+    extract_candidate_symbols_from_stock_selection_snapshot: RuntimeDependencyCallable
+    extract_excluded_symbols_from_plan_inputs_payload: RuntimeDependencyCallable
+    extract_stock_selection_snapshot_path: RuntimeDependencyCallable
+    filter_stock_selection_snapshot_excluding_symbols: RuntimeDependencyCallable
+    get_unified_data_manager: RuntimeDependencyCallable
+    governed_plan_path_for: RuntimeDependencyCallable
+    held_add_experiment_plan_path_for: RuntimeDependencyCallable
+    merge_cap_factor: RuntimeDependencyCallable
+    plan_path_for: RuntimeDependencyCallable
+    suggest_cap_factor_from_market_env_evidence: RuntimeDependencyCallable
     to_jsonable: Callable[[object], Any]
-    try_build_trading_plan_generation_config_from_ssot: Callable[..., Any]
-    try_get_market_env_evidence: Callable[..., Any]
-    try_load_json: Callable[..., Any]
-    try_load_local_ohlcv: Callable[..., Any]
-    try_load_paper_active_trading_policy_override: Callable[..., Any]
+    try_build_trading_plan_generation_config_from_ssot: RuntimeDependencyCallable
+    try_get_market_env_evidence: RuntimeDependencyCallable
+    try_load_json: RuntimeDependencyCallable
+    try_load_local_ohlcv: RuntimeDependencyCallable
+    try_load_paper_active_trading_policy_override: RuntimeDependencyCallable
 
 
 def trading_plan_generation_service_module(name: str) -> ModuleType:
@@ -499,9 +500,9 @@ def plan_inputs_module() -> ModuleType:
     return trading_plan_generation_service_module("trading_plan_generation_service_generate_plan_inputs")
 
 
-def plan_inputs_helper(name: str) -> Callable[..., Any]:
+def plan_inputs_helper(name: str) -> RuntimeDependencyCallable:
     helper = getattr(plan_inputs_module(), str(name))
-    return cast(Callable[..., Any], helper)
+    return cast(RuntimeDependencyCallable, helper)
 
 
 def effective_limits_module() -> ModuleType:
@@ -1067,7 +1068,7 @@ def build_official_full_plan(
     plan_diagnostics: dict[str, Any] | None,
     trade_gate: dict[str, Any] | None,
     governance: dict[str, Any] | None,
-    build_trader_evidence_snapshot: Callable[..., Any],
+    build_trader_evidence_snapshot: RuntimeDependencyCallable,
     to_jsonable_func: Callable[[object], Any],
     attach_contract_validation_func: Callable[[dict[str, Any]], object],
 ) -> dict[str, Any]:
@@ -1118,10 +1119,10 @@ def build_governed_full_plan(
     gov_plan_diagnostics: dict[str, Any],
     plan_inputs_effective: dict[str, Any] | None,
     governance: dict[str, Any] | None,
-    build_trader_evidence_snapshot: Callable[..., Any],
-    build_trade_gate_fact: Callable[..., Any],
-    build_signals_summary_func: Callable[..., Any],
-    build_plan_summary_func: Callable[..., Any],
+    build_trader_evidence_snapshot: RuntimeDependencyCallable,
+    build_trade_gate_fact: RuntimeDependencyCallable,
+    build_signals_summary_func: RuntimeDependencyCallable,
+    build_plan_summary_func: RuntimeDependencyCallable,
     to_jsonable_func: Callable[[object], Any],
     attach_contract_validation_func: Callable[[dict[str, Any]], object],
 ) -> dict[str, Any]:

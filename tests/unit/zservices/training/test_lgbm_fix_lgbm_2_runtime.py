@@ -9,11 +9,10 @@ from __future__ import annotations
 import errno
 import json
 import pickle
-import sys
-import types
 from dataclasses import dataclass
 from pathlib import Path
 
+import lightgbm.sklearn as lightgbm_sklearn
 import numpy as np
 import pytest
 
@@ -72,10 +71,6 @@ class _PickleableDummyRanker:
         return np.arange(len(X), dtype=float)
 
 
-class _DummyLightgbmSklearnModule(types.ModuleType):
-    LGBMRanker = _PickleableDummyRanker
-
-
 def _require_str_list(value: object) -> list[str]:
     assert isinstance(value, list)
     assert all(isinstance(item, str) for item in value)
@@ -91,11 +86,7 @@ def _prepare_lgbm_runtime_dirs(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _install_dummy_lightgbm(monkeypatch) -> None:
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+    monkeypatch.setattr(lightgbm_sklearn, "LGBMRanker", _PickleableDummyRanker)
 
 
 def _use_real_feature_supply_registry(*, monkeypatch, feature_reg) -> None:
@@ -832,11 +823,7 @@ def test_train_lgbm_runtime_allows_formal_stable_multi_horizon_label_by_default(
     local_cache_root = tmp_path / "local_cache_root"
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+    _install_dummy_lightgbm(monkeypatch)
 
     _use_real_feature_supply_registry(monkeypatch=monkeypatch, feature_reg=feature_reg)
     monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
@@ -970,11 +957,7 @@ def test_train_lgbm_runtime_allows_formal_stable_quality_floor_label_by_default(
     local_cache_root = tmp_path / "local_cache_root"
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+    _install_dummy_lightgbm(monkeypatch)
 
     _use_real_feature_supply_registry(monkeypatch=monkeypatch, feature_reg=feature_reg)
     monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
@@ -1109,11 +1092,7 @@ def test_train_lgbm_runtime_accepts_formal_explorer_multi_horizon_label_by_defau
     local_cache_root = tmp_path / "local_cache_root"
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+    _install_dummy_lightgbm(monkeypatch)
 
     _use_real_feature_supply_registry(monkeypatch=monkeypatch, feature_reg=feature_reg)
     monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
@@ -1239,11 +1218,7 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
     runtime_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
 
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+    _install_dummy_lightgbm(monkeypatch)
 
     monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
     monkeypatch.setattr(
@@ -1371,11 +1346,7 @@ def test_train_lgbm_runtime_repair_soft_drop_can_continue_experiment(tmp_path, m
     runtime_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
 
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+    _install_dummy_lightgbm(monkeypatch)
 
     monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
     monkeypatch.setattr(
@@ -1521,11 +1492,7 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
     runtime_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
 
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+    _install_dummy_lightgbm(monkeypatch)
 
     monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
     monkeypatch.setattr(
@@ -1659,11 +1626,7 @@ def test_train_lgbm_runtime_defaults_v11_1_to_stable_heat_and_non_stable_energy(
     runtime_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
 
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+    _install_dummy_lightgbm(monkeypatch)
 
     monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
     monkeypatch.setattr(
@@ -1792,11 +1755,7 @@ def test_train_lgbm_runtime_supports_explicit_v7_sector_resonance_candidate_feat
     runtime_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
 
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+    _install_dummy_lightgbm(monkeypatch)
 
     monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
     monkeypatch.setattr(
@@ -2043,11 +2002,7 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
     local_cache_root = tmp_path / "local_cache_root"
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+    _install_dummy_lightgbm(monkeypatch)
 
     monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
     monkeypatch.setattr(
@@ -2518,11 +2473,7 @@ def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_pa
     local_cache_root = tmp_path / "local_cache_root"
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+    _install_dummy_lightgbm(monkeypatch)
 
     monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
     monkeypatch.setattr(
@@ -2670,11 +2621,7 @@ def test_train_lgbm_runtime_label_only_paired_control_trains_target_trader(tmp_p
     local_cache_root = tmp_path / "local_cache_root"
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = _DummyLightgbmSklearnModule("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+    _install_dummy_lightgbm(monkeypatch)
 
     monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
     monkeypatch.setattr(

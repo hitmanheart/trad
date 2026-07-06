@@ -7,17 +7,17 @@
 from __future__ import annotations
 
 import logging
-import sys
-import types
-from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Any, Protocol, cast
+from typing import Any, cast
 
 import pandas as pd
+import pymongo
+import pymongo.errors as pymongo_errors
 import pytest
 
 import config.time_window_config as time_window_config
 import strategies.fund_behavior_analyzer as analyzer_module
+import zinfra.config.mongo_settings as mongo_settings
 from share.contracts.fund_behavior_analysis_contract import FundBehaviorAnalysisOutput
 from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
 
@@ -33,21 +33,6 @@ class _DataManagerStub:
         return self._payload
 
 
-class _PyMongoModuleLike(Protocol):
-    ASCENDING: int
-    DESCENDING: int
-    MongoClient: type
-
-
-class _PyMongoErrorsModuleLike(Protocol):
-    PyMongoError: type[Exception]
-
-
-class _MongoSettingsModuleLike(Protocol):
-    DEFAULT_MONGO_URI_SLASH: str
-    resolve_mongo_uri: Callable[[str | None], str]
-
-
 def _install_fake_mongo(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -57,13 +42,7 @@ def _install_fake_mongo(
     update_pymongo_error_message: str | None = None,
     find_one_result: dict | None = None,
     find_error: Exception | None = None,
-):
-    pymongo_mod = cast(_PyMongoModuleLike, types.ModuleType("pymongo"))
-    pymongo_errors_mod = cast(_PyMongoErrorsModuleLike, types.ModuleType("pymongo.errors"))
-    mongo_settings_mod = cast(_MongoSettingsModuleLike, types.ModuleType("zinfra.config.mongo_settings"))
-
-    class _PyMongoError(Exception):
-        pass
+) -> None:
 
     class _Collection:
         def create_index(self, *args, **kwargs):
@@ -72,7 +51,7 @@ def _install_fake_mongo(
 
         def update_one(self, *args, **kwargs):
             if update_pymongo_error_message is not None:
-                raise _PyMongoError(update_pymongo_error_message)
+                raise pymongo_errors.PyMongoError(update_pymongo_error_message)
             if update_error is not None:
                 raise update_error
             return update_result or SimpleNamespace(upserted_id=None, modified_count=0)
@@ -98,17 +77,9 @@ def _install_fake_mongo(
     def _resolve_mongo_uri(default: str | None = None) -> str:
         return default or "mongodb://fake/"
 
-    pymongo_mod.ASCENDING = 1
-    pymongo_mod.DESCENDING = -1
-    pymongo_mod.MongoClient = _MongoClient
-    pymongo_errors_mod.PyMongoError = _PyMongoError
-    mongo_settings_mod.DEFAULT_MONGO_URI_SLASH = "mongodb://fake/"
-    mongo_settings_mod.resolve_mongo_uri = _resolve_mongo_uri
-
-    monkeypatch.setitem(sys.modules, "pymongo", pymongo_mod)
-    monkeypatch.setitem(sys.modules, "pymongo.errors", pymongo_errors_mod)
-    monkeypatch.setitem(sys.modules, "zinfra.config.mongo_settings", mongo_settings_mod)
-    return _PyMongoError
+    monkeypatch.setattr(pymongo, "MongoClient", _MongoClient)
+    monkeypatch.setattr(mongo_settings, "DEFAULT_MONGO_URI_SLASH", "mongodb://fake/")
+    monkeypatch.setattr(mongo_settings, "resolve_mongo_uri", _resolve_mongo_uri)
 
 
 def test_helper_methods_log_warnings_on_bad_input(

@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from .context_utils import dedup_keep_order, find_completed_task_metadata
+from .context_utils import CompletedTaskLike, dedup_keep_order, find_completed_task_metadata
 from .snapshot_utils import get_runtime_dir, write_json
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType
@@ -65,7 +65,7 @@ class _SchedulerConfigLike(Protocol):
 class _SchedulerLike(Protocol):
     logger: _LoggerLike
     config: _SchedulerConfigLike
-    completed_tasks: dict[Any, Any]
+    completed_tasks: dict[object, CompletedTaskLike]
 
     def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> object: ...
 
@@ -1066,7 +1066,7 @@ def _write_summary_csv(
 
 
 def _extract_stock_selection_from_completed_tasks(
-    completed_tasks: dict[Any, Any],
+    completed_tasks: dict[object, CompletedTaskLike],
     workflow_id: str,
 ) -> tuple[list[str] | None, dict[str, list[str]] | None, dict[str, str] | None]:
     selected_symbols: list[str] | None = None
@@ -1091,9 +1091,10 @@ def _extract_stock_selection_from_completed_tasks(
                 selected_symbols_by_trader[str(trader_type)] = [str(sym) for sym in symbols]
 
     selection_meta = completed_meta.get("stock_selection") or {}
-    symbols = selection_meta.get("selected_symbols") or []
-    if isinstance(symbols, list) and symbols:
-        selected_symbols = [str(sym) for sym in symbols]
+    if isinstance(selection_meta, dict):
+        symbols = selection_meta.get("selected_symbols") or []
+        if isinstance(symbols, list) and symbols:
+            selected_symbols = [str(sym) for sym in symbols]
 
     sp = completed_meta.get("stock_selection_snapshot_paths")
     if isinstance(sp, dict) and sp:
@@ -1103,7 +1104,7 @@ def _extract_stock_selection_from_completed_tasks(
 
 
 def _extract_signal_governance_from_completed_tasks(
-    completed_tasks: dict[Any, Any],
+    completed_tasks: dict[object, CompletedTaskLike],
     workflow_id: str,
 ) -> dict[str, dict[str, Any]]:
     completed_meta = find_completed_task_metadata(
@@ -1145,10 +1146,10 @@ def _extract_signal_governance_from_completed_tasks(
 
 
 def _infer_unique_workflow_id_for_as_of_date(
-    completed_tasks: dict[Any, Any],
+    completed_tasks: dict[object, CompletedTaskLike],
     *,
     as_of_date: str,
-    preferred_task_types: tuple[Any, ...],
+    preferred_task_types: tuple[object, ...],
 ) -> str | None:
     """
     尝试在 workflow_id 缺失时，基于同一调度器实例已完成任务推断唯一 workflow_id。
@@ -1156,7 +1157,7 @@ def _infer_unique_workflow_id_for_as_of_date(
     约束：只在 `可唯一确定` 时返回，避免把多个工作流误绑定到同一 {as_of_date}。
     """
 
-    def _collect(task_types: tuple[Any, ...]) -> list[str]:
+    def _collect(task_types: tuple[object, ...]) -> list[str]:
         out: list[str] = []
         for t in completed_tasks.values():
             if task_types and getattr(t, "task_type", None) not in task_types:

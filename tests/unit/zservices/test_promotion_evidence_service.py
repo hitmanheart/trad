@@ -199,7 +199,7 @@ def test_promotion_evidence_profitability_gate_surfaces_tail_weakest_traders_for
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
     gate = _dict_get(out, "profitability_gate")
     by_horizon = _dict_get(gate, "by_horizon")
-    sixty = _dict_get(by_horizon, 60)
+    sixty = _dict_get(by_horizon, "60")
     tail_diag = _dict_get(sixty, "tail_diagnostics")
     weakest = _dict_rows_get(tail_diag, "weakest_traders")
 

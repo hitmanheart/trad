@@ -3,9 +3,6 @@
 """Tests for ui.services.shared_resources caching factories."""
 
 import importlib
-import importlib.util
-import sys
-import types
 
 import pytest
 
@@ -23,25 +20,7 @@ class _CountingFactory:
 
 @pytest.fixture
 def shared_resources_module(monkeypatch):
-    """Import shared_resources with lightweight stubs in place."""
-
-    # Provide a minimal cache_resource decorator that actually caches results.
-    def cache_resource(*decorator_args, **decorator_kwargs):
-        def decorator(func):
-            cache: dict[tuple, object] = {}
-
-            def wrapper(*args, **kwargs):
-                key = (args, tuple(sorted(kwargs.items())))
-                if key not in cache:
-                    cache[key] = func(*args, **kwargs)
-                return cache[key]
-
-            return wrapper
-
-        return decorator
-
-    stub_streamlit = types.SimpleNamespace(cache_resource=cache_resource)
-    monkeypatch.setitem(sys.modules, "streamlit", stub_streamlit)
+    """Import shared_resources through the real UI package with light class-level stubs."""
 
     class DummyContainer:
         def __init__(self):
@@ -54,10 +33,6 @@ def shared_resources_module(monkeypatch):
 
     container = DummyContainer()
 
-    di_module = types.ModuleType("zinfra.di")
-    di_module.get_container = lambda: container
-    monkeypatch.setitem(sys.modules, "zinfra.di", di_module)
-
     # Stub dependencies that shared_resources imports lazily.
     class DummyConfigManager(_CountingFactory):
         def __init__(self):
@@ -67,23 +42,11 @@ def shared_resources_module(monkeypatch):
         def get_config(self):
             return self._config
 
-    cfg_v2_module = types.ModuleType("config.unified_config_v2")
-    cfg_v2_module._unified_config_manager = DummyConfigManager()
-    monkeypatch.setitem(sys.modules, "config.unified_config_v2", cfg_v2_module)
-
     class DummyCatalogService(_CountingFactory):
         pass
 
-    catalog_module = types.ModuleType("zinfra.persistence.catalog_service")
-    catalog_module.CatalogService = DummyCatalogService
-    monkeypatch.setitem(sys.modules, "zinfra.persistence.catalog_service", catalog_module)
-
     class DummyGapService(_CountingFactory):
         pass
-
-    gap_module = types.ModuleType("zservices.data.gap_analysis_service")
-    gap_module.GapAnalysisService = DummyGapService
-    monkeypatch.setitem(sys.modules, "zservices.data.gap_analysis_service", gap_module)
 
     class DummyCatalogUIService(_CountingFactory):
         def __init__(self, catalog_service, gap_service=None):
@@ -91,51 +54,17 @@ def shared_resources_module(monkeypatch):
             self.catalog_service = catalog_service
             self.gap_service = gap_service
 
-    catalog_ui_module = types.ModuleType("zui.services.catalog_ui_data_service")
-    catalog_ui_module.CatalogUIDataService = DummyCatalogUIService
-    monkeypatch.setitem(sys.modules, "zui.services.catalog_ui_data_service", catalog_ui_module)
-
     class DummyCatalogDisplay(_CountingFactory):
         pass
-
-    catalog_display_module = types.ModuleType("zui.components.catalog_data_status_display")
-    catalog_display_module.CatalogDataStatusDisplay = DummyCatalogDisplay
-    monkeypatch.setitem(
-        sys.modules,
-        "zui.components.catalog_data_status_display",
-        catalog_display_module,
-    )
 
     class DummyServiceOrchestrator(_CountingFactory):
         pass
 
-    service_orchestrator_module = types.ModuleType("zservices.governance.service_orchestrator")
-    service_orchestrator_module.ServiceOrchestrator = DummyServiceOrchestrator
-    monkeypatch.setitem(
-        sys.modules, "zservices.governance.service_orchestrator", service_orchestrator_module
-    )
-
     class DummyStatusChecker(_CountingFactory):
         pass
 
-    status_checker_module = types.ModuleType(
-        "zservices.monitoring.data_status_checker",
-    )
-    status_checker_module.DataStatusChecker = DummyStatusChecker
-    monkeypatch.setitem(
-        sys.modules,
-        "zservices.monitoring.data_status_checker",
-        status_checker_module,
-    )
-
     class DummyUnifiedDataDownloadService(_CountingFactory):
         pass
-
-    download_service_module = types.ModuleType("zservices.data.unified_download_service")
-    download_service_module.UnifiedDataDownloadService = DummyUnifiedDataDownloadService
-    monkeypatch.setitem(
-        sys.modules, "zservices.data.unified_download_service", download_service_module
-    )
 
     class DummyRefreshManager:
         instances = 0
@@ -146,38 +75,46 @@ def shared_resources_module(monkeypatch):
     def fake_get_unified_refresh_manager():
         return DummyRefreshManager()
 
-    perf_module = types.ModuleType("zinfra.web_performance")
-    perf_module.get_web_performance_manager = lambda: types.SimpleNamespace(
-        refresh_manager=fake_get_unified_refresh_manager()
+    module = importlib.import_module("zui.services.shared_resources")
+    for name in (
+        "get_unified_config_manager",
+        "get_catalog_service",
+        "get_gap_analysis_service",
+        "get_catalog_ui_service",
+        "get_catalog_display",
+        "get_service_orchestrator",
+        "get_data_status_checker_service",
+        "get_unified_data_downloader",
+        "get_refresh_manager",
+    ):
+        clear = getattr(getattr(module, name), "clear", None)
+        if callable(clear):
+            clear()
+
+    import config.unified_config_v2 as cfg_v2_module
+    import zinfra.persistence.catalog_service as catalog_module
+    import zinfra.web_performance as perf_module
+    import zservices.data.gap_analysis_service as gap_module
+    import zservices.data.unified_download_service as download_service_module
+    import zservices.governance.service_orchestrator as service_orchestrator_module
+    import zservices.monitoring.data_status_checker as status_checker_module
+    import zui.components.catalog_data_status_display as catalog_display_module
+    import zui.services.catalog_ui_data_service as catalog_ui_module
+
+    monkeypatch.setattr(module, "get_di_container", lambda: container)
+    monkeypatch.setattr(cfg_v2_module, "_unified_config_manager", DummyConfigManager())
+    monkeypatch.setattr(catalog_module, "CatalogService", DummyCatalogService)
+    monkeypatch.setattr(gap_module, "GapAnalysisService", DummyGapService)
+    monkeypatch.setattr(catalog_ui_module, "CatalogUIDataService", DummyCatalogUIService)
+    monkeypatch.setattr(catalog_display_module, "CatalogDataStatusDisplay", DummyCatalogDisplay)
+    monkeypatch.setattr(service_orchestrator_module, "ServiceOrchestrator", DummyServiceOrchestrator)
+    monkeypatch.setattr(status_checker_module, "DataStatusChecker", DummyStatusChecker)
+    monkeypatch.setattr(download_service_module, "UnifiedDataDownloadService", DummyUnifiedDataDownloadService)
+    monkeypatch.setattr(
+        perf_module,
+        "get_web_performance_manager",
+        lambda: type("_PerfManager", (), {"refresh_manager": fake_get_unified_refresh_manager()})(),
     )
-    monkeypatch.setitem(sys.modules, "zinfra.web_performance", perf_module)
-
-    # Ensure a clean import each time the fixture is used.
-    sys.modules.pop("zui.services.shared_resources", None)
-
-    # Avoid importing the heavy zui package __init__ (which pulls Streamlit cache_data, etc.).
-    # Load the target module directly from its file path.
-    from pathlib import Path
-
-    repo_root = Path(__file__).resolve().parents[3]
-    shared_resources_path = repo_root / "zui" / "services" / "shared_resources.py"
-
-    zui_pkg = types.ModuleType("zui")
-    zui_pkg.__path__ = []
-    monkeypatch.setitem(sys.modules, "zui", zui_pkg)
-
-    zui_services_pkg = types.ModuleType("zui.services")
-    zui_services_pkg.__path__ = []
-    monkeypatch.setitem(sys.modules, "zui.services", zui_services_pkg)
-
-    spec = importlib.util.spec_from_file_location(
-        "zui.services.shared_resources",
-        shared_resources_path,
-    )
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["zui.services.shared_resources"] = module
-    spec.loader.exec_module(module)
 
     stubs = {
         "config": DummyConfigManager,

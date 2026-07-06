@@ -27,8 +27,14 @@ from zservices.trading.offline_eval_history_source_policy import (
     filter_official_like_offline_eval_reports,
     summarize_offline_eval_history_sources,
 )
+from zservices.trading.promotion_evidence_readout_helpers import (
+    describe_compare_delta as _describe_compare_delta,
+    describe_execution_sanity_scope_caption,
+    fmt_pct_short as _fmt_pct_short,
+    humanize_rejection_reason_category,
+)
 
-JsonDict = dict[Any, Any]
+JsonDict = dict[str, Any]
 
 RUNTIME_DIR = Path("runtime_data")
 OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
@@ -80,7 +86,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
 
 
 def _dict_or_empty(value: object) -> JsonDict:
-    return value if isinstance(value, dict) else {}
+    return {str(k): v for k, v in value.items()} if isinstance(value, dict) else {}
 
 
 def _list_or_empty(value: object) -> list[Any]:
@@ -330,15 +336,6 @@ def _safe_int(x: object) -> int | None:
         return None
 
 
-def _fmt_pct_short(value: object) -> str:
-    try:
-        if value is None or not isinstance(value, (str, int, float)):
-            return "N/A"
-        return f"{float(value) * 100.0:.1f}%"
-    except (TypeError, ValueError, OverflowError):
-        return "N/A"
-
-
 def _host_path_from_container_path(s: str) -> Path:
     p = str(s or "").strip()
     if p.startswith("/app/"):
@@ -586,8 +583,6 @@ def _build_stock_selection_adopt_priority_reference(
     gate_by_horizon: dict[str, Any] = {}
     for horizon_days in (20, 60):
         payload_raw = gate_by_horizon_raw.get(str(horizon_days))
-        if not isinstance(payload_raw, dict):
-            payload_raw = gate_by_horizon_raw.get(horizon_days)
         payload = _dict_or_empty(payload_raw)
         weeks = _list_or_empty(payload.get("weeks"))
         valid_weeks = [w for w in weeks if isinstance(w, dict) and w.get(gate_mean_key) is not None]
@@ -775,20 +770,6 @@ def _read_rl_registry_gate_facts(
     }
 
 
-def _describe_compare_delta(label: str, value: float | None) -> str:
-    try:
-        if value is None:
-            return f"{label}=N/A"
-        delta = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return f"{label}=N/A"
-    if abs(delta) < 1e-12:
-        return f"{label}持平0.0%"
-    if delta > 0.0:
-        return f"{label}多{_fmt_pct_short(delta)}"
-    return f"{label}少{_fmt_pct_short(abs(delta))}"
-
-
 def _sorted_top_counts(d: dict[str, int], *, limit: int = 10) -> list[dict[str, Any]]:
     pairs = sorted([(str(k), int(v)) for k, v in (d or {}).items()], key=lambda kv: kv[1], reverse=True)
     out: list[dict[str, Any]] = []
@@ -820,33 +801,6 @@ def _categorize_rejection_reason(reason: str) -> str:
         return "invalid_order"
 
     return "other"
-
-
-def describe_execution_sanity_scope_caption() -> str:
-    return "这里只看离线评估窗口内的执行与拒单事实，不等同于某一天的交易计划事实。"
-
-
-
-def humanize_rejection_reason_category(category: str) -> str:
-    key = str(category or "").strip().lower()
-    if key == "cash":
-        return "资金不足/现金受限"
-    if key == "t_plus_1":
-        return "T+1 锁仓不可卖"
-    if key == "lot_size":
-        return "A 股一手约束"
-    if key == "price_limit":
-        return "涨跌停价格限制"
-    if key == "position":
-        return "持仓不足/不可卖"
-    if key == "invalid_order":
-        return "订单参数无效"
-    if key == "unknown":
-        return "未知拒单原因"
-    if key == "other":
-        return "其他拒单原因"
-    return str(category or "").strip() or "未知拒单原因"
-
 
 
 def _aggregate_rejection_reason_categories(rejection_reasons: dict[str, int]) -> dict[str, int]:
@@ -1766,8 +1720,9 @@ def _compute_profitability_gate(
 
     ordered = sorted(by_window_end.values(), key=_sort_key)
 
-    by_horizon: dict[int, dict[str, Any]] = {}
+    by_horizon: dict[str, dict[str, Any]] = {}
     for h in horizons_i:
+        horizon_key = str(int(h))
         weeks: list[dict[str, Any]] = []
         for rep in ordered:
             results = rep.get("results")
@@ -1828,12 +1783,13 @@ def _compute_profitability_gate(
                     ),
                 }
             )
-        by_horizon[int(h)] = {"weeks": weeks}
+        by_horizon[horizon_key] = {"weeks": weeks}
 
     missing_horizons: list[int] = []
     failed_horizons: list[int] = []
-    tail_exposure_by_horizon: dict[int, dict[str, Any]] = {}
-    for h, payload in by_horizon.items():
+    tail_exposure_by_horizon: dict[str, dict[str, Any]] = {}
+    for h_key, payload in by_horizon.items():
+        h = int(h_key)
         weeks = _list_or_empty(payload.get("weeks"))
         if not isinstance(weeks, list) or not weeks:
             missing_horizons.append(int(h))
@@ -1910,14 +1866,14 @@ def _compute_profitability_gate(
             or trade_count_total > 0
             or (max_avg_invested_ratio is not None and float(max_avg_invested_ratio) > 0.0)
         )
-        tail_exposure_by_horizon[int(h)] = {
+        tail_exposure_by_horizon[h_key] = {
             "weeks_used": int(len(tail)),
             "exposure_fields_seen": bool(exposure_fields_seen),
             "candidate_trade_count_total": int(trade_count_total),
             "candidate_max_avg_invested_ratio": max_avg_invested_ratio,
             "exposure_sufficient_for_attribution": bool(exposure_sufficient_for_attribution),
         }
-        payload["tail_exposure_summary"] = dict(tail_exposure_by_horizon[int(h)])
+        payload["tail_exposure_summary"] = dict(tail_exposure_by_horizon[h_key])
         negative_weeks = sum(
             1
             for w in tail
@@ -1950,9 +1906,9 @@ def _compute_profitability_gate(
     insufficient_exposure_horizons = [
         int(h)
         for h in failed_horizons
-        if isinstance(tail_exposure_by_horizon.get(int(h)), dict)
-        and bool(tail_exposure_by_horizon[int(h)].get("exposure_fields_seen"))
-        and not bool(tail_exposure_by_horizon[int(h)].get("exposure_sufficient_for_attribution"))
+        if isinstance(tail_exposure_by_horizon.get(str(int(h))), dict)
+        and bool(tail_exposure_by_horizon[str(int(h))].get("exposure_fields_seen"))
+        and not bool(tail_exposure_by_horizon[str(int(h))].get("exposure_sufficient_for_attribution"))
     ]
     advisory_level = "info"
     release_mode_guidance = "no_profitability_advisory"
@@ -1966,7 +1922,7 @@ def _compute_profitability_gate(
             attribution_status = "attributable_to_candidate_vs_baseline"
             failed_tail_means: list[float] = []
             for h in failed_horizons:
-                payload = _dict_or_empty(by_horizon.get(int(h)))
+                payload = _dict_or_empty(by_horizon.get(str(int(h))))
                 diag = _dict_or_empty(payload.get("tail_diagnostics"))
                 value = _safe_float(diag.get("tail_mean_cand_minus_eq_ret"))
                 if value is not None:
@@ -2616,4 +2572,10 @@ def generate_promotion_evidence_report(
     return out
 
 
-__all__ = ["generate_promotion_evidence_report", "OUT_LAST", "OUT_HIST_DIR"]
+__all__ = [
+    "OUT_HIST_DIR",
+    "OUT_LAST",
+    "describe_execution_sanity_scope_caption",
+    "generate_promotion_evidence_report",
+    "humanize_rejection_reason_category",
+]

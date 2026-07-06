@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import ast
 import pathlib
-import sys
 import types
 from pathlib import Path
 
 import pandas as pd
 
 import trad_data.stock_pool_factory as stock_pool_factory_mod
+import zservices.preflight.raw_snapshot_coverage_audit_service as raw_cov_service
 from config.data_download_config import INDEX_MINUTE_30M_SYMBOLS
 from share.types import DataType
 from zservices.data.core.metadata_manager import MetadataManager
@@ -307,6 +307,22 @@ def _stub_asset_index_refresh(monkeypatch) -> list[str]:
     return calls
 
 
+def _stub_raw_snapshot_coverage_success(monkeypatch) -> None:
+    monkeypatch.setattr(
+        raw_cov_service,
+        "OUT_LAST_DEFAULT",
+        Path("runtime_data/raw_snapshot_coverage_last.json"),
+    )
+    monkeypatch.setattr(
+        raw_cov_service,
+        "generate_raw_snapshot_coverage_audit_report",
+        lambda **kwargs: {  # noqa: ARG005 - stub
+            "status": "success",
+            "summary": {"missing_required_total": 0},
+        },
+    )
+
+
 def test_refresh_trad_data_asset_index_for_trade_date_upserts_existing_day(monkeypatch) -> None:
     import zservices.data.trad_data_asset_index.index_service as index_service
 
@@ -400,14 +416,7 @@ def test_download_single_day_marks_daily_update_failed_when_interrupted(monkeypa
 
 def test_download_single_day_treats_d_stage_sector_moneyflow_as_snapshot_first(monkeypatch) -> None:
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
-    raw_cov_mod = types.SimpleNamespace(
-        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
-        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
-            "status": "success",
-            "summary": {"missing_required_total": 0},
-        },
-    )
-    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
 
     core = _DummyCore()
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
@@ -435,14 +444,7 @@ def test_download_single_day_treats_d_stage_sector_moneyflow_as_snapshot_first(m
 
 def test_download_single_day_metadata_consistency_is_soft_diagnostic(monkeypatch) -> None:
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
-    raw_cov_mod = types.SimpleNamespace(
-        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
-        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
-            "status": "success",
-            "summary": {"missing_required_total": 0},
-        },
-    )
-    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
     monkeypatch.setattr(
         DataDownloadWebService,
         "_run_unified_metadata_recent_consistency_check",
@@ -479,14 +481,7 @@ def test_download_single_day_metadata_consistency_is_soft_diagnostic(monkeypatch
 
 def test_download_single_day_converts_index_daily_snapshot_to_symbol_store(monkeypatch) -> None:
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
-    raw_cov_mod = types.SimpleNamespace(
-        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
-        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
-            "status": "success",
-            "summary": {"missing_required_total": 0},
-        },
-    )
-    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
     monkeypatch.setattr(
         DataDownloadWebService,
         "resolve_symbols_for_data_type",
@@ -517,14 +512,7 @@ def test_download_single_day_converts_index_daily_snapshot_to_symbol_store(monke
 
 def test_download_single_day_skips_retired_index_minute_30m_without_core_call(monkeypatch) -> None:
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
-    raw_cov_mod = types.SimpleNamespace(
-        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
-        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
-            "status": "success",
-            "summary": {"missing_required_total": 0},
-        },
-    )
-    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
 
     core = _DummyCore()
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
@@ -554,14 +542,7 @@ def test_download_single_day_skips_retired_index_minute_30m_without_core_call(mo
 
 def test_download_single_day_continues_after_single_type_exception(monkeypatch) -> None:
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
-    raw_cov_mod = types.SimpleNamespace(
-        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
-        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
-            "status": "success",
-            "summary": {"missing_required_total": 0},
-        },
-    )
-    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
 
     class _RecordingCore(_DummyCore):
         def download_data(self, *, data_type: DataType, symbols: list[str], date_range):  # noqa: ANN003
@@ -611,14 +592,7 @@ def test_download_single_day_marks_default_margin_empty_as_non_blocking(monkeypa
     import zservices.data.data_download_web_service as web_mod
 
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
-    raw_cov_mod = types.SimpleNamespace(
-        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
-        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
-            "status": "success",
-            "summary": {"missing_required_total": 0},
-        },
-    )
-    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
     monkeypatch.setattr(web_mod, "DAILY_UPDATE_DATA_TYPES", [DataType.STOCK, DataType.MARGIN])
     monkeypatch.setattr(web_mod, "DAILY_UPDATE_NON_BLOCKING_DATA_TYPES", [DataType.MARGIN])
 
@@ -658,14 +632,7 @@ def test_download_single_day_keeps_targeted_margin_empty_failed(monkeypatch) -> 
     import zservices.data.data_download_web_service as web_mod
 
     _stub_asset_index_refresh(monkeypatch)
-    raw_cov_mod = types.SimpleNamespace(
-        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
-        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
-            "status": "success",
-            "summary": {"missing_required_total": 0},
-        },
-    )
-    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
     monkeypatch.setattr(web_mod, "DAILY_UPDATE_DATA_TYPES", [DataType.STOCK, DataType.MARGIN])
     monkeypatch.setattr(web_mod, "DAILY_UPDATE_NON_BLOCKING_DATA_TYPES", [DataType.MARGIN])
 
@@ -807,14 +774,7 @@ class _DummyCoreForCyqDaily:
 
 def test_download_single_day_bootstraps_cyq_history_for_new_base_pool_symbols(tmp_path: Path, monkeypatch) -> None:
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
-    raw_cov_mod = types.SimpleNamespace(
-        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
-        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
-            "status": "success",
-            "summary": {"missing_required_total": 0},
-        },
-    )
-    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
 
     core = _DummyCoreForCyqDaily(tmp_path / "trad_data" / "unified" / "raw")
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
@@ -870,14 +830,7 @@ def test_download_single_day_cyq_perf_uses_trade_date_snapshot_for_daily_increme
     monkeypatch,
 ) -> None:
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
-    raw_cov_mod = types.SimpleNamespace(
-        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
-        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
-            "status": "success",
-            "summary": {"missing_required_total": 0},
-        },
-    )
-    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
 
     core = _DummyCoreForCyqDailySnapshot(tmp_path / "trad_data" / "unified" / "raw")
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
@@ -915,14 +868,7 @@ def test_download_single_day_skips_cyq_history_bootstrap_when_raw_file_exists_bu
     monkeypatch,
 ) -> None:
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
-    raw_cov_mod = types.SimpleNamespace(
-        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
-        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
-            "status": "success",
-            "summary": {"missing_required_total": 0},
-        },
-    )
-    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
 
     core = _DummyCoreForCyqDaily(tmp_path / "trad_data" / "unified" / "raw")
     svc = DataDownloadWebService.__new__(DataDownloadWebService)

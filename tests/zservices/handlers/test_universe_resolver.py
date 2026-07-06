@@ -1,115 +1,73 @@
-#!/usr/bin/env python3
-"""
-Test UniverseResolver module
-Verify stock data retrieval and asset statistics functionality
-"""
+"""Handler-level UniverseResolver contract tests with deterministic stock data."""
 
-import sys
-from pathlib import Path
+from __future__ import annotations
 
-from zinfra.logging.log_config import get_logger
-from zservices.trading.universe_resolver import UniverseResolver
+from unittest.mock import patch
 
-project_root = Path(__file__).parent.parent.parent
-sys.path.insert(0, str(project_root))
+import pandas as pd
 
-logger = get_logger(__name__)
+from zservices.trading.universe_resolver import AssetInfo, AssetType, UniverseResolver
 
 
-def test_universe_resolver():
-    """Test UniverseResolver stock data retrieval"""
+class _StockPoolManager:
+    def __init__(self, frame: pd.DataFrame) -> None:
+        self._frame = frame
 
-    print("=== Testing UniverseResolver ===\n")
+    def get_all_stocks_full(self) -> pd.DataFrame:
+        return self._frame
 
-    # Create UniverseResolver instance
-    resolver = UniverseResolver()
 
-    # Get all stock data
-    print("1. Getting all stock data...")
+def _build_resolver(frame: pd.DataFrame) -> UniverseResolver:
+    with patch.object(UniverseResolver, "_init_stock_pool_manager", lambda self: None):
+        resolver = UniverseResolver()
+    resolver.stock_pool_manager = _StockPoolManager(frame)
+    return resolver
+
+
+def _stock_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "code": ["000001.SZ", "600000.SH"],
+            "name": ["Ping An Bank", "Shanghai Pudong Development Bank"],
+            "list_date": ["19910403", "19991110"],
+            "delist_date": ["", ""],
+            "board": ["Main Board", "Main Board"],
+            "industry": ["Banking", "Banking"],
+        }
+    )
+
+
+def test_universe_resolver_returns_stock_assets_from_stock_pool() -> None:
+    resolver = _build_resolver(_stock_frame())
+
     stocks = resolver.get_all_stocks()
 
-    print(f"   Stock count: {len(stocks)}")
-
-    if stocks:
-        print("   First few stocks:")
-        for i, stock in enumerate(stocks[:5]):
-            print(f"   {i + 1}. {stock.symbol} - {stock.name} ({stock.exchange})")
-
-    # Get asset statistics summary
-    print("\n2. Getting asset statistics summary...")
-    summary = resolver.get_asset_count_summary()
-
-    for key, value in summary.items():
-        print(f"   {key}: {value}")
-
-    # Test specific stock lookup
-    print("\n3. Testing specific stock lookup...")
-    if stocks:
-        test_symbol = stocks[0].symbol
-        stock_info = resolver.get_stock_by_symbol(test_symbol)
-        if stock_info:
-            print(f"   Found stock: {stock_info.symbol} - {stock_info.name}")
-        else:
-            print(f"   Stock not found: {test_symbol}")
-
-    # Test filtering functionality
-    print("\n4. Testing filtering functionality...")
-    filtered_stocks = resolver.get_stocks_by_exchange("SZ")
-    print(f"   SZ exchange stocks: {len(filtered_stocks)}")
-
-    filtered_stocks = resolver.get_stocks_by_exchange("SH")
-    print(f"   SH exchange stocks: {len(filtered_stocks)}")
-
-    print("\n=== Test completed successfully ===")
-    return True
+    assert [stock.symbol for stock in stocks] == ["000001.SZ", "600000.SH"]
+    assert all(stock.asset_type is AssetType.STOCK for stock in stocks)
+    assert [stock.exchange for stock in stocks] == ["SZSE", "SSE"]
+    assert stocks[0].list_date == "1991-04-03"
+    assert stocks[0].metadata == {"board": "Main Board", "industry": "Banking"}
 
 
-def test_universe_resolver_edge_cases():
-    """Test UniverseResolver edge cases and error handling"""
+def test_universe_resolver_lookup_and_exchange_aliases_are_stable() -> None:
+    resolver = _build_resolver(_stock_frame())
 
-    print("=== Testing UniverseResolver Edge Cases ===\n")
+    stock = resolver.get_stock_by_symbol("000001.SZ")
+    sz_stocks = resolver.get_stocks_by_exchange("SZ")
+    sh_stocks = resolver.get_stocks_by_exchange("SH")
 
-    resolver = UniverseResolver()
-
-    # Test with invalid symbol
-    print("1. Testing invalid symbol lookup...")
-    invalid_stock = resolver.get_stock_by_symbol("INVALID_SYMBOL")
-    assert invalid_stock is None, "Invalid symbol should return None"
-    print("   Invalid symbol test passed")
-
-    # Test with empty exchange filter
-    print("2. Testing empty exchange filter...")
-    empty_exchange_stocks = resolver.get_stocks_by_exchange("")
-    print(f"   Empty exchange filter returned: {len(empty_exchange_stocks)} stocks")
-
-    # Test with non-existent exchange
-    print("3. Testing non-existent exchange...")
-    nonexistent_stocks = resolver.get_stocks_by_exchange("NONEXISTENT")
-    assert len(nonexistent_stocks) == 0, "Non-existent exchange should return empty list"
-    print("   Non-existent exchange test passed")
-
-    print("\n=== Edge case tests completed ===")
-    return True
+    assert isinstance(stock, AssetInfo)
+    assert stock.symbol == "000001.SZ"
+    assert [item.symbol for item in sz_stocks] == ["000001.SZ"]
+    assert [item.symbol for item in sh_stocks] == ["600000.SH"]
+    assert resolver.get_stock_by_symbol("INVALID_SYMBOL") is None
+    assert resolver.get_stocks_by_exchange("NONEXISTENT") == []
 
 
-if __name__ == "__main__":
-    print("Starting UniverseResolver tests...\n")
+def test_universe_resolver_empty_exchange_keeps_all_stocks_contract() -> None:
+    resolver = _build_resolver(_stock_frame())
 
-    # Run main functionality tests
-    main_test_result = test_universe_resolver()
-
-    # Run edge case tests
-    edge_case_result = test_universe_resolver_edge_cases()
-
-    # Summary
-    print(f"\n{'=' * 50}")
-    print("Test Results Summary:")
-    print(f"Main functionality tests: {'PASSED' if main_test_result else 'FAILED'}")
-    print(f"Edge case tests: {'PASSED' if edge_case_result else 'FAILED'}")
-
-    if main_test_result and edge_case_result:
-        print("All tests PASSED!")
-        sys.exit(0)
-    else:
-        print("Some tests FAILED!")
-        sys.exit(1)
+    assert [stock.symbol for stock in resolver.get_stocks_by_exchange("")] == [
+        "000001.SZ",
+        "600000.SH",
+    ]

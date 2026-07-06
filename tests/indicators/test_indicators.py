@@ -108,11 +108,3 @@ def test_risk_metrics_constant_series_are_finite() -> None:
     assert np.isfinite(information_ratio).all()
     assert (rolling_sharpe == 0.0).all()
     assert (information_ratio == 0.0).all()
-
-
-if __name__ == "__main__":
-    test_technical_indicators()
-    test_feature_engineering()
-    test_data_preprocessing()
-    test_risk_metrics()
-    print("\nAll tests passed. Indicators module migration successful")

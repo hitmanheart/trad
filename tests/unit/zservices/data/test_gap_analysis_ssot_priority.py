@@ -10,54 +10,13 @@
 from __future__ import annotations
 
 import json
-import sys
-import types
 from pathlib import Path
-from types import ModuleType
 from typing import Any, Protocol, cast
 from unittest.mock import Mock
 
-import pytest
-
-
-class _DotenvModule(Protocol):
-    load_dotenv: object
-
-
-class _PsutilModule(Protocol):
-    cpu_percent: object
-    virtual_memory: object
-
-
-class _JiebaModule(Protocol):
-    cut: object
-    lcut: object
-
-
-# Optional deps stubs (keep this test isolated from environment differences).
-if "dotenv" not in sys.modules:
-    dotenv_mod = ModuleType("dotenv")
-    cast(_DotenvModule, dotenv_mod).load_dotenv = lambda *_, **__: None
-    sys.modules["dotenv"] = dotenv_mod
-
-if "psutil" not in sys.modules:
-    psutil_mod = ModuleType("psutil")
-    psutil_stub = cast(_PsutilModule, psutil_mod)
-    psutil_stub.cpu_percent = lambda *_, **__: 0.0
-    psutil_stub.virtual_memory = lambda: types.SimpleNamespace(percent=0.0)
-    sys.modules["psutil"] = psutil_mod
-
-if "jieba" not in sys.modules:
-    jieba_mod = ModuleType("jieba")
-    jieba_stub = cast(_JiebaModule, jieba_mod)
-    jieba_stub.cut = lambda text, *_, **__: text.split()
-    jieba_stub.lcut = lambda text, *_, **__: text.split()
-    sys.modules["jieba"] = jieba_mod
-
-
-from share.types import DataType as GapDataType  # noqa: E402
-from zservices.data.core.metadata_manager import MetadataManager  # noqa: E402
-from zservices.data.gap_analysis_service import GapAnalysisService  # noqa: E402
+from share.types import DataType as GapDataType
+from zservices.data.core.metadata_manager import MetadataManager
+from zservices.data.gap_analysis_service import GapAnalysisService
 
 
 class _GapAnalysisServiceForTest(Protocol):

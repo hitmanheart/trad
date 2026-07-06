@@ -9,21 +9,14 @@
 from __future__ import annotations
 
 import sys
-import types
-from collections.abc import Callable
-from typing import Protocol, cast
 
+import zservices.preflight.readout.index_service as weekly_readout_service
+import zservices.trading.market_env_trader_weight_calibration_service as market_env_service
+import zservices.trading.position_sizing_posterior_service as posterior_service
+import zservices.trading.promotion_evidence_service as promotion_service
+import zservices.trading.score_return_calibration_service as score_calibration_service
+import zservices.trading.trading_plan_offline_evaluation_service as offline_eval_service
 from tools import backfill_weekly_offline_eval_history as backfill_tool, replay_weekly_offline_eval_history as replay_tool
-
-
-class _FakeRefreshModule(Protocol):
-    generate_weekly_evidence_progress_report: Callable[..., dict[str, object]]
-    generate_market_env_trader_weight_policy_report: Callable[..., dict[str, object]]
-    generate_score_return_calibration_report: Callable[..., dict[str, object]]
-    PositionSizingPosteriorInputs: type[object]
-    generate_position_sizing_posterior_report: Callable[..., dict[str, object]]
-    generate_promotion_evidence_report: Callable[..., dict[str, object]]
-    generate_trading_plan_offline_evaluation_report: Callable[..., dict[str, object]]
 
 
 def _record_call(calls: list[str], name: str) -> dict[str, object]:
@@ -32,28 +25,14 @@ def _record_call(calls: list[str], name: str) -> dict[str, object]:
 
 
 def _install_fake_refresh_modules(monkeypatch, calls: list[str]) -> None:
-    weekly_mod = types.ModuleType("zservices.preflight.readout.index_service")
-
     def _weekly_progress(*, write: bool) -> dict[str, object]:
         return _record_call(calls, "weekly_progress")
-
-    cast(_FakeRefreshModule, weekly_mod).generate_weekly_evidence_progress_report = _weekly_progress
-
-    market_mod = types.ModuleType("zservices.trading.market_env_trader_weight_calibration_service")
 
     def _market_env(*, write: bool) -> dict[str, object]:
         return _record_call(calls, "market_env")
 
-    cast(_FakeRefreshModule, market_mod).generate_market_env_trader_weight_policy_report = _market_env
-
-    calibration_mod = types.ModuleType("zservices.trading.score_return_calibration_service")
-
     def _score_return_calibration(*, write: bool) -> dict[str, object]:
         return _record_call(calls, "score_return_calibration")
-
-    cast(_FakeRefreshModule, calibration_mod).generate_score_return_calibration_report = _score_return_calibration
-
-    posterior_mod = types.ModuleType("zservices.trading.position_sizing_posterior_service")
 
     class _Inputs:
         def __init__(self, **kwargs: object) -> None:
@@ -63,22 +42,23 @@ def _install_fake_refresh_modules(monkeypatch, calls: list[str]) -> None:
         calls.append(f"position_sizing_posterior:{inputs.kwargs.get('horizons_days')}")
         return {}
 
-    posterior_fake_mod = cast(_FakeRefreshModule, posterior_mod)
-    posterior_fake_mod.PositionSizingPosteriorInputs = _Inputs
-    posterior_fake_mod.generate_position_sizing_posterior_report = _posterior
-
-    promotion_mod = types.ModuleType("zservices.trading.promotion_evidence_service")
-
     def _promotion_evidence(*, write: bool) -> dict[str, object]:
         return _record_call(calls, "promotion_evidence")
 
-    cast(_FakeRefreshModule, promotion_mod).generate_promotion_evidence_report = _promotion_evidence
-
-    monkeypatch.setitem(sys.modules, weekly_mod.__name__, weekly_mod)
-    monkeypatch.setitem(sys.modules, market_mod.__name__, market_mod)
-    monkeypatch.setitem(sys.modules, calibration_mod.__name__, calibration_mod)
-    monkeypatch.setitem(sys.modules, posterior_mod.__name__, posterior_mod)
-    monkeypatch.setitem(sys.modules, promotion_mod.__name__, promotion_mod)
+    monkeypatch.setattr(weekly_readout_service, "generate_weekly_evidence_progress_report", _weekly_progress)
+    monkeypatch.setattr(
+        market_env_service,
+        "generate_market_env_trader_weight_policy_report",
+        _market_env,
+    )
+    monkeypatch.setattr(
+        score_calibration_service,
+        "generate_score_return_calibration_report",
+        _score_return_calibration,
+    )
+    monkeypatch.setattr(posterior_service, "PositionSizingPosteriorInputs", _Inputs)
+    monkeypatch.setattr(posterior_service, "generate_position_sizing_posterior_report", _posterior)
+    monkeypatch.setattr(promotion_service, "generate_promotion_evidence_report", _promotion_evidence)
 
 
 def test_replay_refresh_derived_includes_posterior_chain(monkeypatch) -> None:
@@ -112,7 +92,6 @@ def test_backfill_refresh_derived_includes_posterior_chain(monkeypatch) -> None:
 
 
 def test_replay_weekly_offline_eval_uses_formal_current_evidence_mode_by_default(monkeypatch) -> None:
-    import sys
     from pathlib import Path
 
     calls: list[dict[str, object]] = []
@@ -125,9 +104,11 @@ def test_replay_weekly_offline_eval_uses_formal_current_evidence_mode_by_default
         calls.append(dict(kwargs))
         return {"summary": "ok"}
 
-    fake_mod = types.ModuleType("zservices.trading.trading_plan_offline_evaluation_service")
-    cast(_FakeRefreshModule, fake_mod).generate_trading_plan_offline_evaluation_report = _fake_generate
-    monkeypatch.setitem(sys.modules, fake_mod.__name__, fake_mod)
+    monkeypatch.setattr(
+        offline_eval_service,
+        "generate_trading_plan_offline_evaluation_report",
+        _fake_generate,
+    )
 
     monkeypatch.setattr(
         sys,
