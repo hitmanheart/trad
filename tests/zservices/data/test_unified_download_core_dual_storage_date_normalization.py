@@ -10,16 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-import pytest
 
 from share.types.business.data_types import DataType
-
-# UnifiedDataDownloadCore imports Tushare handlers transitively. In minimal local envs
-# (e.g. without `pip install -r requirements.txt`), tushare may be missing.
-try:
-    import tushare  # noqa: F401
-except ImportError:  # pragma: no cover
-    tushare = None
 
 
 def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
@@ -27,7 +19,6 @@ def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
     pd.DataFrame(rows).to_csv(path, index=False, encoding="utf-8")
 
 
-@pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
 def test_convert_date_snapshot_to_symbol_store_overwrite_normalizes_timestamp_like_trade_date(tmp_path: Path) -> None:
     from zservices.data.core.metadata_manager import MetadataManager
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
@@ -70,7 +61,6 @@ def test_convert_date_snapshot_to_symbol_store_overwrite_normalizes_timestamp_li
     assert meta["record_count"] == 2
 
 
-@pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
 def test_convert_date_snapshots_to_symbol_store_batch_overwrite_normalizes_timestamp_like_trade_date(
     tmp_path: Path,
 ) -> None:
@@ -116,7 +106,6 @@ def test_convert_date_snapshots_to_symbol_store_batch_overwrite_normalizes_times
     assert meta["record_count"] == 2
 
 
-@pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
 def test_convert_index_daily_snapshot_to_symbol_store(tmp_path: Path) -> None:
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
@@ -171,7 +160,6 @@ def test_convert_index_daily_snapshot_to_symbol_store(tmp_path: Path) -> None:
     assert (tmp_path / "index/daily/000905.SH_daily.csv").exists()
 
 
-@pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
 def test_convert_index_daily_snapshots_to_symbol_store_batch_normalizes_date_only(tmp_path: Path) -> None:
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 

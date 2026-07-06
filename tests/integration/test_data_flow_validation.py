@@ -19,7 +19,7 @@ from share.types import DataType
 from zservices.data.core.download_types import DownloadStatus
 from zservices.data.unified_download_service import UnifiedDataDownloadService
 
-pytestmark = pytest.mark.skipif(
+_REAL_DOWNLOAD_SKIP = pytest.mark.skipif(
     os.environ.get("RUN_E2E_DATA_FLOW_TESTS") != "1",
     reason=(
         "该用例会触发真实下载/写盘，默认跳过以避免污染生产数据目录；"
@@ -56,6 +56,7 @@ def test_core_snapshot_path_mapping_smoke(
     assert rel.endswith("_dragon_tiger.csv")
 
 
+@_REAL_DOWNLOAD_SKIP
 def test_download_dragon_tiger_no_crash(
     download_service: UnifiedDataDownloadService, trade_date_yyyymmdd: str
 ) -> None:

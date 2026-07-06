@@ -9,12 +9,11 @@
 # 条件导入处理，确保系统稳定性
 from collections.abc import Callable
 from types import ModuleType
-from typing import Any
 
 
 def _resolve_refresh_manager_getter(
     refresh_module: ModuleType | None,
-) -> Callable[..., Any]:
+) -> Callable[..., object]:
     if refresh_module and hasattr(refresh_module, "get_unified_refresh_manager"):
         return refresh_module.get_unified_refresh_manager
     if refresh_module and hasattr(refresh_module, "get_refresh_manager"):

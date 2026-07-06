@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 
@@ -27,8 +26,6 @@ from share.validation.pandera_report_adapter import validate_dataframe_contract,
 from share.validation.pandera_runtime import is_pandera_validation_enabled
 from zservices.validation.validation_service import UnifiedDataValidationService
 from zservices.validation.validation_service_factory import validation_service_factory
-
-_HAS_PANDERA = importlib.util.find_spec("pandera") is not None
 
 
 def _stock_ohlcv_df() -> pd.DataFrame:
@@ -101,7 +98,6 @@ class _LegacyUnnamedValidationRule(ValidationRule):
         return ValidationResult.create_valid()
 
 
-@pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
 def test_validate_dataframe_contract_accepts_valid_stock_ohlcv() -> None:
     report = validate_dataframe_contract(_stock_ohlcv_df(), "stock_ohlcv")
 
@@ -112,7 +108,6 @@ def test_validate_dataframe_contract_accepts_valid_stock_ohlcv() -> None:
     assert report.summary["contract_name"] == "stock_ohlcv"
 
 
-@pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
 def test_validate_dataframe_contract_rejects_invalid_stock_ohlcv_volume_and_range() -> None:
     df = _stock_ohlcv_df()
     df.loc[0, "volume"] = -1.0
@@ -128,7 +123,6 @@ def test_validate_dataframe_contract_rejects_invalid_stock_ohlcv_volume_and_rang
     assert any("Pandera schema 校验失败" in issue.message for issue in report.issues)
 
 
-@pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
 def test_validate_dataframe_contract_rejects_future_ann_date_in_pit_snapshot() -> None:
     df = _fina_indicator_pit_df()
     df.loc[0, "ann_date"] = "20240202"
@@ -142,7 +136,6 @@ def test_validate_dataframe_contract_rejects_future_ann_date_in_pit_snapshot() -
     assert len(report.issues) >= 1
 
 
-@pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
 def test_validate_feature_matrix_contract_accepts_numeric_feature_frame() -> None:
     report = validate_feature_matrix_contract(
         pd.DataFrame({"f1": [1.0, None], "f2": [2.0, 3.0]}),
@@ -155,7 +148,6 @@ def test_validate_feature_matrix_contract_accepts_numeric_feature_frame() -> Non
     assert report.summary["feature_count"] == 2
 
 
-@pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
 def test_validate_feature_matrix_contract_rejects_non_numeric_feature_column() -> None:
     report = validate_feature_matrix_contract(
         pd.DataFrame({"f1": [1.0, 2.0], "f2": ["bad", "3.0"]}),
@@ -313,7 +305,6 @@ def test_validation_service_factory_registered_rules_execute_only_when_explicitl
     assert report_with_rules.summary["registered_rule_count"] >= 1
 
 
-@pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
 def test_unified_validation_service_uses_pandera_for_registered_data_type() -> None:
     service = UnifiedDataValidationService()
     df = _stock_ohlcv_df()

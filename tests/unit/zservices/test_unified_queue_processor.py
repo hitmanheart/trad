@@ -36,7 +36,13 @@ def test_write_wal_entry_logs_error_when_write_fails(
 
     caplog.set_level(logging.ERROR)
 
-    processor._write_wal_entry({"batch_id": "batch_1", "tasks": []})  # noqa: SLF001
+    processor._write_wal_entry(  # noqa: SLF001
+        {
+            "timestamp": "2026-07-06T14:34:00",
+            "batch_id": "batch_1",
+            "tasks": [],
+        }
+    )
 
     assert "WAL write failed: disk full" in caplog.text
 

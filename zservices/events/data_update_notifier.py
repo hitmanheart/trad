@@ -1,8 +1,10 @@
-"""数据更新通知器
-用于发布数据更新事件的组件.
+"""
+文件路径：zservices/events/data_update_notifier.py
+文件名：data_update_notifier.py
+文件职责：封装数据更新事件发布，向事件发布器提交数据类型、标的列表与追踪信息。
 """
 
-from typing import Any
+from __future__ import annotations
 
 from zinfra.logging import get_logger
 from zservices.events.event_publisher import EventPublisher
@@ -14,12 +16,13 @@ class DataUpdateNotifier:
     负责发布数据更新事件的组件.
     """
 
-    def __init__(self, source: str = "unknown") -> None:
+    def __init__(self, source: str = "unknown", publisher: EventPublisher | None = None) -> None:
         """初始化数据更新通知器
         Args:
             source: 事件来源标识
+            publisher: 可注入发布器，默认使用本地 EventPublisher
         """
-        self._publisher = EventPublisher()
+        self._publisher = publisher or EventPublisher()
         self._source = source
         self.logger = get_logger(__name__)
 
@@ -28,7 +31,7 @@ class DataUpdateNotifier:
         data_type: str,
         symbols: list[str] | None = None,
         trace_id: str | None = None,
-        metadata: dict[str, Any] | None = None,
+        metadata: dict[str, object] | None = None,
     ) -> None:
         """通知数据已更新
         Args:
@@ -37,7 +40,7 @@ class DataUpdateNotifier:
             trace_id: 跟踪ID，用于审计追踪
             metadata: 额外数据
         """
-        event_data = {
+        event_data: dict[str, object] = {
             "data_type": data_type,
             "symbols": symbols or [],
             "symbol_count": len(symbols) if symbols else 0,

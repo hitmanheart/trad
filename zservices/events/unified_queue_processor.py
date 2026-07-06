@@ -15,11 +15,10 @@ import os
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Protocol, TypedDict
 
 from zinfra.logging import get_logger
 
@@ -37,7 +36,38 @@ QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS = (
 )
 
 logger = get_logger(__name__)
-EventProcessor = Callable[[list[Event], str | None], None]
+
+
+class EventProcessor(Protocol):
+    def __call__(self, events: list[Event], batch_id: str | None) -> None: ...
+
+
+def _object_dict_with_str_keys(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items() if isinstance(key, str)}
+
+
+class WalTaskEntry(TypedDict):
+    file_path: str
+    event_type: str
+    fingerprint: str
+    data_type: str | None
+    metadata: dict[str, object]
+
+
+class WalEntry(TypedDict):
+    timestamp: str
+    batch_id: str
+    tasks: list[WalTaskEntry]
+
+
+class QueueProcessorStats(TypedDict):
+    events_received: int
+    events_deduplicated: int
+    batches_processed: int
+    files_processed: int
+    errors: int
 
 
 @dataclass
@@ -57,7 +87,7 @@ class FileFingerprint:
 class ProcessingTask:
     """Processing task bundled with its fingerprint."""
 
-    event: Any
+    event: DataSaveEvent
     fingerprint: FileFingerprint
     timestamp: datetime = field(default_factory=datetime.now)
     retry_count: int = 0
@@ -114,7 +144,7 @@ class UnifiedQueueProcessor:
         self._worker_thread: threading.Thread | None = None
 
         # Stats
-        self._stats = {
+        self._stats: QueueProcessorStats = {
             "events_received": 0,
             "events_deduplicated": 0,
             "batches_processed": 0,
@@ -250,7 +280,7 @@ class UnifiedQueueProcessor:
             self._pending_tasks.clear()
 
             # Write WAL entry
-            wal_entry = {
+            wal_entry: WalEntry = {
                 "timestamp": datetime.now().isoformat(),
                 "batch_id": f"batch_{int(time.time() * 1000)}",
                 "tasks": [
@@ -259,7 +289,7 @@ class UnifiedQueueProcessor:
                         "event_type": task.event.type.value,
                         "fingerprint": str(task.fingerprint),
                         "data_type": getattr(task.event, "data_type", None),
-                        "metadata": getattr(task.event, "metadata", {}),
+                        "metadata": dict(task.event.metadata or {}),
                     }
                     for task in current_batch.values()
                 ],
@@ -303,7 +333,7 @@ class UnifiedQueueProcessor:
                 processor = self._processors[event_type]
                 processor(events, batch_id)
 
-    def _write_wal_entry(self, entry: dict[str, Any]) -> None:
+    def _write_wal_entry(self, entry: WalEntry) -> None:
         """Write WAL entry."""
         try:
             os.makedirs(os.path.dirname(self.wal_file_path), exist_ok=True)
@@ -367,11 +397,7 @@ class UnifiedQueueProcessor:
                                 event = DataSaveEvent(
                                     file_path=str(t.get("file_path") or ""),
                                     data_type=str(t.get("data_type") or ""),
-                                    metadata=(
-                                        dict(metadata)
-                                        if isinstance((metadata := t.get("metadata")), dict)
-                                        else {}
-                                    ),
+                                    metadata=_object_dict_with_str_keys(t.get("metadata")),
                                 )
                                 recovered_events.append(event)
 
@@ -411,6 +437,8 @@ class UnifiedQueueProcessor:
                 # Process normal events from the event queue
                 if not self.event_queue.empty():
                     event = self.event_queue.get()
+                    if not isinstance(event, Event):
+                        continue
                     if event.type in self._processors:
                         processor = self._processors[event.type]
                         processor([event], f"single_{int(time.time() * 1000)}")
@@ -421,10 +449,10 @@ class UnifiedQueueProcessor:
                 logger.exception("Worker thread error: %s", e)
                 time.sleep(1.0)
 
-    def get_stats(self) -> dict[str, Any]:
+    def get_stats(self) -> QueueProcessorStats:
         """Get statistics."""
         with self._lock:
-            return dict(self._stats)
+            return QueueProcessorStats(**self._stats)
 
     def clear_fingerprint_cache(self) -> None:
         """Clear fingerprint cache (for tests or reset)."""

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import TypedDict, cast
 
 from config.path_manager import get_path_manager
 from zinfra.logging import get_logger
@@ -22,13 +22,17 @@ from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
 
+
+class SchedulerSettings(TypedDict):
+    enable_daily_scheduler: bool
+
 # 当前文件位于 zservices/jobs/data_update_scheduler/ 下，向上三级为项目根目录
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 # 注意：PathManager.get_runtime_dir() 参数语义是“子目录”，不是文件名；
 # 这里必须显式拼接文件名，否则会尝试 mkdir 一个同名目录并在已有文件时崩溃。
 SETTINGS_PATH = get_path_manager().get_runtime_dir() / "system_scheduler_settings.json"
 
-_DEFAULT_SETTINGS: dict[str, Any] = {"enable_daily_scheduler": True}
+_DEFAULT_SETTINGS: SchedulerSettings = {"enable_daily_scheduler": True}
 SCHEDULER_SETTINGS_LOAD_EXCEPTIONS = (
     OSError,
     UnicodeDecodeError,
@@ -43,7 +47,7 @@ SCHEDULER_SETTINGS_SAVE_EXCEPTIONS = (
 )
 
 
-def load_scheduler_settings() -> dict[str, Any]:
+def load_scheduler_settings() -> SchedulerSettings:
     """加载调度器设置，失败时返回默认值。
 
     返回结构至少包含：
@@ -56,15 +60,16 @@ def load_scheduler_settings() -> dict[str, Any]:
             if isinstance(data, dict):
                 # 以默认值为基础，覆盖用户配置
                 merged = dict(_DEFAULT_SETTINGS)
-                merged.update(data)
-                return merged
+                if "enable_daily_scheduler" in data:
+                    merged["enable_daily_scheduler"] = bool(data["enable_daily_scheduler"])
+                return cast(SchedulerSettings, merged)
     except SCHEDULER_SETTINGS_LOAD_EXCEPTIONS as exc:  # pragma: no cover - 防御性日志
         logger.warning(
             "Failed to load scheduler settings from %s: %s",
             SETTINGS_PATH,
             exc,
         )
-    return dict(_DEFAULT_SETTINGS)
+    return cast(SchedulerSettings, dict(_DEFAULT_SETTINGS))
 
 
 def is_daily_scheduler_enabled() -> bool:
@@ -76,7 +81,7 @@ def is_daily_scheduler_enabled() -> bool:
     return bool(settings.get("enable_daily_scheduler", True))
 
 
-def update_scheduler_settings(enable_daily_scheduler: bool) -> dict[str, Any]:
+def update_scheduler_settings(enable_daily_scheduler: bool) -> SchedulerSettings:
     """更新调度器设置并返回最新配置（best-effort）。"""
     settings = load_scheduler_settings()
     settings["enable_daily_scheduler"] = bool(enable_daily_scheduler)

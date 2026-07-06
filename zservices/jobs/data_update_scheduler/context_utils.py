@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Protocol
+
+
+class CompletedTaskLike(Protocol):
+    task_type: object
+    metadata: dict[str, object]
 
 
 def dedup_keep_order(items: Iterable[str]) -> list[str]:
@@ -16,15 +21,15 @@ def dedup_keep_order(items: Iterable[str]) -> list[str]:
 
 
 def find_completed_task_metadata(
-    completed_tasks: dict[Any, Any],
+    completed_tasks: dict[object, CompletedTaskLike],
     *,
     workflow_id: str,
     task_type: object,
-) -> dict[str, Any] | None:
+) -> dict[str, object] | None:
     for completed_task in completed_tasks.values():
-        if getattr(completed_task, "task_type", None) != task_type:
+        if completed_task.task_type != task_type:
             continue
-        meta = getattr(completed_task, "metadata", {}) or {}
+        meta = completed_task.metadata or {}
         if meta.get("workflow_id") != workflow_id:
             continue
         return meta

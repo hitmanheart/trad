@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
 
 from .event_types import EventType
 
@@ -27,7 +26,7 @@ class MarketEvent(Event):
     symbol: str
     data_date: datetime
     # 可选字段（有默认值）
-    data: dict[str, Any] = field(default_factory=dict)
+    data: dict[str, object] = field(default_factory=dict)
     # 初始化后生成的字段
     timestamp: datetime = field(init=False)
 
@@ -50,7 +49,7 @@ class SignalEvent(Event):
     # 可选字段（有默认值）
     strength: float = 1.0
     target_position: float | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
     def __post_init__(self) -> None:
@@ -73,7 +72,7 @@ class OrderEvent(Event):
     # 可选字段（有默认值）
     price: float | None = None
     order_id: str | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
     def __post_init__(self) -> None:
@@ -97,7 +96,7 @@ class FillEvent(Event):
     commission: float = 0.0
     order_id: str | None = None
     fill_id: str | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
     def __post_init__(self) -> None:
@@ -117,7 +116,7 @@ class DataSaveEvent(Event):
     # 可选字段
     file_size: int | None = None  # 文件大小
     record_count: int | None = None  # 记录数量
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
     def __post_init__(self) -> None:
@@ -136,7 +135,7 @@ class BatchOperationEvent(Event):
     # 可选字段
     expected_file_count: int | None = None  # 预期文件数量
     actual_file_count: int | None = None  # 实际处理文件数量
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
     def __post_init__(self) -> None:
@@ -155,7 +154,7 @@ class MetadataUpdateEvent(Event):
     # 可选字段
     batch_id: str | None = None  # 批次标识
     priority: str = "normal"  # 优先级: high, normal, low
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
     def __post_init__(self) -> None:

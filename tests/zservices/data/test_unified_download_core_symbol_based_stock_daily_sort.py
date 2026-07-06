@@ -17,20 +17,12 @@ import pytest
 
 from share.types.business.data_types import DataType
 
-# UnifiedDataDownloadCore imports Tushare handlers transitively. In minimal local envs
-# (e.g. without `pip install -r requirements.txt`), tushare may be missing.
-try:
-    import tushare  # noqa: F401
-except ImportError:  # pragma: no cover
-    tushare = None
-
 
 class _DummyMetadataManager:
     def _get_storage_mode(self, data_type: DataType) -> str:  # noqa: ARG002
         return "symbol_based"
 
 
-@pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
 def test_save_stock_daily_symbol_based_first_write_is_sorted_and_trade_date_first(tmp_path: Path) -> None:
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
@@ -65,7 +57,6 @@ def test_save_stock_daily_symbol_based_first_write_is_sorted_and_trade_date_firs
     assert dates.count("2026-02-03") == 1
 
 
-@pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
 def test_write_symbol_based_file_falls_back_to_overwrite_when_merge_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
