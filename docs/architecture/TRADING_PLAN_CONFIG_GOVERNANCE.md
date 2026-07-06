@@ -128,15 +128,15 @@
 - `market_env_weight_policy_max_window_end_lag_days`
   - 现状：已接入 SSOT
   - 口径：新鲜度门禁
-- `team_seat_budget_weight_mode`
-  - 现状：已接入 SSOT
-  - 口径：`equal|shadow|apply`；控制团队席位预算是否读取同一份 arbitration weights，默认 `equal`
+- 团队席位预算权重
+  - 现状：不提供 SSOT 模式开关
+  - 口径：正式链固定读取同源 arbitration weights；证据可用则应用到 seat budget，证据不可用则等权保底并写 diagnostics
   - 隔离验证：`production_aligned_replay` 研究通道可用 `offline_eval_report_override_path` 将既有 offline_eval 证据复制到隔离 root 后再生成计划；验证 fair25d 时同时用 `offline_eval_horizon_override=25` 对齐消费口径；official 通道禁止这些 override
 
 ### B1 类：生产路径已收口，下一步重点减少裸实例化
 
 - 当前已完成
-  - 以上 `21` 个生产强相关字段已迁入 `config/config.json`
+  - 以上 `20` 个生产强相关字段已迁入 `config/config.json`
   - builder 已统一读取这些字段
   - `trader_rl_serving_mode` 已从正式配置面删除，避免交易计划主链继续承担中间 compare 职责
 - 下一步重点

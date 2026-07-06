@@ -1912,10 +1912,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `trading_plan_generation.market_env_weight_policy_min_samples`：环境桶样本量门禁（默认 5）
     - `trading_plan_generation.market_env_weight_policy_clip`：multiplier 上下界（默认 0.25 -> [0.75,1.25]）
     - `trading_plan_generation.market_env_weight_policy_max_window_end_lag_days`：新鲜度门禁（默认 21 天；policy 太旧则禁止 apply/不提示 apply_candidate）
-    - `trading_plan_generation.team_seat_budget_weight_mode`: `equal|shadow|apply`
-      - `equal`：团队席位预算继续按 seat 数等权分配（当前正式默认）
-      - `shadow`：读取 `trading_plan_arbitration_weights_last.json` 并落盘候选预算诊断，但不改变席位预算
-      - `apply`：团队席位预算与 Team Gate 使用同一份 arbitration weights 派生，影响 `diagnostics.team_seat_budget.seats.{trader}.nav_target_ratio / max_new_risk_this_cycle / deployable_cash_limit_value`
+    - 团队席位预算不提供 `equal|shadow|apply` 人工模式开关：正式链固定读取同一份 `trading_plan_arbitration_weights_last.json`；证据可用则用于预算倾斜，证据缺失/过期/质量不足则等权保底并写 diagnostics。
   - 默认策略（防遗忘但不改语义）
     - 当 SSOT 未配置时，系统默认 `shadow`（只产生证据，不改交易行为）
   - 本仓库当前配置（已决策，紧贴赚钱业务）
@@ -1927,7 +1924,6 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `config/config.json::trading_plan_generation.max_candidate_eval_per_trader = 60`
     - `config/config.json::trading_plan_generation.candidate_ohlcv_lookback_days = 180`
     - `config/config.json::trading_plan_generation.market_env_weight_policy_mode = shadow`（当前只做 diagnostics/readback，不改变团队正式计划融合权重；若未来恢复 `apply`，必须重新正式签出）
-    - `config/config.json::trading_plan_generation.team_seat_budget_weight_mode = equal`（当前席位资金预算仍保持等权；隔离 replay/compare 可显式覆盖为 `shadow/apply` 做同代码链验证）
     - `config/config.json::trading_plan_generation.enable_local_market_data_preflight = true`（当前视为生产底线护栏；缺数据宁可 fail-fast，也不生成误导性计划）
     - `config/config.json::trading_plan_generation.enable_offline_eval_weights = true`
     - `config/config.json::trading_plan_generation.offline_eval_horizon = 60`
@@ -1952,8 +1948,8 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 单次更新限幅：每个 trader 权重变化绝对值 `<= 0.1`（默认 max_delta=0.1）
   - 平滑/限幅后必须归一化（sum=1.0），保证 deterministic。
 - 影响范围（边界）
-  - 仅影响"team plan 信号融合（arbitration_weights）"，不改变各 trader 自身计划的生成逻辑；
-  - 若 `team_seat_budget_weight_mode=apply`，同一份 arbitration weights 还会被团队席位预算读取，用于资金预算倾斜；默认 `equal` 不改变正式席位预算；
+  - 影响"team plan 信号融合（arbitration_weights）"与团队席位预算的资金倾斜，不改变各 trader 自身计划的生成逻辑；
+  - 团队席位预算固定读取同源 arbitration weights：有证据则应用到 `nav_target_ratio / max_new_risk_this_cycle / deployable_cash_limit_value`，无证据则等权保底并在 `diagnostics.team_seat_budget.arbitration_weights` 留痕；不得再恢复 `equal/shadow/apply` 运行时开关。
   - `production_aligned_replay` 研究通道允许显式传入 `offline_eval_report_override_path`，服务必须先把该报告复制到隔离 `generated_plan_root/runtime_data/trading_plan_offline_eval_last.json`，再调用正式 `generate_trading_plan_for_date()`；若验证 fair25d 证据，必须同时显式传入 `offline_eval_horizon_override=25` 对齐消费口径。official 通道禁止这些 override，避免正式 runtime_data 或权重证据被隔离实验污染。
   - 任何权重生效/沿用/回退都必须写入计划 diagnostics（可读、可回放、可审计）。
 3. 选股（CandidatePool）数据覆盖与降级规则（强约束）
@@ -2177,7 +2173,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - 最小稳定字段：`budget_version / mode / apply_mode_effective / inputs / global_budget / seats`
       - 若存在 `artifacts.last_path`，必须指向 `runtime_data/team_seat_budget_last.json` 或其 history 产物
       - 强约束：该字段只用于读板、回放、解释，不得静默改写 canonical `signals/orders`
-      - 当 `team_seat_budget_weight_mode=shadow|apply` 时，必须读取同一份 `trading_plan_arbitration_weights_last.json` 并在 `diagnostics.team_seat_budget.arbitration_weights` 留痕；`shadow` 只展示候选预算，`apply` 才允许改变席位预算。
+      - 必须读取同一份 `trading_plan_arbitration_weights_last.json` 并在 `diagnostics.team_seat_budget.arbitration_weights` 留痕；权重证据可用时直接应用到席位预算，证据不可用时等权保底。
     - `diagnostics.learned_fields_summary` 最小透明化字段：`hook_present`（是否存在统一 learning-fields hook 插槽）、`learning_fields_emitted_symbol_count`（本次最终信号里有多少 symbol 真的带出了学习字段）
       - learning-fields hook 稳定契约：当前只允许补充 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders / training_run_id / training_manifest_path / technical_feature_snapshot`；`portfolio_context` 只提供统一席位/市场/板块只读事实，`technical_feature_snapshot` 仅作训练、回放、诊断复用，不得直接驱动订单语义。
     - 强约束：即使该 trader 本次没有买入信号、没有正分候选、或提前被评估过滤，也必须输出同 schema 的零值摘要，禁止字段忽有忽无

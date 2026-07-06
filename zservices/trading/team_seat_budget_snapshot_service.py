@@ -201,11 +201,6 @@ def _load_offline_eval_performance_evidence(
     }, str(target_path.as_posix())
 
 
-def _normalize_team_seat_budget_weight_mode(cfg: object) -> str:
-    raw = str(getattr(cfg, "team_seat_budget_weight_mode", "equal") or "equal").strip().lower()
-    return raw if raw in {"equal", "shadow", "apply"} else "equal"
-
-
 def _arbitration_weights_last_path(cfg: object) -> Path:
     override = str(getattr(cfg, "arbitration_weights_last_path_override", "") or "").strip()
     return Path(override) if override else Path("runtime_data") / "trading_plan_arbitration_weights_last.json"
@@ -240,21 +235,17 @@ def _load_team_budget_arbitration_weights(
     seat_ids: list[str],
     as_of_date: str,
 ) -> tuple[dict[str, float], dict[str, Any]]:
-    mode = _normalize_team_seat_budget_weight_mode(cfg)
     equal = _normalize_weight_map({}, seat_ids=seat_ids)
     path = _arbitration_weights_last_path(cfg)
     diag: dict[str, Any] = {
-        "mode_requested": str(mode),
         "mode_effective": "equal",
-        "status": "disabled" if mode == "equal" else "missing",
+        "status": "missing",
         "path": str(path.as_posix()),
         "as_of_date": str(as_of_date),
         "weights_equal": dict(equal),
         "weights_source": "equal_weight",
         "facts_only": True,
     }
-    if mode == "equal":
-        return equal, diag
 
     payload = _read_json_dict(path)
     if not isinstance(payload, dict) or not payload:
@@ -286,11 +277,6 @@ def _load_team_budget_arbitration_weights(
     if missing:
         diag["status"] = "partial"
         diag["reason"] = "arbitration_weights_missing_some_seats"
-
-    if mode == "shadow":
-        diag["mode_effective"] = "equal"
-        diag["reason"] = str(diag.get("reason") or "shadow_only")
-        return equal, diag
 
     diag["mode_effective"] = "apply"
     return normalized, diag

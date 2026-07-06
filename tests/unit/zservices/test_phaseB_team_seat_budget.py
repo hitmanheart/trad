@@ -1235,7 +1235,6 @@ def test_default_order_builder_live_team_budget_can_apply_arbitration_weights(
         enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
         candidate_ohlcv_lookback_days=30,
-        team_seat_budget_weight_mode="apply",
         arbitration_weights_last_path_override=str(weights_path.as_posix()),
     )
     out_dir = tmp_path / "plans"
@@ -1312,7 +1311,7 @@ def test_team_seat_budget_shared_only_team_opportunity_keeps_new_risk_budget(tmp
     assert _as_float(trend_row.get("max_new_risk_this_cycle")) > 0.0
 
 
-def test_team_seat_budget_shadow_records_arbitration_weights_without_changing_equal_budget(tmp_path: Path) -> None:
+def test_team_seat_budget_uses_arbitration_weights_by_default(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
 
     weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
@@ -1323,7 +1322,7 @@ def test_team_seat_budget_shadow_records_arbitration_weights_without_changing_eq
                 "generated_at": "2026-07-03T00:00:00Z",
                 "as_of_date": "2026-07-03",
                 "window_end": "2026-07-03",
-                "mode": "fair25d_shadow",
+                "mode": "fair25d",
                 "weights": {
                     "stable": 0.10,
                     "trend": 0.10,
@@ -1342,7 +1341,6 @@ def test_team_seat_budget_shadow_records_arbitration_weights_without_changing_eq
         exposure_cap=0.9,
         max_position_size=0.3,
         max_orders_per_trader=3,
-        team_seat_budget_weight_mode="shadow",
         arbitration_weights_last_path_override=str(weights_path.as_posix()),
     )
 
@@ -1361,13 +1359,11 @@ def test_team_seat_budget_shadow_records_arbitration_weights_without_changing_eq
     )
 
     seats = _as_dict(out.get("seats"))
-    assert str(out.get("mode")) == "equal_weight_hard_limits_v1"
-    assert _as_float(_as_dict(seats.get("opportunistic")).get("nav_target_ratio")) == 0.225
+    assert str(out.get("mode")) == "arbitration_weighted_hard_limits_v1"
+    assert round(_as_float(_as_dict(seats.get("opportunistic")).get("nav_target_ratio")), 3) == 0.405
     arb = _as_dict(out.get("arbitration_weights"))
-    assert str(arb.get("mode_requested")) == "shadow"
-    assert str(arb.get("mode_effective")) == "equal"
-    candidate = _as_dict(arb.get("weights_candidate"))
-    assert round(_as_float(candidate.get("opportunistic")), 2) == 0.45
+    assert str(arb.get("mode_effective")) == "apply"
+    assert str(arb.get("weights_source")) == "trading_plan_arbitration_weights_last"
 
 
 def test_team_seat_budget_apply_uses_same_arbitration_weights_for_budget(tmp_path: Path) -> None:
@@ -1400,7 +1396,6 @@ def test_team_seat_budget_apply_uses_same_arbitration_weights_for_budget(tmp_pat
         exposure_cap=0.9,
         max_position_size=0.3,
         max_orders_per_trader=3,
-        team_seat_budget_weight_mode="apply",
         arbitration_weights_last_path_override=str(weights_path.as_posix()),
     )
 

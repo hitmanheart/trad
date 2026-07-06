@@ -247,11 +247,6 @@ def _normalize_readonly_candidate_shadow_field(raw: str | None) -> str:
     return text if text in SUPPORTED_READONLY_CANDIDATE_SHADOW_FIELDS else "off"
 
 
-def _normalize_team_seat_budget_weight_mode(raw: str | None) -> str:
-    text = str(raw or "equal").strip().lower()
-    return text if text in {"equal", "shadow", "apply"} else "equal"
-
-
 def _extract_research_max_orders_override(
     trading_policy_override: dict[str, Any] | None,
 ) -> int | None:
@@ -270,7 +265,6 @@ def _extract_research_max_orders_override(
 def _build_replay_plan_generation_config(
     *,
     readonly_candidate_shadow_field: str,
-    team_seat_budget_weight_mode: str = "equal",
     offline_eval_horizon_override: int | None = None,
     generated_plan_root: Path | None = None,
     trader_rl_serving_registry_path: str | None = None,
@@ -308,7 +302,6 @@ def _build_replay_plan_generation_config(
         offline_eval_weight_ema_alpha=1.0,
         offline_eval_weight_max_delta_per_update=1.0,
         offline_eval_horizon=int(offline_eval_horizon),
-        team_seat_budget_weight_mode=_normalize_team_seat_budget_weight_mode(team_seat_budget_weight_mode),
         offline_eval_report_path=str((runtime_root / "trading_plan_offline_eval_last.json").as_posix()),
         arbitration_weights_last_path_override=str(
             (runtime_root / "trading_plan_arbitration_weights_last.json").as_posix()
@@ -969,7 +962,6 @@ def _rebuild_all_plans_with_current_incumbents(
     trading_policy_override: dict[str, Any] | None = None,
     trading_policy_override_source: str | None = None,
     trader_rl_serving_registry_path: str | None = None,
-    team_seat_budget_weight_mode: str = "equal",
     offline_eval_report_override: dict[str, Any] | None = None,
     offline_eval_horizon_override: int | None = None,
 ) -> dict[str, Any]:
@@ -984,7 +976,6 @@ def _rebuild_all_plans_with_current_incumbents(
     error_samples: list[dict[str, Any]] = []
     replay_plan_generation_config = _build_replay_plan_generation_config(
         readonly_candidate_shadow_field=readonly_candidate_shadow_field,
-        team_seat_budget_weight_mode=team_seat_budget_weight_mode,
         offline_eval_horizon_override=offline_eval_horizon_override,
         generated_plan_root=plan_root,
         trader_rl_serving_registry_path=trader_rl_serving_registry_path,
@@ -1130,7 +1121,6 @@ def _rebuild_all_plans_with_current_incumbents(
         "readonly_candidate_shadow_field": _normalize_readonly_candidate_shadow_field(
             readonly_candidate_shadow_field
         ),
-        "team_seat_budget_weight_mode": _normalize_team_seat_budget_weight_mode(team_seat_budget_weight_mode),
         "offline_eval_horizon_override": offline_eval_horizon_override,
         "offline_eval_seed": dict(offline_eval_seed),
         "facts_only": True,
@@ -1177,7 +1167,6 @@ class ProductionAlignedReplayRequest:
     runtime_channel: str = DEFAULT_RUNTIME_CHANNEL
     alignment_mode: str = "historical-baseline"
     readonly_candidate_shadow_field: str = "off"
-    team_seat_budget_weight_mode: str = "equal"
     research_experiment_flags: dict[str, Any] | None = None
     trading_policy_override_path: str | None = None
     offline_eval_report_override_path: str | None = None
@@ -1198,9 +1187,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
     alignment_mode = _normalize_alignment_mode(request.alignment_mode)
     readonly_candidate_shadow_field = _normalize_readonly_candidate_shadow_field(
         request.readonly_candidate_shadow_field
-    )
-    team_seat_budget_weight_mode = _normalize_team_seat_budget_weight_mode(
-        request.team_seat_budget_weight_mode
     )
     runtime_paths = _resolve_runtime_paths(runtime_channel)
     runtime_status_path = runtime_paths["runtime_status"]
@@ -1230,8 +1216,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                 runtime_channel=runtime_channel,
             )
         )
-        if runtime_channel == DEFAULT_RUNTIME_CHANNEL and team_seat_budget_weight_mode != "equal":
-            raise ValueError("official_runtime_channel_cannot_use_team_seat_budget_weight_mode_override")
         if runtime_channel == DEFAULT_RUNTIME_CHANNEL and request.offline_eval_horizon_override is not None:
             raise ValueError("official_runtime_channel_cannot_use_offline_eval_horizon_override")
     except ValueError as exc:
@@ -1242,7 +1226,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             "runtime_channel": runtime_channel,
             "alignment_mode": alignment_mode,
             "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
-            "team_seat_budget_weight_mode": team_seat_budget_weight_mode,
             "offline_eval_horizon_override": request.offline_eval_horizon_override,
             "generated_at": _utc_now_iso(),
             "status": "error",
@@ -1257,7 +1240,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                 "snapshot_root": str(snapshot_root).replace("\\", "/"),
                 "alignment_mode": alignment_mode,
                 "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
-                "team_seat_budget_weight_mode": team_seat_budget_weight_mode,
                 "offline_eval_horizon_override": request.offline_eval_horizon_override,
             },
             "artifacts": {
@@ -1304,7 +1286,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         "runtime_channel": runtime_channel,
         "alignment_mode": alignment_mode,
         "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
-        "team_seat_budget_weight_mode": team_seat_budget_weight_mode,
         "offline_eval_horizon_override": request.offline_eval_horizon_override,
         "generated_at": _utc_now_iso(),
         "status": "ok",
@@ -1317,7 +1298,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             "snapshot_root": str(snapshot_root).replace("\\", "/"),
             "alignment_mode": alignment_mode,
             "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
-            "team_seat_budget_weight_mode": team_seat_budget_weight_mode,
             "offline_eval_horizon_override": request.offline_eval_horizon_override,
         },
         "artifacts": {
@@ -1557,7 +1537,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                         else None
                     ),
                     trader_rl_serving_registry_path=trader_rl_serving_registry_path,
-                    team_seat_budget_weight_mode=team_seat_budget_weight_mode,
                     offline_eval_report_override=(
                         dict(offline_eval_report_override)
                         if isinstance(offline_eval_report_override, dict)
@@ -1877,7 +1856,6 @@ def generate_production_aligned_replay_report(**kwargs: object) -> dict[str, Any
         "runtime_channel",
         "alignment_mode",
         "readonly_candidate_shadow_field",
-        "team_seat_budget_weight_mode",
         "research_experiment_flags",
         "trading_policy_override_path",
         "offline_eval_report_override_path",
@@ -1920,7 +1898,6 @@ def generate_production_aligned_replay_report(**kwargs: object) -> dict[str, Any
         runtime_channel=_kwargs_str(kwargs, "runtime_channel", DEFAULT_RUNTIME_CHANNEL),
         alignment_mode=_kwargs_str(kwargs, "alignment_mode", "historical-baseline"),
         readonly_candidate_shadow_field=_kwargs_str(kwargs, "readonly_candidate_shadow_field", "off"),
-        team_seat_budget_weight_mode=_kwargs_str(kwargs, "team_seat_budget_weight_mode", "equal"),
         research_experiment_flags=_kwargs_optional_dict(kwargs, "research_experiment_flags"),
         trading_policy_override_path=_kwargs_optional_str(kwargs, "trading_policy_override_path"),
         offline_eval_report_override_path=_kwargs_optional_str(kwargs, "offline_eval_report_override_path"),

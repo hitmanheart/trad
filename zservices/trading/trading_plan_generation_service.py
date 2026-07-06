@@ -94,7 +94,6 @@ class _TradingPlanGenerationConfigOverrides(TypedDict, total=False):
     market_env_weight_policy_min_samples: int
     market_env_weight_policy_clip: float
     market_env_weight_policy_max_window_end_lag_days: int
-    team_seat_budget_weight_mode: str
     trader_rl_serving_registry_path: str
     rl_serving_readonly_candidate_shadow_field: str
     h3_formal_apply_mode: str
@@ -171,9 +170,6 @@ class TradingPlanGenerationConfig:
     # we should not suggest/apply it (avoid stale evidence driving decisions).
     # 0 disables the gate. Units: calendar days (best-effort, local-only).
     market_env_weight_policy_max_window_end_lag_days: int = 21
-    # Team seat budget can optionally consume the same arbitration weight SSOT as Team Gate.
-    # equal: current formal behavior; shadow: diagnose weighted budgets only; apply: use weighted budgets.
-    team_seat_budget_weight_mode: str = "equal"  # equal|shadow|apply
     # Phase C3: cost model SSOT (keep consistent with offline eval/backtest).
     commission: float | None = None
     slippage: float | None = None
@@ -441,14 +437,6 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
         )
         me_lag = _coerce_int(raw_me_lag, int(cfg.market_env_weight_policy_max_window_end_lag_days), min_value=0)
 
-        raw_team_seat_budget_weight_mode = get_config_value(
-            "trading_plan_generation.team_seat_budget_weight_mode",
-            getattr(cfg, "team_seat_budget_weight_mode", "equal"),
-        )
-        team_seat_budget_weight_mode = str(raw_team_seat_budget_weight_mode or "").strip().lower() or "equal"
-        if team_seat_budget_weight_mode not in {"equal", "shadow", "apply"}:
-            team_seat_budget_weight_mode = "equal"
-
         raw_trader_rl_registry_path = get_config_value(
             "trading_plan_generation.trader_rl_serving_registry_path",
             getattr(cfg, "trader_rl_serving_registry_path", "runtime_data/trader_rl_incumbent_registry.json"),
@@ -571,7 +559,6 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
             "market_env_weight_policy_min_samples": int(me_min_samples),
             "market_env_weight_policy_clip": float(me_clip),
             "market_env_weight_policy_max_window_end_lag_days": int(me_lag),
-            "team_seat_budget_weight_mode": str(team_seat_budget_weight_mode),
             "trader_rl_serving_registry_path": str(trader_rl_registry_path),
             "rl_serving_readonly_candidate_shadow_field": str(rl_shadow_field),
             "h3_formal_apply_mode": str(h3_apply_mode),

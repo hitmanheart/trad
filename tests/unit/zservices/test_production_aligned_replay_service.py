@@ -286,7 +286,6 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
         account_snapshot_root=str(runtime_dir / "accounting"),
         generated_plan_root_base=str(generated_root),
         readonly_candidate_shadow_field="effective_scores_rank_based",
-        team_seat_budget_weight_mode="apply",
         offline_eval_report_override_path=str(offline_eval_override_path),
         offline_eval_horizon_override=25,
         runtime_channel="research",
@@ -306,7 +305,6 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     cfg = generate_calls[0]["config"]
     assert cfg is not None
     assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "effective_scores_rank_based"
-    assert str(cfg.team_seat_budget_weight_mode) == "apply"
     assert int(cfg.offline_eval_horizon) == 25
     assert float(cfg.offline_eval_weight_ema_alpha) == 1.0
     assert float(cfg.offline_eval_weight_max_delta_per_update) == 1.0
@@ -322,32 +320,10 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert str(cfg.arbitration_weights_history_dir_override).startswith(effective_plan_root)
     assert len(eval_calls) == 1
     assert eval_calls[0]["plan_root"] == effective_plan_root
-    assert report["team_seat_budget_weight_mode"] == "apply"
-    assert report["request"]["team_seat_budget_weight_mode"] == "apply"
-    assert report["results"]["backfill"]["team_seat_budget_weight_mode"] == "apply"
     assert report["results"]["backfill"]["offline_eval_horizon_override"] == 25
     assert report["results"]["offline_eval_report_override"]["status"] == "loaded"
     assert report["results"]["backfill"]["offline_eval_seed"]["status"] == "seeded"
     assert str(report["results"]["backfill"]["offline_eval_seed"]["path"]).startswith(effective_plan_root)
-
-
-def test_production_aligned_replay_blocks_team_seat_budget_override_on_official_channel(tmp_path: Path) -> None:
-    import zservices.trading.production_aligned_replay_service as svc
-
-    report = svc.generate_production_aligned_replay_report(
-        start_date="2026-01-05",
-        end_date="2026-01-07",
-        trader_types=["default"],
-        replay_mode="rebuild_all_with_current_incumbents",
-        runtime_channel="official",
-        team_seat_budget_weight_mode="apply",
-        generated_plan_root_base=str(tmp_path / "generated"),
-        write_reports=False,
-    )
-
-    assert report["status"] == "error"
-    assert report["reason"] == "invalid_research_override_request"
-    assert "official_runtime_channel_cannot_use_team_seat_budget_weight_mode_override" in str(report["error"])
 
 
 def test_production_aligned_replay_blocks_offline_eval_override_on_official_channel(tmp_path: Path) -> None:

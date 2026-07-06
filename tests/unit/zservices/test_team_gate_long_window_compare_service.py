@@ -10,7 +10,6 @@ import pytest
 
 class _ResearchPolicyGateConfigLike(Protocol):
     market_env_weight_policy_mode: str
-    team_seat_budget_weight_mode: str
     market_env_weight_policy_min_samples: int
     offline_eval_min_evidence_quality: float
     offline_eval_min_data_quality: float
@@ -29,7 +28,6 @@ def _is_research_policy_gate_config_like(value: object) -> TypeGuard[_ResearchPo
         hasattr(value, attr)
         for attr in (
             "market_env_weight_policy_mode",
-            "team_seat_budget_weight_mode",
             "market_env_weight_policy_min_samples",
             "offline_eval_min_evidence_quality",
             "offline_eval_min_data_quality",
@@ -326,7 +324,6 @@ def test_team_gate_long_window_compare_default_plans_use_research_policy_gate_ov
         snapshot_dir=snapshot_dir,
         plan_root_out=tmp_path / "plans",
         mode="apply",
-        team_seat_budget_weight_mode="apply",
         offline_eval_last_path=tmp_path / "offline_eval_last.json",
         policy_last_path=tmp_path / "policy_last.json",
         progress_path=tmp_path / "progress.json",
@@ -335,7 +332,6 @@ def test_team_gate_long_window_compare_default_plans_use_research_policy_gate_ov
     assert res["counts"]["written"] == 1
     cfg = captured["config"]
     assert cfg.market_env_weight_policy_mode == "apply"
-    assert cfg.team_seat_budget_weight_mode == "apply"
     assert cfg.market_env_weight_policy_min_samples == 1
     assert cfg.offline_eval_min_evidence_quality == 0.0
     assert cfg.offline_eval_min_data_quality == 0.0
