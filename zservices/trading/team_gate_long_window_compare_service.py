@@ -1311,6 +1311,7 @@ def _build_inputs_payload(
     request_source: str | None,
     request_purpose: str | None,
     request_preset: str | None,
+    team_seat_budget_weight_mode: str = "equal",
 ) -> dict[str, Any]:
     return {
         "sandbox_root": str(sandbox),
@@ -1328,6 +1329,7 @@ def _build_inputs_payload(
         "request_source": str(request_source or "").strip() or None,
         "request_purpose": str(request_purpose or "").strip() or None,
         "request_preset": str(request_preset or "").strip() or None,
+        "team_seat_budget_weight_mode": str(team_seat_budget_weight_mode or "equal").strip().lower() or "equal",
         "facts_only": True,
     }
 
@@ -1916,6 +1918,7 @@ def generate_team_gate_long_window_compare_report(
     request_source: str | None = None,
     request_purpose: str | None = None,
     request_preset: str | None = None,
+    team_seat_budget_weight_mode: str = "equal",
 ) -> dict[str, Any]:
     sandbox_validation = _validate_team_gate_long_window_sandbox_root(sandbox_root)
     if sandbox_validation.get("ok") is not True:
@@ -1974,6 +1977,7 @@ def generate_team_gate_long_window_compare_report(
         request_source=request_source,
         request_purpose=request_purpose,
         request_preset=request_preset,
+        team_seat_budget_weight_mode=team_seat_budget_weight_mode,
     )
 
     if resolved_mode == "summary_only":
@@ -2298,6 +2302,7 @@ def generate_team_gate_long_window_compare_report(
                     snapshot_dir=snapshot_dir,
                     plan_root_out=plan_root_off,
                     mode="off",
+                    team_seat_budget_weight_mode="equal",
                     offline_eval_last_path=offline_last,
                     policy_last_path=policy_last,
                     progress_path=progress_dir / f"04_generate_default_plans_off_{window_end}.json",
@@ -2311,6 +2316,7 @@ def generate_team_gate_long_window_compare_report(
                 snapshot_dir=snapshot_dir,
                 plan_root_out=plan_root_apply,
                 mode="apply",
+                team_seat_budget_weight_mode=str(team_seat_budget_weight_mode),
                 offline_eval_last_path=offline_last,
                 policy_last_path=policy_last,
                 progress_path=progress_dir / f"05_generate_default_plans_apply_{window_end}.json",
@@ -2627,6 +2633,7 @@ def _generate_default_plans_for_days(
     snapshot_dir: Path,
     plan_root_out: Path,
     mode: str,
+    team_seat_budget_weight_mode: str = "equal",
     offline_eval_last_path: Path,
     policy_last_path: Path,
     progress_path: Path,
@@ -2656,6 +2663,7 @@ def _generate_default_plans_for_days(
         offline_eval_max_low_quality_traders=9999,
         market_env_weight_policy_min_samples=1,
         market_env_weight_policy_mode=str(mode),
+        team_seat_budget_weight_mode=str(team_seat_budget_weight_mode),
         market_env_weight_policy_path=str(policy_last_path).replace("\\\\", "/"),
         arbitration_weights_last_path_override=str(plan_root_out / "runtime_data" / "trading_plan_arbitration_weights_last.json").replace("\\\\", "/"),
         arbitration_weights_history_dir_override=str(plan_root_out / "runtime_data" / "trading_plan_arbitration_weights_history").replace("\\\\", "/"),
@@ -2707,7 +2715,14 @@ def _generate_default_plans_for_days(
             counts["errors"] = int(counts["errors"]) + 1
             errors.append({"as_of_date": d, "error": f"exception:{exc!s}"})
 
-    out = {"started_at": started, "finished_at": utc_now_iso(), "counts": counts, "errors_tail": errors[-50:], "facts_only": True}
+    out = {
+        "started_at": started,
+        "finished_at": utc_now_iso(),
+        "counts": counts,
+        "errors_tail": errors[-50:],
+        "team_seat_budget_weight_mode": str(team_seat_budget_weight_mode),
+        "facts_only": True,
+    }
     _safe_write_json(progress_path, {"stage": f"generate_default_plans:{mode}", "result": out, "generated_at": utc_now_iso()})
     return out
 
@@ -2761,6 +2776,7 @@ def main_cli() -> None:
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--reuse-existing-artifacts", action="store_true")
     parser.add_argument("--stop-after-stage", default=None)
+    parser.add_argument("--team-seat-budget-weight-mode", default="equal", help="equal / shadow / apply for apply-lane plans")
     args = parser.parse_args()
 
     traders = [x.strip() for x in str(args.traders).split(",") if x.strip()]
@@ -2776,6 +2792,7 @@ def main_cli() -> None:
         resume=bool(args.resume),
         reuse_existing_artifacts=bool(args.reuse_existing_artifacts),
         stop_after_stage=str(args.stop_after_stage) if args.stop_after_stage else None,
+        team_seat_budget_weight_mode=str(getattr(args, "team_seat_budget_weight_mode", "equal")),
     )
     sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
 

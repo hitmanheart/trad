@@ -141,6 +141,7 @@
     "offline_eval_max_staleness_trading_days": 10,
     "offline_eval_carry_forward_max_staleness_trading_days": 30,
     "market_env_weight_policy_mode": "shadow",
+    "team_seat_budget_weight_mode": "equal",
     "position_sizing": {
       "mode_requested": "market_regime_position_overlay_v1",
       "apply_mode_requested": "enforce"

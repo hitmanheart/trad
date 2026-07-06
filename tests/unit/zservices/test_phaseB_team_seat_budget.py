@@ -1115,6 +1115,164 @@ def test_default_order_builder_uses_live_team_budget_snapshot(tmp_path: Path, mo
     assert explorer_row.get("status") == "active"
 
 
+def test_default_order_builder_live_team_budget_can_apply_arbitration_weights(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRAD_DATA_DIR", str((tmp_path / "trad_data").as_posix()))
+    monkeypatch.setattr(
+        "zservices.trading.team_account_exposure_service.get_local_unified_data_manager",
+        lambda force_new=False: _FakeLocalExposureUDM(),
+    )
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+    _prepare_stock_basic_snapshot(tmp_path, as_of_yyyymmdd="20260417")
+
+    runtime_dir = tmp_path / "runtime_data"
+    accounting_dir = runtime_dir / "accounting"
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+    seat_ledger_path = accounting_dir / "seat_ledger_last.json"
+    seat_ledger_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "as_of_date": "2026-04-17",
+                "status": "ok",
+                "seats": _formal_test_seats(total_cash=91741.71),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    weights_path = runtime_dir / "trading_plan_arbitration_weights_last.json"
+    weights_path.write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-04-17T00:00:00Z",
+                "as_of_date": "2026-04-17",
+                "window_end": "2026-04-17",
+                "mode": "test_apply",
+                "weights": {
+                    "stable": 0.10,
+                    "trend": 0.10,
+                    "opportunistic": 0.45,
+                    "explorer": 0.35,
+                },
+                "facts_only": True,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    snapshot_path = tmp_path / "snapshot.json"
+    snapshot_path.write_text(
+        json.dumps(
+            {
+                "stock_selection_by_trader": {
+                    "stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]},
+                    "trend": {"selected_symbols": ["000002.SZ"], "scores": [1.0]},
+                    "opportunistic": {"selected_symbols": ["000003.SZ"], "scores": [1.0]},
+                    "explorer": {"selected_symbols": ["000004.SZ"], "scores": [1.0]},
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    captured: dict[str, Any] = {}
+
+    def _fake_build_team_signals(
+        self,
+        snapshot,
+        *,
+        as_of_date,
+        market_env_trader_suggestions=None,
+        plan_inputs=None,
+        account_config=None,
+    ):
+        _ = (self, snapshot, as_of_date, market_env_trader_suggestions, plan_inputs, account_config)
+        return (
+            {
+                "000001.SZ": {"target_position": 0.04, "owner_trader": "stable", "seat_id": "stable"},
+                "000002.SZ": {"target_position": 0.04, "owner_trader": "trend", "seat_id": "trend"},
+                "000003.SZ": {
+                    "target_position": 0.04,
+                    "owner_trader": "opportunistic",
+                    "seat_id": "opportunistic",
+                },
+                "000004.SZ": {"target_position": 0.04, "owner_trader": "explorer", "seat_id": "explorer"},
+            },
+            {"per_trader": {"stable": {}, "trend": {}, "opportunistic": {}, "explorer": {}}},
+        )
+
+    def _fake_build_executable_orders_from_signals(
+        *,
+        as_of_date,
+        cfg,
+        portfolio,
+        shares_by_symbol,
+        signals,
+        seat_state_snapshot=None,
+        risk_hard_limits=None,
+        enable_rebalance=False,
+    ):
+        _ = (as_of_date, cfg, portfolio, shares_by_symbol, signals, risk_hard_limits, enable_rebalance)
+        captured["seat_state_snapshot"] = seat_state_snapshot
+        return [], {"status": "captured", "summary": {"status": "success", "reason_code": "no_orders"}}
+
+    monkeypatch.setattr(m.TeamDecisionCoordinator, "build_team_signals", _fake_build_team_signals)
+    monkeypatch.setattr(m, "build_executable_orders_from_signals", _fake_build_executable_orders_from_signals)
+
+    cfg = m.TradingPlanGenerationConfig(
+        max_orders_per_trader=3,
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+        candidate_ohlcv_lookback_days=30,
+        team_seat_budget_weight_mode="apply",
+        arbitration_weights_last_path_override=str(weights_path.as_posix()),
+    )
+    out_dir = tmp_path / "plans"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    m.generate_trading_plan_for_date(
+        as_of_date="2026-04-17",
+        trader_types=None,
+        account_config={
+            "source": "ssot(runtime_data/accounting)",
+            "total_value": 91741.71,
+            "available_cash": 91741.71,
+            "positions": {},
+            "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+            "seat_ownership_summary": {
+                "owned_symbols": [],
+                "shared_symbols": [],
+                "legacy_unassigned_symbols": [],
+                "owner_assignment_method": "snapshot_position_rows_v1",
+            },
+        },
+        output_dir=str(out_dir),
+        plan_inputs={"default": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}}},
+        config=cfg,
+        prefer_governed_output=False,
+    )
+
+    seat_state_snapshot = _as_dict(captured.get("seat_state_snapshot"))
+    seats = _as_dict(seat_state_snapshot.get("seats"))
+    stable_row = _as_dict(seats.get("stable"))
+    opportunistic_row = _as_dict(seats.get("opportunistic"))
+    explorer_row = _as_dict(seats.get("explorer"))
+    assert _as_float(opportunistic_row.get("approved_buying_power")) > _as_float(stable_row.get("approved_buying_power"))
+    assert _as_float(explorer_row.get("approved_buying_power")) > _as_float(stable_row.get("approved_buying_power"))
+    assert str(opportunistic_row.get("status")) == "active"
+
+
 def test_team_seat_budget_shared_only_team_opportunity_keeps_new_risk_budget(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
 
@@ -1152,3 +1310,120 @@ def test_team_seat_budget_shared_only_team_opportunity_keeps_new_risk_budget(tmp
     assert "no_owned_signals_today" in constraints_applied
     assert "shared_only_team_opportunity" in constraints_applied
     assert _as_float(trend_row.get("max_new_risk_this_cycle")) > 0.0
+
+
+def test_team_seat_budget_shadow_records_arbitration_weights_without_changing_equal_budget(tmp_path: Path) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    weights_path.parent.mkdir(parents=True, exist_ok=True)
+    weights_path.write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-07-03T00:00:00Z",
+                "as_of_date": "2026-07-03",
+                "window_end": "2026-07-03",
+                "mode": "fair25d_shadow",
+                "weights": {
+                    "stable": 0.10,
+                    "trend": 0.10,
+                    "opportunistic": 0.45,
+                    "explorer": 0.35,
+                },
+                "facts_only": True,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    cfg = SimpleNamespace(
+        target_gross_exposure=1.0,
+        exposure_cap=0.9,
+        max_position_size=0.3,
+        max_orders_per_trader=3,
+        team_seat_budget_weight_mode="shadow",
+        arbitration_weights_last_path_override=str(weights_path.as_posix()),
+    )
+
+    out = build_team_seat_budget_snapshot(
+        as_of_date="2026-07-03",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        signals_list=[
+            {"symbol": "000001.SZ", "owner_trader": "stable", "seat_id": "stable"},
+            {"symbol": "000002.SZ", "owner_trader": "trend", "seat_id": "trend"},
+            {"symbol": "000003.SZ", "owner_trader": "opportunistic", "seat_id": "opportunistic"},
+            {"symbol": "000004.SZ", "owner_trader": "explorer", "seat_id": "explorer"},
+        ],
+        account_config={"source": "research", "total_value": 200000.0, "available_cash": 200000.0},
+        cfg=cfg,
+        account_exposure={},
+    )
+
+    seats = _as_dict(out.get("seats"))
+    assert str(out.get("mode")) == "equal_weight_hard_limits_v1"
+    assert _as_float(_as_dict(seats.get("opportunistic")).get("nav_target_ratio")) == 0.225
+    arb = _as_dict(out.get("arbitration_weights"))
+    assert str(arb.get("mode_requested")) == "shadow"
+    assert str(arb.get("mode_effective")) == "equal"
+    candidate = _as_dict(arb.get("weights_candidate"))
+    assert round(_as_float(candidate.get("opportunistic")), 2) == 0.45
+
+
+def test_team_seat_budget_apply_uses_same_arbitration_weights_for_budget(tmp_path: Path) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    weights_path.parent.mkdir(parents=True, exist_ok=True)
+    weights_path.write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-07-03T00:00:00Z",
+                "as_of_date": "2026-07-03",
+                "window_end": "2026-07-03",
+                "mode": "fair25d_apply",
+                "weights": {
+                    "stable": 0.10,
+                    "trend": 0.10,
+                    "opportunistic": 0.45,
+                    "explorer": 0.35,
+                },
+                "facts_only": True,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    cfg = SimpleNamespace(
+        target_gross_exposure=1.0,
+        exposure_cap=0.9,
+        max_position_size=0.3,
+        max_orders_per_trader=3,
+        team_seat_budget_weight_mode="apply",
+        arbitration_weights_last_path_override=str(weights_path.as_posix()),
+    )
+
+    out = build_team_seat_budget_snapshot(
+        as_of_date="2026-07-03",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        signals_list=[
+            {"symbol": "000001.SZ", "owner_trader": "stable", "seat_id": "stable"},
+            {"symbol": "000002.SZ", "owner_trader": "trend", "seat_id": "trend"},
+            {"symbol": "000003.SZ", "owner_trader": "opportunistic", "seat_id": "opportunistic"},
+            {"symbol": "000004.SZ", "owner_trader": "explorer", "seat_id": "explorer"},
+        ],
+        account_config={"source": "research", "total_value": 200000.0, "available_cash": 200000.0},
+        cfg=cfg,
+        account_exposure={},
+    )
+
+    seats = _as_dict(out.get("seats"))
+    assert str(out.get("mode")) == "arbitration_weighted_hard_limits_v1"
+    assert round(_as_float(_as_dict(seats.get("opportunistic")).get("nav_target_ratio")), 3) == 0.405
+    assert round(_as_float(_as_dict(seats.get("explorer")).get("nav_target_ratio")), 3) == 0.315
+    assert round(_as_float(_as_dict(seats.get("stable")).get("nav_target_ratio")), 3) == 0.09
+    assert round(_as_float(_as_dict(seats.get("opportunistic")).get("reserved_cash_cap_value")), 0) == 81000.0
+    arb = _as_dict(out.get("arbitration_weights"))
+    assert str(arb.get("mode_effective")) == "apply"
+    assert str(arb.get("weights_source")) == "trading_plan_arbitration_weights_last"

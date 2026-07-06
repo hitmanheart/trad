@@ -39,24 +39,16 @@ def test_data_direct_service_consumers_stay_explicitly_allowlisted() -> None:
             "zservices.data.unified_data_status_service",
         ),
         (
-            "zui/pages/data_management_page.py",
+            "zui/services/data_download_operations.py",
             "zservices.data.data_download_web_service",
         ),
         (
-            "zui/pages/data_management_page_modules/download_business_logic.py",
-            "zservices.data.data_download_web_service",
-        ),
-        (
-            "zui/pages/data_management_page_modules/download_business_logic.py",
+            "zui/services/data_management_operations.py",
             "zservices.data.data_operation_service",
         ),
         (
-            "zui/pages/data_management_page_modules/download_business_logic.py",
+            "zui/services/data_management_operations.py",
             "zservices.data.unified_symbol_service",
-        ),
-        (
-            "zui/pages/data_management_page_modules/simplified_download_tab.py",
-            "zservices.data.data_download_web_service",
         ),
         (
             "zui/services/shared_resources.py",

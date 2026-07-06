@@ -87,27 +87,17 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
     root = Path(__file__).resolve().parents[4]
     cases = [
         (
-            "zui/pages/promotion_review_page.py",
+            "zui/services/cloud_review_read_model.py",
             "zservices.preflight.readout.index_service",
             {"zservices.preflight.cloud_review_payload_service"},
         ),
         (
-            "zui/pages/system_overview_cognitive_readout_helpers.py",
-            "zservices.preflight.readout.index_service",
-            {"zservices.preflight.cloud_review_payload_service"},
-        ),
-        (
-            "zui/pages/cloud_review_settings_page.py",
-            "zservices.preflight.readout.index_service",
-            {"zservices.preflight.cloud_review_payload_service"},
-        ),
-        (
-            "zui/pages/system_overview_page.py",
+            "zui/services/system_overview_operations.py",
             "zservices.preflight.asset_manifest.index_service",
             {"zservices.preflight.context_hub_manifest_service"},
         ),
         (
-            "zui/pages/system_overview_page.py",
+            "zui/services/system_overview_operations.py",
             "zservices.preflight.context_hub_mongo.index_service",
             {"zservices.preflight.context_hub_mongo_service"},
         ),

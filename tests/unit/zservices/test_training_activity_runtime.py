@@ -20,8 +20,8 @@ def test_training_activity_runtime_import_surface_stays_allowlisted() -> None:
         Path("tools/run_rl_manual_compat_training.py"),
         Path("tools/run_rl_training_from_schedule.py"),
         Path("tools/show_rl_training_progress.py"),
-        Path("zui/pages/system_overview_page.py"),
         Path("zui/services/rl_training_data_service.py"),
+        Path("zui/services/system_overview_operations.py"),
     }
     scan_roots = [
         root / "tools",

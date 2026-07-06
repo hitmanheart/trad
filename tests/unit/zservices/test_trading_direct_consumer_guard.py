@@ -52,11 +52,10 @@ def test_trading_direct_service_consumers_stay_explicitly_allowlisted() -> None:
         ("tools/run_weekend_offline_eval_once.py", "zservices.trading.paper_auto_evolution_service"),
         ("tools/trade_gate/offline_compare.py", "zservices.trading.trade_gate_offline_compare_service"),
         ("tools/update_position_sizing_posterior_once.py", "zservices.trading.position_sizing_posterior_service"),
-        ("zui/pages/data_management_page_modules/download_business_logic.py", "zservices.trading.calendar_service"),
-        ("zui/pages/promotion_review_page.py", "zservices.trading.promotion_evidence_service"),
-        ("zui/pages/system_overview_page.py", "zservices.trading.promotion_evidence_service"),
-        ("zui/pages/trading_plan_page_modules/trading_plan_page_display_adapters.py", "zservices.trading.trading_policy_service"),
-        ("zui/pages/trading_plan_page_modules/trading_plan_page_workflow_readouts.py", "zservices.trading.calendar_service"),
+        ("zui/services/data_management_operations.py", "zservices.trading.calendar_service"),
+        ("zui/services/promotion_review_read_model.py", "zservices.trading.promotion_evidence_service"),
+        ("zui/services/trading_plan_operations.py", "zservices.trading.calendar_service"),
+        ("zui/services/trading_plan_operations.py", "zservices.trading.trading_policy_service"),
     }
     allowed_direct_import_reasons = {
         "tools/audit_trading_plan_exposure.py": "只读交易策略暴露诊断，暂不扩大 policy canonical 面。",
@@ -81,11 +80,9 @@ def test_trading_direct_service_consumers_stay_explicitly_allowlisted() -> None:
         "tools/run_weekend_offline_eval_once.py": "周末 offline eval 入口触碰 paper auto evolution，需单独复核。",
         "tools/trade_gate/offline_compare.py": "TradeGate offline compare 独立 compare CLI，未纳入 replay canonical。",
         "tools/update_position_sizing_posterior_once.py": "PositionSizing posterior 更新入口，仓位相关边界暂停。",
-        "zui/pages/data_management_page_modules/download_business_logic.py": "下载 UI 需要交易日历服务，后续需 calendar canonical 再迁。",
-        "zui/pages/promotion_review_page.py": "promotion review UI 读取 promotion evidence 展示口径。",
-        "zui/pages/system_overview_page.py": "system overview UI 读取 promotion evidence 摘要。",
-        "zui/pages/trading_plan_page_modules/trading_plan_page_display_adapters.py": "交易计划页面展示 adapter 读取 policy 展示口径。",
-        "zui/pages/trading_plan_page_modules/trading_plan_page_workflow_readouts.py": "交易计划页面 workflow 读取交易日历展示口径。",
+        "zui/services/data_management_operations.py": "数据管理 UI facade 需要交易日历服务，后续需 calendar canonical 再迁。",
+        "zui/services/promotion_review_read_model.py": "promotion review UI read model 读取 promotion evidence 展示口径。",
+        "zui/services/trading_plan_operations.py": "交易计划 UI facade 读取交易日历与 policy 展示/请求口径。",
     }
     missing_reason_paths = sorted(
         relative_path

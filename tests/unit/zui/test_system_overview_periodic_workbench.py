@@ -1262,7 +1262,7 @@ def test_load_trad_data_asset_index_readout_uses_redis_cache(monkeypatch) -> Non
 
 
 def test_system_overview_trad_data_asset_index_readout_consumes_canonical_entry() -> None:
-    tree = ast.parse(Path("zui/pages/system_overview_page.py").read_text(encoding="utf-8"))
+    tree = ast.parse(Path("zui/services/system_overview_operations.py").read_text(encoding="utf-8"))
     imported_modules = {
         node.module
         for node in ast.walk(tree)

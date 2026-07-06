@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import FunctionType
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import Any, SupportsFloat, SupportsIndex, cast
 
 import numpy as np
 import pandas as pd
@@ -80,10 +80,12 @@ _load_daily_auxiliary_context = _scan_helpers._load_daily_auxiliary_context
 _yyyymmdd_to_iso = _scan_helpers._yyyymmdd_to_iso
 _add_build_profile_elapsed = _scan_helpers._add_build_profile_elapsed
 _frame_row_map_by_date = _scan_helpers._frame_row_map_by_date
-_resolve_structure_intent_tmp_dir = _scan_helpers._resolve_structure_intent_tmp_dir
-_structure_intent_lgbm_roots = _scan_helpers._structure_intent_lgbm_roots
-_read_structure_intent_report = _scan_helpers._read_structure_intent_report
-_load_structure_intent_symbol_readout_by_date = _scan_helpers._load_structure_intent_symbol_readout_by_date
+_resolve_structure_intent_tmp_dir = _bind_service_export(cast(FunctionType, _scan_helpers._resolve_structure_intent_tmp_dir))
+_structure_intent_lgbm_roots = _bind_service_export(cast(FunctionType, _scan_helpers._structure_intent_lgbm_roots))
+_read_structure_intent_report = _bind_service_export(cast(FunctionType, _scan_helpers._read_structure_intent_report))
+_load_structure_intent_symbol_readout_by_date = _bind_service_export(
+    cast(FunctionType, _scan_helpers._load_structure_intent_symbol_readout_by_date)
+)
 
 _R1_FUTURE_RETURN_HORIZONS = (5, 10, 20, 60)
 _DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS = 3

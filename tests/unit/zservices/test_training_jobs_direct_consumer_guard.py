@@ -74,8 +74,8 @@ def test_training_direct_consumers_stay_explicitly_allowlisted() -> None:
         ("tools/stock_selector_quality_repair_flow_helpers.py", "zservices.training.stock_selection_quality_service"),
         ("tools/train_stock_selection_lgbm_ranker_ssot_p0.py", "zservices.training.lgbm_training_runtime"),
         ("tools/write_rl_training_handoff.py", "zservices.training.rl_training_runtime_schedule"),
-        ("zui/pages/system_overview_page.py", "zservices.training.training_activity_runtime"),
         ("zui/services/rl_training_data_service.py", "zservices.training.training_activity_runtime"),
+        ("zui/services/system_overview_operations.py", "zservices.training.training_activity_runtime"),
     }
 
     found = _collect_imports(
@@ -96,14 +96,12 @@ def test_jobs_direct_consumers_stay_explicitly_allowlisted() -> None:
         ("tools/submit_offline_compare_request_common.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
         ("tools/submit_team_gate_long_window_compare_request.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
         ("tools/submit_trading_policy_tuning_batch_request.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
-        ("zui/pages/data_management_page_modules/download_business_logic.py", "zservices.jobs.task_queue_manager"),
-        ("zui/pages/data_management_page_modules/download_business_logic.py", "zservices.jobs.unified_data_download_job"),
-        ("zui/pages/data_management_page_modules/simplified_download_tab.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
-        ("zui/pages/data_management_page_modules/today_download_status.py", "zservices.jobs.task_queue_manager"),
-        ("zui/pages/trading_plan_page.py", "zservices.jobs.data_update_scheduler.defaults"),
-        ("zui/pages/trading_plan_page.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
-        ("zui/pages/trading_plan_page_modules/trading_plan_page_workflow_readouts.py", "zservices.jobs.data_update_scheduler.defaults"),
+        ("zui/services/data_management_operations.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
+        ("zui/services/data_management_operations.py", "zservices.jobs.task_queue_manager"),
+        ("zui/services/data_management_operations.py", "zservices.jobs.unified_data_download_job"),
         ("zui/services/system_tools_data_service.py", "zservices.jobs.data_update_scheduler.defaults"),
+        ("zui/services/trading_plan_operations.py", "zservices.jobs.data_update_scheduler.defaults"),
+        ("zui/services/trading_plan_operations.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
     }
 
     found = _collect_imports(

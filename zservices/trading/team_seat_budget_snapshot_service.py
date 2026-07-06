@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -200,6 +201,101 @@ def _load_offline_eval_performance_evidence(
     }, str(target_path.as_posix())
 
 
+def _normalize_team_seat_budget_weight_mode(cfg: object) -> str:
+    raw = str(getattr(cfg, "team_seat_budget_weight_mode", "equal") or "equal").strip().lower()
+    return raw if raw in {"equal", "shadow", "apply"} else "equal"
+
+
+def _arbitration_weights_last_path(cfg: object) -> Path:
+    override = str(getattr(cfg, "arbitration_weights_last_path_override", "") or "").strip()
+    return Path(override) if override else Path("runtime_data") / "trading_plan_arbitration_weights_last.json"
+
+
+def _normalize_weight_map(raw: object, *, seat_ids: list[str]) -> dict[str, float]:
+    weights: dict[str, float] = {}
+    raw_dict = _as_dict(raw)
+    for seat_id in seat_ids:
+        try:
+            weights[str(seat_id)] = max(0.0, float(raw_dict.get(str(seat_id), 0.0) or 0.0))
+        except (TypeError, ValueError, OverflowError):
+            weights[str(seat_id)] = 0.0
+    total = float(sum(weights.values()))
+    if total <= 0.0:
+        n = max(1, len(seat_ids))
+        return {str(seat_id): 1.0 / float(n) for seat_id in seat_ids}
+    return {str(seat_id): float(value) / total for seat_id, value in weights.items()}
+
+
+def _payload_digest(payload: dict[str, Any]) -> str:
+    try:
+        body = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        return hashlib.sha256(body).hexdigest()[:16]
+    except (TypeError, ValueError, OverflowError):
+        return ""
+
+
+def _load_team_budget_arbitration_weights(
+    *,
+    cfg: object,
+    seat_ids: list[str],
+    as_of_date: str,
+) -> tuple[dict[str, float], dict[str, Any]]:
+    mode = _normalize_team_seat_budget_weight_mode(cfg)
+    equal = _normalize_weight_map({}, seat_ids=seat_ids)
+    path = _arbitration_weights_last_path(cfg)
+    diag: dict[str, Any] = {
+        "mode_requested": str(mode),
+        "mode_effective": "equal",
+        "status": "disabled" if mode == "equal" else "missing",
+        "path": str(path.as_posix()),
+        "as_of_date": str(as_of_date),
+        "weights_equal": dict(equal),
+        "weights_source": "equal_weight",
+        "facts_only": True,
+    }
+    if mode == "equal":
+        return equal, diag
+
+    payload = _read_json_dict(path)
+    if not isinstance(payload, dict) or not payload:
+        diag["reason"] = "arbitration_weights_last_missing"
+        return equal, diag
+
+    payload_as_of = str(payload.get("as_of_date") or "").strip()
+    payload_weights = _as_dict(payload.get("weights"))
+    normalized = _normalize_weight_map(payload_weights, seat_ids=seat_ids)
+    missing = [str(seat_id) for seat_id in seat_ids if str(seat_id) not in payload_weights]
+    digest = _payload_digest(payload)
+    diag.update(
+        {
+            "status": "ok",
+            "payload_as_of_date": payload_as_of,
+            "payload_window_end": payload.get("window_end"),
+            "payload_mode": payload.get("mode"),
+            "payload_generated_at": payload.get("generated_at"),
+            "payload_evidence_id": digest,
+            "weights_source": "trading_plan_arbitration_weights_last",
+            "weights_candidate": dict(normalized),
+            "missing_seat_weights": list(missing),
+        }
+    )
+    if payload_as_of and payload_as_of != str(as_of_date):
+        diag["status"] = "stale_or_mismatched"
+        diag["reason"] = "arbitration_weights_as_of_mismatch"
+        return equal, diag
+    if missing:
+        diag["status"] = "partial"
+        diag["reason"] = "arbitration_weights_missing_some_seats"
+
+    if mode == "shadow":
+        diag["mode_effective"] = "equal"
+        diag["reason"] = str(diag.get("reason") or "shadow_only")
+        return equal, diag
+
+    diag["mode_effective"] = "apply"
+    return normalized, diag
+
+
 def _collect_signal_facts(signals_list: list[dict[str, Any]] | None) -> tuple[dict[str, list[str]], dict[str, list[str]], list[str], list[str]]:
     owner_symbols_by_seat: dict[str, list[str]] = {}
     shared_symbols_by_seat: dict[str, list[str]] = {}
@@ -329,8 +425,25 @@ def build_team_seat_budget_snapshot(
         max_position_size = 0.0
 
     seat_count = max(1, len(seat_ids))
-    base_nav_target_ratio = float(total_gross_budget) / float(seat_count) if seat_count > 0 else 0.0
-    per_seat_gross_cap = float(min(base_nav_target_ratio, max_position_size * float(max_orders)))
+    equal_nav_target_ratio = float(total_gross_budget) / float(seat_count) if seat_count > 0 else 0.0
+    weights_by_seat, weights_diag = _load_team_budget_arbitration_weights(
+        cfg=cfg,
+        seat_ids=list(seat_ids),
+        as_of_date=str(as_of_date),
+    )
+    nav_target_ratio_by_seat = {
+        str(seat_id): float(total_gross_budget) * float(weights_by_seat.get(str(seat_id), 0.0))
+        for seat_id in seat_ids
+    }
+    per_seat_gross_cap_by_seat = {
+        str(seat_id): float(
+            min(
+                float(nav_target_ratio_by_seat.get(str(seat_id), 0.0)),
+                max_position_size * float(max_orders),
+            )
+        )
+        for seat_id in seat_ids
+    }
 
     risk_hard_limits_row = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
     hard_limits_status = str(risk_hard_limits_row.get("status") or "").strip().lower()
@@ -383,9 +496,9 @@ def build_team_seat_budget_snapshot(
 
         constraints: list[str] = []
         status = "active" if owned_symbols else "limited"
-        max_new_risk = float(
-            per_seat_gross_cap if (owned_symbols or shared_only_team_opportunity) else 0.0
-        )
+        seat_nav_target_ratio = float(nav_target_ratio_by_seat.get(str(seat_id), equal_nav_target_ratio))
+        per_seat_gross_cap = float(per_seat_gross_cap_by_seat.get(str(seat_id), 0.0))
+        max_new_risk = float(per_seat_gross_cap if (owned_symbols or shared_only_team_opportunity) else 0.0)
 
         if global_risk_blocked:
             status = "frozen"
@@ -410,7 +523,7 @@ def build_team_seat_budget_snapshot(
         if any(str(sym) in crowded_theme_symbols for sym in seat_symbol_union):
             constraints.append("theme_crowding")
 
-        seat_budget_value = float(total_value * base_nav_target_ratio) if total_value is not None else None
+        seat_budget_value = float(total_value * seat_nav_target_ratio) if total_value is not None else None
         deployable_cash_limit_value = 0.0 if status == "frozen" else (seat_budget_value if seat_budget_value is not None else None)
         current_cash = _to_float(seat_row.get("cash"), 0.0) if seat_row else 0.0
         current_reserved_cash = _to_float(seat_row.get("reserved_cash"), 0.0) if seat_row else 0.0
@@ -424,7 +537,7 @@ def build_team_seat_budget_snapshot(
         seats_out[str(seat_id)] = {
             "status": str(status),
             "status_reason": status_reason,
-            "nav_target_ratio": float(base_nav_target_ratio),
+            "nav_target_ratio": float(seat_nav_target_ratio),
             "max_gross_exposure": float(per_seat_gross_cap),
             "max_new_risk_this_cycle": float(max_new_risk),
             "reserved_cash_cap_value": float(seat_budget_value) if seat_budget_value is not None else None,
@@ -489,7 +602,11 @@ def build_team_seat_budget_snapshot(
         "reason": "ok" if seat_ids else "no_named_seats",
         "apply_mode_requested": "preview",
         "apply_mode_effective": "preview",
-        "mode": "equal_weight_hard_limits_v1",
+        "mode": (
+            "arbitration_weighted_hard_limits_v1"
+            if str(weights_diag.get("mode_effective") or "") == "apply"
+            else "equal_weight_hard_limits_v1"
+        ),
         "as_of_date": str(as_of_date),
         "generated_at": _utc_now_iso(),
         "inputs": {
@@ -504,11 +621,15 @@ def build_team_seat_budget_snapshot(
             "offline_eval_report_path": str(offline_eval_report_path or "") or None,
             "performance_evidence_window_end": performance_evidence.get("window_end"),
             "performance_evidence_generated_at": performance_evidence.get("generated_at"),
+            "arbitration_weights_last_path": str(weights_diag.get("path") or "") or None,
+            "arbitration_weights_evidence_id": str(weights_diag.get("payload_evidence_id") or "") or None,
         },
         "global_budget": {
             "total_gross_budget_ratio": float(total_gross_budget),
-            "base_nav_target_ratio_per_seat": float(base_nav_target_ratio),
-            "per_seat_gross_exposure_cap": float(per_seat_gross_cap),
+            "base_nav_target_ratio_per_seat": float(equal_nav_target_ratio),
+            "per_seat_gross_exposure_cap": float(max(per_seat_gross_cap_by_seat.values()) if per_seat_gross_cap_by_seat else 0.0),
+            "nav_target_ratio_by_seat": dict(nav_target_ratio_by_seat),
+            "per_seat_gross_exposure_cap_by_seat": dict(per_seat_gross_cap_by_seat),
             "active_named_seat_count": int(len(seat_ids)),
             "shared_symbol_count": int(len(shared_symbols_all)),
             "shared_symbols_preview": list(shared_symbols_all[:10]),
@@ -520,6 +641,7 @@ def build_team_seat_budget_snapshot(
             "crowded_theme_symbol_count": int(len(crowded_theme_symbols)),
         },
         "performance_evidence": dict(performance_evidence),
+        "arbitration_weights": dict(weights_diag),
         "evidence_source_summary": evidence_source_summary,
         "change_reason_summary": change_reason_summary,
         "seats": seats_out,

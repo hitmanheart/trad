@@ -46,6 +46,7 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
         "trading_plan_generation.market_env_weight_policy_min_samples": 8,
         "trading_plan_generation.market_env_weight_policy_clip": 0.35,
         "trading_plan_generation.market_env_weight_policy_max_window_end_lag_days": 14,
+        "trading_plan_generation.team_seat_budget_weight_mode": "apply",
     }
 
     monkeypatch.setattr(
@@ -80,6 +81,7 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
     assert int(cfg.market_env_weight_policy_min_samples) == 8
     assert float(cfg.market_env_weight_policy_clip) == 0.35
     assert int(cfg.market_env_weight_policy_max_window_end_lag_days) == 14
+    assert str(cfg.team_seat_budget_weight_mode) == "apply"
 
 
 def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatch) -> None:
@@ -103,6 +105,7 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
         "trading_plan_generation.h3_formal_apply_mode": "all_traders",
         "trading_plan_generation.market_env_weight_policy_mode": "weird",
         "trading_plan_generation.market_env_weight_policy_clip": "2.0",
+        "trading_plan_generation.team_seat_budget_weight_mode": "bad",
     }
 
     monkeypatch.setattr(
@@ -139,6 +142,7 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
     assert str(cfg.h3_formal_apply_mode) == "off"
     assert str(cfg.market_env_weight_policy_mode) == "shadow"
     assert float(cfg.market_env_weight_policy_clip) == 1.0
+    assert str(cfg.team_seat_budget_weight_mode) == "equal"
 
 
 def test_trading_plan_generation_config_accepts_guarded_h3_modes(monkeypatch) -> None:
