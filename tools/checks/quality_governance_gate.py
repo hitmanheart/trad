@@ -205,7 +205,6 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "trad_data/sources/baostock/__init__.py",
     "trad_data/sources/local/__init__.py",
     "trad_data/sources/tushare/__init__.py",
-    "traders/__init__.py",
     "zapi/__init__.py",
     "zapi/adapters/__init__.py",
     "zapi/endpoints/__init__.py",
@@ -747,6 +746,13 @@ MUTATION_PROFILES: tuple[MutationProfile, ...] = (
         paths_to_mutate=("share/contracts",),
         runner="pytest -q tests/contracts",
         intent="契约层候选范围；仅对已稳定 contracts 生效，不代表全仓 mutation。",
+    ),
+    MutationProfile(
+        name="formal_trading_contracts",
+        paths_to_mutate=("zservices/trading/contracts/trading_plan_contracts.py",),
+        runner="pytest -q tests/unit/zservices/trading/test_trading_plan_artifact_contracts.py",
+        intent="正式交易计划 artifact 最小契约 profile；保护 signals/orders/diagnostics 关键 schema 不被弱测试放过。",
+        timeout_seconds=180,
     ),
 )
 

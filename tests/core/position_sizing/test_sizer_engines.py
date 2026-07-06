@@ -1,8 +1,10 @@
 """测试方法"""
 
+import ast
 import queue
 import unittest
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import cast
 
 import numpy as np
@@ -10,6 +12,8 @@ import pandas as pd
 
 from zcore.position_sizing.sizer_engines import (
     FixedPositionSizer,
+    MarketDataLike,
+    PortfolioLike,
     RiskParityPositionSizer,
     SignalEventLike,
 )
@@ -138,3 +142,47 @@ class TestPositionSizers(unittest.TestCase):
         self.assertGreaterEqual(quantity, 0)
 
         self.assertEqual(sized_order.symbol, "AAPL")
+
+
+def test_position_sizers_do_not_import_market_structures_from_zinfra() -> None:
+    root = Path(__file__).resolve().parents[3]
+    path = root / "zcore" / "position_sizing" / "sizer_engines.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        if node.module != "zinfra.persistence.structures":
+            continue
+        imported_names = {alias.name for alias in node.names}
+        blocked = sorted(imported_names & {"MarketData", "Portfolio"})
+        if blocked:
+            violations.append(", ".join(blocked))
+
+    assert violations == []
+
+
+def test_legacy_market_structures_satisfy_position_sizer_protocols() -> None:
+    dates = pd.date_range("2026-01-01", periods=2, freq="D")
+    columns = pd.MultiIndex.from_tuples([("AAPL", "close")], names=["symbol", "field"])
+    market_data = cast(
+        MarketDataLike,
+        MarketData(pd.DataFrame({("AAPL", "close"): [1.0, 2.0]}, index=dates, columns=columns)),
+    )
+    portfolio = cast(
+        PortfolioLike,
+        Portfolio(
+            market_data=cast(MarketData, market_data),
+            event_queue=queue.Queue(),
+            initial_capital=1000.0,
+            commission=0.0,
+            slippage=0.0,
+            strategy_tag="protocol_surface",
+        ),
+    )
+
+    assert list(market_data.assets) == ["AAPL"]
+    assert market_data.get_history_for_symbol("AAPL", pd.Timestamp("2026-01-02"), 2) is not None
+    assert market_data.get_snapshot(pd.Timestamp("2026-01-02"))["AAPL"]["close"] == 2.0
+    assert float(getattr(portfolio, "total_value", 0.0)) == 1000.0

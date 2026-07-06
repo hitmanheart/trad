@@ -37,7 +37,7 @@
 ### shim / legacy 入口
 
 - 顶层 index shim 本批已按 runtime 零消费者证据删除，并由 AST 测试禁止回流。
-- 当前保留兼容薄 shim：无。
+- 当前保留兼容薄 shim：`zinfra.persistence.structures` 对 `OrderSide / Signal / OrderRequest` 保留 re-export，服务迁移期旧 import；正式新增消费者必须改用 `share/contracts/trading_signal_contracts.py`，由 `tests/unit/share/contracts/test_trading_signal_contracts.py` 防回流。
 - 当前待迁移 implementation 类 legacy 文件：无本批新增。
 - 2026-06-30 追加收口：`trading_plan_governed_default.json` 已从 `reports/**` 与 `runtime_data/**` 的可再生产物中删除；当前仓内只允许两类残留：
   - 项目契约中的“已退役”说明；
@@ -67,6 +67,18 @@
 - 必须保留运行边界主要集中在 bootstrap/DI、optional heavy dependency、UI 懒加载工厂、交易/训练/调度/风控边界。
 - 低风险 UI/tools 批次已完成多轮顶层化并补 AST 防回流；剩余项需按领域测试单独复核。
 - 最新数量以 `python tools/checks/local_import_inventory.py --summary-only` 为准；历史批次细节见完整归档。
+
+### UI 页面依赖治理
+
+- 当前治理目标不是禁止 UI 读取服务层事实，而是避免页面直接拼装正式服务 helper，逐步收敛到 `zui.services` 读模型/facade。
+- 2026-07-06 已建立首个只读试点：`zui.services.trading_plan_read_model` 薄转发正式计划文件语义 helper，页面层不再直接导入 `zservices.trading.trading_plan_generation_shared`。
+- 2026-07-06 第二批只读试点：`zui.services.cloud_review_read_model` 和 `zui.services.promotion_review_read_model` 分别收口云端复盘场景展示 helper、promotion 证据展示 helper；人工审核 item_id 统一从已有 `zui.services.manual_review_data_service` 暴露。
+- 2026-07-06 第三批操作 facade 试点：`zui.services.cloud_review_operations` 收口云端归因 provider 配置/测试连接/人工触发入口，`zui.services.data_download_operations` 收口数据下载 Web UI 服务入口；这两个模块只做薄转发，不改变 scheduler request、下载、云端归因、正式计划、订单、仓位或 latest/history/manifest 语义。
+- 2026-07-06 第四批页面直连清零：`zui.services.background_service_operations`、`zui.services.data_management_operations`、`zui.services.system_overview_operations`、`zui.services.trading_plan_operations` 收口剩余后台服务、数据管理、索引刷新、训练活动、任务请求、账本、交易日和策略参数入口；操作 facade 使用懒加载薄转发，避免把原来的局部失败降级语义耦合成全局导入失败。
+- 防回流护栏：`tests/unit/zui/test_ui_read_model_facades.py` 会阻止 `zui/pages` 直接导入任意 `zservices.*`。
+- facade 容错边界：只读展示可以由页面局部降级并提示；操作 facade 不得捕获/吞异常、不得渲染 Streamlit UI、不得把失败伪装成空数据或成功状态，相关 AST 护栏同样在 `tests/unit/zui/test_ui_read_model_facades.py`。
+- 当前 `zui/pages -> zservices` 直接 import 已清零；后续不得为方便在页面层恢复直连。若某个入口需要更强权限、回执、错误处理或测试复用，先扩展对应 `zui.services.*` facade，再改页面。
+- 暂停边界：本轮只治理 UI 依赖边界，不改变会提交任务、写入 SSOT、生成计划、改订单/仓位/调度的真实业务语义。
 
 ### zservices 五域职责地图
 

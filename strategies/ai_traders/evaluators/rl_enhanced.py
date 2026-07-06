@@ -1,9 +1,12 @@
-"""强化学习增强评估器
-提供RL模型的增强评估功能，包含详细的性能分析和可视化
+"""
+文件路径：strategies/ai_traders/evaluators/rl_enhanced.py
+文件名：rl_enhanced.py
+文件职责：提供 RL 模型增强评估能力，生成性能分析与可视化所需的研究侧评估结果。
 """
 
 import datetime
 import importlib
+import logging
 from collections.abc import Callable
 from types import ModuleType
 from typing import Protocol, TypeGuard, cast
@@ -32,9 +35,8 @@ from share.contracts.evaluation_contracts import (
     EvaluatorType,
 )
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
-from zinfra.logging import get_logger
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 RL_ENHANCED_ENV_CHECK_EXCEPTIONS = (TypeError, ValueError, AttributeError)
 RL_ENHANCED_EVALUATION_EXCEPTIONS = (

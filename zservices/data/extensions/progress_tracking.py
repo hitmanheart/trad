@@ -1,12 +1,14 @@
-"""进度跟踪扩展
-
-添加实时进度跟踪能力.
+"""
+文件路径：zservices/data/extensions/progress_tracking.py
+文件名：progress_tracking.py
+文件职责：提供数据下载进度跟踪、进度回调和下载统计能力。
 """
 
-from zinfra.logging import get_logger
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable
+
+from zinfra.logging import get_logger
 
 
 @dataclass
@@ -176,10 +178,11 @@ class ProgressTrackingExtension:
 
     使用示例:
         extension = ProgressTrackingExtension()
+        logger = get_logger(__name__)
 
         # 定义回调函数
         def on_progress(progress: ProgressInfo):
-            print(f"进度: {progress.progress_percentage:.1f}%")
+            logger.info("进度: %.1f%%", progress.progress_percentage)
 
         # 创建跟踪器
         tracker = extension.track_progress(
@@ -198,7 +201,7 @@ class ProgressTrackingExtension:
 
         # 获取统计
         stats = extension.get_statistics("stock_20251018_143000")
-        print(f"成功率: {stats.success_rate:.1f}%")
+        logger.info("成功率: %.1f%%", stats.success_rate)
     """
 
     def __init__(self) -> None:
@@ -228,7 +231,7 @@ class ProgressTrackingExtension:
         )
 
         self._trackers[task_id] = tracker
-        self.logger.info(f"Progress tracker created: {task_id}")
+        self.logger.info("Progress tracker created: %s", task_id)
 
         return tracker
 

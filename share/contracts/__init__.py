@@ -1,4 +1,8 @@
 """
+文件路径：share/contracts/__init__.py
+文件名：__init__.py
+文件职责：作为 share.contracts 共享契约层包入口，集中暴露跨模块契约并说明契约层边界。
+
 共享契约层 (Shared Contracts Layer)
 设计原则：
 1. 契约定义的单一真实来源 (SSOT)
@@ -126,6 +130,7 @@ from .stock_selection_quality_contracts import (
     TraderQualitySnapshot,
 )
 from .symbol_service_contracts import SymbolServiceConfig, SymbolSource
+from .trading_signal_contracts import MarketSnapshot, OrderRequest, OrderSide, Signal
 from .training_contracts import EvaluationMetrics, TrainingAlgorithm, TrainingConfig, TrainingResult
 from .ui_components import ComponentStatus, ExtendedPageFactory, RenderContext, SubPageComponent
 from .unified_evaluator_schema import IEvaluator, PerformanceMetrics
@@ -249,4 +254,9 @@ __all__ = [
     # Symbol契约
     "SymbolServiceConfig",
     "SymbolSource",
+    # 交易信号转订单契约
+    "MarketSnapshot",
+    "OrderRequest",
+    "OrderSide",
+    "Signal",
 ]

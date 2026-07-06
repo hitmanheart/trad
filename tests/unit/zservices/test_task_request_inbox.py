@@ -765,7 +765,7 @@ def test_task_request_inbox_accepts_max_position_size_offline_compare(tmp_path: 
             'position_sizes': ['0.10', '0.15', '0.20', '0.25', '0.30'],
             'position_sizing_mode_requested': 'auto',
             'apply_mode': 'enforce',
-            'research_initial_cash': 100000.0,
+            'research_initial_cash': 200000.0,
             'skip_plan_generation': True,
             'plan_generation_workers': 3,
             'resume': True,
@@ -788,7 +788,7 @@ def test_task_request_inbox_accepts_max_position_size_offline_compare(tmp_path: 
     assert md.get('eval_horizon_trading_days') == 60
     assert md.get('position_sizes') == ['0.10', '0.15', '0.20', '0.25', '0.30']
     assert md.get('position_sizing_mode_requested') == 'auto'
-    assert md.get('research_initial_cash') == 100000.0
+    assert md.get('research_initial_cash') == 200000.0
     assert md.get('skip_plan_generation') is True
     assert md.get('plan_generation_workers') == 3
     assert md.get('resume') is True
@@ -858,6 +858,56 @@ def test_task_request_inbox_trading_account_reset_creates_emergency_task(
     assert isinstance(receipt, dict)
     assert receipt.get("status") == "accepted"
     assert receipt.get("created_task_ids") == ["task_1"]
+
+
+def test_task_request_inbox_trading_account_reset_defaults_to_current_initial_capital(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRADING_ACCOUNT_RESET_PASSWORD", "unit-secret")
+
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    request_id = "req_reset_default_capital"
+    from zservices.jobs.data_update_scheduler.task_request_inbox import (
+        _build_trading_account_reset_auth_proof,
+    )
+
+    req = submit_task_request(
+        request_type="trading_account_reset",
+        payload={
+            "reset_at": "2026-04-17",
+            "confirm_text": "确认重置",
+            "auth_proof": _build_trading_account_reset_auth_proof(
+                request_id=request_id,
+                reset_at="2026-04-17",
+                initial_capital=200000.0,
+                confirm_text="确认重置",
+                secret="unit-secret",
+            ),
+            "reason": "unit_test_default_capital",
+        },
+        source="test",
+        request_id=request_id,
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    assert len(scheduler.created) == 1
+    _task_type, _priority, metadata = scheduler.created[0]
+    assert metadata["initial_capital"] == 200000.0
+
+    receipt = try_read_task_request_receipt(request_id=str(req.get("request_id") or ""), paths=paths)
+    assert isinstance(receipt, dict)
+    assert receipt.get("status") == "accepted"
 
 
 def test_task_request_inbox_trading_account_reset_rejects_missing_confirm_text(

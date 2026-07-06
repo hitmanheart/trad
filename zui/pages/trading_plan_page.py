@@ -1,4 +1,7 @@
-"""交易计划页面
+"""
+文件路径：zui/pages/trading_plan_page.py
+文件名：trading_plan_page.py
+文件职责：提供 Web UI 次日交易计划生成、展示与导出页面入口。
 
 提供次日操作计划的生成和展示功能。
 
@@ -9,9 +12,6 @@
 - 计划生成统一走 TradingPlanGenerationService (canonical)
 - 展示市场环境、资金状况、操作建议
 - 导出计划为文本/CSV
-
-@author: Claude Code
-@date: 2025-10-18
 """
 
 from __future__ import annotations
@@ -32,12 +32,12 @@ import streamlit as st
 
 from share.types import TradingActionType
 from zinfra.logging import get_logger
-from zservices.trading.trading_plan_generation_shared import (
+from zui.base import ZBasePage
+from zui.services.trading_plan_read_model import (
     FORMAL_FINAL_PLAN_FILE,
     describe_workflow_plan_file,
     resolve_current_formal_team_plan_path,
 )
-from zui.base import ZBasePage
 
 logger = get_logger(__name__)
 
@@ -159,7 +159,7 @@ def _load_data_update_task_history(task_id: str) -> dict[str, Any] | None:
     if not tid:
         return None
     try:
-        from zservices.jobs.data_update_scheduler.defaults import resolve_history_dir
+        from zui.services.trading_plan_operations import resolve_history_dir
 
         history_dir = Path(str(resolve_history_dir())).expanduser()
         if not history_dir.is_absolute():
@@ -1695,7 +1695,7 @@ class TradingPlanPage(ZBasePage):
 
             if do_reset:
                 try:
-                    from zservices.jobs.data_update_scheduler.task_request_inbox import (
+                    from zui.services.trading_plan_operations import (
                         submit_task_request,
                     )
 
@@ -1736,7 +1736,7 @@ class TradingPlanPage(ZBasePage):
             rid = str(st.session_state.get("trading_account_reset_request_id") or "").strip()
             if rid:
                 try:
-                    from zservices.jobs.data_update_scheduler.task_request_inbox import (
+                    from zui.services.trading_plan_operations import (
                         try_read_task_request_receipt,
                     )
 
@@ -1827,7 +1827,7 @@ class TradingPlanPage(ZBasePage):
                             tzinfo=ZoneInfo(tz_name)
                         )
                         try:
-                            from zservices.accounting.account_ledger import AccountLedger
+                            from zui.services.trading_plan_operations import AccountLedger
                         except ImportError as exc:
                             raise RuntimeError(f"account_ledger_import_error:{exc}") from exc
 
@@ -1978,7 +1978,7 @@ class TradingPlanPage(ZBasePage):
             portfolio: UI 输入的持仓信息（当前不参与 production 计划生成；避免 UI 临时输入污染 SSOT）
         """
         try:
-            from zservices.jobs.data_update_scheduler.task_request_inbox import (
+            from zui.services.trading_plan_operations import (
                 submit_task_request,
                 try_read_task_request_receipt,
             )

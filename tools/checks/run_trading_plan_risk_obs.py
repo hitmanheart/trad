@@ -97,7 +97,7 @@ def main() -> int:
     ap.add_argument(
         "--initial-cash",
         type=float,
-        default=100000.0,
+        default=200000.0,
         help="Initial cash used for the manual ledger (deposit).",
     )
     ap.add_argument(

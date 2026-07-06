@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from zservices.preflight.readout.index_service import describe_cloud_review_scene
+from zui.services.cloud_review_read_model import describe_cloud_review_scene
 
 
 def _dict_value(source: dict[str, Any] | None, key: str) -> dict[str, Any]:

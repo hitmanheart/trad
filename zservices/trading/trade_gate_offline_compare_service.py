@@ -1,16 +1,9 @@
 """
-TradeGate offline comparison report service.
+文件路径：zservices/trading/trade_gate_offline_compare_service.py
+文件名：trade_gate_offline_compare_service.py
+文件职责：生成 TradeGate 离线对照报告，对比 preview recommendation 与回测表现，供人工审核中心与后续晋升流程使用。
 
-This module generates a replayable JSON report to support the Design.md discipline:
-preview -> offline comparison evidence -> (optional) promote/enforce in a later release.
-
-It does NOT change production trading behavior. It only reads existing SSOT artifacts
-and writes a new SSOT report under runtime_data.
-
-CN Header:
-文件路径: zservices/trading/trade_gate_offline_compare_service.py
-文件名: trade_gate_offline_compare_service.py
-主要功能/职责: 生成 TradeGate 离线对照报告(对比 preview recommendation vs 回测表现), 供人工审核中心与后续晋升流程使用.
+设计约束：只读取既有 SSOT 事实并写入 runtime_data 报告，不改变生产交易行为。
 """
 
 from __future__ import annotations
@@ -556,7 +549,7 @@ def generate_trade_gate_offline_compare_report(
     *,
     window_days: int = 20,
     window_mode: str = "calendar_month_last_full",
-    initial_capital: float = 100000.0,
+    initial_capital: float = 200000.0,
     commission: float | None = None,
     slippage: float | None = None,
     write: bool = True,

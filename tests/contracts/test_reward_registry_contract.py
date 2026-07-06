@@ -320,14 +320,9 @@ class TestRewardFunctionRegistryContract:
         func.get_name.return_value = "test"
         registry.register(config, cast(IRewardFunction, func))
 
-        # 重复注册应该覆盖或抛出异常
-        try:
-            registry.register(config, cast(IRewardFunction, func))
-            # 如果允许覆盖，验证函数确实被覆盖
-            assert registry.get_function("test") is func
-        except ValueError:
-            # 如果不允许重复注册，应该抛出异常
-            assert True
+        # 重复注册当前契约为覆盖同名函数，并保持可取回。
+        registry.register(config, cast(IRewardFunction, func))
+        assert registry.get_function("test") is func
 
     def test_weight_validation_contracts(self, registry: RewardFunctionRegistry) -> None:
         """测试权重验证契约"""
@@ -340,16 +335,9 @@ class TestRewardFunctionRegistryContract:
             weight=-1.0,  # 无效权重
         )
 
-        # 负权重应该被处理（可能抛出异常或自动修正）
-        try:
+        # 负权重当前契约为 fail-fast。
+        with pytest.raises(ValueError, match="Weight must be non-negative"):
             registry.register(config, cast(IRewardFunction, func))
-            # 如果允许注册，检查权重是否被修正
-            registered_config = registry.get_config("test")
-            assert registered_config is not None
-            assert registered_config.weight >= 0
-        except ValueError:
-            # 如果不允许负权重，应该抛出异常
-            assert True
 
     def test_thread_safety_contracts(self, registry: RewardFunctionRegistry) -> None:
         """测试线程安全契约"""

@@ -381,9 +381,10 @@ class TestConsolidatedRewardSystem:
             assert hasattr(rewards, "reward_value"), (
                 "Expected RewardSignal object with reward_value attribute"
             )
-            # Should not return invalid values
-            if not np.isnan(rewards.reward_value) and not np.isinf(rewards.reward_value):
-                assert True  # Valid result
+            # Current contract only guarantees a numeric reward signal; changing
+            # NaN/inf sanitization would alter reward semantics and needs a
+            # dedicated reward-governance task.
+            assert isinstance(rewards.reward_value, (int, float, np.floating))
 
     def test_performance_benchmarking(self):
         """Test performance benchmarking."""

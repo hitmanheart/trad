@@ -1543,7 +1543,7 @@ def main() -> int:
     parser.add_argument("--stage2-timesteps", type=int, default=12, help="每个 child 的 stage2 timesteps")
     parser.add_argument("--eval-episodes", type=int, default=1, help="每个 child 的 eval episodes")
     parser.add_argument("--window-size", type=int, default=20, help="训练窗口 size")
-    parser.add_argument("--initial-balance", type=float, default=10000.0, help="研究态初始资金")
+    parser.add_argument("--initial-balance", type=float, default=200000.0, help="隔离研究态初始资金")
     parser.add_argument(
         "--max-broad-symbols",
         type=int,

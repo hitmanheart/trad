@@ -39,7 +39,7 @@ def main() -> int:
         default=20,
         help="number of recent joined days to include (only used when --window-mode=trading_days)",
     )
-    ap.add_argument("--initial-capital", type=float, default=100000.0)
+    ap.add_argument("--initial-capital", type=float, default=200000.0)
     ap.add_argument(
         "--commission",
         type=float,

@@ -1,13 +1,19 @@
+"""
+文件路径：zinfra/persistence/structures.py
+文件名：structures.py
+文件职责：定义持久化层复用的数据结构、轻量协议与交易信号共享结构适配。
+"""
+
 from __future__ import annotations
 
 import queue
 from dataclasses import dataclass
-from enum import Enum
 from typing import Any, Protocol
 
 import pandas as pd
 
 # 统一异常：Share 层提供零依赖异常类型（避免同名重复定义漂移；不引入 zcore 依赖）
+from share.contracts.trading_signal_contracts import MarketSnapshot, OrderRequest, OrderSide, Signal
 from share.exceptions import InsufficientPositionError
 
 # 先此处直接导入会造成循环依赖:
@@ -74,7 +80,7 @@ class MarketData:
             return window[symbol]
         return None
 
-    def get_snapshot(self, date: pd.Timestamp) -> dict[str, dict[str, Any]]:
+    def get_snapshot(self, date: pd.Timestamp) -> MarketSnapshot:
         if self.data.empty:
             return {}
 
@@ -87,7 +93,7 @@ class MarketData:
 
         row = self.data.loc[dt]
         if isinstance(self.data.columns, pd.MultiIndex):
-            snapshot: dict[str, dict[str, Any]] = {}
+            snapshot: MarketSnapshot = {}
             for symbol in self.assets:
                 try:
                     fields = row[symbol]
@@ -191,34 +197,12 @@ class Portfolio:
                 self.holdings_value += price * quantity
 
 
-class OrderSide(Enum):
-    """订单方向枚举"""
-
-    BUY = "BUY"
-    SELL = "SELL"
-
-
-@dataclass
-class Signal:
-    """策略信号(小定义)
-    - symbol: 股票的代码
-    - target_position: 目标仓位(0.0~1.0 权重或比例)
-    - signal_source: 信号来源，可选
-    """
-
-    symbol: str
-    target_position: float
-    signal_source: str | None = None
-
-
-@dataclass
-class OrderRequest:
-    """下单请求(小定义)
-    - asset_id: 股票的代码
-    - side: 方向(BUY/SELL)
-    - quantity: 股数(已按小手板取整)
-    """
-
-    asset_id: str
-    side: OrderSide
-    quantity: int
+__all__ = [
+    "MarketData",
+    "OrderRequest",
+    "OrderSide",
+    "Portfolio",
+    "Position",
+    "Signal",
+    "SignalEventLike",
+]

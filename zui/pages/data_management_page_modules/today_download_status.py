@@ -1,4 +1,7 @@
-"""今日下载状态显示模块
+"""
+文件路径：zui/pages/data_management_page_modules/today_download_status.py
+文件名：today_download_status.py
+文件职责：渲染 Web UI 今日数据下载完成状态。
 
 显示今日是否已完成数据下载任务
 """
@@ -27,7 +30,7 @@ def _get_today_download_status() -> dict:
         }
     """
     try:
-        from zservices.jobs.task_queue_manager import get_task_queue_manager
+        from zui.services.data_management_operations import get_task_queue_manager
 
         task_manager = get_task_queue_manager()
 

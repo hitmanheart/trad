@@ -24,7 +24,7 @@
 
 ### 保留兼容薄 shim
 
-- 当前本批记录为无。
+- `zinfra.persistence.structures` 对 `OrderSide / Signal / OrderRequest` 保留 re-export，迁移期服务旧 import；正式新增消费者必须改用 `share/contracts/trading_signal_contracts.py`，由 `tests/unit/share/contracts/test_trading_signal_contracts.py` 防回流。移除窗口以 `docs/architecture/PROJECT_CONTRACTS.md` 的交易信号转订单领域契约为准。
 - 后续如新增兼容面，必须满足：
   - 只包含 docstring、import、`__all__` 或纯 re-export；
   - 不定义业务函数、类、常量计算或写盘逻辑；

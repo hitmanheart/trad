@@ -1063,7 +1063,7 @@ def generate_trading_plan_offline_evaluation_report(
     window_end: str | None = None,
     trader_types: list[str] | None = None,
     horizons: list[int] | None = None,
-    initial_capital: float = 100000.0,
+    initial_capital: float = 200000.0,
     commission: float | None = None,
     slippage: float | None = None,
     equal_weight: svc.EqualWeightConfig | None = None,
@@ -1903,7 +1903,7 @@ def generate_trading_policy_tuning_report(
             symbol=universe2[0],
             start_date=str(window_start),
             end_date=str(window_end),
-            initial_capital=100000.0,
+            initial_capital=200000.0,
             commission=float(cost.commission),
             slippage=float(cost.slippage),
             evaluator_specific_config={

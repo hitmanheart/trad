@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+from hypothesis import given
+from hypothesis import strategies as st
+
 from trad_data.data_utils import format_date, normalize_symbol_format, validate_symbol
 
 
@@ -38,3 +41,20 @@ def test_normalize_symbol_format_removes_legacy_prefix_and_adds_suffix() -> None
 def test_normalize_symbol_format_preserves_existing_suffix() -> None:
     assert normalize_symbol_format("000001.SZ") == "000001.SZ"
     assert normalize_symbol_format("600000.sh") == "600000.SH"
+
+
+@given(st.from_regex(r"\d{6}\.(SH|SZ)", fullmatch=True))
+def test_validate_symbol_accepts_all_standard_symbol_codes(symbol: str) -> None:
+    assert validate_symbol(symbol) is True
+
+
+@given(st.integers(min_value=0, max_value=999999))
+def test_normalize_symbol_format_keeps_known_market_suffix_rules(code: int) -> None:
+    raw = f"{code:06d}"
+    out = normalize_symbol_format(raw)
+    if raw.startswith("6"):
+        assert out == f"{raw}.SH"
+    elif raw.startswith(("0", "3")):
+        assert out == f"{raw}.SZ"
+    else:
+        assert out == raw

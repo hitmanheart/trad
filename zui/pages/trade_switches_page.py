@@ -184,7 +184,7 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
 
 def _load_latest_default_plan() -> tuple[str | None, dict[str, Any] | None, dict[str, Any] | None]:
     """Load latest reports/trader_plans/<day>/formal team plan (facts-only)."""
-    from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
+    from zui.services.trading_plan_read_model import resolve_current_formal_team_plan_path
 
     root = Path("reports") / "trader_plans"
     if not root.exists():

@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""趋势交易者策略模块"""
+"""
+文件路径：strategies/ai_traders/trader_trend.py
+文件名：trader_trend.py
+文件职责：实现 trend 正式 trader runtime 的信号生成与学习字段输出。
+"""
 
+import logging
 from typing import Any
 
 import pandas as pd
 
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
 from strategies.ai_traders.trader_runtime_contracts import TraderSignalPayload
-from zinfra.logging import get_logger
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 _TREND_GENERATE_SIGNAL_EXCEPTIONS = (
     AttributeError,
     TypeError,

@@ -331,6 +331,12 @@
   - GapAnalysis：
     - 接口：`share/interfaces/i_gap_analysis_service.py`
     - 类型：`zservices/data/gap_analysis/types.py`
+  - 交易信号转订单领域契约：
+    - 入口：`share/contracts/trading_signal_contracts.py`
+    - 类型：`OrderSide / Signal / OrderRequest`
+    - 语义：只描述信号转订单链路的最小领域数据结构，不承载价格、组合、撮合、仓位测算、下载、调度或落盘规则。
+    - 兼容入口：`zinfra/persistence/structures.py` 只允许薄 re-export 这三个名字，迁移窗口内服务旧 import；新增消费者必须直接引用 `share/contracts/trading_signal_contracts.py`。
+    - 移除窗口：当 `rg -n "from zinfra\.persistence\.structures import .*\\b(Signal|OrderRequest|OrderSide)\\b" zcore zservices strategies tests -S` 只剩兼容性测试或为零时，再评估删除 re-export。
   - 统一数据原始落盘布局契约：`share/contracts/unified_storage_layout.py`
     - `RAW_SUBDIR_BY_TYPE / FILE_SUFFIX_BY_TYPE / get_raw_subdir / get_file_suffix`
     - 语义：只描述 `trad_data/unified/raw` 的目录布局和文件后缀事实，不承载下载、metadata、训练、选股或调度业务逻辑。
@@ -492,6 +498,19 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 生产调度器唯一进程：使用独立 `scheduler` 容器常驻运行（`python -m zservices.jobs.data_update_scheduler`）。
   - Web/UI 禁止内嵌启动 `DataUpdateScheduler`；UI 只读展示与触发稳定入口，不得启动第二个调度器进程污染 SSOT。
   - 心跳 SSOT（仅代表进程存活）：`runtime_data/background_services/scheduler.json`。
+- Web/UI 只读计划读模型边界（强约束）
+  - 页面层需要展示正式计划文件语义、当前正式团队计划路径或 workflow-visible 计划路径时，优先消费 `zui.services.trading_plan_read_model`。
+  - `zui.services.trading_plan_read_model` 只允许薄转发 `zservices.trading.trading_plan_generation_shared` 中的稳定只读 helper，不得生成交易计划、提交任务、写入 SSOT、改订单、改仓位或改 latest/history/manifest。
+  - 页面层不得为方便展示而直接 import `zservices.trading.trading_plan_generation_shared`，避免 UI 与服务层各自拼装正式计划文件语义。
+- Web/UI 服务 facade 边界（强约束）
+  - 页面层需要调用已收口的 UI 专用服务入口时，优先消费 `zui.services.*` facade；facade 必须保持薄转发，不得新增业务规则、静默吞异常、改写 SSOT、绕过正式 scheduler request 契约。
+  - 云端归因 provider 配置/测试连接/人工触发入口统一从 `zui.services.cloud_review_operations` 暴露，页面层不得直接 import `zservices.review.cloud_review_auto_service` 或 `zservices.review.cloud_review_provider_config_service`。
+  - 数据下载 Web UI 服务入口统一从 `zui.services.data_download_operations` 暴露，页面层不得直接 import `zservices.data.data_download_web_service`。
+  - 后台服务管理、数据管理操作、系统总览索引/训练活动读法、交易计划任务请求/账本/交易日/策略参数入口分别从 `zui.services.background_service_operations`、`zui.services.data_management_operations`、`zui.services.system_overview_operations`、`zui.services.trading_plan_operations` 暴露；页面层不得直接 import `zservices.*`。
+  - 操作 facade 优先使用懒加载薄转发，保持原先局部导入失败可被页面局部降级捕获的语义。
+  - 只读展示入口允许页面局部降级，但必须有可见提示或日志；操作入口不得在 facade 层捕获/吞掉异常，不得把失败伪装成空数据或成功状态。
+  - `zui.services.*_operations` 不得 import Streamlit、不得渲染 UI、不得新增业务规则；它只允许把页面请求原样转给 canonical 服务入口。
+  - 该 facade 只解决 UI 依赖边界，不改变下载任务、云端归因、scheduler inbox/receipt、正式计划、订单、仓位、账本、训练活动或 latest/history/manifest 语义。
 - Web/UI 触发任务的跨进程请求契约（强约束）
   - 目标：UI 不直接执行"下载/生成计划/离线评估"等任务；UI 只写入请求事实（SSOT inbox），由 `scheduler` 容器消费并创建 canonical `DataUpdateTaskType` 任务，再写入回执事实（SSOT receipts）。
   - 唯一入口（共享卷 SSOT）：

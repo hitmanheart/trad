@@ -39,6 +39,27 @@
 - 2026-06-22 追加：`trading`、`preflight` 与 `trading/replay` direct service consumer guard 已增加 allowlist reason 校验；保留直连必须写明原因，防止无解释的底层 service 直连回流。
 - trading plan 生成链已锁定暂停区，防止为了降行数继续拆正式语义。
 
+## Mongo / Redis 基础设施利用口径
+
+- 当前事实：Mongo/Redis 已是 Docker 基础设施，不是空置能力。
+  - Mongo 当前主要服务：`download_tasks` 任务队列、`trad_data_asset_index` 可重建数据资产索引、`context_hub_mongo` metadata-only 查询索引、模型持久化相关能力。
+  - Redis 当前主要服务：`redis_readout_cache_service` 短 TTL 只读读板缓存，已被 catalog / system overview 等读板使用。
+- 2026-07-05 只读缓存治理盘点：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/cache_governance_inventory.py"`。
+  - 命中缓存入口 `412` 处；
+  - `keep_local=319`：多数应保留本地/进程内缓存；
+  - `connect_redis=14`：只适合短 TTL、小对象、可重建、跨进程共享缓存试点；
+  - `forbid_redis=11`：训练/回测/正式事实源或历史缓存后端残留，禁止直接接 Redis；
+  - `watch=68`：先登记 key/TTL/失效规则，证明收益后再接 Redis。
+- 推荐利用方式：
+  - Mongo 继续用于可重建索引、任务状态、metadata-only 查询，不替代 `trad_data/unified` 文件 SSOT；
+  - Redis 继续用于短 TTL readout cache，不承载模型产物、训练样本、latest/history/manifest 或正式裁决输入；
+  - 若要加速训练/回测/选股，只能先做只读瓶颈分析；确需缓存时必须带 `as_of_date`、`schema_version`、manifest/mtime 指纹和失败回退；
+  - 新增 Mongo/Redis 消费者优先走现有 canonical 入口或统一适配层，禁止业务模块散接客户端。
+- 停止条件：
+  - 说不清 SSOT、key version、TTL、失效规则、回退路径、数据指纹时，不接 Redis；
+  - 会改变正式交易计划、订单、仓位、模型 serving、训练样本或 latest/history/manifest 的，不按缓存治理轻量处理；
+  - Mongo 若保存的是可由文件重建的索引，必须继续保留文件 fallback。
+
 ## 继续治理规则
 
 - 每次只选一个低风险边界。

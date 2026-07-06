@@ -19,6 +19,7 @@
 - 其他当前主线入口补充：
   - RL 职责迁移根因复核入口（只读）：`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`；分层读法、reentry、market_env、Team Gate 与 signal_homogeneity 细则统一看 `docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/howto/evaluation_entrypoints.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
   - UI 正式页面口径：`RL训练总览 / 选股信息 / 诊断 / ICIR选股质量 / 赚钱诊断` 只做正式事实读板或只读诊断，不在 UI 内重算第二套训练、选股或赚钱结论；页面分组和读法细节统一看 `docs/howto/evaluation_entrypoints.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
+  - UI 页面依赖治理：`zui/pages` 不直接 import `zservices.*`；只读展示语义和 UI 操作入口统一走 `zui.services.*` 薄 facade（如 `trading_plan_read_model`、`cloud_review_operations`、`data_download_operations`、`data_management_operations`、`system_overview_operations`、`trading_plan_operations`）。facade 只收口依赖边界，不改变 scheduler request、下载、云端归因、正式计划、账本、订单、仓位或 latest/history/manifest 语义。
   - 红线：根因复核、赚钱诊断、云端归因、策略监控、数据管理和生产对齐回放都不得覆盖正式交易计划、账本、模型 registry/current/serving、订单、仓位或任何 latest/history/manifest。
 - 生产对齐回放入口：`tools/run_production_aligned_replay.py`；UI 从 Web `诊断 -> 生产对齐回放` 进入；模式、产物、账户快照、赚钱诊断刷新和隔离目录规则统一看 `docs/howto/evaluation_entrypoints.md` 的 `0.5B 回测 / 回放工具地图` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
   - 红线：回放/compare 产物只能做证据，不得覆盖正式 `reports/trader_plans/*`、官方账本、`runtime_data/accounting/*`、`paper_trading_last.json`、模型 registry/current/serving 或任何 latest/history/manifest。
@@ -39,6 +40,8 @@
     - GapAnalysis 正式入口：
       - 接口：`share/interfaces/i_gap_analysis_service.py`
       - 类型：`zservices/data/gap_analysis/types.py`
+    - 交易信号转订单领域契约入口：`share/contracts/trading_signal_contracts.py`
+      - `OrderSide / Signal / OrderRequest`；旧 `zinfra.persistence.structures` 只保留兼容 re-export，不再作为新增消费者入口。
     - 新增共享契约前必须先复用/扩展现有正式入口，禁止为了单个测试、页面或迁移临时再造第二套 `share/contracts/*` 标准。
   - 文档口径（按用途分层）：
     - 工作规范（跨项目通用）：`DESIGN.md`
@@ -210,6 +213,7 @@
   - 正式学习意图主读口是 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders`。
   - unsupported 清单：旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback；历史计划若只有旧字段必须显示为 `legacy_learning_intent_unsupported` 或等价缺口。
   - 交易主链仍是 `trader -> team fusion -> final plan`；4 个正式 trader 仍按 `stable / trend / opportunistic / explorer` 角色理解。
+  - 根目录历史残留 `trader_plans/` 与 `traders/` 已清理；不得恢复为入口。正式计划事实只认 `reports/trader_plans/`，正式 trader 实现只认 `strategies/ai_traders/`。
 - RL 训练、reward、observation、serving、模型版本和产物留痕的当前规则，以 `docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md` 和 `docs/architecture/PROJECT_CONTRACTS.md` 为准，README 不再展开逐轮实验流水。
 - 只读历史背景：
   - `docs/archive/rl_mainline_history_archive.md` 只用于追溯设计来路和旧阶段收口，不再作为当前实施入口。
@@ -389,6 +393,7 @@
   - `trad_data/loader/data_loader.py`（生产仍在用）
 ## 5) 质量闸门（容器内执行）
 - 正式默认验收：Docker/app 内 `pytest -q`，保留 `pytest.ini` 的 timeout / coverage / branch 统计；小改动可先跑目标 ruff、目标 pytest 子集与 diff-check，但不能把子集冒充全量质量闸门。
+- GitHub 主 CI 使用独立 compose project `trad-ci-test` + `docker-compose.test.yml` 的 `app-test / mongo-test / redis-test` 跑质量门禁，隔离测试数据与测试 Mongo/Redis；人工本地正式验收仍优先使用 Docker/app 口径，避免把测试容器误当正式业务入口。
 - 分层快速反馈：Docker/app 内 `python tools/checks/run_test_profile.py --list` 查看可用 profile；`smoke / unit-core / unit-fast / service-heavy / full-collect / all-no-cov` 默认关闭 coverage，只用于提速定位和日常反馈，正式结论仍以 `pytest -q` 或明确的目标测试组合为准。
 - marker 辅助筛选：`pytest -m unit/integration/e2e` 由测试目录自动标记提供，不要求手工给每个测试文件打标；`tests/zservices` 只允许白名单子目录/文件归 unit，整体仍以 `service-heavy` profile 为推荐入口。该能力只解决临时筛选，不替代 profile 或正式全量验收。
 - 代码卫生：语法、ruff、changed-files hygiene、mypy 迁移期口径和 coverage/shadow 细则以 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 为准；README 不再重复维护长命令。

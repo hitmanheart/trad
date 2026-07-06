@@ -11,6 +11,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict, cast
 
+from share.contracts.trading_signal_contracts import MarketSnapshot
+
 if TYPE_CHECKING:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
@@ -28,9 +30,9 @@ _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS = (
 class _SignalConverterLike(Protocol):
     min_trade_value: float
 
-    def _get_decision_value(self, portfolio: object, latest_market_data: dict[str, dict[str, Any]]) -> float: ...
+    def _get_decision_value(self, portfolio: object, latest_market_data: MarketSnapshot) -> float: ...
 
-    def _get_latest_price(self, symbol: str, latest_market_data: dict[str, dict[str, Any]]) -> float | None: ...
+    def _get_latest_price(self, symbol: str, latest_market_data: MarketSnapshot) -> float | None: ...
 
     def _get_current_position(self, portfolio: object, symbol: str) -> int: ...
 
@@ -38,7 +40,7 @@ class _SignalConverterLike(Protocol):
         self,
         signal: object,
         portfolio: object,
-        latest_market_data: dict[str, dict[str, Any]],
+        latest_market_data: MarketSnapshot,
         decision_value: float,
     ) -> object | None: ...
 
@@ -424,9 +426,9 @@ def _build_executable_orders_from_signals(
     try:
         from datetime import date as _date, datetime as _dt, timedelta as _timedelta
 
+        from share.contracts.trading_signal_contracts import Signal
         from zcore.execution.paper_trading import PaperTradingPortfolio
         from zcore.signal_to_order import SignalConverter
-        from zinfra.persistence.structures import Signal
     except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS as exc:
         diag["reason"] = f"import_error: {exc}"
         return [], cast(ExecutableOrdersDiagnostics, diag)
@@ -446,7 +448,7 @@ def _build_executable_orders_from_signals(
     syms: list[str] = dedup_keep_order(
         [str(s) for s in list((signals or {}).keys()) + list((shares_by_symbol or {}).keys()) if str(s)]
     )
-    latest_market_data: dict[str, dict[str, Any]] = {}
+    latest_market_data: MarketSnapshot = {}
     missing_price: list[str] = []
     for sym in syms:
         p = try_get_last_close_price(data_manager=dm, symbol=str(sym), as_of_date=str(as_of_date))
@@ -486,10 +488,7 @@ def _build_executable_orders_from_signals(
         md = latest_market_data.get(str(sym))
         if not isinstance(md, dict):
             continue
-        try:
-            price = float(md.get("last_price") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            price = 0.0
+        price = _safe_float(md.get("last_price")) or 0.0
         if price <= 0.0:
             continue
         # purchase_date 设为 as_of-1，确保“可卖”，避免 T+1 规则在计划阶段误伤。
@@ -640,10 +639,7 @@ def _build_executable_orders_from_signals(
                     md = latest_market_data.get(s)
                     if not isinstance(md, dict):
                         continue
-                    try:
-                        price = float(md.get("last_price") or 0.0)
-                    except (TypeError, ValueError, OverflowError):
-                        price = 0.0
+                    price = _safe_float(md.get("last_price")) or 0.0
                     if price <= 0.0:
                         continue
                     cur_pos_w[s] = float(shares) * float(price) / float(decision_value_for_sched)

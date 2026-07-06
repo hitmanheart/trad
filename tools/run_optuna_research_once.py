@@ -2661,7 +2661,7 @@ def main() -> int:
     parser.add_argument("--eval-episodes", type=int, default=1, help="smoke/research 默认 eval episodes")
     parser.add_argument("--as-of-date", default="", help="可选：显式训练窗口 as_of_date")
     parser.add_argument("--window-size", type=int, default=20, help="训练窗口 size")
-    parser.add_argument("--initial-balance", type=float, default=10000.0, help="默认研究态初始资金")
+    parser.add_argument("--initial-balance", type=float, default=200000.0, help="默认隔离研究态初始资金")
     parser.add_argument("--max-broad-symbols", type=int, default=2, help="默认 research smoke 只跑极小 broad 池")
     parser.add_argument("--max-fine-symbols", type=int, default=2, help="默认 research smoke 只跑极小 fine 池")
     parser.add_argument("--seed", type=int, default=123, help="trial 基础 seed")

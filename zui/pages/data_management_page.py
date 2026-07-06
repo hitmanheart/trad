@@ -1,9 +1,12 @@
-"""数据管理页面
+"""
+文件路径：zui/pages/data_management_page.py
+文件名：data_management_page.py
+文件职责：提供 Web UI 数据下载、处理、监控等数据管理页面入口。
 
 提供数据下载、处理、监控等功能的统一管理界面。
 支持多种数据源和数据类型的管理。
 
-✅ 2025-10-20 重构：
+2025-10-20 重构：
 - 所有渲染逻辑已迁移到模块化子组件 (data_management_page_modules/)
 - 删除所有废弃的旧渲染方法（原163-1910行，约1750行废弃代码）
 - 保持核心类结构和模块化架构
@@ -68,7 +71,7 @@ class _UIDataAdapter:
     def download_unified_data(self) -> None:
         # Redirect legacy entrypoint to the same implementation used by the
         # "数据下载" tab (DataDownloadWebService), to avoid drifting download logic.
-        from zservices.data.data_download_web_service import get_web_service
+        from zui.services.data_download_operations import get_web_service
 
         get_web_service().download_initial_data(years=3.0)
 

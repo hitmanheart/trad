@@ -53,7 +53,7 @@ def test_quality_governance_report_marks_mypy_as_full_repo_checked_gate() -> Non
     assert mypy["production_strict_island_count"] >= 66
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
-    assert mypy["production_true_strict_count"] == 626
+    assert mypy["production_true_strict_count"] == 625
     assert mypy["local_default_strict_module_count"] >= 3
     assert "share.contracts.*" in mypy["local_default_strict_modules"]
     assert "zservices.preflight.*" in mypy["local_default_strict_modules"]
@@ -405,6 +405,7 @@ def test_quality_governance_report_exposes_mutation_profile_scope() -> None:
         "tools",
         "readout",
         "core",
+        "formal_trading_contracts",
     }
 
 
@@ -444,7 +445,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True
-    assert payload["mypy_production_true_strict_count"] == 626
+    assert payload["mypy_production_true_strict_count"] == 625
     assert payload["mypy_production_true_strict_in_ci"] is True
     assert payload["mutation_profile_count"] >= 4
     assert payload["logging_test_files"] > 0
@@ -456,6 +457,16 @@ def test_quality_governance_cli_prints_reproducible_mutation_profile(capsys) -> 
 
     out = capsys.readouterr().out.strip()
     assert out == "python tools/checks/run_mutation_profile.py --profile tools --timeout-seconds 120"
+
+
+def test_quality_governance_cli_prints_formal_trading_contract_mutation_profile(capsys) -> None:
+    assert gate.main(["--profile-command", "formal_trading_contracts"]) == 0
+
+    out = capsys.readouterr().out.strip()
+    assert (
+        out
+        == "python tools/checks/run_mutation_profile.py --profile formal_trading_contracts --timeout-seconds 180"
+    )
 
 
 def test_quality_governance_cli_prints_mypy_strict_island_command(capsys) -> None:

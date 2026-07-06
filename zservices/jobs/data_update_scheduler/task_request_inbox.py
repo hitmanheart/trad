@@ -55,6 +55,14 @@ class TaskRequestPaths:
         return self.base_dir / "failed"
 
 
+@dataclass(frozen=True)
+class SchedulerRuntimeIdentity:
+    """Fixed in-memory identity for filtering active scheduler task snapshots."""
+
+    boot_id: str
+    started_at_utc: datetime | None
+
+
 _ALLOWED_REQUEST_TYPES: set[str] = {
     "data_download",
     "daily_workflow",
@@ -233,14 +241,14 @@ def _read_scheduler_started_at_utc() -> datetime | None:
     return _parse_iso_datetime(data.get("started_at_utc"))
 
 
-def _read_scheduler_runtime_identity() -> dict[str, Any]:
+def _read_scheduler_runtime_identity() -> SchedulerRuntimeIdentity:
     data = _safe_read_json_dict(Path("runtime_data") / "background_services" / "scheduler.json")
     if not isinstance(data, dict):
-        return {"boot_id": "", "started_at_utc": None}
-    return {
-        "boot_id": str(data.get("boot_id") or "").strip(),
-        "started_at_utc": _parse_iso_datetime(data.get("started_at_utc")),
-    }
+        return SchedulerRuntimeIdentity(boot_id="", started_at_utc=None)
+    return SchedulerRuntimeIdentity(
+        boot_id=str(data.get("boot_id") or "").strip(),
+        started_at_utc=_parse_iso_datetime(data.get("started_at_utc")),
+    )
 
 
 def _parse_active_snapshot_timestamp(value: object) -> datetime | None:
@@ -289,8 +297,8 @@ def list_active_data_download_tasks(
         return []
 
     runtime_identity = _read_scheduler_runtime_identity()
-    scheduler_started_at = runtime_identity.get("started_at_utc")
-    scheduler_boot_id = str(runtime_identity.get("boot_id") or "").strip()
+    scheduler_started_at = runtime_identity.started_at_utc
+    scheduler_boot_id = runtime_identity.boot_id
     now_utc = datetime.now(timezone.utc)
     timeout_seconds = max(
         60,
@@ -1172,7 +1180,7 @@ def process_task_request_inbox(
                     raise RuntimeError("trading_account_reset_requires_confirm_text")
                 if not reset_at:
                     raise RuntimeError("trading_account_reset_requires_reset_at")
-                initial_capital = float(payload.get("initial_capital", 100000.0) or 100000.0)
+                initial_capital = float(payload.get("initial_capital", 200000.0) or 200000.0)
                 if initial_capital <= 0:
                     raise RuntimeError("trading_account_reset_initial_capital_must_be_positive")
                 reset_secret = _read_trading_account_reset_password()

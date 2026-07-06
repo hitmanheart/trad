@@ -80,13 +80,8 @@ class TestEnhancedRewardMechanism:
     def test_register_reward_function_invalid(self, mechanism):
         """Test registering invalid reward function"""
         # Try to register None
-        try:
+        with pytest.raises((ValueError, TypeError, AttributeError)):
             mechanism.register_reward_function(None)
-            # If no exception thrown, check for reasonable handling
-            raise AssertionError("Should have raised an exception for None input")
-        except (ValueError, TypeError, AttributeError):
-            # Throwing exception is expected behavior
-            assert True
 
     def test_add_reward_backward_compatibility(self, mechanism):
         """Test backward compatible add reward function method"""
@@ -151,13 +146,8 @@ class TestEnhancedRewardMechanism:
 
         # Test update of non-existing function weight
         if mechanism.registry:
-            try:
-                mechanism.registry.update_weights({"nonexistent": 0.5})
-                # If no exception thrown, check for reasonable handling
-                assert True  # Allow silent handling of non-existing functions
-            except (KeyError, ValueError):
-                # Throwing exception is expected behavior
-                assert True
+            mechanism.registry.update_weights({"nonexistent": 0.5})
+            assert mechanism.registry.get_config("nonexistent") is None
 
     def test_calculate_total_reward_with_new_functions(self, mechanism, sample_data):
         """Test calculating total reward with new functions"""

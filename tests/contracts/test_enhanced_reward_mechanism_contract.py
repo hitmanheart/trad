@@ -161,13 +161,8 @@ class TestEnhancedRewardMechanismContract:
             mechanism.add_reward_function(dummy_func, weight=-1.0)
 
         # 测试无效奖励函数注册
-        try:
+        with pytest.raises((ValueError, TypeError, AttributeError)):
             mechanism.register_reward_function(cast(IRewardFunction, None))
-            # 如果没有抛出异常，检查是否有合理的处理
-            raise AssertionError("Should have raised an exception for None input")
-        except (ValueError, TypeError, AttributeError):
-            # 抛出异常是期望的行为
-            assert True
 
     def test_hybrid_mode_contracts(self, mechanism: EnhancedRewardMechanism) -> None:
         """测试混合模式契约"""

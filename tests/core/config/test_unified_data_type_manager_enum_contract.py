@@ -7,9 +7,8 @@ Purpose:
 - Keep this as a stable contract test; naming avoids migration-era wording.
 """
 
+import importlib.util
 from typing import Any, cast
-
-import pytest
 
 from share.types import DataType
 from zinfra.config.unified_data_type_manager import unified_data_type_manager
@@ -22,6 +21,13 @@ def _normalize_type(input_type: object) -> DataType | None:
 
 def _enum_stub(enum_name: str, *, class_name: str = "DataTypeEnum") -> object:
     return type(class_name, (), {"name": enum_name})()
+
+
+def _module_exists(module_name: str) -> bool:
+    try:
+        return importlib.util.find_spec(module_name) is not None
+    except ModuleNotFoundError:
+        return False
 
 
 class TestUnifiedDataTypeManagerEnumContract:
@@ -103,4 +109,5 @@ class TestDataTypeEnumIntegration:
 
     def test_real_data_type_enum_integration(self) -> None:
         """Test integration with real DataTypeEnum"""
-        pytest.skip("DataTypeEnum has been removed; legacy enum inputs are covered by mock class-name contract tests.")
+        assert not _module_exists("infra.int_data")
+        assert not _module_exists("zinfra.int_data")

@@ -24,7 +24,7 @@ import math
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypedDict
 
 import pandas as pd
 
@@ -119,6 +119,42 @@ class _BuildObservationProfileEffectiveIdFn(Protocol):
 
 class _AlgoLikeClass(Protocol):
     __name__: str
+
+
+class FundamentalRuntimeMetadata(TypedDict):
+    enabled_requested: bool
+    enabled_effective: bool
+    disabled_reason: str | None
+    mode: str
+    mode_note: str
+    analyzer_source: str
+    compatibility_boundary: str
+    formal_mainline_dependency: str
+    formal_mainline_default: str
+    mainline_policy: str
+
+
+class VectorEnvConsistencyMetadata(TypedDict):
+    observation_contract_check_passed: bool
+    action_space_contract_check_passed: bool
+    env_family: str
+    action_space_family: str
+    diagnostic_notes: list[str]
+
+
+class WarmStartMetadata(TypedDict, total=False):
+    enabled: bool
+    source: str
+    disabled_reason: str
+    obs_builder_id: str
+
+
+class ServingModelSnapshotsMetadata(TypedDict):
+    status: str
+    reason: str
+    trader_type: str
+
+
 # 设计提醒：下面各 pack 的多周期权重，只允许朝统一跨年目标窗口靠拢，
 # 不允许因为当前 RL 本体 run 偏短，就反过来把 trader 风格写窄。
 _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, dict[str, Any]] = {
@@ -544,7 +580,7 @@ def _build_fundamental_runtime_metadata(
     enabled_effective: bool,
     disabled_reason: str | None,
     resolution_mode: str | None,
-) -> dict[str, Any]:
+) -> FundamentalRuntimeMetadata:
     """构建训练 runtime 的基本面留痕摘要，不改变旧 analyzer 解析策略。"""
     mode = str(resolution_mode or "disabled_by_request")
     analyzer_source = "disabled"
@@ -1081,7 +1117,7 @@ def _resolve_trader_rl_training_basic_params(
         "window_size": int(window_size),
         "min_rows_required": _safe_int(meta.get("min_rows_required"), max(int(window_size) + 2, 30)),
         "eval_episodes": _safe_int(meta.get("eval_episodes"), 15),
-        "initial_balance": _safe_float_with_default(meta.get("initial_balance"), 100000.0),
+        "initial_balance": _safe_float_with_default(meta.get("initial_balance"), 200000.0),
         "device": str(meta.get("device") or "cpu"),
     }
 
@@ -1309,7 +1345,7 @@ def _build_vector_env_consistency_metadata(
     *,
     env_family: str,
     action_space_family: str,
-) -> dict[str, Any]:
+) -> VectorEnvConsistencyMetadata:
     return {
         "observation_contract_check_passed": True,
         "action_space_contract_check_passed": True,
@@ -1352,9 +1388,9 @@ def _build_warm_start_metadata(
     *,
     disabled_reason: str,
     obs_builder_id: str | None = None,
-) -> dict[str, Any]:
+) -> WarmStartMetadata:
     """构建 warm_start 兼容留痕字段；不参与 incumbent 选择或模型加载。"""
-    payload: dict[str, Any] = {
+    payload: WarmStartMetadata = {
         "enabled": False,
         "source": "none",
         "disabled_reason": str(disabled_reason),
@@ -2184,7 +2220,7 @@ def _build_serving_model_snapshots_metadata(
     status: str,
     reason: str,
     trader_type: str,
-) -> dict[str, Any]:
+) -> ServingModelSnapshotsMetadata:
     """构建 serving 模型快照同步留痕；不触发同步动作或 registry 写入。"""
     return {
         "status": str(status),
@@ -2197,7 +2233,7 @@ def _apply_serving_model_snapshots_metadata(
     *,
     manifest_metadata: dict[str, Any],
     runtime_metadata: dict[str, Any],
-    snapshot_sync_result: dict[str, Any] | None,
+    snapshot_sync_result: ServingModelSnapshotsMetadata | dict[str, Any] | None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if isinstance(snapshot_sync_result, dict) and snapshot_sync_result:
         manifest_metadata["serving_model_snapshots"] = dict(snapshot_sync_result)

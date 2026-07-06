@@ -184,7 +184,15 @@ def test_formal_trading_offline_execution_diagnostics_reads_plan_facts(tmp_path:
                 {"date": "2026-07-02", "portfolio_value": 100000.0, "cash": 100000.0, "positions": {}},
                 {"date": "2026-07-03", "portfolio_value": 100500.0, "cash": 99000.0, "positions": {"000001.SZ": 100.0}},
             ],
-            "trade_history": [{"execution_time": "2026-07-03T09:30:00"}],
+            "trade_history": [
+                {
+                    "execution_time": "2026-07-03T09:30:00",
+                    "action": "buy",
+                    "executed_quantity": 100.0,
+                    "executed_price": 10.0,
+                    "fees": 1.0,
+                }
+            ],
             "order_history": [
                 {
                     "status": "FILLED",
@@ -201,7 +209,8 @@ def test_formal_trading_offline_execution_diagnostics_reads_plan_facts(tmp_path:
 
     assert diag["orders"]["filled"] == 1
     assert diag["cash_utilization"]["avg_cash_ratio"] is not None
-    assert diag["signals_window"]["days_with_signals"] == 2
+    assert diag["signals_window"]["days_with_any_signal"] == 2
+    assert diag["cost"]["buy_trades"] == 1
     assert diag["backtest_validity"]["manual_review_required"] is False
 
 
@@ -266,4 +275,6 @@ def test_formal_trading_account_snapshot_rebuilds_from_same_execution_fact(
     assert account_config["risk_inputs"]["current_portfolio_value"] > 100000.0
     snapshot = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
     assert snapshot["status"] == "ok"
-    assert snapshot["positions"]["000001.SZ"]["owner_trader"] == "stable"
+    assert snapshot["positions"]["000001.SZ"]["shares"] == 100.0
+    seat_ledger = json.loads((accounting_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
+    assert seat_ledger["seats"]["stable"]["positions"]["000001.SZ"]["shares_total"] == 100.0

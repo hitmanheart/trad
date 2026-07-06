@@ -6,8 +6,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from zinfra.utils.run_receipts import RunReceiptPayload, RunReceiptWriter
 
 
 def initialize_training_run_context(
@@ -40,8 +43,8 @@ def initialize_training_run_context(
     enable_market_env_raw_breadth_effective: bool,
     vector_env_config: dict[str, Any],
     build_training_runtime_progress_helpers_fn: Any,
-    best_effort_write_run_receipt_fn: Any,
-    build_run_receipt_start_payload_fn: Any,
+    best_effort_write_run_receipt_fn: RunReceiptWriter,
+    build_run_receipt_start_payload_fn: Callable[..., RunReceiptPayload],
     build_initial_progress_payload_fn: Any,
 ) -> dict[str, Any]:
     progress_dir = runtime_dir / "tmp" / "rl_training_progress"

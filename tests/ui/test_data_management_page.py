@@ -1,5 +1,7 @@
 """
-Data management page test module
+文件路径：tests/ui/test_data_management_page.py
+文件名：test_data_management_page.py
+文件职责：验证数据管理页面的初始化、下载动作、异常处理与基础生命周期契约。
 """
 
 from unittest.mock import MagicMock, patch
@@ -514,10 +516,11 @@ def test_data_management_page_resource_cleanup():
         page = DataManagementPage()
 
         # Test that page can be created and destroyed without issues
+        assert isinstance(page, DataManagementPage)
+        assert page.data_adapter is None
+        assert page.metadata == {}
+        assert mock_st.session_state == {}
         del page
-
-        # Verify no resource leaks
-        assert True  # If we reach here, cleanup was successful
 
 
 def test_data_management_page_edge_cases():
@@ -581,8 +584,11 @@ def test_data_management_page_memory_usage():
             page = DataManagementPage()
             pages.append(page)
 
-        # Clean up
-        del pages
+        assert len(pages) == 10
+        assert all(isinstance(page, DataManagementPage) for page in pages)
+        assert all(page.data_adapter is None for page in pages)
+        assert len({id(page) for page in pages}) == len(pages)
 
-        # If we reach here, memory usage is acceptable
-        assert True
+        # Clean up
+        del page
+        del pages

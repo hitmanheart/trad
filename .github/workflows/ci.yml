@@ -10,14 +10,28 @@ on:
 jobs:
   quality-gates:
     runs-on: ubuntu-latest
+    env:
+      CI_COMPOSE: docker compose -p trad-ci-test -f docker-compose.test.yml
+      CI_APP_SERVICE: app-test
     steps:
       - uses: actions/checkout@v4
+
+      - name: Initialize CI timing summary
+        run: |
+          {
+            echo "## CI Step Timing"
+            echo
+            echo "| Step | Duration sec | Status |"
+            echo "| --- | ---: | ---: |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # P0: 释放 GitHub Runner 磁盘空间，避免 actions-runner 写诊断日志时因磁盘满而崩溃
       # 说明：本项目的 docker build + pytest/cov + mutmut 容易占满 runner 磁盘。
       - name: Free disk space (runner)
         run: |
-          set -eux
+          . tools/checks/ci_step_timer.sh
+          ci_timed "Free disk space" bash <<'BASH'
+          set -euo pipefail
           df -h || true
           # 移除常见大体积预装组件（与本项目无关）
           sudo rm -rf /usr/share/dotnet || true
@@ -28,54 +42,90 @@ jobs:
           docker system prune -af --volumes || true
           docker builder prune -af || true
           df -h || true
+          BASH
 
       - name: Build & start services
         run: |
-          docker compose build
-          docker compose up -d --no-build
+          . tools/checks/ci_step_timer.sh
+          ci_timed "Build and start services" bash <<'BASH'
+          set -euo pipefail
+          $CI_COMPOSE build "$CI_APP_SERVICE"
+          $CI_COMPOSE up -d --no-build "$CI_APP_SERVICE"
+          BASH
         env:
           PYTHONDONTWRITEBYTECODE: 1
 
       - name: Entrypoint syntax check (no pyc artifacts)
         run: |
-          docker compose exec -T app sh -lc \
+          . tools/checks/ci_step_timer.sh
+          ci_timed "Entrypoint syntax check" bash <<'BASH'
+          set -euo pipefail
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc \
             "python tools/checks/no_pyc_syntax_gate.py app.py web_ui.py bootstrap_app_services.py zapi/main.py"
+          BASH
 
       - name: Lint (ruff) - Full Syntax Check
         run: |
-          docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."
+          . tools/checks/ci_step_timer.sh
+          ci_timed "Lint ruff" bash <<'BASH'
+          set -euo pipefail
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "ruff check --select E,F,B,I,UP ."
+          BASH
 
       # Migration gate: mypy.ini currently keeps ignore_errors=True while the repo is being typed.
       # This step verifies the declared strict island, not full-repo strict type safety.
       - name: Type check (mypy migration gate)
         run: |
-          docker compose exec -T app sh -lc "cd /app && mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py"
+          . tools/checks/ci_step_timer.sh
+          ci_timed "Mypy migration gate" bash <<'BASH'
+          set -euo pipefail
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "cd /app && mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py"
+          BASH
 
       - name: Type check (mypy production true-strict island)
         run: |
-          docker compose exec -T app sh -lc "cd /app && $(python tools/checks/quality_governance_gate.py --mypy-production-strict-command)"
+          . tools/checks/ci_step_timer.sh
+          ci_timed "Mypy production true-strict island" bash <<'BASH'
+          set -euo pipefail
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "cd /app && $(python tools/checks/quality_governance_gate.py --mypy-production-strict-command)"
+          BASH
 
       - name: Contract Tests
         run: |
-          docker compose exec -T app sh -lc \
+          . tools/checks/ci_step_timer.sh
+          ci_timed "Contract tests" bash <<'BASH'
+          set -euo pipefail
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc \
             "pytest tests/contracts/ -q --tb=short"
+          BASH
 
       - name: E2E Tests
         run: |
-          docker compose exec -T app sh -lc "pytest tests/e2e/ -q --tb=short"
+          . tools/checks/ci_step_timer.sh
+          ci_timed "E2E tests" bash <<'BASH'
+          set -euo pipefail
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "pytest tests/e2e/ -q --tb=short"
+          BASH
 
       - name: Unit & Coverage Tests (pytest)
         run: |
-          docker compose exec -T app sh -lc \
+          . tools/checks/ci_step_timer.sh
+          ci_timed "Unit and coverage tests" bash <<'BASH'
+          set -euo pipefail
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc \
             "mkdir -p reports/coverage && \
             COVERAGE_FILE=reports/coverage/.coverage \
             pytest -q --cov=. --cov-branch \
             --cov-report=xml:reports/coverage/coverage.xml \
             --cov-report=term-missing"
+          BASH
 
       - name: Enforce coverage thresholds
         run: |
-          docker compose exec -T app sh -lc 'python - <<"PY"
+          . tools/checks/ci_step_timer.sh
+          ci_timed "Enforce coverage thresholds" bash <<'BASH'
+          set -euo pipefail
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc 'python - <<"PY"
           import xml.etree.ElementTree as ET
           import json
           from pathlib import Path
@@ -107,17 +157,25 @@ jobs:
           assert line >= base_line - 1e-9, f"Line coverage {line:.2%} < baseline {base_line:.2%}"
           assert branch >= base_branch - 1e-9, f"Branch coverage {branch:.2%} < baseline {base_branch:.2%}"
           PY'
+          BASH
 
       - name: Import architecture contracts
         run: |
-          docker compose exec -T app sh -lc "lint-imports --config pyproject.toml"
+          . tools/checks/ci_step_timer.sh
+          ci_timed "Import architecture contracts" bash <<'BASH'
+          set -euo pipefail
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "lint-imports --config pyproject.toml"
+          BASH
 
       # P2: 测试后主动回收 docker 空间，降低后续 job/step 在同一 runner 上爆盘的概率
       - name: Cleanup docker (runner)
         if: always()
         run: |
-          set -eux
-          docker compose down -v --remove-orphans || true
+          . tools/checks/ci_step_timer.sh
+          ci_timed "Cleanup docker" bash <<'BASH'
+          set -euo pipefail
+          $CI_COMPOSE down -v --remove-orphans || true
           docker system prune -af --volumes || true
           docker builder prune -af || true
           df -h || true
+          BASH

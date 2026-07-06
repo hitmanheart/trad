@@ -12,7 +12,7 @@ from typing import Any, SupportsFloat, SupportsIndex
 
 import pandas as pd
 
-from zservices.trading.trading_plan_generation_shared import (
+from zui.services.trading_plan_read_model import (
     FORMAL_BASELINE_PLAN_FILE,
     FORMAL_FINAL_PLAN_FILE,
     describe_workflow_plan_file,
@@ -176,7 +176,7 @@ def _resolve_next_trading_day_for_display(as_of_date: str) -> str:
         return ""
 
     try:
-        from zservices.trading.calendar_service import get_calendar_service
+        from zui.services.trading_plan_operations import get_calendar_service
 
         current = date.fromisoformat(day)
         trading_days = get_calendar_service().get_trading_dates(
@@ -218,7 +218,7 @@ def _resolve_today_workflow_plan_source_dir(
 
 def _resolve_data_update_history_dir_for_ui() -> Path:
     try:
-        from zservices.jobs.data_update_scheduler.defaults import resolve_history_dir
+        from zui.services.trading_plan_operations import resolve_history_dir
 
         history_dir = Path(str(resolve_history_dir())).expanduser()
         if not history_dir.is_absolute():

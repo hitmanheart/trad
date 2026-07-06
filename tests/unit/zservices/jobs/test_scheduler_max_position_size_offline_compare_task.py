@@ -26,7 +26,7 @@ def test_scheduler_max_position_size_offline_compare_task_writes_metadata(monkey
         assert kwargs["window_end"] == "2026-03-06"
         assert kwargs["position_sizes"] == ["0.10", "0.15", "0.20", "0.25", "0.30"]
         assert kwargs["account_snapshot_root"] == "runtime_data/accounting"
-        assert kwargs["research_initial_cash"] == 100000.0
+        assert kwargs["research_initial_cash"] == 200000.0
         assert kwargs["skip_plan_generation"] is True
         assert kwargs["plan_generation_workers"] == 3
         return {
@@ -47,7 +47,7 @@ def test_scheduler_max_position_size_offline_compare_task_writes_metadata(monkey
             "eval_horizon_trading_days": 60,
             "position_sizes": ["0.10", "0.15", "0.20", "0.25", "0.30"],
             "account_snapshot_root": "runtime_data/accounting",
-            "research_initial_cash": 100000.0,
+            "research_initial_cash": 200000.0,
             "skip_plan_generation": True,
             "plan_generation_workers": 3,
         },

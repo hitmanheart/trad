@@ -39,7 +39,7 @@ def main() -> int:
     parser.add_argument("--start-date", required=True, help="YYYY-MM-DD")
     parser.add_argument("--end-date", required=True, help="YYYY-MM-DD")
     parser.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
-    parser.add_argument("--initial-cash", type=float, default=100000.0)
+    parser.add_argument("--initial-cash", type=float, default=200000.0)
     parser.add_argument("--output-root", default="temp/research_accounts")
     parser.add_argument("--tag", default="research_2024")
     args = parser.parse_args()

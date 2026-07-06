@@ -1,4 +1,7 @@
-"""统一训练评估器（Training Domain，去除对 zcore/zinfra 的依赖）。
+"""
+文件路径：strategies/ai_traders/unified_training_evaluator.py
+文件名：unified_training_evaluator.py
+文件职责：提供训练域统一评估入口，并保持训练域对 zcore/zinfra 的依赖隔离。
 
 约束：
 - 训练域只允许依赖 share 契约与本目录内实现；
@@ -7,6 +10,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Protocol, cast
@@ -24,11 +28,10 @@ from share.contracts.evaluation_contracts import (
 )
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
 from share.interfaces import IModelEvaluator
-from zinfra.logging import get_logger
 
 from .evaluators import evaluate_rl_enhanced, evaluate_supervised_enhanced
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS = (
     RuntimeError,
     TypeError,
@@ -131,7 +134,7 @@ class UnifiedTrainingEvaluator:
     ) -> None:
         self.config = dict(config) if isinstance(config, dict) else {}
         self.reward_config = dict(reward_config) if isinstance(reward_config, dict) else {}
-        self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
+        self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
         self.evaluation_cache: EvaluationCache = {}
 
         if reward_config:

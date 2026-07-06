@@ -1,13 +1,13 @@
 文件路径：docs/howto/trading_account_reset.md
 文件名：trading_account_reset.md
-文件职责：定义"纸面账户从头开始"的正式重置规范，指导后续新人或新 AI 在确认账本脏数据后，如何安全重置到总资产 100000、4 个 trader 当前持仓为 0，并清理受污染的计划/回放产物。
+文件职责：定义"纸面账户从头开始"的正式重置规范，指导后续新人或新 AI 在确认账本脏数据后，如何安全重置到总资产 200000、4 个 trader 当前持仓为 0，并清理受污染的计划/回放产物。
 
 # 交易重置规范流程
 
 - **结论小结**
-  - 本规范要做的事，是把纸面账户切到一个全新的起点：总资产 `100000`、当前持仓 `0`、4 个 trader 都从空仓开始重新生成正式计划。
+  - 本规范要做的事，是把纸面账户切到一个全新的起点：总资产 `200000`、当前持仓 `0`、4 个 trader 都从空仓开始重新生成正式计划。
   - 为什么要这样做：如果历史账本已经被重复成交、来源混写或脏回放污染，继续沿用旧账户只会误判"策略是否真的能赚钱"。
-  - 做完怎么判断有没有用：`account_snapshot_last.json` 显示现金约 `100000`、`positions={}`，`seat_ledger_last.json` 无旧持仓，下一次 `team current formal(trading_plan_final.json)` 正式计划在空仓背景下重新生成。
+  - 做完怎么判断有没有用：`account_snapshot_last.json` 显示现金约 `200000`、`positions={}`，`seat_ledger_last.json` 无旧持仓，下一次 `team current formal(trading_plan_final.json)` 正式计划在空仓背景下重新生成。
 
 ## 1. 适用场景
 
@@ -157,7 +157,7 @@
     - `schema_version: 1`
     - `epoch_id: trading_reset_<YYYYMMDD_HHMMSS>`
     - `reset_at: <新起点日期>`
-    - `initial_capital: 100000.0`
+    - `initial_capital: 200000.0`
   - 业务语义：
     - 从 `reset_at` 起，旧回放历史和旧出入金事件不再参与新纪元账户计算。
 
@@ -204,7 +204,7 @@
     - 证据清理是否要做、何时做，可以单独判断，不再和账户重置绑死。
 
 - **步骤 7：播种新纪元首日账户**
-  - 推荐先写一份"空仓 + 100000 现金"的种子 `paper_trading_last.json`
+  - 推荐先写一份"空仓 + 200000 现金"的种子 `paper_trading_last.json`
   - 再派生：
     - `account_snapshot_last.json`
     - `seat_ledger_last.json`
@@ -241,9 +241,9 @@
 
 - **账户验收**
   - `runtime_data/accounting/account_snapshot_last.json`
-    - `cash ≈ 100000`
+    - `cash ≈ 200000`
     - `positions = {}`
-    - `current_portfolio_value ≈ 100000`
+    - `current_portfolio_value ≈ 200000`
 - **席位验收**
   - `runtime_data/accounting/seat_ledger_last.json`
     - 4 个 trader 无旧持仓残留

@@ -1,7 +1,12 @@
-import logging
-from typing import Any
+"""
+文件路径：zcore/signal_to_order.py
+文件名：signal_to_order.py
+文件职责：将策略目标仓位信号转换为订单请求，封装基础交易批量与持仓校验规则。
+"""
 
-from zinfra.persistence.structures import OrderRequest, OrderSide, Signal
+import logging
+
+from share.contracts.trading_signal_contracts import MarketSnapshot, OrderRequest, OrderSide, Signal
 
 from .execution.i_portfolio import IPortfolio
 
@@ -26,14 +31,14 @@ class SignalConverter:
         self,
         signals: list[Signal],
         portfolio: IPortfolio,
-        latest_market_data: dict[str, dict[str, Any]],
+        latest_market_data: MarketSnapshot,
     ) -> list[OrderRequest]:
         """将信号列表转换为订单请求列表.
 
         Args:
             signals (List[Signal]): 策略生成的信号列表.
             portfolio (IPortfolio): 当前的投资组合.
-            latest_market_data (Dict[str, Dict[str, Any]]): 最新的市场数据快照.
+            latest_market_data (MarketSnapshot): 最新市场数据快照，形如 {symbol: {field: value}}.
 
         Returns:
             List[OrderRequest]: 交易订单请求列表.
@@ -129,7 +134,7 @@ class SignalConverter:
     def _get_decision_value(
         self,
         portfolio: object,
-        latest_market_data: dict[str, dict[str, Any]],
+        latest_market_data: MarketSnapshot,
     ) -> float:
         """获取用于按权重分配的决策价值:
         - 优先 portfolio.get_decision_value()
@@ -160,7 +165,7 @@ class SignalConverter:
         self,
         signal: Signal,
         portfolio: IPortfolio,
-        latest_market_data: dict[str, dict[str, Any]],
+        latest_market_data: MarketSnapshot,
         decision_value: float,
     ) -> OrderRequest | None:
         """为单个信号创建订单请求.
@@ -206,7 +211,7 @@ class SignalConverter:
     def _get_latest_price(
         self,
         symbol: str,
-        latest_market_data: dict[str, dict[str, Any]],
+        latest_market_data: MarketSnapshot,
     ) -> float | None:
         """从市场数据快照中获取标的最新价格.
         如果配置的价格字段不存在, 会尝试使用备用字段.

@@ -1,4 +1,7 @@
-"""OpportunisticTrader 轻量实现。
+"""
+文件路径：strategies/ai_traders/trader_opportunistic.py
+文件名：trader_opportunistic.py
+文件职责：实现 opportunistic 正式 trader runtime 的信号生成与学习字段输出。
 
 边界：
 - 正式 runtime 职责只认 `generate_signals(...)` / `generate_learning_fields(...)`；
@@ -7,15 +10,15 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pandas as pd
 
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
 from strategies.ai_traders.trader_runtime_contracts import TraderSignalPayload
-from zinfra.logging import get_logger
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 _OPPORTUNISTIC_POSITION_SIZE_EXCEPTIONS = (TypeError, ValueError)
 _OPPORTUNISTIC_METRICS_SNAPSHOT_EXCEPTIONS = (TypeError, ValueError)
 _OPPORTUNISTIC_METRICS_UPDATE_EXCEPTIONS = (TypeError, ValueError, AttributeError)

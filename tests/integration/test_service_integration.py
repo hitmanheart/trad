@@ -5,24 +5,28 @@ from typing import Any, cast
 
 
 def test_gap_analysis_service() -> None:
-    """Test gap analysis service"""
-    print("Gap analysis service import successful")
+    """Test gap analysis service stable import surface."""
+    from zservices.data.gap_analysis_service import GapAnalysisService, get_gap_analysis_service
 
-    assert True  # Test passed
+    assert GapAnalysisService.__name__ == "GapAnalysisService"
+    assert isinstance(get_gap_analysis_service(), GapAnalysisService)
 
 
 def test_unified_data_status_service() -> None:
-    """Test unified data status service"""
-    print("Unified data status service import successful")
+    """Test current status query service import surface."""
+    from zui.services.unified_status_query_service import get_status_query_service
 
-    assert True  # Test passed
+    service = get_status_query_service()
+    assert service is not None
+    assert service.__class__.__name__
 
 
 def test_data_service_adapter() -> None:
-    """Test data service adapter"""
-    print("Data service adapter import successful")
+    """Test current data operation service import surface."""
+    from zservices.data.data_operation_service import DataOperationService
 
-    assert True  # Test passed
+    service = DataOperationService(manager_name="integration_smoke")
+    assert service.__class__.__name__ == "DataOperationService"
 
 
 def test_service_integration() -> None:
@@ -31,17 +35,12 @@ def test_service_integration() -> None:
     from zservices.data.gap_analysis_service import GapAnalysisService
     from zservices.services.stock_basic_info_service import StockBasicInfoService
 
-    print("Core service classes imported correctly")
-
     # Test service instantiation
     stock_service = cast(Any, StockBasicInfoService)()
     gap_service = GapAnalysisService()
 
-    print("Service instantiation successful")
-    print(f"StockBasicInfoService: {type(stock_service).__name__}")
-    print(f"GapAnalysisService: {type(gap_service).__name__}")
-
-    assert True  # Test passed
+    assert type(stock_service).__name__ == "StockBasicInfoService"
+    assert type(gap_service).__name__ == "GapAnalysisService"
 
 
 def test_import_paths() -> None:
@@ -50,22 +49,14 @@ def test_import_paths() -> None:
     test_files = [
         "zservices/services/stock_basic_info_service.py",
         "zservices/data/gap_analysis_service.py",
-        "services/unified_data_status_service.py",
-        "zinfra/persistence/data_service_adapter.py",
+        "zservices/data/data_operation_service.py",
+        "zui/services/unified_status_query_service.py",
     ]
 
+    existing_paths: list[Path] = []
     for file_path in test_files:
         path = Path(file_path)
-        if path.exists():
-            content = path.read_text(encoding="utf-8")
+        assert path.exists(), f"{file_path} should be a current stable import-path file"
+        existing_paths.append(path)
 
-            # Check if there are still unfixed from zservices. imports
-            if "from zservices." in content and "from zservices.services." not in content:
-                print(f"{file_path} still has unfixed imports")
-                raise AssertionError(f"{file_path} still has unfixed imports")
-            else:
-                print(f"{file_path} import fixes are correct")
-        else:
-            print(f"Warning: {file_path} file does not exist")
-
-    assert True  # Test passed
+    assert len(existing_paths) == len(test_files)

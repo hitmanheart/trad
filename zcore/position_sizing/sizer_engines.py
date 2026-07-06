@@ -1,3 +1,9 @@
+"""
+文件路径：zcore/position_sizing/sizer_engines.py
+文件名：sizer_engines.py
+文件职责：定义仓位 sizing 引擎及订单事件适配边界，供交易计划与风控链路复用。
+"""
+
 from __future__ import annotations
 
 import importlib
@@ -5,8 +11,6 @@ from typing import Protocol, cast
 
 import numpy as np
 import pandas as pd
-
-from zinfra.persistence.structures import MarketData, Portfolio
 
 
 class OrderEventLike(Protocol):
@@ -24,6 +28,24 @@ class SignalEventLike(Protocol):
     strategy_tag: object
     symbol: object
     signal_type: object
+
+
+class MarketDataLike(Protocol):
+    data: pd.DataFrame
+    assets: list[str]
+
+    def get_history_for_symbol(
+        self,
+        symbol: str,
+        end_date: pd.Timestamp,
+        lookback_days: int,
+    ) -> pd.DataFrame | pd.Series | None: ...
+
+    def get_snapshot(self, date: pd.Timestamp) -> dict[str, dict[str, object]]: ...
+
+
+class PortfolioLike(Protocol):
+    """Position sizing only reads optional decision_value/total_value via getattr."""
 
 
 def _load_event_class(module_name: str, attr: str) -> type[object] | None:
@@ -101,9 +123,9 @@ class AbstractPositionSizer:
 
     def size_order(
         self,
-        portfolio: Portfolio,
+        portfolio: PortfolioLike,
         order_like: OrderEventLike | SignalEventLike,
-        market_data: MarketData | None,
+        market_data: MarketDataLike | None,
     ) -> OrderEventLike | None:
         raise NotImplementedError
 
@@ -157,9 +179,9 @@ class FixedPositionSizer(AbstractPositionSizer):
 
     def size_order(
         self,
-        portfolio: Portfolio,
+        portfolio: PortfolioLike,
         order_like: OrderEventLike | SignalEventLike,
-        market_data: MarketData | None,
+        market_data: MarketDataLike | None,
     ) -> OrderEventLike | None:
         order = self._coerce_to_order(order_like)
         if self.fixed_quantity <= 0:
@@ -168,8 +190,8 @@ class FixedPositionSizer(AbstractPositionSizer):
 
     def calculate_target_positions(
         self,
-        portfolio: Portfolio,
-        market_data: MarketData,
+        portfolio: PortfolioLike,
+        market_data: MarketDataLike,
         active_symbols: list[str] | None = None,
     ) -> dict[str, float]:
         # This sizer operates on individual orders, not portfolio-level targets.
@@ -194,8 +216,8 @@ class RiskParityPositionSizer(AbstractPositionSizer):
 
     def calculate_target_positions(
         self,
-        portfolio: Portfolio,
-        market_data: MarketData,
+        portfolio: PortfolioLike,
+        market_data: MarketDataLike,
         active_symbols: list[str] | None = None,
     ) -> dict[str, float]:
         if market_data is None or market_data.data.empty:
@@ -262,7 +284,7 @@ class RiskParityPositionSizer(AbstractPositionSizer):
 
     def _assets_and_date(
         self,
-        market_data: MarketData,
+        market_data: MarketDataLike,
         date: pd.Timestamp | None,
     ) -> tuple[list[str], pd.Timestamp]:
         if date is None:
@@ -273,7 +295,7 @@ class RiskParityPositionSizer(AbstractPositionSizer):
 
     def _risk_parity_weights(
         self,
-        market_data: MarketData,
+        market_data: MarketDataLike,
         date: pd.Timestamp | None = None,
     ) -> np.ndarray:
         """简化权重计算: w_i ∝ 1/vol_i; 若所有 vol 为 nan 或 0, 则均匀分配."""
@@ -294,7 +316,12 @@ class RiskParityPositionSizer(AbstractPositionSizer):
             return np.ones(n, dtype=float) / float(n) if n > 0 else np.array([], dtype=float)
         return inv / s
 
-    def _get_price(self, market_data: MarketData, symbol: str, date: pd.Timestamp) -> float | None:
+    def _get_price(
+        self,
+        market_data: MarketDataLike,
+        symbol: str,
+        date: pd.Timestamp,
+    ) -> float | None:
         snap = market_data.get_snapshot(date)
         info = snap.get(symbol)
         if not isinstance(info, dict):
@@ -305,9 +332,9 @@ class RiskParityPositionSizer(AbstractPositionSizer):
     # ---------- 对外接口 ----------
     def size_order(
         self,
-        portfolio: Portfolio,
+        portfolio: PortfolioLike,
         order_like: OrderEventLike | SignalEventLike,
-        market_data: MarketData | None,
+        market_data: MarketDataLike | None,
     ) -> OrderEventLike | None:
         order = self._coerce_to_order(order_like)
         if market_data is None:

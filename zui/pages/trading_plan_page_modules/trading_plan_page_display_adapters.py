@@ -151,7 +151,7 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
         me: dict[str, Any] = me_raw if isinstance(me_raw, dict) else {}
         if str(me.get("status") or "").strip().lower() == "success":
             try:
-                from zservices.trading.trading_policy_service import derive_policy_params
+                from zui.services.trading_plan_operations import derive_policy_params
 
                 params, _diag, _cfg = derive_policy_params(market_env_evidence=dict(me))
                 rl = str(params.risk_level)

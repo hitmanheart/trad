@@ -1,4 +1,7 @@
-"""下载业务逻辑模块
+"""
+文件路径：zui/pages/data_management_page_modules/download_business_logic.py
+文件名：download_business_logic.py
+文件职责：封装数据管理页面的数据下载业务逻辑，供 data_management_page.py 调用。
 
 此模块包含数据下载的核心业务逻辑，被 data_management_page.py 主脚本调用。
 采用纯函数设计，无类定义。
@@ -107,7 +110,7 @@ def get_index_symbols_for_download() -> list[str]:
         指数代码列表
     """
     try:
-        from zservices.data.unified_symbol_service import get_unified_symbol_service
+        from zui.services.data_management_operations import get_unified_symbol_service
 
         symbol_service = get_unified_symbol_service()
         result = symbol_service.get_index_symbols()
@@ -136,7 +139,7 @@ def execute_initial_data_download_3years(years: float = 3.0) -> None:
         years: 下载年份数（默认3年）
     """
     try:
-        from zservices.data.data_download_web_service import DataDownloadWebService
+        from zui.services.data_download_operations import DataDownloadWebService
 
         _module_logger.info("=== 开始初始数据下载（近%s年）===", years)
 
@@ -262,7 +265,7 @@ def execute_unified_data_download(data_adapter: object | None = None) -> None:
         # ✅ 强制每次都重新分析（不检查缓存）
         _module_logger.info("开始新的缺口分析...")
         with st.spinner("🔍 正在分析9种数据类型的缺口..."):
-            from zservices.data.data_operation_service import DataOperationService
+            from zui.services.data_management_operations import DataOperationService
 
             # ✅ 计算近3年日期范围（从今日往前推3年）
             end_date = datetime.now()
@@ -448,7 +451,7 @@ def _create_background_download_task(summary: dict) -> None:
         summary: 缺口分析汇总信息
     """
     try:
-        from zservices.jobs.task_queue_manager import get_task_queue_manager
+        from zui.services.data_management_operations import get_task_queue_manager
 
         # 创建任务记录
         task_manager = get_task_queue_manager()
@@ -512,7 +515,7 @@ def _start_background_download(summary: dict, analysis_results: dict) -> None:
 def _start_sync_download() -> None:
     """启动同步下载任务（阻塞式，带进度显示）"""
     try:
-        from zservices.jobs.unified_data_download_job import execute_daily_data_update
+        from zui.services.data_management_operations import execute_daily_data_update
 
         # 创建进度容器
         progress_container = st.empty()
@@ -640,7 +643,7 @@ def execute_today_data_update() -> None:
     - 如果已完成则禁用按钮
     """
     try:
-        from zservices.data.data_download_web_service import get_web_service
+        from zui.services.data_download_operations import get_web_service
 
         _module_logger.info("=== 开始当日数据更新 ===")
 
@@ -659,7 +662,7 @@ def execute_today_data_update() -> None:
             return
 
         # 检查今天是否为交易日
-        from zservices.trading.calendar_service import get_calendar_service
+        from zui.services.data_management_operations import get_calendar_service
 
         calendar = get_calendar_service()
 

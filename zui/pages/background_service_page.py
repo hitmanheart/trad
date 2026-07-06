@@ -63,7 +63,7 @@ def get_service_manager():
 
     测试会 monkeypatch 该函数来模拟 manager 不可用场景。
     """
-    from zservices.services.background_service_manager import get_service_manager as _get
+    from zui.services.background_service_operations import get_service_manager as _get
 
     return _get()
 

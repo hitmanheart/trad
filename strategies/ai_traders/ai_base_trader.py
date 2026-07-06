@@ -1,3 +1,10 @@
+"""
+文件路径：strategies/ai_traders/ai_base_trader.py
+文件名：ai_base_trader.py
+文件职责：定义 AI Trader 基础类、训练指标与可选依赖边界，供具体 trader runtime 复用。
+"""
+
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypedDict, cast
@@ -39,9 +46,8 @@ from strategies.ai_traders.trader_runtime_contracts import TraderRuntimeStatusPa
 from strategies.ai_traders.trader_runtime_support import (
     build_runtime_status_summary,
 )
-from zinfra.logging import get_logger
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 FORMAL_RL_TRAINING_ENTRYPOINT = "zservices/training/rl_training_runtime.py"
 LEGACY_TRAINING_BOUNDARY = "legacy_compatibility_only"

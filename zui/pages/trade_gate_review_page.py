@@ -1,13 +1,9 @@
 """
-This module provides the TradeGate review detail page for Streamlit Web UI.
-It is intentionally read-mostly: it renders SSOT artifacts from runtime_data and
-records a separate "ack" marker so operators can avoid forgetting manual review.
-No production behavior changes are triggered from this page.
+文件路径：zui/pages/trade_gate_review_page.py
+文件名：trade_gate_review_page.py
+文件职责：渲染 TradeGate 离线对照报告审核详情页，承接人工审核中心跳转。
 
-CN Header:
-文件路径: zui/pages/trade_gate_review_page.py
-文件名: trade_gate_review_page.py
-主要功能/职责: TradeGate 离线对照报告审核详情页(从人工审核中心跳转)。
+设计约束：只读展示 runtime_data 中的 SSOT 事实，并记录独立 ack 标记；不触发生产行为变化。
 """
 
 from __future__ import annotations
@@ -18,12 +14,12 @@ from typing import Any
 
 import streamlit as st
 
-from zservices.trading.trading_plan_generation_shared import (
+from zui.base import ZBasePage
+from zui.services.manual_review_data_service import TRADE_GATE_OFFLINE_COMPARE_LAST, acknowledge
+from zui.services.trading_plan_read_model import (
     FORMAL_BASELINE_PLAN_FILE,
     resolve_current_formal_team_plan_path,
 )
-from zui.base import ZBasePage
-from zui.services.manual_review_data_service import TRADE_GATE_OFFLINE_COMPARE_LAST, acknowledge
 
 _STATUS_LABELS: dict[str, str] = {
     "pending": "等待中",

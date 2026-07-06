@@ -1,8 +1,11 @@
-"""监督学习增强评估器
-提供监督学习模型的增强评估功能，包含详细的预测分析和交易模拟
+"""
+文件路径：strategies/ai_traders/evaluators/supervised_enhanced.py
+文件名：supervised_enhanced.py
+文件职责：提供监督学习模型增强评估能力，生成预测分析与交易模拟所需的研究侧评估结果。
 """
 
 import datetime
+import logging
 from typing import Any, Protocol, cast
 from unittest.mock import Mock
 
@@ -28,9 +31,8 @@ except ImportError:
 
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationResult
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
-from zinfra.logging import get_logger
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 SUPERVISED_ENHANCED_EVALUATION_EXCEPTIONS = (
     AttributeError,

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""简化的数据下载标签页
+"""
+文件路径：zui/pages/data_management_page_modules/simplified_download_tab.py
+文件名：simplified_download_tab.py
+文件职责：渲染 Web UI 简化数据下载标签页，并对接统一数据下载服务。
 
 基于新的统一数据下载服务，提供简洁高效的下载管理界面。
 
@@ -17,7 +20,7 @@ from typing import Any, TypedDict
 import streamlit as st
 
 from zinfra.logging import get_logger
-from zservices.data.data_download_web_service import DataDownloadWebService, get_web_service
+from zui.services.data_download_operations import DataDownloadWebService, get_web_service
 
 try:
     from config.data_download_config import (
@@ -253,7 +256,7 @@ def _read_initial_download_receipt() -> dict[str, Any] | None:
     if not rid:
         return None
     try:
-        from zservices.jobs.data_update_scheduler.task_request_inbox import (
+        from zui.services.data_management_operations import (
             try_read_task_request_receipt,
         )
 
@@ -395,7 +398,7 @@ def _render_initial_download_progress_and_completion(web_service: DataDownloadWe
         rid = str(st.session_state.get("initial_download_request_id") or "").strip()
         if rid:
             try:
-                from zservices.jobs.data_update_scheduler.task_request_inbox import (
+                from zui.services.data_management_operations import (
                     try_read_task_request_receipt,
                 )
 
@@ -505,7 +508,7 @@ def _render_initial_download_submit_controls(
         help=button_help,
     ):
         try:
-            from zservices.jobs.data_update_scheduler.task_request_inbox import submit_task_request
+            from zui.services.data_management_operations import submit_task_request
 
             payload: dict = {"download_mode": "initial_download", "years": float(years)}
             if selected_type_values is not None:
@@ -609,7 +612,7 @@ def render_simplified_download_tab() -> None:
                 key="manual_daily_update",
             ):
                 with st.spinner("正在提交当日更新请求（后台）..."):
-                    from zservices.jobs.data_update_scheduler.task_request_inbox import submit_task_request
+                    from zui.services.data_management_operations import submit_task_request
 
                     req = submit_task_request(
                         request_type="data_download",

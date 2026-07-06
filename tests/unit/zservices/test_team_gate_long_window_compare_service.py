@@ -63,6 +63,21 @@ def test_team_gate_long_window_compare_service_no_longer_imports_moe_weekly_comp
     assert "stock_selection_moe_weekly_compare_service" not in src
 
 
+def test_team_gate_long_window_compare_service_extracts_universe_from_stock_pool_dataframe() -> None:
+    import pandas as pd
+
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    stock_pool = pd.DataFrame(
+        {
+            "ts_code": ["000001.SZ", "000002.SZ", "000001.SZ", ""],
+            "symbol": ["000001", "000002", "000001", "000003"],
+        }
+    )
+
+    assert m._symbols_from_stock_pool(stock_pool) == ["000001.SZ", "000002.SZ"]
+
+
 def test_team_gate_long_window_compare_service_replay_writes_snapshots_without_moe_service(tmp_path, monkeypatch) -> None:
     from zservices.trading import team_gate_long_window_compare_service as m
 

@@ -17,26 +17,24 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from zservices.preflight.readout.index_service import (
-    describe_cloud_review_scene,
-    get_cloud_review_scene_catalog,
-    humanize_cloud_review_scene,
-    resolve_cloud_review_producer_task_type,
-)
-from zservices.review.cloud_review_auto_service import (
-    run_cloud_review_auto,
-    test_cloud_review_provider_connection,
-)
-from zservices.review.cloud_review_provider_config_service import (
+from zui.base import ZBasePage
+from zui.services.cloud_review_operations import (
     CONFIG_PATH,
     build_cloud_review_provider_config_summary,
     create_cloud_review_provider_profile,
     delete_cloud_review_provider_profile,
     load_cloud_review_provider_config,
+    run_cloud_review_auto,
     save_cloud_review_provider_config,
     set_active_cloud_review_provider_profile,
+    test_cloud_review_provider_connection,
 )
-from zui.base import ZBasePage
+from zui.services.cloud_review_read_model import (
+    describe_cloud_review_scene,
+    get_cloud_review_scene_catalog,
+    humanize_cloud_review_scene,
+    resolve_cloud_review_producer_task_type,
+)
 
 CLOUD_REVIEW_UI_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,

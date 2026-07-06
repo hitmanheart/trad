@@ -1,7 +1,7 @@
 """
-文件路径: zui/pages/promotion_review_page.py
-文件名: promotion_review_page.py
-主要功能/职责: TradingPlan 晋升/切换证据审核详情页（从人工审核中心跳转）。
+文件路径：zui/pages/promotion_review_page.py
+文件名：promotion_review_page.py
+文件职责：渲染 TradingPlan 晋升/切换证据审核详情页，承接人工审核中心跳转。
 
 约束：
 - 本页只读展示 runtime_data 落盘事实（SSOT），并记录人工审核确认(ack)；
@@ -17,23 +17,21 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from zservices.governance.manual_review_item_ids import (
-    paper_auto_evolution_item_id,
-    promotion_evidence_item_id,
-    stock_selector_auto_promotion_item_id,
-)
-from zservices.preflight.readout.index_service import describe_cloud_review_scene
-from zservices.trading.promotion_evidence_service import (
-    OUT_LAST,
-    describe_execution_sanity_scope_caption,
-    humanize_rejection_reason_category,
-)
 from zui.base import ZBasePage
+from zui.services.cloud_review_read_model import describe_cloud_review_scene
 from zui.services.manual_review_data_service import (
     acknowledge,
     format_ack_status_caption,
     get_ack_info,
     is_acknowledged,
+    paper_auto_evolution_item_id,
+    promotion_evidence_item_id,
+    stock_selector_auto_promotion_item_id,
+)
+from zui.services.promotion_review_read_model import (
+    OUT_LAST,
+    describe_execution_sanity_scope_caption,
+    humanize_rejection_reason_category,
 )
 
 PAPER_AUTO_EVOLUTION_LAST = Path("runtime_data/paper_active/paper_auto_evolution_last.json")

@@ -37,6 +37,590 @@ def _try_float(x: object) -> float | None:
         return None
 
 
+def _as_list(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
+def shrink_candidate_pool_exclusions(v: object) -> dict[str, Any] | None:
+    """Reduce candidate_pool_exclusions to a small facts-only payload for reports."""
+    if not isinstance(v, dict) or not v:
+        return None
+    out: dict[str, Any] = {}
+    for k in ("count", "preview", "reason"):
+        if k in v:
+            out[k] = v.get(k)
+
+    auto = v.get("auto_exclusions")
+    if isinstance(auto, dict) and auto:
+        auto_out: dict[str, Any] = {}
+        for k in ("count", "preview"):
+            if k in auto:
+                auto_out[k] = auto.get(k)
+        diag = auto.get("diagnostics")
+        if isinstance(diag, dict) and diag:
+            d2: dict[str, Any] = {}
+            for k in ("status", "reason", "excluded_total", "kept", "universe_size"):
+                if k in diag:
+                    d2[k] = diag.get(k)
+            by_reason = diag.get("excluded_by_reason")
+            if isinstance(by_reason, dict) and by_reason:
+                d2["excluded_by_reason"] = dict(by_reason)
+            if d2:
+                auto_out["diagnostics"] = d2
+        if auto_out:
+            out["auto_exclusions"] = auto_out
+
+    return out if out else None
+
+
+def shrink_executable_orders(v: object) -> dict[str, Any] | None:
+    """Reduce executable_orders diagnostics to a compact facts-only payload."""
+    if not isinstance(v, dict) or not v:
+        return None
+    out: dict[str, Any] = {}
+    summ = v.get("summary")
+    if isinstance(summ, dict) and summ:
+        out["summary"] = dict(summ)
+    for k in (
+        "missing_price_count",
+        "transaction_cost_rate",
+        "cash_before",
+        "cash_after",
+        "decision_value",
+        "buy_order_count",
+        "sell_order_count",
+        "buy_value_total",
+        "sell_value_total",
+        "transaction_cost_estimate_total",
+        "h3_formal_apply_contract_order_count",
+    ):
+        if k in v:
+            out[k] = v.get(k)
+    return out if out else None
+
+
+def shrink_position_sizing_preview(v: object) -> dict[str, Any] | None:
+    """Reduce position_sizing_preview diagnostics to a compact facts-only payload."""
+    if not isinstance(v, dict) or not v:
+        return None
+    out: dict[str, Any] = {}
+    for k in (
+        "status",
+        "reason",
+        "as_of_date",
+        "lookback_days",
+        "min_return_obs",
+        "symbol_count",
+        "start_date",
+        "end_date",
+        "missing_count",
+        "insufficient_count",
+        "covered_count",
+    ):
+        if k in v:
+            out[k] = v.get(k)
+    annualization = v.get("annualization")
+    if isinstance(annualization, dict) and annualization:
+        ann_out: dict[str, Any] = {}
+        for k in ("status", "count", "source", "fallback_trading_days_per_year", "reason"):
+            if k in annualization:
+                ann_out[k] = annualization.get(k)
+        if ann_out:
+            out["annualization"] = ann_out
+    return out if out else None
+
+
+def shrink_trade_gate_fact(v: object) -> dict[str, Any] | None:
+    """Reduce trade_gate facts to a compact replayable payload."""
+    if not isinstance(v, dict) or not v:
+        return None
+    out: dict[str, Any] = {}
+    for k in ("trade_enabled", "decision", "reason", "gate_version_id"):
+        if k in v:
+            out[k] = v.get(k)
+    evidence = v.get("evidence")
+    if isinstance(evidence, dict) and evidence:
+        ev_out: dict[str, Any] = {}
+        for k in ("as_of_date", "trader_type", "selected_count", "trace_id", "workflow_id"):
+            if k in evidence:
+                ev_out[k] = evidence.get(k)
+        recommendation = evidence.get("recommendation")
+        if isinstance(recommendation, dict) and recommendation:
+            ev_out["recommendation"] = dict(recommendation)
+        if ev_out:
+            out["evidence"] = ev_out
+    return out if out else None
+
+
+def humanize_explicit_sell_execution_reason(
+    *,
+    reason_code: str | None,
+    missing_sell_order_count: int,
+    explicit_sell_bypass_count: int,
+) -> str | None:
+    code = str(reason_code or "").strip().lower()
+    missing = int(max(0, int(missing_sell_order_count or 0)))
+    bypass = int(max(0, int(explicit_sell_bypass_count or 0)))
+    if missing <= 0:
+        if code == "sell_only":
+            return "显式卖出已真正落成卖单"
+        if code == "buy_and_sell":
+            return "当天同时生成了买卖单，显式卖出已进入执行"
+        return None
+    if code == "no_orders_missing_price":
+        return "缺少价格，今天无法生成卖单"
+    if code == "no_orders_no_cash":
+        return "执行快照未形成可卖单，请优先检查持仓/价格口径"
+    if code == "no_orders" and bypass <= 0:
+        return "当前仍按日内分批推进，今天可能因 A 股一手凑整未落单"
+    if code == "no_orders":
+        return "执行层今天没有形成卖单，请继续检查订单转换摘要"
+    if code == "buy_only":
+        return "当天只生成了买单，显式卖出尚未真正落地"
+    return f"执行摘要={code}" if code else None
+
+
+def humanize_reduce_execution_reason(
+    *,
+    reason_code: str | None,
+    missing_reduce_order_count: int,
+) -> str | None:
+    code = str(reason_code or "").strip().lower()
+    missing = int(max(0, int(missing_reduce_order_count or 0)))
+    if missing <= 0:
+        if code == "sell_only":
+            return "减仓信号已真正落成卖单"
+        if code == "buy_and_sell":
+            return "当天同时生成了买卖单，减仓已进入执行"
+        return None
+    if code == "no_orders_missing_price":
+        return "缺少价格，今天无法生成减仓卖单"
+    if code == "no_orders_no_cash":
+        return "执行快照未形成可卖单，请优先检查持仓/价格口径"
+    if code == "no_orders":
+        return "当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
+    if code == "buy_only":
+        return "当天只生成了买单，减仓尚未真正落地"
+    return f"执行摘要={code}" if code else None
+
+
+def build_reduce_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Extract a compact reduce execution summary from a plan artifact."""
+    obj = payload if isinstance(payload, dict) else {}
+    signals = _as_list(obj.get("signals"))
+    plan = _as_dict(obj.get("trading_plan"))
+    orders = _as_list(plan.get("orders"))
+    diagnostics = _as_dict(obj.get("diagnostics"))
+    exec_diag = _as_dict(diagnostics.get("executable_orders"))
+    exec_summary = _as_dict(exec_diag.get("summary"))
+    sched = _as_dict(exec_diag.get("rebalance_scheduler"))
+    sched_per_symbol = _as_dict(sched.get("per_symbol"))
+
+    reduce_signals = [
+        row
+        for row in signals
+        if isinstance(row, dict) and str(row.get("signal_action") or "").strip().lower() == "reduce"
+    ]
+    if not reduce_signals:
+        return None
+
+    reduce_signal_symbols = []
+    owner_preview = []
+    target_positions_preview: list[dict[str, Any]] = []
+    for row in reduce_signals:
+        sym = str(row.get("symbol") or "").strip()
+        owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
+        target_position = None
+        target_position_raw = row.get("local_intended_target_position_before_position_sizing")
+        if target_position_raw is not None:
+            target_position = _try_float(target_position_raw)
+        if sym:
+            reduce_signal_symbols.append(sym)
+            _ = _as_dict(sched_per_symbol.get(sym))
+            if target_position is not None:
+                target_positions_preview.append({"symbol": str(sym), "target_position": float(target_position)})
+        if owner:
+            owner_preview.append(owner)
+
+    sell_order_rows = [
+        row for row in orders if isinstance(row, dict) and str(row.get("action") or "").strip().lower() == "sell"
+    ]
+    sell_order_symbols = [
+        str(row.get("symbol") or "").strip() for row in sell_order_rows if str(row.get("symbol") or "").strip()
+    ]
+    reduce_signal_count = int(len(reduce_signal_symbols))
+    reduce_order_count = int(sum(1 for sym in reduce_signal_symbols if sym in sell_order_symbols))
+    missing_reduce_order_count = int(max(0, reduce_signal_count - reduce_order_count))
+    execution_reason_code = str(exec_summary.get("reason_code") or "").strip() or None
+    execution_reason_human = humanize_reduce_execution_reason(
+        reason_code=execution_reason_code,
+        missing_reduce_order_count=missing_reduce_order_count,
+    )
+
+    return {
+        "facts_only": True,
+        "reduce_signal_count": reduce_signal_count,
+        "reduce_signal_symbols_preview": list(dict.fromkeys([x for x in reduce_signal_symbols if x]))[:5],
+        "reduce_order_count": reduce_order_count,
+        "reduce_order_symbols_preview": list(
+            dict.fromkeys([x for x in sell_order_symbols if x in reduce_signal_symbols])
+        )[:5],
+        "owner_traders_preview": list(dict.fromkeys([x for x in owner_preview if x]))[:5],
+        "target_positions_preview": list(target_positions_preview)[:5],
+        "missing_reduce_order_count": missing_reduce_order_count,
+        "execution_reason_code": execution_reason_code,
+        "execution_reason_human": execution_reason_human,
+    }
+
+
+def build_explicit_sell_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Extract a compact explicit-sell execution summary from a plan artifact."""
+    obj = payload if isinstance(payload, dict) else {}
+    signals = _as_list(obj.get("signals"))
+    plan = _as_dict(obj.get("trading_plan"))
+    orders = _as_list(plan.get("orders"))
+    diagnostics = _as_dict(obj.get("diagnostics"))
+    exec_diag = _as_dict(diagnostics.get("executable_orders"))
+    exec_summary = _as_dict(exec_diag.get("summary"))
+    sched = _as_dict(exec_diag.get("rebalance_scheduler"))
+    sched_per_symbol = _as_dict(sched.get("per_symbol"))
+
+    sell_signals = [
+        row for row in signals if isinstance(row, dict) and str(row.get("signal_action") or "").strip().lower() == "sell"
+    ]
+    if not sell_signals:
+        return None
+
+    sell_signal_symbols = []
+    owner_preview = []
+    explicit_sell_bypass_count = 0
+    for row in sell_signals:
+        sym = str(row.get("symbol") or "").strip()
+        owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
+        if sym:
+            sell_signal_symbols.append(sym)
+            sched_row = _as_dict(sched_per_symbol.get(sym))
+            if str(sched_row.get("local_urgency_source") or "").strip() == "explicit_sell_bypass":
+                explicit_sell_bypass_count += 1
+        if owner:
+            owner_preview.append(owner)
+
+    sell_order_rows = [
+        row for row in orders if isinstance(row, dict) and str(row.get("action") or "").strip().lower() == "sell"
+    ]
+    sell_order_symbols = [
+        str(row.get("symbol") or "").strip() for row in sell_order_rows if str(row.get("symbol") or "").strip()
+    ]
+    sell_signal_count = int(len(sell_signal_symbols))
+    matched_sell_order_symbols = [sym for sym in sell_order_symbols if sym in sell_signal_symbols]
+    sell_order_count = int(len(matched_sell_order_symbols))
+    missing_sell_order_count = int(max(0, sell_signal_count - sell_order_count))
+    execution_reason_code = str(exec_summary.get("reason_code") or "").strip() or None
+    execution_reason_human = humanize_explicit_sell_execution_reason(
+        reason_code=execution_reason_code,
+        missing_sell_order_count=missing_sell_order_count,
+        explicit_sell_bypass_count=int(explicit_sell_bypass_count),
+    )
+
+    return {
+        "facts_only": True,
+        "sell_signal_count": sell_signal_count,
+        "sell_signal_symbols_preview": list(dict.fromkeys([x for x in sell_signal_symbols if x]))[:5],
+        "sell_order_count": sell_order_count,
+        "sell_order_symbols_preview": list(dict.fromkeys([x for x in matched_sell_order_symbols if x]))[:5],
+        "owner_traders_preview": list(dict.fromkeys([x for x in owner_preview if x]))[:5],
+        "missing_sell_order_count": missing_sell_order_count,
+        "explicit_sell_bypass_count": int(explicit_sell_bypass_count),
+        "execution_reason_code": execution_reason_code,
+        "execution_reason_human": execution_reason_human,
+    }
+
+
+def build_h3_order_attribution_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    obj = payload if isinstance(payload, dict) else {}
+    signals = _as_list(obj.get("signals"))
+    plan = _as_dict(obj.get("trading_plan"))
+    orders = _as_list(plan.get("orders"))
+    if not signals and not orders:
+        return None
+
+    h3_signal_by_symbol: dict[str, dict[str, Any]] = {}
+    for row in signals:
+        if not isinstance(row, dict):
+            continue
+        contract = row.get("h3_formal_apply_contract")
+        if not isinstance(contract, dict) or not contract:
+            continue
+        sym = str(row.get("symbol") or "").strip()
+        if sym:
+            h3_signal_by_symbol[sym] = contract
+
+    attributed_orders: list[dict[str, Any]] = []
+    for row in orders:
+        if not isinstance(row, dict):
+            continue
+        sym = str(row.get("symbol") or "").strip()
+        if not sym:
+            continue
+        order_contract = row.get("h3_formal_apply_contract")
+        signal_contract = h3_signal_by_symbol.get(sym)
+        if not isinstance(order_contract, dict) and not isinstance(signal_contract, dict):
+            continue
+        contract = order_contract if isinstance(order_contract, dict) else signal_contract
+        contract_dict = _as_dict(contract)
+        attributed_orders.append(
+            {
+                "symbol": sym,
+                "action": str(row.get("action") or row.get("action_type") or ""),
+                "contract_status": str(contract_dict.get("status") or ""),
+                "contract_mode": str(contract_dict.get("mode") or ""),
+                "contract_owner": str(contract_dict.get("owner") or ""),
+            }
+        )
+
+    if not h3_signal_by_symbol and not attributed_orders:
+        return None
+    return {
+        "facts_only": True,
+        "h3_signal_contract_count": int(len(h3_signal_by_symbol)),
+        "h3_order_attributed_count": int(len(attributed_orders)),
+        "h3_order_attributed_symbols_preview": [
+            str(row.get("symbol") or "") for row in attributed_orders[:5] if str(row.get("symbol") or "")
+        ],
+        "h3_order_attribution_preview": list(attributed_orders[:5]),
+        "source": "orders_with_h3_contract_or_order_symbol_matches_h3_signal_contract",
+    }
+
+
+def shrink_team_seat_budget(v: object) -> dict[str, Any] | None:
+    """Reduce team_seat_budget diagnostics to a compact report summary."""
+    if not isinstance(v, dict) or not v:
+        return None
+
+    seats = _as_dict(v.get("seats"))
+    global_budget = _as_dict(v.get("global_budget"))
+    perf = _as_dict(v.get("performance_evidence"))
+    perf_by_trader = _as_dict(perf.get("by_trader"))
+    evidence_source_summary = _as_dict(v.get("evidence_source_summary"))
+    change_reason_summary = _as_dict(v.get("change_reason_summary"))
+
+    active_seats: list[str] = []
+    limited_seats: list[str] = []
+    frozen_seats: list[str] = []
+    constraint_counts: dict[str, int] = {}
+    perf_ready_seats: list[str] = []
+    perf_horizon_union: list[int] = []
+    positive_delta_20_count = 0
+    positive_delta_60_count = 0
+    for seat_id, row in seats.items():
+        if not isinstance(row, dict):
+            continue
+        seat_name = str(seat_id)
+        status = str(row.get("status") or "")
+        if status == "active":
+            active_seats.append(seat_name)
+        elif status == "frozen":
+            frozen_seats.append(seat_name)
+        else:
+            limited_seats.append(seat_name)
+        for reason in _as_list(row.get("constraints_applied")):
+            reason_s = str(reason or "").strip()
+            if not reason_s:
+                continue
+            constraint_counts[reason_s] = int(constraint_counts.get(reason_s, 0) or 0) + 1
+
+        seat_perf = _as_dict(row.get("performance_evidence"))
+        if not seat_perf and isinstance(perf_by_trader.get(seat_name), dict):
+            seat_perf = _as_dict(perf_by_trader.get(seat_name))
+        if str(seat_perf.get("status") or "") == "ok":
+            perf_ready_seats.append(seat_name)
+        available = [int(x) for x in _as_list(seat_perf.get("available_horizons")) if str(x)]
+        for h in available:
+            if int(h) not in perf_horizon_union:
+                perf_horizon_union.append(int(h))
+        horizons_map = _as_dict(seat_perf.get("horizons"))
+        try:
+            d20 = _as_dict(horizons_map.get("20")).get("delta_vs_equal_weight")
+            if d20 is not None and float(d20) > 0:
+                positive_delta_20_count += 1
+        except (TypeError, ValueError):
+            pass
+        try:
+            d60 = _as_dict(horizons_map.get("60")).get("delta_vs_equal_weight")
+            if d60 is not None and float(d60) > 0:
+                positive_delta_60_count += 1
+        except (TypeError, ValueError):
+            pass
+
+    top_constraints = sorted(
+        ({"reason": str(k), "seat_count": int(vv)} for k, vv in constraint_counts.items()),
+        key=lambda item: (-int(_try_float(item.get("seat_count")) or 0.0), str(item.get("reason") or "")),
+    )[:5]
+
+    return {
+        "facts_only": True,
+        "status": str(v.get("status") or ""),
+        "reason": v.get("reason"),
+        "budget_version": v.get("budget_version"),
+        "mode": v.get("mode"),
+        "apply_mode_effective": v.get("apply_mode_effective"),
+        "seat_count": int(len(seats)),
+        "active_seat_count": int(len(active_seats)),
+        "limited_seat_count": int(len(limited_seats)),
+        "frozen_seat_count": int(len(frozen_seats)),
+        "active_seats_preview": active_seats[:5],
+        "limited_seats_preview": limited_seats[:5],
+        "frozen_seats_preview": frozen_seats[:5],
+        "top_constraints": top_constraints,
+        "shared_symbol_count": int(global_budget.get("shared_symbol_count") or 0),
+        "legacy_unassigned_symbol_count": int(global_budget.get("legacy_unassigned_symbol_count") or 0),
+        "same_symbol_multi_seat_count": int(global_budget.get("same_symbol_multi_seat_count") or 0),
+        "crowded_industry_symbol_count": int(global_budget.get("crowded_industry_symbol_count") or 0),
+        "crowded_theme_symbol_count": int(global_budget.get("crowded_theme_symbol_count") or 0),
+        "performance_evidence_status": str(perf.get("status") or ""),
+        "performance_evidence_window_end": perf.get("window_end"),
+        "performance_ready_seat_count": int(len(perf_ready_seats)),
+        "performance_ready_seats_preview": perf_ready_seats[:5],
+        "performance_horizons_covered": perf_horizon_union,
+        "positive_delta_20_seat_count": int(positive_delta_20_count),
+        "positive_delta_60_seat_count": int(positive_delta_60_count),
+        "change_reason_summary": {
+            "status_reason_counts": _as_dict(change_reason_summary.get("status_reason_counts")),
+            "top_constraint_reasons": _as_list(change_reason_summary.get("top_constraint_reasons"))[:5],
+            "legacy_unassigned_present": bool(change_reason_summary.get("legacy_unassigned_present") is True),
+        },
+        "evidence_source_summary": {
+            "seat_ledger_status": _as_dict(evidence_source_summary.get("seat_ledger")).get("status"),
+            "account_exposure_status": _as_dict(evidence_source_summary.get("account_exposure")).get("status"),
+            "performance_evidence_status": _as_dict(evidence_source_summary.get("performance_evidence")).get("status"),
+            "risk_hard_limits_status": _as_dict(evidence_source_summary.get("risk_hard_limits")).get("status"),
+        },
+    }
+
+
+def build_order_change_attribution_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    obj = payload if isinstance(payload, dict) else {}
+    diag = _as_dict(obj.get("diagnostics"))
+    h3_summary = build_h3_order_attribution_summary_from_plan_payload(payload)
+    position_sizing_preview = shrink_position_sizing_preview(diag.get("position_sizing_preview"))
+    team_seat_budget_summary = shrink_team_seat_budget(diag.get("team_seat_budget"))
+    trade_gate_summary = shrink_trade_gate_fact(obj.get("trade_gate"))
+    if not any((h3_summary, position_sizing_preview, team_seat_budget_summary, trade_gate_summary)):
+        return None
+    out: dict[str, Any] = {
+        "facts_only": True,
+        "source": "orders_and_diagnostics_facts_only",
+    }
+    if h3_summary is not None:
+        out["h3_order_attribution_summary"] = h3_summary
+    if position_sizing_preview is not None:
+        out["position_sizing_preview_summary"] = position_sizing_preview
+    if team_seat_budget_summary is not None:
+        out["team_seat_budget_summary"] = team_seat_budget_summary
+    if trade_gate_summary is not None:
+        out["trade_gate_summary"] = trade_gate_summary
+    return out
+
+
+def shrink_seat_state_action_summary(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    src = payload if isinstance(payload, dict) else {}
+    if not src:
+        return None
+    out: dict[str, Any] = {}
+    for key in (
+        "action_counts",
+        "seat_action_mode_counts",
+        "non_buy_reason_counts",
+        "held_reasoning_snapshot_reason_counts",
+        "non_buy_reason_examples",
+        "held_reasoning_snapshot_examples",
+    ):
+        value = src.get(key)
+        if isinstance(value, dict) and value:
+            out[key] = dict(value)
+        elif isinstance(value, list) and value:
+            out[key] = list(value[:5])
+    for key in (
+        "sell_signal_symbol_count",
+        "seat_state_applied_eval_count",
+        "seat_blocked_count",
+        "sellable_symbol_count_max",
+        "locked_symbol_count_max",
+        "held_add_count",
+        "cash_reserve_ratio_avg",
+        "cash_reserve_ratio_max",
+    ):
+        value = src.get(key)
+        if value is not None:
+            out[key] = value
+    return out or None
+
+
+def build_order_policy_scope_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    src = payload if isinstance(payload, dict) else {}
+    orders = ((src.get("trading_plan") or {}).get("orders") if isinstance(src.get("trading_plan"), dict) else []) or []
+    rows = [dict(x) for x in orders if isinstance(x, dict)]
+    if not rows:
+        return None
+    seat_count = 0
+    global_count = 0
+    missing_count = 0
+    reason_counts: dict[str, int] = {}
+    for row in rows:
+        scope = str(row.get("policy_scope") or "").strip().lower()
+        if scope == "seat":
+            seat_count += 1
+        elif scope == "global":
+            global_count += 1
+            reason = str(row.get("override_reason") or "").strip()
+            if reason:
+                reason_counts[reason] = int(reason_counts.get(reason, 0) or 0) + 1
+        else:
+            missing_count += 1
+    return {
+        "seat_count": int(seat_count),
+        "global_count": int(global_count),
+        "missing_count": int(missing_count),
+        "override_reason_counts": dict(reason_counts),
+    }
+
+
+def shrink_team_account_exposure(v: object) -> dict[str, Any] | None:
+    """Reduce team_account_exposure diagnostics to a compact report summary."""
+    if not isinstance(v, dict) or not v:
+        return None
+
+    summary = _as_dict(v.get("summary"))
+    same_symbol = _as_dict(v.get("same_symbol"))
+    industry = _as_dict(v.get("industry_exposure"))
+    theme = _as_dict(v.get("theme_exposure"))
+
+    return {
+        "facts_only": True,
+        "status": str(v.get("status") or ""),
+        "reason": v.get("reason"),
+        "exposure_version": v.get("exposure_version"),
+        "same_symbol_multi_seat_count": int(
+            summary.get("same_symbol_multi_seat_count") or same_symbol.get("multi_seat_symbol_count") or 0
+        ),
+        "same_symbol_multi_seat_preview": [
+            str(x) for x in _as_list(same_symbol.get("multi_seat_symbols"))[:5] if str(x)
+        ],
+        "same_symbol_shared_signal_count": int(
+            summary.get("same_symbol_shared_signal_count") or same_symbol.get("shared_signal_symbol_count") or 0
+        ),
+        "same_symbol_shared_signal_preview": [
+            str(x) for x in _as_list(same_symbol.get("shared_signal_symbols"))[:5] if str(x)
+        ],
+        "crowded_industry_count": int(summary.get("crowded_industry_count") or len(_as_list(industry.get("crowded")))),
+        "crowded_industry_preview": [str(x) for x in _as_list(industry.get("crowded"))[:5] if str(x)],
+        "crowded_theme_count": int(summary.get("crowded_theme_count") or len(_as_list(theme.get("crowded")))),
+        "crowded_theme_preview": [str(x) for x in _as_list(theme.get("crowded"))[:5] if str(x)],
+        "industry_status": str(industry.get("status") or ""),
+        "theme_status": str(theme.get("status") or ""),
+    }
+
+
 def _compute_cash_utilization(portfolio_history: object) -> dict[str, Any]:
     """从 portfolio_history 计算现金占比/投入占比（facts-only）。"""
     if not isinstance(portfolio_history, list) or not portfolio_history:

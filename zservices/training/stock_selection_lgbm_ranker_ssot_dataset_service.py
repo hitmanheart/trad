@@ -77,6 +77,13 @@ for _name in _scan_helpers.SERVICE_EXPORT_NAMES:
 _resolve_feature_version_flags = _scan_helpers._resolve_feature_version_flags
 _load_dataset_support_context = _scan_helpers._load_dataset_support_context
 _load_daily_auxiliary_context = _scan_helpers._load_daily_auxiliary_context
+_yyyymmdd_to_iso = _scan_helpers._yyyymmdd_to_iso
+_add_build_profile_elapsed = _scan_helpers._add_build_profile_elapsed
+_frame_row_map_by_date = _scan_helpers._frame_row_map_by_date
+_resolve_structure_intent_tmp_dir = _scan_helpers._resolve_structure_intent_tmp_dir
+_structure_intent_lgbm_roots = _scan_helpers._structure_intent_lgbm_roots
+_read_structure_intent_report = _scan_helpers._read_structure_intent_report
+_load_structure_intent_symbol_readout_by_date = _scan_helpers._load_structure_intent_symbol_readout_by_date
 
 _R1_FUTURE_RETURN_HORIZONS = (5, 10, 20, 60)
 _DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS = 3
@@ -251,14 +258,6 @@ def _merge_sector_summary_row(
     return sector_row
 
 
-def _yyyymmdd_to_iso(yyyymmdd: str) -> str:
-    s = str(yyyymmdd).strip().replace("-", "")
-    if len(s) < 8 or not s[:8].isdigit():
-        raise ValueError(f"invalid yyyymmdd: {yyyymmdd!r}")
-    y = s[:8]
-    return f"{y[:4]}-{y[4:6]}-{y[6:8]}"
-
-
 def _iso_to_yyyymmdd(iso: str) -> str:
     s = str(iso).strip()
     if len(s) >= 10 and s[4] == "-" and s[7] == "-":
@@ -366,23 +365,6 @@ def _resolve_fund_flow_snapshot_dir() -> Path:
     pm = PathManager()
     raw_root = pm.get_data_dir("raw")
     return raw_root / "fund" / "flow"
-
-
-def _resolve_structure_intent_tmp_dir() -> Path:
-    pm = PathManager()
-    try:
-        runtime_root = pm.get_runtime_dir()
-    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
-        runtime_root = Path("runtime_data")
-    return Path(runtime_root) / "tmp"
-
-
-def _structure_intent_lgbm_roots(tmp_dir: Path | None = None) -> list[Path]:
-    if tmp_dir is not None:
-        return [Path(tmp_dir)]
-
-    tmp_root = _resolve_structure_intent_tmp_dir()
-    return [tmp_root / "structure_intent_fullscope"]
 
 
 def _resolve_stock_basic_dir() -> Path:
@@ -648,51 +630,6 @@ def _safe_float(v: object) -> float:
     except (TypeError, ValueError, OverflowError):
         return float("nan")
     return float(x) if math.isfinite(x) else float("nan")
-
-
-def _read_structure_intent_report(path: Path) -> dict[str, Any] | None:
-    try:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
-def _load_structure_intent_symbol_readout_by_date(tmp_dir: Path | None = None) -> dict[str, dict[str, dict[str, Any]]]:
-    candidates: list[Path] = []
-    for root in _structure_intent_lgbm_roots(tmp_dir=tmp_dir):
-        history_dir = root / "structure_intent_report_history"
-        if history_dir.exists():
-            candidates.extend(sorted(history_dir.glob("*.json")))
-        last_path = root / "structure_intent_report_last.json"
-        if last_path.exists():
-            candidates.append(last_path)
-
-    out: dict[str, dict[str, dict[str, Any]]] = {}
-    for path in candidates:
-        payload = _read_structure_intent_report(path)
-        if not isinstance(payload, dict):
-            continue
-        if not bool(payload.get("research_only", True)) or bool(payload.get("formal_use_allowed", False)):
-            continue
-        results_dict = _dict_str_any(payload.get("results"))
-        windows = _list_any(results_dict.get("windows"))
-        for window in windows:
-            if not isinstance(window, dict):
-                continue
-            trade_date = str(window.get("trade_date") or "").strip()
-            symbol_map = window.get("symbol_readout_map") if isinstance(window.get("symbol_readout_map"), dict) else {}
-            if not trade_date or not symbol_map:
-                continue
-            day_out = out.setdefault(trade_date, {})
-            for symbol, row in symbol_map.items():
-                if not isinstance(row, dict):
-                    continue
-                symbol_text = str(symbol or "").strip()
-                if not symbol_text:
-                    continue
-                day_out[symbol_text] = dict(row)
-    return out
 
 
 def _calc_features_from_state_v3(
@@ -1495,14 +1432,6 @@ def _build_feature_matrix_from_rows(group_rows: list[dict[str, Any]], feature_co
     return np.asarray(matrix, dtype=float)
 
 
-def _add_build_profile_elapsed(profile: dict[str, dict[str, float]], phase: str, elapsed_seconds: float) -> None:
-    if not phase:
-        return
-    node = profile.setdefault(str(phase), {"seconds": 0.0, "calls": 0.0})
-    node["seconds"] = float(node.get("seconds") or 0.0) + float(max(0.0, elapsed_seconds))
-    node["calls"] = float(node.get("calls") or 0.0) + 1.0
-
-
 def _finalize_build_profile(profile: dict[str, dict[str, float]], *, total_seconds: float) -> dict[str, Any]:
     phase_rows: list[dict[str, Any]] = []
     for phase, node in profile.items():
@@ -1524,21 +1453,6 @@ def _finalize_build_profile(profile: dict[str, dict[str, float]], *, total_secon
         "top_hotspots": phase_rows[:8],
         "phase_rows": phase_rows,
     }
-
-
-def _frame_row_map_by_date(frame: pd.DataFrame) -> dict[str, dict[str, Any]]:
-    if not isinstance(frame, pd.DataFrame) or frame.empty:
-        return {}
-    out: dict[str, dict[str, Any]] = {}
-    try:
-        normalized_index = pd.to_datetime(frame.index, errors="coerce").normalize()
-        for idx_value, (_, row) in zip(normalized_index, frame.iterrows(), strict=False):
-            if pd.isna(idx_value):
-                continue
-            out[pd.Timestamp(idx_value).strftime("%Y-%m-%d")] = {str(k): v for k, v in row.to_dict().items()}
-    except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
-        return {}
-    return out
 
 
 def build_ssot_ranker_datasets_shared_scan(

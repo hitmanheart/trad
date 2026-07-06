@@ -13,6 +13,8 @@ from typing import Any
 
 import pandas as pd
 
+from zinfra.utils.run_receipts import RunReceiptWriter
+
 
 def _write_rl_training_prepared_cache_pickle(
     *,
@@ -67,7 +69,7 @@ def _finalize_completed_training_run(
     build_completed_history_entry_from_context_fn: Callable[..., dict[str, Any]],
     append_history_fn: Callable[..., Any],
     resolve_training_finish_timing_fn: Callable[..., tuple[str | None, int | None]],
-    best_effort_write_run_receipt_fn: Callable[..., Any],
+    best_effort_write_run_receipt_fn: RunReceiptWriter,
     build_run_receipt_finish_payload_fn: Callable[..., dict[str, Any]],
     build_training_progress_finish_payload_fn: Callable[..., dict[str, Any]],
     build_completed_training_result_payload_fn: Callable[..., dict[str, Any]],
@@ -322,7 +324,7 @@ def _finalize_failed_training_run(
     build_failed_history_entry_from_context_fn: Callable[..., dict[str, Any]],
     append_history_fn: Callable[..., Any],
     resolve_training_finish_timing_fn: Callable[..., tuple[str | None, int | None]],
-    best_effort_write_run_receipt_fn: Callable[..., Any],
+    best_effort_write_run_receipt_fn: RunReceiptWriter,
     build_run_receipt_exception_payload_fn: Callable[..., dict[str, Any]],
     build_training_progress_exception_payload_fn: Callable[..., dict[str, Any]],
     build_failed_training_result_payload_fn: Callable[..., dict[str, Any]],

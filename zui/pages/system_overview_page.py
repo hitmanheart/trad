@@ -18,7 +18,6 @@ import streamlit as st
 
 from share.contracts.model_version_contracts import get_rl_observation_schema_lifecycle
 from zinfra.logging import get_logger
-from zservices.trading.promotion_evidence_service import describe_execution_sanity_scope_caption, humanize_rejection_reason_category
 from zui.base import ZBasePage
 from zui.pages.stock_selection_info_loaders import (
     load_latest_stock_selection_snapshot as _stock_selection_load_latest_stock_selection_snapshot,
@@ -70,6 +69,7 @@ from zui.services.manual_review_data_service import (
     TRADE_GATE_OFFLINE_COMPARE_LAST,
     is_acknowledged,
 )
+from zui.services.promotion_review_read_model import describe_execution_sanity_scope_caption, humanize_rejection_reason_category
 from zui.services.system_tools_data_service import (
     get_background_services_status,
     get_data_update_history_entries,
@@ -241,7 +241,7 @@ def _load_context_hub_index_readout() -> dict[str, Any]:
             return cached
 
     try:
-        from zservices.preflight.context_hub_mongo.index_service import (
+        from zui.services.system_overview_operations import (
             get_context_hub_mongo_collection,
             query_context_hub_mongo_index,
         )
@@ -272,7 +272,7 @@ def _load_context_hub_index_readout() -> dict[str, Any]:
         pass
 
     try:
-        from zservices.preflight.asset_manifest.index_service import generate_context_hub_manifest
+        from zui.services.system_overview_operations import generate_context_hub_manifest
 
         manifest = _dict_or_empty(generate_context_hub_manifest(write=False))
         assets = _list_or_empty(manifest.get("assets"))
@@ -322,7 +322,7 @@ def _load_trad_data_asset_index_readout() -> dict[str, Any]:
             return cached
 
     try:
-        from zservices.data.trad_data_asset_index.index_service import (
+        from zui.services.system_overview_operations import (
             get_trad_data_asset_index_collection,
             summarize_trad_data_asset_index,
         )
@@ -347,7 +347,7 @@ def _load_trad_data_asset_index_readout() -> dict[str, Any]:
         pass
 
     try:
-        from zservices.data.trad_data_asset_index.index_service import build_trad_data_asset_documents
+        from zui.services.system_overview_operations import build_trad_data_asset_documents
 
         docs = build_trad_data_asset_documents(
             unified_root=Path("trad_data") / "unified",
@@ -558,7 +558,7 @@ def _load_latest_rl_high_budget_training_progress() -> dict[str, Any] | None:
 
 def _load_active_training_tasks() -> list[dict[str, Any]]:
     """读取当前运行中训练事实（只读）。"""
-    from zservices.training.training_activity_runtime import list_active_training_tasks
+    from zui.services.system_overview_operations import list_active_training_tasks
 
     return list_active_training_tasks()
 
@@ -891,8 +891,10 @@ class _ServiceOrchestratorClass(Protocol):
 get_service_factory: Callable[[], object] | None
 ServiceOrchestrator: _ServiceOrchestratorClass | None
 try:
-    from zservices.governance.service_factory import get_service_factory as _imported_get_service_factory
-    from zservices.governance.service_orchestrator import ServiceOrchestrator as _ImportedServiceOrchestrator
+    from zui.services.system_overview_operations import (
+        ServiceOrchestrator as _ImportedServiceOrchestrator,
+        get_service_factory as _imported_get_service_factory,
+    )
 except (ImportError, RuntimeError, AttributeError):
     get_service_factory = None
     ServiceOrchestrator = None

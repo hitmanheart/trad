@@ -15,12 +15,27 @@ import json
 import os
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal, Protocol
 
 Stage = Literal["start", "finish", "exception"]
+RunReceiptPayload = Mapping[str, object]
+
+
+class RunReceiptWriter(Protocol):
+    def __call__(
+        self,
+        *,
+        tool: str,
+        kind: str,
+        stage: Stage,
+        receipt_id: str | None = None,
+        payload: RunReceiptPayload | None = None,
+        root_dir: str = "runtime_data/tmp/run_receipts",
+    ) -> str | None: ...
 
 
 def _utc_now_iso_z() -> str:
@@ -47,7 +62,7 @@ def best_effort_write_run_receipt(
     kind: str,
     stage: Stage,
     receipt_id: str | None = None,
-    payload: dict[str, Any] | None = None,
+    payload: RunReceiptPayload | None = None,
     root_dir: str = "runtime_data/tmp/run_receipts",
 ) -> str | None:
     """
@@ -73,7 +88,7 @@ def best_effort_write_run_receipt(
         name = f"{ts}__{ctx.tool}__{ctx.kind}__{ctx.stage}__{ctx.receipt_id}.json"
         path = out_dir / name
 
-        body: dict[str, Any] = {
+        body: dict[str, object] = {
             "status": "success",
             "facts_only": True,
             "note": "runtime-only run receipt; do not treat as SSOT",

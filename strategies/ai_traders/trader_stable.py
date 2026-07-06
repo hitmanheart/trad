@@ -1,3 +1,10 @@
+"""
+文件路径：strategies/ai_traders/trader_stable.py
+文件名：trader_stable.py
+文件职责：实现 stable 正式 trader runtime 的信号生成与学习字段输出。
+"""
+
+import logging
 from typing import Any
 
 import pandas as pd
@@ -22,9 +29,8 @@ from strategies.ai_traders.trader_stable_observation import (
     build_trading_env_observation_contract as build_trading_env_observation_contract,
 )
 from strategies.risk.risk_manager import RiskManager
-from zinfra.logging import get_logger
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 _STABLE_CLOSE_CAST_EXCEPTIONS = (TypeError, ValueError, KeyError)
 
 

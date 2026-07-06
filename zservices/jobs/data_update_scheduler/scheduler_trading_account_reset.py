@@ -121,7 +121,7 @@ def execute_trading_account_reset(
 
         metadata = task.metadata if isinstance(task.metadata, dict) else {}
         reset_at = str(metadata.get("reset_at") or "").strip()
-        initial_capital = float(metadata.get("initial_capital") or 100000.0)
+        initial_capital = float(metadata.get("initial_capital") or 200000.0)
         reason = str(metadata.get("reason") or "").strip()
         request_id = str(metadata.get("request_id") or "").strip()
         logger.info("[%s] 开始纸面账户完整重置: reset_at=%s", trace_id, reset_at)

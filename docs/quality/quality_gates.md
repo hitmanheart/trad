@@ -7,6 +7,8 @@
 ## 覆盖率门禁（Coverage Gate）
 
 - 背景：当前仓库覆盖率基线不高，但我们仍然需要一个“可落地”的质量门禁，避免覆盖率倒退。
+- CI 容器口径：主 CI 使用独立 compose project `trad-ci-test` + `docker-compose.test.yml` 的 `app-test / mongo-test / redis-test` 跑语法、ruff、mypy、contracts、e2e、pytest/coverage 与 import-linter；正式/开发运行仍使用 `docker-compose.yml` 的 `app / scheduler / api` 等服务。
+- 测试隔离：CI 测试数据默认写入 `/app/temp/trad_data`，Mongo/Redis 使用测试服务与测试库；不得为跑测试启动正式 `scheduler` 或写正式 `trad_data/unified`、latest/history/manifest。
 - 当前全仓硬门禁 SSOT：`docs/quality/coverage_baseline.json`。`pyproject.toml` 不再声明 `fail_under`，避免把长期目标误读成当前 CI 硬阻断。
 - 做法：CI 读取 `reports/coverage/coverage.xml` 的 `line-rate/branch-rate`，并与 `docs/quality/coverage_baseline.json` 做对比：
   - 只允许“不低于 baseline”（no-regression）
@@ -22,12 +24,33 @@
   - 低业务价值代码不为覆盖率硬补测试。
 - 只读治理入口：`python tools/checks/quality_governance_gate.py --summary-only`。
 
+## CI Runner 并行治理（CI Parallelism Governance）
+
+- 当前事实：主 CI 只有一个 `quality-gates` job，运行在一个 `ubuntu-latest` runner 上；语法、ruff、mypy、contracts、e2e、pytest/coverage、import-linter 按顺序执行，没有 `strategy.matrix`。
+- 当前判断：不立刻把主 CI 拆成复杂矩阵。原因是本项目 Docker build、pytest/coverage 和 runner 磁盘占用都偏重；如果没有 Docker layer cache 和步骤耗时证据，拆成多个 job 可能只是重复 build，反而更慢、更容易爆盘。
+- 轻量治理口径：
+  - 保留主 CI 作为最终总闸门；
+  - 优先把最快失败的检查放前面；
+  - 主 CI 通过 `tools/checks/ci_step_timer.sh` 把关键步骤耗时写入 GitHub job summary，再决定是否拆 job；
+  - 只有当某一类检查长期明显拖慢反馈，才拆成独立 job。
+- 允许优先拆出的候选：
+  - `ruff` / syntax：可作为最快失败 job；
+  - `mypy`：可作为类型 job；
+  - `contracts + e2e`：可作为行为契约 job；
+  - `pytest/coverage + coverage gate`：保留为覆盖率总账 job。
+- 暂不推荐：
+  - Python 版本矩阵；
+  - Mongo/Redis 版本矩阵；
+  - 全量 test profile 矩阵；
+  - 未配置 Docker layer cache 前的一次性多 job 拆分。
+- 通过标准：拆分后 CI 总时长下降或失败反馈更早，同时不降低 coverage baseline、import-linter、contracts/e2e 的总体验收口径。
+
 ## Mypy 类型门禁（Mypy Type Gate）
 
 - 当前口径：`mypy.ini` 已取消全局 `ignore_errors=True`，也不再全局禁用 `no-untyped-def/no-untyped-call/type-arg/no-any-return/var-annotated` 等迁移期错误码；默认全仓 mypy 扫描会真实检查这些错误。
 - 当前 CI strict island：`mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py`。
 - 生产核心 no-regression：`quality_governance_gate` 会单独统计生产代码 strict island，当前最低线为 `66` 个生产模块，避免只用 tests/tools strict 数量冒充生产类型治理进展。
-- 生产核心 true-strict：CI 另跑 `python tools/checks/quality_governance_gate.py --mypy-production-strict-command` 生成的命令，当前覆盖 626 个已验证的生产接口/契约/类型边界。
+- 生产核心 true-strict：CI 另跑 `python tools/checks/quality_governance_gate.py --mypy-production-strict-command` 生成的命令，当前覆盖 625 个已验证的生产接口/契约/类型边界；2026-07-06 因清理根目录历史残留 `traders/__init__.py` 从 626 调整为 625，不代表生产类型治理回退。
 - 局部目录默认 strict：`share.contracts.*`、`zservices.preflight.*`、`zservices.training.*` 已在 `mypy.ini` 中显式保持 `ignore_errors=False`，目录级 mypy 会真实检查这些生产包，不再只依赖逐文件白名单。
 - 正式账户健康检查：`python tools/checks/accounting_health_check.py --json` 只读检查 `account_epoch` 初始资金、`account_events` 正式物理成交去重、`account_snapshot_last` 的现金/总资产/持仓市值自洽，以及 `seat_ledger_last` 是否保留正式 4 个 named seats。
 - 推进方式：继续治理 `annotation-unchecked`、第三方边界、可空 JSON / dict 读取和未声明接口；strict island 仍用于跟踪更高强度 `--strict` 覆盖面，但不再作为默认 mypy 是否真实检查的替代。

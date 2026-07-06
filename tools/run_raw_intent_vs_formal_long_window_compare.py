@@ -2172,7 +2172,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         choices=["inprocess", "subprocess"],
         help="round1/round2 prepare_only 分段执行方式；默认子进程隔离，避免长进程累积内存",
     )
-    parser.add_argument("--initial-cash", type=float, default=100000.0, help="研究链初始资金")
+    parser.add_argument("--initial-cash", type=float, default=200000.0, help="隔离研究链初始资金")
     parser.add_argument(
         "--frozen-raw-root",
         default="",
