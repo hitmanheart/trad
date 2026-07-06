@@ -10,9 +10,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 from zservices.preflight.held_action_score_report_service import (
     OUT_HISTORY_DIR_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_HISTORY_DIR_RELATIVE_PATH,
@@ -28,7 +29,67 @@ TOPIC_SCHEMA_VERSION = "context_hub_topic_index_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "context_hub"
 
-_ASSET_SPECS: tuple[dict[str, Any], ...] = (
+
+class ContextHubAssetSpec(TypedDict):
+    key: str
+    topic: str
+    snapshot_path: Path
+    required: bool
+    priority: int
+    summary: str
+    tags: list[str]
+    upstream_ssot: list[str]
+    history_dir: NotRequired[Path]
+    rootcause_layers: NotRequired[list[str]]
+
+
+class ContextHubAssetRow(TypedDict):
+    key: str
+    topic: str
+    priority: int
+    required: bool
+    exists: bool
+    snapshot_path: str
+    history_dir: str
+    summary: str
+    as_of_date: str
+    window_end: str
+    updated_at: str
+    payload_kind: str
+    file_size_bytes: int
+    tags: list[str]
+    upstream_ssot: list[str]
+    rootcause_layers: list[str]
+
+
+class ContextHubTopicPayload(TypedDict):
+    schema_version: str
+    generated_at: str
+    topic: str
+    summary: str
+    read_only: bool
+    input_root: str
+    output_root: str
+    as_of_date: str
+    index_path: str
+    asset_count: int
+    available_asset_count: int
+    latest_asset_updated_at: str
+    assets: list[ContextHubAssetRow]
+    _history_dir: str
+    note: str
+
+
+class ContextHubTopicIndexRow(TypedDict):
+    topic: str
+    summary: str
+    index_path: str
+    asset_count: int
+    available_asset_count: int
+    latest_asset_updated_at: str
+
+
+_ASSET_SPECS: tuple[ContextHubAssetSpec, ...] = (
     {
         "key": "review_case_pack",
         "topic": "review",
@@ -716,7 +777,7 @@ def _path_updated_at(path: Path) -> str:
         return ""
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -808,8 +869,8 @@ def _payload_kind(payload: object | None) -> str:
     return "missing"
 
 
-def _build_assets(input_root: Path) -> tuple[list[dict[str, Any]], list[str], dict[str, str | None], str]:
-    assets: list[dict[str, Any]] = []
+def _build_assets(input_root: Path) -> tuple[list[ContextHubAssetRow], list[str], dict[str, str | None], str]:
+    assets: list[ContextHubAssetRow] = []
     missing_required_assets: list[str] = []
     input_sources: dict[str, str | None] = {}
     resolved_as_of_date = ""
@@ -824,7 +885,7 @@ def _build_assets(input_root: Path) -> tuple[list[dict[str, Any]], list[str], di
         window_end = _extract_window_end(payload)
         if not resolved_as_of_date and as_of_date:
             resolved_as_of_date = as_of_date
-        descriptor = {
+        descriptor: ContextHubAssetRow = {
             "key": spec["key"],
             "topic": spec["topic"],
             "priority": int(spec["priority"]),
@@ -840,7 +901,7 @@ def _build_assets(input_root: Path) -> tuple[list[dict[str, Any]], list[str], di
             "file_size_bytes": snapshot_path.stat().st_size if exists else 0,
             "tags": list(spec["tags"]),
             "upstream_ssot": list(spec["upstream_ssot"]),
-            "rootcause_layers": [str(item) for item in (spec.get("rootcause_layers") or []) if str(item).strip()],
+            "rootcause_layers": [str(item) for item in spec.get("rootcause_layers", []) if str(item).strip()],
         }
         assets.append(descriptor)
         input_sources[str(spec["key"])] = snapshot_path.as_posix() if exists else None
@@ -851,20 +912,20 @@ def _build_assets(input_root: Path) -> tuple[list[dict[str, Any]], list[str], di
 
 def _build_topic_payloads(
     *,
-    assets: list[dict[str, Any]],
+    assets: list[ContextHubAssetRow],
     input_root: Path,
     output_root: Path,
     as_of_date: str,
-) -> list[dict[str, Any]]:
-    assets_by_topic: dict[str, list[dict[str, Any]]] = {topic: [] for topic in _TOPIC_ORDER}
+) -> list[ContextHubTopicPayload]:
+    assets_by_topic: dict[str, list[ContextHubAssetRow]] = {topic: [] for topic in _TOPIC_ORDER}
     for asset in assets:
-        topic = str(asset.get("topic") or "")
+        topic = asset["topic"]
         if topic in assets_by_topic:
             assets_by_topic[topic].append(asset)
 
-    topic_payloads: list[dict[str, Any]] = []
+    topic_payloads: list[ContextHubTopicPayload] = []
     for topic in _TOPIC_ORDER:
-        topic_assets = sorted(assets_by_topic.get(topic) or [], key=lambda item: int(item.get("priority") or 0))
+        topic_assets = sorted(assets_by_topic.get(topic) or [], key=lambda item: item["priority"])
         index_path = output_root / topic / f"{topic}_index_last.json"
         history_dir = output_root / topic / f"{topic}_index_history"
         topic_payloads.append(
@@ -879,8 +940,8 @@ def _build_topic_payloads(
                 "as_of_date": as_of_date,
                 "index_path": index_path.as_posix(),
                 "asset_count": len(topic_assets),
-                "available_asset_count": sum(1 for item in topic_assets if bool(item.get("exists"))),
-                "latest_asset_updated_at": max((str(item.get("updated_at") or "") for item in topic_assets), default=""),
+                "available_asset_count": sum(1 for item in topic_assets if item["exists"]),
+                "latest_asset_updated_at": max((item["updated_at"] for item in topic_assets), default=""),
                 "assets": topic_assets,
                 "_history_dir": history_dir.as_posix(),
                 "note": "该主题索引只做资料目录与元数据汇总，不复制正文，不重算正式指标。",
@@ -907,14 +968,14 @@ def generate_context_hub_manifest(
         output_root=output_root_path,
         as_of_date=resolved_as_of_date,
     )
-    topic_indexes = [
+    topic_indexes: list[ContextHubTopicIndexRow] = [
         {
-            "topic": str(item.get("topic") or ""),
-            "summary": str(item.get("summary") or ""),
-            "index_path": str(item.get("index_path") or ""),
-            "asset_count": int(item.get("asset_count") or 0),
-            "available_asset_count": int(item.get("available_asset_count") or 0),
-            "latest_asset_updated_at": str(item.get("latest_asset_updated_at") or ""),
+            "topic": item["topic"],
+            "summary": item["summary"],
+            "index_path": item["index_path"],
+            "asset_count": item["asset_count"],
+            "available_asset_count": item["available_asset_count"],
+            "latest_asset_updated_at": item["latest_asset_updated_at"],
         }
         for item in topic_payloads
     ]
@@ -949,12 +1010,17 @@ def generate_context_hub_manifest(
         stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         _safe_write_json(manifest_hist_dir / f"{resolved_as_of_date or 'unknown'}__{stamp}.json", payload)
         for topic_payload in topic_payloads:
-            history_dir = Path(str(topic_payload.pop("_history_dir")))
-            index_path = Path(str(topic_payload["index_path"]))
-            _safe_write_json(index_path, topic_payload)
+            history_dir = Path(topic_payload["_history_dir"])
+            index_path = Path(topic_payload["index_path"])
+            topic_output_payload = {
+                key: value
+                for key, value in topic_payload.items()
+                if key != "_history_dir"
+            }
+            _safe_write_json(index_path, topic_output_payload)
             _safe_write_json(
                 history_dir / f"{resolved_as_of_date or 'unknown'}__{stamp}.json",
-                topic_payload,
+                topic_output_payload,
             )
 
     return payload

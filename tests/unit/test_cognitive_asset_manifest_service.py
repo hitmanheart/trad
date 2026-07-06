@@ -8,14 +8,28 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
-from zservices.preflight.cognitive_asset_manifest_service import generate_cognitive_asset_manifest
+from zservices.preflight.cognitive_asset_manifest_service import (
+    _ASSET_SPECS,
+    _extract_as_of_date,
+    generate_cognitive_asset_manifest,
+)
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_cognitive_asset_manifest_specs_are_typed() -> None:
+    hints = get_type_hints(_extract_as_of_date)
+
+    assert _ASSET_SPECS[0]["key"] == "review_case_pack"
+    assert isinstance(_ASSET_SPECS[0]["snapshot_path"], Path)
+    assert isinstance(_ASSET_SPECS[0]["history_dir"], Path)
+    assert _ASSET_SPECS[0]["required"] is True
+    assert hints["return"] is str
 
 
 def test_generate_cognitive_asset_manifest_reads_formal_assets_and_writes_test_root(tmp_path: Path) -> None:

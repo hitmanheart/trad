@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from zservices.preflight.profit_path_diagnostics_service import (
     OUT_LAST_RELATIVE_PATH as PROFIT_PATH_OUT_LAST_RELATIVE_PATH,
@@ -23,6 +24,60 @@ DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
 DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
 BLOCKING_STATUSES = {"missing_required", "stale_vs_latest_plan", "stale_vs_registry", "window_unknown"}
+
+
+class RegistryCurrent(TypedDict):
+    version_id: str
+    updated_at: str
+    manifest_path: str
+
+
+class EvidenceChainAssetNode(TypedDict, total=False):
+    key: str
+    required: bool
+    exists: bool
+    status: str
+    snapshot_path: str
+    window_end: str
+    generated_at: str
+    target_window_end: str
+    stock_selector_version_id: str
+    target_stock_selector_version_id: str
+
+
+class EvidenceChainNextAction(TypedDict):
+    action: str
+    reason: str
+    command_hint: str
+
+
+class PostAdoptRefreshPlan(TypedDict):
+    status: str
+    preflight_command: str
+    formal_refresh_commands_require_confirmation: list[str]
+    validation_command: str
+    acceptance_criteria: list[str]
+
+
+class PostAdoptFreshness(TypedDict):
+    status: str
+    read_only: bool
+    behavior_changed: bool
+    formal_refresh_performed: bool
+    formal_behavior_change_allowed: bool
+    formal_refresh_requires_confirmation: bool
+    registry_current_version_id: str
+    registry_updated_at: str
+    registry_manifest_path: str
+    latest_plan_window_end: str
+    latest_stock_selection_window_end: str
+    latest_plan_stock_selector_version_id: str
+    latest_stock_selection_version_id: str
+    plan_matches_registry_current: bool
+    stock_selection_matches_registry_current: bool
+    required_actions: list[str]
+    refresh_plan: PostAdoptRefreshPlan
+    claim_boundary: str
 
 
 def _utc_now_iso() -> str:
@@ -88,7 +143,7 @@ def _latest_stock_selection_date(input_root: Path) -> tuple[str, str]:
     return latest_date, latest_path
 
 
-def _extract_window_for_asset(asset_key: str, payload: dict[str, Any] | None) -> str:
+def _extract_window_for_asset(asset_key: str, payload: Mapping[str, object] | None) -> str:
     if not isinstance(payload, dict):
         return ""
     if asset_key == "promotion_evidence":
@@ -111,13 +166,13 @@ def _extract_window_for_asset(asset_key: str, payload: dict[str, Any] | None) ->
     )
 
 
-def _extract_generated_at(payload: dict[str, Any] | None) -> str:
+def _extract_generated_at(payload: Mapping[str, object] | None) -> str:
     if not isinstance(payload, dict):
         return ""
     return str(payload.get("generated_at") or payload.get("updated_at") or "")
 
 
-def _extract_registry_current(input_root: Path) -> dict[str, Any]:
+def _extract_registry_current(input_root: Path) -> RegistryCurrent:
     payload = _try_read_json(input_root / "stock_selector_registry__global.json")
     payload_dict = _as_dict(payload)
     current = _as_dict(payload_dict.get("current"))
@@ -129,13 +184,13 @@ def _extract_registry_current(input_root: Path) -> dict[str, Any]:
     }
 
 
-def _extract_stock_selection_version(payload: dict[str, Any] | None) -> str:
+def _extract_stock_selection_version(payload: Mapping[str, object] | None) -> str:
     if not isinstance(payload, dict):
         return ""
     return str(payload.get("stock_selector_version_id") or payload.get("snapshot_stock_selector_version_id") or "")
 
 
-def _extract_plan_stock_selection_version(payload: dict[str, Any] | None) -> str:
+def _extract_plan_stock_selection_version(payload: Mapping[str, object] | None) -> str:
     if not isinstance(payload, dict):
         return ""
     plan_metadata = _as_dict(payload.get("plan_metadata"))
@@ -154,7 +209,7 @@ def _asset_node(
     snapshot_path: Path,
     required: bool,
     target_window_end: str,
-) -> dict[str, Any]:
+) -> EvidenceChainAssetNode:
     payload = _try_read_json(snapshot_path)
     exists = isinstance(payload, dict)
     window_end = _extract_window_for_asset(key, payload)
@@ -179,7 +234,7 @@ def _asset_node(
     }
 
 
-def _build_next_action(assets: list[dict[str, Any]], latest_plan_date: str) -> dict[str, Any]:
+def _build_next_action(assets: list[EvidenceChainAssetNode], latest_plan_date: str) -> EvidenceChainNextAction:
     assets_by_key = {str(item.get("key") or ""): item for item in assets}
 
     def stale_or_missing(key: str) -> bool:
@@ -232,12 +287,12 @@ def _build_next_action(assets: list[dict[str, Any]], latest_plan_date: str) -> d
 
 def _build_post_adopt_freshness(
     *,
-    registry_current: dict[str, Any],
+    registry_current: Mapping[str, object],
     latest_plan_date: str,
     latest_selection_date: str,
     latest_plan_selector_version_id: str,
     latest_selection_selector_version_id: str,
-) -> dict[str, Any]:
+) -> PostAdoptFreshness:
     registry_version_id = str(registry_current.get("version_id") or "").strip()
     plan_matches = bool(
         registry_version_id

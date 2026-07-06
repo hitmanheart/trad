@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
+from zservices.preflight import distribution_t_track_formal_pre_review_service
 from zservices.preflight.distribution_t_track_formal_pre_review_service import (
     PRODUCER_VERSION,
     SCHEMA_VERSION,
+    build_distribution_t_track_formal_pre_review_summary,
     generate_distribution_t_track_formal_pre_review,
 )
 
@@ -25,6 +27,19 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 def _write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+
+
+def test_distribution_t_track_formal_pre_review_keeps_typed_readout_boundaries() -> None:
+    generate_hints = get_type_hints(generate_distribution_t_track_formal_pre_review)
+    summary_hints = get_type_hints(build_distribution_t_track_formal_pre_review_summary)
+    assert (
+        generate_hints["return"]
+        is distribution_t_track_formal_pre_review_service.DistributionTTrackFormalPreReviewPayload
+    )
+    assert (
+        summary_hints["return"]
+        is distribution_t_track_formal_pre_review_service.DistributionTTrackPreReviewSummary
+    )
 
 
 def _baseline_plan() -> dict[str, Any]:

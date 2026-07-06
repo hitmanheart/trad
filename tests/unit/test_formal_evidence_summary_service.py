@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from typing import get_type_hints
+
 import pytest
 
 from tests.unit.test_formal_evidence_summary_service_helpers import (
@@ -15,6 +17,24 @@ from tests.unit.test_formal_evidence_summary_service_helpers import (
 )
 from tests.unit.test_formal_evidence_summary_service_layer_tests import *  # noqa: F403
 from tests.unit.test_formal_evidence_summary_service_overview_tail_tests import *  # noqa: F403
+from zservices.preflight import formal_evidence_summary_step_c_contracts as step_c_contracts
+from zservices.preflight.formal_evidence_summary_core_compacts import (
+    _build_offline_eval_compact,
+    _build_promotion_evidence_compact_row,
+    _build_stock_selection_quality_compact,
+    _build_style_fit_shadow_compact,
+    _extract_delta_summary,
+    _extract_metrics_compact,
+    _extract_trader_final_score,
+    _is_number,
+)
+from zservices.preflight.formal_evidence_summary_profit import (
+    _build_profit_path_compact,
+    _build_profitability_gate_compact,
+    _build_profitability_soft_gate_readout_fields,
+    _extract_dominant_loss_layers,
+    _extract_profit_loss_layer_summary,
+)
 from zservices.preflight.formal_evidence_summary_service import (
     build_held_action_h3_stage_completion_summary,
     build_held_action_same_direction_assist_apply_request_summary,
@@ -25,6 +45,211 @@ from zservices.preflight.formal_evidence_summary_service import (
     build_responsibility_layer_5_completion_summary,
     build_rl_step_c_next_apply_candidate_summary,
 )
+from zservices.preflight.formal_evidence_summary_step_c import _build_step_c_system_gate_snapshot
+
+
+def test_step_c_field_responsibility_usage_contract_is_typed() -> None:
+    hints = get_type_hints(step_c_contracts)
+    usage = step_c_contracts._RL_STEP_C_FIELD_RESPONSIBILITY_USAGE
+
+    assert "_StepCFieldResponsibilityUsage" in str(hints["_RL_STEP_C_FIELD_RESPONSIBILITY_USAGE"])
+    assert set(usage) == {"selection_scores_raw", "effective_scores", "ranked_symbols"}
+    for row in usage.values():
+        assert set(row) == {
+            "responsibility_layers",
+            "served_capabilities",
+            "retention_reasons",
+            "deletion_policy",
+            "human_read",
+        }
+
+
+def test_step_c_system_gate_snapshot_contract_is_typed() -> None:
+    hints = get_type_hints(_build_step_c_system_gate_snapshot)
+
+    snapshot = _build_step_c_system_gate_snapshot(
+        {
+            "offline_eval_status": "ready",
+            "promotion_evidence_status": "ready",
+            "profit_path_status": "watch",
+            "rl_closure_readiness_status": "blocked",
+            "formal_mainline_change_allowed": False,
+            "rl_feedback_policy": "frozen",
+            "dominant_loss_layers": ["team_gate_loss", ""],
+            "profitability_gate_core_horizons": ["60d"],
+            "rl_closure_current_evidence": {"profitability_gate_status": "fail"},
+            "rl_closure_must_hold_before_reward_project": ["reward_frozen", ""],
+        },
+        include_policy_details=True,
+        include_profitability_core_horizons=True,
+        include_rl_closure_details=True,
+    )
+
+    assert hints["return"].__name__ == "StepCSystemGateSnapshot"
+    assert snapshot["offline_eval_status"] == "ready"
+    assert snapshot["dominant_loss_layers"] == ["team_gate_loss"]
+    assert snapshot["profitability_gate_core_horizons"] == ["60d"]
+    assert snapshot["rl_closure_current_evidence"] == {"profitability_gate_status": "fail"}
+    assert snapshot["rl_closure_must_hold_before_reward_project"] == ["reward_frozen"]
+
+
+def test_profit_summary_compact_contracts_are_typed() -> None:
+    gate_hints = get_type_hints(_build_profitability_gate_compact)
+    loss_hints = get_type_hints(_extract_profit_loss_layer_summary)
+    compact_hints = get_type_hints(_build_profit_path_compact)
+    soft_gate_hints = get_type_hints(_build_profitability_soft_gate_readout_fields)
+    profit_path = {
+        "generated_at": "2026-04-18T10:00:00Z",
+        "scene_type": "latest_formal",
+        "window_end": "2026-04-18",
+        "summary": {
+            "headline": "profit path ready",
+            "loss_layer_status": "ready",
+        },
+        "aggregate": {"team_gate_loss": {"status": "ready"}},
+        "results": {
+            "loss_layer_summary": {
+                "dominant_loss_layers": ["team_gate_loss", "", None],
+                "aggregate": {"team_gate_loss": {"status": "ready"}},
+                "extra_debug": "ignored_by_contract",
+            }
+        },
+    }
+
+    gate = _build_profitability_gate_compact(
+        {
+            "status": "fail",
+            "reason": "watch",
+            "decision_level": "advisory",
+            "by_horizon": {"60d": {}},
+            "config": {"min_weeks": 4},
+        }
+    )
+    loss_summary = _extract_profit_loss_layer_summary(profit_path)
+    compact = _build_profit_path_compact(profit_path)
+    soft_gate = _build_profitability_soft_gate_readout_fields(
+        profitability_gate={"status": "fail", "decision_level": "advisory"},
+        promotion_rec={"decision": "propose_pause_and_investigate", "reason": "profitability_gate_failed"},
+    )
+
+    assert gate_hints["return"].__name__ == "ProfitabilityGateCompact"
+    assert loss_hints["return"].__name__ == "ProfitLossLayerSummary"
+    assert compact_hints["return"].__args__[0].__name__ == "ProfitPathCompact"
+    assert soft_gate_hints["return"].__name__ == "ProfitabilitySoftGateReadoutFields"
+    assert gate["core_horizons"] == ["60d"]
+    assert loss_summary == {
+        "dominant_loss_layers": ["team_gate_loss"],
+        "aggregate": {"team_gate_loss": {"status": "ready"}},
+    }
+    assert _extract_dominant_loss_layers(profit_path, loss_summary) == ["team_gate_loss"]
+    assert compact is not None
+    assert compact["dominant_loss_layers"] == ["team_gate_loss"]
+    assert soft_gate["legacy_profitability_pause_softened"] is True
+
+
+def test_core_compact_row_contracts_are_typed() -> None:
+    metrics_hints = get_type_hints(_extract_metrics_compact)
+    delta_hints = get_type_hints(_extract_delta_summary)
+    final_score_hints = get_type_hints(_extract_trader_final_score)
+    row_hints = get_type_hints(_build_promotion_evidence_compact_row)
+
+    metrics = _extract_metrics_compact(
+        {
+            "metrics": {
+                "success": True,
+                "total_return": 0.12,
+                "sharpe_ratio": 1.3,
+                "ignored_text": "not_numeric",
+            }
+        }
+    )
+    delta = _extract_delta_summary(
+        left={"metrics": {"total_return": 0.12, "sharpe_ratio": 1.3}},
+        right={"metrics": {"total_return": 0.08, "sharpe_ratio": 1.1}},
+    )
+    final_score = _extract_trader_final_score(
+        {
+            "final_score_layer": {
+                "by_trader": [
+                    {
+                        "trader_type": "stable",
+                        "weighted_total_score": 0.72,
+                        "weighted_status": "ready",
+                    }
+                ]
+            }
+        },
+        "stable",
+    )
+    row = _build_promotion_evidence_compact_row(
+        {
+            "trader_type": "stable",
+            "horizon_used": 60,
+            "cand_ret": 0.03,
+            "eq_ret": 0.02,
+            "gov_ret": 0.04,
+            "bad_bool": True,
+        }
+    )
+
+    assert metrics_hints["return"].__name__ == "MetricsCompact"
+    assert delta_hints["return"].__name__ == "DeltaSummary"
+    assert final_score_hints["return"].__name__ == "TraderFinalScoreCompact"
+    assert row_hints["return"].__name__ == "PromotionEvidenceCompactRow"
+    assert _is_number(1.0) is True
+    assert _is_number(True) is False
+    assert metrics["total_return"] == 0.12
+    assert "ignored_text" not in metrics
+    assert delta["delta_total_return"] == pytest.approx(0.04)
+    assert final_score["weighted_status"] == "ready"
+    assert row["gov_ret"] == 0.04
+    assert "bad_bool" not in row
+
+
+def test_core_compact_top_level_contracts_are_typed() -> None:
+    offline_hints = get_type_hints(_build_offline_eval_compact)
+    stock_hints = get_type_hints(_build_stock_selection_quality_compact)
+    style_fit_hints = get_type_hints(_build_style_fit_shadow_compact)
+
+    offline = _build_offline_eval_compact(
+        {
+            "window_end": "2026-05-31",
+            "generated_at": "2026-06-01T00:00:00Z",
+            "results": {
+                "stable_60": {
+                    "trader_type": "stable",
+                    "horizon": 60,
+                    "window_start": "2026-04-01",
+                    "window_end": "2026-05-31",
+                    "candidate": {"metrics": {"success": True, "total_return": 0.12}},
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.08}}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.10}},
+                }
+            },
+        }
+    )
+    stock = _build_stock_selection_quality_compact(
+        {
+            "quality_run_id": "q1",
+            "by_trader": {"stable": {"rank_ic_by_horizon": {"5d": {"rank_ic_mean": 0.11}}}},
+        }
+    )
+    style_fit = _build_style_fit_shadow_compact(
+        {
+            "summary": {"available_trader_count": 1, "style_fit_source_mode": "shadow"},
+            "per_trader": {"stable": {"status": "fit", "style_fit_score_0_1": 0.8}},
+        }
+    )
+
+    assert offline_hints["return"].__args__[0].__name__ == "OfflineEvalCompact"
+    assert stock_hints["return"].__args__[0].__name__ == "StockSelectionQualityCompact"
+    assert style_fit_hints["return"].__args__[0].__name__ == "StyleFitShadowCompact"
+    assert offline is not None
+    assert offline["by_trader"]["stable"]["candidate_vs_equal_weight"]["delta_total_return"] == pytest.approx(0.04)
+    assert stock is not None
+    assert stock["by_trader"]["stable"]["5d"] == 0.11
+    assert style_fit is not None
+    assert style_fit["by_trader"]["stable"]["style_fit_score_0_1"] == 0.8
 
 
 def test_build_rl_step_c_next_apply_candidate_summary_prefers_lightest_field_first() -> None:

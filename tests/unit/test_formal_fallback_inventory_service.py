@@ -8,13 +8,30 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import get_type_hints
 
-from zservices.preflight.formal_fallback_inventory_service import generate_formal_fallback_inventory
+from zservices.preflight.formal_fallback_inventory_service import (
+    _SURFACES,
+    _scan_plan_runtime,
+    _scan_source_refs,
+    generate_formal_fallback_inventory,
+)
 
 
 def _write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_formal_fallback_inventory_internal_contracts_are_typed() -> None:
+    source_hints = get_type_hints(_scan_source_refs)
+    plan_hints = get_type_hints(_scan_plan_runtime)
+
+    assert _SURFACES[0]["surface_id"] == "account_epoch_cold_start_seed"
+    assert isinstance(_SURFACES[0]["patterns"], tuple)
+    assert source_hints["return"].__args__[1].__args__[0].__name__ == "SourceRefRow"
+    assert plan_hints["evidence"].__args__[1].__args__[0].__name__ == "RuntimeEvidenceRow"
+    assert plan_hints["return"].__name__ == "PlanRuntimeScanSummary"
 
 
 def test_formal_fallback_inventory_only_emits_current_surfaces(tmp_path: Path) -> None:

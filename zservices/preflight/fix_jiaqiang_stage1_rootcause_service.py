@@ -1381,7 +1381,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
                 "score_return_calibration -> position_sizing_posterior -> position_sizing_mode_policy",
                 "profit_path_diagnostics",
                 "stock_selection_quality / stock_selector_factor_matrix",
-                "market_env_weight_policy_mode=off|shadow|apply",
+                "MarketEnv->Trader 权重 policy（正式 guarded apply；off/shadow/apply 仅隔离 compare）",
             ],
             "extend": [
                 "profit_path_diagnostics 只读分层损耗字段",

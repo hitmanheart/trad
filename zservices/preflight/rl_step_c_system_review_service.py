@@ -10,9 +10,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
 from zservices.trading.trading_plan_generation_shared import (
@@ -50,6 +51,12 @@ _FIELD_WEIGHT_BY_FIELD: dict[str, str] = {
     "effective_scores": "medium",
     "ranked_symbols": "heavy",
 }
+
+
+class PathReadGuardrails(TypedDict):
+    path_read: str
+    path_human_read: str
+    must_not_read_as: list[str]
 
 
 def _utc_now_iso() -> str:
@@ -918,7 +925,7 @@ def _build_bounded_transfer_review(
     }
 
 
-def _build_path_read_guardrails(field: str, decision: dict[str, Any]) -> dict[str, Any]:
+def _build_path_read_guardrails(field: str, decision: Mapping[str, object]) -> PathReadGuardrails:
     apply_path_status = str(decision.get("apply_path_status") or "")
     if field == "selection_scores_raw":
         return {

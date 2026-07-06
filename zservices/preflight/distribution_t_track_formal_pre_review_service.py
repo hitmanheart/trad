@@ -9,8 +9,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import NotRequired, TypedDict
 
 from zservices.preflight.distribution_risk_shared_loader import (
     normalize_iso_date,
@@ -35,11 +36,113 @@ _MIN_REPLAYED_WINDOWS = 120
 _MIN_ACTIONABLE_WINDOWS = 10
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
+class DistributionTTrackPreviewSummary(TypedDict):
+    status: str
+    usage_boundary: str
+    adjustment_status: str
+    adjusted_count: int
+    blocked_count: int
+    baseline_plan_path: str
+    final_plan_path: str
+    adopted_formal_plan_path: str
+    baseline_kept_as_adopted_formal: bool
+    reason_summary: list[str]
+    distribution_risk_fact_path: str
+    distribution_risk_fact_snapshot_path: str
+
+
+class DistributionTTrackPreReviewSummary(TypedDict):
+    status: str
+    as_of_date: str
+    research_only: bool
+    formal_use_allowed: bool
+    usage_boundary: str
+    claim_boundary: str
+    review_status: str
+    recommended_usage_boundary: str
+    formal_candidate_ready: bool
+    formal_active_ready: bool
+    manual_signoff_required: bool
+    summary_line: str
+    blocking_reasons: list[str]
+    candidate_preview_status: str
+    candidate_preview_adjustment_status: str
+    active_preview_status: str
+    active_preview_adjustment_status: str
+
+
+class DistributionTTrackReviewSummaryPayload(TypedDict):
+    review_status: str
+    recommended_usage_boundary: str
+    formal_candidate_ready: bool
+    formal_active_ready: bool
+    manual_signoff_required: bool
+    summary_line: str
+    blocking_reasons: list[str]
+
+
+class DistributionTTrackPhase5ReviewCheck(TypedDict):
+    promotion_view: str
+    summary_line: str
+    long_window_positive: bool
+
+
+class DistributionTTrackLongWindowThresholds(TypedDict):
+    replayed_window_count: int
+    replayed_window_threshold: int
+    actionable_window_count: int
+    actionable_window_threshold: int
+    delta_plan_return_5d_proxy_mean: float | None
+
+
+class DistributionTTrackFormalActiveSchedulerPath(TypedDict):
+    status: str
+    job_id: str
+    usage_boundary: str
+    auto_signoff_source: str
+    human_read: str
+
+
+class DistributionTTrackReadinessChecks(TypedDict):
+    phase5_t_track: DistributionTTrackPhase5ReviewCheck
+    long_window_thresholds: DistributionTTrackLongWindowThresholds
+    formal_candidate_preview: DistributionTTrackPreviewSummary
+    formal_active_preview: DistributionTTrackPreviewSummary
+    formal_active_scheduler_path: DistributionTTrackFormalActiveSchedulerPath
+
+
+class DistributionTTrackSourcePaths(TypedDict):
+    distribution_phase5_gate_review: str | None
+    distribution_t_track_long_window_eval: str | None
+
+
+class DistributionTTrackArtifacts(TypedDict):
+    last_path: NotRequired[str]
+    history_dir: NotRequired[str]
+
+
+class DistributionTTrackFormalPreReviewPayload(TypedDict):
+    schema_version: str
+    producer_version: str
+    generated_at: str
+    status: str
+    as_of_date: str
+    research_only: bool
+    formal_use_allowed: bool
+    usage_boundary: str
+    claim_boundary: str
+    review_summary: DistributionTTrackReviewSummaryPayload
+    readiness_checks: DistributionTTrackReadinessChecks
+    next_actions: list[str]
+    source_paths: DistributionTTrackSourcePaths
+    artifacts: DistributionTTrackArtifacts
+
+
+def _safe_dict(value: object) -> Mapping[str, object]:
     return value if isinstance(value, dict) else {}
 
 
-def _safe_list(value: object) -> list[Any]:
+def _safe_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -59,7 +162,18 @@ def _coerce_float(value: object) -> float | None:
     return float(parsed)
 
 
-def _build_preview_summary(payload: dict[str, Any]) -> dict[str, Any]:
+def _coerce_int(value: object) -> int:
+    try:
+        if value is None or (isinstance(value, str) and value == ""):
+            return 0
+        if not isinstance(value, (str, bytes, int, float)):
+            return 0
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _build_preview_summary(payload: Mapping[str, object]) -> DistributionTTrackPreviewSummary:
     adjustment = _safe_dict(payload.get("distribution_plan_adjustment"))
     adjustment_metadata = _safe_dict(adjustment.get("metadata"))
     summary = _safe_dict(payload.get("summary"))
@@ -76,8 +190,8 @@ def _build_preview_summary(payload: dict[str, Any]) -> dict[str, Any]:
         "status": str(payload.get("status") or "missing"),
         "usage_boundary": str(payload.get("usage_boundary") or ""),
         "adjustment_status": str(adjustment.get("adjustment_status") or ""),
-        "adjusted_count": int(summary.get("adjusted_count") or 0),
-        "blocked_count": int(summary.get("blocked_count") or 0),
+        "adjusted_count": _coerce_int(summary.get("adjusted_count")),
+        "blocked_count": _coerce_int(summary.get("blocked_count")),
         "baseline_plan_path": baseline_plan_path,
         "final_plan_path": str(adjustment.get("final_plan_path") or ""),
         "adopted_formal_plan_path": adopted_formal_plan_path,
@@ -106,7 +220,7 @@ def _build_blockers(
     replayed_window_count: int,
     actionable_window_count: int,
     delta_mean: float | None,
-    candidate_preview: dict[str, Any],
+    candidate_preview: DistributionTTrackPreviewSummary,
 ) -> list[str]:
     blockers: list[str] = []
     if not long_window_positive:
@@ -126,8 +240,8 @@ def _build_blockers(
 
 
 def build_distribution_t_track_formal_pre_review_summary(
-    payload: dict[str, Any] | None,
-) -> dict[str, Any]:
+    payload: Mapping[str, object] | None,
+) -> DistributionTTrackPreReviewSummary:
     if not isinstance(payload, dict):
         return {
             "status": "missing",
@@ -187,7 +301,7 @@ def generate_distribution_t_track_formal_pre_review(
     output_root: str | Path = DEFAULT_OUTPUT_ROOT,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> DistributionTTrackFormalPreReviewPayload:
     runtime_root_path = Path(runtime_root)
     plan_root_path = Path(plan_root)
     repo_root_path = Path(repo_root)
@@ -216,15 +330,13 @@ def generate_distribution_t_track_formal_pre_review(
         or target_date
     )
 
-    replayed_window_count = int(
+    replayed_window_count = _coerce_int(
         phase5_metrics.get("replayed_window_count")
         or long_window_summary.get("replayed_window_count")
-        or 0
     )
-    actionable_window_count = int(
+    actionable_window_count = _coerce_int(
         phase5_metrics.get("actionable_window_count")
         or long_window_summary.get("actionable_window_count")
-        or 0
     )
     delta_mean = _coerce_float(
         phase5_metrics.get("delta_plan_return_5d_proxy_mean")
@@ -276,7 +388,7 @@ def generate_distribution_t_track_formal_pre_review(
         else "T轨当前仍应停留在 research_only；先补齐长窗证据或修订当日 preview 阻断。"
     )
 
-    payload = {
+    payload: DistributionTTrackFormalPreReviewPayload = {
         "schema_version": SCHEMA_VERSION,
         "producer_version": PRODUCER_VERSION,
         "generated_at": utc_now_iso(),

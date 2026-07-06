@@ -10,15 +10,38 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 SCHEMA_VERSION = "cognitive_asset_manifest_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
 
-_ASSET_SPECS: tuple[dict[str, Any], ...] = (
+
+class CognitiveAssetSpec(TypedDict):
+    key: str
+    snapshot_path: Path
+    history_dir: Path
+    required: bool
+    category: str
+    summary: str
+
+
+class CognitiveAssetRow(TypedDict):
+    key: str
+    read_order: int
+    category: str
+    required: bool
+    exists: bool
+    snapshot_path: str
+    history_dir: str
+    summary: str
+    as_of_date: str
+
+
+_ASSET_SPECS: tuple[CognitiveAssetSpec, ...] = (
     {
         "key": "review_case_pack",
         "snapshot_path": Path("review") / "review_case_pack_last.json",
@@ -123,7 +146,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _extract_as_of_date(payload: dict[str, Any] | None) -> str:
+def _extract_as_of_date(payload: Mapping[str, object] | None) -> str:
     if not isinstance(payload, dict):
         return ""
     case_meta = payload.get("case_meta")
@@ -143,7 +166,7 @@ def generate_cognitive_asset_manifest(
     out_last = output_root_path / "review" / "cognitive_asset_manifest_last.json"
     out_hist_dir = output_root_path / "review" / "cognitive_asset_manifest_history"
 
-    assets: list[dict[str, Any]] = []
+    assets: list[CognitiveAssetRow] = []
     input_sources: dict[str, str | None] = {}
     missing_required_assets: list[str] = []
     resolved_as_of_date = ""
@@ -156,7 +179,7 @@ def generate_cognitive_asset_manifest(
         as_of_date = _extract_as_of_date(payload)
         if not resolved_as_of_date and as_of_date:
             resolved_as_of_date = as_of_date
-        descriptor = {
+        descriptor: CognitiveAssetRow = {
             "key": spec["key"],
             "read_order": order,
             "category": spec["category"],

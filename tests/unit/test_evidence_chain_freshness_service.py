@@ -8,11 +8,17 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
 import pytest
 
-from zservices.preflight.evidence_chain_freshness_service import generate_evidence_chain_freshness_report
+from zservices.preflight.evidence_chain_freshness_service import (
+    _asset_node,
+    _build_next_action,
+    _build_post_adopt_freshness,
+    _extract_registry_current,
+    generate_evidence_chain_freshness_report,
+)
 from zservices.preflight.profit_path_diagnostics_service import (
     OUT_LAST_RELATIVE_PATH as PROFIT_PATH_OUT_LAST_RELATIVE_PATH,
 )
@@ -53,6 +59,50 @@ def _write_required_evidence(path: Path, window_end: str) -> None:
         {"inputs": {"offline_eval_window_end": window_end}, "generated_at": "2026-04-24T10:00:00+00:00"},
     )
     _write_json(path / "runtime_data" / PROFIT_PATH_OUT_LAST_RELATIVE_PATH, {"window_end": window_end})
+
+
+def test_evidence_chain_freshness_payload_contracts_are_typed(tmp_path: Path) -> None:
+    registry_hints = get_type_hints(_extract_registry_current)
+    asset_hints = get_type_hints(_asset_node)
+    next_action_hints = get_type_hints(_build_next_action)
+    post_adopt_hints = get_type_hints(_build_post_adopt_freshness)
+    _write_json(
+        tmp_path / "runtime_data" / "stock_selector_registry__global.json",
+        {
+            "current": {
+                "version_id": "selector_v2",
+                "updated_at": "2026-04-24T09:10:52",
+                "metadata": {"manifest_path": "runtime_data/models/selector_v2.json"},
+            }
+        },
+    )
+    _write_json(tmp_path / "runtime_data" / "promotion_evidence_last.json", {"window_end": "2026-04-23"})
+
+    registry = _extract_registry_current(tmp_path / "runtime_data")
+    asset = _asset_node(
+        key="promotion_evidence",
+        snapshot_path=tmp_path / "runtime_data" / "promotion_evidence_last.json",
+        required=True,
+        target_window_end="2026-04-24",
+    )
+    next_action = _build_next_action([asset], latest_plan_date="2026-04-24")
+    post_adopt = _build_post_adopt_freshness(
+        registry_current=registry,
+        latest_plan_date="2026-04-24",
+        latest_selection_date="2026-04-24",
+        latest_plan_selector_version_id="selector_v2",
+        latest_selection_selector_version_id="selector_v2",
+    )
+
+    assert registry_hints["return"].__name__ == "RegistryCurrent"
+    assert asset_hints["return"].__name__ == "EvidenceChainAssetNode"
+    assert next_action_hints["return"].__name__ == "EvidenceChainNextAction"
+    assert post_adopt_hints["return"].__name__ == "PostAdoptFreshness"
+    assert registry["version_id"] == "selector_v2"
+    assert asset["status"] == "stale_vs_latest_plan"
+    assert next_action["action"] == "refresh_promotion_evidence"
+    assert post_adopt["status"] == "aligned_with_registry_current"
+    assert post_adopt["refresh_plan"]["status"] == "not_executed"
 
 
 def test_marks_required_evidence_stale_when_offline_eval_lags_latest_plan(tmp_path: Path) -> None:

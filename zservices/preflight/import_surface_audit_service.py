@@ -9,10 +9,11 @@ from __future__ import annotations
 import ast
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import NotRequired, TypedDict
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "import_surface_audit_last.json"
@@ -33,14 +34,66 @@ class ImportFinding:
     detail: str
 
 
+class ImportFindingRow(TypedDict):
+    path: str
+    line: int
+    col: int
+    kind: str
+    imported: str
+    detail: str
+
+
+class ImportSurfaceAuditInputs(TypedDict):
+    repo_root: str
+    include_paths: list[str]
+    exclude_dirs: list[str]
+    known_shim_modules: dict[str, str]
+    scanned_py_files: int
+
+
+class ImportSurfaceAuditSummary(TypedDict):
+    scripts_import_findings: int
+    shim_import_findings: int
+    other_suspicious_import_findings: int
+
+
+class ImportSurfaceAuditArtifacts(TypedDict):
+    last: str
+    history_dir: str
+
+
+class ImportSurfaceAuditPayload(TypedDict):
+    run_id: str
+    generated_at: str
+    facts_only: bool
+    inputs: ImportSurfaceAuditInputs
+    summary: ImportSurfaceAuditSummary
+    status: str
+    scripts_imports_sample: list[ImportFindingRow]
+    shim_imports_sample: list[ImportFindingRow]
+    other_suspicious_imports_sample: list[ImportFindingRow]
+    artifacts: NotRequired[ImportSurfaceAuditArtifacts]
+
+
 def _resolve_repo_root() -> Path:
     # zservices/preflight -> repo root
     return Path(__file__).resolve().parents[2]
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _finding_to_row(finding: ImportFinding) -> ImportFindingRow:
+    return {
+        "path": finding.path,
+        "line": finding.line,
+        "col": finding.col,
+        "kind": finding.kind,
+        "imported": finding.imported,
+        "detail": finding.detail,
+    }
 
 
 def _iter_python_files(*, repo_root: Path, include_roots: list[Path], exclude_dirs: set[str]) -> list[Path]:
@@ -121,7 +174,7 @@ def generate_import_surface_audit_report(
     repo_root: Path | None = None,
     include_paths: list[str] | None = None,
     write: bool = True,
-) -> dict[str, Any]:
+) -> ImportSurfaceAuditPayload:
     """Generate facts-only SSOT about scripts-imports and migration shim usage.
 
     This does NOT change any trading behavior; it only scans source code.
@@ -173,7 +226,7 @@ def generate_import_surface_audit_report(
             other_suspects.append(f)
 
     run_id = uuid.uuid4().hex[:12]
-    out: dict[str, Any] = {
+    out: ImportSurfaceAuditPayload = {
         "run_id": f"import_surface_audit_{run_id}",
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "facts_only": True,
@@ -190,9 +243,9 @@ def generate_import_surface_audit_report(
             "other_suspicious_import_findings": int(len(other_suspects)),
         },
         "status": "ok" if (not scripts_imports and not other_suspects) else "suspicious",
-        "scripts_imports_sample": [f.__dict__ for f in scripts_imports[:200]],
-        "shim_imports_sample": [f.__dict__ for f in shim_imports[:200]],
-        "other_suspicious_imports_sample": [f.__dict__ for f in other_suspects[:200]],
+        "scripts_imports_sample": [_finding_to_row(f) for f in scripts_imports[:200]],
+        "shim_imports_sample": [_finding_to_row(f) for f in shim_imports[:200]],
+        "other_suspicious_imports_sample": [_finding_to_row(f) for f in other_suspects[:200]],
     }
 
     if write:
@@ -200,10 +253,10 @@ def generate_import_surface_audit_report(
         OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
         _safe_write_json(OUT_LAST, out)
         _safe_write_json(OUT_HIST_DIR / f"{out['run_id']}_import_surface_audit.json", out)
-        out.setdefault("artifacts", {})
-        if isinstance(out["artifacts"], dict):
-            out["artifacts"]["last"] = str(OUT_LAST).replace("\\", "/")
-            out["artifacts"]["history_dir"] = str(OUT_HIST_DIR).replace("\\", "/")
+        out["artifacts"] = {
+            "last": str(OUT_LAST).replace("\\", "/"),
+            "history_dir": str(OUT_HIST_DIR).replace("\\", "/"),
+        }
 
     return out
 

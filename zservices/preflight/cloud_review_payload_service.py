@@ -13,7 +13,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from zservices.preflight.formal_evidence_summary_service import build_formal_evidence_summary
 from zservices.preflight.held_action_score_report_service import (
@@ -94,6 +94,31 @@ _SCENE_DEFAULTS: dict[str, dict[str, str]] = {
         "scene_label": "真实交易窗口复盘",
     },
 }
+
+
+class CloudReviewAnalysisRequest(TypedDict):
+    goal: str
+    why_it_matters: str
+    acceptance: list[str]
+    focus_questions: list[str]
+    guardrails: list[str]
+    scene_specific_checks: list[str]
+    evidence_priority: list[str]
+    rootcause_order: list[str]
+    responsibility_split_hint: dict[str, list[str]]
+    as_of_date: str
+
+
+class CloudReviewSceneMetadata(TypedDict):
+    review_scene: str
+    scene_label: str
+    evidence_level: str
+    window_type: str
+    window_start: str
+    window_end: str
+    producer_task_type: str
+    scene_context: dict[str, object]
+    model_context: dict[str, object]
 
 
 def _utc_now_iso() -> str:
@@ -445,7 +470,7 @@ def _build_scene_specific_checks(review_scene: str) -> list[str]:
     return common
 
 
-def _build_analysis_request(as_of_date: str, review_scene: str) -> dict[str, Any]:
+def _build_analysis_request(as_of_date: str, review_scene: str) -> CloudReviewAnalysisRequest:
     return _build_analysis_request_with_evidence(
         as_of_date=as_of_date,
         review_scene=review_scene,
@@ -453,7 +478,7 @@ def _build_analysis_request(as_of_date: str, review_scene: str) -> dict[str, Any
     )
 
 
-def _build_rootcause_order(formal_evidence_summary: dict[str, Any]) -> list[str]:
+def _build_rootcause_order(formal_evidence_summary: Mapping[str, object]) -> list[str]:
     profit_path = _safe_dict(formal_evidence_summary.get("profit_path"))
     aggregate = _safe_dict(profit_path.get("aggregate"))
     order = ["formal_evaluation"]
@@ -473,7 +498,7 @@ def _build_rootcause_order(formal_evidence_summary: dict[str, Any]) -> list[str]
     return deduped
 
 
-def _build_responsibility_split_hint(formal_evidence_summary: dict[str, Any]) -> dict[str, list[str]]:
+def _build_responsibility_split_hint(formal_evidence_summary: Mapping[str, object]) -> dict[str, list[str]]:
     hint = {
         "formal_evaluation": ["offline_eval", "promotion_evidence"],
         "upstream_selection": [
@@ -554,8 +579,8 @@ def _build_analysis_request_with_evidence(
     *,
     as_of_date: str,
     review_scene: str,
-    formal_evidence_summary: dict[str, Any],
-) -> dict[str, Any]:
+    formal_evidence_summary: Mapping[str, object],
+) -> CloudReviewAnalysisRequest:
     return {
         "goal": "基于正式只读事实，帮助分析本轮为什么赚钱/不赚钱，以及下一步最值得优先修什么。",
         "why_it_matters": "这样能减少重复犯错，把开发和调参时间优先花在更可能提升收益/降低回撤的地方。",
@@ -697,8 +722,8 @@ def _infer_review_scene(
     *,
     requested_scene: str,
     producer_task_type: str,
-    review_case_pack: dict[str, Any],
-    scene_artifacts: dict[str, Any],
+    review_case_pack: Mapping[str, object],
+    scene_artifacts: Mapping[str, object],
 ) -> str:
     if requested_scene:
         return requested_scene
@@ -720,9 +745,9 @@ def _build_scene_metadata(
     review_scene: str,
     producer_task_type: str,
     as_of_date: str,
-    review_case_pack: dict[str, Any],
-    scene_artifacts: dict[str, Any],
-) -> dict[str, Any]:
+    review_case_pack: Mapping[str, object],
+    scene_artifacts: Mapping[str, object],
+) -> CloudReviewSceneMetadata:
     defaults = _SCENE_DEFAULTS.get(review_scene) or _SCENE_DEFAULTS["governance_case"]
     case_meta = _safe_dict(review_case_pack.get("case_meta"))
     source_lane = str(case_meta.get("source_lane") or "").strip().lower()
@@ -731,11 +756,11 @@ def _build_scene_metadata(
         evidence_level = source_lane
     window_start = ""
     window_end = str(as_of_date or "")
-    scene_context: dict[str, Any] = {
+    scene_context: dict[str, object] = {
         "case_id": str(case_meta.get("case_id") or ""),
         "source_lane": source_lane,
     }
-    model_context: dict[str, Any] = {}
+    model_context: dict[str, object] = {}
 
     if review_scene == "training_post_eval":
         training_last, training_source_key = _select_training_post_eval_artifact(scene_artifacts)

@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import pandas as pd
 
@@ -60,6 +61,21 @@ STATUS_RULES = {
         "confidence": "low",
     },
 }
+
+
+class ThemeStructureThemeRow(TypedDict):
+    theme_type: str
+    ts_code: str
+    theme_name: str
+    daily_pct_change: float | None
+    moneyflow_pct_change: float | None
+    net_amount: float
+    company_num: int
+    lead_stock: str
+    net_buy_amount: float | None
+    net_sell_amount: float | None
+    theme_read: str
+    confidence: str
 
 
 def _utc_now_iso() -> str:
@@ -236,7 +252,7 @@ def _prepare_theme_rows(
     daily_df: pd.DataFrame,
     theme_type: str,
     top_n: int = 3,
-) -> list[dict[str, Any]]:
+) -> list[ThemeStructureThemeRow]:
     if moneyflow_df.empty:
         return []
     frame = moneyflow_df.copy()
@@ -268,7 +284,7 @@ def _prepare_theme_rows(
         ascending=[False, False, False],
     ).head(int(max(1, top_n)))
 
-    rows: list[dict[str, Any]] = []
+    rows: list[ThemeStructureThemeRow] = []
     for _, row in frame.iterrows():
         daily_pct = _safe_float(row.get("daily_pct_change"))
         net_amount = _safe_float(row.get("net_amount")) or 0.0
@@ -309,9 +325,9 @@ def _prepare_theme_rows(
 
 def _build_theme_structure_status(
     *,
-    market_breadth: dict[str, Any] | None,
-    sector_resonance: dict[str, Any] | None,
-    selected_themes: list[dict[str, Any]],
+    market_breadth: Mapping[str, object] | None,
+    sector_resonance: Mapping[str, object] | None,
+    selected_themes: list[ThemeStructureThemeRow],
 ) -> tuple[str, list[str]]:
     market_breadth_dict = _safe_dict(market_breadth)
     sector_resonance_dict = _safe_dict(sector_resonance)

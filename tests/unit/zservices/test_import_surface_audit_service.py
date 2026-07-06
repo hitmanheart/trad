@@ -7,11 +7,19 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import get_type_hints
+
+from zservices.preflight import import_surface_audit_service
 
 
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text.replace("\r\n", "\n").replace("\r", "\n"), encoding="utf-8", newline="\n")
+
+
+def test_import_surface_audit_report_uses_typed_payload_boundary() -> None:
+    hints = get_type_hints(import_surface_audit_service.generate_import_surface_audit_report)
+    assert hints["return"] is import_surface_audit_service.ImportSurfaceAuditPayload
 
 
 def test_audit_detects_scripts_imports_and_shims(tmp_path: Path) -> None:

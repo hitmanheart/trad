@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
 import pytest
 
@@ -17,6 +17,7 @@ from zservices.preflight.held_action_score_report_service import (
 )
 from zservices.preflight.profit_path_diagnostics_service import (
     OUT_LAST_RELATIVE_PATH as PROFIT_PATH_OUT_LAST_RELATIVE_PATH,
+    _extract_cost_metrics,
     generate_profit_path_diagnostics,
 )
 from zservices.preflight.style_fit_shadow_report_service import (
@@ -27,6 +28,32 @@ from zservices.preflight.style_fit_shadow_report_service import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_profit_path_cost_metrics_contract_is_typed() -> None:
+    hints = get_type_hints(_extract_cost_metrics)
+    out = _extract_cost_metrics(
+        {
+            "execution_diagnostics": {
+                "cost": {
+                    "turnover": "0.12",
+                    "fees_total": 3.4,
+                    "slippage_cost_abs": 0.05,
+                },
+                "signals_window": {"avg_sum_target_position": "0.73"},
+            }
+        }
+    )
+
+    assert hints["return"].__name__ == "_CostMetrics"
+    assert set(out) == {
+        "turnover",
+        "fees_total",
+        "slippage_cost_abs",
+        "avg_sum_target_position",
+    }
+    assert out["turnover"] == 0.12
+    assert out["avg_sum_target_position"] == 0.73
 
 
 def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) -> None:

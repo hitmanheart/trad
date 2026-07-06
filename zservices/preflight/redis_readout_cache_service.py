@@ -12,7 +12,7 @@ from __future__ import annotations
 import importlib
 import json
 from collections.abc import Iterator
-from typing import Any, Protocol, cast
+from typing import Protocol, TypedDict, cast
 
 try:
     redis: object | None = importlib.import_module("redis")
@@ -67,6 +67,38 @@ class _RedisModuleLike(Protocol):
     ) -> _ReadoutRedisClient: ...
 
 
+class ReadoutCachePayload(TypedDict, total=False):
+    source: str
+    status: str
+    asset_count: int
+    catalog: dict[str, object]
+
+
+class ReadoutCacheProbeEntry(TypedDict):
+    key: str
+    exists: bool
+    ttl_seconds: int | object | None
+    json_ok: bool
+    payload_type: str
+    error: str
+
+
+class ReadoutCacheProbeSummary(TypedDict):
+    entry_count: int
+    hit_count: int
+    miss_count: int
+    invalid_json_count: int
+
+
+class ReadoutCacheProbeReport(TypedDict):
+    status: str
+    source: str
+    fixed_keys: list[str]
+    catalog_pattern: str
+    entries: list[ReadoutCacheProbeEntry]
+    summary: ReadoutCacheProbeSummary
+
+
 def catalog_ui_model_key_pattern() -> str:
     return f"{CATALOG_UI_MODEL_KEY_PREFIX}:*"
 
@@ -89,7 +121,7 @@ def _client() -> _ReadoutRedisClient | None:
         return None
 
 
-def readout_cache_get_json(key: str) -> dict[str, Any] | None:
+def readout_cache_get_json(key: str) -> ReadoutCachePayload | None:
     client = _client()
     if client is None:
         return None
@@ -98,14 +130,14 @@ def readout_cache_get_json(key: str) -> dict[str, Any] | None:
         if not raw:
             return None
         payload = json.loads(str(raw))
-        return payload if isinstance(payload, dict) else None
+        return cast(ReadoutCachePayload, payload) if isinstance(payload, dict) else None
     except REDIS_JSON_READ_ERRORS:
         return None
 
 
 def readout_cache_set_json(
     key: str,
-    payload: dict[str, Any],
+    payload: ReadoutCachePayload,
     *,
     ttl_seconds: int = DEFAULT_READOUT_CACHE_TTL_SECONDS,
 ) -> bool:
@@ -130,7 +162,7 @@ def readout_cache_delete(key: str) -> bool:
         return False
 
 
-def probe_readout_cache_keys(*, catalog_limit: int = 20) -> dict[str, Any]:
+def probe_readout_cache_keys(*, catalog_limit: int = 20) -> ReadoutCacheProbeReport:
     """只读探测 Redis 试点 key 的存在、TTL 与 JSON 可解析状态。"""
     client = _client()
     fixed_keys = [
@@ -152,7 +184,7 @@ def probe_readout_cache_keys(*, catalog_limit: int = 20) -> dict[str, Any]:
             },
         }
 
-    entries: list[dict[str, Any]] = []
+    entries: list[ReadoutCacheProbeEntry] = []
     keys = list(fixed_keys)
     try:
         for key in client.scan_iter(match=catalog_ui_model_key_pattern(), count=100):

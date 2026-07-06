@@ -408,24 +408,24 @@ def test_readme_and_contracts_lock_effective_generation_limits_as_budget_only_bo
         assert snippet in contracts
 
 
-def test_readme_and_contracts_lock_market_env_weight_policy_current_default_to_shadow() -> None:
+def test_readme_and_contracts_lock_market_env_weight_policy_fixed_guarded_apply() -> None:
     readme = Path("README.md").read_text(encoding="utf-8")
     contracts = Path("docs/architecture/PROJECT_CONTRACTS.md").read_text(encoding="utf-8")
     config_text = Path("config/config.json").read_text(encoding="utf-8")
 
     readme_snippets = [
-        "`config/config.json` 当前已设置为 `shadow`",
-        "`apply` 当前只保留为显式候选/历史发布语义",
+        "生产链固定走受门禁的 apply",
+        "不再提供 `off|shadow|apply` 正式配置开关",
     ]
     contract_snippets = [
-        "当前正式默认配置已降回 `shadow`",
-        "当前正式默认并未放行 `market_env_trader_weight_policy` 权重 apply",
-        "`config/config.json::trading_plan_generation.market_env_weight_policy_mode = shadow`",
+        "生产链固定走受门禁的 apply",
+        "不再提供 `trading_plan_generation.market_env_weight_policy_mode` 正式配置开关",
+        "policy 缺失、过期、样本不足或行为门禁不通过时自动 no-op",
     ]
     forbidden_contract_snippets = [
         "`market_env_weight_policy_mode=apply` 可作为 SSOT 默认权重发布入口",
-        "并已放行默认 `market_env_trader_weight_policy` 权重 apply",
         "`config/config.json::trading_plan_generation.market_env_weight_policy_mode = apply`",
+        "`config/config.json::trading_plan_generation.market_env_weight_policy_mode = shadow`",
     ]
 
     for snippet in readme_snippets:
@@ -435,7 +435,7 @@ def test_readme_and_contracts_lock_market_env_weight_policy_current_default_to_s
     for snippet in forbidden_contract_snippets:
         assert snippet not in contracts
 
-    assert '"market_env_weight_policy_mode": "shadow"' in config_text
+    assert '"market_env_weight_policy_mode"' not in config_text
 
 
 def test_position_sizing_formal_default_stays_market_regime_overlay_in_docs_and_service_headers() -> None:

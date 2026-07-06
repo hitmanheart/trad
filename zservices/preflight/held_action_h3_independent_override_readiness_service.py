@@ -10,9 +10,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from share.contracts.model_version_contracts import get_held_action_rl_feedback_policy_contract
 from zservices.trading.trading_plan_generation_shared import (
@@ -63,6 +64,88 @@ H3_SMALL_SCOPE_FORMAL_APPLY_FORBIDDEN_FIELDS: tuple[str, ...] = (
     "training_label",
     "serving_default_inputs",
 )
+
+
+class TraderReadinessRow(TypedDict):
+    trader_type: str
+    h3_candidate: bool
+    readiness_status: str
+    h2_candidate: bool
+    model_readiness: str
+    sample_count: int
+    feature_count: int
+    readiness_block_reasons: list[str]
+    primary_block_reason: str
+
+
+class H3RlIoRetentionReview(TypedDict):
+    removed_now: list[str]
+    retained_now: list[str]
+
+
+class H3MoneyGateReadout(TypedDict):
+    advisory_status: str
+    clear_new_damage_check: str
+    must_not_block_responsibility_handoff_without_attributable_damage: bool
+
+
+class MinimalResponsibilityHandoffStaticContract(TypedDict):
+    owner_module: str
+    handoff_scope: str
+    covered_actions: list[str]
+    covered_traders: list[str]
+    decision_owner_before: str
+    decision_owner_after_candidate: str
+    not_covered_actions: list[str]
+    allowed_behavior_delta_fields: list[str]
+    conflict_case_policy: str
+    rl_inputs_removed_or_retained: H3RlIoRetentionReview
+    rl_outputs_removed_or_retained: H3RlIoRetentionReview
+    backup_restore_reference: str
+    manual_signout_required_for_capital_behavior: bool
+    money_gate_readout: H3MoneyGateReadout
+    formal_apply_allowed: bool
+    source_status: str
+
+
+class MinimalResponsibilityHandoffGapAudit(TypedDict):
+    status: str
+    source: str
+    audit_scope: str
+    present_fields: dict[str, list[str]]
+    missing_fields: dict[str, list[str]]
+    present_field_count: int
+    missing_field_count: int
+    static_contract_applied: bool
+    formal_apply_allowed_after_audit: bool
+    money_gate_hard_block: bool
+    must_not_read_as: list[str]
+
+
+class ResponsibilityHandoffAdmissionReview(TypedDict):
+    status: str
+    review_scope: str
+    covered_actions: list[str]
+    covered_traders: list[str]
+    decision_owner_before: str
+    decision_owner_after_candidate: str
+    contract_material_ready: bool
+    responsibility_handoff_admission_allowed: bool
+    formal_apply_allowed: bool
+    formal_apply_current_raw: bool
+    global_h3_enable_allowed: bool
+    global_h3_enable_current_raw: bool
+    behavior_changed: bool
+    money_gate_role: str
+    does_not_require: list[str]
+    still_required_before_formal_apply: list[str]
+    formal_apply_precheck_minimal_checklist: dict[str, object]
+    h3_isolation_compare_scope_review: dict[str, object]
+    manual_capital_behavior_signout_review: dict[str, object]
+    order_position_scope_signout_review: dict[str, object]
+    backup_restore_signout_review: dict[str, object]
+    no_h3_attributable_clear_new_damage_review: dict[str, object]
+    must_not_read_as: list[str]
 
 
 def _utc_now_iso() -> str:
@@ -1063,14 +1146,14 @@ def _promotion_capital_blocker(promotion: dict[str, Any]) -> str:
 def _build_trader_readiness(
     *,
     trader: str,
-    h2_candidate_by_trader: dict[str, Any],
-    h2_reason_by_trader: dict[str, Any],
-    sample_count_by_trader: dict[str, Any],
-    model_readiness_by_trader: dict[str, Any],
-    feature_cols_by_trader: dict[str, list[str]],
+    h2_candidate_by_trader: Mapping[str, object],
+    h2_reason_by_trader: Mapping[str, object],
+    sample_count_by_trader: Mapping[str, object],
+    model_readiness_by_trader: Mapping[str, object],
+    feature_cols_by_trader: Mapping[str, list[str]],
     capital_blocker: str,
-) -> dict[str, Any]:
-    sample_count = int(sample_count_by_trader.get(trader) or 0)
+) -> TraderReadinessRow:
+    sample_count = _safe_int(sample_count_by_trader.get(trader))
     model_readiness = str(model_readiness_by_trader.get(trader) or "insufficient_samples")
     h2_candidate = bool(h2_candidate_by_trader.get(trader))
     feature_cols = list(feature_cols_by_trader.get(trader) or [])
@@ -1104,7 +1187,9 @@ def _build_trader_readiness(
     }
 
 
-def _build_minimal_responsibility_handoff_static_contract(payload: dict[str, Any]) -> dict[str, Any]:
+def _build_minimal_responsibility_handoff_static_contract(
+    payload: Mapping[str, object],
+) -> MinimalResponsibilityHandoffStaticContract:
     return {
         "owner_module": "zservices/preflight/held_action_h3_independent_override_readiness_service.py",
         "handoff_scope": "future_h3_held_main_action_responsibility_handoff",
@@ -1179,10 +1264,13 @@ def _build_minimal_responsibility_handoff_static_contract(payload: dict[str, Any
     }
 
 
-def _build_minimal_responsibility_handoff_card_gap_audit(payload: dict[str, Any]) -> dict[str, Any]:
-    static_contract = _safe_dict(payload.get("minimal_responsibility_handoff_static_contract"))
-    if not static_contract:
-        static_contract = _build_minimal_responsibility_handoff_static_contract(payload)
+def _build_minimal_responsibility_handoff_card_gap_audit(
+    payload: Mapping[str, object],
+) -> MinimalResponsibilityHandoffGapAudit:
+    raw_static_contract = _safe_dict(payload.get("minimal_responsibility_handoff_static_contract"))
+    static_contract: Mapping[str, object] = (
+        raw_static_contract if raw_static_contract else _build_minimal_responsibility_handoff_static_contract(payload)
+    )
     evidence_refs = _safe_dict(payload.get("evidence_refs"))
     artifacts = _safe_dict(payload.get("artifacts"))
     consumer_boundaries = _safe_dict(payload.get("consumer_boundaries"))
@@ -1290,10 +1378,10 @@ def _build_minimal_responsibility_handoff_card_gap_audit(payload: dict[str, Any]
 
 def _build_responsibility_handoff_admission_review(
     *,
-    payload: dict[str, Any],
-    static_contract: dict[str, Any],
-    gap_audit: dict[str, Any],
-) -> dict[str, Any]:
+    payload: Mapping[str, object],
+    static_contract: MinimalResponsibilityHandoffStaticContract,
+    gap_audit: MinimalResponsibilityHandoffGapAudit,
+) -> ResponsibilityHandoffAdmissionReview:
     gap_ready = str(gap_audit.get("status") or "") == "ready_minimal_card_complete"
     formal_apply_allowed = bool(payload.get("formal_apply_allowed"))
     global_enable_allowed = bool(payload.get("global_h3_enable_allowed"))
@@ -1607,7 +1695,7 @@ def _build_responsibility_handoff_admission_review(
             "h3_formal_apply_allowed",
         ],
     }
-    closure_source_plan: dict[str, Any] = {
+    closure_source_plan: dict[str, object] = {
         "status": "source_paths_declared_no_new_readboard_or_long_compare",
         "plan_scope": "close_existing_h3_formal_apply_precheck_items_only",
         "current_flow_steps": [
@@ -1894,8 +1982,8 @@ def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) 
         "minimal_responsibility_handoff_card_gap_audit": dict(gap_audit),
         "responsibility_handoff_admission_review": _build_responsibility_handoff_admission_review(
             payload=payload,
-            static_contract=dict(static_contract),
-            gap_audit=dict(gap_audit),
+            static_contract=static_contract,
+            gap_audit=gap_audit,
         ),
     }
 

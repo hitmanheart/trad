@@ -2,12 +2,12 @@
 文件路径：zservices/trading/market_env_trader_weight_calibration_service.py
 文件名：market_env_trader_weight_calibration_service.py
 主要功能/职责：基于离线评估历史（trading_plan_offline_eval_history）与 MarketEnv 证据，
-生成“MarketEnv→Trader 权重影响”的校准策略 SSOT（monitoring-only）。
+生成“MarketEnv→Trader 权重影响”的校准策略 SSOT。
 
 设计原则（赚钱语义优先）：
 - 不造假：证据不足时自然退化为 multiplier=1.0（不靠 enabled 开关）。
 - 可回放：输入仅来自本地 SSOT（history + MarketEnv judge），输出落盘为 SSOT（+history）。
-- 不直接改写生产决策：当前阶段仅产出 policy SSOT，供 UI/审计/后续 governed artifacts 参考。
+- 本服务只生产 policy SSOT，不直接下单；交易计划消费侧固定走 guarded apply，证据不足时自动 no-op。
 """
 
 from __future__ import annotations
@@ -107,7 +107,7 @@ def generate_market_env_trader_weight_policy_report(
     retention_days: int = 180,
     write: bool = True,
 ) -> dict[str, Any]:
-    """Generate MarketEnv→Trader weight policy (monitoring-only).
+    """Generate MarketEnv→Trader weight policy.
 
     Output SSOT:
     - runtime_data/market_env_trader_weight_policy_last.json

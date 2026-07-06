@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from share.utils.structure_intent_runtime_resolver import load_structure_intent_live_latest
 from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
@@ -28,6 +29,29 @@ READOUT_LABELS = {
     "mixed_structure": "混合结构",
     "insufficient_structure_evidence": "结构证据不足",
 }
+
+
+class StructureIntentTraderReadoutRow(TypedDict):
+    trader_type: str
+    top_candidate_count: int
+    readout_counts: dict[str, int]
+
+
+class StructureIntentCurrentCandidateReadout(TypedDict):
+    status: str
+    candidate_count: int
+    high_signal_candidate_count: int
+    readout_counts: dict[str, int]
+    readout_labels: dict[str, str]
+    by_trader: list[StructureIntentTraderReadoutRow]
+
+
+class StructureIntentDeeperCandidateRecommendation(TypedDict):
+    status: str
+    pullback_quality_ready: bool
+    distribution_risk_score_ready: bool
+    next_step: str
+    must_not_read_as: list[str]
 
 
 def _utc_now_iso() -> str:
@@ -83,7 +107,7 @@ def _safe_float(value: object) -> float | None:
         return None
 
 
-def _score_rows_from_structure(payload: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+def _score_rows_from_structure(payload: Mapping[str, object] | None) -> dict[str, dict[str, Any]]:
     raw = _safe_dict(payload)
     results = _safe_dict(raw.get("results"))
     acceptance = _safe_dict(results.get("score_acceptance_read"))
@@ -91,11 +115,11 @@ def _score_rows_from_structure(payload: dict[str, Any] | None) -> dict[str, dict
     return {str(key): dict(value) for key, value in score_rows.items() if isinstance(value, dict)}
 
 
-def _current_candidate_readout(style_fit: dict[str, Any] | None) -> dict[str, Any]:
+def _current_candidate_readout(style_fit: Mapping[str, object] | None) -> StructureIntentCurrentCandidateReadout:
     raw = _safe_dict(style_fit)
     per_trader = _safe_dict(raw.get("per_trader"))
     total_counts = {key: 0 for key in READOUT_LABELS}
-    trader_rows: list[dict[str, Any]] = []
+    trader_rows: list[StructureIntentTraderReadoutRow] = []
     for trader, row in per_trader.items():
         if not isinstance(row, dict):
             continue
@@ -124,11 +148,13 @@ def _current_candidate_readout(style_fit: dict[str, Any] | None) -> dict[str, An
     }
 
 
-def _score_value(row: dict[str, Any], key: str) -> float | None:
+def _score_value(row: Mapping[str, object], key: str) -> float | None:
     return _safe_float(row.get(key))
 
 
-def _score_recommendation(score_rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def _score_recommendation(
+    score_rows: Mapping[str, Mapping[str, object]],
+) -> StructureIntentDeeperCandidateRecommendation:
     pullback = _safe_dict(score_rows.get("pullback_quality"))
     distribution = _safe_dict(score_rows.get("distribution_risk_score"))
     pullback_conf = _score_value(pullback, "path_stat_confidence")

@@ -13,6 +13,7 @@
 注意：本文件已完成指标体系统一，移除了BasePerformanceMetrics和ContextualPerformanceMetrics
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, cast
@@ -20,10 +21,22 @@ from typing import Any, cast
 import pandas as pd
 
 from .evaluation_enums import EvaluationMode, EvaluatorType, MetricType
+from .unified_evaluator_schema import PerformanceMetrics
 
 
-# 移除TYPE_CHECKING导入以避免循环依赖
-# PerformanceMetrics将在需要时延迟导入
+def _coerce_performance_metrics(value: object) -> PerformanceMetrics | None:
+    if value is None or isinstance(value, PerformanceMetrics):
+        return value
+    if isinstance(value, Mapping):
+        metric_values = {
+            field_name: value[field_name]
+            for field_name in PerformanceMetrics.field_names()
+            if field_name in value
+        }
+        return PerformanceMetrics(**metric_values)
+    raise TypeError("performance_metrics must be PerformanceMetrics, mapping, or None")
+
+
 @dataclass
 class NoveltyMetrics:
     """新颖性指标"""
@@ -100,8 +113,8 @@ class EvaluationResult:
     success: bool = True
     error_message: str = ""
 
-    # 性能指标（统一使用PerformanceMetrics）
-    performance_metrics: Any | None = None
+    # 性能指标（统一使用 PerformanceMetrics；__post_init__ 兼容历史 dict 输入）
+    performance_metrics: PerformanceMetrics | None = None
     execution_time: float = 0.0
     memory_usage: float = 0.0
     warnings: list[str] = field(default_factory=list)
@@ -137,6 +150,8 @@ class EvaluationResult:
         if not self.warnings:
             self.warnings = []
 
+        self.performance_metrics = _coerce_performance_metrics(self.performance_metrics)
+
         # 兼容：如果未显式提供 overall_fitness，但 performance_metrics 携带该字段，则同步
         try:
             if (
@@ -166,9 +181,6 @@ class EvaluationResult:
 
         # 如果performance_metrics为None，创建默认实例
         if self.performance_metrics is None:
-            # 延迟导入避免循环依赖
-            from share.contracts.unified_evaluator_schema import PerformanceMetrics
-
             self.performance_metrics = PerformanceMetrics()
 
     # ==================== 原有方法保持不变 ====================
@@ -225,7 +237,7 @@ class EvaluationResult:
         """获取各指标类型的聚合得分。"""
         if not self.performance_metrics:
             return {}
-        return cast(dict[MetricType, float], self.performance_metrics.aggregate_by_metric_type())
+        return self.performance_metrics.aggregate_by_metric_type()
 
     # 兼容别名：部分调用方使用 result.metrics 访问性能指标
     @property
@@ -233,8 +245,8 @@ class EvaluationResult:
         return self.performance_metrics
 
     @metrics.setter
-    def metrics(self, value: object) -> None:
-        self.performance_metrics = value
+    def metrics(self, value: PerformanceMetrics | Mapping[str, object] | None) -> None:
+        self.performance_metrics = _coerce_performance_metrics(value)
 
 
 @dataclass

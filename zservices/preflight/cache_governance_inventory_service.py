@@ -13,7 +13,7 @@ import importlib.util
 import re
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
 DEFAULT_SCAN_ROOTS: tuple[str, ...] = (
     "config",
@@ -58,6 +58,45 @@ _PATTERNS: tuple[tuple[str, str, str], ...] = (
 )
 
 
+class DependencyStatusRow(TypedDict):
+    available: bool
+    role: str
+
+
+class CacheClassification(TypedDict):
+    cache_scope: str
+    redis_fit: str
+    risk_level: str
+    recommendation: str
+
+
+class CacheInventoryEntry(CacheClassification):
+    path: str
+    line: int
+    mechanism: str
+    note: str
+    snippet: str
+    governance_bucket: str
+
+
+class CacheGovernanceInventoryReport(TypedDict):
+    status: str
+    source: str
+    project_root: str
+    scanned_roots: list[str]
+    entry_count: int
+    mechanism_counts: dict[str, int]
+    risk_counts: dict[str, int]
+    redis_fit_counts: dict[str, int]
+    governance_bucket_counts: dict[str, int]
+    governance_bucket_policy: dict[str, str]
+    redis_candidate_entries: list[CacheInventoryEntry]
+    dependency_status: dict[str, DependencyStatusRow]
+    legacy_optional_backend_missing: list[str]
+    recommended_policy: dict[str, str]
+    entries: list[CacheInventoryEntry]
+
+
 def _is_skipped(path: Path) -> bool:
     parts = {part.replace("\\", "/") for part in path.parts}
     joined = path.as_posix()
@@ -66,8 +105,8 @@ def _is_skipped(path: Path) -> bool:
     return any(f"/{skip}/" in f"/{joined}/" for skip in _SKIP_DIR_NAMES if "/" in skip)
 
 
-def _dependency_status() -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+def _dependency_status() -> dict[str, DependencyStatusRow]:
+    out: dict[str, DependencyStatusRow] = {}
     for name in ("redis", "redis_cache", "cacheout", "mongo_cache"):
         spec = importlib.util.find_spec(name)
         out[name] = {
@@ -82,7 +121,7 @@ def _dependency_status() -> dict[str, dict[str, Any]]:
     return out
 
 
-def _classify_entry(*, mechanism: str, path: Path) -> dict[str, str]:
+def _classify_entry(*, mechanism: str, path: Path) -> CacheClassification:
     path_text = path.as_posix()
     if mechanism == "legacy_optional_backend":
         return {
@@ -174,9 +213,9 @@ def generate_cache_governance_inventory(
     project_root: str | Path = ".",
     scan_roots: tuple[str, ...] = DEFAULT_SCAN_ROOTS,
     limit: int = 500,
-) -> dict[str, Any]:
+) -> CacheGovernanceInventoryReport:
     root = Path(project_root)
-    entries: list[dict[str, Any]] = []
+    entries: list[CacheInventoryEntry] = []
     regexes = [(name, re.compile(pattern), note) for name, pattern, note in _PATTERNS]
     for path in _iter_python_files(project_root=root, scan_roots=scan_roots):
         try:
@@ -194,17 +233,16 @@ def generate_cache_governance_inventory(
                     mechanism=mechanism,
                     path=rel,
                 )
-                entries.append(
-                    {
-                        "path": rel,
-                        "line": int(lineno),
-                        "mechanism": mechanism,
-                        "note": note,
-                        "snippet": line.strip()[:180],
-                        "governance_bucket": governance_bucket,
-                        **classified,
-                    }
-                )
+                entry: CacheInventoryEntry = {
+                    "path": rel,
+                    "line": int(lineno),
+                    "mechanism": mechanism,
+                    "note": note,
+                    "snippet": line.strip()[:180],
+                    "governance_bucket": governance_bucket,
+                    **classified,
+                }
+                entries.append(entry)
                 break
             if len(entries) >= int(limit):
                 break
@@ -224,7 +262,7 @@ def generate_cache_governance_inventory(
     missing_optional = [
         name
         for name in ("redis_cache", "cacheout", "mongo_cache")
-        if not bool(dependency_status.get(name, {}).get("available"))
+        if not dependency_status[name]["available"]
     ]
     return {
         "status": "ok",

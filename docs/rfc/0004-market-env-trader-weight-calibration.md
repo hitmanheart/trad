@@ -1,7 +1,7 @@
-# RFC 0004: MarketEnv→Trader 权重影响（证据闭环校准，Monitoring-Only）
+# RFC 0004: MarketEnv→Trader 权重影响（证据闭环校准，Guarded Apply）
 
 - 结论小结
-  - 本 RFC 定义“市场环境（MarketEnv）如何影响 Trader 权重”的长期方案：必须由历史证据校准并落盘为 SSOT，默认不改变生产决策，只做 monitoring-only 产物与可回放验证。
+  - 本 RFC 定义“市场环境（MarketEnv）如何影响 Trader 权重”的长期方案：必须由历史证据校准并落盘为 SSOT；生产消费固定走 guarded apply，证据不足、过期、样本不足或行为门禁不通过时自动 no-op。
   - 禁止固定 multiplier/拍脑袋映射（例如 0.5+score、或固定 0.9-1.1）：证据不足时自然退化为 multiplier=1.0（不依赖 enabled 开关）。
   - 处理真实市场常见缺口（停牌/缺 bar）：离线评估必须输出真实可用结果（partial_data），并把 data_quality 纳入权重证据的收缩/惩罚，避免虚高。
 
@@ -58,9 +58,10 @@
 - 证据来源必须是历史回放指标（cand vs equal_weight），不得凭空指定正负与幅度。
 - multiplier 的偏离幅度必须随证据强度自动收缩：
   - 样本数少、evidence_quality 低、data_quality 低 → confidence 低 → multiplier 自动趋近 1.0。
-- 任何“影响生产权重”的引入必须先满足：
+- 任何“影响生产权重”的生效必须满足：
   - 监控产物连续多周稳定；
   - 通过离线回放对照证明确实提升目标函数（收益/回撤/成本等）。
+  - 生产消费侧的样本、新鲜度、clip 与行为门禁全部通过。
 
 ---
 

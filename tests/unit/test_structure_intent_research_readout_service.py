@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
 from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
 from zservices.preflight.structure_intent_research_readout_service import (
     OUT_LAST_RELATIVE_PATH,
+    _current_candidate_readout,
+    _score_recommendation,
     generate_structure_intent_research_readout,
 )
 from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
@@ -21,6 +23,47 @@ from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIV
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_structure_intent_research_readout_helpers_are_typed() -> None:
+    readout_hints = get_type_hints(_current_candidate_readout)
+    recommendation_hints = get_type_hints(_score_recommendation)
+
+    readout = _current_candidate_readout(
+        {
+            "per_trader": {
+                "stable": {
+                    "top_candidate_count": 1,
+                    "structure_candidate_readout_counts": {
+                        "pullback_confirmed": 1,
+                        "distribution_risk_warning": 0,
+                        "mixed_structure": 0,
+                        "insufficient_structure_evidence": 0,
+                    },
+                }
+            }
+        }
+    )
+    recommendation = _score_recommendation(
+        {
+            "pullback_quality": {
+                "high_minus_low_return_diff": 0.04,
+                "path_stat_confidence": 0.9,
+            },
+            "distribution_risk_score": {
+                "high_minus_low_return_diff": -0.03,
+                "path_stat_confidence": 0.8,
+            },
+        }
+    )
+
+    assert readout_hints["return"].__name__ == "StructureIntentCurrentCandidateReadout"
+    assert recommendation_hints["return"].__name__ == "StructureIntentDeeperCandidateRecommendation"
+    assert readout["candidate_count"] == 1
+    assert readout["by_trader"][0]["trader_type"] == "stable"
+    assert recommendation["status"] == "worth_lgbm_stock_selection_research_candidate"
+    assert "formal_lgbm_feature_enabled" in recommendation["must_not_read_as"]
+    assert "trading_signal" in recommendation["must_not_read_as"]
 
 
 def test_generate_structure_intent_research_readout_marks_deeper_candidate_when_scores_are_stable(

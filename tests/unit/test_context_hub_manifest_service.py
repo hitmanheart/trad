@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args, get_type_hints
 
+from zservices.preflight import context_hub_manifest_service
 from zservices.preflight.context_hub_manifest_service import generate_context_hub_manifest
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
@@ -26,6 +27,22 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 def _write_payload(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_context_hub_manifest_keeps_typed_readout_boundaries() -> None:
+    module_hints = get_type_hints(context_hub_manifest_service)
+    asset_specs_hint = module_hints["_ASSET_SPECS"]
+    assert get_args(asset_specs_hint)[0] is context_hub_manifest_service.ContextHubAssetSpec
+
+    build_assets_return = get_type_hints(context_hub_manifest_service._build_assets)["return"]
+    asset_rows_hint = get_args(build_assets_return)[0]
+    assert get_args(asset_rows_hint)[0] is context_hub_manifest_service.ContextHubAssetRow
+
+    topic_payload_hints = get_type_hints(context_hub_manifest_service._build_topic_payloads)
+    topic_assets_hint = topic_payload_hints["assets"]
+    topic_payloads_return = topic_payload_hints["return"]
+    assert get_args(topic_assets_hint)[0] is context_hub_manifest_service.ContextHubAssetRow
+    assert get_args(topic_payloads_return)[0] is context_hub_manifest_service.ContextHubTopicPayload
 
 
 def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path: Path) -> None:

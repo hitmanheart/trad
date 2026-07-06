@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import get_type_hints
 
 from tests.unit.cloud_review_payload_test_fixtures import (
     seed_default_cloud_review_inputs,
@@ -15,12 +16,52 @@ from tests.unit.cloud_review_payload_test_fixtures import (
     write_json,
 )
 from zservices.preflight.cloud_review_payload_service import (
+    _build_analysis_request_with_evidence,
+    _build_scene_metadata,
     describe_cloud_review_scene,
     generate_cloud_review_payload,
     get_cloud_review_scene_catalog,
     humanize_cloud_review_scene,
     resolve_cloud_review_producer_task_type,
 )
+
+
+def test_cloud_review_request_and_scene_metadata_contracts_are_typed() -> None:
+    request_hints = get_type_hints(_build_analysis_request_with_evidence)
+    metadata_hints = get_type_hints(_build_scene_metadata)
+
+    review_request = _build_analysis_request_with_evidence(
+        as_of_date="2026-03-28",
+        review_scene="training_post_eval",
+        formal_evidence_summary={"offline_eval": {"status": "ok"}},
+    )
+    scene_metadata = _build_scene_metadata(
+        review_scene="training_post_eval",
+        producer_task_type="rl_high_budget_training",
+        as_of_date="2026-03-28",
+        review_case_pack={"case_meta": {"source_lane": "real", "case_id": "case-1"}},
+        scene_artifacts={
+            "rl_training_batch_last": {
+                "status": "ok",
+                "started_at_utc": "2026-03-27T01:00:00+00:00",
+                "finished_at_utc": "2026-03-28T02:00:00+00:00",
+            },
+            "training_history_latest": {
+                "latest_by_trader": [{"trader_type": "stable"}],
+            },
+            "_paths": {"rl_training_batch_last": "runtime_data/tmp/rl_training_batch_last.json"},
+        },
+    )
+
+    assert request_hints["return"].__name__ == "CloudReviewAnalysisRequest"
+    assert metadata_hints["return"].__name__ == "CloudReviewSceneMetadata"
+    assert review_request["evidence_priority"] == ["real", "paper", "backfill", "replay"]
+    assert "只读分析，不得自动改正式交易计划、晋级结果或训练参数。" in review_request["guardrails"]
+    assert scene_metadata["review_scene"] == "training_post_eval"
+    assert scene_metadata["evidence_level"] == "offline_eval"
+    assert scene_metadata["window_type"] == "post_training_eval"
+    assert scene_metadata["scene_context"]["training_review_target"]["source_boundary"] == "formal_training_batch_latest"
+    assert scene_metadata["model_context"]["latest_training_by_trader"] == [{"trader_type": "stable"}]
 
 
 def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_root(tmp_path: Path) -> None:

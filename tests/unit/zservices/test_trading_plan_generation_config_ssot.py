@@ -41,7 +41,6 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
         "trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days": 33,
         "trading_plan_generation.trader_rl_serving_registry_path": "runtime_data/custom_trader_rl_registry.json",
         "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": "ranked_symbols",
-        "trading_plan_generation.market_env_weight_policy_mode": "apply",
         "trading_plan_generation.market_env_weight_policy_path": "runtime_data/custom_market_env_policy.json",
         "trading_plan_generation.market_env_weight_policy_min_samples": 8,
         "trading_plan_generation.market_env_weight_policy_clip": 0.35,
@@ -102,7 +101,6 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
         "trading_plan_generation.trader_rl_serving_registry_path": "",
         "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": "weird",
         "trading_plan_generation.h3_formal_apply_mode": "all_traders",
-        "trading_plan_generation.market_env_weight_policy_mode": "weird",
         "trading_plan_generation.market_env_weight_policy_clip": "2.0",
     }
 
@@ -138,7 +136,7 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
     assert str(cfg.trader_rl_serving_registry_path) == str(default_cfg.trader_rl_serving_registry_path)
     assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "off"
     assert str(cfg.h3_formal_apply_mode) == "off"
-    assert str(cfg.market_env_weight_policy_mode) == "shadow"
+    assert str(cfg.market_env_weight_policy_mode) == "apply"
     assert float(cfg.market_env_weight_policy_clip) == 1.0
     assert not hasattr(cfg, "team_seat_budget_weight_mode")
 
@@ -208,14 +206,18 @@ def test_trading_plan_generation_config_no_longer_exposes_trader_rl_mode_switch(
     assert "trader_rl_serving_mode" not in trading_plan_cfg
 
 
-def test_trading_plan_generation_config_ssot_defaults_market_env_weight_policy_to_shadow() -> None:
+def test_trading_plan_generation_config_no_longer_exposes_market_env_weight_policy_mode_ssot() -> None:
     import json
     from pathlib import Path
 
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+    cfg = TradingPlanGenerationConfig()
     config_obj = json.loads(Path("config/config.json").read_text(encoding="utf-8"))
     trading_plan_cfg = config_obj.get("trading_plan_generation") if isinstance(config_obj.get("trading_plan_generation"), dict) else {}
 
-    assert str(trading_plan_cfg.get("market_env_weight_policy_mode") or "") == "shadow"
+    assert str(cfg.market_env_weight_policy_mode) == "apply"
+    assert "market_env_weight_policy_mode" not in trading_plan_cfg
 
 
 def test_trading_plan_generation_config_reads_legacy_step_c_shadow_key_as_compat(monkeypatch) -> None:

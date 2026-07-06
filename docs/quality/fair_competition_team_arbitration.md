@@ -13,7 +13,7 @@
   - 第一层：离线评估（offline_eval）产出/更新仲裁权重（投票权）。
   - 第二层：TradingPolicy（执行约束/换手抑制/风控）决定“能不能下单、怎么下单、是否需要减仓”，避免全仓乱换。
 - MarketEnv / 历史 AutoGen 口径不破坏公平竞争：
-  - MarketEnv 的 multiplier 当前是“监控/诊断口径（monitoring-only）”，不会直接改写生产权重（已明确 retired）。
+  - MarketEnv 的 multiplier 当前是“正式 guarded apply”：只有证据、样本、新鲜度和行为门禁都通过才影响生产权重；否则自动 no-op。
   - 历史 AutoGen champions 链路已退出当前正式主链，因此当前公平竞争只讨论 `trader` 自身信号 + 仲裁权重，不再存在“第二套冠军策略源”。
 
 ## 1) 你脑海里的“交易团队投票”在代码里的对应关系（facts-only）
@@ -57,7 +57,7 @@
   - `runtime_data/trading_plan_offline_eval_last.json`（+ `runtime_data/trading_plan_offline_eval_history/*`）
 - 仲裁权重 SSOT（用于 carry-forward，避免周内证据缺失导致乱跳）
   - `runtime_data/trading_plan_arbitration_weights_last.json`（+ history 目录）
-- MarketEnv→Trader 校准策略（监控用途，不直接改写生产权重）
+- MarketEnv→Trader 校准策略（正式 guarded apply 输入，证据不足自动 no-op）
   - `runtime_data/market_env_trader_weight_policy_last.json`（+ history）
 
 ## 4) “两天策略变化大怎么调仓？”（现状回答，不发明新机制）
@@ -71,8 +71,8 @@
 ## 5) MarketEnv 与历史 AutoGen：如何不破坏“公平竞争”
 
 - MarketEnv
-  - 现状：会生成 suggestions / 校准 policy SSOT，但不会直接 multiplier 改写生产权重（retired）。
-  - 理由：固定 multiplier 容易抬权无证据 trader，降低整体可控性（赚钱语义优先：先证据、再治理、再灰度）。
+  - 现状：会生成 suggestions / 校准 policy SSOT；生产链读取后走 guarded apply，证据不足、过期、样本不足或低置信时自动 no-op。
+  - 理由：固定 multiplier 容易抬权无证据 trader，降低整体可控性；当前只允许证据校准后的 policy 在护栏内生效。
 - 历史 AutoGen champions
   - 当前口径：该链路已从正式主链删除，不再给不同 trader_type 推送冠军策略。
   - 当前影响：公平竞争只比较 `trader RL` 自己的信号质量与离线证据，不再需要额外处理 AutoGen 的策略源干预。
@@ -86,7 +86,7 @@
 - 推荐执行（容器内，若你按 README 的方式运行服务）：
   - 一键生成本周治理产物（推荐）：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/weekly_governance_review.py"`
   - 自动运行（调度器 cron，默认周日 05:40）：由 `DataUpdateScheduler` 定时任务 `weekly_governance_review` 触发（不改变生产交易语义）。
-  - 产物（facts-only，均为 monitoring-only，不自动改生产语义）：
+  - 产物（facts-only；其中 MarketEnv policy 可被生产链 guarded apply 消费，其他治理产物不自动改生产语义）：
     - `runtime_data/governance/walk_forward_governance_report_last.json`（+ md + history）
     - `runtime_data/market_env_trader_weight_policy_last.json`（+ history）
     - `runtime_data/trading_policy_tuning_last.json`（+ history；不自动写入 `config/system/trading_policy_config.json`）

@@ -10,9 +10,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
@@ -23,7 +24,27 @@ SCHEMA_VERSION = "evaluation_asset_manifest_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
 
-_ASSET_SPECS: tuple[dict[str, Any], ...] = (
+
+class EvaluationAssetSpec(TypedDict):
+    key: str
+    snapshot_path: Path
+    required: bool
+    category: str
+    summary: str
+
+
+class EvaluationAssetRow(TypedDict):
+    key: str
+    read_order: int
+    category: str
+    required: bool
+    exists: bool
+    snapshot_path: str
+    summary: str
+    as_of_date: str
+
+
+_ASSET_SPECS: tuple[EvaluationAssetSpec, ...] = (
     {
         "key": "trading_plan_offline_eval",
         "snapshot_path": Path("trading_plan_offline_eval_last.json"),
@@ -399,7 +420,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _extract_as_of_date(payload: dict[str, Any] | None) -> str:
+def _extract_as_of_date(payload: Mapping[str, object] | None) -> str:
     if not isinstance(payload, dict):
         return ""
     case_meta = payload.get("case_meta")
@@ -419,14 +440,14 @@ def _extract_as_of_date(payload: dict[str, Any] | None) -> str:
     )
 
 
-def _extract_case_pack_appendix_refs(review_case_pack: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _extract_case_pack_appendix_refs(review_case_pack: Mapping[str, object] | None) -> list[dict[str, str]]:
     if not isinstance(review_case_pack, dict):
         return []
     governance_summary_raw = review_case_pack.get("governance_summary")
     governance_summary = dict(governance_summary_raw) if isinstance(governance_summary_raw, dict) else {}
     refs_raw = governance_summary.get("analysis_appendix_references")
     refs = list(refs_raw) if isinstance(refs_raw, list) else []
-    out: list[dict[str, Any]] = []
+    out: list[dict[str, str]] = []
     for item in refs:
         if not isinstance(item, dict):
             continue
@@ -443,10 +464,22 @@ def _extract_case_pack_appendix_refs(review_case_pack: dict[str, Any] | None) ->
     return [item for item in out if item["key"]]
 
 
+def _resolved_asset_entry(key: str, assets_by_key: Mapping[str, EvaluationAssetRow]) -> dict[str, str]:
+    item = assets_by_key.get(key)
+    if item is None:
+        return {"key": key, "snapshot_path": "", "category": "", "summary": ""}
+    return {
+        "key": key,
+        "snapshot_path": item["snapshot_path"],
+        "category": item["category"],
+        "summary": item["summary"],
+    }
+
+
 def _build_question_guides(
     *,
-    assets: list[dict[str, Any]],
-    review_case_pack_payload: dict[str, Any] | None,
+    assets: list[EvaluationAssetRow],
+    review_case_pack_payload: Mapping[str, object] | None,
 ) -> list[dict[str, Any]]:
     assets_by_key = {
         str(item.get("key") or ""): item
@@ -496,12 +529,7 @@ def _build_question_guides(
                 "rootcause_layers": [str(item) for item in (spec.get("rootcause_layers") or []) if str(item).strip()],
                 "explain_order": explain_order,
                 "resolved_assets": [
-                    {
-                        "key": key,
-                        "snapshot_path": str((assets_by_key.get(key) or {}).get("snapshot_path") or ""),
-                        "category": str((assets_by_key.get(key) or {}).get("category") or ""),
-                        "summary": str((assets_by_key.get(key) or {}).get("summary") or ""),
-                    }
+                    _resolved_asset_entry(key, assets_by_key)
                     for key in read_first + [key for key in then_read if key not in read_first]
                 ],
                 "case_pack_appendix_references": [appendix_by_key[key] for key in appendix_keys],
@@ -521,7 +549,7 @@ def generate_evaluation_asset_manifest(
     out_last = output_root_path / "evaluation" / "evaluation_asset_manifest_last.json"
     out_hist_dir = output_root_path / "evaluation" / "evaluation_asset_manifest_history"
 
-    assets: list[dict[str, Any]] = []
+    assets: list[EvaluationAssetRow] = []
     input_sources: dict[str, str | None] = {}
     missing_required_assets: list[str] = []
     resolved_as_of_date = ""

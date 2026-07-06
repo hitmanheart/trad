@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from typing import get_type_hints
+
 from tests.unit.test_formal_evidence_summary_service_helpers import (
     assert_formal_preset_trainable,
     assert_selector_pair_review,
@@ -20,10 +22,18 @@ from tests.unit.test_formal_evidence_summary_service_helpers import (
     selector_repair_matrix_opportunistic_positive_research,
     selector_repair_matrix_stable_negative,
 )
+from zservices.preflight import formal_evidence_summary_team_gate
 from zservices.preflight.formal_evidence_summary_service import (
     build_responsibility_layer_4_completion_summary,
     build_team_gate_context_summary,
 )
+
+
+def test_team_gate_compact_builders_keep_typed_readout_boundaries() -> None:
+    posterior_hints = get_type_hints(formal_evidence_summary_team_gate._build_position_sizing_posterior_compact)
+    context_hints = get_type_hints(formal_evidence_summary_team_gate.build_team_gate_context_summary)
+    assert posterior_hints["return"] == formal_evidence_summary_team_gate.PositionSizingPosteriorCompact | None
+    assert context_hints["return"] == formal_evidence_summary_team_gate.TeamGateContextCompact | None
 
 
 def test_build_responsibility_layer_1_capability_handoff_reuses_existing_evidence_without_script() -> None:
@@ -412,8 +422,8 @@ def test_build_responsibility_layer_4_completion_keeps_team_gate_apply_strict() 
     assert out["team_gate_coordination_review_ready"] is True
     assert out["formal_team_weight_change_allowed"] is True
     assert out["formal_seat_budget_behavior_change_allowed"] is False
-    assert out["formal_team_gate_behavior_release_status"] == "default_market_env_weight_shadow_readonly"
-    assert out["formal_team_gate_behavior_release_decision"] == "keep_market_env_weight_apply_nondefault_until_explicit_signoff"
+    assert out["formal_team_gate_behavior_release_status"] == "default_market_env_weight_guarded_apply"
+    assert out["formal_team_gate_behavior_release_decision"] == "market_env_weight_guarded_apply_default_released"
     io_audit = out["rl_io_migration_audit"]
     assert io_audit["status"] == "field_level_review_ready_team_gate_downstream_only"
     assert "market_env_trader_weight_policy" in io_audit["transferred_responsibilities"]
@@ -430,24 +440,24 @@ def test_build_responsibility_layer_4_completion_keeps_team_gate_apply_strict() 
     assert "team_gate_loss_blocks_current_rl_handoff" in io_audit["must_not_read_as"]
     ws4_review = io_audit["ws4_formal_weight_and_seat_behavior_boundary_review"]
     release_confirmation = ws4_review["formal_release_confirmation"]
-    assert release_confirmation["status"] == "shadow_default_readonly_apply_not_released"
-    assert release_confirmation["pre_release_review_status"] == "default_shadow_readonly_candidate_apply_kept_nondefault"
-    assert release_confirmation["candidate_release_mode"] == "explicit_apply_only_after_shadow_default_re_signoff"
-    assert release_confirmation["release_preconditions_status"] == "default_shadow_readonly_no_default_apply"
+    assert release_confirmation["status"] == "guarded_apply_default_released"
+    assert release_confirmation["pre_release_review_status"] == "default_guarded_apply_active"
+    assert release_confirmation["candidate_release_mode"] == "formal_single_path_guarded_apply"
+    assert release_confirmation["release_preconditions_status"] == "default_guarded_apply_no_mode_switch"
     existing_evidence = release_confirmation["existing_long_window_evidence_review"]
     assert existing_evidence["status"] == "not_sufficient_for_formal_release"
     assert existing_evidence["current_formal_final_summary_attached"] is False
     assert existing_evidence["temp_research_artifacts_release_basis"] is False
-    assert existing_evidence["decision"] == "keep_shadow_default_until_explicit_apply_resignoff"
-    assert release_confirmation["release_decision"] == "keep_market_env_weight_apply_nondefault_until_explicit_signoff"
+    assert existing_evidence["decision"] == "guarded_apply_default_active_keep_unbounded_scope_frozen"
+    assert release_confirmation["release_decision"] == "market_env_weight_guarded_apply_default_released"
     assert release_confirmation["user_confirmation_recorded"] is True
     assert "long_window_compare_reviewed_for_unbounded_weight_or_seat_behavior" in release_confirmation["minimum_before_unbounded_release"]
-    assert "keep_market_env_weight_policy_mode_shadow_as_ssot_default" in release_confirmation["allowed_default_release_work"]
+    assert "monitor_guarded_apply_policy_quality_and_freshness" in release_confirmation["allowed_default_release_work"]
     assert "unbounded_formal_team_weight_change_without_freshness_sample_clip_gates" in release_confirmation["still_not_allowed"]
     assert "unexplained_orders_or_positions_change" in release_confirmation["does_not_release"]
     assert out["blockers"] == []
     assert "team_gate_long_window_compare_required_before_unbounded_apply" in out["risk_bounds"]
-    assert "market_env_weight_policy_mode_shadow_default_apply_requires_explicit_signoff" in out["risk_bounds"]
+    assert "market_env_weight_policy_guarded_apply_no_mode_switch" in out["risk_bounds"]
 
 
 def test_build_responsibility_layer_4_completion_accepts_risk_capped_for_readonly_stage() -> None:

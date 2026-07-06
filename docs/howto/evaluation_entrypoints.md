@@ -170,7 +170,7 @@
     - 服务实现：`zservices/trading/team_gate_long_window_compare_service.py`
     - 详细读法：`docs/howto/team_gate_replay.md`
   - 适用场景：
-    - 研究 `market_env_weight_policy_mode=off|shadow|apply` 是否值得继续推进；
+    - 研究正式 guarded apply 的传导效果，以及隔离 `off|shadow|apply` 对照是否还提供增量证据；
     - 评估 Team Gate 团队调权、席位/风险行为是否有可回放证据；
     - 发布级 compare 前确认权重变化是否真的传导到订单。
   - 关键边界：

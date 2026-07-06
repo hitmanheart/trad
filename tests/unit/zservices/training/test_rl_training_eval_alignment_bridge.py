@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import get_type_hints
 
 from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_post_eval_gate_and_compare_payloads,
@@ -21,6 +22,7 @@ from zservices.training.rl_training_runtime_eval_flow_helpers import (
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
     _build_artifact_save_metadata_payload,
+    _extract_evaluation_alignment_metadata,
 )
 from zservices.training.rl_training_runtime_promotion import (
     _build_eval_compare_summary,
@@ -127,6 +129,26 @@ def test_apply_completed_manifest_metadata_mirrors_eval_alignment_fields() -> No
     )
     assert manifest_metadata["formal_reference_eval"] == challenger_compare_summary["formal_reference_eval"]
     assert runtime_metadata["evaluation_alignment_review"] == challenger_compare_summary["evaluation_alignment_review"]
+
+
+def test_extract_evaluation_alignment_metadata_contract_is_typed() -> None:
+    hints = get_type_hints(_extract_evaluation_alignment_metadata)
+    out = _extract_evaluation_alignment_metadata(
+        {
+            "evaluation_engine_family": "sb3_rollout_env",
+            "production_reference_engine_family": "unified_training_evaluator_real_daily_backtest",
+            "formal_reference_eval": {"status": "pending_contract_generation"},
+            "evaluation_alignment_review": {"status": "production_reference_pending"},
+        }
+    )
+
+    assert hints["return"].__name__ == "EvaluationAlignmentMetadata"
+    assert out == {
+        "evaluation_engine_family": "sb3_rollout_env",
+        "production_reference_engine_family": "unified_training_evaluator_real_daily_backtest",
+        "formal_reference_eval": {"status": "pending_contract_generation"},
+        "evaluation_alignment_review": {"status": "production_reference_pending"},
+    }
 
 
 def test_artifact_save_metadata_payload_includes_eval_alignment_fields() -> None:

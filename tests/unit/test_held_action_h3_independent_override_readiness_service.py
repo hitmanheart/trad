@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
 from zservices.preflight.held_action_h3_independent_override_readiness_service import (
+    _build_minimal_responsibility_handoff_card_gap_audit,
+    _build_minimal_responsibility_handoff_static_contract,
+    _build_responsibility_handoff_admission_review,
+    _build_trader_readiness,
     build_h3_apply_candidate_dry_run_fixture_diff,
     build_h3_apply_candidate_real_plan_cache_diff,
     build_h3_apply_candidate_real_plan_cache_diff_scan,
@@ -25,6 +29,129 @@ from zservices.preflight.held_action_h3_independent_override_readiness_service i
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def test_build_trader_readiness_contract_is_typed() -> None:
+    hints = get_type_hints(_build_trader_readiness)
+
+    out = _build_trader_readiness(
+        trader="stable",
+        h2_candidate_by_trader={"stable": False},
+        h2_reason_by_trader={"stable": "same_direction_missing"},
+        sample_count_by_trader={"stable": 0},
+        model_readiness_by_trader={"stable": "insufficient_samples"},
+        feature_cols_by_trader={"stable": []},
+        capital_blocker="promotion_recommendation_blocked",
+    )
+
+    assert hints["return"].__name__ == "TraderReadinessRow"
+    assert out["trader_type"] == "stable"
+    assert out["readiness_status"] == "blocked"
+    assert out["readiness_block_reasons"] == [
+        "no_training_samples",
+        "model_not_trained",
+        "feature_cols_missing",
+        "same_direction_missing",
+        "h3_compare_not_ready",
+        "promotion_recommendation_blocked",
+    ]
+    assert out["primary_block_reason"] == "no_training_samples"
+
+
+def test_minimal_responsibility_handoff_static_contract_is_typed() -> None:
+    hints = get_type_hints(_build_minimal_responsibility_handoff_static_contract)
+
+    out = _build_minimal_responsibility_handoff_static_contract({"status": "blocked_h3_frozen"})
+
+    assert hints["return"].__name__ == "MinimalResponsibilityHandoffStaticContract"
+    assert out["source_status"] == "blocked_h3_frozen"
+    assert out["formal_apply_allowed"] is False
+    assert "held_exit" in out["covered_actions"]
+    assert "order_generation" in out["not_covered_actions"]
+    assert "held_add" in out["rl_outputs_removed_or_retained"]["retained_now"]
+    assert out["money_gate_readout"]["advisory_status"] == "advisory_only_for_responsibility_handoff"
+
+
+def test_minimal_responsibility_handoff_gap_audit_contract_is_typed() -> None:
+    hints = get_type_hints(_build_minimal_responsibility_handoff_card_gap_audit)
+
+    out = _build_minimal_responsibility_handoff_card_gap_audit(
+        {
+            "schema_version": "held_action_h3_independent_override_readiness_v0",
+            "status": "blocked_h3_frozen",
+            "apply_path": "capital_behavior_change",
+            "by_trader": {"stable": {"readiness_status": "blocked"}},
+            "rl_feedback_policy": "forbid_direct_feedback",
+            "rollback_plan": "ignore_readiness_card",
+            "global_blockers": ["h3_compare_not_ready"],
+            "forbidden_override_scope": ["order_generation", "target_position"],
+            "forbidden_rl_feedback_surfaces": ["reward", "observation", "training_label", "serving"],
+            "evidence_refs": {"held_action_shadow_manifest": "manifest.json"},
+            "artifacts": {"last_path": "last.json", "history_dir": "history"},
+            "consumer_boundaries": {
+                "allowed": ["formal_evidence_summary", "trading_plan_brief", "review_case_pack"],
+            },
+        }
+    )
+
+    assert hints["return"].__name__ == "MinimalResponsibilityHandoffGapAudit"
+    assert out["status"] == "ready_minimal_card_complete"
+    assert out["missing_field_count"] == 0
+    assert out["static_contract_applied"] is True
+    assert out["formal_apply_allowed_after_audit"] is False
+    assert "owner_module" in out["present_fields"]["identity"]
+    assert "advisory_status" in out["present_fields"]["money_gate_readout"]
+
+
+def test_responsibility_handoff_admission_review_contract_is_typed() -> None:
+    hints = get_type_hints(_build_responsibility_handoff_admission_review)
+    payload = {
+        "schema_version": "held_action_h3_independent_override_readiness_v0",
+        "status": "blocked_h3_frozen",
+        "apply_path": "capital_behavior_change",
+        "by_trader": {"stable": {"readiness_status": "blocked"}},
+        "rl_feedback_policy": "forbid_direct_feedback",
+        "rollback_plan": "ignore_readiness_card",
+        "global_blockers": ["h3_compare_not_ready"],
+        "forbidden_override_scope": ["order_generation", "target_position"],
+        "forbidden_rl_feedback_surfaces": ["reward", "observation", "training_label", "serving"],
+        "evidence_refs": {"held_action_shadow_manifest": "manifest.json"},
+        "artifacts": {"last_path": "last.json", "history_dir": "history"},
+        "consumer_boundaries": {
+            "allowed": ["formal_evidence_summary", "trading_plan_brief", "review_case_pack"],
+        },
+        "formal_apply_allowed": False,
+        "global_h3_enable_allowed": False,
+        "behavior_changed": False,
+        "apply_candidate_real_plan_cache_diff_scan": {
+            "status": "passed_h3_real_plan_cache_diff_scan_scope_check",
+            "valid_sample_count": 3,
+            "min_valid_samples": 3,
+            "protected_plan_delta_count": 0,
+            "protected_signal_delta_count": 0,
+            "blockers": [],
+        },
+    }
+    static_contract = _build_minimal_responsibility_handoff_static_contract(payload)
+    gap_audit = _build_minimal_responsibility_handoff_card_gap_audit(
+        {**payload, "minimal_responsibility_handoff_static_contract": dict(static_contract)}
+    )
+
+    out = _build_responsibility_handoff_admission_review(
+        payload=payload,
+        static_contract=static_contract,
+        gap_audit=gap_audit,
+    )
+
+    assert hints["return"].__name__ == "ResponsibilityHandoffAdmissionReview"
+    assert out["status"] == "ready_for_responsibility_handoff_contract_review_not_formal_apply"
+    assert out["contract_material_ready"] is True
+    assert out["responsibility_handoff_admission_allowed"] is True
+    assert out["formal_apply_allowed"] is False
+    assert out["still_required_before_formal_apply"] == []
+    checklist = out["formal_apply_precheck_minimal_checklist"]
+    assert checklist["status"] == "complete_h3_responsibility_handoff_checklist_formal_apply_still_frozen"
+    assert checklist["formal_apply_allowed_after_checklist"] is False
 
 
 def test_h3_apply_candidate_dry_run_fixture_diff_passes_when_only_h3_candidate_changes() -> None:

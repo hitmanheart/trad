@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import json
 import pickle
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import Any, SupportsFloat, SupportsIndex, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -54,7 +55,86 @@ DEFAULT_HISTORY_KEEP_SUCCESSFUL = 3
 DEFAULT_HISTORY_KEEP_RUNS = 10
 
 
-def _resolve_previous_shadow_metadata(previous_training_metadata: dict[str, Any] | None) -> dict[str, Any] | None:
+class HeldActionShadowMetadata(TypedDict):
+    held_action_source_mode: str
+    held_action_shadow_version_id: str
+    held_action_shadow_label_version: str
+    held_action_shadow_artifact_path: str
+    held_action_shadow_trained_at: str
+    held_action_shadow_status: str
+
+
+class StrengthExplanationContractReadiness(TypedDict):
+    status: str
+    sample_count: int
+    owner_source_ready_count: int
+    legacy_strength_value_count: int
+    required_owner_source_fields: list[str]
+    missing_by_field: dict[str, int]
+    by_trader_ready_count: dict[str, int]
+    by_trader_sample_count: dict[str, int]
+    old_strength_values_still_required: bool
+    feature_cols_or_labels_changed: bool
+    behavior_change_allowed: bool
+
+
+class LearningIntentSuccessorCandidateReadiness(TypedDict):
+    status: str
+    sample_count: int
+    readonly_candidate_readable_count: int
+    candidate_sample_complete_count: int
+    used_for_behavior_count: int
+    consumer: str
+    contract_id: str
+    release_allowed_now: bool
+    old_rl_intent_fields_still_required: bool
+    feature_cols_or_labels_changed: bool
+    reward_observation_action_space_training_label_changed: bool
+    behavior_change_allowed: bool
+    by_trader_readable_count: dict[str, int]
+    by_trader_sample_count: dict[str, int]
+
+
+class LearningIntentIndependentProducerShadowReadiness(TypedDict):
+    status: str
+    sample_count: int
+    independent_shadow_readable_count: int
+    candidate_sample_complete_count: int
+    used_for_behavior_count: int
+    forbidden_source_present_count: int
+    consumer: str
+    contract_id: str
+    release_allowed_now: bool
+    old_rl_intent_fields_still_required: bool
+    feature_cols_or_labels_changed: bool
+    reward_observation_action_space_training_label_changed: bool
+    behavior_change_allowed: bool
+    by_trader_readable_count: dict[str, int]
+    by_trader_sample_count: dict[str, int]
+
+
+class HeldActionTrainingSampleRow(TypedDict):
+    reports_root: str
+    as_of_date: str
+    trader_type: str
+    action_row: dict[str, Any]
+
+
+class HeldActionTrainingSampleStats(TypedDict):
+    sample_window_months: int
+    reports_root_count: int
+    scanned_date_count: int
+    row_count: int
+    by_trader_counts: dict[str, int]
+    by_reports_root_counts: dict[str, int]
+    strength_explanation_contract_readiness: StrengthExplanationContractReadiness
+    learning_intent_successor_candidate_readiness: LearningIntentSuccessorCandidateReadiness
+    learning_intent_independent_producer_shadow_readiness: LearningIntentIndependentProducerShadowReadiness
+
+
+def _resolve_previous_shadow_metadata(
+    previous_training_metadata: Mapping[str, object] | None,
+) -> HeldActionShadowMetadata | None:
     meta = dict(previous_training_metadata or {})
     if not meta:
         return None
@@ -74,7 +154,7 @@ def _resolve_previous_shadow_metadata(previous_training_metadata: dict[str, Any]
     }
 
 
-def _build_success_shadow_metadata(*, job_id: str, artifact_path: str, trained_at: str) -> dict[str, Any]:
+def _build_success_shadow_metadata(*, job_id: str, artifact_path: str, trained_at: str) -> HeldActionShadowMetadata:
     return {
         "held_action_source_mode": DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED,
         "held_action_shadow_version_id": f"supervised_shadow::{job_id}",
@@ -85,7 +165,7 @@ def _build_success_shadow_metadata(*, job_id: str, artifact_path: str, trained_a
     }
 
 
-def load_previous_training_summary(runtime_dir: Path) -> dict[str, Any]:
+def load_previous_training_summary(runtime_dir: Path) -> dict[str, object]:
     path = runtime_dir / "tmp" / "held_action_shadow_training_last.json"
     if not path.exists():
         return {}
@@ -93,7 +173,7 @@ def load_previous_training_summary(runtime_dir: Path) -> dict[str, Any]:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
-    return payload if isinstance(payload, dict) else {}
+    return dict(payload) if isinstance(payload, dict) else {}
 
 
 def _dict_or_empty(value: object) -> dict[str, Any]:
@@ -118,9 +198,9 @@ def _collect_training_rows(
     reports_roots: list[Path],
     selected_traders: list[str],
     sample_window_months: int,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+) -> tuple[list[HeldActionTrainingSampleRow], HeldActionTrainingSampleStats]:
     cutoff_ts = pd.Timestamp(datetime.now().date()) - pd.DateOffset(months=int(sample_window_months))
-    rows: list[dict[str, Any]] = []
+    rows: list[HeldActionTrainingSampleRow] = []
     by_trader_counts = {str(trader): 0 for trader in selected_traders}
     by_root_counts: dict[str, int] = {}
     scanned_dates = 0
@@ -175,7 +255,9 @@ def _collect_training_rows(
     }
 
 
-def _summarise_strength_explanation_contract_readiness(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _summarise_strength_explanation_contract_readiness(
+    rows: list[HeldActionTrainingSampleRow],
+) -> StrengthExplanationContractReadiness:
     required_fields = [
         "strength_explanation_owner",
         "strength_explanation_owner_status",
@@ -228,7 +310,9 @@ def _summarise_strength_explanation_contract_readiness(rows: list[dict[str, Any]
     }
 
 
-def _summarise_learning_intent_successor_candidate_readiness(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _summarise_learning_intent_successor_candidate_readiness(
+    rows: list[HeldActionTrainingSampleRow],
+) -> LearningIntentSuccessorCandidateReadiness:
     sample_count = 0
     readable_count = 0
     complete_count = 0
@@ -270,7 +354,9 @@ def _summarise_learning_intent_successor_candidate_readiness(rows: list[dict[str
     }
 
 
-def _summarise_learning_intent_independent_producer_shadow_readiness(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _summarise_learning_intent_independent_producer_shadow_readiness(
+    rows: list[HeldActionTrainingSampleRow],
+) -> LearningIntentIndependentProducerShadowReadiness:
     sample_count = 0
     readable_count = 0
     complete_count = 0
@@ -357,7 +443,7 @@ def _resolve_model_readiness(*, success: bool, row_count: int, min_rows: int, st
 def _resolve_previous_artifact_path(
     *,
     runtime_dir: Path,
-    previous_training_metadata: dict[str, Any] | None,
+    previous_training_metadata: Mapping[str, object] | None,
 ) -> Path | None:
     raw_path = str((previous_training_metadata or {}).get("held_action_shadow_artifact_path") or "").strip()
     if not raw_path:
@@ -381,7 +467,7 @@ def train_held_action_shadow_supervised(
     min_train_rows_per_trader: int = DEFAULT_MIN_TRAIN_ROWS_PER_TRADER,
     history_keep_successful: int = DEFAULT_HISTORY_KEEP_SUCCESSFUL,
     history_keep_runs: int = DEFAULT_HISTORY_KEEP_RUNS,
-    previous_training_metadata: dict[str, Any] | None = None,
+    previous_training_metadata: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     try:
         from sklearn.linear_model import Ridge
@@ -407,7 +493,7 @@ def train_held_action_shadow_supervised(
         selected_traders=resolved_traders,
         sample_window_months=int(sample_window_months),
     )
-    by_trader_rows: dict[str, list[dict[str, Any]]] = {trader: [] for trader in resolved_traders}
+    by_trader_rows: dict[str, list[HeldActionTrainingSampleRow]] = {trader: [] for trader in resolved_traders}
     for row in sample_rows:
         by_trader_rows[str(row.get("trader_type") or "")].append(row)
 

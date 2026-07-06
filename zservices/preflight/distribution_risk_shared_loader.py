@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -69,7 +70,7 @@ def _path_cache_signature(path: Path) -> tuple[str, int, int] | None:
     return (str(path).replace("\\", "/"), int(stat.st_mtime_ns), int(stat.st_size))
 
 
-def safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 

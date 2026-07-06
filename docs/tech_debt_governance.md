@@ -68,6 +68,15 @@
 - 低风险 UI/tools 批次已完成多轮顶层化并补 AST 防回流；剩余项需按领域测试单独复核。
 - 最新数量以 `python tools/checks/local_import_inventory.py --summary-only` 为准；历史批次细节见完整归档。
 
+### 类型边界治理
+
+- 当前治理目标不是机械消灭所有 `dict[str, Any]`，而是优先收窄有真实消费者、字段稳定、可测试的核心契约和只读读板 payload。
+- 2026-07-06 已收窄 `share/contracts/evaluation_contracts.py::EvaluationResult.performance_metrics`，避免核心评估结果继续用 `Any | None` 承载性能指标。
+- 2026-07-06 已完成多批 zservices 低风险 readout / compact / metadata 边界治理，重点覆盖 `held_action_shadow_training_service.py`、`held_action_score_report_service.py`、`formal_evidence_summary_profit.py`、`formal_evidence_summary_team_gate.py`、`evidence_chain_freshness_service.py`、`formal_evidence_summary_core_compacts.py`、`formal_evidence_summary_layers.py`、`formal_evidence_summary_step_c.py`、`held_action_h3_independent_override_readiness_service.py`、`rl_step_c_system_review_service.py`、`cloud_review_payload_service.py`、`evaluation_asset_manifest_service.py`、`cognitive_asset_manifest_service.py`、`cache_governance_inventory_service.py`、`structure_intent_research_readout_service.py`、`theme_structure_research_readout_service.py`、`redis_readout_cache_service.py`、`formal_fallback_inventory_service.py`、`context_hub_manifest_service.py`、`import_surface_audit_service.py`、`stable_env_shadow_summary.py`、`distribution_t_track_formal_pre_review_service.py`、`invisible_mainline_scan_service.py`、`weekly_evidence_progress_service.py` 与 `paper_trading_feedback_service.py`。
+- `formal_evidence_summary_core_compacts.py` 本轮将 offline eval、promotion evidence、execution sanity、stock selection quality、style fit shadow 等只读 compact 块补为局部 `TypedDict` 契约；保留 `_as_dict` 的通用安全转换，不强行约束整份 formal summary 输出。
+- 验证口径：Docker/app targeted `ruff`、`mypy` 与 `tests/unit/test_formal_evidence_summary_service.py` 已通过；后续继续治理仍必须按消费者、字段稳定性和测试覆盖小批推进。
+- 暂停边界：不得为了降数字把正式交易计划、订单、仓位、资金、scheduler 正式消费、训练 reward/observation/action、模型 latest/history/manifest 的动态 payload 强行改成窄类型。
+
 ### UI 页面依赖治理
 
 - 当前治理目标不是禁止 UI 读取服务层事实，而是避免页面直接拼装正式服务 helper，逐步收敛到 `zui.services` 读模型/facade。

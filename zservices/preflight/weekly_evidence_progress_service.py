@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 RUNTIME_DIR = Path("runtime_data")
 OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
@@ -32,7 +33,64 @@ class EvidenceKey:
     iso_week: int
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+class WeeklyEvidenceSsotBrief(TypedDict):
+    kind: str
+    path: str
+    status: str
+    generated_at: NotRequired[object]
+    window_end: NotRequired[object]
+    inputs: NotRequired[dict[str, object]]
+    run_id: NotRequired[object]
+
+
+class WeeklyEvidenceProgressInputs(TypedDict):
+    offline_eval_history_dir: str
+    min_weeks_target: int
+
+
+class WeeklyEvidenceProgressSummary(TypedDict):
+    unique_window_ends: int
+    unique_iso_weeks: int
+    weeks_remaining: int
+    latest_window_end: str | None
+    oldest_window_end: str | None
+    unique_window_ends_real_weekly: int
+    unique_window_ends_backfill: int
+    unique_window_ends_mixed: int
+
+
+class WeeklyEvidenceIsoWeekRow(TypedDict):
+    iso_year: int
+    iso_week: int
+
+
+class WeeklyEvidenceProgressObservability(TypedDict):
+    paper_trading_feedback: WeeklyEvidenceSsotBrief
+    raw_snapshot_coverage: WeeklyEvidenceSsotBrief
+    promotion_evidence: WeeklyEvidenceSsotBrief
+
+
+class WeeklyEvidenceProgressArtifacts(TypedDict):
+    last: str
+    history_dir: str
+
+
+class WeeklyEvidenceProgressPayload(TypedDict):
+    run_id: str
+    generated_at: str
+    facts_only: bool
+    inputs: WeeklyEvidenceProgressInputs
+    summary: WeeklyEvidenceProgressSummary
+    unique_window_ends: list[str]
+    unique_window_ends_by_mode: dict[str, list[str]]
+    unique_iso_weeks: list[WeeklyEvidenceIsoWeekRow]
+    status: str
+    observability: NotRequired[WeeklyEvidenceProgressObservability]
+    warnings: NotRequired[list[str]]
+    artifacts: NotRequired[WeeklyEvidenceProgressArtifacts]
+
+
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -50,7 +108,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> Mapping[str, object]:
     return value if isinstance(value, dict) else {}
 
 
@@ -64,7 +122,7 @@ def _parse_iso_date(s: str) -> date | None:
         return None
 
 
-def _extract_ssot_brief(*, path: Path, kind: str) -> dict[str, Any]:
+def _extract_ssot_brief(*, path: Path, kind: str) -> WeeklyEvidenceSsotBrief:
     """Extract a small, stable summary from a local SSOT file (facts-only, warn-only)."""
 
     obj = _try_read_json_dict(path)
@@ -72,7 +130,7 @@ def _extract_ssot_brief(*, path: Path, kind: str) -> dict[str, Any]:
         return {"kind": str(kind), "path": str(path).replace("\\", "/"), "status": "missing"}
 
     status = str(obj.get("status") or "unknown")
-    out: dict[str, Any] = {
+    out: WeeklyEvidenceSsotBrief = {
         "kind": str(kind),
         "path": str(path).replace("\\", "/"),
         "status": status,
@@ -150,7 +208,7 @@ def generate_weekly_evidence_progress_report(
     min_weeks_target: int = 4,
     offline_eval_history_dir: Path = OFFLINE_EVAL_HIST_DIR,
     write: bool = True,
-) -> dict[str, Any]:
+) -> WeeklyEvidenceProgressPayload:
     """Generate facts-only SSOT summarizing weekly evidence accumulation progress.
 
     Notes:
@@ -216,7 +274,7 @@ def generate_weekly_evidence_progress_report(
     have = int(len(unique_window_ends))
     remaining = max(0, target - have)
 
-    out: dict[str, Any] = {
+    out: WeeklyEvidenceProgressPayload = {
         "run_id": f"weekly_evidence_progress_{run_id}",
         "generated_at": generated_at,
         "facts_only": True,
@@ -249,7 +307,7 @@ def generate_weekly_evidence_progress_report(
 
     # Warn-only observability: show whether auxiliary SSOTs are present/fresh enough.
     # This does NOT change trading behavior; it is for dashboard/runbook only.
-    obs = {
+    obs: WeeklyEvidenceProgressObservability = {
         "paper_trading_feedback": _extract_ssot_brief(path=PAPER_FEEDBACK_LAST, kind="paper_trading_feedback_last"),
         "raw_snapshot_coverage": _extract_ssot_brief(path=RAW_SNAPSHOT_COVERAGE_LAST, kind="raw_snapshot_coverage_last"),
         "promotion_evidence": _extract_ssot_brief(path=PROMOTION_EVIDENCE_LAST, kind="promotion_evidence_last"),
@@ -273,10 +331,10 @@ def generate_weekly_evidence_progress_report(
             OUT_HIST_DIR / f"{out['run_id']}_weekly_evidence_progress.json",
             out,
         )
-        out.setdefault("artifacts", {})
-        if isinstance(out["artifacts"], dict):
-            out["artifacts"]["last"] = str(OUT_LAST).replace("\\", "/")
-            out["artifacts"]["history_dir"] = str(OUT_HIST_DIR).replace("\\", "/")
+        out["artifacts"] = {
+            "last": str(OUT_LAST).replace("\\", "/"),
+            "history_dir": str(OUT_HIST_DIR).replace("\\", "/"),
+        }
 
     return out
 

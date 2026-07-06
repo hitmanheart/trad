@@ -30,7 +30,7 @@
 | `profit_path_diagnostics` 分层损耗字段 | `已诊断 / 只读落地` | 复用现有 `profit_path_diagnostics`，只读汇总正式事实 | 不得重算第二套 `offline_eval / promotion_evidence`；不得生成第二正式赚钱结论 | B 类 | 只允许只读诊断 |
 | `scarcity / crowding` | `研究草案 / 禁止正式接入` | 先复用 seat budget、reentry、Team Gate 诊断 | 不得绕过 `seat_budget / reentry / promotion_evidence` 变成正式门禁 | A/B 类；申请正式配置前重立项 | 当前不允许 |
 | `replacement` | `研究草案 / 禁止正式接入` | 先复用 `capped_reentry`、seat budget、order builder 风险约束 | 不得新增第二 replacement gate；不得绕过现有执行约束 | A/B 类；正式执行前 E/F 类 | 当前不允许 |
-| `Team Gate apply` | `已生产使用 / 受门禁保护` | 复用 `market_env_weight_policy_mode=off|shadow|apply` 与长窗 compare | 不得扩成第二下单中心；不得绕过 `promotion_evidence / profit_path_diagnostics` 冲突检查 | D/E 类；影响正式权重时 E 类 | 只允许按既有门禁 apply |
+| `Team Gate apply` | `已生产使用 / 受门禁保护` | 正式链固定 guarded apply；`off/shadow/apply` 只保留给隔离长窗 compare | 不得扩成第二下单中心；不得绕过 `promotion_evidence / profit_path_diagnostics` 冲突检查 | D/E 类；影响正式权重时 E 类 | 只允许按既有门禁 apply |
 | `RL 收口 / reward 专项` | `已诊断 / 只读准入门槛落地` | 复用 `fix_jiaqiang_stage1_rootcause_last.json::rl_closure_readiness`、`formal_evidence_summary.rl_closure_readiness` 与现有 RL 主链测试 | 不得在上游、posterior、Team Gate 未稳定前改默认 reward / 超参 / serving；不得回灌最终门禁或资本答案 | C/G 类；正式训练默认配置变更前升级 G/D/E 类 | 当前不允许正式改 RL 主脑 |
 
 - 口径说明（防误读）

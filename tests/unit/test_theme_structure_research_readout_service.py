@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
+
+import pandas as pd
 
 from zservices.preflight.theme_structure_research_readout_service import (
     OUT_LAST_RELATIVE_PATH,
+    _build_theme_structure_status,
+    _prepare_theme_rows,
     generate_theme_structure_research_readout,
 )
 
@@ -24,6 +28,45 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 def _write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+
+
+def test_theme_structure_research_readout_helpers_are_typed() -> None:
+    prepare_hints = get_type_hints(_prepare_theme_rows)
+    status_hints = get_type_hints(_build_theme_structure_status)
+    moneyflow = pd.DataFrame(
+        [
+            {
+                "ts_code": "885530.TI",
+                "name": "黄金概念",
+                "pct_change": 1.56,
+                "net_amount": 64.0,
+                "lead_stock": "招金黄金",
+                "company_num": 81,
+                "net_buy_amount": 327.0,
+                "net_sell_amount": 263.0,
+            }
+        ]
+    )
+    daily = pd.DataFrame([{"ts_code": "885530.TI", "pct_change": 1.56}])
+
+    rows = _prepare_theme_rows(moneyflow_df=moneyflow, daily_df=daily, theme_type="concept")
+    status, risk_flags = _build_theme_structure_status(
+        market_breadth={"breadth": 0.24, "breadth_3d_trend": -0.2},
+        sector_resonance={
+            "latest": {
+                "sector_heat_resonance_score": -0.3,
+                "sector_breadth_ratio": 0.18,
+            }
+        },
+        selected_themes=rows,
+    )
+
+    assert prepare_hints["return"].__args__[0].__name__ == "ThemeStructureThemeRow"
+    assert status_hints["selected_themes"].__args__[0].__name__ == "ThemeStructureThemeRow"
+    assert rows[0]["theme_name"] == "黄金概念"
+    assert rows[0]["theme_read"] == "flow_supported_rebound"
+    assert status == "risk_off_broad_decline"
+    assert "market_breadth_weak" in risk_flags
 
 
 def test_generate_theme_structure_research_readout_builds_localized_resilience_preview(

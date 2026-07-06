@@ -9,11 +9,22 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args, get_type_hints
 
 import pytest
 
-from zservices.preflight.held_action_score_report_service import generate_held_action_score_report
+from zservices.preflight.held_action_score_report_service import (
+    _apply_formal_exit_semantics_bridge,
+    _build_action_row,
+    _derive_formal_action_semantics,
+    _extract_snapshot_metrics,
+    _extract_summary,
+    _load_held_action_shadow_training_metadata,
+    _load_supervised_shadow_models,
+    _predict_supervised_held_action_score,
+    build_held_action_score_refresh_summary,
+    generate_held_action_score_report,
+)
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -46,6 +57,155 @@ def _none_loader(*_args: object, **_kwargs: object) -> None:
 
 def _object_loader(*_args: object, **_kwargs: object) -> object:
     return object()
+
+
+def test_formal_action_semantics_contracts_are_typed() -> None:
+    semantics_hints = get_type_hints(_derive_formal_action_semantics)
+    bridge_hints = get_type_hints(_apply_formal_exit_semantics_bridge)
+    action_row = {
+        "formal_plan_action_hint": "exit",
+        "urgency_0_1": 0.8,
+        "confidence_0_1": 0.5,
+        "signal_metrics": {
+            "seat_action_mode": "held_exit",
+            "signal_action": "sell",
+            "target_position": 0.0,
+            "delta_target_position": -0.1,
+            "local_intended_target_position_before_position_sizing": 0.0,
+        },
+    }
+
+    semantics = _derive_formal_action_semantics(action_row=action_row)
+    bridge = _apply_formal_exit_semantics_bridge(
+        trader_type="trend",
+        action_row={**action_row, "formal_action_semantics": semantics},
+        raw_model_action_hint="keep",
+        raw_model_score_0_1=0.9,
+    )
+
+    assert semantics_hints["return"].__name__ == "FormalActionSemantics"
+    assert bridge_hints["return"].__name__ == "FormalExitSemanticsBridgePayload"
+    assert semantics["strong_semantics"] is True
+    assert bridge["applied"] is True
+    assert bridge["action_hint"] == "exit"
+
+
+def test_held_action_shadow_training_metadata_contract_is_typed(tmp_path: Path) -> None:
+    hints = get_type_hints(_load_held_action_shadow_training_metadata)
+    _write_json(
+        tmp_path / "tmp" / "held_action_shadow_training_last.json",
+        {
+            "held_action_source_mode": "supervised_shadow",
+            "held_action_shadow_version_id": "supervised_shadow::demo",
+            "held_action_shadow_label_version": "held_action_shadow_label_hold_quality_v3",
+            "held_action_shadow_artifact_path": "runtime_data/held_action_shadow_supervised/demo.json",
+            "unrelated_runtime_field": {"ignored_by_consumer_contract": True},
+        },
+    )
+
+    out = _load_held_action_shadow_training_metadata(tmp_path)
+
+    assert hints["return"].__name__ == "HeldActionShadowTrainingMetadata"
+    assert out["held_action_source_mode"] == "supervised_shadow"
+    assert out["held_action_shadow_label_version"] == "held_action_shadow_label_hold_quality_v3"
+    assert "unrelated_runtime_field" not in out
+
+
+def test_supervised_shadow_model_payload_contracts_are_typed(tmp_path: Path) -> None:
+    load_hints = get_type_hints(_load_supervised_shadow_models)
+    predict_hints = get_type_hints(_predict_supervised_held_action_score)
+
+    loaded = _load_supervised_shadow_models(
+        input_root=tmp_path,
+        training_meta={"held_action_source_mode": "rule_shadow"},
+    )
+
+    assert load_hints["return"].__name__ == "SupervisedShadowModelsLoadResult"
+    assert any(
+        getattr(item, "__name__", "") == "SupervisedHeldActionScorePrediction"
+        for item in get_args(predict_hints["return"])
+    )
+    assert loaded["status"] == "rule_shadow_only"
+    assert loaded["models"] == {}
+
+
+def test_action_row_snapshot_contracts_are_typed() -> None:
+    snapshot_hints = get_type_hints(_extract_snapshot_metrics)
+    action_row_hints = get_type_hints(_build_action_row)
+    signal = {
+        "symbol": "603687.SH",
+        "owner_trader": "trend",
+        "seat_action_mode": "held_reduce",
+        "confidence": 0.6,
+        "local_urgency_before_rebalance_scheduler": 0.7,
+        "current_position": 0.12,
+        "avg_cost": 19.5,
+        "reasoning": "held_reduce_minimal",
+        "held_reasoning_snapshot": {
+            "reasoning_key": "held_reduce_minimal",
+            "current_position_ratio": 0.12,
+            "style_metrics": {"trend_strength": 0.4},
+        },
+    }
+
+    snapshot_metrics = _extract_snapshot_metrics(
+        signal["held_reasoning_snapshot"],
+        signal=signal,
+    )
+    action_row = _build_action_row(
+        signal=signal,
+        plan_display_path="reports/trader_plans/2026-04-18/trading_plan_trend.json",
+        trader_type="trend",
+        row_index=0,
+    )
+
+    assert snapshot_hints["return"].__name__ == "SnapshotMetrics"
+    assert get_args(action_row_hints["return"])[0].__name__ == "HeldActionScoreActionRow"
+    assert snapshot_metrics["current_position_ratio"] == 0.12
+    assert snapshot_metrics["style_metrics"]["trend_strength"] == 0.4
+    assert action_row is not None
+    assert action_row["action_hint"] == "reduce"
+    assert action_row["snapshot_metrics"]["current_position_ratio"] == 0.12
+
+
+def test_seat_summary_and_refresh_summary_contracts_are_typed() -> None:
+    extract_hints = get_type_hints(_extract_summary)
+    refresh_hints = get_type_hints(build_held_action_score_refresh_summary)
+    plan_payload = {
+        "diagnostics": {
+            "trader": {
+                "seat_state_action_summary": {
+                    "seat_action_mode_counts": {"held_reduce": 1},
+                    "held_reasoning_snapshot_reason_counts": {"held_reduce_minimal": 1},
+                    "held_add_count": 0,
+                    "extra_debug_field": "ignored_by_contract",
+                }
+            }
+        }
+    }
+
+    seat_summary = _extract_summary(plan_payload)
+    empty_summary = _extract_summary({})
+    refresh_summary = build_held_action_score_refresh_summary(
+        {
+            "status": "ok",
+            "as_of_date": "2026-04-18",
+            "formal_use_allowed": False,
+            "summary": {
+                "headline": "held action score ready",
+                "available_trader_count": 1,
+                "held_action_count": 2,
+                "latest_plan_dir": "reports/trader_plans/2026-04-18",
+            },
+        }
+    )
+
+    assert extract_hints["return"].__name__ == "SeatStateActionSummary"
+    assert refresh_hints["return"].__name__ == "HeldActionScoreRefreshSummary"
+    assert seat_summary["seat_action_mode_counts"] == {"held_reduce": 1}
+    assert "extra_debug_field" not in seat_summary
+    assert empty_summary == {}
+    assert refresh_summary["held_action_count"] == 2
 
 
 def test_generate_held_action_score_report_reads_held_snapshots_and_writes_history(tmp_path: Path) -> None:

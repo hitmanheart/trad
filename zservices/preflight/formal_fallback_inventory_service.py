@@ -13,9 +13,10 @@ import json
 import re
 import uuid
 from collections import Counter
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "formal_fallback_inventory_last.json"
@@ -45,7 +46,52 @@ _EXCLUDE_DIR_NAMES = {
     "temp",
 }
 
-_SURFACES: tuple[dict[str, Any], ...] = (
+class FormalFallbackSurfaceSpec(TypedDict):
+    surface_id: str
+    title: str
+    category: str
+    production_layer: str
+    formal_behavior_impact: str
+    business_harm: str
+    retirement_priority: str
+    current_policy: str
+    recommendation: str
+    retirement_condition: str
+    patterns: tuple[str, ...]
+
+
+class SourceRefRow(TypedDict):
+    path: str
+    line: int
+    snippet: str
+
+
+class RuntimeEvidenceRow(TypedDict, total=False):
+    path: str
+    count: int
+    preview: object
+    status: object
+    reason: object
+    candidate_mode_safe_fallback: object
+    trader: str
+    snapshot: dict[str, Any]
+    missing_count: int
+    policy: object
+    run_id: object
+    window_end: object
+    degraded_read_occurrences: int
+    degraded_read_refs_preview: list[str]
+
+
+RuntimeEvidenceMap = dict[str, list[RuntimeEvidenceRow]]
+
+
+class PlanRuntimeScanSummary(TypedDict):
+    latest_plan_dir: str | None
+    plan_files_scanned: int
+
+
+_SURFACES: tuple[FormalFallbackSurfaceSpec, ...] = (
     {
         "surface_id": "account_epoch_cold_start_seed",
         "title": "账户 reset 后初始状态 seed",
@@ -157,12 +203,12 @@ def _scan_source_refs(
     repo_root: Path,
     scan_roots: tuple[str, ...],
     max_refs_per_surface: int,
-) -> dict[str, list[dict[str, Any]]]:
+) -> dict[str, list[SourceRefRow]]:
     compiled = {
         str(surface["surface_id"]): [re.compile(str(pattern)) for pattern in surface.get("patterns", ())]
         for surface in _SURFACES
     }
-    refs: dict[str, list[dict[str, Any]]] = {str(surface["surface_id"]): [] for surface in _SURFACES}
+    refs: dict[str, list[SourceRefRow]] = {str(surface["surface_id"]): [] for surface in _SURFACES}
     for path in _iter_python_files(repo_root=repo_root, scan_roots=scan_roots):
         try:
             lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
@@ -193,7 +239,7 @@ def _latest_plan_dir(repo_root: Path) -> Path | None:
     return dirs[-1] if dirs else None
 
 
-def _append(evidence: dict[str, list[dict[str, Any]]], surface_id: str, row: dict[str, Any]) -> None:
+def _append(evidence: RuntimeEvidenceMap, surface_id: str, row: RuntimeEvidenceRow) -> None:
     evidence.setdefault(surface_id, []).append(row)
 
 
@@ -205,9 +251,9 @@ def _count_nested_string(value: object, needle: str) -> int:
     return 1 if str(value) == needle else 0
 
 
-def _scan_plan_runtime(*, repo_root: Path, evidence: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+def _scan_plan_runtime(*, repo_root: Path, evidence: RuntimeEvidenceMap) -> PlanRuntimeScanSummary:
     latest_dir = _latest_plan_dir(repo_root)
-    summary: dict[str, Any] = {
+    summary: PlanRuntimeScanSummary = {
         "latest_plan_dir": latest_dir.relative_to(repo_root).as_posix() if latest_dir else None,
         "plan_files_scanned": 0,
     }
@@ -275,8 +321,8 @@ def _scan_plan_runtime(*, repo_root: Path, evidence: dict[str, list[dict[str, An
     return summary
 
 
-def _scan_runtime_files(*, repo_root: Path, evidence: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
-    runtime_summary: dict[str, Any] = {}
+def _scan_runtime_files(*, repo_root: Path, evidence: RuntimeEvidenceMap) -> dict[str, object]:
+    runtime_summary: dict[str, object] = {}
     stock_selection = _safe_read_json(repo_root / "runtime_data" / "stock_selection_by_trader.json")
     if isinstance(stock_selection, dict):
         by_trader = _as_dict(stock_selection.get("stock_selection_by_trader"))
@@ -337,7 +383,7 @@ def _scan_runtime_files(*, repo_root: Path, evidence: dict[str, list[dict[str, A
     return runtime_summary
 
 
-def _collect_registry_degraded_read_refs(registry: dict[str, Any]) -> list[str]:
+def _collect_registry_degraded_read_refs(registry: Mapping[str, object]) -> list[str]:
     refs: list[str] = []
     incumbents = _as_dict(registry.get("incumbents"))
     for trader, payload in incumbents.items():
@@ -352,7 +398,7 @@ def _collect_registry_degraded_read_refs(registry: dict[str, Any]) -> list[str]:
     return refs
 
 
-def _surface_status(*, surface: dict[str, Any], evidence_count: int) -> str:
+def _surface_status(*, surface: Mapping[str, object], evidence_count: int) -> str:
     policy = str(surface.get("current_policy") or "")
     if evidence_count > 0:
         if policy == "keep_fail_closed":
@@ -367,7 +413,7 @@ def _surface_status(*, surface: dict[str, Any], evidence_count: int) -> str:
     return "not_observed_in_current_runtime"
 
 
-def _counts_as_active_fallback(row: dict[str, Any]) -> bool:
+def _counts_as_active_fallback(row: Mapping[str, object]) -> bool:
     if not bool(row.get("current_runtime_triggered")):
         return False
     policy = str(row.get("current_policy") or "")
@@ -389,7 +435,7 @@ def generate_formal_fallback_inventory(
         scan_roots=scan_roots,
         max_refs_per_surface=int(max_source_refs_per_surface),
     )
-    runtime_evidence: dict[str, list[dict[str, Any]]] = {str(surface["surface_id"]): [] for surface in _SURFACES}
+    runtime_evidence: RuntimeEvidenceMap = {str(surface["surface_id"]): [] for surface in _SURFACES}
     plan_summary = _scan_plan_runtime(repo_root=root, evidence=runtime_evidence)
     runtime_summary = _scan_runtime_files(repo_root=root, evidence=runtime_evidence)
 

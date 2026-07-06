@@ -6,18 +6,91 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import TypedDict
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
+class RegimeConditionalCredibilityCompact(TypedDict):
+    status: str
+    regime_count: int
+    policy: str
+
+
+class RebalanceEvidenceThresholdsCompact(TypedDict):
+    status: str
+    threshold_source: str
+    policy: str
+
+
+class PositionSizingPosteriorCompact(TypedDict):
+    generated_at: str
+    window_end_latest: str
+    ready_for_governed_enforce: bool
+    reason: str
+    evidence_mix: str
+    windows_used: int
+    traders_ready_count: int
+    min_windows_per_trader: int
+    insufficient_windows_sample: list[str]
+    trader_credibility_summary: dict[str, object]
+    regime_conditional_credibility: RegimeConditionalCredibilityCompact
+    rebalance_evidence_thresholds: RebalanceEvidenceThresholdsCompact
+
+
+class TeamGateContextCompact(TypedDict):
+    generated_at: str
+    policy_status: str
+    window_end_latest: str
+    policy_quality_status: str
+    policy_quality_source_type: str
+    policy_quality_window_end_latest: str
+    policy_quality_window_count: int
+    policy_quality_sample_count_total: int
+    policy_quality_sample_count_by_environment: dict[str, object]
+    policy_quality_sample_count_by_trader: dict[str, object]
+    policy_quality_min_sample_count_by_trader: int
+    policy_quality_all_expected_traders_have_samples: bool
+    policy_quality_producer_contract: str
+    environment: str
+    risk_level: str
+    model_version: str
+    policy_environment_count: int
+    policy_trader_types: list[str]
+    seat_budget_status: str
+    seat_apply_mode_effective: str
+    seat_reason: str
+    seat_count: int
+    frozen_seat_count: int
+    limited_seat_count: int
+    active_seat_count: int
+    performance_evidence_status: str
+    risk_hard_limits_status: str
+    risk_hard_limits_permission_mode: str
+    risk_hard_limits_global_risk_blocked: bool
+    risk_hard_limits_allow_new_buy: bool
+    risk_hard_limits_readable: bool
+
+
+def _as_dict(value: object) -> Mapping[str, object]:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _build_position_sizing_posterior_compact(raw: Any) -> dict[str, Any] | None:
+def _coerce_int(value: object) -> int:
+    try:
+        if value is None or (isinstance(value, str) and value == ""):
+            return 0
+        if not isinstance(value, (str, bytes, int, float)):
+            return 0
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _build_position_sizing_posterior_compact(raw: object) -> PositionSizingPosteriorCompact | None:
     if not isinstance(raw, dict):
         return None
     diagnostics = _as_dict(raw.get("diagnostics"))
@@ -34,15 +107,15 @@ def _build_position_sizing_posterior_compact(raw: Any) -> dict[str, Any] | None:
         "ready_for_governed_enforce": bool(diagnostics.get("ready_for_governed_enforce")),
         "reason": str(diagnostics.get("reason") or ""),
         "evidence_mix": str(diagnostics.get("evidence_mix") or ""),
-        "windows_used": int(diagnostics.get("windows_used") or 0),
-        "traders_ready_count": int(diagnostics.get("traders_ready_count") or 0),
-        "min_windows_per_trader": int(trader_credibility.get("min_windows_per_trader") or 0),
+        "windows_used": _coerce_int(diagnostics.get("windows_used")),
+        "traders_ready_count": _coerce_int(diagnostics.get("traders_ready_count")),
+        "min_windows_per_trader": _coerce_int(trader_credibility.get("min_windows_per_trader")),
         "insufficient_windows_sample": [
             str(item or "")
             for item in insufficient_windows[:8]
             if str(item or "")
         ],
-        "trader_credibility_summary": trader_credibility,
+        "trader_credibility_summary": dict(trader_credibility),
         "regime_conditional_credibility": {
             "status": str(regime_credibility.get("status") or ""),
             "regime_count": len(regime_by_regime),
@@ -56,7 +129,10 @@ def _build_position_sizing_posterior_compact(raw: Any) -> dict[str, Any] | None:
     }
 
 
-def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> dict[str, Any] | None:
+def _build_team_gate_context_compact(
+    policy_raw: object,
+    seat_budget_raw: object,
+) -> TeamGateContextCompact | None:
     if not isinstance(policy_raw, dict) and not isinstance(seat_budget_raw, dict):
         return None
     policy = _as_dict(policy_raw)
@@ -81,13 +157,11 @@ def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> d
         "policy_quality_status": str(policy_quality.get("status") or ""),
         "policy_quality_source_type": str(policy_quality.get("source_type") or ""),
         "policy_quality_window_end_latest": str(policy_quality.get("window_end_latest") or ""),
-        "policy_quality_window_count": int(policy_quality.get("window_count") or 0),
-        "policy_quality_sample_count_total": int(policy_quality.get("sample_count_total") or 0),
+        "policy_quality_window_count": _coerce_int(policy_quality.get("window_count")),
+        "policy_quality_sample_count_total": _coerce_int(policy_quality.get("sample_count_total")),
         "policy_quality_sample_count_by_environment": dict(sample_count_by_environment),
         "policy_quality_sample_count_by_trader": dict(sample_count_by_trader),
-        "policy_quality_min_sample_count_by_trader": int(
-            policy_quality.get("min_sample_count_by_trader") or 0
-        ),
+        "policy_quality_min_sample_count_by_trader": _coerce_int(policy_quality.get("min_sample_count_by_trader")),
         "policy_quality_all_expected_traders_have_samples": bool(
             policy_quality.get("all_expected_traders_have_samples")
         ),
@@ -103,9 +177,9 @@ def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> d
         "seat_apply_mode_effective": str(seat_budget.get("apply_mode_effective") or ""),
         "seat_reason": str(seat_budget.get("reason") or ""),
         "seat_count": len(seats),
-        "frozen_seat_count": int(change_reasons.get("frozen_seat_count") or 0),
-        "limited_seat_count": int(change_reasons.get("limited_seat_count") or 0),
-        "active_seat_count": int(change_reasons.get("active_seat_count") or 0),
+        "frozen_seat_count": _coerce_int(change_reasons.get("frozen_seat_count")),
+        "limited_seat_count": _coerce_int(change_reasons.get("limited_seat_count")),
+        "active_seat_count": _coerce_int(change_reasons.get("active_seat_count")),
         "performance_evidence_status": str(performance_evidence.get("status") or ""),
         "risk_hard_limits_status": str(risk_hard_limits_summary.get("status") or ""),
         "risk_hard_limits_permission_mode": str(risk_hard_limits_summary.get("permission_mode") or ""),
@@ -115,13 +189,17 @@ def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> d
     }
 
 
-def build_team_gate_context_summary(policy_raw: Any, seat_budget_raw: Any) -> dict[str, Any] | None:
+def build_team_gate_context_summary(
+    policy_raw: object,
+    seat_budget_raw: object,
+) -> TeamGateContextCompact | None:
     return _build_team_gate_context_compact(policy_raw, seat_budget_raw)
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "_as_dict",
     "_as_list",
+    "_coerce_int",
     "_build_position_sizing_posterior_compact",
     "_build_team_gate_context_compact",
     "build_team_gate_context_summary",

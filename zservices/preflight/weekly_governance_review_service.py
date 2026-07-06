@@ -2,14 +2,14 @@
 文件路径: zservices/preflight/weekly_governance_review_service.py
 文件名: weekly_governance_review_service.py
 主要功能/职责:
-- 生成"周评审一键治理产物"SSOT（facts-only, monitoring-only）：
-  - MarketEnv->Trader 权重影响校准策略（monitoring-only）
+- 生成"周评审一键治理产物"SSOT（facts-only）：
+  - MarketEnv->Trader 权重影响校准策略（生产链 guarded apply 输入，证据不足自动 no-op）
   - Walk-forward 治理统计（基于 trading_plan_offline_eval_history）
   - TradingPolicy tuning（facts-only 网格扫描；不自动写入生产配置）
   - PositionSizing Bayes/Kelly 周度自动复评（统一 compare 契约 + policy SSOT + UI 通知事实）
 
 重要约束:
-- 不修改生产交易语义：不改写 config/system/*.json，不直接改写生产权重，仅产出事实与建议。
+- 本服务不修改生产交易语义：不改写 config/system/*.json，不直接改写生产权重，仅产出事实与建议。
 - 输入只来自本地 SSOT 与落盘计划（reports/trader_plans / runtime_data/*）。
 """
 
@@ -649,7 +649,7 @@ def generate_weekly_governance_review_report(
     write: bool = True,
     context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Generate weekly governance review SSOT (facts-only, monitoring-only)."""
+    """Generate weekly governance review SSOT (facts-only)."""
 
     run_id = uuid.uuid4().hex[:12]
     generated_at = _utc_now_iso()
@@ -668,9 +668,9 @@ def generate_weekly_governance_review_report(
         "results": {},
         "facts_only": True,
     }
-    out["results"]["action_items"] = []  # structured reminders; monitoring-only
+    out["results"]["action_items"] = []  # structured facts-only reminders
 
-    # 1) MarketEnv->Trader 权重影响校准策略（monitoring-only）
+    # 1) MarketEnv->Trader 权重影响校准策略（formal guarded-apply input）
     try:
         from zservices.trading.market_env_trader_weight_calibration_service import (
             OUT_LAST as POLICY_LAST,
@@ -686,16 +686,6 @@ def generate_weekly_governance_review_report(
             "\\", "/"
         )
 
-        # Non-interactive reminder: when the system is in shadow mode and the calibrated policy
-        # suggests a material weight shift for the latest environment bucket, emit an explicit action item.
-        try:
-            from config.unified_config_v2 import get_config_value
-
-            mode_raw = get_config_value("trading_plan_generation.market_env_weight_policy_mode", "shadow")
-            mode = str(mode_raw or "").lower().strip() or "shadow"
-        except (AttributeError, ImportError, KeyError, TypeError, ValueError):
-            mode = "shadow"
-
         try:
             # Re-read the policy SSOT (local only).
             p_obj = json.loads(Path(str(POLICY_LAST)).read_text(encoding="utf-8"))
@@ -705,8 +695,7 @@ def generate_weekly_governance_review_report(
         try:
             policy = _safe_dict(p_obj.get("policy")) if isinstance(p_obj, dict) else {}
             if (
-                mode == "shadow"
-                and isinstance(p_obj, dict)
+                isinstance(p_obj, dict)
                 and str(p_obj.get("status") or "").lower() == "ok"
                 and policy
             ):
@@ -732,29 +721,23 @@ def generate_weekly_governance_review_report(
                             eff.append(str(tr))
                     if eff:
                         item = {
-                            "id": "market_env_weight_policy_apply_candidate",
-                            "status": "ready_to_try_apply",
-                            "mode_current": "shadow",
+                            "id": "market_env_weight_policy_guarded_apply_monitor",
+                            "status": "active_under_guarded_apply",
                             "environment": env,
                             "effective_traders": eff[:10],
-                            "recommended_change": {
-                                "ssot_key": "trading_plan_generation.market_env_weight_policy_mode",
-                                "set_to": "apply",
-                                "rollback_to": "off",
-                            },
                             "evidence": {
                                 "policy_last": str(POLICY_LAST).replace("\\", "/"),
                                 "policy_window_end_latest": p_obj.get("window_end_latest"),
                                 "policy_generated_at": p_obj.get("generated_at"),
                             },
                             "facts_only": True,
-                            "note": "This is a reminder only. Apply affects default/team fused weights; per-trader plans remain unchanged.",
+                            "note": "Formal production is already guarded apply. This monitor only records material multipliers; per-trader plans remain unchanged.",
                         }
                         out["results"]["action_items"].append(item)
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
             # Never fail governance report due to reminder logic.
             out["results"]["action_items"].append(
-                {"id": "market_env_weight_policy_apply_candidate", "status": "error", "error": str(exc), "facts_only": True}
+                {"id": "market_env_weight_policy_guarded_apply_monitor", "status": "error", "error": str(exc), "facts_only": True}
             )
     except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"

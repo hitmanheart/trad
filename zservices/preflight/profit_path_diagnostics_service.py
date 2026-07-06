@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, cast
 
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
@@ -40,6 +40,33 @@ DEFAULT_SCENE_LAST_ROOT = DEFAULT_OUTPUT_ROOT / "profit_path_diagnostics_scene_l
 OUT_LAST_RELATIVE_PATH = Path("profit_path_diagnostics_last.json")
 OUT_HISTORY_DIR_RELATIVE_PATH = Path("profit_path_diagnostics_history")
 _TRADERS = ("stable", "trend", "opportunistic", "explorer")
+
+
+class _CostMetrics(TypedDict):
+    turnover: float | None
+    fees_total: float | None
+    slippage_cost_abs: float | None
+    avg_sum_target_position: float | None
+
+
+class _OfflineEvalRoleRow(TypedDict, total=False):
+    role: str
+    window_end: str
+    window_start: str
+    horizon: int
+    total_return: float | None
+    fee_after_net_return: float | None
+    max_drawdown: float | None
+    sharpe_ratio: float | None
+    win_rate: float | None
+    profit_factor: float | None
+    trade_count: int
+    avg_invested_ratio: float | None
+    turnover: float | None
+    fees_total: float | None
+    slippage_cost_abs: float | None
+    avg_sum_target_position: float | None
+    success: bool | None
 
 
 def _utc_now_iso() -> str:
@@ -203,7 +230,7 @@ def _resolve_urgency_for_diagnostics(signal: dict[str, Any]) -> tuple[float | No
     return None, "missing"
 
 
-def _extract_cost_metrics(candidate: dict[str, Any]) -> dict[str, Any]:
+def _extract_cost_metrics(candidate: dict[str, Any]) -> _CostMetrics:
     execution = _safe_dict(candidate.get("execution_diagnostics"))
     cost = _safe_dict(execution.get("cost"))
     signals_window = _safe_dict(execution.get("signals_window"))
@@ -242,10 +269,13 @@ def _pick_eval_node(results: dict[str, Any], role: str, preferred_horizon: int =
     return matched[0][1]
 
 
-def _extract_offline_eval_role_rows(payload: dict[str, Any] | None, preferred_horizon: int = 20) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _extract_offline_eval_role_rows(
+    payload: dict[str, Any] | None,
+    preferred_horizon: int = 20,
+) -> tuple[list[_OfflineEvalRoleRow], dict[str, Any]]:
     report = payload if isinstance(payload, dict) else {}
     results = _safe_dict(report.get("results"))
-    rows: list[dict[str, Any]] = []
+    rows: list[_OfflineEvalRoleRow] = []
     equal_weight_metrics: dict[str, Any] = {}
     for role in ("default", *_TRADERS):
         node = _pick_eval_node(results, role, preferred_horizon=preferred_horizon)
@@ -286,12 +316,15 @@ def _extract_offline_eval_role_rows(payload: dict[str, Any] | None, preferred_ho
 
 def _build_team_value_add_for_offline_eval(payload: dict[str, Any] | None) -> dict[str, Any]:
     rows, equal_weight_metrics = _extract_offline_eval_role_rows(payload)
-    default_row = next((row for row in rows if row.get("role") == "default"), {})
+    default_row: _OfflineEvalRoleRow = next(
+        (row for row in rows if row.get("role") == "default"),
+        cast(_OfflineEvalRoleRow, {}),
+    )
     trader_rows = [row for row in rows if str(row.get("role") or "") in _TRADERS]
-    best_single = max(
+    best_single: _OfflineEvalRoleRow = max(
         trader_rows,
         key=lambda item: float(item.get("total_return") or float("-inf")),
-        default={},
+        default=cast(_OfflineEvalRoleRow, {}),
     )
     default_return = _f(default_row.get("total_return"))
     best_return = _f(best_single.get("total_return"))

@@ -284,7 +284,7 @@
     - TradingPolicy 多窗口证据（facts-only；用于验证"不是只碰巧一周赚钱"）
       - 批量汇总：`runtime_data/trading_policy_tuning_batch_last.json`（+ history）
       - 批量入口：`python tools/submit_trading_policy_tuning_batch_request.py --window-ends-file runtime_data/window_ends_position_sizing_last12.txt`
-  - MarketEnv->Trader 权重影响策略（monitoring-only）
+  - MarketEnv->Trader 权重影响策略（正式 guarded apply，证据不足自动 no-op）
     - `runtime_data/market_env_trader_weight_policy_last.json`（+ history）
   - 校准层（Score->Return）（facts-only；供 exit_policy/门禁/仓位策略消费）
     - `runtime_data/score_return_calibration_last.json`（+ history）
@@ -301,20 +301,18 @@
       - 常见卡点（人话）：如果 `samples_by_horizon.60 == 0` 且 `exit_day_in_future` 很高，说明 60 天需要"未来价格"，最近几周 window_end 无法计算。
       - 证据补样本必须走 governed-safe `replay_weekly` 纪律；具体命令与验收顺序统一看 `docs/howto/bayes_evidence_maintenance.md` 和 `tools/readme-tools.md`。
 - Team/default 交易团队权重门控（MarketEnv policy）
-  - 背景：避免"写了门控但永远不开启"。
-    - 系统层缺省值：当 SSOT 未配置时，默认 `shadow`（只产出诊断证据，不改变实际下单语义）。
-    - 本仓库当前配置：`config/config.json` 当前已设置为 `shadow`（只记录"如果 apply 会怎样改权重"，不改变 default/team 的实际融合权重）。
-    - `apply` 当前只保留为显式候选/历史发布语义：若未来要恢复，必须先重新给出多窗口收益/回撤/换手证据，并确认它仍严格属于 trader 预算分配，而不是第二个策略脑。
+  - 背景：生产链固定走受门禁的 apply，避免长期留下"要不要启用"的正式配置开关。
+    - 正式语义：读取 `market_env_trader_weight_policy_last.json` 后，只在样本量、新鲜度、clip 与行为门禁通过时影响 default/team 的信号融合权重。
+    - 失败保底：policy 缺失、过期、样本不足或行为门禁不通过时自动 no-op，不改权重，并写 diagnostics。
+    - 不再提供 `off|shadow|apply` 正式配置开关。
+    - `off/shadow/apply` 只保留给离线 replay/compare 的显式研究对照，不再进入 `config/config.json` 正式配置面。
   - UI（只读面板）：可在 Web UI 的"交易开关"页面查看当前状态与其影响（避免靠人记开关）。
   - 配置（SSOT：`config/config.json`）
-    - `trading_plan_generation.market_env_weight_policy_mode`：`off|shadow|apply`
-      - `shadow`：读取 `market_env_trader_weight_policy_last.json` 并写入 diagnostics（不改权重）
-      - `apply`：在样本量门禁与 clip 后应用 multiplier（会改变 default/team 的融合权重）
     - `trading_plan_generation.market_env_weight_policy_path`（默认：`runtime_data/market_env_trader_weight_policy_last.json`）
     - `trading_plan_generation.market_env_weight_policy_min_samples`（默认：5）
     - `trading_plan_generation.market_env_weight_policy_clip`（默认：0.25，表示 multiplier 限制在 [0.75, 1.25]）
   - 回退方式
-    - 将 mode 改回 `off`（或删除对应 SSOT 配置项），不需要改代码/改 git
+    - 自动回退：证据缺失/过期/质量不足时 no-op；若要人工回退业务方案，走项目 checkpoint/代码回滚，不再依赖隐藏 mode 开关。
   - 周评审一键治理产物（facts-only, monitoring-only；不自动改生产配置/权重）
     - `runtime_data/weekly_governance_review_last.json`（+ history；聚合指向 walk_forward/policy_tuning/market_env_policy 等产物）
       - MarketEnv 验证闭环摘要（facts-only）：`results.market_env_validation`
@@ -425,7 +423,7 @@
   - `docs/archive/ai_role_evolution_history.md`
   - `docs/archive/config_path_governance_history_archive.md`
 - 技术实现与操作指南（以代码事实为准）：docs/（优先看 docs/architecture/*、docs/howto/*、docs/quality/*）
-  - MarketEnv->Trader 权重影响（证据闭环校准，monitoring-only）：`docs/rfc/0004-market-env-trader-weight-calibration.md`
+  - MarketEnv->Trader 权重影响（证据闭环校准，正式 guarded apply）：`docs/rfc/0004-market-env-trader-weight-calibration.md`
   - 新增数据类型工作清单（防漏频控/漏日更/漏消费者）：`docs/howto/add_new_data_type_checklist.md`
 ## 7) 能力索引（按目录）
 - 调度与任务：`zservices/jobs/data_update_scheduler/`

@@ -8,14 +8,23 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
 import pytest
+
+from zservices.preflight import paper_trading_feedback_service
 
 
 def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_paper_trading_feedback_keeps_typed_payload_boundaries() -> None:
+    report_hints = get_type_hints(paper_trading_feedback_service.generate_paper_trading_feedback_report)
+    config_hints = get_type_hints(paper_trading_feedback_service.load_paper_feedback_gate_config)
+    assert report_hints["return"] is paper_trading_feedback_service.PaperTradingFeedbackPayload
+    assert config_hints["return"] is paper_trading_feedback_service.PaperFeedbackGateConfig
 
 
 def _write_final_only_plan(root: Path, as_of_date: str) -> None:

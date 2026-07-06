@@ -13,9 +13,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 from zservices.trading.trading_plan_generation_shared import (
     resolve_current_formal_team_plan_path,
@@ -25,6 +26,96 @@ RUNTIME_DIR = Path("runtime_data")
 PAPER_LAST_DEFAULT = RUNTIME_DIR / "paper_trading_last.json"
 OUT_LAST_DEFAULT = RUNTIME_DIR / "paper_trading_feedback_last.json"
 CONFIG_PATH_DEFAULT = Path("config/system/paper_feedback_gate_config.json")
+
+
+class PaperFeedbackGateConfig(TypedDict):
+    schema_version: int
+    enforce_missing_feedback: bool
+    min_plan_coverage_ratio: float
+    min_portfolio_days: int
+
+
+class RecentPlanCoverageSummary(TypedDict):
+    recent_horizon_trading_days: int
+    plan_root: str
+    window_end: str
+    plan_days_expected_recent: int
+    plan_days_present_recent: int
+    plan_missing_days_count_recent: int
+    plan_coverage_ratio_recent: float
+
+
+class PaperFeedbackInputs(TypedDict):
+    paper_last_path: str
+
+
+class PaperFeedbackPaperBlock(TypedDict):
+    run_id: str
+    paper_status: str
+    reasons: list[object]
+    window_start: str | None
+    window_end: str | None
+    plan_root: str
+    plan_coverage_ratio: float | None
+    plan_days_expected: int | None
+    plan_days_present: int | None
+    plan_missing_days_count: int | None
+    universe_size: int | None
+    epoch_reset_day: str | None
+
+
+class PaperFeedbackMetricsBasic(TypedDict):
+    success: bool
+    reason: str
+    total_return: float | None
+    sharpe_ratio: float | None
+    max_drawdown: float | None
+    win_rate: float | None
+    profit_factor: float | None
+    volatility: float | None
+    portfolio_days: int
+
+
+class PaperFeedbackPeriodSummary(TypedDict):
+    latest_period_return: float | None
+    wow_return_delta: NotRequired[float | None]
+    mom_return_delta: NotRequired[float | None]
+    yoy_return_delta: NotRequired[float | None]
+
+
+class PaperFeedbackMetricsPeriodicSummary(TypedDict):
+    weekly: PaperFeedbackPeriodSummary
+    monthly: PaperFeedbackPeriodSummary
+
+
+class PaperFeedbackSummary(TypedDict):
+    window_end: str | None
+    portfolio_days: int
+    min_portfolio_days: int
+    portfolio_days_remaining: int
+    portfolio_days_ready: bool
+    blocker_source: str
+    plan_coverage_ratio: float | None
+    total_return: float | None
+    max_drawdown_abs: float
+    plan_coverage_ratio_recent_60d: NotRequired[float | None]
+    plan_days_expected_recent_60d: NotRequired[int | None]
+    plan_days_present_recent_60d: NotRequired[int | None]
+    plan_missing_days_count_recent_60d: NotRequired[int | None]
+    recent_horizon_trading_days: NotRequired[int | None]
+
+
+class PaperTradingFeedbackPayload(TypedDict):
+    generated_at: str
+    facts_only: bool
+    inputs: PaperFeedbackInputs
+    status: str
+    reason: str
+    paper: PaperFeedbackPaperBlock
+    summary: PaperFeedbackSummary
+    metrics_basic: PaperFeedbackMetricsBasic
+    metrics_periodic_summary: PaperFeedbackMetricsPeriodicSummary
+    warnings: NotRequired[list[str]]
 
 
 def _utc_now_iso() -> str:
@@ -44,7 +135,7 @@ def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -71,7 +162,7 @@ def _safe_int(x: object) -> int | None:
         return None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> Mapping[str, object]:
     return value if isinstance(value, dict) else {}
 
 
@@ -84,7 +175,7 @@ def _try_compute_recent_plan_coverage(
     plan_root: str | None,
     window_end: str | None,
     recent_horizon_trading_days: int = 60,
-) -> dict[str, Any] | None:
+) -> RecentPlanCoverageSummary | None:
     """Compute plan coverage for the most recent N trading days (best-effort).
 
     人话：长周期（例如 260 天）里早期缺计划会把 plan_coverage_ratio 拉低，
@@ -142,7 +233,7 @@ def _try_compute_recent_plan_coverage(
         return None
 
 
-def load_paper_feedback_gate_config(*, config_path: str | Path | None = None) -> dict[str, Any]:
+def load_paper_feedback_gate_config(*, config_path: str | Path | None = None) -> PaperFeedbackGateConfig:
     """Load paper self-feedback gate config (git-tracked). Missing file is allowed.
 
     Notes:
@@ -150,7 +241,7 @@ def load_paper_feedback_gate_config(*, config_path: str | Path | None = None) ->
     - Default is conservative-but-non-blocking on missing feedback to avoid business interruption.
     """
 
-    default: dict[str, Any] = {
+    default: PaperFeedbackGateConfig = {
         "schema_version": 1,
         # If true: missing paper_trading_feedback_last.json becomes a blocker for promotion decisions.
         # Default false: missing feedback is treated as "not ready yet" (warn-only).
@@ -165,8 +256,21 @@ def load_paper_feedback_gate_config(*, config_path: str | Path | None = None) ->
     if isinstance(raw, dict) and raw:
         out = dict(default)
         out.update(dict(raw))
-        return out
-    return dict(default)
+        schema_version = _safe_int(out.get("schema_version")) or 1
+        min_plan_coverage_ratio = _safe_float(out.get("min_plan_coverage_ratio"))
+        min_portfolio_days = _safe_int(out.get("min_portfolio_days")) or 20
+        return {
+            "schema_version": int(schema_version),
+            "enforce_missing_feedback": bool(out.get("enforce_missing_feedback", False)),
+            "min_plan_coverage_ratio": float(min_plan_coverage_ratio if min_plan_coverage_ratio is not None else 0.90),
+            "min_portfolio_days": int(min_portfolio_days),
+        }
+    return {
+        "schema_version": default["schema_version"],
+        "enforce_missing_feedback": default["enforce_missing_feedback"],
+        "min_plan_coverage_ratio": default["min_plan_coverage_ratio"],
+        "min_portfolio_days": default["min_portfolio_days"],
+    }
 
 
 def generate_paper_trading_feedback_report(
@@ -174,22 +278,65 @@ def generate_paper_trading_feedback_report(
     paper_last_path: str | Path | None = None,
     out_last_path: str | Path | None = None,
     write: bool = True,
-) -> dict[str, Any]:
+) -> PaperTradingFeedbackPayload:
     """Derive a small facts-only feedback summary from paper_trading_last.json."""
 
     p = Path(paper_last_path) if paper_last_path is not None else PAPER_LAST_DEFAULT
     out_p = Path(out_last_path) if out_last_path is not None else OUT_LAST_DEFAULT
 
-    base: dict[str, Any] = {
+    base: PaperTradingFeedbackPayload = {
         "generated_at": _utc_now_iso(),
         "facts_only": True,
         "inputs": {"paper_last_path": str(p).replace("\\", "/")},
         "status": "missing",
         "reason": "",
-        "paper": {},
-        "summary": {},
-        "metrics_basic": {},
-        "metrics_periodic_summary": {},
+        "paper": {
+            "run_id": "",
+            "paper_status": "",
+            "reasons": [],
+            "window_start": None,
+            "window_end": None,
+            "plan_root": "",
+            "plan_coverage_ratio": None,
+            "plan_days_expected": None,
+            "plan_days_present": None,
+            "plan_missing_days_count": None,
+            "universe_size": None,
+            "epoch_reset_day": None,
+        },
+        "summary": {
+            "window_end": None,
+            "portfolio_days": 0,
+            "min_portfolio_days": 20,
+            "portfolio_days_remaining": 20,
+            "portfolio_days_ready": False,
+            "blocker_source": "paper_trading_window",
+            "plan_coverage_ratio": None,
+            "total_return": None,
+            "max_drawdown_abs": 0.0,
+        },
+        "metrics_basic": {
+            "success": False,
+            "reason": "",
+            "total_return": None,
+            "sharpe_ratio": None,
+            "max_drawdown": None,
+            "win_rate": None,
+            "profit_factor": None,
+            "volatility": None,
+            "portfolio_days": 0,
+        },
+        "metrics_periodic_summary": {
+            "weekly": {
+                "latest_period_return": None,
+                "wow_return_delta": None,
+            },
+            "monthly": {
+                "latest_period_return": None,
+                "mom_return_delta": None,
+                "yoy_return_delta": None,
+            },
+        },
     }
 
     paper_last = _safe_read_json_dict(p)
@@ -309,8 +456,8 @@ def generate_paper_trading_feedback_report(
         "portfolio_days_ready": bool(portfolio_days >= min_portfolio_days),
         "blocker_source": str(blocker_source),
         "plan_coverage_ratio": plan_cov,
-        "total_return": _safe_float(_as_dict(base["metrics_basic"]).get("total_return")),
-        "max_drawdown_abs": abs(float(_as_dict(base["metrics_basic"]).get("max_drawdown") or 0.0)),
+        "total_return": base["metrics_basic"]["total_return"],
+        "max_drawdown_abs": abs(float(base["metrics_basic"]["max_drawdown"] or 0.0)),
     }
 
     recent = _try_compute_recent_plan_coverage(

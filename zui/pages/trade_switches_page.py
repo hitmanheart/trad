@@ -104,15 +104,6 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
     # 交易融合/Team Gate（影响 default/team 的信号融合口径；不等于最终仓位/最终预算）
     rows.append(
         SwitchRow(
-            switch_id="trading_plan_generation.market_env_weight_policy_mode",
-            current_value=str(_v("trading_plan_generation.market_env_weight_policy_mode", "shadow")),
-            configured=_has_key(raw_cfg, "trading_plan_generation.market_env_weight_policy_mode"),
-            effect="是否将「市场环境 -> Trader 权重策略」应用到 default/team 的信号融合：off=不用；shadow=只记录诊断不改行为；apply=会影响默认团队计划的融合权重，但不直接等于最终仓位/席位预算",
-            notes="当前生产固定路线=apply；off/shadow 仅保留给离线回放/测试对照。已内置门禁：样本不足/过旧会自动 no-op；仍建议周度治理报告关注长期是否变差。",
-        )
-    )
-    rows.append(
-        SwitchRow(
             switch_id="trading_plan_generation.market_env_weight_policy_min_samples",
             current_value=str(_v("trading_plan_generation.market_env_weight_policy_min_samples", 5)),
             configured=_has_key(raw_cfg, "trading_plan_generation.market_env_weight_policy_min_samples"),
@@ -557,8 +548,8 @@ class TradeSwitchesPage(ZBasePage):
     def render_content(self) -> None:
         st.info("这是只读页面：展示真实 SSOT 配置与运行落盘事实，避免靠人记开关；这里只展示当前固定策略状态，不是人工日常切换入口。")
         st.info(
-            "当前固定路线：`market_env_weight_policy_mode=apply`、`enable_local_market_data_preflight=True`；"
-            "其余阈值项是固定配置，不是给人每天开/关的操作项。`off/shadow` 仅保留给离线回放/测试对照。"
+            "当前固定路线：MarketEnv 权重策略走受门禁 apply、`enable_local_market_data_preflight=True`；"
+            "其余阈值项是固定配置，不是给人每天开/关的操作项。`off/shadow/apply` 仅保留给离线回放/测试对照。"
         )
 
         raw_cfg = _get_raw_config()

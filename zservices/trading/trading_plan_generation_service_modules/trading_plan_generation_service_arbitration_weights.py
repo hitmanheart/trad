@@ -155,12 +155,12 @@ def _load_trader_weights_from_offline_eval(
         """Apply MarketEnv->trader multipliers from calibrated SSOT (optional).
 
        赚钱语义优先：
-        - 默认 off：不读取、不应用（仅 offline-eval 权重）。
-        - shadow：读取并记录“将如何调整”，但不改写权重。
-        - apply：在样本量门禁 + multiplier clip 后应用；证据不足自然退化为 1.0。
+        - 正式生产固定走 guarded apply：在样本量门禁 + multiplier clip 后应用；
+        - policy 缺失、样本不足、过旧或行为门禁不通过时自动 no-op；
+        - off/shadow 只保留给隔离 compare/单测显式覆写。
         """
-        mode_raw = str(getattr(cfg, "market_env_weight_policy_mode", "off") or "off").lower().strip()
-        mode = mode_raw if mode_raw in {"off", "shadow", "apply"} else "off"
+        mode_raw = str(getattr(cfg, "market_env_weight_policy_mode", "apply") or "apply").lower().strip()
+        mode = mode_raw if mode_raw in {"off", "shadow", "apply"} else "apply"
 
         def _parse_ymd(s: object) -> date | None:
             try:
@@ -361,10 +361,8 @@ def _load_trader_weights_from_offline_eval(
         if apply_candidate:
             diag["apply_candidate_reason"] = "policy_has_effect_under_gates; consider_try_apply"
             diag["apply_candidate_how_to_enable"] = {
-                "ssot_key": "trading_plan_generation.market_env_weight_policy_mode",
-                "set_to": "apply",
-                "rollback_to": "off",
-                "note": "apply affects default/team fused weights only; per-trader plans remain unchanged",
+                "status": "retired",
+                "note": "formal production is already guarded apply; shadow/off are research-only overrides",
             }
         else:
             if freshness_ok is False:

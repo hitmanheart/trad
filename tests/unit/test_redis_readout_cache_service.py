@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from typing import get_type_hints
 
 import pytest
 
@@ -36,6 +37,16 @@ class _FakeRedisClient:
     def scan_iter(self, match: str, count: int = 100) -> Iterator[str]:
         prefix = match.removesuffix("*")
         return (key for key in sorted(self.values) if key.startswith(prefix))
+
+
+def test_readout_cache_public_contracts_are_typed() -> None:
+    get_hints = get_type_hints(service.readout_cache_get_json)
+    set_hints = get_type_hints(service.readout_cache_set_json)
+    probe_hints = get_type_hints(service.probe_readout_cache_keys)
+
+    assert get_hints["return"].__args__[0].__name__ == "ReadoutCachePayload"
+    assert set_hints["payload"].__name__ == "ReadoutCachePayload"
+    assert probe_hints["return"].__name__ == "ReadoutCacheProbeReport"
 
 
 def test_readout_cache_get_and_set_json(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,8 +7,24 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import get_type_hints
 
-from zservices.preflight.cache_governance_inventory_service import DEFAULT_SCAN_ROOTS, generate_cache_governance_inventory
+from zservices.preflight.cache_governance_inventory_service import (
+    DEFAULT_SCAN_ROOTS,
+    _classify_entry,
+    _dependency_status,
+    generate_cache_governance_inventory,
+)
+
+
+def test_cache_governance_inventory_contracts_are_typed() -> None:
+    report_hints = get_type_hints(generate_cache_governance_inventory)
+    dependency_hints = get_type_hints(_dependency_status)
+    classify_hints = get_type_hints(_classify_entry)
+
+    assert report_hints["return"].__name__ == "CacheGovernanceInventoryReport"
+    assert dependency_hints["return"].__args__[1].__name__ == "DependencyStatusRow"
+    assert classify_hints["return"].__name__ == "CacheClassification"
 
 
 def test_cache_governance_inventory_detects_cache_mechanisms(tmp_path: Path) -> None:

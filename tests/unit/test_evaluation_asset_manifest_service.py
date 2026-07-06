@@ -8,9 +8,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
-from zservices.preflight.evaluation_asset_manifest_service import generate_evaluation_asset_manifest
+from zservices.preflight.evaluation_asset_manifest_service import (
+    _ASSET_SPECS,
+    _build_question_guides,
+    _extract_as_of_date,
+    generate_evaluation_asset_manifest,
+)
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
 )
@@ -20,6 +25,17 @@ from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIV
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_evaluation_asset_manifest_specs_and_question_guides_are_typed() -> None:
+    as_of_hints = get_type_hints(_extract_as_of_date)
+    guide_hints = get_type_hints(_build_question_guides)
+
+    assert _ASSET_SPECS[0]["key"] == "trading_plan_offline_eval"
+    assert isinstance(_ASSET_SPECS[0]["snapshot_path"], Path)
+    assert _ASSET_SPECS[0]["required"] is True
+    assert as_of_hints["return"] is str
+    assert guide_hints["assets"].__args__[0].__name__ == "EvaluationAssetRow"
 
 
 def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_root(tmp_path: Path) -> None:

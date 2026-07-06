@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+from typing import get_type_hints
 
 import pandas as pd
 
@@ -20,7 +21,14 @@ from zservices.training.held_action_shadow_shared import (
     runtime_relative,
 )
 from zservices.training.held_action_shadow_training_service import (
+    _build_success_shadow_metadata,
+    _collect_training_rows,
+    _resolve_previous_shadow_metadata,
+    _summarise_learning_intent_independent_producer_shadow_readiness,
+    _summarise_learning_intent_successor_candidate_readiness,
+    _summarise_strength_explanation_contract_readiness,
     discover_default_reports_roots,
+    load_previous_training_summary,
     train_held_action_shadow_supervised,
 )
 
@@ -86,6 +94,54 @@ def _fake_report(as_of_date: str, trader_type: str, symbol: str, action_hint: st
             }
         },
     }
+
+
+def test_held_action_shadow_metadata_contract_is_typed() -> None:
+    build_hints = get_type_hints(_build_success_shadow_metadata)
+    load_hints = get_type_hints(load_previous_training_summary)
+    resolve_hints = get_type_hints(_resolve_previous_shadow_metadata)
+
+    success_meta = _build_success_shadow_metadata(
+        job_id="job_demo",
+        artifact_path="runtime_data/held_action_shadow_supervised/job_demo.json",
+        trained_at="2026-04-19T10:00:00+08:00",
+    )
+    previous_meta = _resolve_previous_shadow_metadata(success_meta)
+
+    assert build_hints["return"].__name__ == "HeldActionShadowMetadata"
+    assert load_hints["return"].__args__ == (str, object)
+    assert resolve_hints["return"].__args__[0].__name__ == "HeldActionShadowMetadata"
+    assert success_meta["held_action_shadow_version_id"] == "supervised_shadow::job_demo"
+    assert previous_meta is not None
+    assert previous_meta["held_action_shadow_status"] == "stale_previous_version_kept"
+
+
+def test_held_action_shadow_readiness_contracts_are_typed() -> None:
+    collect_hints = get_type_hints(_collect_training_rows)
+    strength_hints = get_type_hints(_summarise_strength_explanation_contract_readiness)
+    successor_hints = get_type_hints(_summarise_learning_intent_successor_candidate_readiness)
+    independent_hints = get_type_hints(_summarise_learning_intent_independent_producer_shadow_readiness)
+
+    rows = [
+        {
+            "trader_type": "trend",
+            "action_row": _fake_report("2026-03-01", "trend", "600001.SH", "keep")["per_trader"]["trend"][
+                "actions"
+            ][0],
+        }
+    ]
+
+    strength = _summarise_strength_explanation_contract_readiness(rows)
+    successor = _summarise_learning_intent_successor_candidate_readiness(rows)
+    independent = _summarise_learning_intent_independent_producer_shadow_readiness(rows)
+
+    assert collect_hints["return"].__args__[1].__name__ == "HeldActionTrainingSampleStats"
+    assert strength_hints["return"].__name__ == "StrengthExplanationContractReadiness"
+    assert successor_hints["return"].__name__ == "LearningIntentSuccessorCandidateReadiness"
+    assert independent_hints["return"].__name__ == "LearningIntentIndependentProducerShadowReadiness"
+    assert strength["status"] == "owner_source_contract_read_ready"
+    assert successor["consumer"] == "held_action_shadow_training_samples"
+    assert independent["release_allowed_now"] is False
 
 
 def test_train_held_action_shadow_supervised_trains_models_and_writes_manifest(tmp_path, monkeypatch) -> None:

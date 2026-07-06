@@ -20,15 +20,12 @@ from zui.pages.trade_switches_page import (
 )
 
 
-def test_market_env_weight_policy_copy_explains_scope_not_final_position() -> None:
+def test_market_env_weight_policy_mode_is_not_shown_as_formal_switch() -> None:
     rows = _build_switch_rows(raw_cfg={})
-    target = next(r for r in rows if r.switch_id == "trading_plan_generation.market_env_weight_policy_mode")
 
-    assert "default/team 的信号融合" in target.effect
-    assert "不直接等于最终仓位/席位预算" in target.effect
-    assert "当前生产固定路线=apply" in target.notes
-    assert "仅保留给离线回放/测试对照" in target.notes
-    assert "长期是否变差" in target.notes
+    assert all(r.switch_id != "trading_plan_generation.market_env_weight_policy_mode" for r in rows)
+    assert any(r.switch_id == "trading_plan_generation.market_env_weight_policy_min_samples" for r in rows)
+    assert any(r.switch_id == "trading_plan_generation.market_env_weight_policy_clip" for r in rows)
 
 
 def test_local_market_preflight_copy_marks_fixed_production_guardrail() -> None:

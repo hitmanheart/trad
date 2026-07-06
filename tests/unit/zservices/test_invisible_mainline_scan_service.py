@@ -8,12 +8,19 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import get_type_hints
 
+from zservices.preflight import invisible_mainline_scan_service
 from zservices.preflight.invisible_mainline_scan_service import (
     TARGET_FUNC,
     TARGET_MODULE,
     generate_invisible_mainline_scan_report,
 )
+
+
+def test_invisible_mainline_scan_report_uses_typed_payload_boundary() -> None:
+    hints = get_type_hints(generate_invisible_mainline_scan_report)
+    assert hints["return"] is invisible_mainline_scan_service.InvisibleMainlineScanPayload
 
 
 def test_invisible_mainline_scan_detects_suspicious_calls(tmp_path: Path) -> None:

@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, TypedDict
 
 from zservices.preflight.formal_evidence_summary_core_compacts import (
     _extract_trader_final_score,
@@ -36,6 +37,35 @@ from zservices.preflight.formal_evidence_summary_utils import (
 
 def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def _as_int_legacy(value: object) -> int:
+    if not value:
+        return 0
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float, str, bytes, bytearray)):
+        return int(value)
+    return 0
+
+
+class StepCSystemGateSnapshot(TypedDict, total=False):
+    offline_eval_status: str
+    promotion_evidence_status: str
+    profit_path_status: str
+    rl_closure_readiness_status: str
+    formal_mainline_change_allowed: bool
+    profitability_gate_reason: str
+    posterior_reason: str
+    posterior_windows_used: int
+    posterior_traders_ready_count: int
+    rl_feedback_policy: str
+    rl_closure_reason: str
+    promotion_decision: str
+    dominant_loss_layers: list[str]
+    profitability_gate_core_horizons: list[str]
+    rl_closure_current_evidence: dict[str, object]
+    rl_closure_must_hold_before_reward_project: list[str]
 
 
 def _build_rl_step_c_system_reviews_from_raw(raw_by_field: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
@@ -124,7 +154,7 @@ def _build_selector_pair_adopted_review(
     *,
     trader_type: str,
     candidate: dict[str, Any],
-    candidate_score: dict[str, Any],
+    candidate_score: Mapping[str, object],
     pair_id: str,
 ) -> dict[str, Any]:
     return {
@@ -164,7 +194,7 @@ def _build_selector_pair_adopted_review(
 def _selector_pair_review_decision(
     *,
     candidate: dict[str, Any],
-    baseline_score: dict[str, Any],
+    baseline_score: Mapping[str, object],
     top10_materiality: str,
     total_materiality: str,
 ) -> tuple[str, str]:
@@ -199,8 +229,8 @@ def _build_selector_pair_review_row(
     trader_type: str,
     candidate: dict[str, Any],
     baseline: dict[str, Any],
-    candidate_score: dict[str, Any],
-    baseline_score: dict[str, Any],
+    candidate_score: Mapping[str, object],
+    baseline_score: Mapping[str, object],
     pair_id: str,
 ) -> dict[str, Any]:
     top10_delta = _score_delta(candidate_score, baseline_score, "weighted_top10_avg_return")
@@ -470,13 +500,13 @@ def _build_selector_repair_next_hypotheses(
 
 
 def _build_step_c_system_gate_snapshot(
-    system_review_gate: dict[str, Any],
+    system_review_gate: Mapping[str, object],
     *,
     include_policy_details: bool,
     include_profitability_core_horizons: bool,
     include_rl_closure_details: bool,
-) -> dict[str, Any]:
-    snapshot: dict[str, Any] = {
+) -> StepCSystemGateSnapshot:
+    snapshot: StepCSystemGateSnapshot = {
         "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
         "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
         "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
@@ -484,25 +514,25 @@ def _build_step_c_system_gate_snapshot(
         "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
         "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
         "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
-        "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
-        "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
+        "posterior_windows_used": _as_int_legacy(system_review_gate.get("posterior_windows_used")),
+        "posterior_traders_ready_count": _as_int_legacy(system_review_gate.get("posterior_traders_ready_count")),
     }
     if include_policy_details:
-        snapshot.update(
-            {
-                "rl_feedback_policy": str(system_review_gate.get("rl_feedback_policy") or ""),
-                "rl_closure_reason": str(system_review_gate.get("rl_closure_reason") or ""),
-                "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
-                "dominant_loss_layers": _clean_string_list(system_review_gate.get("dominant_loss_layers")),
-            }
-        )
+        snapshot["rl_feedback_policy"] = str(system_review_gate.get("rl_feedback_policy") or "")
+        snapshot["rl_closure_reason"] = str(system_review_gate.get("rl_closure_reason") or "")
+        snapshot["promotion_decision"] = str(system_review_gate.get("promotion_decision") or "")
+        snapshot["dominant_loss_layers"] = _clean_string_list(system_review_gate.get("dominant_loss_layers"))
     if include_profitability_core_horizons:
         snapshot["profitability_gate_core_horizons"] = _clean_string_list(
             system_review_gate.get("profitability_gate_core_horizons")
         )
     if include_rl_closure_details:
         current_evidence = system_review_gate.get("rl_closure_current_evidence")
-        snapshot["rl_closure_current_evidence"] = dict(current_evidence) if isinstance(current_evidence, dict) else {}
+        snapshot["rl_closure_current_evidence"] = (
+            {str(key): value for key, value in current_evidence.items()}
+            if isinstance(current_evidence, dict)
+            else {}
+        )
         snapshot["rl_closure_must_hold_before_reward_project"] = _clean_string_list(
             system_review_gate.get("rl_closure_must_hold_before_reward_project")
         )
@@ -1448,6 +1478,7 @@ SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES",
     "_SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES",
     "_as_dict",
+    "_as_int_legacy",
     "_build_rl_step_c_system_reviews_from_raw",
     "_selector_pair_delta_materiality",
     "_selector_record_matches_current_production",

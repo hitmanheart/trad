@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
 from tools.diagnostics.build_rl_step_d_candidate_lane_evidence import (
     build_rl_step_d_candidate_lane_evidence,
@@ -18,6 +18,7 @@ from zservices.preflight.formal_evidence_summary_service import (
     build_rl_step_c_next_apply_candidate_summary,
 )
 from zservices.preflight.rl_step_c_system_review_service import (
+    _build_path_read_guardrails,
     generate_rl_step_c_system_review,
 )
 
@@ -25,6 +26,20 @@ from zservices.preflight.rl_step_c_system_review_service import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def test_path_read_guardrails_contract_is_typed() -> None:
+    hints = get_type_hints(_build_path_read_guardrails)
+
+    out = _build_path_read_guardrails(
+        "effective_scores",
+        {"apply_path_status": "ready_for_bounded_transfer_review"},
+    )
+
+    assert hints["return"].__name__ == "PathReadGuardrails"
+    assert out["path_read"] == "bounded_transfer_manual_review_not_deletion"
+    assert "formal_deletion_allowed" in out["must_not_read_as"]
+    assert "reward_or_observation_change_allowed" in out["must_not_read_as"]
 
 
 def _write_step_c_smoke_plan(runtime_root: Path, field: str) -> None:

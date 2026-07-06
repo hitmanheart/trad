@@ -2,6 +2,7 @@
 """评估契约测试"""
 
 from datetime import datetime
+from typing import get_type_hints
 
 import pytest
 
@@ -116,6 +117,31 @@ class TestEvaluationResult:
         assert result.symbol == "000002.SZ"
         assert result.start_date == "2023-01-01"
         assert result.end_date == "2023-12-31"
+
+    def test_performance_metrics_contract_is_typed(self) -> None:
+        """测试 performance_metrics 核心契约不再逃逸为 Any。"""
+        hints = get_type_hints(EvaluationResult)
+
+        assert hints["performance_metrics"] == PerformanceMetrics | None
+
+    def test_legacy_dict_performance_metrics_is_normalized(self) -> None:
+        """测试历史 dict 输入会归一化为 PerformanceMetrics。"""
+        result = EvaluationResult(
+            evaluator_type=EvaluatorType.BACKTEST,
+            evaluation_mode=EvaluationMode.PRODUCTION,
+            performance_metrics={
+                "total_return": 0.12,
+                "sharpe_ratio": 1.3,
+                "total_trades": 17,
+                "unknown_metric": 999,
+            },
+        )
+
+        assert isinstance(result.performance_metrics, PerformanceMetrics)
+        assert result.performance_metrics.total_return == 0.12
+        assert result.performance_metrics.sharpe_ratio == 1.3
+        assert result.performance_metrics.total_trades == 17
+        assert "unknown_metric" not in result.performance_metrics.to_dict()
 
 
 class TestEvaluationRequest:

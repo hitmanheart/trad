@@ -17,7 +17,7 @@
 - 当前字段数：`31`
   - 不是"40+ 字段"
   - 但已经足够形成配置治理压力
-- 当前已接入 builder + SSOT 的字段：`20`
+- 当前已接入 builder + SSOT 的字段：`19`
   - 入口：`_try_build_trading_plan_generation_config_from_ssot()`
   - SSOT：`config/config.json::trading_plan_generation.*`
 - 当前仍只保留在 dataclass 默认值里的字段：`11`
@@ -113,9 +113,6 @@
 - `offline_eval_carry_forward_max_staleness_trading_days`
   - 现状：已接入 SSOT
   - 口径：兼容残留字段；当前正式 fallback 不再沿用旧权重，离线评估缺失/过期/质量不足时直接等权
-- `market_env_weight_policy_mode`
-  - 现状：已接入 SSOT
-  - 口径：`off|shadow|apply`
 - `market_env_weight_policy_path`
   - 现状：已接入 SSOT
   - 口径：policy 产物路径
@@ -132,11 +129,14 @@
   - 现状：不提供 SSOT 模式开关
   - 口径：正式链固定读取同源 arbitration weights；证据可用则应用到 seat budget，证据不可用则等权保底并写 diagnostics
   - 隔离验证：`production_aligned_replay` 研究通道可用 `offline_eval_report_override_path` 将既有 offline_eval 证据复制到隔离 root 后再生成计划；验证 fair25d 时同时用 `offline_eval_horizon_override=25` 对齐消费口径；official 通道禁止这些 override
+- MarketEnv->Trader 权重模式
+  - 现状：不提供 SSOT 模式开关
+  - 口径：正式链固定走受门禁 apply；policy 缺失、过期、样本不足或行为门禁不通过时 no-op；`off/shadow/apply` 只允许隔离 replay/compare 显式覆写
 
 ### B1 类：生产路径已收口，下一步重点减少裸实例化
 
 - 当前已完成
-  - 以上 `20` 个生产强相关字段已迁入 `config/config.json`
+  - 以上 `19` 个生产强相关字段已迁入 `config/config.json`
   - builder 已统一读取这些字段
   - `trader_rl_serving_mode` 已从正式配置面删除，避免交易计划主链继续承担中间 compare 职责
 - 下一步重点

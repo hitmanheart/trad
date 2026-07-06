@@ -7,12 +7,44 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from collections.abc import Mapping
+from typing import TypedDict
 
 SCHEMA_VERSION = "stable_env_shadow_summary_v1"
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+class MarketBreadthShadowSummary(TypedDict):
+    crosscheck_signal: str
+    risk_note: str
+    index_direction: str
+    sector_direction: str
+    stock_direction: str
+    breadth: object
+    health_state: str
+    source_path: str
+
+
+class SectorResonanceShadowSummary(TypedDict):
+    status: str
+    source_path: str
+    sector_heat_resonance_score: object
+    legacy_state_fields_retired: bool
+
+
+class StableEnvShadowSummary(TypedDict):
+    schema_version: str
+    status: str
+    stable_env_shadow_hint: str
+    market_breadth: MarketBreadthShadowSummary
+    sector_resonance: SectorResonanceShadowSummary
+    facts_only: bool
+    no_behavior_change: bool
+    formal_consumers_changed: bool
+    usage_boundary: str
+    forbidden_uses: list[str]
+
+
+def _as_dict(value: object) -> Mapping[str, object]:
     return value if isinstance(value, dict) else {}
 
 
@@ -26,7 +58,7 @@ def _safe_float(value: object) -> float | None:
         return None
 
 
-def _normalize_market_breadth_crosscheck(payload: dict[str, Any] | None) -> dict[str, Any]:
+def _normalize_market_breadth_crosscheck(payload: Mapping[str, object] | None) -> Mapping[str, object]:
     if not isinstance(payload, dict):
         return {}
     raw_crosscheck = payload.get("market_state_crosscheck")
@@ -63,11 +95,11 @@ def _resolve_shadow_hint(*, market_signal: str, health_state: str, resonance_sco
 
 def build_stable_env_shadow_summary(
     *,
-    market_breadth_crosscheck: dict[str, Any] | None,
-    sector_resonance_shadow: dict[str, Any] | None,
+    market_breadth_crosscheck: Mapping[str, object] | None,
+    sector_resonance_shadow: Mapping[str, object] | None,
     market_breadth_source_path: str | None = None,
     sector_resonance_source_path: str | None = None,
-) -> dict[str, Any]:
+) -> StableEnvShadowSummary:
     """Combine S1 breadth and S2 resonance as a read-only S3 environment hint."""
 
     market = _normalize_market_breadth_crosscheck(market_breadth_crosscheck)

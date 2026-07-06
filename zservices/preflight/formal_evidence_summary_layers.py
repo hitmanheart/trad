@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, TypedDict
 
 from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
 from zservices.preflight.formal_evidence_summary_held_action import _add_held_action_formal_summary_fields
@@ -38,11 +39,20 @@ def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+class ResponsibilityLayerOverviewRow(TypedDict):
+    status: str
+    apply_path: str
+    completed_current_phase: bool
+    system_evidence_status: str
+    blockers: list[str]
+    headline: str
+
+
 def build_responsibility_layer_1_completion_summary(
     *,
-    stock_selection_quality: dict[str, Any] | None,
-    style_fit_shadow_report: dict[str, Any] | None,
-    upstream_selection_repair_priority: dict[str, Any] | None,
+    stock_selection_quality: Mapping[str, object] | None,
+    style_fit_shadow_report: Mapping[str, object] | None,
+    upstream_selection_repair_priority: Mapping[str, object] | None,
 ) -> dict[str, Any]:
     quality = stock_selection_quality if isinstance(stock_selection_quality, dict) else {}
     style_fit = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
@@ -573,11 +583,11 @@ def build_responsibility_layer_1_capability_handoff_summary(
 
 def build_responsibility_layer_2_completion_summary(
     *,
-    style_fit_shadow_report: dict[str, Any] | None,
-    held_action_score_report: dict[str, Any] | None,
-    held_action_formal_candidate_evidence: dict[str, Any] | None,
-    held_action_same_direction_assist_gate: dict[str, Any] | None,
-    held_action_same_direction_assist_apply_request: dict[str, Any] | None,
+    style_fit_shadow_report: Mapping[str, object] | None,
+    held_action_score_report: Mapping[str, object] | None,
+    held_action_formal_candidate_evidence: Mapping[str, object] | None,
+    held_action_same_direction_assist_gate: Mapping[str, object] | None,
+    held_action_same_direction_assist_apply_request: Mapping[str, object] | None,
 ) -> dict[str, Any]:
     style_fit = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
     held_shadow = held_action_score_report if isinstance(held_action_score_report, dict) else {}
@@ -854,7 +864,7 @@ def build_responsibility_layer_2_completion_summary(
 
 def build_responsibility_layer_3_completion_summary(
     *,
-    position_sizing_posterior: dict[str, Any] | None,
+    position_sizing_posterior: Mapping[str, object] | None,
 ) -> dict[str, Any]:
     posterior = position_sizing_posterior if isinstance(position_sizing_posterior, dict) else {}
     if posterior and "trader_credibility_summary" not in posterior:
@@ -1038,7 +1048,7 @@ def build_responsibility_layer_3_completion_summary(
 
 def build_responsibility_layer_4_completion_summary(
     *,
-    team_gate_context: dict[str, Any] | None,
+    team_gate_context: Mapping[str, object] | None,
 ) -> dict[str, Any]:
     team_gate = team_gate_context if isinstance(team_gate_context, dict) else {}
     policy_status = str(team_gate.get("policy_status") or "")
@@ -1212,7 +1222,7 @@ def build_responsibility_layer_4_completion_summary(
             "unbounded_formal_team_weight_change_allowed",
         ],
         "ws4_formal_weight_and_seat_behavior_boundary_review": {
-            "status": "completed_shadow_default_readonly_apply_candidate_only",
+            "status": "completed_guarded_apply_default_no_mode_switch",
             "scope": "team_gate_market_env_weight_apply_and_seat_budget_behavior_boundary",
             "team_gate_coordination_owner": "team_gate",
             "formal_team_weight_change_allowed": True,
@@ -1243,21 +1253,21 @@ def build_responsibility_layer_4_completion_summary(
             ],
             "long_window_compare_required_before_unbounded_behavior_release": True,
             "formal_release_confirmation": {
-                "status": "shadow_default_readonly_apply_not_released",
-                "pre_release_review_status": "default_shadow_readonly_candidate_apply_kept_nondefault",
-                "candidate_release_mode": "explicit_apply_only_after_shadow_default_re_signoff",
-                "release_preconditions_status": "default_shadow_readonly_no_default_apply",
+                "status": "guarded_apply_default_released",
+                "pre_release_review_status": "default_guarded_apply_active",
+                "candidate_release_mode": "formal_single_path_guarded_apply",
+                "release_preconditions_status": "default_guarded_apply_no_mode_switch",
                 "existing_long_window_evidence_review": {
                     "status": "not_sufficient_for_formal_release",
                     "current_formal_final_summary_attached": False,
                     "temp_research_artifacts_found": True,
                     "temp_research_artifacts_release_basis": False,
                     "latest_formal_profit_path_team_gate_loss_status": "ready_watch_for_money_behavior",
-                    "decision": "keep_shadow_default_until_explicit_apply_resignoff",
+                    "decision": "guarded_apply_default_active_keep_unbounded_scope_frozen",
                 },
-                "release_decision": "keep_market_env_weight_apply_nondefault_until_explicit_signoff",
+                "release_decision": "market_env_weight_guarded_apply_default_released",
                 "user_confirmation_recorded": True,
-                "confirmed_scope": "layer4_team_gate_shadow_default_apply_explicit_only",
+                "confirmed_scope": "layer4_team_gate_guarded_apply_default_no_mode_switch",
                 "minimum_before_unbounded_release": [
                     "long_window_compare_reviewed_for_unbounded_weight_or_seat_behavior",
                     "bottom_safety_gates_passed_for_orders_positions_and_risk",
@@ -1266,8 +1276,8 @@ def build_responsibility_layer_4_completion_summary(
                     "manual_backup_restore_available",
                 ],
                 "allowed_default_release_work": [
-                    "keep_market_env_weight_policy_mode_shadow_as_ssot_default",
-                    "review_existing_team_gate_long_window_compare_before_any_apply_restore",
+                    "monitor_guarded_apply_policy_quality_and_freshness",
+                    "review_existing_team_gate_long_window_compare_before_any_unbounded_release",
                     "keep_existing_seat_budget_order_guards",
                     "confirm_reward_observation_action_space_training_label_unchanged",
                 ],
@@ -1290,7 +1300,7 @@ def build_responsibility_layer_4_completion_summary(
             "profitability_rule": (
                 "advisory_for_responsibility_handoff;hard_only_for_unbounded_formal_team_weight_or_seat_behavior_release"
             ),
-            "decision": "team_gate_default_weight_shadow_readonly_keep_seat_and_risk_behavior_frozen",
+            "decision": "team_gate_default_weight_guarded_apply_keep_seat_and_risk_behavior_frozen",
             "next_allowed_action": "ws5_orders_positions_target_position_wider_release_scope_review",
             "must_not_read_as": [
                 "unbounded_team_weight_change_without_freshness_sample_clip_gates",
@@ -1313,9 +1323,9 @@ def build_responsibility_layer_4_completion_summary(
         "team_gate_coordination_review_ready": team_gate_coordination_review_ready,
         "formal_team_weight_change_allowed": True,
         "formal_seat_budget_behavior_change_allowed": False,
-        "formal_team_gate_behavior_release_status": "default_market_env_weight_shadow_readonly",
+        "formal_team_gate_behavior_release_status": "default_market_env_weight_guarded_apply",
         "formal_team_gate_behavior_release_decision": (
-            "keep_market_env_weight_apply_nondefault_until_explicit_signoff"
+            "market_env_weight_guarded_apply_default_released"
         ),
         "policy_status": policy_status,
         "policy_quality_status": policy_quality_status,
@@ -1346,11 +1356,11 @@ def build_responsibility_layer_4_completion_summary(
         "risk_hard_limits_readable": risk_hard_limits_readable,
         "rl_io_migration_audit": rl_io_migration_audit,
         "behavior_delta_scope": (
-            "default_market_env_weight_policy_shadow_readonly;"
+            "default_market_env_weight_policy_guarded_apply;"
             "seat_budget_and_risk_behavior_change_stay_strict"
         ),
         "risk_bounds": [
-            "market_env_weight_policy_mode_shadow_default_apply_requires_explicit_signoff",
+            "market_env_weight_policy_guarded_apply_no_mode_switch",
             "formal_seat_budget_behavior_change_allowed=false",
             "no_order_change",
             "no_target_position_change",
@@ -1365,7 +1375,7 @@ def build_responsibility_layer_4_completion_summary(
         "blockers": blockers,
         "soft_warnings": soft_warnings,
         "headline": (
-            "第 4 层当前阶段已完成：Team Gate 已有市场环境权重策略、席位预算和风险边界职责；当前默认团队权重保持 shadow 观察口径，若未来恢复 apply 仍需另走正式签出，席位和风险硬线继续冻结。"
+            "第 4 层当前阶段已完成：Team Gate 已有市场环境权重策略、席位预算和风险边界职责；当前默认团队权重走受门禁 apply，席位和风险硬线继续冻结。"
             if team_gate_coordination_review_ready
             else "第 4 层当前阶段尚未完成：先补齐市场环境权重策略、席位预算和风险边界读板。"
         ),
@@ -1374,7 +1384,7 @@ def build_responsibility_layer_4_completion_summary(
 
 def build_responsibility_layer_5_completion_summary(
     *,
-    rl_closure_readiness: dict[str, Any] | None,
+    rl_closure_readiness: Mapping[str, object] | None,
 ) -> dict[str, Any]:
     closure = rl_closure_readiness if isinstance(rl_closure_readiness, dict) else {}
     closure_status = str(closure.get("status") or "")
@@ -1995,7 +2005,7 @@ def build_responsibility_layer_5_completion_summary(
     }
 
 
-def _build_responsibility_layer_overview_row(row: dict[str, Any]) -> dict[str, Any]:
+def _build_responsibility_layer_overview_row(row: Mapping[str, object]) -> ResponsibilityLayerOverviewRow:
     status = str(row.get("status") or "missing")
     completed = bool(status.startswith("complete_"))
     return {
@@ -2010,12 +2020,12 @@ def _build_responsibility_layer_overview_row(row: dict[str, Any]) -> dict[str, A
 
 def build_responsibility_layers_completion_overview(
     *,
-    responsibility_layer_1_completion: dict[str, Any] | None,
-    responsibility_layer_2_completion: dict[str, Any] | None,
-    responsibility_layer_3_completion: dict[str, Any] | None,
-    responsibility_layer_4_completion: dict[str, Any] | None,
-    responsibility_layer_5_completion: dict[str, Any] | None,
-    held_action_h3_stage_completion: dict[str, Any] | None,
+    responsibility_layer_1_completion: Mapping[str, object] | None,
+    responsibility_layer_2_completion: Mapping[str, object] | None,
+    responsibility_layer_3_completion: Mapping[str, object] | None,
+    responsibility_layer_4_completion: Mapping[str, object] | None,
+    responsibility_layer_5_completion: Mapping[str, object] | None,
+    held_action_h3_stage_completion: Mapping[str, object] | None,
     rl_step_c_system_reviews: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     layer_rows = {
@@ -2036,7 +2046,7 @@ def build_responsibility_layers_completion_overview(
         ),
     }
     h3 = held_action_h3_stage_completion if isinstance(held_action_h3_stage_completion, dict) else {}
-    by_layer: dict[str, Any] = {}
+    by_layer: dict[str, ResponsibilityLayerOverviewRow] = {}
     completed_layers: list[str] = []
     incomplete_layers: list[str] = []
     for layer_key, row in layer_rows.items():
@@ -2116,7 +2126,7 @@ def build_responsibility_layers_completion_overview(
                 "effective_scores_rank_based_strength_wiring_landed_not_deletion;"
                 "learning_intent_successor_behavior_source_released;"
                 "h3_guarded_all_held_signals_owner_handoff;"
-                "team_gate_default_weight_shadow_readonly;"
+                "team_gate_default_weight_guarded_apply;"
                 "position_sizing_default_auto_fail_safe"
             ),
             "scoped_formal_behavior_release_allowed": True,

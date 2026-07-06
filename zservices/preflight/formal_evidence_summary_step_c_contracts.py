@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypedDict
 
 SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY = "selector_repair_pair_materiality_v1"
 SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD = 0.002
@@ -16,7 +16,17 @@ FORMAL_SELECTOR_PRODUCTION_CANDIDATE_LABEL_DOMAIN_EXPERIMENTS: frozenset[str] = 
         "selector_opportunistic_style_horizon_weighting_v1",
     }
 )
-_RL_STEP_C_FIELD_RESPONSIBILITY_USAGE: dict[str, dict[str, Any]] = {
+
+
+class _StepCFieldResponsibilityUsage(TypedDict):
+    responsibility_layers: list[str]
+    served_capabilities: list[str]
+    retention_reasons: list[str]
+    deletion_policy: str
+    human_read: str
+
+
+_RL_STEP_C_FIELD_RESPONSIBILITY_USAGE: dict[str, _StepCFieldResponsibilityUsage] = {
     "selection_scores_raw": {
         "responsibility_layers": [
             "layer_1_selector_candidate_quality_style_fit_repair_priority",

@@ -8,14 +8,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
 import pytest
+
+from zservices.preflight import weekly_evidence_progress_service
 
 
 def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_weekly_evidence_progress_report_uses_typed_payload_boundary() -> None:
+    hints = get_type_hints(weekly_evidence_progress_service.generate_weekly_evidence_progress_report)
+    assert hints["return"] is weekly_evidence_progress_service.WeeklyEvidenceProgressPayload
 
 
 def test_generate_weekly_evidence_progress_report_counts(

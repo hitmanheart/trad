@@ -6,14 +6,58 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, TypedDict
 
 
 def _as_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _build_profitability_gate_compact(profitability_gate: dict[str, Any]) -> dict[str, Any]:
+def _clean_string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item or "") for item in value if str(item or "").strip()]
+
+
+class ProfitabilityGateCompact(TypedDict):
+    status: str
+    reason: str
+    decision_level: str
+    attribution_status: str
+    advisory_level: str
+    release_mode_guidance: str
+    blocks_formal_capital_action: bool
+    blocks_readonly_diagnostics: bool
+    core_horizons: list[str]
+    min_weeks: int
+
+
+class ProfitLossLayerSummary(TypedDict, total=False):
+    dominant_loss_layers: list[str]
+    aggregate: dict[str, Any]
+
+
+class ProfitPathCompact(TypedDict):
+    generated_at: str
+    scene_type: str
+    window_end: str
+    headline: str
+    loss_layer_status: str
+    aggregate: dict[str, Any]
+    dominant_loss_layers: list[str]
+
+
+class ProfitabilitySoftGateReadoutFields(TypedDict):
+    profitability_decision_level: str
+    profitability_blocks_formal_capital_action: bool
+    profitability_soft_advisory: bool
+    legacy_profitability_pause_softened: bool
+
+
+def _build_profitability_gate_compact(
+    profitability_gate: Mapping[str, object],
+) -> ProfitabilityGateCompact:
     by_horizon = _as_dict(profitability_gate.get("by_horizon"))
     config = _as_dict(profitability_gate.get("config"))
     return {
@@ -30,29 +74,32 @@ def _build_profitability_gate_compact(profitability_gate: dict[str, Any]) -> dic
     }
 
 
-def _extract_profit_loss_layer_summary(profit_path: dict[str, Any]) -> dict[str, Any]:
+def _extract_profit_loss_layer_summary(profit_path: Mapping[str, object]) -> ProfitLossLayerSummary:
     results = _as_dict(profit_path.get("results"))
     summary = results.get("loss_layer_summary")
-    return summary if isinstance(summary, dict) else {}
+    if not isinstance(summary, dict):
+        return {}
+    out: ProfitLossLayerSummary = {
+        "dominant_loss_layers": _clean_string_list(summary.get("dominant_loss_layers")),
+    }
+    aggregate = summary.get("aggregate")
+    if isinstance(aggregate, dict):
+        out["aggregate"] = dict(aggregate)
+    return out
 
 
 def _extract_dominant_loss_layers(
-    profit_path: dict[str, Any],
-    loss_layer_summary: dict[str, Any] | None = None,
+    profit_path: Mapping[str, object],
+    loss_layer_summary: Mapping[str, object] | None = None,
 ) -> list[str]:
     summary = loss_layer_summary if isinstance(loss_layer_summary, dict) else _extract_profit_loss_layer_summary(profit_path)
-    return [
-        str(item or "")
-        for item in (
-            profit_path.get("dominant_loss_layers")
-            or summary.get("dominant_loss_layers")
-            or []
-        )
-        if str(item or "").strip()
-    ]
+    direct_layers = _clean_string_list(profit_path.get("dominant_loss_layers"))
+    if direct_layers:
+        return direct_layers
+    return _clean_string_list(summary.get("dominant_loss_layers"))
 
 
-def _build_profit_path_compact(raw: Any) -> dict[str, Any] | None:
+def _build_profit_path_compact(raw: object) -> ProfitPathCompact | None:
     if not isinstance(raw, dict):
         return None
     summary = _as_dict(raw.get("summary"))
@@ -71,9 +118,9 @@ def _build_profit_path_compact(raw: Any) -> dict[str, Any] | None:
 
 def _build_profitability_soft_gate_readout_fields(
     *,
-    profitability_gate: dict[str, Any],
-    promotion_rec: dict[str, Any],
-) -> dict[str, Any]:
+    profitability_gate: Mapping[str, object],
+    promotion_rec: Mapping[str, object],
+) -> ProfitabilitySoftGateReadoutFields:
     profitability_decision_level = str(profitability_gate.get("decision_level") or "")
     profitability_soft_advisory = bool(
         str(profitability_gate.get("status") or "") == "fail"

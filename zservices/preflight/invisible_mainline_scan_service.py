@@ -9,10 +9,11 @@ from __future__ import annotations
 import ast
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import NotRequired, TypedDict
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "invisible_mainline_scan_last.json"
@@ -41,12 +42,59 @@ class ClassifiedFinding:
     risk_note: str
 
 
+class ScanFindingRow(TypedDict):
+    path: str
+    line: int
+    col: int
+    kind: str
+    detail: str
+
+
+class ClassifiedFindingRow(ScanFindingRow):
+    rel_path: str
+    classification: str
+    governance_action: str
+    risk_note: str
+
+
+class InvisibleMainlineScanInputs(TypedDict):
+    repo_root: str
+    target: str
+    allowed_paths: list[str]
+    exclude_dirs: list[str]
+    scanned_py_files: int
+
+
+class InvisibleMainlineScanSummary(TypedDict):
+    total_findings: int
+    allowed_findings: int
+    suspicious_findings: int
+    suspicious_by_classification: dict[str, int]
+
+
+class InvisibleMainlineScanArtifacts(TypedDict):
+    last: str
+    history_dir: str
+
+
+class InvisibleMainlineScanPayload(TypedDict):
+    run_id: str
+    generated_at: str
+    facts_only: bool
+    inputs: InvisibleMainlineScanInputs
+    summary: InvisibleMainlineScanSummary
+    status: str
+    suspicious_findings: list[ClassifiedFindingRow]
+    suspicious_findings_sample: list[ClassifiedFindingRow]
+    artifacts: NotRequired[InvisibleMainlineScanArtifacts]
+
+
 def _resolve_repo_root() -> Path:
     # zservices/preflight -> repo root
     return Path(__file__).resolve().parents[2]
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -188,13 +236,18 @@ def _classify_suspicious_finding(*, finding: ScanFinding, repo_root: Path) -> Cl
     )
 
 
-def _classified_finding_to_dict(item: ClassifiedFinding) -> dict[str, Any]:
-    out = dict(item.finding.__dict__)
-    out["rel_path"] = item.rel_path
-    out["classification"] = item.classification
-    out["governance_action"] = item.governance_action
-    out["risk_note"] = item.risk_note
-    return out
+def _classified_finding_to_row(item: ClassifiedFinding) -> ClassifiedFindingRow:
+    return {
+        "path": item.finding.path,
+        "line": item.finding.line,
+        "col": item.finding.col,
+        "kind": item.finding.kind,
+        "detail": item.finding.detail,
+        "rel_path": item.rel_path,
+        "classification": item.classification,
+        "governance_action": item.governance_action,
+        "risk_note": item.risk_note,
+    }
 
 
 def generate_invisible_mainline_scan_report(
@@ -202,7 +255,7 @@ def generate_invisible_mainline_scan_report(
     repo_root: Path | None = None,
     allowed_paths: list[str] | None = None,
     write: bool = True,
-) -> dict[str, Any]:
+) -> InvisibleMainlineScanPayload:
     """Generate facts-only SSOT report about potential invisible mainlines.
 
     This does NOT change any trading behavior; it only scans source code.
@@ -244,7 +297,7 @@ def generate_invisible_mainline_scan_report(
         suspicious_by_classification[item.classification] = suspicious_by_classification.get(item.classification, 0) + 1
 
     run_id = uuid.uuid4().hex[:12]
-    out: dict[str, Any] = {
+    out: InvisibleMainlineScanPayload = {
         "run_id": f"invisible_mainline_scan_{run_id}",
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "facts_only": True,
@@ -262,8 +315,8 @@ def generate_invisible_mainline_scan_report(
             "suspicious_by_classification": dict(sorted(suspicious_by_classification.items())),
         },
         "status": "ok" if not suspicious else "suspicious",
-        "suspicious_findings": [_classified_finding_to_dict(f) for f in suspicious],
-        "suspicious_findings_sample": [_classified_finding_to_dict(f) for f in suspicious[:20]],
+        "suspicious_findings": [_classified_finding_to_row(f) for f in suspicious],
+        "suspicious_findings_sample": [_classified_finding_to_row(f) for f in suspicious[:20]],
     }
 
     if write:
@@ -274,10 +327,10 @@ def generate_invisible_mainline_scan_report(
             OUT_HIST_DIR / f"{out['run_id']}_invisible_mainline_scan.json",
             out,
         )
-        out.setdefault("artifacts", {})
-        if isinstance(out["artifacts"], dict):
-            out["artifacts"]["last"] = str(OUT_LAST).replace("\\", "/")
-            out["artifacts"]["history_dir"] = str(OUT_HIST_DIR).replace("\\", "/")
+        out["artifacts"] = {
+            "last": str(OUT_LAST).replace("\\", "/"),
+            "history_dir": str(OUT_HIST_DIR).replace("\\", "/"),
+        }
 
     return out
 

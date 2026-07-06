@@ -158,11 +158,10 @@ class TradingPlanGenerationConfig:
     # Sandbox compare callers may override this to avoid polluting formal evidence-backed weights.
     arbitration_weights_last_path_override: str | None = None
     arbitration_weights_history_dir_override: str | None = None
-    # Phase B3-x: MarketEnv -> trader weight policy (monitoring-only by default).
-    # - off: do not load/apply policy; only offline-eval weights are used.
-    # - shadow: load policy and record what would happen, but do NOT change weights.
-    # - apply: apply multipliers to the already-smoothed offline-eval weights (bounded by clip + gates).
-    market_env_weight_policy_mode: str = "off"  # off|shadow|apply
+    # Phase B3-x: MarketEnv -> trader weight policy.
+    # Formal production is a single guarded apply path; research compare may still
+    # override this field locally for off/shadow/apply A/B evidence.
+    market_env_weight_policy_mode: str = "apply"  # formal fixed apply; research-only overrides may use off/shadow
     market_env_weight_policy_path: str = "runtime_data/market_env_trader_weight_policy_last.json"
     market_env_weight_policy_min_samples: int = 5
     market_env_weight_policy_clip: float = 0.25
@@ -401,17 +400,6 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
     try:
         from config.unified_config_v2 import get_config_value
 
-        # NOTE (赚钱语义优先 + 防遗忘):
-        # - market_env_weight_policy_mode 若长期保持 off，很容易“永远不开启 shadow 观测”，导致功能被遗忘。
-        # - 我们将 SSOT 缺省值设为 shadow：仅产出诊断/证据，不改变交易行为；apply 仍需显式开启。
-        raw_me_mode = get_config_value(
-            "trading_plan_generation.market_env_weight_policy_mode",
-            "shadow",
-        )
-        me_mode = str(raw_me_mode or "").lower().strip() or "shadow"
-        if me_mode not in {"off", "shadow", "apply"}:
-            me_mode = "shadow"
-
         raw_me_path = get_config_value(
             "trading_plan_generation.market_env_weight_policy_path",
             getattr(cfg, "market_env_weight_policy_path", "runtime_data/market_env_trader_weight_policy_last.json"),
@@ -554,7 +542,6 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
                 30,
                 min_value=0,
             ),
-            "market_env_weight_policy_mode": str(me_mode),
             "market_env_weight_policy_path": str(me_path),
             "market_env_weight_policy_min_samples": int(me_min_samples),
             "market_env_weight_policy_clip": float(me_clip),
