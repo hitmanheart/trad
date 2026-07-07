@@ -10,6 +10,7 @@ import ast
 import json
 from collections.abc import Sequence
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -531,6 +532,89 @@ def test_build_executable_orders_diagnostic_falls_back_on_bad_exec_diag() -> Non
     )
 
     assert out == {"status": "skipped", "reason": "exec_diag_error"}
+
+
+def test_facade_facts_helpers_keep_json_like_contracts() -> None:
+    from zservices.trading import trading_plan_generation_service as svc
+
+    alloc, alloc_diag = svc.redistribute_target_positions(
+        weights_by_symbol={"000001.SZ": 0.8, "000002.SZ": 0.2},
+        target_exposure=0.8,
+        max_position_size=0.5,
+    )
+
+    assert alloc == {
+        "000001.SZ": pytest.approx(0.5),
+        "000002.SZ": pytest.approx(0.3),
+    }
+    assert alloc_diag["facts_only"] is True
+    assert alloc_diag["status"] == "success"
+    assert alloc_diag["symbol_count"] == 2
+    assert alloc_diag["total_exposure_after"] == pytest.approx(0.8)
+
+    trade_gate = svc.build_trade_gate_fact(
+        as_of_date="2026-01-02",
+        trader_type="stable",
+        selected_symbols=["000001.SZ", ""],
+        signals_summary={"signal_count": 1},
+        plan_summary={"status": "success"},
+    )
+
+    assert isinstance(trade_gate, dict)
+    assert trade_gate["trade_enabled"] is True
+    assert trade_gate["decision"] == "PASS"
+    assert trade_gate["gate_version_id"] == "gate_v0"
+    evidence = trade_gate["evidence"]
+    assert isinstance(evidence, dict)
+    assert evidence["selected_count"] == 1
+    assert evidence["signals_summary"] == {"signal_count": 1}
+    assert evidence["plan_summary"] == {"status": "success"}
+
+    seat_enriched = svc.with_plan_input_seat_state_snapshot(
+        plan_inputs=MappingProxyType({"stable": {"candidate_pool": {"symbols": ["000001.SZ"]}}}),
+        as_of_date="2026-01-02",
+        trader_type="stable",
+        account_config=MappingProxyType({"seat_ledger": {"path": "runtime_data/seat_ledger_last.json"}}),
+        diagnostics=MappingProxyType(
+            {
+                "team_seat_budget": {
+                    "seats": {
+                        "stable": {
+                            "status": "active",
+                            "deployable_cash": 1000.0,
+                            "reserved_cash": 0.0,
+                            "performance_evidence": {"status": "ok"},
+                        }
+                    }
+                }
+            }
+        ),
+        load_json=lambda _path: {
+            "seats": {
+                "stable": {
+                    "deployable_cash": 900.0,
+                    "reserved_cash": 0.0,
+                    "positions": {},
+                }
+            }
+        },
+    )
+
+    assert isinstance(seat_enriched, dict)
+    seat_snapshot = seat_enriched["default"]["portfolio_context"]["seat_state_snapshot"]
+    assert isinstance(seat_snapshot, dict)
+    assert seat_snapshot["seats"]["stable"]["status"] == "active"
+
+    weights, weights_diag = svc.load_trader_weights_from_offline_eval(
+        cfg=svc.TradingPlanGenerationConfig(enable_offline_eval_weights=False),
+        trader_types=["stable", "trend"],
+        as_of_date="2026-01-02",
+        market_env_trader_suggestions=MappingProxyType({"stable": {"suggested_weight": 0.7}}),
+    )
+
+    assert weights == {}
+    assert weights_diag["enabled"] is False
+    assert weights_diag["mode"] == "disabled"
 
 
 def test_attach_base_plan_diagnostics_keeps_facts_only_contract() -> None:

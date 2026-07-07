@@ -1087,17 +1087,17 @@ __all__ = [
 def _build_empty_eval_result_payload_from_state(
     *,
     eval_episodes: int,
-    action_rate_summary: dict[str, Any],
-    bucket_action_state: dict[str, Any],
-    continuous_action_state: dict[str, Any],
-    action_counts: dict[Any, Any],
-    trade_diag: dict[str, Any],
+    action_rate_summary: Mapping[str, object],
+    bucket_action_state: Mapping[str, object],
+    continuous_action_state: Mapping[str, object],
+    action_counts: Mapping[object, object],
+    trade_diag: Mapping[str, object],
     symbols_touched: set[str],
     symbols_traded: set[str],
     episodes_with_executed_trade: int,
     episodes_with_non_hold: int,
     **action_diag_context: object,
-) -> dict[str, Any]:
+) -> JsonDict:
     action_diagnostics = _build_eval_action_diagnostics_from_rate_summary(
         **action_diag_context,
         action_rate_summary=dict(action_rate_summary),
@@ -1286,8 +1286,8 @@ def _build_continuous_action_usage_summary(
 
 def _build_eval_action_diagnostics_payload(
     *,
-    action_counts: dict[Any, Any],
-    trade_diag: dict[str, Any],
+    action_counts: Mapping[object, object],
+    trade_diag: Mapping[str, object],
     symbols_touched: set[str],
     symbols_traded: set[str],
     episodes_with_executed_trade: int,
@@ -1298,13 +1298,13 @@ def _build_eval_action_diagnostics_payload(
     buy_rate: float,
     sell_rate: float,
     collapse_action: str,
-    bucket_action_usage: dict[str, Any] | None,
-    bucket_diag_state: dict[str, Any],
-    continuous_action_usage: dict[str, Any] | None,
-    continuous_diag_state: dict[str, Any],
-    action_space_summary: dict[str, Any] | None,
-    action_space_diag_state: dict[str, Any],
-) -> dict[str, Any]:
+    bucket_action_usage: Mapping[str, object] | None,
+    bucket_diag_state: Mapping[str, object],
+    continuous_action_usage: Mapping[str, object] | None,
+    continuous_diag_state: Mapping[str, object],
+    action_space_summary: Mapping[str, object] | None,
+    action_space_diag_state: Mapping[str, object],
+) -> JsonDict:
     component_states = {
         "bucket_action_usage": dict(bucket_diag_state),
         "continuous_action_usage": dict(continuous_diag_state),
@@ -1314,8 +1314,8 @@ def _build_eval_action_diagnostics_payload(
     notes: list[str] = []
     applicable_statuses: list[str] = []
     for state in component_states.values():
-        errors.extend([str(x) for x in list(state.get("errors") or []) if str(x)])
-        notes.extend([str(x) for x in list(state.get("notes") or []) if str(x)])
+        errors.extend([str(x) for x in _list_or_empty(state.get("errors")) if str(x)])
+        notes.extend([str(x) for x in _list_or_empty(state.get("notes")) if str(x)])
         status0 = str(state.get("status") or "")
         if status0 and status0 != "not_applicable":
             applicable_statuses.append(status0)
@@ -1349,11 +1349,11 @@ def _build_eval_action_diagnostics_payload(
         "action_collapse_suspected": bool(max(hold_rate, buy_rate, sell_rate) >= 0.98),
         "action_collapse_action": str(collapse_action),
     }
-    if isinstance(bucket_action_usage, dict):
+    if isinstance(bucket_action_usage, Mapping):
         action_diagnostics["bucket_action_usage"] = dict(bucket_action_usage)
-    if isinstance(continuous_action_usage, dict):
+    if isinstance(continuous_action_usage, Mapping):
         action_diagnostics["continuous_action_usage"] = dict(continuous_action_usage)
-    if isinstance(action_space_summary, dict):
+    if isinstance(action_space_summary, Mapping):
         action_diagnostics["action_space_summary"] = dict(action_space_summary)
     return action_diagnostics
 
@@ -1366,7 +1366,7 @@ def _safe_build_eval_action_diagnostics_payload(
     bucket_action_space_family_id: str,
     continuous_action_space_family_id: str,
     seat_target_position_buckets: list[float],
-    bucket_action_counts: dict[str, Any],
+    bucket_action_counts: Mapping[str, object],
     bucket_action_total: int,
     bucket_target_bucket_id_sum: float,
     bucket_target_position_ratio_sum: float,
@@ -1376,8 +1376,8 @@ def _safe_build_eval_action_diagnostics_payload(
     continuous_upper_boundary_hit_count: int,
     continuous_target_position_ratio_sum: float,
     continuous_target_position_delta_abs_sum: float,
-    action_counts: dict[Any, Any],
-    trade_diag: dict[str, Any],
+    action_counts: Mapping[object, object],
+    trade_diag: Mapping[str, object],
     symbols_touched: set[str],
     symbols_traded: set[str],
     episodes_with_executed_trade: int,
@@ -1388,10 +1388,10 @@ def _safe_build_eval_action_diagnostics_payload(
     buy_rate: float,
     sell_rate: float,
     collapse_action: str,
-    build_action_space_identity_fn: Callable[..., dict[str, Any]],
+    build_action_space_identity_fn: Callable[..., Mapping[str, object]],
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> dict[str, Any]:
-    def _safe_build_bucket_action_usage_summary() -> tuple[dict[str, Any] | None, dict[str, Any]]:
+) -> JsonDict:
+    def _safe_build_bucket_action_usage_summary() -> tuple[JsonDict | None, JsonDict]:
         if str(env_family) != str(seat_env_family_id):
             return None, {
                 "status": "not_applicable",
@@ -1430,7 +1430,7 @@ def _safe_build_eval_action_diagnostics_payload(
             "notes": [],
         }
 
-    def _safe_build_continuous_action_usage_summary() -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    def _safe_build_continuous_action_usage_summary() -> tuple[JsonDict | None, JsonDict]:
         if str(env_family) != str(seat_env_family_id):
             return None, {
                 "status": "not_applicable",
@@ -1472,9 +1472,9 @@ def _safe_build_eval_action_diagnostics_payload(
 
     def _safe_build_action_space_summary(
         *,
-        bucket_action_usage: dict[str, Any] | None,
-        continuous_action_usage: dict[str, Any] | None,
-    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        bucket_action_usage: Mapping[str, object] | None,
+        continuous_action_usage: Mapping[str, object] | None,
+    ) -> tuple[JsonDict | None, JsonDict]:
         try:
             payload = build_action_space_identity_fn(
                 env_family=str(env_family),
@@ -1491,8 +1491,8 @@ def _safe_build_eval_action_diagnostics_payload(
                 "errors": [f"action_space_summary_build_failed:{exc}"],
                 "notes": [],
             }
-        if isinstance(payload, dict):
-            return payload, {"status": "ready", "errors": [], "notes": []}
+        if isinstance(payload, Mapping):
+            return dict(payload), {"status": "ready", "errors": [], "notes": []}
         return None, {
             "status": "error",
             "errors": ["action_space_summary_missing"],
@@ -1535,10 +1535,10 @@ def _build_eval_action_diagnostics_from_state(
     bucket_action_space_family_id: str,
     continuous_action_space_family_id: str,
     seat_target_position_buckets: list[float],
-    bucket_action_state: dict[str, Any],
-    continuous_action_state: dict[str, Any],
-    action_counts: dict[Any, Any],
-    trade_diag: dict[str, Any],
+    bucket_action_state: Mapping[str, object],
+    continuous_action_state: Mapping[str, object],
+    action_counts: Mapping[object, object],
+    trade_diag: Mapping[str, object],
     symbols_touched: set[str],
     symbols_traded: set[str],
     episodes_with_executed_trade: int,
@@ -1549,9 +1549,28 @@ def _build_eval_action_diagnostics_from_state(
     buy_rate: float,
     sell_rate: float,
     collapse_action: str,
-    build_action_space_identity_fn: Callable[..., dict[str, Any]],
+    build_action_space_identity_fn: Callable[..., Mapping[str, object]],
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> dict[str, Any]:
+) -> JsonDict:
+    raw_bucket_counts = bucket_action_state.get("counts")
+    bucket_counts = dict(raw_bucket_counts) if isinstance(raw_bucket_counts, Mapping) else {}
+    bucket_action_total = _int_or_default(bucket_action_state.get("total"))
+    bucket_target_bucket_id_sum = _float_or_none(bucket_action_state.get("target_bucket_id_sum")) or 0.0
+    bucket_target_position_ratio_sum = _float_or_none(bucket_action_state.get("target_position_ratio_sum")) or 0.0
+    continuous_action_count = _int_or_default(continuous_action_state.get("count"))
+    continuous_boundary_hit_count = _int_or_default(continuous_action_state.get("boundary_hit_count"))
+    continuous_lower_boundary_hit_count = _int_or_default(
+        continuous_action_state.get("lower_boundary_hit_count")
+    )
+    continuous_upper_boundary_hit_count = _int_or_default(
+        continuous_action_state.get("upper_boundary_hit_count")
+    )
+    continuous_target_position_ratio_sum = (
+        _float_or_none(continuous_action_state.get("target_position_ratio_sum")) or 0.0
+    )
+    continuous_target_position_delta_abs_sum = (
+        _float_or_none(continuous_action_state.get("target_position_delta_abs_sum")) or 0.0
+    )
     return _safe_build_eval_action_diagnostics_payload(
         env_family=str(env_family),
         action_space_family=str(action_space_family),
@@ -1559,18 +1578,16 @@ def _build_eval_action_diagnostics_from_state(
         bucket_action_space_family_id=str(bucket_action_space_family_id),
         continuous_action_space_family_id=str(continuous_action_space_family_id),
         seat_target_position_buckets=list(seat_target_position_buckets),
-        bucket_action_counts=dict(bucket_action_state.get("counts") or {}),
-        bucket_action_total=int(bucket_action_state.get("total", 0) or 0),
-        bucket_target_bucket_id_sum=float(bucket_action_state.get("target_bucket_id_sum", 0.0) or 0.0),
-        bucket_target_position_ratio_sum=float(bucket_action_state.get("target_position_ratio_sum", 0.0) or 0.0),
-        continuous_action_count=int(continuous_action_state.get("count", 0) or 0),
-        continuous_boundary_hit_count=int(continuous_action_state.get("boundary_hit_count", 0) or 0),
-        continuous_lower_boundary_hit_count=int(continuous_action_state.get("lower_boundary_hit_count", 0) or 0),
-        continuous_upper_boundary_hit_count=int(continuous_action_state.get("upper_boundary_hit_count", 0) or 0),
-        continuous_target_position_ratio_sum=float(continuous_action_state.get("target_position_ratio_sum", 0.0) or 0.0),
-        continuous_target_position_delta_abs_sum=float(
-            continuous_action_state.get("target_position_delta_abs_sum", 0.0) or 0.0
-        ),
+        bucket_action_counts=bucket_counts,
+        bucket_action_total=bucket_action_total,
+        bucket_target_bucket_id_sum=bucket_target_bucket_id_sum,
+        bucket_target_position_ratio_sum=bucket_target_position_ratio_sum,
+        continuous_action_count=continuous_action_count,
+        continuous_boundary_hit_count=continuous_boundary_hit_count,
+        continuous_lower_boundary_hit_count=continuous_lower_boundary_hit_count,
+        continuous_upper_boundary_hit_count=continuous_upper_boundary_hit_count,
+        continuous_target_position_ratio_sum=continuous_target_position_ratio_sum,
+        continuous_target_position_delta_abs_sum=continuous_target_position_delta_abs_sum,
         action_counts=dict(action_counts),
         trade_diag=dict(trade_diag),
         symbols_touched=set(symbols_touched),
@@ -1590,9 +1607,9 @@ def _build_eval_action_diagnostics_from_state(
 
 def _build_eval_action_diagnostics_from_rate_summary(
     *,
-    action_rate_summary: dict[str, Any],
+    action_rate_summary: Mapping[str, object],
     **kwargs: object,
-) -> dict[str, Any]:
+) -> JsonDict:
     raw_seat_target_position_buckets = kwargs["seat_target_position_buckets"]
     seat_target_position_buckets = (
         list(raw_seat_target_position_buckets)
@@ -1600,24 +1617,24 @@ def _build_eval_action_diagnostics_from_rate_summary(
         else []
     )
     raw_bucket_action_state = kwargs["bucket_action_state"]
-    bucket_action_state = dict(raw_bucket_action_state) if isinstance(raw_bucket_action_state, dict) else {}
+    bucket_action_state = dict(raw_bucket_action_state) if isinstance(raw_bucket_action_state, Mapping) else {}
     raw_continuous_action_state = kwargs["continuous_action_state"]
     continuous_action_state = (
         dict(raw_continuous_action_state)
-        if isinstance(raw_continuous_action_state, dict)
+        if isinstance(raw_continuous_action_state, Mapping)
         else {}
     )
     raw_action_counts = kwargs["action_counts"]
-    action_counts = dict(raw_action_counts) if isinstance(raw_action_counts, dict) else {}
+    action_counts = dict(raw_action_counts) if isinstance(raw_action_counts, Mapping) else {}
     raw_trade_diag = kwargs["trade_diag"]
-    trade_diag = dict(raw_trade_diag) if isinstance(raw_trade_diag, dict) else {}
+    trade_diag = dict(raw_trade_diag) if isinstance(raw_trade_diag, Mapping) else {}
     raw_symbols_touched = kwargs["symbols_touched"]
     symbols_touched = set(raw_symbols_touched) if isinstance(raw_symbols_touched, set) else set()
     raw_symbols_traded = kwargs["symbols_traded"]
     symbols_traded = set(raw_symbols_traded) if isinstance(raw_symbols_traded, set) else set()
     raw_build_action_space_identity_fn = kwargs["build_action_space_identity_fn"]
-    build_action_space_identity_fn: Callable[..., dict[str, Any]] = (
-        cast(Callable[..., dict[str, Any]], raw_build_action_space_identity_fn)
+    build_action_space_identity_fn: Callable[..., Mapping[str, object]] = (
+        cast(Callable[..., Mapping[str, object]], raw_build_action_space_identity_fn)
         if callable(raw_build_action_space_identity_fn)
         else (lambda **_: {})
     )
@@ -1646,10 +1663,10 @@ def _build_eval_action_diagnostics_from_rate_summary(
         eval_episodes=_int_or_default(kwargs["eval_episodes"]),
         build_action_space_identity_fn=build_action_space_identity_fn,
         diagnostic_exceptions=diagnostic_exceptions,
-        total_steps=int(action_rate_summary["total_steps"]),
-        hold_rate=float(action_rate_summary["hold_rate"]),
-        buy_rate=float(action_rate_summary["buy_rate"]),
-        sell_rate=float(action_rate_summary["sell_rate"]),
+        total_steps=_int_or_default(action_rate_summary.get("total_steps")),
+        hold_rate=_float_or_none(action_rate_summary.get("hold_rate")) or 0.0,
+        buy_rate=_float_or_none(action_rate_summary.get("buy_rate")) or 0.0,
+        sell_rate=_float_or_none(action_rate_summary.get("sell_rate")) or 0.0,
         collapse_action=str(action_rate_summary["collapse_action"]),
     )
 

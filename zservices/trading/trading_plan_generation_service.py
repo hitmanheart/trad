@@ -22,7 +22,7 @@ from __future__ import annotations
 # - Team diagnostics：trading_plan_generation_service_modules/trading_plan_generation_service_team_diagnostics.py
 # - Orders 构建：trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py
 import weakref
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, TypedDict
@@ -65,6 +65,8 @@ _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+
+JsonDict = dict[str, object]
 
 _SUPPORTED_RL_SERVING_READONLY_CANDIDATE_SHADOW_FIELDS = {
     "off",
@@ -608,11 +610,11 @@ def select_eval_candidates(
 
 def redistribute_target_positions(
     *,
-    weights_by_symbol: dict[str, float],
+    weights_by_symbol: Mapping[str, float],
     target_exposure: float,
     max_position_size: float,
     max_iterations: int = 10,
-) -> tuple[dict[str, float], dict[str, Any]]:
+) -> tuple[dict[str, float], JsonDict]:
     """Redistribute target exposure across symbols under a per-symbol cap (facts-only helper).
 
     Why:
@@ -620,7 +622,7 @@ def redistribute_target_positions(
       When some symbols hit the cap, the total exposure can fall well below target_exposure,
       leaving cash idle (core issue behind profitability gate failures).
     """
-    diag: dict[str, Any] = {"facts_only": True, "status": "skipped"}
+    diag: JsonDict = {"facts_only": True, "status": "skipped"}
 
     max_pos = float(max_position_size)
     budget = float(target_exposure)
@@ -747,9 +749,9 @@ def build_trade_gate_fact(
     as_of_date: str,
     trader_type: str,
     selected_symbols: list[str],
-    signals_summary: dict[str, Any] | None,
-    plan_summary: dict[str, Any] | None,
-) -> dict[str, Any] | None:
+    signals_summary: Mapping[str, object] | None,
+    plan_summary: Mapping[str, object] | None,
+) -> JsonDict | None:
     """Emit trade gate facts (gate_v0 default; no behavior change)."""
     try:
         from zservices.trading.trade_gate_service import TradeGateService
@@ -759,8 +761,8 @@ def build_trade_gate_fact(
             as_of_date=str(as_of_date),
             trader_type=str(trader_type),
             selected_symbols=[str(s) for s in (selected_symbols or []) if str(s)],
-            signals_summary=dict(signals_summary) if isinstance(signals_summary, dict) else None,
-            plan_summary=dict(plan_summary) if isinstance(plan_summary, dict) else None,
+            signals_summary=dict(signals_summary) if isinstance(signals_summary, Mapping) else None,
+            plan_summary=dict(plan_summary) if isinstance(plan_summary, Mapping) else None,
         )
     except _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS:
         return None
@@ -768,51 +770,62 @@ def build_trade_gate_fact(
 
 def with_plan_input_seat_state_snapshot(
     *,
-    plan_inputs: dict[str, Any] | None,
+    plan_inputs: Mapping[str, object] | None,
     as_of_date: str,
     trader_type: str | None,
-    account_config: dict[str, Any] | None,
-    diagnostics: dict[str, Any] | None,
-    load_json: Any,
-) -> dict[str, Any] | None:
+    account_config: Mapping[str, object] | None,
+    diagnostics: Mapping[str, object] | None,
+    load_json: Callable[..., object],
+) -> JsonDict | None:
     """Thin wrapper: keep plan-input seat snapshot helper on the canonical import surface."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate_plan_inputs as _m,
     )
 
-    return _m.with_plan_input_seat_state_snapshot(
-        plan_inputs=plan_inputs,
+    def _load_json_dict(path: str) -> JsonDict | None:
+        loaded = load_json(path)
+        return dict(loaded) if isinstance(loaded, Mapping) else None
+
+    result = _m.with_plan_input_seat_state_snapshot(
+        plan_inputs=dict(plan_inputs) if isinstance(plan_inputs, Mapping) else None,
         as_of_date=str(as_of_date),
         trader_type=trader_type,
-        account_config=account_config,
-        diagnostics=diagnostics,
-        load_json=load_json,
+        account_config=dict(account_config) if isinstance(account_config, Mapping) else None,
+        diagnostics=dict(diagnostics) if isinstance(diagnostics, Mapping) else None,
+        load_json=_load_json_dict,
     )
+    return dict(result) if isinstance(result, Mapping) else None
 
 
 def build_order_builder_seat_state_snapshot(
     *,
-    plan_inputs_payload: dict[str, Any] | None,
+    plan_inputs_payload: Mapping[str, object] | None,
     as_of_date: str,
     trader_type: str | None,
-    account_config: dict[str, Any] | None,
-    diagnostics: dict[str, Any] | None,
-    load_json: Any,
-) -> dict[str, Any] | None:
+    account_config: Mapping[str, object] | None,
+    diagnostics: Mapping[str, object] | None,
+    load_json: Callable[..., object],
+) -> JsonDict | None:
     """Thin wrapper: keep order-builder seat snapshot helper on the canonical import surface."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate_plan_inputs as _m,
     )
 
     build_snapshot = _m._build_order_builder_seat_state_snapshot
-    return build_snapshot(
-        plan_inputs_payload=plan_inputs_payload,
+
+    def _load_json_dict(path: str) -> JsonDict | None:
+        loaded = load_json(path)
+        return dict(loaded) if isinstance(loaded, Mapping) else None
+
+    result = build_snapshot(
+        plan_inputs_payload=dict(plan_inputs_payload) if isinstance(plan_inputs_payload, Mapping) else None,
         as_of_date=str(as_of_date),
         trader_type=str(trader_type or ""),
-        account_config=account_config,
-        diagnostics=diagnostics,
-        load_json=load_json,
+        account_config=dict(account_config) if isinstance(account_config, Mapping) else None,
+        diagnostics=dict(diagnostics) if isinstance(diagnostics, Mapping) else None,
+        load_json=_load_json_dict,
     )
+    return dict(result) if isinstance(result, Mapping) else None
 
 
 def load_trader_weights_from_offline_eval(
@@ -820,19 +833,24 @@ def load_trader_weights_from_offline_eval(
     cfg: TradingPlanGenerationConfig,
     trader_types: list[str],
     as_of_date: str,
-    market_env_trader_suggestions: dict[str, Any] | None = None,
-) -> tuple[dict[str, float], dict[str, Any]]:
+    market_env_trader_suggestions: Mapping[str, object] | None = None,
+) -> tuple[dict[str, float], JsonDict]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/ (avoid drift)."""
     from .trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
         _load_trader_weights_from_offline_eval as _impl,
     )
 
-    return _impl(
+    weights, diag = _impl(
         cfg=cfg,
         trader_types=trader_types,
         as_of_date=as_of_date,
-        market_env_trader_suggestions=market_env_trader_suggestions,
+        market_env_trader_suggestions=(
+            dict(market_env_trader_suggestions)
+            if isinstance(market_env_trader_suggestions, Mapping)
+            else None
+        ),
     )
+    return dict(weights), dict(diag) if isinstance(diag, Mapping) else {}
 
 
 def _try_attach_sector_features_best_effort(
@@ -1054,7 +1072,7 @@ def build_executable_orders_from_signals(
     )
 
 
-def build_executable_orders_summary(diag: dict[str, Any]) -> ExecutableOrdersSummary:
+def build_executable_orders_summary(diag: Mapping[str, object]) -> ExecutableOrdersSummary:
     # Thin wrapper: keep monkeypatch surface stable in this canonical module.
     from .trading_plan_generation_service_modules.trading_plan_generation_service_order_builder import (
         _build_executable_orders_summary as _impl,
@@ -1107,9 +1125,9 @@ def compute_local_ohlcv_freshness(
     symbols: list[str],
     as_of_date: str,
     lookback_days: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Compute observable local OHLCV freshness evidence (local SSOT only)."""
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "as_of_date": str(as_of_date),
         "lookback_days": int(lookback_days),
         "symbol_count": int(len(symbols)),
@@ -1155,7 +1173,7 @@ def compute_local_ohlcv_freshness(
     return out
 
 
-def estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dict[str, Any]]:
+def estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, JsonDict]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_volatility_evidence as _m,
@@ -1172,7 +1190,7 @@ def compute_local_volatility_evidence(
     as_of_date: str,
     lookback_days: int,
     min_return_obs: int = 20,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_volatility_evidence as _m,
@@ -1190,23 +1208,29 @@ def compute_local_volatility_evidence(
 
 def apply_inverse_vol_governance_to_signals(
     *,
-    signals: dict[str, dict[str, Any]],
-    vol_evidence: dict[str, Any],
+    signals: Mapping[str, Mapping[str, object]],
+    vol_evidence: Mapping[str, object],
     cfg: TradingPlanGenerationConfig,
     cap: float,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+) -> tuple[dict[str, JsonDict], JsonDict]:
     # Thin wrapper: keep monkeypatch surface stable in this canonical module.
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_inverse_vol_governance as _m,
     )
 
     apply_governance = _m._apply_inverse_vol_governance_to_signals
-    return apply_governance(
-        signals=dict(signals or {}),
+    out_signals, diag = apply_governance(
+        signals={str(symbol): dict(row) for symbol, row in (signals or {}).items()},
         vol_evidence=dict(vol_evidence or {}),
         cfg=cfg,
         cap=float(cap),
     )
+    signal_payload: dict[str, JsonDict] = {
+        str(symbol): dict(row)
+        for symbol, row in out_signals.items()
+        if isinstance(row, Mapping)
+    }
+    return signal_payload, dict(diag) if isinstance(diag, Mapping) else {}
 
 
 def _apply_position_sizing_to_signals(
@@ -1250,7 +1274,7 @@ def try_get_market_env_evidence(
     as_of_date: str,
     index_symbol: str = "000001.SH",
     lookback_days: int = 120,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_market_env as _m,
@@ -1265,7 +1289,7 @@ def load_active_market_env_daily_fact(
     as_of_date: str,
     index_symbol: str = "000001.SH",
     lookback_days: int = 120,
-) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+) -> tuple[JsonDict | None, JsonDict]:
     """Thin wrapper: keep MarketEnv daily facts patch surface in this canonical module."""
     from zservices.market_env.daily_facts_runtime import load_active_market_env_daily_fact
 
@@ -1276,7 +1300,7 @@ def load_active_market_env_daily_fact(
     )
 
 
-def suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None) -> float:
+def suggest_cap_factor_from_market_env_evidence(evidence: Mapping[str, object] | None) -> float:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_market_env as _m,
@@ -1300,33 +1324,34 @@ def _compute_effective_generation_config_for_day(
     *,
     cfg: TradingPlanGenerationConfig,
     as_of_date: str,
-    market_env_evidence: dict[str, Any] | None,
+    market_env_evidence: Mapping[str, object] | None,
     market_env_cap_factor: float,
-    policy_config_override: dict[str, Any] | None,
+    policy_config_override: Mapping[str, object] | None,
     policy_config_override_source: str | None,
-) -> tuple[TradingPlanGenerationConfig, dict[str, Any]]:
+) -> tuple[TradingPlanGenerationConfig, JsonDict]:
     # Thin wrapper: keep monkeypatch surface stable in this canonical module.
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_effective_limits as _m,
     )
 
     compute_config = _m._compute_effective_generation_config_for_day
-    return compute_config(
+    cfg_out, diag = compute_config(
         cfg=cfg,
         as_of_date=str(as_of_date),
         market_env_evidence=dict(market_env_evidence or {}) if market_env_evidence is not None else None,
         market_env_cap_factor=float(market_env_cap_factor),
-        policy_config_override=dict(policy_config_override) if isinstance(policy_config_override, dict) else None,
+        policy_config_override=dict(policy_config_override) if isinstance(policy_config_override, Mapping) else None,
         policy_config_override_source=str(policy_config_override_source or ""),
     )
+    return cfg_out, dict(diag) if isinstance(diag, Mapping) else {}
 
 
 def derive_market_env_trader_suggestions_from_evidence(
     *,
     as_of_date: str,
-    evidence: dict[str, Any] | None,
+    evidence: Mapping[str, object] | None,
     traders: list[str],
-) -> dict[str, Any]:
+) -> JsonDict:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_market_env as _m,
@@ -1559,11 +1584,11 @@ def compute_effective_generation_config_for_day(
     *,
     cfg: TradingPlanGenerationConfig,
     as_of_date: str,
-    market_env_evidence: dict[str, Any] | None,
+    market_env_evidence: Mapping[str, object] | None,
     market_env_cap_factor: float,
-    policy_config_override: dict[str, Any] | None,
+    policy_config_override: Mapping[str, object] | None,
     policy_config_override_source: str | None,
-) -> tuple[TradingPlanGenerationConfig, dict[str, Any]]:
+) -> tuple[TradingPlanGenerationConfig, JsonDict]:
     """Public helper wrapper for split modules; preserves the legacy patch surface."""
     return _compute_effective_generation_config_for_day(
         cfg=cfg,
@@ -1675,7 +1700,7 @@ def generate_trading_plan_for_date(
         plan_inputs=dict(plan_inputs) if isinstance(plan_inputs, dict) else None,
         config=config,
         prefer_governed_output=bool(prefer_governed_output),
-        policy_config_override=dict(policy_config_override) if isinstance(policy_config_override, dict) else None,
+        policy_config_override=dict(policy_config_override) if isinstance(policy_config_override, Mapping) else None,
         policy_config_override_source=str(policy_config_override_source or "") if policy_config_override is not None else None,
     )
 

@@ -4310,6 +4310,9 @@
   - 后续小批继续收窄 signal homogeneity 与 team contribution 两个 facts-only 读板 helper：新增 pairwise jaccard、consensus stats、contribution row/summary 的局部 `TypedDict`，并将 per-trader signals 输入收敛为只读 `Mapping`。
   - 后续小批继续收窄 per-trader fail-fast、risk recommendations、generation context、executable orders、base plan diagnostics 等 facts-only 壳：将返回值从显式 `dict[str, Any]` 收窄为 `JsonDict`，将只读 plan diagnostics 输入收敛为 `Mapping[str, object]`。
   - 后续小批继续收窄 rebalance scheduler surfaced diagnostics 与 mainline execution diagnostics：将只读输入收敛为 `Mapping[str, object]`，返回值收窄为 `JsonDict`，并显式收窄 `degradation_events` list 追加边界。
+  - 后续小批继续收窄 held-action summary、seat ownership summary、governed artifact facts-only diagnostics：将 governed signals / diagnostics 输入收敛为只读 `Mapping`，返回值收窄为 `JsonDict`。
+  - 后续小批继续收窄 team account exposure / team seat budget 诊断调用壳：只在外部服务返回边界用 `_dict_or_empty()` 复制成 JSON-like payload，不改变 `build_and_persist_*` 的调用参数、写盘和字段。
+  - 后续小批继续收窄 apply-mode、risk context 与 post-plan facts-only 聚合壳：将只读输入收敛为 `Mapping[str, object]` / `JsonDict`，返回值收窄为 `JsonDict`，并保留原地诊断追加语义。
   - 没有改 team exposure/seat budget 生产调用，没有改 risk permissions 计算，没有改 candidate_pool_exclusions、signal homogeneity/team contribution 的计算公式或正式 plan 生成主链。
 - 验证结果
   - Docker/app：`trading_plan_generation_service_team_diagnostics.py` targeted `ruff` 通过。
@@ -4319,17 +4322,101 @@
   - Docker/app：signal homogeneity 与 team contribution readout contract targeted `pytest --no-cov` 通过，1 passed。
   - Docker/app：per-trader fail-fast、risk recommendations、generation context、executable orders、base diagnostics targeted `pytest --no-cov` 通过，8 passed。
   - Docker/app：mainline execution diagnostics 与 rebalance scheduler diagnostics targeted `pytest --no-cov` 通过，2 passed。
+  - Docker/app：seat ownership / governed artifact diagnostics targeted `pytest --no-cov` 通过，3 passed。
+  - Docker/app：team account exposure / team seat budget diagnostics targeted `pytest --no-cov` 通过，3 passed。
+  - Docker/app：apply-mode diagnostics targeted `pytest --no-cov` 通过，1 passed。
+  - Docker/app：risk context helpers targeted `pytest --no-cov` 通过，3 passed。
+  - Docker/app：post-plan facts-only diagnostics targeted `pytest --no-cov` 通过，1 passed。
 - 影响面确认
   - 不改变 team account exposure error、team seat budget error、market-env error diagnostics、risk recommendations、data freshness、position sizing preview 的字段口径。
   - 不改变 signal homogeneity 的 pairwise jaccard / consensus stats 字段口径，不改变 team contribution 的排序、得分、占比或空 chosen fallback 语义。
   - 不改变 per-trader fail-fast、generation context、executable orders summary、base diagnostics 的字段、fallback 或附加顺序。
   - 不改变 rebalance scheduler surfaced diagnostics、degradation event 文案、mainline behavior pipeline 或 execution constraint layer 字段口径。
+  - 不改变 held-action summary、seat ownership summary、governed artifact diagnostics、team account exposure / team seat budget 诊断字段或 post-plan facts-only 聚合顺序。
   - 不改变正式计划生成、正式 scheduler 消费、订单、仓位、资金、模型 latest/history/manifest、训练 reward/observation/action。
 - 当前效果
-  - `trading_plan_generation_service_team_diagnostics.py` 显式 `dict[str, Any]` 当前复查计数：23。
-  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2160。
+  - `trading_plan_generation_service_team_diagnostics.py` 显式 `dict[str, Any]` 当前复查计数：0。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2137。
 - 未治理项及原因
-  - 本文件剩余动态类型主要在 plan diagnostics 主容器、team account exposure/seat budget 调用壳、apply mode/risk context mutating helper、post-plan/governed diagnostics 等事实诊断主 payload。后续可继续按单个诊断 helper 小批治理；不建议把 team signals 或订单/仓位路径混进同一批。
+  - 本文件显式 `dict[str, Any]` 已清零。仍保留若干 `Callable[..., Any]`，原因是它们是从主生成服务注入的动态回调边界；后续若治理，应单独设计 Protocol，不建议在本批为了清 `Any` 同时改 team signals、订单、仓位或 scheduler 正式消费路径。
+  - `zservices` 全体仍有大量显式 `dict[str, Any]`，后续应回到全局热点，优先选择有真实消费者、字段稳定、测试覆盖明确的 readout/metadata/helper 专项。
+
+### `trading_plan_generation_service.py` local freshness / trade diagnostics facade 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变正式计划生成、订单、仓位、资金、scheduler 消费、trade gate 决策或 volatility evidence 计算语义的前提下，收窄 canonical facade 上本地数据新鲜度、波动率证据、trade diagnostics helper 的 JSON-like 边界。
+- 治理内容
+  - no-write 复查确认本批只覆盖 `compute_local_ohlcv_freshness()`、`estimate_trading_days_per_year()`、`compute_local_volatility_evidence()`、`redistribute_target_positions()`、`build_trade_gate_fact()`、`build_executable_orders_summary()`、`try_get_market_env_evidence()`、`load_active_market_env_daily_fact()`、`suggest_cap_factor_from_market_env_evidence()`、`_compute_effective_generation_config_for_day()`、`derive_market_env_trader_suggestions_from_evidence()` 这些 facts-only / thin facade 入口。
+  - 新增本文件局部 `JsonDict`，将 local OHLCV freshness、trading-days annualization diagnostic、local volatility evidence 返回从显式 `dict[str, Any]` 收窄为 `JsonDict`。
+  - `estimate_trading_days_per_year()` 的下沉实现已返回 `JsonDict`；本批只是同步 facade 签名，避免 canonical import surface 保留旧动态口径。
+  - 将 `redistribute_target_positions()` 的诊断返回收窄为 `JsonDict`，并将 weights 输入收敛为只读 `Mapping[str, float]`；算法、cap、迭代和分配结果不变。
+  - 将 `build_trade_gate_fact()` 的 summary 输入收敛为只读 `Mapping[str, object]`，返回收窄为 `JsonDict | None`；`TradeGateService.decide()` 本身已是 `JsonDict`。
+  - 将 `build_executable_orders_summary()` 的输入收敛为只读 `Mapping[str, object]`，保留下沉 order builder summary 语义。
+  - 将 MarketEnv evidence / daily facts / cap factor / trader suggestions / effective generation config facade 对齐下沉实现的 `JsonDict` / `Mapping` 口径；下沉 MarketEnv 模块此前已是 JSON-like 契约。
+  - 没有改本地 OHLCV 读取、交易日历查询、annualization、volatility 计算、missing/insufficient symbol 统计、MarketEnv 证据生成、trade gate 决策、redistribution 分配算法或任何正式计划消费路径。
+- 验证结果
+  - Docker/app：`trading_plan_generation_service.py` targeted `ruff` 通过。
+  - Docker/app：`trading_plan_generation_service.py` targeted `mypy` 通过。
+  - Docker/app：data freshness、position sizing preview、runtime dependency targeted `pytest --no-cov` 通过，6 passed。
+  - Docker/app：facade facts helpers 与 executable orders summary targeted `pytest --no-cov` 通过，2 passed。
+  - Docker/app：MarketEnv evidence / metadata / generation context targeted `pytest --no-cov` 通过，4 passed。
+- 影响面确认
+  - 不改变 `data_freshness`、`position_sizing_preview`、annualization diagnostics、volatility evidence 的字段口径。
+  - 不改变 target position redistribution 结果、trade gate evidence 字段、executable orders summary 字段口径。
+  - 不改变 MarketEnv evidence、MarketEnv trader suggestions、effective generation config 的字段口径或调用顺序。
+  - 不改变正式计划生成、正式 scheduler 消费、订单、仓位、资金、模型 latest/history/manifest、训练 reward/observation/action。
+- 当前效果
+  - `trading_plan_generation_service.py` 显式 `dict[str, Any]` 当前复查计数：61。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2119。
+- 未治理项及原因
+  - 本文件剩余动态类型主要集中在正式 facade wrapper、seat state snapshot、portfolio/order builder、position sizing、team signals、RL serving 和正式计划生成主接线。后续仍应优先选择纯 readout/helper；涉及订单、仓位、risk_hard_limits、Team Signals 正常融合或正式计划 payload 时必须升级为高风险设计。
+
+### `trading_plan_generation_service.py` canonical wrapper JSON-like 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变正式交易计划生成、seat state snapshot 生成、离线评估权重、inverse-vol governed artifact 或 effective generation config 业务语义的前提下，继续收窄 canonical facade 的只读 wrapper 类型边界。
+- 治理内容
+  - 将 `with_plan_input_seat_state_snapshot()` / `build_order_builder_seat_state_snapshot()` 的外部入参从可变 `dict[str, Any]` 收敛为只读 `Mapping[str, object]`，facade 内复制成普通 dict 后再调用下沉实现。
+  - 为 `load_json` 增加 facade 内部 JSON-like 适配器，避免下沉模块旧 `dict[str, Any]` callable 口径继续暴露到 canonical import surface。
+  - 将 `load_trader_weights_from_offline_eval()` 的 MarketEnv trader suggestions 输入收敛为只读 `Mapping[str, object]`，诊断返回收窄为 `JsonDict`。
+  - 将 `apply_inverse_vol_governance_to_signals()` 的 governed artifact 输入/诊断壳层收敛为 `Mapping` / `JsonDict`；下沉 inverse-vol 分配算法、cap 规则和字段口径不变。
+  - 补充 facade 契约测试，使用 `MappingProxyType` 验证只读 Mapping 入参可被 canonical wrapper 接收并复制到下沉实现。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`trading_plan_generation_service.py` targeted `mypy` 通过。
+  - Docker/app：facade facts helpers、runtime dependency、executable orders summary targeted `pytest --no-cov` 通过，6 passed。
+- 影响面确认
+  - 不改变 seat state snapshot 字段、订单层读取、离线评估权重 fallback、inverse-vol governed artifact、effective generation config 字段或正式 scheduler 消费语义。
+  - 不改变订单、仓位、资金、模型 latest/history/manifest、训练 reward/observation/action。
+- 当前效果
+  - `trading_plan_generation_service.py` 显式 `dict[str, Any]` 当前复查计数：45。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2103。
+- 未治理项及原因
+  - 本文件剩余 `dict[str, Any]` 主要集中在 portfolio/order builder、position sizing、trader/team signals、RL serving、正式计划 payload 和 `generate_trading_plan_for_date()` 主接线。继续治理会触及正式交易主链，应单独做高风险设计；本轮停止在低风险 wrapper 边界。
+
+### `rl_training_runtime_eval.py` action diagnostics payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 RL eval episode 运行、Env、model.predict、reward、observation/action、promotion/registry gate、模型产物或 latest/history/manifest 的前提下，收窄 eval action diagnostics 纯组装层的 JSON-like 类型边界。
+- 治理内容
+  - 将 `_build_eval_action_diagnostics_payload()`、`_safe_build_eval_action_diagnostics_payload()`、`_build_eval_action_diagnostics_from_state()`、`_build_eval_action_diagnostics_from_rate_summary()` 的输入从可变 `dict[str, Any]` 收敛为只读 `Mapping[str, object]`，返回收窄为 `JsonDict`。
+  - 将空 eval result 的 action diagnostics 壳层入参收敛为 `Mapping`，保留原字段：`bucket_action_usage`、`continuous_action_usage`、`action_space_summary`、`trade_execution`、`diagnostics_state`。
+  - 对 `Mapping[str, object]` 读取补显式 `_list_or_empty()`、`_int_or_default()`、`_float_or_none()` 收窄，避免继续依赖 Any 链式读取。
+  - 没有改 action 统计累计、bucket/continuous 使用率计算、action_space identity 生成、fee/cost 估算、promotion/registry gate 或训练产物写入。
+- 验证结果
+  - Docker/app：`rl_training_runtime_eval.py` targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_eval.py` targeted `mypy` 通过。
+  - Docker/app：action diagnostics / eval compare targeted `pytest --no-cov` 通过，3 passed。
+- 影响面确认
+  - 数据源：仅使用 eval 过程已产生的内存态 `action_counts`、bucket/continuous state、trade diagnostics、metrics list。
+  - 生产者：RL eval runtime 的诊断上下文。
+  - 消费者：训练 manifest / eval metrics / summary readout 的只读诊断字段。
+  - 不改变训练 reward、observation、action、模型产物、registry gate、scheduler 消费或正式交易链路。
+- 当前效果
+  - `rl_training_runtime_eval.py` 显式 `dict[str, Any]` 当前复查计数：47。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2072。
+- 未治理项及原因
+  - 本文件剩余动态类型主要集中在 eval 上下文初始化、fee/trade diagnostics、metrics result payload 和训练评估主返回值。后续仍可继续治理 fee/cost/result 纯 payload，但不得触碰 Env step、model prediction、reward/observation/action 或 registry/promotion gate 语义。
 
 ## 历史归档索引
 
