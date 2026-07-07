@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -25,6 +25,7 @@ from share.contracts.model_version_contracts import (
 from zservices.trading.trading_plan_generation_runtime import RuntimeDependencyCallable
 
 FORMAL_DEFAULT_PLAN_FILE = "trading_plan_default.json"
+JsonDict = dict[str, object]
 
 # 当前正式语义：只保留 baseline -> final 两层。
 FORMAL_FINAL_PLAN_FILE = "trading_plan_final.json"
@@ -76,11 +77,11 @@ class _GenerationRuntimeLike(Protocol):
     try_load_paper_active_trading_policy_override: RuntimeDependencyCallable
 
 
-def dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def dict_or_empty(value: object) -> JsonDict:
+    return cast(JsonDict, value) if isinstance(value, dict) else {}
 
 
-def list_or_empty(value: object) -> list[Any]:
+def list_or_empty(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -111,18 +112,18 @@ def clamp01_or_none(value: object) -> float | None:
     return float(max(0.0, min(1.0, v)))
 
 
-def select_dominant_counter_key(bucket: dict[str, int] | None) -> str | None:
-    raw = bucket if isinstance(bucket, dict) else {}
+def select_dominant_counter_key(bucket: Mapping[str, object] | None) -> str | None:
+    raw = bucket if isinstance(bucket, Mapping) else {}
     if not raw:
         return None
     ordered = sorted(
-        [(str(k), int(v or 0)) for k, v in raw.items() if str(k).strip() and int(v or 0) > 0],
+        [(str(k), safe_int(v, 0)) for k, v in raw.items() if str(k).strip() and safe_int(v, 0) > 0],
         key=lambda kv: (-int(kv[1]), str(kv[0])),
     )
     return ordered[0][0] if ordered else None
 
 
-def summarize_bucket_action_usage(bucket_usage: dict[str, Any] | None) -> dict[str, Any]:
+def summarize_bucket_action_usage(bucket_usage: Mapping[str, object] | None) -> JsonDict:
     """Summarize action bucket usage as facts-only training evidence."""
     raw = bucket_usage if isinstance(bucket_usage, dict) else {}
     configured_bucket_count = int(raw.get("configured_bucket_count") or 0)
@@ -179,17 +180,17 @@ def normalize_bucket_values(raw: object) -> list[float]:
 
 def summarize_bucket_contract(
     *,
-    meta: dict[str, Any],
-    bucket_usage: dict[str, Any] | None,
-) -> dict[str, Any]:
-    raw = meta if isinstance(meta, dict) else {}
-    usage = bucket_usage if isinstance(bucket_usage, dict) else {}
+    meta: Mapping[str, object],
+    bucket_usage: Mapping[str, object] | None,
+) -> JsonDict:
+    raw = meta if isinstance(meta, Mapping) else {}
+    usage = bucket_usage if isinstance(bucket_usage, Mapping) else {}
     bucket_values = normalize_bucket_values(raw.get("seat_target_position_buckets_effective"))
     if not bucket_values:
         bucket_values = normalize_bucket_values(usage.get("configured_target_position_buckets"))
-    bucket_count = int(raw.get("seat_target_bucket_count_effective") or 0)
+    bucket_count = safe_int(raw.get("seat_target_bucket_count_effective"), 0)
     if bucket_count <= 0:
-        bucket_count = int(len(bucket_values) or int(usage.get("configured_bucket_count") or 0))
+        bucket_count = int(len(bucket_values) or safe_int(usage.get("configured_bucket_count"), 0))
     bucket_label = try_str_or_none(raw.get("bucket_experiment_label"))
 
     summary_line = None
@@ -208,11 +209,11 @@ def summarize_bucket_contract(
 
 def summarize_action_space_identity(
     *,
-    meta: dict[str, Any],
-    action_diagnostics: dict[str, Any] | None,
-) -> dict[str, Any]:
-    raw_meta = meta if isinstance(meta, dict) else {}
-    raw_diag = action_diagnostics if isinstance(action_diagnostics, dict) else {}
+    meta: Mapping[str, object],
+    action_diagnostics: Mapping[str, object] | None,
+) -> JsonDict:
+    raw_meta = meta if isinstance(meta, Mapping) else {}
+    raw_diag = action_diagnostics if isinstance(action_diagnostics, Mapping) else {}
     summary = dict_or_empty(raw_diag.get("action_space_summary"))
 
     family = try_str_or_none(raw_meta.get("action_space_family")) or try_str_or_none(summary.get("family"))
@@ -234,11 +235,11 @@ def summarize_action_space_identity(
 
 def summarize_registry_write_gate(
     *,
-    meta: dict[str, Any],
-    metrics: dict[str, Any],
-) -> dict[str, Any]:
-    raw_meta = meta if isinstance(meta, dict) else {}
-    raw_metrics = metrics if isinstance(metrics, dict) else {}
+    meta: Mapping[str, object],
+    metrics: Mapping[str, object],
+) -> JsonDict:
+    raw_meta = meta if isinstance(meta, Mapping) else {}
+    raw_metrics = metrics if isinstance(metrics, Mapping) else {}
     gate = dict_or_empty(raw_meta.get("registry_write_gate"))
     compare = dict_or_empty(raw_metrics.get("compare"))
     promotion_decision = dict_or_empty(compare.get("promotion_decision"))
@@ -284,14 +285,14 @@ def summarize_registry_write_gate(
     }
 
 
-def summarize_risk_response_diagnostics(risk_response: dict[str, Any] | None) -> dict[str, Any]:
-    raw = risk_response if isinstance(risk_response, dict) else {}
+def summarize_risk_response_diagnostics(risk_response: Mapping[str, object] | None) -> JsonDict:
+    raw = risk_response if isinstance(risk_response, Mapping) else {}
     by_signal = dict_or_empty(raw.get("by_signal"))
 
-    def _node(signal: str) -> dict[str, Any]:
+    def _node(signal: str) -> JsonDict:
         item = dict_or_empty(by_signal.get(signal))
         return {
-            "seen_count": int(item.get("seen_count_total") or 0),
+            "seen_count": safe_int(item.get("seen_count_total"), 0),
             "de_risk_rate": clamp01_or_none(item.get("de_risk_rate")),
             "adding_risk_rate": clamp01_or_none(item.get("adding_risk_rate")),
             "avg_de_risk_ratio": clamp01_or_none(item.get("avg_de_risk_ratio")),
@@ -301,13 +302,13 @@ def summarize_risk_response_diagnostics(risk_response: dict[str, Any] | None) ->
     take_profit = _node("take_profit")
     rows: list[str] = []
     for label, item in (("止损", stop_loss), ("止盈", take_profit)):
-        seen = int(item.get("seen_count") or 0)
+        seen = safe_int(item.get("seen_count"), 0)
         if seen <= 0:
             continue
         bits = [f"{label}响应={seen}次"]
-        de_risk_rate = item.get("de_risk_rate")
-        adding_risk_rate = item.get("adding_risk_rate")
-        avg_de_risk_ratio = item.get("avg_de_risk_ratio")
+        de_risk_rate = try_float_or_none(item.get("de_risk_rate"))
+        adding_risk_rate = try_float_or_none(item.get("adding_risk_rate"))
+        avg_de_risk_ratio = try_float_or_none(item.get("avg_de_risk_ratio"))
         if de_risk_rate is not None:
             bits.append(f"主动降仓={float(de_risk_rate) * 100.0:.1f}%")
         if adding_risk_rate is not None:
@@ -319,19 +320,19 @@ def summarize_risk_response_diagnostics(risk_response: dict[str, Any] | None) ->
     return {
         "risk_response_observed": bool(rows),
         "risk_response_summary_line": "；".join(rows) if rows else None,
-        "risk_stop_loss_seen_count": int(stop_loss.get("seen_count") or 0),
+        "risk_stop_loss_seen_count": safe_int(stop_loss.get("seen_count"), 0),
         "risk_stop_loss_de_risk_rate": stop_loss.get("de_risk_rate"),
         "risk_stop_loss_adding_risk_rate": stop_loss.get("adding_risk_rate"),
         "risk_stop_loss_avg_de_risk_ratio": stop_loss.get("avg_de_risk_ratio"),
-        "risk_take_profit_seen_count": int(take_profit.get("seen_count") or 0),
+        "risk_take_profit_seen_count": safe_int(take_profit.get("seen_count"), 0),
         "risk_take_profit_de_risk_rate": take_profit.get("de_risk_rate"),
         "risk_take_profit_adding_risk_rate": take_profit.get("adding_risk_rate"),
         "risk_take_profit_avg_de_risk_ratio": take_profit.get("avg_de_risk_ratio"),
     }
 
 
-def summarize_buy_execution_diagnostics(buy_execution: dict[str, Any] | None) -> dict[str, Any]:
-    raw = buy_execution if isinstance(buy_execution, dict) else {}
+def summarize_buy_execution_diagnostics(buy_execution: Mapping[str, object] | None) -> JsonDict:
+    raw = buy_execution if isinstance(buy_execution, Mapping) else {}
     request_count_mean = try_float_or_none(raw.get("buy_request_count_mean"))
     trade_count_mean = try_float_or_none(raw.get("buy_trade_count_mean"))
     partial_fill_count_mean = try_float_or_none(raw.get("buy_partial_fill_count_mean"))
@@ -371,8 +372,8 @@ def summarize_buy_execution_diagnostics(buy_execution: dict[str, Any] | None) ->
     }
 
 
-def summarize_cash_reserve_diagnostics(cash_reserve: dict[str, Any] | None) -> dict[str, Any]:
-    raw = cash_reserve if isinstance(cash_reserve, dict) else {}
+def summarize_cash_reserve_diagnostics(cash_reserve: Mapping[str, object] | None) -> JsonDict:
+    raw = cash_reserve if isinstance(cash_reserve, Mapping) else {}
     cash_reserve_step_count_mean = try_float_or_none(raw.get("cash_reserve_step_count_mean"))
     cash_reserve_pressured_step_count_mean = try_float_or_none(raw.get("cash_reserve_pressured_step_count_mean"))
     cash_reserve_ratio_mean = clamp01_or_none(raw.get("cash_reserve_ratio_mean"))
@@ -408,8 +409,8 @@ def summarize_cash_reserve_diagnostics(cash_reserve: dict[str, Any] | None) -> d
     }
 
 
-def summarize_sell_execution_diagnostics(sell_execution: dict[str, Any] | None) -> dict[str, Any]:
-    raw = sell_execution if isinstance(sell_execution, dict) else {}
+def summarize_sell_execution_diagnostics(sell_execution: Mapping[str, object] | None) -> JsonDict:
+    raw = sell_execution if isinstance(sell_execution, Mapping) else {}
     sell_trade_count_mean = try_float_or_none(raw.get("sell_trade_count_mean"))
     sell_stop_loss_count_mean = try_float_or_none(raw.get("sell_stop_loss_count_mean"))
     sell_take_profit_count_mean = try_float_or_none(raw.get("sell_take_profit_count_mean"))
@@ -546,7 +547,7 @@ def resolve_cost_model(cfg: _CostModelConfigLike) -> tuple[float, float, str]:
     return commission, slippage, "ssot(config.backtest)"
 
 
-def build_cost_model_snapshot(cfg: _CostModelConfigLike) -> dict[str, Any]:
+def build_cost_model_snapshot(cfg: _CostModelConfigLike) -> JsonDict:
     """Return a JSON-able snapshot for plan_metadata.cost_model."""
     commission, slippage, source = resolve_cost_model(cfg)
     return {
@@ -624,8 +625,8 @@ def positive_min(*values: object) -> float:
     return float(min(parsed)) if parsed else 0.0
 
 
-def snapshot_positions_symbol_count(snapshot: dict[str, Any] | None) -> int | None:
-    if not isinstance(snapshot, dict):
+def snapshot_positions_symbol_count(snapshot: Mapping[str, object] | None) -> int | None:
+    if not isinstance(snapshot, Mapping):
         return None
     positions = snapshot.get("positions")
     if isinstance(positions, dict):
@@ -639,17 +640,21 @@ def snapshot_positions_symbol_count(snapshot: dict[str, Any] | None) -> int | No
                 count += 1
         return int(count)
     explicit = snapshot.get("positions_symbol_count")
+    if explicit is None:
+        return None
+    if not isinstance(explicit, (str, int, float)):
+        return None
     try:
-        return int(explicit) if explicit is not None else None
+        return int(explicit)
     except (TypeError, ValueError, OverflowError):
         return None
 
 
 def extract_cost_price_by_symbol_from_account_config(
-    account_config: dict[str, Any] | None,
+    account_config: Mapping[str, object] | None,
 ) -> dict[str, float]:
     out: dict[str, float] = {}
-    if not isinstance(account_config, dict):
+    if not isinstance(account_config, Mapping):
         return out
     positions = account_config.get("positions")
     if not isinstance(positions, dict):
@@ -669,17 +674,17 @@ def extract_cost_price_by_symbol_from_account_config(
 def load_recent_account_recovery_evidence(
     *,
     as_of_date: str,
-    account_config: dict[str, Any] | None,
-    base_risk_hard_limits: dict[str, Any] | None,
+    account_config: Mapping[str, object] | None,
+    base_risk_hard_limits: Mapping[str, object] | None,
     lookback_days: int = 5,
     max_calendar_gap_days: int = 10,
-) -> dict[str, Any]:
+) -> JsonDict:
     history_dir = Path("runtime_data") / "accounting" / "account_snapshot_history"
     try:
         cutoff_date = datetime.fromisoformat(str(as_of_date)).date() - timedelta(days=max(1, int(max_calendar_gap_days)))
     except (TypeError, ValueError, OverflowError):
         cutoff_date = None
-    rows: list[dict[str, Any]] = []
+    rows: list[JsonDict] = []
     if history_dir.exists():
         history_files = sorted(history_dir.glob("*_account_snapshot.json"))
         for path in history_files:
@@ -711,16 +716,19 @@ def load_recent_account_recovery_evidence(
     if current_value > 0.0:
         existing_same_day = next((row for row in rows if str(row.get("as_of_date") or "") == str(as_of_date)), None)
         explicit_positions_symbol_count = current_inputs.get("positions_symbol_count")
-        try:
-            current_positions_symbol_count = (
-                int(explicit_positions_symbol_count)
-                if explicit_positions_symbol_count is not None
-                else existing_same_day.get("positions_symbol_count") if isinstance(existing_same_day, dict) else None
-            )
-        except (TypeError, ValueError, OverflowError):
-            current_positions_symbol_count = (
-                existing_same_day.get("positions_symbol_count") if isinstance(existing_same_day, dict) else None
-            )
+        existing_positions_symbol_count = (
+            existing_same_day.get("positions_symbol_count") if isinstance(existing_same_day, dict) else None
+        )
+        explicit_positions_symbol_count_int = (
+            safe_int(explicit_positions_symbol_count, -1)
+            if explicit_positions_symbol_count is not None
+            else None
+        )
+        current_positions_symbol_count = (
+            explicit_positions_symbol_count_int
+            if explicit_positions_symbol_count_int is not None and explicit_positions_symbol_count_int >= 0
+            else existing_positions_symbol_count
+        )
         rows = [row for row in rows if str(row.get("as_of_date") or "") != str(as_of_date)]
         rows.append(
             {
@@ -776,7 +784,7 @@ def load_recent_account_recovery_evidence(
         if count is None:
             all_rows_have_position_facts = False
             break
-        if int(count) != 0:
+        if safe_int(count, -1) != 0:
             break
         trailing_flat_days += 1
     empty_account_probe_ready = bool(
@@ -831,10 +839,10 @@ def load_recent_account_recovery_evidence(
 
 def load_sector_reentry_evidence_from_snapshot(
     *,
-    snapshot: dict[str, Any] | None,
+    snapshot: Mapping[str, object] | None,
     trader_type: str,
-) -> dict[str, Any]:
-    if not isinstance(snapshot, dict):
+) -> JsonDict:
+    if not isinstance(snapshot, Mapping):
         return {
             "status": "missing",
             "tier": "unknown",
@@ -851,7 +859,7 @@ def load_sector_reentry_evidence_from_snapshot(
         node = dict_or_empty(root.get(key))
         diag = dict_or_empty(node.get("diagnostics"))
         sector_features = dict_or_empty(diag.get("sector_features"))
-        selection_count = int(node.get("selection_count") or diag.get("candidate_count") or 0)
+        selection_count = safe_int(node.get("selection_count") or diag.get("candidate_count"), 0)
         if selection_count <= 0:
             continue
         ratios.append(
@@ -894,11 +902,11 @@ def load_sector_reentry_evidence_from_snapshot(
 
 def evaluate_market_recovery_evidence(
     *,
-    market_env_evidence: dict[str, Any] | None,
-) -> dict[str, Any]:
+    market_env_evidence: Mapping[str, object] | None,
+) -> JsonDict:
     from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
 
-    evidence = dict(market_env_evidence or {})
+    evidence = dict(market_env_evidence or {}) if isinstance(market_env_evidence, Mapping) else {}
     status = str(evidence.get("status") or "").strip().lower()
     risk_level = str(evidence.get("risk_level") or "").strip().lower()
     environment = str(evidence.get("environment") or "").strip().lower()
@@ -985,16 +993,20 @@ def is_canonical_default_team_plan(trader_type: str | None) -> bool:
     return trader_type is None or label == "default"
 
 
-def resolve_governance_cap_factor(governance: dict[str, Any] | None) -> float:
+def resolve_governance_cap_factor(governance: Mapping[str, object] | None) -> float:
     if governance is None:
         return 1.0
-    try:
-        return float(governance.get("cap_factor", 1.0) or 1.0)
-    except (TypeError, ValueError, OverflowError):
+    raw = governance.get("cap_factor", 1.0)
+    if raw is None:
         return 1.0
+    raw_effective = 1.0 if raw == 0 or raw == "" or raw is False else raw
+    parsed = try_float_or_none(raw_effective)
+    if parsed is None:
+        return 1.0
+    return float(parsed or 1.0)
 
 
-def should_build_governed_plan_artifact(governance: dict[str, Any] | None) -> bool:
+def should_build_governed_plan_artifact(governance: Mapping[str, object] | None) -> bool:
     cap = resolve_governance_cap_factor(governance)
     return bool(governance is not None and cap > 0.0 and cap < 1.0)
 
@@ -1456,7 +1468,7 @@ def build_trading_plan_result(
     reason: str,
     source: str | None = None,
     portfolio_total_value: object | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     try:
         total_value = (
             float(cfg_effective.total_value_default)
@@ -1479,20 +1491,20 @@ def build_trading_plan_result(
 
 def build_success_trading_plan_result(
     *,
-    orders: list[dict[str, Any]],
+    orders: Sequence[Mapping[str, object]],
     source: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "trading_plan": {
             "orders": list(orders),
-            "total_value": float(sum(float(o.get("value") or 0.0) for o in orders)),
+            "total_value": float(sum(safe_float(o.get("value"), 0.0) for o in orders)),
             "status": "success",
             "source": str(source),
         }
     }
 
 
-def describe_workflow_plan_file(file_name: str) -> dict[str, Any]:
+def describe_workflow_plan_file(file_name: str) -> JsonDict:
     name = Path(str(file_name or "")).name
     if name == FORMAL_FINAL_PLAN_FILE:
         return {
@@ -1555,7 +1567,7 @@ def describe_workflow_plan_file(file_name: str) -> dict[str, Any]:
     }
 
 
-def try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
+def try_read_json_dict(path: str | Path) -> JsonDict | None:
     try:
         p = Path(str(path))
         if not p.exists():
@@ -1564,7 +1576,7 @@ def try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
         if not raw:
             return None
         obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
+        return cast(JsonDict, obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError):
         return None
 
@@ -1576,9 +1588,9 @@ def norm_path(value: object) -> str | None:
 
 def find_stock_selector_registry_entry(
     *,
-    registry_payload: dict[str, Any],
+    registry_payload: Mapping[str, object],
     version_id: str | None,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     target = str(version_id or "").strip()
     if not target:
         return None
@@ -1593,9 +1605,9 @@ def find_stock_selector_registry_entry(
 
 def load_stock_selection_plan_metadata(
     *,
-    snapshot: dict[str, Any] | None,
+    snapshot: Mapping[str, object] | None,
     snapshot_path: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     registry_path = Path("runtime_data") / "stock_selector_registry__global.json"
     registry_payload = try_read_json_dict(registry_path) or {}
     snapshot_obj = dict(snapshot or {})
@@ -1670,7 +1682,7 @@ def load_rl_runtime_plan_metadata(*, trader_type: str | None) -> dict[str, Any]:
         if str(trader_type or "default") == "default"
         else [str(trader_type or "").strip()]
     )
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDict = {}
     observation_versions: list[str] = []
     for trader_name in wanted_traders:
         node = dict_or_empty(incumbents.get(trader_name))
@@ -1732,7 +1744,7 @@ def to_jsonable(obj: object) -> object:
     return str(obj)
 
 
-def try_load_json(path: str) -> dict[str, Any] | None:
+def try_load_json(path: str) -> JsonDict | None:
     try:
         if not path:
             return None
@@ -1740,12 +1752,12 @@ def try_load_json(path: str) -> dict[str, Any] | None:
             return None
         with open(path, encoding="utf-8") as f:
             obj = json.load(f)
-        return obj if isinstance(obj, dict) else None
+        return cast(JsonDict, obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError):
         return None
 
 
-def build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
+def build_signals_summary(signals: Mapping[str, Mapping[str, object]] | None) -> JsonDict:
     """Summarize signals for evidence/trade gate (facts-only)."""
     sigs = signals or {}
     count = 0
@@ -1753,10 +1765,7 @@ def build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[str
     neg_count = 0
     max_pos = 0.0
     for _sym, sig in sigs.items():
-        try:
-            tp = float((sig or {}).get("target_position") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            tp = 0.0
+        tp = safe_float(sig.get("target_position"), 0.0)
         if tp < 0.0:
             neg_count += 1
             continue
@@ -1774,7 +1783,7 @@ def build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[str
     }
 
 
-def build_plan_summary(plan: dict[str, Any] | None) -> dict[str, Any]:
+def build_plan_summary(plan: Mapping[str, object] | None) -> JsonDict:
     p = plan or {}
     orders = p.get("orders") or []
     try:
@@ -1788,7 +1797,7 @@ def build_plan_summary(plan: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
-def extract_stock_selection_snapshot_path(payload: dict[str, Any]) -> str:
+def extract_stock_selection_snapshot_path(payload: Mapping[str, object]) -> str:
     candidate_pool = payload.get("candidate_pool") or {}
     if not isinstance(candidate_pool, dict):
         return ""
@@ -1798,7 +1807,7 @@ def extract_stock_selection_snapshot_path(payload: dict[str, Any]) -> str:
     return str(sp.get("runtime_history") or sp.get("runtime_latest") or "")
 
 
-def extract_excluded_symbols_from_plan_inputs_payload(payload: dict[str, Any]) -> set[str]:
+def extract_excluded_symbols_from_plan_inputs_payload(payload: Mapping[str, object]) -> set[str]:
     """Extract symbol exclusions from plan_inputs.candidate_pool (facts-only)."""
     cp = payload.get("candidate_pool") or {}
     if not isinstance(cp, dict):
@@ -1844,9 +1853,9 @@ def attach_contract_validation(plan: dict[str, Any]) -> None:
 
 def attach_snapshot_universe_exclusions_to_plan_diagnostics(
     *,
-    plan_diagnostics: dict[str, Any],
-    snapshot_universe_exclusions: dict[str, Any] | None,
-) -> dict[str, Any]:
+    plan_diagnostics: JsonDict,
+    snapshot_universe_exclusions: Mapping[str, object] | None,
+) -> JsonDict:
     """Attach snapshot-level universe_exclusions into plan diagnostics (facts-only)."""
     if not isinstance(plan_diagnostics, dict) or not plan_diagnostics:
         plan_diagnostics = dict(plan_diagnostics or {})

@@ -108,17 +108,18 @@
   - 缩窗注意：`25d` 是公平确认窗，不是训练课程窗；当前 formal / research 共用基线已经按 `20d` observation + `30d` recent/current 收口，若再缩课程，`recent/current` 仍必须大于 `window_size`
   - 人话：默认从 0 起训，集中预算冲更强 challenger。`run_rl_manual_compat_training.py` 是当前规范入口；`run_rl_high_budget_training.py` 与 `rl_high_budget_training_last.json` 仅继续保留为兼容别名，不代表第二条正式训练主链。
 
-- 周期性 scratch challenger
-  - 默认入口：`tools/run_rl_periodic_scratch_challenger.py`
-  - 默认训练量：`1000000 + 400000`
-  - 默认 repeat：沿用 `config/training_schedule.json` 的 `formal_repeat_runs`（当前 4 个正式 trader 都是 `2`；只有 base schedule 未配时，脚本才兜底为 `1`）
-  - 默认行为：`disable_incumbent_continue=true`
+- 人工 scratch challenger（默认周期已退休）
+  - 人工兼容入口：`tools/run_rl_periodic_scratch_challenger.py`
+  - 默认调度：无；不会被 cron 自动唤醒
+  - 人工入口训练量：`1000000 + 400000`
+  - 人工入口 repeat：沿用 `config/training_schedule.json` 的 `formal_repeat_runs`（当前 4 个正式 trader 都是 `2`；只有 base schedule 未配时，脚本才兜底为 `1`）
+  - 人工入口行为：`disable_incumbent_continue=true`
   - 若前一步刚完成 RL Optuna batch，可二选一：
     - 把 `runtime_data/experiments/optuna_batch/<batch_id>/algo_overrides_by_trader.json` 传给 `--algo-overrides-json`
     - 或直接传 `--optuna-batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json`
   - 跑完后先读：`python tools/show_rl_training_batch_summary.py`
   - 需要换人 / 换窗口交接时，再补：`python tools/write_rl_training_handoff.py`
-  - 人话：这是每 6 周一次的零启动挑战者车道，主要作用是防冠军高原。
+  - 人话：这是保留下来的人工零启动挑战者能力，适合在明确需要时专项挑战当前冠军；它已经不是每 6 周自动跑的后台任务。
 
 ## 4）阅读顺序（人类 / AI 都一样）
 

@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol, cast
 
 import numpy as np
@@ -26,6 +26,8 @@ from share.contracts.cost_assumptions_contract import (
 
 _ROLLING_20D_WINDOW_TRADING_DAYS = 20
 _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS = 40
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _float_or_none(value: object) -> float | None:
@@ -44,6 +46,12 @@ def _int_or_default(value: object, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError, OverflowError):
         return int(default)
+
+
+def _list_or_empty(value: object) -> list[object]:
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        return list(value)
+    return []
 
 
 class _SupportsCalculateFee(Protocol):
@@ -87,29 +95,23 @@ class _SupportsClose(Protocol):
     def close(self) -> None: ...
 
 
-def _mean_eval_metric(metrics_list: list[dict[str, Any]], key: str) -> float | None:
-    vals = []
+def _mean_eval_metric(metrics_list: Sequence[Mapping[str, object]], key: str) -> float | None:
+    vals: list[float] = []
     for m in metrics_list:
-        v = m.get(key)
-        if v is None:
+        value = _float_or_none(m.get(key))
+        if value is None:
             continue
-        try:
-            vals.append(float(v))
-        except (TypeError, ValueError, OverflowError):
-            continue
+        vals.append(value)
     return float(np.mean(vals)) if vals else None
 
 
-def _quantile_eval_metric(metrics_list: list[dict[str, Any]], key: str, q: float) -> float | None:
-    vals = []
+def _quantile_eval_metric(metrics_list: Sequence[Mapping[str, object]], key: str, q: float) -> float | None:
+    vals: list[float] = []
     for m in metrics_list:
-        v = m.get(key)
-        if v is None:
+        value = _float_or_none(m.get(key))
+        if value is None:
             continue
-        try:
-            vals.append(float(v))
-        except (TypeError, ValueError, OverflowError):
-            continue
+        vals.append(value)
     if not vals:
         return None
     try:
@@ -120,9 +122,9 @@ def _quantile_eval_metric(metrics_list: list[dict[str, Any]], key: str, q: float
 
 def _build_rolling_20d_profitability_after_fee_payload(
     *,
-    metrics_list: list[dict[str, Any]],
+    metrics_list: Sequence[Mapping[str, object]],
     recent_horizon_window_days: int = _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS,
-) -> dict[str, Any]:
+) -> JsonDict:
     rolling_window_days = _ROLLING_20D_WINDOW_TRADING_DAYS
     recent_horizon_window_days = max(
         int(rolling_window_days),
@@ -151,8 +153,8 @@ def _build_rolling_20d_profitability_after_fee_payload(
                     net_returns.append(float(gross - 1.0))
                 continue
         raw_payload = m.get("profitability_after_fee_estimate")
-        payload = dict(raw_payload) if isinstance(raw_payload, dict) else {}
-        value = payload.get("realistic_with_min_commission") if isinstance(payload, dict) else None
+        payload = dict(raw_payload) if isinstance(raw_payload, Mapping) else {}
+        value = payload.get("realistic_with_min_commission")
         estimate_value = _float_or_none(value)
         if estimate_value is None:
             continue
@@ -185,13 +187,13 @@ def _build_rolling_20d_profitability_after_fee_payload(
 
 def _normalize_rolling_20d_profitability_after_fee_summary(
     *,
-    summary: dict[str, Any],
+    summary: Mapping[str, object],
     recent_horizon_window_days: int = _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS,
-) -> dict[str, Any]:
+) -> JsonDict:
     out = dict(summary or {})
     raw_rolling_20d_payload = out.get("rolling_20d_profitability_after_fee")
     rolling_20d_payload = (
-        dict(raw_rolling_20d_payload) if isinstance(raw_rolling_20d_payload, dict) else {}
+        dict(raw_rolling_20d_payload) if isinstance(raw_rolling_20d_payload, Mapping) else {}
     )
     target_recent_horizon_window_days = max(
         int(_ROLLING_20D_WINDOW_TRADING_DAYS),
@@ -204,7 +206,7 @@ def _normalize_rolling_20d_profitability_after_fee_summary(
         episode_metrics = out.get("episode_metrics")
         if isinstance(episode_metrics, list):
             rebuilt_payload = _build_rolling_20d_profitability_after_fee_payload(
-                metrics_list=[dict(item) for item in episode_metrics if isinstance(item, dict)],
+                metrics_list=[dict(item) for item in episode_metrics if isinstance(item, Mapping)],
                 recent_horizon_window_days=target_recent_horizon_window_days,
             )
             rolling_20d_payload = dict(rebuilt_payload or {})
@@ -221,8 +223,8 @@ def _normalize_rolling_20d_profitability_after_fee_summary(
 
 def _build_position_holding_days_payload(
     *,
-    metrics_list: list[dict[str, Any]],
-) -> dict[str, Any]:
+    metrics_list: Sequence[Mapping[str, object]],
+) -> JsonDict:
     values: list[float] = []
     for m in metrics_list:
         for key in (
@@ -261,34 +263,36 @@ def _build_position_holding_days_payload(
     }
 
 
-def _estimate_executed_trade_fees_rate_only(trades: list[dict[str, Any]]) -> float:
+def _estimate_executed_trade_fees_rate_only(trades: Sequence[Mapping[str, object]] | None) -> float:
     assumptions = build_a_share_rate_only_fee_assumptions()
     fee_total = 0.0
     for trade in list(trades or []):
-        if not isinstance(trade, dict) or not bool(trade.get("executed")):
+        if not bool(trade.get("executed")):
             continue
+        trade_value = _float_or_none(trade.get("value")) or 0.0
         fee_total += float(
             estimate_a_share_trade_fee_rate_only(
                 symbol=str(trade.get("symbol") or ""),
                 side=str(trade.get("action") or ""),
-                trade_value=float(trade.get("value") or 0.0),
+                trade_value=float(trade_value),
                 assumptions=assumptions,
             )
         )
     return float(round(fee_total, 4))
 
 
-def _estimate_executed_trade_fees_reward(trades: list[dict[str, Any]]) -> float:
+def _estimate_executed_trade_fees_reward(trades: Sequence[Mapping[str, object]] | None) -> float:
     assumptions = build_a_share_reward_fee_assumptions()
     fee_total = 0.0
     for trade in list(trades or []):
-        if not isinstance(trade, dict) or not bool(trade.get("executed")):
+        if not bool(trade.get("executed")):
             continue
+        trade_value = _float_or_none(trade.get("value")) or 0.0
         fee_total += float(
             estimate_a_share_trade_fee_reward(
                 symbol=str(trade.get("symbol") or ""),
                 side=str(trade.get("action") or ""),
-                trade_value=float(trade.get("value") or 0.0),
+                trade_value=float(trade_value),
                 assumptions=assumptions,
             )
         )
@@ -556,13 +560,13 @@ def _record_eval_action_count_diagnostics(
     return bool(ep_non_hold)
 
 
-def _extract_eval_info_symbols_and_trades(info: dict[str, Any]) -> tuple[list[str], list[dict[str, Any]]]:
+def _extract_eval_info_symbols_and_trades(info: Mapping[str, object]) -> tuple[list[str], JsonRows]:
     symbols: list[str] = []
     raw_symbols = info.get("symbols")
     if isinstance(raw_symbols, (list, tuple)):
         symbols = [str(symbol).strip() for symbol in raw_symbols if str(symbol).strip()]
 
-    trade_items: list[dict[str, Any]] = []
+    trade_items: JsonRows = []
     single_trade = info.get("trade")
     if isinstance(single_trade, dict):
         trade_items.append(dict(single_trade))
@@ -574,9 +578,9 @@ def _extract_eval_info_symbols_and_trades(info: dict[str, Any]) -> tuple[list[st
 
 def _extract_eval_info_trades_and_update_symbols(
     *,
-    info: dict[str, Any],
+    info: Mapping[str, object],
     symbols_touched: set[str],
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     info_symbols, trade_items = _extract_eval_info_symbols_and_trades(info)
     for symbol in info_symbols:
         symbols_touched.add(str(symbol))
@@ -585,8 +589,8 @@ def _extract_eval_info_trades_and_update_symbols(
 
 def _record_eval_episode_completion(
     *,
-    metrics_list: list[dict[str, Any]],
-    info: dict[str, Any],
+    metrics_list: JsonRows,
+    info: Mapping[str, object],
     symbol: str,
     episode_non_hold: bool,
     episode_executed_trade: bool,
@@ -770,12 +774,14 @@ def _merge_eval_step_diagnostics_outcome(
     return bool(episode_non_hold or step_non_hold), bool(episode_executed_trade or step_executed_trade)
 
 
-def _build_eval_action_rate_summary(action_counts: dict[Any, Any]) -> dict[str, Any]:
-    total_steps = int(action_counts.get(0, 0) or 0) + int(action_counts.get(1, 0) or 0) + int(action_counts.get(2, 0) or 0)
-    total_steps += int(action_counts.get("other", 0) or 0)
-    hold_rate = float(action_counts.get(0, 0) or 0) / float(max(1, total_steps))
-    buy_rate = float(action_counts.get(1, 0) or 0) / float(max(1, total_steps))
-    sell_rate = float(action_counts.get(2, 0) or 0) / float(max(1, total_steps))
+def _build_eval_action_rate_summary(action_counts: Mapping[object, object]) -> JsonDict:
+    total_steps = _int_or_default(action_counts.get(0), 0)
+    total_steps += _int_or_default(action_counts.get(1), 0)
+    total_steps += _int_or_default(action_counts.get(2), 0)
+    total_steps += _int_or_default(action_counts.get("other"), 0)
+    hold_rate = float(_int_or_default(action_counts.get(0), 0)) / float(max(1, total_steps))
+    buy_rate = float(_int_or_default(action_counts.get(1), 0)) / float(max(1, total_steps))
+    sell_rate = float(_int_or_default(action_counts.get(2), 0)) / float(max(1, total_steps))
     max_rate = float(max(hold_rate, buy_rate, sell_rate))
     if max_rate == hold_rate:
         collapse_action = "hold"
@@ -944,7 +950,7 @@ def _build_eval_symbol_maps(
     holdout_map_effective: object,
     broad_train_map_effective: object,
     fine_map_effective: object,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[JsonDict, JsonDict]:
     long_eval_symbol_map = (
         dict(holdout_map)
         if isinstance(holdout_map, dict) and holdout_map
@@ -964,25 +970,21 @@ def _build_eval_symbol_maps(
 
 def _build_eval_summary_payload(
     *,
-    eval_metrics: dict[str, Any],
+    eval_metrics: Mapping[str, object],
     window_days: int,
     label: str,
-) -> dict[str, Any]:
-    metrics = dict(eval_metrics or {}) if isinstance(eval_metrics, dict) else {}
+) -> JsonDict:
+    metrics = dict(eval_metrics or {}) if isinstance(eval_metrics, Mapping) else {}
     profitability_after_fee = metrics.get("profitability_after_fee")
     profitability_after_fee_source = str(metrics.get("profitability_after_fee_source") or "")
     if not isinstance(profitability_after_fee, (int, float)):
         raw_profitability_after_fee_estimate = metrics.get("profitability_after_fee_estimate")
         profitability_after_fee_estimate = (
             dict(raw_profitability_after_fee_estimate)
-            if isinstance(raw_profitability_after_fee_estimate, dict)
+            if isinstance(raw_profitability_after_fee_estimate, Mapping)
             else {}
         )
-        profitability_after_fee_est = (
-            profitability_after_fee_estimate.get("realistic_with_min_commission")
-            if isinstance(profitability_after_fee_estimate, dict)
-            else None
-        )
+        profitability_after_fee_est = profitability_after_fee_estimate.get("realistic_with_min_commission")
         if isinstance(profitability_after_fee_est, (int, float)):
             profitability_after_fee = float(profitability_after_fee_est)
             profitability_after_fee_source = (
@@ -991,18 +993,14 @@ def _build_eval_summary_payload(
     turnover_cost_ratio = metrics.get("turnover_cost_ratio")
     if not isinstance(turnover_cost_ratio, (int, float)):
         raw_cost_diagnostics = metrics.get("cost_diagnostics")
-        cost_diagnostics = dict(raw_cost_diagnostics) if isinstance(raw_cost_diagnostics, dict) else {}
+        cost_diagnostics = dict(raw_cost_diagnostics) if isinstance(raw_cost_diagnostics, Mapping) else {}
         raw_estimated_fees_ratio = cost_diagnostics.get("estimated_fees_ratio_of_notional")
         estimated_fees_ratio = (
             dict(raw_estimated_fees_ratio)
-            if isinstance(raw_estimated_fees_ratio, dict)
+            if isinstance(raw_estimated_fees_ratio, Mapping)
             else {}
         )
-        turnover_cost_ratio_est = (
-            estimated_fees_ratio.get("realistic_with_min_commission")
-            if isinstance(estimated_fees_ratio, dict)
-            else None
-        )
+        turnover_cost_ratio_est = estimated_fees_ratio.get("realistic_with_min_commission")
         if isinstance(turnover_cost_ratio_est, (int, float)):
             turnover_cost_ratio = float(turnover_cost_ratio_est)
     return {
@@ -1017,8 +1015,8 @@ def _build_eval_summary_payload(
         "win_rate_mean": metrics.get("win_rate_mean"),
         "trade_win_rate_mean": metrics.get("trade_win_rate_mean"),
         "turnover_cost_ratio": turnover_cost_ratio,
-        "errors": list(metrics.get("errors") or []),
-        "notes": list(metrics.get("notes") or []),
+        "errors": _list_or_empty(metrics.get("errors")),
+        "notes": _list_or_empty(metrics.get("notes")),
     }
 
 
@@ -1041,7 +1039,7 @@ def _record_eval_runtime_timing_metadata(
         pass
 
 
-def _build_empty_eval_risk_response_diagnostics() -> dict[str, Any]:
+def _build_empty_eval_risk_response_diagnostics() -> JsonDict:
     empty_node = {
         "seen_count_total": 0,
         "de_risking_count_total": 0,
@@ -1062,8 +1060,8 @@ def _build_empty_eval_risk_response_diagnostics() -> dict[str, Any]:
 def _build_empty_eval_result_payload(
     *,
     eval_episodes: int,
-    action_diagnostics: dict[str, Any],
-) -> dict[str, Any]:
+    action_diagnostics: Mapping[str, object],
+) -> JsonDict:
     return {
         "episodes": int(eval_episodes),
         "collected": 0,

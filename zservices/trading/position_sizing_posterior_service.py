@@ -2,8 +2,9 @@
 文件路径：zservices/trading/position_sizing_posterior_service.py
 文件名：position_sizing_posterior_service.py
 文件职责：
-- Phase 1.5：基于离线评估历史（runtime_data/trading_plan_offline_eval_history）生成“仓位后验 SSOT”，
-  用于 PositionSizer(bayes_kelly) 的仓位缩放（默认保守以缩仓为主；证据极强时允许小幅加仓，且仍受 cap 约束），并提供可审计的数字化证据。
+- Phase 1.5：基于离线评估历史（runtime_data/trading_plan_offline_eval_history）生成“仓位后验 SSOT”。
+  当前默认生产链不再自动启用 Bayes/Kelly 仓位缩放；本服务保留给显式研究/人工复核，
+  并提供可审计的数字化证据。
 
 核心约束（贴近赚钱 + 防脑裂）：
 - facts-only：只读取 offline_eval_history 的结果（扣费后收益等事实产物），不拍脑袋写先验结论；
@@ -138,12 +139,13 @@ class PositionSizingPosteriorInputs:
     min_windows_per_trader: int = 12
     max_age_days: int = 21
 
-    # Edge definition for Bayes posterior (contract-sensitive; default MUST remain stable).
-    # - excess_vs_equal_weight: candidate.total_return - equal_weight.total_return (net after costs)  [v1 default]
+    # Edge definition for Bayes posterior (contract-sensitive; v1 compatibility default MUST remain stable).
+    # - excess_vs_equal_weight: candidate.total_return - equal_weight.total_return (net after costs)  [explicit research v1]
     # - absolute_total_return: candidate.total_return (net after costs)  [optional; future v2 candidate]
     #
-    # 人话：这是“后验证据到底在统计什么”的核心口径，一旦变了就会导致历史/周评审/生产解释全变。
-    # 因此 v1 默认保持与已发布契约一致：excess_vs_equal_weight。
+    # 人话：这是“后验证据到底在统计什么”的核心口径，一旦变了就会导致历史/研究解释全变。
+    # 因此 v1 兼容默认保持与已发布契约一致；但 equal_weight 已降为人工显式诊断，
+    # 新窗口若要继续用该 edge，必须先显式生成 equal_weight 诊断产物。
     edge_definition: str = "excess_vs_equal_weight"
 
     bayes_cfg: BayesPosteriorConfig = BayesPosteriorConfig()
@@ -152,9 +154,9 @@ class PositionSizingPosteriorInputs:
 def _extract_edge_sample_from_result(entry: dict[str, Any], *, edge_definition: str) -> float | None:
     """
     Edge sample definition (facts-only; controlled by edge_definition):
-    - excess_vs_equal_weight (v1 default): candidate.total_return - equal_weight.total_return
+    - excess_vs_equal_weight (explicit research v1): candidate.total_return - equal_weight.total_return
     - absolute_total_return: candidate.total_return
-    人话：默认口径是“相对等权基准的超额收益”；如果未来明确要切到“绝对收益”，必须走 v2/显式配置。
+    人话：v1 兼容口径是“相对等权基准的超额收益”；如果未来明确要切到“绝对收益”，必须走 v2/显式配置。
     """
     try:
         cand = _dict_at(entry, "candidate")

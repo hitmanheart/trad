@@ -12,10 +12,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from zcore.evaluation.fitness_policy import FitnessPolicyConfig, compute_trading_fitness
 from zservices.preflight.paper_trading_feedback_service import (
@@ -34,7 +34,8 @@ from zservices.trading.promotion_evidence_readout_helpers import (
     humanize_rejection_reason_category,
 )
 
-JsonDict = dict[str, Any]
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 RUNTIME_DIR = Path("runtime_data")
 OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
@@ -67,12 +68,12 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _try_read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -80,20 +81,22 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         if not raw:
             return None
         obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
+        return {str(k): v for k, v in obj.items()} if isinstance(obj, Mapping) else None
     except (OSError, json.JSONDecodeError):
         return None
 
 
 def _dict_or_empty(value: object) -> JsonDict:
-    return {str(k): v for k, v in value.items()} if isinstance(value, dict) else {}
+    return {str(k): v for k, v in value.items()} if isinstance(value, Mapping) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
-    return value if isinstance(value, list) else []
+def _list_or_empty(value: object) -> list[object]:
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return list(value)
+    return []
 
 
-def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
+def _batch_request_purposes(batch_obj: Mapping[str, object] | None) -> set[str]:
     results = _dict_or_empty(_dict_or_empty(batch_obj).get("results_by_trader_type"))
     purposes: set[str] = set()
     for node in results.values():
@@ -105,7 +108,7 @@ def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
     return purposes
 
 
-def _formal_batch_priority(batch_obj: dict[str, Any] | None) -> int:
+def _formal_batch_priority(batch_obj: Mapping[str, object] | None) -> int:
     purposes = _batch_request_purposes(batch_obj)
     if "periodic_scratch_challenger" in purposes:
         return 0
@@ -148,7 +151,7 @@ def _resolve_preferred_formal_batch_path(batch_last_path: Path) -> Path:
     return batch_last_path
 
 
-def _read_raw_snapshot_coverage_gate(*, path: Path) -> dict[str, Any]:
+def _read_raw_snapshot_coverage_gate(*, path: Path) -> JsonDict:
     """Facts-only gate input: raw snapshot coverage audit.
 
     Missing file should not hard-block: scheduler may not have produced it yet.
@@ -159,11 +162,11 @@ def _read_raw_snapshot_coverage_gate(*, path: Path) -> dict[str, Any]:
         return {"status": "missing", "missing_required_total": None, "generated_at": None}
 
     status = str(obj.get("status") or "unknown")
-    summ = obj.get("summary") if isinstance(obj.get("summary"), dict) else {}
+    summ = _dict_or_empty(obj.get("summary"))
     missing_required_total = None
     try:
-        if isinstance(summ, dict) and "missing_required_total" in summ:
-            missing_required_total = int(summ.get("missing_required_total", 0) or 0)
+        if "missing_required_total" in summ:
+            missing_required_total = _safe_int(summ.get("missing_required_total")) or 0
     except (TypeError, ValueError, OverflowError):
         missing_required_total = None
 
@@ -186,7 +189,7 @@ def _read_required_open_day_gap_repair_gate(
     *,
     path: Path,
     offline_eval_window_end: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     obj = _try_read_json_dict(path)
     target_day = _norm_day_yyyymmdd(offline_eval_window_end)
     if not isinstance(obj, dict) or not obj:
@@ -220,7 +223,7 @@ def _read_required_open_day_gap_repair_gate(
     }
 
 
-def _read_paper_trading_feedback_gate(*, path: Path) -> dict[str, Any]:
+def _read_paper_trading_feedback_gate(*, path: Path) -> JsonDict:
     """Facts-only gate input: paper trading feedback summary."""
 
     obj = _try_read_json_dict(path)
@@ -231,7 +234,7 @@ def _read_paper_trading_feedback_gate(*, path: Path) -> dict[str, Any]:
     summ = _dict_or_empty(obj.get("summary"))
     mb = _dict_or_empty(obj.get("metrics_basic"))
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "status": str(obj.get("status") or "unknown"),
         "generated_at": obj.get("generated_at"),
         "window_end": paper.get("window_end"),
@@ -262,7 +265,7 @@ def _read_paper_equivalent_release_evidence_gate(
     *,
     path: Path,
     offline_eval_window_end: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Optional formal-equivalent sample gate for release decisions.
 
     Research-only backfills must not clear formal blockers. Only an explicit
@@ -343,7 +346,7 @@ def _host_path_from_container_path(s: str) -> Path:
     return Path(p)
 
 
-def _load_optional_json_dict(path: str | Path) -> tuple[dict[str, Any] | None, str]:
+def _load_optional_json_dict(path: str | Path) -> tuple[JsonDict | None, str]:
     raw = str(path or "").strip()
     if not raw:
         return None, ""
@@ -362,7 +365,7 @@ def _build_stock_selection_quality_reference(
     weekly_rollup_path: Path,
     preferred_horizon: int,
     offline_eval_window_end: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     snapshot = _try_read_json_dict(snapshot_path)
     weekly_rollup = _try_read_json_dict(weekly_rollup_path)
     preferred_horizon_key = f"{int(preferred_horizon)}d"
@@ -389,7 +392,7 @@ def _build_stock_selection_quality_reference(
     snapshot_as_of_date = str(snapshot.get("as_of_date") or "") if isinstance(snapshot, dict) else ""
     weekly_as_of_date = str(weekly_rollup.get("as_of_date") or "") if isinstance(weekly_rollup, dict) else ""
 
-    preferred_horizon_by_trader: dict[str, Any] = {}
+    preferred_horizon_by_trader: JsonDict = {}
     by_trader = _dict_or_empty(_dict_or_empty(snapshot).get("by_trader"))
     for trader_type, trader_payload in by_trader.items():
         trader_node = _dict_or_empty(trader_payload)
@@ -446,16 +449,16 @@ def _build_stock_selection_quality_reference(
             "generated_at": str(weekly_rollup.get("generated_at") or "") if isinstance(weekly_rollup, dict) else "",
             "as_of_date": weekly_as_of_date,
             "weekly_windows": _list_or_empty(_dict_or_empty(weekly_rollup).get("weekly_windows")),
-            "lane_snapshot_counts": (
-                dict(_dict_or_empty(_dict_or_empty(weekly_rollup).get("summary")).get("lane_snapshot_counts") or {})
-                if isinstance(weekly_rollup, dict)
-                else {}
-            ),
-            "lane_week_counts": (
-                dict(_dict_or_empty(_dict_or_empty(weekly_rollup).get("summary")).get("lane_week_counts") or {})
-                if isinstance(weekly_rollup, dict)
-                else {}
-            ),
+            "lane_snapshot_counts": _dict_or_empty(
+                _dict_or_empty(_dict_or_empty(weekly_rollup).get("summary")).get("lane_snapshot_counts")
+            )
+            if isinstance(weekly_rollup, dict)
+            else {},
+            "lane_week_counts": _dict_or_empty(
+                _dict_or_empty(_dict_or_empty(weekly_rollup).get("summary")).get("lane_week_counts")
+            )
+            if isinstance(weekly_rollup, dict)
+            else {},
             "window_match": bool(window_end and weekly_as_of_date == window_end),
         },
         "preferred_horizon_by_trader": preferred_horizon_by_trader,
@@ -464,9 +467,9 @@ def _build_stock_selection_quality_reference(
 
 def _extract_stock_selection_window_summary(
     *,
-    trader_payload: dict[str, Any],
+    trader_payload: Mapping[str, object],
     horizon_key: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     rank_map = _dict_or_empty(trader_payload.get("rank_ic_by_horizon"))
     decile_map = _dict_or_empty(trader_payload.get("decile_spread_by_horizon"))
     topk_map = _dict_or_empty(trader_payload.get("topk_quality_by_horizon"))
@@ -483,10 +486,10 @@ def _extract_stock_selection_window_summary(
     }
 
 
-def _weighted_metric_from_map(metric_map: dict[str, Any], weights: dict[str, Any] | None) -> float | None:
+def _weighted_metric_from_map(metric_map: Mapping[str, object], weights: Mapping[str, object] | None) -> float | None:
     weighted_sum = 0.0
     weight_sum = 0.0
-    for horizon, weight in dict(weights or {}).items():
+    for horizon, weight in (weights or {}).items():
         value = _safe_float(metric_map.get(str(horizon)))
         numeric_weight = _safe_float(weight)
         if value is None or numeric_weight is None:
@@ -500,10 +503,10 @@ def _weighted_metric_from_map(metric_map: dict[str, Any], weights: dict[str, Any
 
 def _build_stock_selection_adopt_priority_reference(
     *,
-    stock_selection_quality_reference: dict[str, Any],
-    profitability_gate: dict[str, Any] | None,
-) -> dict[str, Any]:
-    ref = stock_selection_quality_reference if isinstance(stock_selection_quality_reference, dict) else {}
+    stock_selection_quality_reference: Mapping[str, object],
+    profitability_gate: Mapping[str, object] | None,
+) -> JsonDict:
+    ref = _dict_or_empty(stock_selection_quality_reference)
     snapshot = _dict_or_empty(ref.get("snapshot"))
     snapshot_path = Path(str(snapshot.get("path") or ""))
     snapshot_obj = _try_read_json_dict(snapshot_path)
@@ -513,12 +516,12 @@ def _build_stock_selection_adopt_priority_reference(
     repair_summary = _dict_or_empty(_dict_or_empty(selector_repair).get("acceptance_summary"))
     window_weights_by_trader: JsonDict = _dict_or_empty(protocol.get("window_weights_by_trader"))
     if not window_weights_by_trader:
-        window_weights_by_trader = dict(_TRADER_WINDOW_WEIGHTS)
+        window_weights_by_trader = {k: dict(v) for k, v in _TRADER_WINDOW_WEIGHTS.items()}
     core_horizons_by_trader: JsonDict = _dict_or_empty(protocol.get("core_horizons_by_trader"))
     if not core_horizons_by_trader:
-        core_horizons_by_trader = dict(_TRADER_CORE_HORIZONS)
+        core_horizons_by_trader = {k: list(v) for k, v in _TRADER_CORE_HORIZONS.items()}
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for trader_type in _FORMAL_TRADER_TYPES:
         trader_payload = _dict_or_empty(by_trader.get(trader_type))
         topk_map = _dict_or_empty(trader_payload.get("topk_quality_by_horizon"))
@@ -527,7 +530,7 @@ def _build_stock_selection_adopt_priority_reference(
         weights_raw = _dict_or_empty(window_weights_by_trader.get(trader_type))
         weights = {
             str(k): numeric_weight
-            for k, v in dict(weights_raw or _TRADER_WINDOW_WEIGHTS.get(trader_type, {})).items()
+            for k, v in (weights_raw or _TRADER_WINDOW_WEIGHTS.get(trader_type, {})).items()
             if (numeric_weight := _safe_float(v)) is not None
         }
         top10_by_horizon: dict[str, float] = {}
@@ -573,14 +576,14 @@ def _build_stock_selection_adopt_priority_reference(
             }
         )
 
-    gate = profitability_gate if isinstance(profitability_gate, dict) else {}
+    gate = _dict_or_empty(profitability_gate)
     gate_by_horizon_raw = _dict_or_empty(gate.get("by_horizon"))
     gate_mean_key = (
         str(_dict_or_empty(gate.get("config")).get("mean_key") or "").strip()
         if isinstance(gate.get("config"), dict)
         else ""
     ) or "mean_cand_minus_eq_ret"
-    gate_by_horizon: dict[str, Any] = {}
+    gate_by_horizon: JsonDict = {}
     for horizon_days in (20, 60):
         payload_raw = gate_by_horizon_raw.get(str(horizon_days))
         payload = _dict_or_empty(payload_raw)
@@ -592,11 +595,13 @@ def _build_stock_selection_adopt_priority_reference(
             "used_weeks": int(len(valid_weeks)),
         }
 
-    scored_rows = [row for row in rows if row.get("weighted_top10_avg_return") is not None]
-    scored_rows.sort(key=lambda row: float(row.get("weighted_top10_avg_return") or 0.0), reverse=True)
+    scored_rows = [row for row in rows if _safe_float(row.get("weighted_top10_avg_return")) is not None]
+    scored_rows.sort(key=lambda row: _safe_float(row.get("weighted_top10_avg_return")) or 0.0, reverse=True)
     best = dict(scored_rows[0]) if scored_rows else {}
     worst = dict(scored_rows[-1]) if scored_rows else {}
-    negative_count = sum(1 for row in scored_rows if float(row.get("weighted_top10_avg_return") or 0.0) < 0.0)
+    negative_count = sum(
+        1 for row in scored_rows if (_safe_float(row.get("weighted_top10_avg_return")) or 0.0) < 0.0
+    )
     status = (
         "missing"
         if not scored_rows
@@ -633,10 +638,10 @@ def _build_stock_selection_adopt_priority_reference(
 
 def _build_registry_write_gate_summary_line(
     *,
-    registry_write_gate: dict[str, Any] | None,
+    registry_write_gate: Mapping[str, object] | None,
     promotion_reason: object,
 ) -> str | None:
-    gate = registry_write_gate if isinstance(registry_write_gate, dict) else {}
+    gate = _dict_or_empty(registry_write_gate)
     reason = str(gate.get("reason") or promotion_reason or "").strip()
     compare_status = str(gate.get("compare_summary_status") or "").strip()
     allowed = gate.get("allowed")
@@ -668,8 +673,8 @@ def _read_rl_registry_gate_facts(
     *,
     batch_last_path: Path,
     offline_eval_window_end: str | None,
-    trader_types: list[str],
-) -> dict[str, Any]:
+    trader_types: Sequence[str],
+) -> JsonDict:
     batch_last_path = _resolve_preferred_formal_batch_path(batch_last_path)
     path_str = str(batch_last_path).replace("\\", "/")
     batch_obj = _try_read_json_dict(batch_last_path)
@@ -707,7 +712,7 @@ def _read_rl_registry_gate_facts(
         }
 
     results_by_trader = _dict_or_empty(batch_obj.get("results_by_trader_type"))
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDict = {}
     blocked_traders: list[str] = []
     allowed_traders: list[str] = []
     missing_traders: list[str] = []
@@ -770,9 +775,19 @@ def _read_rl_registry_gate_facts(
     }
 
 
-def _sorted_top_counts(d: dict[str, int], *, limit: int = 10) -> list[dict[str, Any]]:
-    pairs = sorted([(str(k), int(v)) for k, v in (d or {}).items()], key=lambda kv: kv[1], reverse=True)
-    out: list[dict[str, Any]] = []
+def _int_counts_from_mapping(value: Mapping[str, object]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for k, v in value.items():
+        count = _safe_int(v)
+        if count is None:
+            continue
+        out[str(k)] = int(count)
+    return out
+
+
+def _sorted_top_counts(d: Mapping[str, object], *, limit: int = 10) -> JsonRows:
+    pairs = sorted(_int_counts_from_mapping(d).items(), key=lambda kv: kv[1], reverse=True)
+    out: JsonRows = []
     for k, v in pairs[: max(0, int(limit))]:
         if not k.strip() or int(v) <= 0:
             continue
@@ -803,11 +818,11 @@ def _categorize_rejection_reason(reason: str) -> str:
     return "other"
 
 
-def _aggregate_rejection_reason_categories(rejection_reasons: dict[str, int]) -> dict[str, int]:
+def _aggregate_rejection_reason_categories(rejection_reasons: Mapping[str, object]) -> dict[str, int]:
     out: dict[str, int] = {}
-    for k, v in (rejection_reasons or {}).items():
+    for k, v in _int_counts_from_mapping(rejection_reasons).items():
         cat = _categorize_rejection_reason(str(k))
-        out[cat] = int(out.get(cat, 0)) + int(_safe_int(v) or 0)
+        out[cat] = int(out.get(cat, 0)) + int(v)
     return dict(sorted(out.items(), key=lambda kv: kv[1], reverse=True))
 
 
@@ -848,60 +863,60 @@ class TraderCompareRow:
 
 def _pick_metrics(
     *,
-    results: dict[str, Any],
+    results: Mapping[str, object],
     trader_type: str,
     preferred_horizon: int,
-) -> tuple[int | None, dict[str, Any] | None]:
+) -> tuple[int | None, JsonDict | None]:
     for h in (preferred_horizon, 60, 20, 5):
         key = f"{trader_type}__{int(h)}"
         item = results.get(key)
-        if isinstance(item, dict):
-            return int(h), item
+        if isinstance(item, Mapping):
+            return int(h), dict(item)
     return None, None
 
 
-def _extract_metrics(item: dict[str, Any], *, block_key: str) -> dict[str, Any] | None:
+def _extract_metrics(item: Mapping[str, object], *, block_key: str) -> JsonDict | None:
     blk = item.get(block_key)
-    if not isinstance(blk, dict):
+    if not isinstance(blk, Mapping):
         return None
     m = blk.get("metrics")
-    return m if isinstance(m, dict) else None
+    return dict(m) if isinstance(m, Mapping) else None
 
 
-def _extract_eq_metrics(item: dict[str, Any]) -> dict[str, Any] | None:
+def _extract_eq_metrics(item: Mapping[str, object]) -> JsonDict | None:
     base = item.get("baselines")
-    if not isinstance(base, dict):
+    if not isinstance(base, Mapping):
         return None
     eq = base.get("equal_weight")
-    if not isinstance(eq, dict):
+    if not isinstance(eq, Mapping):
         return None
     m = eq.get("metrics")
-    return m if isinstance(m, dict) else None
+    return dict(m) if isinstance(m, Mapping) else None
 
 
-def _extract_execution_diagnostics(item: dict[str, Any], *, block_key: str) -> dict[str, Any] | None:
+def _extract_execution_diagnostics(item: Mapping[str, object], *, block_key: str) -> JsonDict | None:
     cand = item.get(str(block_key))
-    if not isinstance(cand, dict):
+    if not isinstance(cand, Mapping):
         return None
     diag = cand.get("execution_diagnostics")
-    return diag if isinstance(diag, dict) else None
+    return dict(diag) if isinstance(diag, Mapping) else None
 
 
 def _compute_execution_sanity(
     *,
-    results: dict[str, Any],
-    trader_types: list[str],
+    results: Mapping[str, object],
+    trader_types: Sequence[str],
     preferred_horizon: int,
     block_key: str = "candidate",
     rejected_ratio_fail: float = 0.2,
     min_total_orders_for_ratio: int = 10,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Summarize execution tradability/cost diagnostics from offline-eval SSOT (facts-only).
 
     Design goal: human-reviewable "pause vs continue" hint without inventing trading rules.
     """
 
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDict = {}
     total_orders = 0
     total_rejected = 0
     total_cash_partial = 0
@@ -941,13 +956,16 @@ def _compute_execution_sanity(
             cash_partial_ratio = float(o_cash_partial) / float(o_total)
 
         rejection_reasons = _dict_or_empty(orders.get("rejection_reasons"))
-        top_reasons: list[dict[str, Any]] = []
+        top_reasons: JsonRows = []
         if isinstance(rejection_reasons, dict):
             for k, v in rejection_reasons.items():
                 kk = str(k).strip() or "unknown"
                 vv = _safe_int(v) or 0
                 rejection_reason_counts_overall[kk] = int(rejection_reason_counts_overall.get(kk, 0)) + int(vv)
-            top_reasons = [{"reason": it["key"], "count": int(it["count"])} for it in _sorted_top_counts(rejection_reasons, limit=5)]
+            top_reasons = [
+                {"reason": str(it.get("key") or ""), "count": int(_safe_int(it.get("count")) or 0)}
+                for it in _sorted_top_counts(rejection_reasons, limit=5)
+            ]
 
         rejection_reason_categories = (
             _aggregate_rejection_reason_categories(rejection_reasons)
@@ -1028,7 +1046,11 @@ def _compute_execution_sanity(
     elif any_warn:
         overall_status = "warn"
     else:
-        overall_status = "pass" if any(by_trader.get(tt, {}).get("status") == "pass" for tt in trader_types) else "insufficient_data"
+        overall_status = (
+            "pass"
+            if any(_dict_or_empty(by_trader.get(tt)).get("status") == "pass" for tt in trader_types)
+            else "insufficient_data"
+        )
 
     return {
         "facts_only": True,
@@ -1059,11 +1081,11 @@ def _trader_held_add_label(trader_type: str) -> str:
     }.get(str(trader_type or "").strip().lower(), str(trader_type or "未知席位").strip() or "未知席位")
 
 
-def _select_latest_reports_by_window_end(reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    def _sort_key(r: dict[str, Any]) -> tuple[str, str]:
+def _select_latest_reports_by_window_end(reports: Sequence[Mapping[str, object]]) -> JsonRows:
+    def _sort_key(r: Mapping[str, object]) -> tuple[str, str]:
         return (str(r.get("window_end") or ""), str(r.get("_path") or ""))
 
-    def _try_parse_generated_at(r: dict[str, Any]) -> datetime | None:
+    def _try_parse_generated_at(r: Mapping[str, object]) -> datetime | None:
         try:
             s = str(r.get("generated_at") or "").strip()
             if not s:
@@ -1072,8 +1094,8 @@ def _select_latest_reports_by_window_end(reports: list[dict[str, Any]]) -> list[
         except ValueError:
             return None
 
-    raw_ordered = sorted([r for r in reports if isinstance(r, dict)], key=_sort_key)
-    by_window_end: dict[str, dict[str, Any]] = {}
+    raw_ordered: JsonRows = sorted([dict(r) for r in reports if isinstance(r, Mapping)], key=_sort_key)
+    by_window_end: dict[str, JsonDict] = {}
     for rep in raw_ordered:
         we = str(rep.get("window_end") or "").strip()
         if not we:
@@ -1099,16 +1121,16 @@ def _select_latest_reports_by_window_end(reports: list[dict[str, Any]]) -> list[
 
 def _summarize_held_add_compare_windows(
     *,
-    reports: list[dict[str, Any]],
+    reports: Sequence[Mapping[str, object]],
     trader_type: str,
     preferred_horizon: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     required_windows = 3
     required_positive_windows = 2
     ordered = _select_latest_reports_by_window_end(reports)
     compare_ready_windows = 0
     positive_delta_windows = 0
-    recent_windows: list[dict[str, Any]] = []
+    recent_windows: JsonRows = []
 
     for rep in ordered:
         results = rep.get("results")
@@ -1143,7 +1165,7 @@ def _summarize_held_add_compare_windows(
             and exp_drawdown is not None
             and exp_turnover is not None
         )
-        row: dict[str, Any] = {
+        row: JsonDict = {
             "window_end": str(rep.get("window_end") or "").strip() or None,
             "horizon_used": h_used,
             "compare_ready": bool(compare_ready),
@@ -1214,21 +1236,21 @@ def _summarize_held_add_compare_windows(
 def _build_trader_held_add_gate(
     *,
     trader_type: str,
-    results: dict[str, Any],
+    results: Mapping[str, object],
     preferred_horizon: int,
     window_end: str | None,
-    weekly_evidence_sources: dict[str, Any],
-    recommendation: dict[str, Any],
-    execution_sanity: dict[str, Any],
-    trader_evidence_window_end: dict[str, Any],
-    history_reports: list[dict[str, Any]],
-) -> dict[str, Any]:
+    weekly_evidence_sources: Mapping[str, object],
+    recommendation: Mapping[str, object],
+    execution_sanity: Mapping[str, object],
+    trader_evidence_window_end: Mapping[str, object],
+    history_reports: Sequence[Mapping[str, object]],
+) -> JsonDict:
     trader_key = str(trader_type or "").strip().lower()
     trader_label = _trader_held_add_label(trader_key)
     required_windows = 3
     required_trading_days = 60
-    real_weekly = int(weekly_evidence_sources.get("real_weekly_unique_window_ends") or 0)
-    unique_windows = int(weekly_evidence_sources.get("unique_window_ends_total") or 0)
+    real_weekly = _safe_int(weekly_evidence_sources.get("real_weekly_unique_window_ends")) or 0
+    unique_windows = _safe_int(weekly_evidence_sources.get("unique_window_ends_total")) or 0
     sample_gate_status = "project_level_ready"
     if real_weekly < required_windows:
         sample_gate_status = "insufficient_project_windows"
@@ -1304,7 +1326,7 @@ def _build_trader_held_add_gate(
             f"{_describe_compare_delta('回撤', max_drawdown_worsen)} | {_describe_compare_delta('换手', turnover_worsen)}"
         )
 
-    out = {
+    out: JsonDict = {
         "facts_only": True,
         "scope": f"{trader_key}_held_add_c2",
         "preferred_horizon": int(preferred_horizon),
@@ -1413,15 +1435,15 @@ def _build_trader_held_add_gate(
 
 def _build_explorer_held_add_gate(
     *,
-    results: dict[str, Any],
+    results: Mapping[str, object],
     preferred_horizon: int,
     window_end: str | None,
-    weekly_evidence_sources: dict[str, Any],
-    recommendation: dict[str, Any],
-    execution_sanity: dict[str, Any],
-    trader_evidence_window_end: dict[str, Any],
-    history_reports: list[dict[str, Any]],
-) -> dict[str, Any]:
+    weekly_evidence_sources: Mapping[str, object],
+    recommendation: Mapping[str, object],
+    execution_sanity: Mapping[str, object],
+    trader_evidence_window_end: Mapping[str, object],
+    history_reports: Sequence[Mapping[str, object]],
+) -> JsonDict:
     return _build_trader_held_add_gate(
         trader_type="explorer",
         results=results,
@@ -1438,15 +1460,15 @@ def _build_explorer_held_add_gate(
 
 def _build_trend_held_add_gate(
     *,
-    results: dict[str, Any],
+    results: Mapping[str, object],
     preferred_horizon: int,
     window_end: str | None,
-    weekly_evidence_sources: dict[str, Any],
-    recommendation: dict[str, Any],
-    execution_sanity: dict[str, Any],
-    trader_evidence_window_end: dict[str, Any],
-    history_reports: list[dict[str, Any]],
-) -> dict[str, Any]:
+    weekly_evidence_sources: Mapping[str, object],
+    recommendation: Mapping[str, object],
+    execution_sanity: Mapping[str, object],
+    trader_evidence_window_end: Mapping[str, object],
+    history_reports: Sequence[Mapping[str, object]],
+) -> JsonDict:
     return _build_trader_held_add_gate(
         trader_type="trend",
         results=results,
@@ -1462,15 +1484,15 @@ def _build_trend_held_add_gate(
 
 def _build_opportunistic_held_add_gate(
     *,
-    results: dict[str, Any],
+    results: Mapping[str, object],
     preferred_horizon: int,
     window_end: str | None,
-    weekly_evidence_sources: dict[str, Any],
-    recommendation: dict[str, Any],
-    execution_sanity: dict[str, Any],
-    trader_evidence_window_end: dict[str, Any],
-    history_reports: list[dict[str, Any]],
-) -> dict[str, Any]:
+    weekly_evidence_sources: Mapping[str, object],
+    recommendation: Mapping[str, object],
+    execution_sanity: Mapping[str, object],
+    trader_evidence_window_end: Mapping[str, object],
+    history_reports: Sequence[Mapping[str, object]],
+) -> JsonDict:
     return _build_trader_held_add_gate(
         trader_type="opportunistic",
         results=results,
@@ -1486,12 +1508,12 @@ def _build_opportunistic_held_add_gate(
 
 def _compute_execution_sanity_calibration(
     *,
-    reports: list[dict[str, Any]],
-    trader_types: list[str],
+    reports: Sequence[Mapping[str, object]],
+    trader_types: Sequence[str],
     preferred_horizon: int,
     rejected_ratio_fail: float,
     min_total_orders_for_ratio: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Summarize observed distributions from available offline-eval reports (facts-only).
 
     This helps humans decide whether thresholds are too strict/too loose, without adding
@@ -1506,10 +1528,10 @@ def _compute_execution_sanity_calibration(
     diag_samples = 0
     rejection_reason_categories_overall: dict[str, int] = {}
 
-    def _sort_key(r: dict[str, Any]) -> tuple[str, str]:
+    def _sort_key(r: Mapping[str, object]) -> tuple[str, str]:
         return (str(r.get("window_end") or ""), str(r.get("_path") or ""))
 
-    ordered = sorted([r for r in (reports or []) if isinstance(r, dict)], key=_sort_key)
+    ordered: JsonRows = sorted([dict(r) for r in reports if isinstance(r, Mapping)], key=_sort_key)
     for rep in ordered:
         res = rep.get("results")
         if not isinstance(res, dict) or not res:
@@ -1579,9 +1601,9 @@ def _compute_execution_sanity_calibration(
 
 def _iter_offline_eval_history_reports(
     *, hist_dir: Path = OFFLINE_EVAL_HIST_DIR
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     """Load offline-eval history reports (best-effort, facts-only)."""
-    out: list[dict[str, Any]] = []
+    out: JsonRows = []
     try:
         if not hist_dir.exists() or not hist_dir.is_dir():
             return []
@@ -1596,7 +1618,7 @@ def _iter_offline_eval_history_reports(
     return out
 
 
-def _evidence_mode_of_offline_eval_report(rep: dict[str, Any]) -> str:
+def _evidence_mode_of_offline_eval_report(rep: Mapping[str, object]) -> str:
     """Best-effort evidence mode marker from offline-eval reports.
 
     Contract:
@@ -1612,13 +1634,13 @@ def _evidence_mode_of_offline_eval_report(rep: dict[str, Any]) -> str:
         return "real_weekly"
 
 
-def _summarize_weekly_evidence_sources(reports: list[dict[str, Any]]) -> dict[str, Any]:
+def _summarize_weekly_evidence_sources(reports: Sequence[Mapping[str, object]]) -> JsonDict:
     """Summarize evidence sources by unique window_end (facts-only)."""
     real_weekly: set[str] = set()
     backfill: set[str] = set()
     unknown: set[str] = set()
 
-    for rep in reports or []:
+    for rep in reports:
         try:
             we = str(rep.get("window_end") or "").strip()
             if not we:
@@ -1651,16 +1673,16 @@ def _summarize_weekly_evidence_sources(reports: list[dict[str, Any]]) -> dict[st
 
 def _compute_profitability_gate(
     *,
-    reports: list[dict[str, Any]],
-    trader_types: list[str],
-    horizons: list[int],
+    reports: Sequence[Mapping[str, object]],
+    trader_types: Sequence[str],
+    horizons: Sequence[int],
     min_weeks: int,
     epsilon_ret: float,
     materiality_ret: float = 0.002,
     block_key: str = "candidate",
     mean_key: str = "mean_cand_minus_eq_ret",
     reason_prefix: str = "candidate",
-) -> dict[str, Any]:
+) -> JsonDict:
     """Compute a soft profitability health signal using offline-eval history.
 
     Advisory rule:
@@ -1677,12 +1699,12 @@ def _compute_profitability_gate(
     if min_weeks <= 0:
         return {"facts_only": True, "status": "insufficient_data", "reason": "invalid_min_weeks"}
 
-    def _sort_key(r: dict[str, Any]) -> tuple[str, str]:
+    def _sort_key(r: Mapping[str, object]) -> tuple[str, str]:
         return (str(r.get("window_end") or ""), str(r.get("_path") or ""))
 
-    raw_ordered = sorted([r for r in reports if isinstance(r, dict)], key=_sort_key)
+    raw_ordered: JsonRows = sorted([dict(r) for r in reports if isinstance(r, Mapping)], key=_sort_key)
 
-    def _try_parse_generated_at(r: dict[str, Any]) -> datetime | None:
+    def _try_parse_generated_at(r: Mapping[str, object]) -> datetime | None:
         try:
             s = str(r.get("generated_at") or "").strip()
             if not s:
@@ -1696,7 +1718,7 @@ def _compute_profitability_gate(
     # IMPORTANT: offline-eval history can contain multiple reports for the same
     # window_end (reruns). For profitability gates, we treat a "week" as a unique
     # window_end; duplicates must not inflate min_weeks.
-    by_window_end: dict[str, dict[str, Any]] = {}
+    by_window_end: dict[str, JsonDict] = {}
     for rep in raw_ordered:
         we = str(rep.get("window_end") or "").strip()
         if not we:
@@ -1720,10 +1742,10 @@ def _compute_profitability_gate(
 
     ordered = sorted(by_window_end.values(), key=_sort_key)
 
-    by_horizon: dict[str, dict[str, Any]] = {}
+    by_horizon: dict[str, JsonDict] = {}
     for h in horizons_i:
         horizon_key = str(int(h))
-        weeks: list[dict[str, Any]] = []
+        weeks: JsonRows = []
         for rep in ordered:
             results = rep.get("results")
             if not isinstance(results, dict):
@@ -1787,15 +1809,20 @@ def _compute_profitability_gate(
 
     missing_horizons: list[int] = []
     failed_horizons: list[int] = []
-    tail_exposure_by_horizon: dict[str, dict[str, Any]] = {}
+    tail_exposure_by_horizon: dict[str, JsonDict] = {}
     for h_key, payload in by_horizon.items():
         h = int(h_key)
-        weeks = _list_or_empty(payload.get("weeks"))
-        if not isinstance(weeks, list) or not weeks:
+        weeks_raw = _list_or_empty(payload.get("weeks"))
+        if not weeks_raw:
             missing_horizons.append(int(h))
             continue
-        valid = [w for w in weeks if isinstance(w, dict) and w.get(mean_key) is not None]
+        valid: JsonRows = [dict(w) for w in weeks_raw if isinstance(w, Mapping) and w.get(mean_key) is not None]
         tail_for_diagnostics = valid[-int(min_weeks) :] if len(valid) >= int(min_weeks) else list(valid)
+        tail_mean_values = [
+            float(value)
+            for row in tail_for_diagnostics
+            if (value := _safe_float(row.get(mean_key))) is not None
+        ]
         trader_tail_values: dict[str, list[float]] = {}
         trader_negative_weeks: dict[str, int] = {}
         for row in tail_for_diagnostics:
@@ -1807,7 +1834,7 @@ def _compute_profitability_gate(
                 trader_tail_values.setdefault(str(trader_type), []).append(float(value))
                 if float(value) < -float(epsilon_ret):
                     trader_negative_weeks[str(trader_type)] = int(trader_negative_weeks.get(str(trader_type), 0)) + 1
-        weakest_traders: list[dict[str, Any]] = []
+        weakest_traders: JsonRows = []
         for trader_type, values in trader_tail_values.items():
             if not values:
                 continue
@@ -1821,8 +1848,8 @@ def _compute_profitability_gate(
             )
         weakest_traders.sort(
             key=lambda item: (
-                float(item.get("mean_cand_minus_eq_ret") or 0.0),
-                -int(item.get("negative_weeks") or 0),
+                _safe_float(item.get("mean_cand_minus_eq_ret")) or 0.0,
+                -(_safe_int(item.get("negative_weeks")) or 0),
                 str(item.get("trader_type") or ""),
             )
         )
@@ -1834,11 +1861,8 @@ def _compute_profitability_gate(
                 if isinstance(row, dict) and str(row.get("window_end") or "").strip()
             ],
             "tail_mean_cand_minus_eq_ret": (
-                float(
-                    sum(float(row.get(mean_key) or 0.0) for row in tail_for_diagnostics)
-                    / float(len(tail_for_diagnostics))
-                )
-                if tail_for_diagnostics
+                float(sum(tail_mean_values) / float(len(tail_mean_values)))
+                if tail_mean_values
                 else None
             ),
             "weakest_traders": weakest_traders,
@@ -1853,10 +1877,9 @@ def _compute_profitability_gate(
         for w in tail:
             if not isinstance(w, dict):
                 continue
-            try:
-                trade_count_total += max(0, int(w.get("candidate_trade_count_total") or 0))
-            except (TypeError, ValueError, OverflowError):
-                pass
+            trade_count = _safe_int(w.get("candidate_trade_count_total"))
+            if trade_count is not None:
+                trade_count_total += max(0, int(trade_count))
             avg_invested_ratio = _safe_float(w.get("candidate_avg_invested_ratio_mean"))
             if avg_invested_ratio is not None:
                 avg_invested_values.append(max(0.0, float(avg_invested_ratio)))
@@ -1882,10 +1905,12 @@ def _compute_profitability_gate(
             and float(_safe_float(w.get(mean_key)) or 0.0) < -float(epsilon_ret)
         )
         weak_week_threshold = max(1, int((int(min_weeks) + 1) // 2))
-        tail_mean = _safe_float((payload.get("tail_diagnostics") or {}).get("tail_mean_cand_minus_eq_ret"))
-        payload["tail_diagnostics"]["negative_week_count"] = int(negative_weeks)
-        payload["tail_diagnostics"]["weak_week_threshold"] = int(weak_week_threshold)
-        payload["tail_diagnostics"]["materiality_ret"] = float(materiality_ret)
+        tail_diagnostics = _dict_or_empty(payload.get("tail_diagnostics"))
+        tail_mean = _safe_float(tail_diagnostics.get("tail_mean_cand_minus_eq_ret"))
+        tail_diagnostics["negative_week_count"] = int(negative_weeks)
+        tail_diagnostics["weak_week_threshold"] = int(weak_week_threshold)
+        tail_diagnostics["materiality_ret"] = float(materiality_ret)
+        payload["tail_diagnostics"] = tail_diagnostics
         if (
             tail_mean is not None
             and float(tail_mean) < -float(max(float(epsilon_ret), float(materiality_ret)))
@@ -1996,7 +2021,7 @@ def generate_promotion_evidence_report(
     paper_feedback_enforce_missing: bool | None = None,
     rl_training_batch_last_path: str | Path = RL_TRAINING_BATCH_LAST,
     write: bool = True,
-) -> dict[str, Any]:
+) -> JsonDict:
     """生成 `是否考虑把 governed artifacts 纳入下一阶段 enforce 评估` 的证据快照。
 
     注意：本函数只生成证据与建议（facts-only），不改变任何交易/执行行为。
@@ -2110,7 +2135,7 @@ def generate_promotion_evidence_report(
             reason = "candidate_missing_or_failed"
         elif m_eq is None:
             reason = "equal_weight_missing_or_failed"
-        elif gov is None or (isinstance(gov, dict) and (gov.get("metrics") or {}).get("reason") == "governed_missing"):
+        elif gov is None or _dict_or_empty(gov.get("metrics")).get("reason") == "governed_missing":
             reason = "governed_missing"
         elif m_gov is None:
             reason = "governed_missing_or_failed"
@@ -2187,7 +2212,7 @@ def generate_promotion_evidence_report(
     evidence_sources = _summarize_weekly_evidence_sources(formal_history_reports)
     publish_min_weeks = int(profit_gate_min_weeks)
     publish_ready_real_weekly = bool(
-        int(evidence_sources.get("real_weekly_unique_window_ends") or 0) >= publish_min_weeks
+        (_safe_int(evidence_sources.get("real_weekly_unique_window_ends")) or 0) >= publish_min_weeks
     )
     profitability_gate = _compute_profitability_gate(
         reports=formal_history_reports,
@@ -2229,7 +2254,7 @@ def generate_promotion_evidence_report(
         trader_types=list(trader_types),
     )
 
-    recommendation: dict[str, Any] = {
+    recommendation: JsonDict = {
         "status": "insufficient_data",
         "decision": "no_action",
         "reason": "",
@@ -2252,8 +2277,12 @@ def generate_promotion_evidence_report(
         # but must not be treated as sufficient for production publish decisions.
         recommendation["publish_ready_real_weekly"] = bool(publish_ready_real_weekly)
         recommendation["publish_min_weeks"] = int(publish_min_weeks)
-        recommendation["real_weekly_unique_window_ends"] = int(evidence_sources.get("real_weekly_unique_window_ends") or 0)
-        recommendation["backfill_unique_window_ends"] = int(evidence_sources.get("backfill_unique_window_ends") or 0)
+        recommendation["real_weekly_unique_window_ends"] = _safe_int(
+            evidence_sources.get("real_weekly_unique_window_ends")
+        ) or 0
+        recommendation["backfill_unique_window_ends"] = _safe_int(
+            evidence_sources.get("backfill_unique_window_ends")
+        ) or 0
         if recommendation.get("decision") == "propose_enforce_governed" and not publish_ready_real_weekly:
             recommendation["decision"] = "propose_keep_default"
             recommendation["reason"] = "insufficient_real_weekly_weeks_for_publish"
@@ -2286,23 +2315,18 @@ def generate_promotion_evidence_report(
     }
     paper_equivalent_usable = bool(paper_equivalent_gate.get("usable_for_paper_gate"))
     paper_equivalent_days = 0
-    try:
-        paper_equivalent_days = int(paper_equivalent_gate.get("portfolio_days") or 0)
-    except (TypeError, ValueError, OverflowError):
-        paper_equivalent_days = 0
+    paper_equivalent_days = _safe_int(paper_equivalent_gate.get("portfolio_days")) or 0
     paper_equivalent_coverage = paper_equivalent_gate.get("plan_coverage_ratio")
     paper_equivalent_days_ready = bool(paper_equivalent_usable and paper_equivalent_days >= int(pf_min_days))
     paper_equivalent_coverage_ready = False
+    paper_equivalent_coverage_value = _safe_float(paper_equivalent_coverage)
+    paper_equivalent_coverage_ready = bool(
+        paper_equivalent_usable
+        and paper_equivalent_coverage_value is not None
+        and float(paper_equivalent_coverage_value) >= float(pf_min_cov)
+    )
     try:
-        paper_equivalent_coverage_ready = bool(
-            paper_equivalent_usable
-            and paper_equivalent_coverage is not None
-            and float(paper_equivalent_coverage) >= float(pf_min_cov)
-        )
-    except (TypeError, ValueError, OverflowError):
-        paper_equivalent_coverage_ready = False
-    try:
-        paper_feedback_days_for_readout = int(paper_feedback_gate.get("portfolio_days") or 0)
+        paper_feedback_days_for_readout = _safe_int(paper_feedback_gate.get("portfolio_days")) or 0
     except (TypeError, ValueError, OverflowError):
         paper_feedback_days_for_readout = 0
 
@@ -2324,13 +2348,13 @@ def generate_promotion_evidence_report(
     if tail_gap_matches:
         if tail_gap_has_missing:
             blockers.append("raw_snapshot_coverage_missing_required")
-            recommendation["raw_snapshot_missing_end_day_keys"] = list(
-                required_open_day_gap_repair_gate.get("missing_required_end_day_keys") or []
+            recommendation["raw_snapshot_missing_end_day_keys"] = _list_or_empty(
+                required_open_day_gap_repair_gate.get("missing_required_end_day_keys")
             )
     elif raw_gate_status == "success":
         mrt = raw_snapshot_coverage_gate.get("missing_required_total")
         try:
-            if mrt is not None and int(mrt) > 0:
+            if mrt is not None and (_safe_int(mrt) or 0) > 0:
                 blockers.append("raw_snapshot_coverage_missing_required")
         except (TypeError, ValueError, OverflowError):
             # ignore parse errors: evidence file exists but is malformed; treat as error
@@ -2350,7 +2374,7 @@ def generate_promotion_evidence_report(
         blockers.append("paper_trading_feedback_error")
     elif p_status == "ok":
         try:
-            pdays = int(paper_feedback_gate.get("portfolio_days") or 0)
+            pdays = _safe_int(paper_feedback_gate.get("portfolio_days")) or 0
         except (TypeError, ValueError, OverflowError):
             pdays = 0
         if pdays < int(pf_min_days) and not paper_equivalent_days_ready:
@@ -2362,9 +2386,10 @@ def generate_promotion_evidence_report(
 
         cov = paper_feedback_gate.get("plan_coverage_ratio_used")
         try:
-            if cov is not None and float(cov) < float(pf_min_cov) and not paper_equivalent_coverage_ready:
+            cov_value = _safe_float(cov)
+            if cov_value is not None and float(cov_value) < float(pf_min_cov) and not paper_equivalent_coverage_ready:
                 blockers.append("paper_plan_chain_gap")
-            elif cov is not None and float(cov) < float(pf_min_cov) and paper_equivalent_coverage_ready:
+            elif cov_value is not None and float(cov_value) < float(pf_min_cov) and paper_equivalent_coverage_ready:
                 recommendation["paper_plan_chain_gap_cleared_by"] = "paper_equivalent_release_evidence"
         except (TypeError, ValueError, OverflowError):
             blockers.append("paper_trading_feedback_invalid_coverage")
@@ -2431,7 +2456,7 @@ def generate_promotion_evidence_report(
         profitability_gate=profitability_gate,
     )
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "run_id": f"promotion_evidence_{run_id or 'last'}",
         "generated_at": _utc_now_iso(),
         "inputs": {
@@ -2495,11 +2520,9 @@ def generate_promotion_evidence_report(
             "plan_input_consistency_window_end": dict(plan_input_consistency_window_end),
             "stock_selection_quality_reference": {
                 "status": str(stock_selection_quality_reference.get("status") or "missing"),
-                "snapshot_path": str(
-                    (stock_selection_quality_reference.get("snapshot") or {}).get("path") or ""
-                ),
+                "snapshot_path": str(_dict_or_empty(stock_selection_quality_reference.get("snapshot")).get("path") or ""),
                 "weekly_rollup_path": str(
-                    (stock_selection_quality_reference.get("weekly_rollup") or {}).get("path") or ""
+                    _dict_or_empty(stock_selection_quality_reference.get("weekly_rollup")).get("path") or ""
                 ),
                 "selector_repair_path": str(STOCK_SELECTOR_QUALITY_REPAIR_LAST).replace("\\", "/"),
                 "preferred_horizon": int(preferred_horizon),

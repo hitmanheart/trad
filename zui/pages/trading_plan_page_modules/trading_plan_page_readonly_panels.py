@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -663,6 +663,28 @@ def render_workflow_history_section(
     if selected is None:
         st.error("选择的计划文件不存在（索引异常）。")
         return
+
+    selected_path = Path(str(selected.get("path") or ""))
+    file_mtime = "-"
+    file_size = "-"
+    try:
+        stat = selected_path.stat()
+        file_mtime = datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+        file_size = f"{stat.st_size / 1024:.1f} KB"
+    except (OSError, TypeError, ValueError):
+        pass
+
+    st.markdown("#### 基础信息")
+    info_cols = st.columns(4)
+    with info_cols[0]:
+        st.metric("计划日期", str(selected_date))
+    with info_cols[1]:
+        st.metric("计划文件", str(selected.get("display_label") or selected.get("file_name") or "-"))
+    with info_cols[2]:
+        st.metric("文件大小", file_size)
+    with info_cols[3]:
+        st.metric("文件更新时间", file_mtime)
+    st.caption(f"路径：`{selected.get('path') or ''}`")
 
     full_plan = load_workflow_plan(selected)
     if not full_plan:

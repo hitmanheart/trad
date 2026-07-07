@@ -71,7 +71,7 @@
 
 - 推荐命令（冻结；长跑开跑前执行）
   - `docker compose run --rm -T scheduler_iofast sh -lc "python tools/trad_data_unified_snapshot_check.py --end-date <YYYY-MM-DD>"`
-  - 说明：历史上也可用 `heavy`（等价 runner）；但为了减少新窗口/新人误用 `scheduler` 跑长回测，项目约定后续统一使用 `scheduler_iofast` 这个名字。
+  - 说明：历史上也可用 `heavy`（等价 runner）；但为了减少新窗口/新人误用 `scheduler` 跑长回测，项目约定后续统一使用 `scheduler_iofast` 这个名字，不再新建或保留常驻 `trad-heavy-1`。
 
 ## 5) 用快照 runner 开跑（长跑任务入口）
 
@@ -79,7 +79,7 @@
 - 固定验收：run_receipt 里记录 `snapshot_receipt_id`，且任务产物与默认口径一致。
 
 - 说明：
-  - `scheduler_iofast` 与 `heavy` 等价（都把 `/app/trad_data/unified` 绑定到 ext4 只读快照卷）。
+  - `scheduler_iofast` 与历史 `heavy` 配置等价（都把 `/app/trad_data/unified` 绑定到 ext4 只读快照卷）；当前命令和人工操作统一使用 `scheduler_iofast`。
   - `scheduler` 服务本身跑的是 data_update_scheduler，包含数据下载/更新任务，可能需要写入 unified，不建议把它改成只读快照挂载。
 
 - 当前口径（`2026-03-17`）：旧 `AutoGen shadow refresh / A-B simulation` 已退出推荐工作流，本页不再提供对应长跑示例，避免旧研究链误回主线。

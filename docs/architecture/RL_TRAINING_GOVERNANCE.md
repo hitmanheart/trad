@@ -415,7 +415,7 @@
     - compare baseline 不是同日 current，不得写正式冠军链
 
 - 第 3 阶段：`formal_challenger`
-  - 默认入口：`tools/run_rl_periodic_scratch_challenger.py`
+  - 人工兼容入口：`tools/run_rl_periodic_scratch_challenger.py`（默认周期调度已退休）
   - 当前职责：
     - 只在已经有方向证据、且 fairness confirm 不反对时，正式挑战当前冠军
     - 允许进入统一 `model_gate / registry_write_gate`

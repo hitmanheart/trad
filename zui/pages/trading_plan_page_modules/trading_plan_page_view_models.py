@@ -91,7 +91,12 @@ def _build_view_plan_from_raw_plan(
 
     diagnostics = _dict_or_empty(raw_plan.get("diagnostics"))
     plan_metadata = _dict_or_empty(raw_plan.get("plan_metadata"))
-    generated_at = str(plan_metadata.get("generated_at") or "").strip() or "生成时间缺失"
+    generated_at = str(
+        plan_metadata.get("generated_at")
+        or raw_plan.get("generated_at")
+        or raw_plan.get("created_at")
+        or ""
+    ).strip() or "生成时间缺失"
     review_memory = _load_review_memory_snapshot(as_of_date=str(as_of_date))
     strategy_quality = _load_strategy_quality_snapshot(as_of_date=str(as_of_date))
     display_date = _resolve_next_trading_day_for_display(str(as_of_date))

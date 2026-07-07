@@ -80,6 +80,12 @@ def _as_list(value: object) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+@st.cache_data(show_spinner=False, max_entries=32)
+def _load_workflow_plan_json_cached(path: str, mtime_ns: int, size: int) -> dict[str, Any] | None:
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    return raw if isinstance(raw, dict) else None
+
+
 def _as_dict_rows(value: object) -> list[dict[str, Any]]:
     return [item for item in _as_list(value) if isinstance(item, dict)]
 
@@ -696,6 +702,31 @@ def _build_trader_weight_rows(
     return rows
 
 
+def _style_training_alert_rows(rows: list[dict[str, Any]]) -> Any:
+    df = pd.DataFrame(rows)
+    if df.empty or "训练提醒" not in df.columns:
+        return df
+
+    def _style_alert(value: object) -> str:
+        return "color: #dc2626; font-weight: 700;" if str(value or "").strip() else ""
+
+    styler = df.style
+    if hasattr(styler, "map"):
+        return styler.map(_style_alert, subset=["训练提醒"])
+    return styler.applymap(_style_alert, subset=["训练提醒"])
+
+
+def _humanize_fair25d_evidence_source(value: object) -> str:
+    key = str(value or "").strip().lower()
+    if not key:
+        return "-"
+    if "research" in key:
+        return "研究链"
+    if "production" in key or "official" in key or "formal" in key:
+        return "生产侧"
+    return _display_text_or_dash(value)
+
+
 def _extract_plan_team_gate_weights(
     *,
     team_gate: dict[str, Any],
@@ -838,6 +869,12 @@ def _build_team_gate_weight_strategy_readout(full_plan: dict[str, Any]) -> dict[
     has_latest = bool(latest_weights)
     is_stale_or_mismatch = bool(has_latest and _weights_differ(weights_raw, latest_weights))
     plan_metadata = _as_dict(full_plan.get("plan_metadata"))
+    plan_generated_at = str(
+        plan_metadata.get("generated_at")
+        or full_plan.get("generated_at")
+        or full_plan.get("created_at")
+        or ""
+    )
 
     return {
         "available": True,
@@ -850,7 +887,7 @@ def _build_team_gate_weight_strategy_readout(full_plan: dict[str, Any]) -> dict[
         "original_top": original_top,
         "rows": _build_trader_weight_rows(weights_raw),
         "plan_rows": _build_trader_weight_rows(weights_raw),
-        "plan_generated_at": str(plan_metadata.get("generated_at") or ""),
+        "plan_generated_at": plan_generated_at,
         "latest": latest_snapshot,
         "latest_rows": latest_snapshot.get("rows", []) if has_latest else [],
         "has_latest": has_latest,
@@ -1511,6 +1548,7 @@ class TradingPlanPage(ZBasePage):
         # 延迟初始化服务
         self._services_initialized = False
         self._market_env_judge: _TradingPlanMarketEnvJudge | None = None
+        self._workflow_plan_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
 
     def _init_services(self):
         """延迟初始化服务
@@ -2104,8 +2142,18 @@ class TradingPlanPage(ZBasePage):
             return None
 
         try:
-            raw = json.loads(Path(path).read_text(encoding="utf-8"))
-            return raw if isinstance(raw, dict) else None
+            plan_path = Path(path)
+            stat = plan_path.stat()
+            cache_key = (str(plan_path), int(stat.st_mtime_ns), int(stat.st_size))
+            cached = self._workflow_plan_cache.get(cache_key)
+            if cached is not None:
+                return cached
+
+            raw = _load_workflow_plan_json_cached(str(plan_path), int(stat.st_mtime_ns), int(stat.st_size))
+            if raw is None:
+                return None
+            self._workflow_plan_cache = {cache_key: raw}
+            return raw
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as e:
             logger.error("读取落盘计划失败: %s", e, exc_info=True)
             return None
@@ -2449,37 +2497,25 @@ class TradingPlanPage(ZBasePage):
         if not bool(readout.get("available")):
             return
 
-        st.markdown("##### 权重策略（计划生成时 / 最新SSOT）")
-        mode_label = str(readout.get("mode_label") or "-")
-        mode = str(readout.get("mode") or "").strip()
-        reason_label = str(readout.get("reason_label") or "-")
-        reason = str(readout.get("reason") or "").strip()
+        st.markdown("##### 当前权重策略（最新公平窗口证据）")
         plan_generated_at = str(readout.get("plan_generated_at") or "").strip()
         if bool(readout.get("regularized")):
             original_top = str(readout.get("original_top") or "").strip()
             regularized_to = str(readout.get("regularized_to") or "").strip()
             st.caption(
-                f"{mode_label}（{mode or '-'}）；原因：{reason_label}（{reason or '-'}）。"
-                f"本次已从旧权重集中状态{('（' + original_top + '）') if original_top else ''}"
+                f"这份计划里发现旧权重过度集中{('（' + original_top + '）') if original_top else ''}，"
                 f"正则化为 {regularized_to or 'equal_weight'}。"
             )
-        else:
-            st.caption(f"{mode_label}（{mode or '-'}）；原因：{reason_label}（{reason or '-'}）。")
 
         if bool(readout.get("is_stale_or_mismatch")):
             latest = _as_dict(readout.get("latest"))
             latest_generated_at = str(latest.get("generated_at") or "").strip()
-            st.warning(
-                "本计划内嵌权重与最新 SSOT 不一致。"
+            st.info(
+                "这份历史计划生成后，系统又刷新了最新的 Trader 权重证据。"
                 f"计划生成时间：{plan_generated_at or '-'}；"
-                f"最新 SSOT 更新时间：{latest_generated_at or '-'}。"
-                "这里不改变已生成订单，只提醒页面读数口径。"
+                f"最新权重更新时间：{latest_generated_at or '-'}。"
+                "已经生成的订单不会因此改变；下面优先展示最新权重，方便判断当前谁更该获得资金和席位。"
             )
-
-        plan_rows = readout.get("plan_rows") if isinstance(readout.get("plan_rows"), list) else []
-        if plan_rows:
-            st.caption("本计划生成时采用的权重")
-            st.dataframe(plan_rows, use_container_width=True, hide_index=True)
 
         latest_rows = readout.get("latest_rows") if isinstance(readout.get("latest_rows"), list) else []
         if latest_rows:
@@ -2488,20 +2524,13 @@ class TradingPlanPage(ZBasePage):
             fair25d_window_start = str(fair25d.get("window_start") or "").strip()
             fair25d_window_end = str(fair25d.get("window_end") or latest.get("window_end") or "").strip()
             fair25d_generated_at = str(fair25d.get("generated_at") or "").strip()
+            fair25d_source = _humanize_fair25d_evidence_source(latest.get("evidence_source"))
             if fair25d_window_start or fair25d_window_end or fair25d_generated_at:
                 st.caption(
                     "最新公平窗口25d："
                     f"{fair25d_window_start or '-'} 至 {fair25d_window_end or '-'}；"
-                    f"生成：{fair25d_generated_at or '-'}。"
-                )
-            low_return_traders = fair25d.get("low_return_traders")
-            if isinstance(low_return_traders, list) and low_return_traders:
-                labels = "、".join(_humanize_trader_label(item) for item in low_return_traders)
-                st.markdown(
-                    "<span style='color:#dc2626;font-weight:700;'>"
-                    f"训练提醒：{labels} 最新公平窗口25d收益低于10%，建议进入训练/诊断关注。"
-                    "</span>",
-                    unsafe_allow_html=True,
+                    f"生成：{fair25d_generated_at or '-'}；"
+                    f"来源：{fair25d_source}。"
                 )
             latest_parts = [
                 f"来源：{_display_text_or_dash(latest.get('evidence_source'))}",
@@ -2509,7 +2538,12 @@ class TradingPlanPage(ZBasePage):
                 f"更新：{_display_text_or_dash(latest.get('generated_at'))}",
             ]
             st.caption("最新 SSOT 权重（" + "；".join(latest_parts) + "）")
-            st.dataframe(latest_rows, use_container_width=True, hide_index=True)
+            st.dataframe(_style_training_alert_rows(latest_rows), use_container_width=True, hide_index=True)
+        else:
+            plan_rows = readout.get("plan_rows") if isinstance(readout.get("plan_rows"), list) else []
+            if plan_rows:
+                st.caption("本计划生成时采用的权重")
+                st.dataframe(plan_rows, use_container_width=True, hide_index=True)
 
     def _render_funding_status_section(self, full_plan: dict[str, Any]) -> None:
         title_col, note_col = st.columns(2)
@@ -2657,6 +2691,29 @@ class TradingPlanPage(ZBasePage):
         Args:
             full_plan: 包含完整信息的计划字典
         """
+        st.markdown(
+            """
+            <style>
+            .trading-plan-detail-font-tuning {
+                display: none;
+            }
+            div[data-testid="stCaptionContainer"],
+            div[data-testid="stMarkdownContainer"] p,
+            div[data-testid="stDataFrame"] div,
+            div[data-testid="stTable"] table,
+            div[data-testid="stTable"] th,
+            div[data-testid="stTable"] td {
+                font-size: 18px;
+            }
+            div[data-testid="stDataFrame"] [role="gridcell"],
+            div[data-testid="stDataFrame"] [role="columnheader"] {
+                font-size: 16px;
+            }
+            </style>
+            <div class="trading-plan-detail-font-tuning"></div>
+            """,
+            unsafe_allow_html=True,
+        )
         st.subheader("📊 交易计划详情")
 
         # 基本信息

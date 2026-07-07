@@ -342,7 +342,7 @@
     - fair25d 研究基线补洞（tue-sat 03:05）：仅轻量检查生产/研究 current-incumbents fair25d 是否落后最新完成交易日超过 3 个交易日；触发时只补 `research_current_incumbents_fair25d_<YYYYMMDD>_200kacct` 隔离研究链，不训练 RL、不覆盖正式 `trading_plan_offline_eval_last.json`
     - TradeGate 对照（每月 1 日 04:30）：`runtime_data/trade_gate_offline_compare_last.json`（+ history）
     - 晋升证据（通常由离线评估链路派生）：`runtime_data/promotion_evidence_last.json`（+ history）
-    - 周评审一键治理产物（sun 05:40）：`runtime_data/weekly_governance_review_last.json`（+ history）
+    - 周评审一键治理产物：默认 cron 已停止；仅人工/研究显式触发时刷新 `runtime_data/weekly_governance_review_last.json`（+ history）
   - paper lane（paper-only；写入前必须人工 ack；可能不存在）：
     - `runtime_data/paper_active/*`（如 trading_policy_config / trader_model_overrides / risk_management_overrides）
     - 人工触发（手工调试/回放；不属于生产每日默认）：

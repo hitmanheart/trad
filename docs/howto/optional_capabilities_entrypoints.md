@@ -297,10 +297,10 @@
       - `fair_confirm`：固定同日 baseline + 固定 selection artifact + 单一 `25d` 窗口的公平确认
       - `formal_challenger`：正式挑战当前冠军
       - 不得把 `wide_search` 的 best trial 直接误读成已经完成公平 confirm
-    - 若要真正替换当前冠军，后续必须再走正式训练 / challenger 车道，例如 `tools/run_rl_training_from_schedule.py` 或 `tools/run_rl_periodic_scratch_challenger.py`
+    - 若要真正替换当前冠军，后续必须再走正式训练 / challenger 车道，例如 `tools/run_rl_training_from_schedule.py` 或人工兼容入口 `tools/run_rl_periodic_scratch_challenger.py`
     - 已完成的 batch 目录会自动补 `algo_overrides_by_trader.json`；formal challenger 可直接用 `--algo-overrides-json` 指过去
     - 若该轮 Optuna 还搜了 holding / reward 平铺旋钮，batch 目录还会补 `research_overrides_by_trader.json`；formal challenger 继续用同一个 `--algo-overrides-json` 入口也能识别这种 richer JSON
-    - `periodic_scratch_challenger` 默认会沿用 base schedule 里的 `formal_repeat_runs`，不再强制压成 `1`；人话：若正式配方本来就要求 repeat 来看跨 seed 稳定性，challenger 不会再自己把这层证据砍掉
+    - 人工 `periodic_scratch_challenger` 兼容入口会沿用 base schedule 里的 `formal_repeat_runs`，不再强制压成 `1`；人话：若正式配方本来就要求 repeat 来看跨 seed 稳定性，challenger 不会再自己把这层证据砍掉。该入口不代表默认 cron 仍会周期启动。
     - 若手头只有 batch `summary.json`，也可以直接走：`python tools/run_rl_periodic_scratch_challenger.py --optuna-batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json --dry-run`
     - `--compare-baseline-run-id-by-trader` 仍默认禁用；当前只允许一个受控例外：显式 baseline run 已完成、manifest 明确标记 `request_purpose=*_same_day_current_formal_baseline_evidence`，且 `as_of_date` 与本轮 challenger 同日
     - formal challenger 真正跑完后，建议先读：`python tools/show_rl_training_batch_summary.py`

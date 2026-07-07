@@ -152,7 +152,12 @@ def _read_plan_generated_at_for_status(path: Path) -> str:
     if not isinstance(payload, dict):
         return "生成时间缺失"
     plan_metadata = _dict_or_empty(payload.get("plan_metadata"))
-    generated_at = str(plan_metadata.get("generated_at") or "").strip()
+    generated_at = str(
+        plan_metadata.get("generated_at")
+        or payload.get("generated_at")
+        or payload.get("created_at")
+        or ""
+    ).strip()
     return generated_at or "生成时间缺失"
 
 
@@ -921,7 +926,12 @@ def _build_same_day_plan_file_row(
         ),
         "file_name": str(file_name),
         "path": str(path.as_posix()),
-        "generated_at": str(plan_metadata.get("generated_at") or "生成时间缺失"),
+        "generated_at": str(
+            plan_metadata.get("generated_at")
+            or raw_plan.get("generated_at")
+            or raw_plan.get("created_at")
+            or "生成时间缺失"
+        ),
         "signal_count": int(len(signals)),
         "positive_signal_count": int(positive_signal_count),
         "order_count": int(len(orders)),

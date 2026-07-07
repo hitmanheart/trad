@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -75,14 +75,18 @@ PAPER_OUT_LAST = RUNTIME_DIR / "paper_trading_last.json"
 PAPER_OUT_HIST_DIR = RUNTIME_DIR / "paper_trading_history"
 ACCOUNTING_DIR = RUNTIME_DIR / "accounting"
 ACCOUNT_EPOCH_PATH = ACCOUNTING_DIR / "account_epoch.json"
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
-    return list(value) if isinstance(value, list) else []
+def _list_or_empty(value: object) -> list[object]:
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return list(value)
+    return []
 
 
 def _float_or_none(value: object) -> float | None:
@@ -125,19 +129,19 @@ def _run_backtest_via_unified(
     raise TypeError("UnifiedTrainingEvaluator must return EvaluationResponse or EvaluationResult")
 
 
-def _extract_engine_facts(v: object) -> dict[str, Any]:
+def _extract_engine_facts(v: object) -> JsonDict:
     meta = getattr(v, "metadata", None)
-    if not isinstance(meta, dict) or not meta:
+    if not isinstance(meta, Mapping) or not meta:
         return {}
     ef = meta.get("engine_facts")
-    return ef if isinstance(ef, dict) else {}
+    return dict(ef) if isinstance(ef, Mapping) else {}
 
 
 def _build_rolling_20d_profitability_from_daily_returns(
     *,
     daily_returns: object,
     rolling_window_days: int = 20,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Build facts-only rolling 20d profitability payload from offline-eval daily returns.
 
     Notes:
@@ -221,7 +225,7 @@ def _try_parse_iso_date(value: object) -> date | None:
         return None
 
 
-def _load_account_epoch(*, runtime_root: Path | None = None) -> dict[str, Any]:
+def _load_account_epoch(*, runtime_root: Path | None = None) -> JsonDict:
     """Load paper-trading account epoch (reset marker) from local SSOT.
 
     Schema (schema_version=1):
@@ -232,7 +236,7 @@ def _load_account_epoch(*, runtime_root: Path | None = None) -> dict[str, Any]:
       "initial_capital": 200000.0
     }
     """
-    out: dict[str, Any] = {"schema_version": 1}
+    out: JsonDict = {"schema_version": 1}
     p = (runtime_root / "accounting" / "account_epoch.json") if isinstance(runtime_root, Path) else ACCOUNT_EPOCH_PATH
     raw = _try_read_json_dict(p)
     if not isinstance(raw, dict):
@@ -241,7 +245,7 @@ def _load_account_epoch(*, runtime_root: Path | None = None) -> dict[str, Any]:
     return out
 
 
-def _resolve_epoch_reset_day(epoch: dict[str, Any] | None) -> str | None:
+def _resolve_epoch_reset_day(epoch: Mapping[str, object] | None) -> str | None:
     e = epoch or {}
     reset_at = e.get("reset_at")
     if reset_at is None:
@@ -292,7 +296,7 @@ def _load_cash_events_by_date(
             if day < sd or day > ed:
                 continue
             payload = _dict_or_empty(ev.get("payload"))
-            amt = float(payload.get("amount") or 0.0)
+            amt = _float_or_none(payload.get("amount")) or 0.0
             if amt <= 0.0:
                 continue
             key = day.isoformat()
@@ -537,7 +541,7 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -746,7 +750,7 @@ def _held_add_experiment_plan_path_for(*, plan_root: Path, as_of: date, trader_t
     return dirname / f"trading_plan_held_add_experiment_{trader_type}.json"
 
 
-def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _try_read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -754,7 +758,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         if not raw:
             return None
         obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
+        return dict(obj) if isinstance(obj, Mapping) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
@@ -1022,7 +1026,7 @@ def _resolve_cost_model_for_report(
     return ssot
 
 
-def _build_execution_snapshot(*, commission: float, slippage: float) -> dict[str, Any]:
+def _build_execution_snapshot(*, commission: float, slippage: float) -> JsonDict:
     """Build a facts-only snapshot of execution semantics for replayability.
 
     Notes:
@@ -1058,14 +1062,11 @@ def _build_execution_snapshot(*, commission: float, slippage: float) -> dict[str
     }
 
 
-def _signals_summary_for_day(signals: list[dict[str, Any]]) -> dict[str, Any]:
+def _signals_summary_for_day(signals: Sequence[Mapping[str, object]]) -> JsonDict:
     """Summarize signal concentration for a single day (facts-only)."""
     weights: list[float] = []
     for row in signals or []:
-        try:
-            w = float(row.get("target_position") or 0.0)
-        except (AttributeError, TypeError, ValueError):
-            w = 0.0
+        w = _float_or_none(row.get("target_position")) or 0.0
         if w > 0.0:
             weights.append(w)
     weights.sort(reverse=True)
@@ -1076,14 +1077,14 @@ def _signals_summary_for_day(signals: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _signals_summary_for_window(signals_by_date: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+def _signals_summary_for_window(signals_by_date: Mapping[str, Sequence[Mapping[str, object]]]) -> JsonDict:
     """Summarize planned exposure & concentration across a window (facts-only).
 
     This intentionally stays "plan-derived" (not execution-derived) so it can explain
     profitability gate outcomes like "candidate under-invests vs equal-weight".
     """
 
-    if not isinstance(signals_by_date, dict) or not signals_by_date:
+    if not isinstance(signals_by_date, Mapping) or not signals_by_date:
         return {
             "days_total": 0,
             "days_with_any_signal": 0,
@@ -1105,14 +1106,11 @@ def _signals_summary_for_window(signals_by_date: dict[str, list[dict[str, Any]]]
     for d in days:
         sigs = signals_by_date.get(d)
         weights: list[float] = []
-        if isinstance(sigs, list):
+        if isinstance(sigs, Sequence) and not isinstance(sigs, (str, bytes, bytearray)):
             for row in sigs:
-                if not isinstance(row, dict):
+                if not isinstance(row, Mapping):
                     continue
-                try:
-                    w = float(row.get("target_position") or 0.0)
-                except (TypeError, ValueError):
-                    w = 0.0
+                w = _float_or_none(row.get("target_position")) or 0.0
                 if w > 0.0:
                     weights.append(w)
         weights.sort(reverse=True)
@@ -1173,26 +1171,26 @@ def _extract_execution_diagnostics(
     return _impl(result=result, signals_by_date=signals_by_date, window_end=window_end)
 
 
-def _extract_signals_list(plan_payload: dict[str, Any]) -> list[dict[str, Any]]:
+def _extract_signals_list(plan_payload: Mapping[str, object]) -> JsonRows:
     raw = plan_payload.get("signals")
     if isinstance(raw, list):
-        out: list[dict[str, Any]] = []
+        out: JsonRows = []
         for item in raw:
-            if isinstance(item, dict):
+            if isinstance(item, Mapping):
                 out.append(dict(item))
         return out
     return []
 
 
-def _extract_orders_list(plan_payload: dict[str, Any]) -> list[dict[str, Any]]:
+def _extract_orders_list(plan_payload: Mapping[str, object]) -> JsonRows:
     plan = plan_payload.get("trading_plan")
-    if not isinstance(plan, dict):
+    if not isinstance(plan, Mapping):
         return []
     raw = plan.get("orders")
     if isinstance(raw, list):
-        out: list[dict[str, Any]] = []
+        out: JsonRows = []
         for item in raw:
-            if isinstance(item, dict):
+            if isinstance(item, Mapping):
                 out.append(dict(item))
         return out
     return []
@@ -1715,8 +1713,8 @@ def _append_paper_trade_fills_to_account_ledger(
                     str(ev.get("event_time") or ""),
                     str(event_payload.get("symbol") or ""),
                     str(event_payload.get("side") or ""),
-                    f"{float(event_payload.get('quantity') or 0.0):.8f}",
-                    f"{float(event_payload.get('price') or 0.0):.8f}",
+                    f"{float(_float_or_none(event_payload.get('quantity')) or 0.0):.8f}",
+                    f"{float(_float_or_none(event_payload.get('price')) or 0.0):.8f}",
                     str(event_payload.get("owner_trader") or ""),
                     str(event_payload.get("seat_id") or ""),
                 ]
@@ -1725,12 +1723,9 @@ def _append_paper_trade_fills_to_account_ledger(
         if seat_cash_guard_enabled:
             side = str(event_payload.get("side") or "").strip().lower()
             seat_id = str(event_payload.get("seat_id") or event_payload.get("owner_trader") or "").strip()
-            try:
-                quantity = float(event_payload.get("quantity") or 0.0)
-                price = float(event_payload.get("price") or 0.0)
-                fees_total = float(event_payload.get("fees_total") or 0.0)
-            except (TypeError, ValueError):
-                continue
+            quantity = _float_or_none(event_payload.get("quantity")) or 0.0
+            price = _float_or_none(event_payload.get("price")) or 0.0
+            fees_total = _float_or_none(event_payload.get("fees_total")) or 0.0
             if not seat_id or side not in {"buy", "sell"} or quantity <= 0.0 or price <= 0.0:
                 continue
             gross = float(quantity) * float(price)

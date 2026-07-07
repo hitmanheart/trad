@@ -3734,6 +3734,204 @@
 - 未治理项及原因
   - 本文件剩余动态类型主要集中在 SSOT 样本扫描主循环、feature row、stats 累积与多版本特征构造函数；这些直接影响训练样本形状，后续应继续按更小的 payload/helper 专项推进，不为计数直接重写主循环。
 
+### `trading_plan_generation_shared.py` training evidence summary 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变正式交易计划生成、仓位、订单、风控、governance 或 artifact 路径语义的前提下，收窄训练证据摘要 helper 的类型边界。
+- 治理内容
+  - no-write 复查确认本批只覆盖 `summarize_bucket_action_usage()`、`summarize_bucket_contract()`、`summarize_action_space_identity()`、`summarize_registry_write_gate()`、`summarize_risk_response_diagnostics()`、`summarize_buy_execution_diagnostics()`、`summarize_cash_reserve_diagnostics()`、`summarize_sell_execution_diagnostics()` 等 facts-only summary helper。
+  - 新增本文件局部 `JsonDict`，将只读输入从 `dict[str, Any]` 收窄为 `Mapping[str, object]`，将 summary 返回收窄为 `JsonDict`。
+  - 将 `dict_or_empty()` / `list_or_empty()` 的返回类型收窄为 `JsonDict` / `list[object]`，保持原来对真实 `dict` / `list` 的返回行为。
+  - 对受影响的 `int()` / `float()` 读取点改用已有 `safe_int()` / `try_float_or_none()`，保留坏值回退行为。
+- 验证结果
+  - Docker/app：`trading_plan_generation_shared.py`、`trading_plan_generation_service_trader_signals_snapshot.py` 与 summary 测试 targeted `ruff` 通过。
+  - Docker/app：`trading_plan_generation_shared.py`、`trading_plan_generation_service_trader_signals_snapshot.py` targeted `mypy` 通过。
+  - Docker/app：D1 observation summary、registry stale baseline、registry missing baseline targeted `pytest` 通过。
+- 影响面确认
+  - 不改变 action-space、bucket、registry gate、risk response、buy/cash/sell execution 摘要字段名和取值口径。
+  - 不改变正式计划生成、正式 scheduler 消费、订单、仓位、资金、模型 latest/history/manifest、训练 reward/observation/action。
+- 当前效果
+  - `trading_plan_generation_shared.py` 显式 `dict[str, Any]` 当前复查计数：91。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2535。
+- 未治理项及原因
+  - 本文件剩余动态类型集中在正式计划 artifact、plan metadata、account recovery evidence、sector reentry evidence、governed/full plan payload 等更靠近正式交易计划主链的区域；后续仍应优先选只读 evidence/payload helper 小专项，避免为计数重写正式计划主链。
+
+### `trading_plan_generation_shared.py` reentry/governance evidence 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 reentry governance 判断阈值、账户恢复证据、板块再入场证据、市场恢复证据或 governed plan cap factor 语义的前提下，继续收窄正式计划共享层的只读 evidence helper 类型边界。
+- 治理内容
+  - no-write 复查确认本批覆盖 `snapshot_positions_symbol_count()`、`extract_cost_price_by_symbol_from_account_config()`、`load_recent_account_recovery_evidence()`、`load_sector_reentry_evidence_from_snapshot()`、`evaluate_market_recovery_evidence()`、`resolve_governance_cap_factor()`、`should_build_governed_plan_artifact()`。
+  - 将只读输入从 `dict[str, Any]` 收窄为 `Mapping[str, object]`，将 evidence payload 返回收窄为 `JsonDict`。
+  - 对 `positions_symbol_count`、`trailing_flat_days`、`selection_count`、`cap_factor` 等读取点使用显式安全转换；保留旧语义中数字 `0` cap factor 回退为 `1.0`、字符串 `"0"` 可解析为 `0.0` 的兼容行为。
+- 验证结果
+  - Docker/app：`trading_plan_generation_shared.py` targeted `ruff` 通过。
+  - Docker/app：`trading_plan_generation_shared.py` targeted `mypy` 通过。
+  - Docker/app：account recovery、sector reentry、market recovery、numeric helpers、governance cap factor targeted `pytest` 通过，5 passed。
+- 影响面确认
+  - 不改变 account snapshot history 读取路径、不改变 reentry evidence tier/reason 阈值、不改变 market behavior gate 接入、不改变 governed plan artifact 判断。
+  - 不改变正式计划生成、正式 scheduler 消费、订单、仓位、资金、模型 latest/history/manifest、训练 reward/observation/action。
+- 当前效果
+  - `trading_plan_generation_shared.py` 显式 `dict[str, Any]` 当前复查计数：78。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2522。
+- 未治理项及原因
+  - 本文件剩余动态类型主要集中在 plan metadata/full plan artifact 构造、write output、stock selector/rl metadata 读取、signals/plan summary 等正式计划 payload 区域；后续仍应按 artifact/readout/helper 小专项推进，避免直接重写正式计划主链。
+
+### `trading_plan_generation_shared.py` plan shell/readout helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变正式计划生成算法、订单裁决、仓位、资金、artifact 写盘路径或 scheduler 消费语义的前提下，收窄计划外壳与只读 readout/helper 的类型边界。
+- 治理内容
+  - no-write 复查确认本批只覆盖 `build_trading_plan_result()`、`build_success_trading_plan_result()`、`describe_workflow_plan_file()`、`try_read_json_dict()`、`try_load_json()`、`find_stock_selector_registry_entry()`、`load_stock_selection_plan_metadata()`、`build_signals_summary()`、`build_plan_summary()`、`extract_stock_selection_snapshot_path()`、`extract_excluded_symbols_from_plan_inputs_payload()`、`attach_snapshot_universe_exclusions_to_plan_diagnostics()` 等外壳/readout/helper。
+  - 将只读输入从 `dict[str, Any]` 收窄为 `Mapping[str, object]` / `Sequence[Mapping[str, object]]`，将 JSON-like 返回值收窄为 `JsonDict`。
+  - 对订单金额、signal target position 等动态数值读取改用已有 `safe_float()`，保留坏值回退为 0 的原行为。
+  - 保留 `attach_contract_validation()` 等原地写入正式 plan artifact 的可变边界不动，避免为计数触碰正式 artifact 主链。
+- 验证结果
+  - Docker/app：`trading_plan_generation_shared.py` targeted `ruff` 通过。
+  - Docker/app：`trading_plan_generation_shared.py` targeted `mypy` 通过。
+  - Docker/app：plan file semantics、universe exclusions attach、plan shell/facade targeted `pytest` 通过，20 passed。
+- 影响面确认
+  - 不改变 workflow plan file role/sort/display 口径、不改变空/坏 JSON 读取回退、不改变 stock selector registry entry 匹配、不改变 signals/plan summary 字段、不改变 excluded symbols 解析和 universe exclusions attach 的不覆盖语义。
+  - 不改变正式计划生成、正式 scheduler 消费、订单、仓位、资金、模型 latest/history/manifest、训练 reward/observation/action。
+- 当前效果
+  - `trading_plan_generation_shared.py` 显式 `dict[str, Any]` 当前复查计数：60。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2504。
+- 未治理项及原因
+  - 本文件剩余动态类型主要集中在 `build_plan_metadata()`、`load_plan_artifact_metadata()`、`build_official_full_plan()`、`build_governed_full_plan()`、`write_plan_json()`、`attach_contract_validation()`、RL runtime metadata 和 snapshot filtering 等更贴近正式 plan artifact 构造/写入/校验的区域；后续仍应按独立 artifact/payload/helper 专项治理，不为数字直接重写正式主链。
+
+### `rl_training_runtime_eval.py` eval readout payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 eval episode 运行、env reset/step、model predict、reward、observation、action、promotion/registry gate 或模型产物写入语义的前提下，收窄 RL eval 只读汇总 payload 的类型边界。
+- 治理内容
+  - no-write 复查确认本批只覆盖 `_mean_eval_metric()`、`_quantile_eval_metric()`、`_build_rolling_20d_profitability_after_fee_payload()`、`_normalize_rolling_20d_profitability_after_fee_summary()`、`_build_position_holding_days_payload()`、`_estimate_executed_trade_fees_rate_only()`、`_estimate_executed_trade_fees_reward()`、`_extract_eval_info_symbols_and_trades()`、`_extract_eval_info_trades_and_update_symbols()`、`_record_eval_episode_completion()`、`_build_eval_action_rate_summary()`、`_build_eval_symbol_maps()`、`_build_eval_summary_payload()`、`_build_empty_eval_risk_response_diagnostics()`、`_build_empty_eval_result_payload()` 等 facts-only/readout helper。
+  - 新增本文件局部 `JsonDict` / `JsonRows`，将 eval metrics、trade rows、info payload、action count、symbol map 输入从 `list[dict[str, Any]]` / `dict[str, Any]` 收窄为 `Sequence[Mapping[str, object]]` / `Mapping[str, object]`，将 JSON-like 返回值收窄为 `JsonDict` / `JsonRows`。
+  - 对均值/分位数读取复用 `_float_or_none()`，对 `errors` / `notes` 增加 `_list_or_empty()`，保留坏值跳过和空列表回退语义。
+  - 保留 trade fee、step diagnostics、action usage、runtime timing metadata 等更靠近训练运行状态或原地写入的动态边界不动，避免为计数触碰训练主链。
+- 验证结果
+  - Docker/app：`rl_training_runtime_eval.py` targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_eval.py` targeted `mypy` 通过。
+  - Docker/app：eval compare summary、rolling 20d payload、rolling summary normalize targeted `pytest` 通过，5 passed。
+  - `git diff --check` 通过。
+- 影响面确认
+  - 不改变 rolling 20d 计算窗口、daily profitability path 读取、profitability-after-fee fallback、turnover cost fallback、holding-days 分位数、fee estimate 费率假设、trade/info 提取、action-rate summary、symbol-map fallback、空 eval result 字段或风险响应空 payload 字段。
+  - 不改变模型 latest/history/manifest 指针、不改训练 reward/observation/action、不改 env 执行、不改正式 scheduler/交易消费者、不改订单、仓位、资金。
+- 当前效果
+  - `rl_training_runtime_eval.py` 显式 `dict[str, Any]` 当前复查计数：83。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2481。
+- 未治理项及原因
+  - 本文件剩余动态类型主要集中在 fee diagnostics、trade diagnostics、action usage、step info diagnostics、eval result context、cost diagnostics 与最终 summary 组装；这些区域更靠近训练运行过程和诊断状态累计，后续应继续按独立专项治理，先补或复用 targeted tests，不为计数直接重写 eval 主链。
+
+### `trading_plan_offline_evaluation_service.py` JSON/readout helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变离线评估执行、撮合模拟、portfolio/trade history 主循环、正式交易计划语义或 scheduler 消费语义的前提下，收窄 offline eval JSON 壳层与只读 readout/helper 的类型边界。
+- 治理内容
+  - no-write 复查确认本批只覆盖 `_dict_or_empty()`、`_list_or_empty()`、`_extract_engine_facts()`、`_build_rolling_20d_profitability_from_daily_returns()`、`_load_account_epoch()`、`_resolve_epoch_reset_day()`、`_safe_write_json()`、`_try_read_json_dict()`、`_build_execution_snapshot()`、`_signals_summary_for_day()`、`_signals_summary_for_window()`、`_extract_signals_list()`、`_extract_orders_list()` 等 JSON/readout/helper。
+  - 新增本文件局部 `JsonDict` / `JsonRows`，将只读输入从 `dict[str, Any]` / `list[dict[str, Any]]` 收窄为 `Mapping[str, object]` / `Sequence[Mapping[str, object]]`，将 JSON-like 返回值收窄为 `JsonDict` / `JsonRows`。
+  - 对 cash event、seat cash guard、signal target position 等动态数值读取复用 `_float_or_none()`，保留坏值回退为 0 或跳过的原行为。
+  - 保留离线评估执行循环、订单/交易/组合历史构造、execution meta、policy tuning、ledger 写入等更靠近业务执行状态的动态边界不动，避免为计数触碰主链。
+- 验证结果
+  - Docker/app：`trading_plan_offline_evaluation_service.py` targeted `ruff` 通过。
+  - Docker/app：`trading_plan_offline_evaluation_service.py` targeted `mypy` 通过。
+  - Docker/app：offline evaluation pandera 与 offline evaluation service targeted `pytest` 通过，18 passed。
+  - `git diff --check` 通过。
+- 影响面确认
+  - 不改变 rolling 20d profitability 计算、account epoch 读取字段、JSON 读写路径、execution snapshot 字段、signal concentration summary、signals/orders 提取字段或 cash event/seat cash guard 的数值语义。
+  - 不改变正式计划生成、正式 scheduler 消费、订单、仓位、资金、模型 latest/history/manifest、训练 reward/observation/action。
+- 当前效果
+  - `trading_plan_offline_evaluation_service.py` 显式 `dict[str, Any]` 当前复查计数：78。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2466。
+- 未治理项及原因
+  - 本文件剩余动态类型主要集中在窗口计划诊断、plan payload 解析、execution owner snapshots、portfolio/trade/order history、ledger append、policy tuning 和离线评估主结果组装；这些区域更靠近回放评估业务状态，后续应继续按独立 helper/report 专项推进，不为数字直接重写离线评估主链。
+
+### `promotion_evidence_service.py` JSON/gate helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变晋升/切换建议、paper feedback gate、raw snapshot coverage gate、execution sanity、profitability gate 或正式交易行为的前提下，收窄 promotion evidence 的 JSON 壳层、前置 gate helper 和只读统计 helper 类型边界。
+- 治理内容
+  - no-write 复查确认本批只覆盖 `_safe_write_json()`、`_try_read_json_dict()`、`_dict_or_empty()`、`_list_or_empty()`、`_batch_request_purposes()`、`_formal_batch_priority()`、`_read_raw_snapshot_coverage_gate()`、`_read_required_open_day_gap_repair_gate()`、`_read_paper_trading_feedback_gate()`、`_sorted_top_counts()`、`_aggregate_rejection_reason_categories()` 及少量调用点。
+  - 将 JSON-like helper 从显式 `dict[str, Any]` 收窄为 `Mapping[str, object]` / `JsonDict` / `JsonRows`，并对拒单原因计数增加 `_int_counts_from_mapping()`，先把动态 JSON 计数转换成 `dict[str, int]` 再统计。
+  - 将 profitability gate 的 `weeks` 动态 payload 先过滤成 `JsonRows`，并用 `_safe_float()` / `_safe_int()` 读取尾部均值、交易次数和 paper/raw gate 数值，保留坏值跳过或回退语义。
+  - 保留主报告 payload、history reports、recommendation、weekly evidence sources 等更大范围动态 JSON 组装边界不动，避免为了计数重写晋升证据主报告。
+- 验证结果
+  - Docker/app：`promotion_evidence_service.py` targeted `ruff` 通过。
+  - Docker/app：`promotion_evidence_service.py` targeted `mypy` 通过。
+  - Docker/app：promotion evidence service targeted `pytest` 通过，35 passed。
+- 影响面确认
+  - 不改变 promotion evidence latest/history 写盘路径、不改变 blocker/recommendation 字段、不改变拒单原因分类、不改变 paper feedback / raw snapshot / required open day gap 读取口径、不改变 profitability gate 阈值或 advisory 语义。
+  - 不改变正式计划生成、正式 scheduler 消费、订单、仓位、资金、模型 latest/history/manifest、训练 reward/observation/action。
+- 当前效果
+  - `promotion_evidence_service.py` 显式 `dict[str, Any]` 当前复查计数：79。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2455。
+- 未治理项及原因
+  - 本文件剩余动态类型主要集中在主报告 payload、history report 聚合、recommendation、weekly evidence sources、trader evidence window 和大块结果组装；这些区域字段多、消费者明确，后续应继续按 readout/helper 小专项治理，不建议一次性大改晋升证据主报告。
+
+### `promotion_evidence_service.py` offline-eval report/readout helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 promotion evidence 晋升/切换建议、offline-eval 结果读取、execution sanity 判断、held-add 多窗口摘要或 profitability gate 业务语义的前提下，继续收窄历史报告与只读 readout helper 的类型边界。
+- 治理内容
+  - no-write 复查确认本批只覆盖 `_pick_metrics()`、`_extract_metrics()`、`_extract_eq_metrics()`、`_extract_execution_diagnostics()`、`_compute_execution_sanity()`、`_select_latest_reports_by_window_end()`、`_summarize_held_add_compare_windows()`、`_compute_execution_sanity_calibration()` 等 offline-eval report/readout helper。
+  - 将 results/report 输入从 `dict[str, Any]` / `list[dict[str, Any]]` 收窄为 `Mapping[str, object]` / `Sequence[Mapping[str, object]]`，将 helper 返回收窄为 `JsonDict` / `JsonRows`。
+  - 对历史报告去重、held-add 多窗口摘要、execution sanity calibration 统一先把 report 行复制成 JSON-like dict，再继续沿用原排序、字段读取和统计逻辑。
+  - 保留主报告输出、trader gate 组装、recommendation、weekly evidence sources 和最终 write payload 等大块动态边界不动，避免为了计数重写晋升证据主报告。
+- 验证结果
+  - Docker/app：`promotion_evidence_service.py` targeted `ruff` 通过。
+  - Docker/app：`promotion_evidence_service.py` targeted `mypy` 通过。
+  - Docker/app：promotion evidence service targeted `pytest` 通过，35 passed。
+- 影响面确认
+  - 不改变 metrics 选择顺序、不改变 latest window 去重规则、不改变 held-add 多窗口 ready/positive 计数、不改变 execution sanity status/reason 阈值、不改变拒单原因聚合、不改变 profitability gate 输出字段。
+  - 不改变正式计划生成、正式 scheduler 消费、订单、仓位、资金、模型 latest/history/manifest、训练 reward/observation/action。
+- 当前效果
+  - `promotion_evidence_service.py` 显式 `dict[str, Any]` 当前复查计数：59。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2435。
+- 未治理项及原因
+  - 本文件剩余动态类型主要集中在 stock-selection quality reference、trader gate 输出、main report/final recommendation、history reports 与最终 payload 组装；后续仍可继续按“一个 helper 群一批”的方式推进，不建议跨到正式计划/训练主链做大范围重写。
+
+### `promotion_evidence_service.py` stock-selection/RL gate readout 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 promotion evidence 晋升/切换建议、stock-selection quality 参考读法、paper-equivalent release gate、RL registry gate 或正式交易行为的前提下，继续收窄只读证据 helper 的类型边界。
+- 治理内容
+  - no-write 复查确认本批只覆盖 `_read_paper_equivalent_release_evidence_gate()`、`_load_optional_json_dict()`、`_build_stock_selection_quality_reference()`、`_extract_stock_selection_window_summary()`、`_weighted_metric_from_map()`、`_build_stock_selection_adopt_priority_reference()`、`_build_registry_write_gate_summary_line()`、`_read_rl_registry_gate_facts()` 等 readout/helper。
+  - 将 JSON 读取、stock-selection quality reference、加权指标、RL registry gate facts 的入参/返回从 `dict[str, Any]` 收窄为 `Mapping[str, object]` / `Sequence[str]` / `JsonDict` / `JsonRows`。
+  - 对 weighted top10 排序、paper-equivalent days/coverage 和 stock-selection path 展示使用 `_safe_float()` / `_safe_int()` / `_dict_or_empty()` 显式收窄，保留坏值回退语义。
+  - 保留 trader gate 输出、main report/final recommendation、history reports 和最终 payload 组装不动，避免为了计数重写晋升证据主报告。
+- 验证结果
+  - Docker/app：`promotion_evidence_service.py` targeted `ruff` 通过。
+  - Docker/app：`promotion_evidence_service.py` targeted `mypy` 通过。
+  - Docker/app：promotion evidence service targeted `pytest` 通过，35 passed。
+- 影响面确认
+  - 不改变 stock-selection quality 读取路径、不改变 preferred horizon 选择、不改变 adopt priority 排序语义、不改变 paper-equivalent gate 放行条件、不改变 RL registry gate 日期/stale/allowed/blocked 读法。
+  - 不改变正式计划生成、正式 scheduler 消费、订单、仓位、资金、模型 latest/history/manifest、训练 reward/observation/action。
+- 当前效果
+  - `promotion_evidence_service.py` 显式 `dict[str, Any]` 当前复查计数：44。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2420。
+- 未治理项及原因
+  - 本文件剩余动态类型主要集中在 trader held-add gate facade、weekly evidence source/profitability gate、main report/final recommendation 与最终 payload 组装；仍可继续按小专项治理，但不建议一次性改动最终主报告结构。
+
+### `promotion_evidence_service.py` held-add gate facade 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 explorer/trend/opportunistic held-add gate 的分支判断、风险阈值、样本门槛、project compare 或输出字段的前提下，收窄 held-add gate facade/readout 的类型边界。
+- 治理内容
+  - no-write 复查确认本批只覆盖 `_build_trader_held_add_gate()`、`_build_explorer_held_add_gate()`、`_build_trend_held_add_gate()`、`_build_opportunistic_held_add_gate()` 这组 facts-only gate facade。
+  - 将 results、weekly evidence sources、recommendation、execution sanity、trader evidence、history reports 的入参从 `dict[str, Any]` / `list[dict[str, Any]]` 收窄为 `Mapping[str, object]` / `Sequence[Mapping[str, object]]`，返回值收窄为 `JsonDict`。
+  - 对 weekly evidence 计数字段使用 `_safe_int()` 显式收窄，保留坏值按 0 处理的原行为。
+- 验证结果
+  - Docker/app：`promotion_evidence_service.py` targeted `ruff` 通过。
+  - Docker/app：`promotion_evidence_service.py` targeted `mypy` 通过。
+  - Docker/app：promotion evidence service targeted `pytest` 通过，35 passed。
+- 影响面确认
+  - 不改变 held-add gate 的 `defer` / `fail` / `pass` 分支、不改变 risk/business compare 判断、不改变 sample gate、不改变输出字段或下游 UI/readout 消费。
+  - 不改变正式计划生成、正式 scheduler 消费、订单、仓位、资金、模型 latest/history/manifest、训练 reward/observation/action。
+- 当前效果
+  - `promotion_evidence_service.py` 显式 `dict[str, Any]` 当前复查计数：16。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2392。
+- 未治理项及原因
+  - 本文件剩余动态类型主要集中在 `_iter_offline_eval_history_reports()`、`_evidence_mode_of_offline_eval_report()`、`_summarize_weekly_evidence_sources()`、`_compute_profitability_gate()` 以及 `generate_promotion_evidence_report()` 最终 report payload；前四者可继续小批治理，最终主报告 payload 不建议一次性重写。
+
 ## 历史归档索引
 
 - 完整快照：`docs/tech_debt/archive/tech_debt_governance_full_2026_06_21.md`

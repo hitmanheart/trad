@@ -123,10 +123,12 @@ services:
     runtime: nvidia
 
 
-  # 重任务 runner（可选）：用于 shadow/A-B/周更回测等长跑，读取 `冻结的数据快照卷`，避免 9p I/O 拖慢与输入漂移。
+  # 历史兼容 runner（可选）：新长跑统一使用 scheduler_iofast；保留本服务只为复现旧 heavy 名称。
+  # 旧用途是 shadow/A-B/周更回测等长跑，读取 `冻结的数据快照卷`，避免 9p I/O 拖慢与输入漂移。
   # 重要：只覆盖 /app/trad_data/unified（数据目录），不覆盖 /app/trad_data（Python 包目录），避免隐藏代码导致 import 漂移。
   heavy:
-    # 默认不启用（人话：避免 `docker compose up -d` 时多起容器）；需要时显式：`docker compose --profile tools up -d heavy`
+    # 默认不启用；不要新建/保留常驻 trad-heavy-1，日常请用 `docker compose exec -T scheduler_iofast ...`。
+    # 仅需复现旧命令时才显式：`docker compose --profile tools up -d heavy`
     profiles: ["tools"]
     # 复用现有镜像，避免每次 docker compose run 触发一次 `巨大的 build context 传输`。
     image: trad-scheduler:latest

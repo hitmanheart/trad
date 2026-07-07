@@ -128,7 +128,7 @@
   - research-only 样本不得覆盖正式 latest/history/manifest，不得写官方账本，不得绕过 `promotion_evidence / profit_path_diagnostics / ready_for_governed_enforce`。
   - 历史证据只能回答"能力是否有证据、是否可继续研发、是否可以进入候选评审"；是否真钱接线仍看对应发布级门禁。
 - posterior / Bayes-Kelly 补样本附加纪律
-  - `position_sizing_posterior` 的 governed 窗口轴仍按 `window_end` 去重，但同一窗口内必须按 `trader__horizon` 选择正式样本；同一窗口新增 replay history 不得挤掉既有 reset archive 或 official 厚样本。补样本前必须先 dry-run 或 `write=False` 核对：目标 trader/horizon 是否真的能提取 `candidate.total_return - equal_weight.total_return` edge、会不会降低现有 `n`、会不会改变 `ready_for_governed_enforce` 的原因。
+  - `position_sizing_posterior` 当前只作为显式研究/人工复核证据，不是 fair25d Team Gate 默认权重链前置。其 governed 窗口轴仍按 `window_end` 去重，但同一窗口内必须按 `trader__horizon` 选择正式样本；同一窗口新增 replay history 不得挤掉既有 reset archive 或 official 厚样本。若人工显式研究继续使用 v1 `candidate.total_return - equal_weight.total_return` edge，必须先显式生成 equal_weight 诊断产物；补样本前必须 dry-run 或 `write=False` 核对：目标 trader/horizon 是否真的能提取 edge、会不会降低现有 `n`、会不会改变 `ready_for_governed_enforce` 的原因。
   - 若 `reports/trader_plans` 或 reset archive 重算只能生成更薄样本，或只能补 `stable__5` 但不能补 `default__5/20/60`，不得写入 `runtime_data/trading_plan_offline_eval_history`；只能记录为"历史 official-like 数据暂不足以解除 posterior enforce 冻结"。
   - 人话：补 posterior 证据不是"多跑几条 history"就一定更好；如果新样本把旧的厚证据顶掉，反而会让仓位可信度更不成熟，增加真钱仓位误放大的风险。
 - Score->Return calibration / Bayes-Kelly plan_root 纪律

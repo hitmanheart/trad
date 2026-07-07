@@ -193,8 +193,7 @@ def test_trading_plan_offline_eval_disables_equal_weight_by_default(
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _CalendarStub())
     monkeypatch.setattr(svc, "_filter_universe_for_calendar_alignment", lambda **kwargs: (kwargs["universe"], []))
     def _fake_run_backtest_via_unified(_ue: Any, *, config: Any, strategy_instance: Any):
-        from share.contracts.unified_evaluator_schema import EvaluationResult
-        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+        from share.contracts.unified_evaluator_schema import EvaluationResult, PerformanceMetrics
 
         del strategy_instance
         return EvaluationResult(

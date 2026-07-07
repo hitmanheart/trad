@@ -73,13 +73,11 @@ def test_default_schedule_config_day_of_week_semantics() -> None:
         2026, 1, 19, 9, 0, 0, tzinfo=tz
     )
 
-    assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['periodic_scratch_challenger'], base_fri) == datetime(
-        2026, 1, 20, 1, 30, 0, tzinfo=tz
-    )
-
-    assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['weekly_governance_review'], base_fri) == datetime(
-        2026, 1, 18, 5, 40, 0, tzinfo=tz
-    )
+    # RL 自动周训与周期性 scratch challenger 已停止默认 cron；
+    # 手工/Optuna 显式 challenger 能力另由工具链测试覆盖。
+    assert 'training_schedule_runner' not in DEFAULT_SCHEDULE_CONFIG
+    assert 'periodic_scratch_challenger' not in DEFAULT_SCHEDULE_CONFIG
+    assert 'weekly_governance_review' not in DEFAULT_SCHEDULE_CONFIG
 
     base_jan_7 = datetime(2026, 1, 7, 16, 0, 0, tzinfo=tz)
     assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['monthly_macro_snapshot_update'], base_jan_7) == datetime(

@@ -170,6 +170,55 @@ def test_trading_plan_page_workflow_history_does_not_repeat_current_summaries() 
     assert not mock_selection.called
 
 
+def test_trading_plan_page_workflow_history_loads_full_detail_with_basic_info(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-07-06"
+    plan_dir.mkdir(parents=True)
+    write_json(
+        plan_dir / "trading_plan_final.json",
+        {
+            "date": "2026-07-06",
+            "generated_at": "2026-07-06T17:30:00+08:00",
+            "trading_plan": {"orders": []},
+        },
+    )
+
+    page = TradingPlanPage()
+    monkeypatch.setattr(page, "_workflow_plan_root", lambda: tmp_path / "reports" / "trader_plans")
+    monkeypatch.setattr(page, "_workflow_history_cutoff_date", lambda: date(2026, 1, 1))
+
+    with (
+        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch.object(page, "_load_workflow_plan", wraps=page._load_workflow_plan) as mock_load,
+    ):
+        mock_st.columns.side_effect = lambda spec: [nullcontext() for _ in range(spec if isinstance(spec, int) else len(spec))]
+        mock_st.session_state = FakeSessionState()
+        mock_st.selectbox.side_effect = ["2026-07-06", "trading_plan_final.json"]
+        page._render_workflow_history_section()
+
+    metric_calls = [tuple(call.args) for call in mock_st.metric.call_args_list]
+    assert ("计划日期", "2026-07-06") in metric_calls
+    assert ("计划文件", "trading_plan_final.json｜final｜当前正式计划") in metric_calls
+    mock_load.assert_called_once()
+    mock_st.checkbox.assert_not_called()
+
+
+def test_trading_plan_page_workflow_plan_loader_uses_file_stat_cache(tmp_path: Path) -> None:
+    plan_path = tmp_path / "reports" / "trader_plans" / "2026-07-06" / "trading_plan_final.json"
+    plan_path.parent.mkdir(parents=True)
+    write_json(plan_path, {"date": "2026-07-06", "trading_plan": {"orders": []}})
+
+    page = TradingPlanPage()
+    first = page._load_workflow_plan({"path": str(plan_path)})
+    with patch("zui.pages.trading_plan_page.json.loads", wraps=json.loads) as mock_json_loads:
+        second = page._load_workflow_plan({"path": str(plan_path)})
+
+    assert first == second
+    mock_json_loads.assert_not_called()
+
+
 def test_load_current_holdings_readout_reads_snapshot_rows_and_mtime(
     tmp_path: Path,
     monkeypatch,
@@ -396,6 +445,29 @@ def test_build_team_gate_weight_strategy_readout_flags_stale_plan_weights() -> N
     assert latest["evidence_source"] == "research_current_incumbents_fair25d"
 
 
+def test_build_team_gate_weight_strategy_readout_uses_top_level_generated_at() -> None:
+    with patch("zui.pages.trading_plan_page._load_latest_arbitration_weight_snapshot", return_value={}):
+        out = _build_team_gate_weight_strategy_readout(
+            {
+                "generated_at": "2026-07-07T06:36:21+00:00",
+                "diagnostics": {
+                    "team_gate": {
+                        "weights_by_trader": {
+                            "stable": 0.25,
+                            "trend": 0.25,
+                            "opportunistic": 0.25,
+                            "explorer": 0.25,
+                        },
+                        "weights_source_mode": "equal_weight_fallback",
+                    },
+                    "arbitration_weights": {"reason": "offline_eval_quality_insufficient"},
+                },
+            }
+        )
+
+    assert out["plan_generated_at"] == "2026-07-07T06:36:21+00:00"
+
+
 def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
     tmp_path: Path,
     monkeypatch,
@@ -518,7 +590,7 @@ def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> N
     ):
         page._render_team_gate_weight_strategy(full_plan)
 
-    assert any("权重策略（计划生成时 / 最新SSOT）" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    assert any("当前权重策略（最新公平窗口证据）" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
     mock_st.dataframe.assert_called_once()
     rows = mock_st.dataframe.call_args.args[0]
     assert [row["Trader"] for row in rows] == ["稳健席位", "趋势席位", "机会席位", "探索席位"]
@@ -576,8 +648,16 @@ def test_trading_plan_page_renders_latest_fair25d_training_alert() -> None:
         page._render_team_gate_weight_strategy(full_plan)
 
     assert any("最新公平窗口25d" in str(call.args[0]) for call in mock_st.caption.call_args_list)
-    assert any("训练提醒" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
-    assert mock_st.dataframe.call_count == 2
+    assert any("来源：研究链" in str(call.args[0]) for call in mock_st.caption.call_args_list)
+    assert mock_st.warning.call_count == 0
+    assert any("系统又刷新了最新的 Trader 权重证据" in str(call.args[0]) for call in mock_st.info.call_args_list)
+    assert not any("本计划内嵌权重与最新 SSOT 不一致" in str(call.args[0]) for call in mock_st.info.call_args_list)
+    assert not any("训练提醒：" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    assert mock_st.dataframe.call_count == 1
+    rendered = mock_st.dataframe.call_args.args[0]
+    rendered_data = getattr(rendered, "data", None)
+    assert rendered_data is not None
+    assert "训练提醒" in list(rendered_data.columns)
 
 
 def test_trading_plan_page_group_orders_maps_buy_to_new() -> None:
@@ -625,7 +705,8 @@ def test_resolve_next_trading_day_for_display_uses_calendar() -> None:
 
 def test_build_view_plan_from_raw_plan_sets_display_date_from_next_trading_day() -> None:
     raw_plan = {
-        "plan_metadata": {"as_of_date": "2026-05-28", "generated_at": "2026-05-30T19:41:14+00:00"},
+        "plan_metadata": {"as_of_date": "2026-05-28"},
+        "generated_at": "2026-05-30T19:41:14+00:00",
         "trading_plan": {"orders": []},
         "signals": [],
         "diagnostics": {},
@@ -647,6 +728,7 @@ def test_build_view_plan_from_raw_plan_sets_display_date_from_next_trading_day()
     assert view["date"] == "2026-05-28"
     assert view["display_date"] == "2026-05-29"
     assert view["source_as_of_date"] == "2026-05-28"
+    assert view["generated_at"] == "2026-05-30T19:41:14+00:00"
 
 
 def _make_price_frame(*, start: float, returns: list[float]) -> object:
@@ -981,7 +1063,8 @@ def test_build_same_day_plan_file_row_includes_order_count_in_history_label(tmp_
     plan_path = tmp_path / "reports" / "trader_plans" / "2026-05-30" / "trading_plan_final.json"
     plan_path.parent.mkdir(parents=True, exist_ok=True)
     raw_plan = {
-        "plan_metadata": {"generated_at": "2026-05-30T09:00:00+08:00"},
+        "plan_metadata": {},
+        "generated_at": "2026-05-30T09:00:00+08:00",
         "signals": [
             {"symbol": "600001.SH", "target_position": 0.3},
             {"symbol": "600002.SH", "target_position": 0.2},
@@ -1001,6 +1084,7 @@ def test_build_same_day_plan_file_row_includes_order_count_in_history_label(tmp_
 
     assert row["order_count"] == 2
     assert row["signal_count"] == 2
+    assert row["generated_at"] == "2026-05-30T09:00:00+08:00"
     assert "正式订单2" in str(row.get("display_label_with_counts") or "")
     assert "信号2" in str(row.get("display_label_with_counts") or "")
 
@@ -1767,6 +1851,8 @@ def test_trading_plan_page_render_plan_shows_opening_overview() -> None:
     mock_adjustment.assert_called_once_with(plan_date="2026-05-05")
     mock_pending_research.assert_called_once()
     mock_detail.assert_called_once_with(full_plan)
+    assert any("trading-plan-detail-font-tuning" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    assert any("font-size: 18px" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
 
 
 def test_trading_plan_page_render_content_only_renders_selected_root_section() -> None:
