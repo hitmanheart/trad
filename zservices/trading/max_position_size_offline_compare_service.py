@@ -28,10 +28,11 @@ import os
 import sys
 import time
 import uuid
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TypeAlias
 
 from zinfra.logging import get_logger
 from zservices.trading.calendar_service import TradingCalendarService, get_calendar_service
@@ -52,9 +53,12 @@ OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "max_position_size_offline_compare_off_eval_c
 
 get_logger("trad_data.sources.local.local_loader").setLevel(logging.WARNING)
 LOGGER = get_logger(__name__)
+JsonDict: TypeAlias = dict[str, object]
+JsonList: TypeAlias = list[object]
+MetricsByPositionSize: TypeAlias = dict[str, JsonDict]
 
 
-def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
+def _compare_usage_contract(*, compare_name: str) -> JsonDict:
     return {
         "result_usage_scope": "historical_attribution_only",
         "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
@@ -81,12 +85,12 @@ def _utc_now_ts() -> float:
     return time.time()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -99,11 +103,11 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> JsonList:
     return list(value) if isinstance(value, list) else []
 
 
@@ -140,7 +144,7 @@ def _to_int(value: object, default: int = 0) -> int:
     return int(default)
 
 
-def _sha1_12(payload: dict[str, Any]) -> str:
+def _sha1_12(payload: Mapping[str, object]) -> str:
     raw = json.dumps(payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
     return hashlib.sha1(raw).hexdigest()[:12]
 
@@ -228,7 +232,7 @@ def _parse_window_ends(args: argparse.Namespace) -> list[str]:
     raise RuntimeError("window_end_not_provided")
 
 
-def _parse_position_sizes(raw_values: list[Any] | tuple[Any, ...] | None) -> list[float]:
+def _parse_position_sizes(raw_values: Sequence[object] | None) -> list[float]:
     vals = list(raw_values or [])
     if not vals:
         raise RuntimeError("position_sizes_empty")
@@ -277,7 +281,7 @@ def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | No
     return candidate if candidate.exists() else root
 
 
-def snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
+def snapshot_has_effective_account_context(snapshot: Mapping[str, object]) -> bool:
     cash = _to_float(snapshot.get("cash"))
     total_value = _to_float(snapshot.get("current_portfolio_value"))
     positions = _dict_or_empty(snapshot.get("positions"))
@@ -285,9 +289,13 @@ def snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     for row in positions.values():
         try:
             if isinstance(row, dict):
-                qty = max(float(row.get("shares") or 0.0), float(row.get("shares_total") or 0.0))
+                row_payload = _dict_or_empty(row)
+                qty = max(
+                    _to_float(row_payload.get("shares")),
+                    _to_float(row_payload.get("shares_total")),
+                )
             else:
-                qty = float(row or 0.0)
+                qty = _to_float(row)
         except (TypeError, ValueError, OverflowError):
             qty = 0.0
         if qty > 0.0:
@@ -296,11 +304,11 @@ def snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     return bool(cash > 0.0 or total_value > 0.0 or has_position)
 
 
-def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], source: str) -> dict[str, Any]:
+def _build_compare_account_config_from_snapshot(*, snapshot: Mapping[str, object], source: str) -> JsonDict:
     cash = _to_float(snapshot.get("cash"))
     total_value = _to_float(snapshot.get("current_portfolio_value"))
     positions = _dict_or_empty(snapshot.get("positions"))
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "as_of_date": str(snapshot.get("as_of_date") or ""),
         "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
         "source": str(source),
@@ -335,7 +343,7 @@ def _list_formal_named_seats() -> list[str]:
         return []
 
 
-def _build_research_formal_named_seat_cash_map(*, total_cash: float) -> tuple[dict[str, float], dict[str, Any]]:
+def _build_research_formal_named_seat_cash_map(*, total_cash: float) -> tuple[dict[str, float], JsonDict]:
     formal_seats = _list_formal_named_seats()
     if not formal_seats:
         raise RuntimeError("formal_named_seats_missing_for_max_position_size_compare")
@@ -375,7 +383,7 @@ def _build_research_account_snapshot(
     day: str,
     initial_cash: float,
     source: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     cash = float(initial_cash)
     seat_cash_by_id, seat_seed_evidence = _build_research_formal_named_seat_cash_map(total_cash=float(cash))
     reserved_cash_by_id = {seat_id: 0.0 for seat_id in seat_cash_by_id}
@@ -410,7 +418,7 @@ def build_research_account_snapshots(
     initial_cash: float | None,
     fp_sha12: str,
     base_dir: str | Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     if initial_cash is None:
         return {
             "enabled": False,
@@ -479,7 +487,7 @@ def build_research_account_snapshots(
     }
 
 
-def try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
+def try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> JsonDict:
     hist_dir = _resolve_account_snapshot_history_dir(account_snapshot_root)
     if hist_dir is not None:
         snap = _try_read_json(hist_dir / f"{str(day)}_account_snapshot.json")
@@ -514,7 +522,7 @@ def _is_path_equal_or_under(path: Path, root: Path) -> bool:
         return False
 
 
-def _validate_max_position_size_compare_plan_root_prefix(*, plan_root_prefix: Path) -> dict[str, Any]:
+def _validate_max_position_size_compare_plan_root_prefix(*, plan_root_prefix: Path) -> JsonDict:
     protected_roots = {
         "formal_trading_plan_root": Path("reports/trader_plans").resolve(),
         "formal_accounting_root": Path("runtime_data/accounting").resolve(),
@@ -535,7 +543,7 @@ def _validate_max_position_size_compare_plan_root_prefix(*, plan_root_prefix: Pa
     return {"ok": True, "facts_only": True}
 
 
-def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
+def _extract_metrics(rep: Mapping[str, object], *, trader_key: str) -> JsonDict:
     res = _dict_or_empty(rep.get("results"))
     blk = _dict_or_empty(res.get(trader_key))
     cand = _dict_or_empty(blk.get("candidate"))
@@ -569,7 +577,7 @@ def _delta(a: object, b: object) -> float | None:
     return float(b_f) - float(a_f)
 
 
-def _mean(values: list[Any]) -> float | None:
+def _mean(values: Sequence[object]) -> float | None:
     nums: list[float] = []
     for v in values:
         coerced = _coerce_float(v)
@@ -581,21 +589,29 @@ def _mean(values: list[Any]) -> float | None:
     return float(sum(nums) / len(nums))
 
 
-def _sorted_valid_metric_pairs(metric_map: dict[str, dict[str, Any]], metric_name: str, *, reverse: bool) -> list[tuple[str, float]]:
+def _sorted_valid_metric_pairs(
+    metric_map: Mapping[str, Mapping[str, object]],
+    metric_name: str,
+    *,
+    reverse: bool,
+) -> list[tuple[str, float]]:
     vals: list[tuple[str, float]] = []
     for cap_label, metrics in metric_map.items():
         try:
             raw = metrics.get(metric_name)
             if raw is None:
                 continue
-            vals.append((str(cap_label), float(raw)))
+            value = _coerce_float(raw)
+            if value is None:
+                continue
+            vals.append((str(cap_label), float(value)))
         except (TypeError, ValueError, OverflowError):
             continue
     vals.sort(key=lambda x: x[1], reverse=bool(reverse))
     return vals
 
 
-def _is_effective_metric_sample(metrics: dict[str, Any]) -> bool:
+def _is_effective_metric_sample(metrics: Mapping[str, object]) -> bool:
     if not isinstance(metrics, dict):
         return False
     if not bool(metrics.get("success")):
@@ -604,14 +620,12 @@ def _is_effective_metric_sample(metrics: dict[str, Any]) -> bool:
     for key in required:
         if metrics.get(key) is None:
             return False
-    try:
-        return float(metrics.get("trade_count") or 0.0) > 0.0
-    except (TypeError, ValueError, OverflowError):
-        return False
+    trade_count = _coerce_float(metrics.get("trade_count"))
+    return bool(trade_count is not None and trade_count > 0.0)
 
 
-def _build_effective_sample_summary(metrics_by_position_size: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    by_position_size: dict[str, dict[str, Any]] = {}
+def _build_effective_sample_summary(metrics_by_position_size: Mapping[str, Mapping[str, object]]) -> JsonDict:
+    by_position_size: dict[str, JsonDict] = {}
     valid_labels: list[str] = []
     for label, metrics in metrics_by_position_size.items():
         is_valid = _is_effective_metric_sample(metrics)
@@ -637,12 +651,12 @@ def _build_effective_sample_summary(metrics_by_position_size: dict[str, dict[str
     }
 
 
-def _summarize_plan_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
+def _summarize_plan_effects_on_day(plan_path: Path) -> JsonDict | None:
     plan = _try_read_json(plan_path)
     if not isinstance(plan, dict):
         return None
     signals = _list_or_empty(plan.get("signals"))
-    rows: list[dict[str, Any]] = []
+    rows: list[JsonDict] = []
     positive_count = 0
     max_target_position = 0.0
     for row in signals:
@@ -650,7 +664,8 @@ def _summarize_plan_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
             continue
         sym = str(row.get("symbol") or "").strip()
         try:
-            target_position = float(row.get("target_position") or 0.0)
+            row_payload = _dict_or_empty(row)
+            target_position = _to_float(row_payload.get("target_position"))
         except (TypeError, ValueError, OverflowError):
             target_position = 0.0
         if target_position > 0.0:
@@ -661,8 +676,8 @@ def _summarize_plan_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
             {
                 "symbol": sym,
                 "target_position": float(target_position),
-                "signal_strength": row.get("signal_strength"),
-                "confidence": row.get("confidence"),
+                "signal_strength": row_payload.get("signal_strength"),
+                "confidence": row_payload.get("confidence"),
             }
         )
     rows.sort(key=lambda x: _to_float(x.get("target_position")), reverse=True)
@@ -691,7 +706,7 @@ def _summarize_plan_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
     }
 
 
-def _preflight_evidence() -> dict[str, Any]:
+def _preflight_evidence() -> JsonDict:
     calib_path = Path("runtime_data/score_return_calibration_last.json")
     post_path = Path("runtime_data/position_sizing_posterior_last.json")
     calib = _try_read_json(calib_path) or {}
@@ -718,11 +733,11 @@ def _preflight_evidence() -> dict[str, Any]:
 
 def _load_or_build_offline_eval_report(
     *,
-    cache_key: dict[str, Any] | None,
+    cache_key: Mapping[str, object] | None,
     plan_root: Path,
     window_end: str,
     hz: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     cache_path: Path | None = None
     if isinstance(cache_key, dict):
         cache_sha12 = _sha1_12(cache_key)
@@ -739,10 +754,11 @@ def _load_or_build_offline_eval_report(
         write=False,
         evidence_mode="backfill",
     )
-    payload = rep if isinstance(rep, dict) else {"error": "offline_eval_report_not_dict"}
-    payload.setdefault("notes", [])
-    if isinstance(payload.get("notes"), list):
-        payload["notes"].append("generated_for=max_position_size_offline_compare_service off-eval cache (facts-only)")
+    payload = _dict_or_empty(rep) if isinstance(rep, dict) else {"error": "offline_eval_report_not_dict"}
+    notes = payload.get("notes")
+    notes_list: list[object] = notes if isinstance(notes, list) else []
+    payload["notes"] = notes_list
+    notes_list.append("generated_for=max_position_size_offline_compare_service off-eval cache (facts-only)")
     if cache_path is not None:
         _safe_write_json(cache_path, payload)
     return payload
@@ -752,7 +768,7 @@ def normalize_plan_generation_workers(value: object) -> int:
     return max(1, min(8, _to_int(value, default=1)))
 
 
-def _inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
+def _inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, JsonDict]:
     sizes = [_position_size_label(x) for x in _parse_position_sizes(getattr(args, "position_sizes", None))]
     fp = {
         "schema_version": 1,
@@ -783,7 +799,7 @@ def _find_latest_history_for_window_end(window_end: str) -> Path | None:
     return cands[-1]
 
 
-def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]) -> dict[str, Any] | None:
+def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: Mapping[str, object]) -> JsonDict | None:
     p = _find_latest_history_for_window_end(window_end)
     if p is None:
         return None
@@ -827,12 +843,12 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
             return None
     if prev_status != "ok":
         prev = dict(prev)
-        prev["notes"] = list(prev.get("notes") or []) + [
+        prev["notes"] = _list_or_empty(prev.get("notes")) + [
             f"resume_ignored_invalid_history={p.as_posix()}:status={prev_status}"
         ]
         return None
     prev = dict(prev)
-    prev["notes"] = list(prev.get("notes") or []) + [f"resume_hit:history={p.as_posix()}"]
+    prev["notes"] = _list_or_empty(prev.get("notes")) + [f"resume_hit:history={p.as_posix()}"]
     return prev
 
 
@@ -841,8 +857,8 @@ def _build_off_eval_cache_keys(
     fp_sha12: str,
     args: argparse.Namespace,
     position_sizes: list[float],
-) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+) -> dict[str, JsonDict]:
+    out: dict[str, JsonDict] = {}
     for position_size in position_sizes:
         label = _position_size_label(position_size)
         plan_root = _build_plan_root(Path(str(args.plan_root_prefix)), position_size=position_size)
@@ -945,14 +961,14 @@ def run_one(
     args: argparse.Namespace,
     window_end: str,
     fp_sha12: str,
-    fp_obj: dict[str, Any],
+    fp_obj: Mapping[str, object],
     cal_svc: TradingCalendarService,
-    preflight: dict[str, Any],
+    preflight: Mapping[str, object],
     position_sizes: list[float],
-    off_eval_cache_keys: dict[str, dict[str, Any]],
+    off_eval_cache_keys: Mapping[str, Mapping[str, object]],
     window_days_override: list[str] | None = None,
     skip_plan_generation: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     hz = int(args.eval_horizon_trading_days)
     overwrite = bool(args.overwrite_plans)
     max_frac = _to_float(args.max_trade_fraction_per_day)
@@ -967,11 +983,19 @@ def run_one(
     apply_mode = str(args.apply_mode).strip()
 
     pre = dict(preflight)
+    calibration_preflight = _dict_or_empty(pre.get("calibration"))
+    posterior_preflight = _dict_or_empty(pre.get("posterior"))
     if bool(args.require_evidence):
-        if not bool(pre["calibration"]["ready_for_governed_enforce"]):
-            raise RuntimeError(f"calibration_not_ready:{pre['calibration']['status']}:{pre['calibration']['reason']}")
-        if not bool(pre["posterior"]["ready_for_governed_enforce"]):
-            raise RuntimeError(f"posterior_not_ready:{pre['posterior']['status']}:{pre['posterior']['reason']}")
+        if not bool(calibration_preflight.get("ready_for_governed_enforce")):
+            raise RuntimeError(
+                "calibration_not_ready:"
+                f"{calibration_preflight.get('status')}:{calibration_preflight.get('reason')}"
+            )
+        if not bool(posterior_preflight.get("ready_for_governed_enforce")):
+            raise RuntimeError(
+                "posterior_not_ready:"
+                f"{posterior_preflight.get('status')}:{posterior_preflight.get('reason')}"
+            )
 
     if window_days_override is not None:
         window_days = [str(x) for x in window_days_override if str(x)]
@@ -1008,8 +1032,8 @@ def run_one(
 
     trader_key = f"default__{int(hz)}"
     baseline_label = _position_size_label(position_sizes[0])
-    metrics_by_position_size: dict[str, dict[str, Any]] = {}
-    plan_effects_by_position_size: dict[str, Any] = {}
+    metrics_by_position_size: MetricsByPositionSize = {}
+    plan_effects_by_position_size: JsonDict = {}
 
     for position_size in position_sizes:
         label = _position_size_label(position_size)
@@ -1073,13 +1097,13 @@ def run_one(
 
     run_id = uuid.uuid4().hex[:8]
     generated_at = _utc_now_iso()
-    artifacts: dict[str, Any] = {
+    artifacts: JsonDict = {
         "window_days_count": int(window_td),
         "window_start": (str(window_days[0]) if window_days else None),
         "window_end": (str(window_days[-1]) if window_days else None),
         "plan_effects_on_window_end_plan": dict(plan_effects_by_position_size),
     }
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "schema_version": 1,
         "run_id": str(run_id),
         "generated_at": str(generated_at),
@@ -1131,10 +1155,15 @@ def run_one(
     return out
 
 
-def build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, position_sizes: list[float]) -> dict[str, Any]:
+def build_batch_summary(
+    *,
+    reports: Sequence[Mapping[str, object]],
+    baseline_label: str,
+    position_sizes: list[float],
+) -> JsonDict:
     labels = [_position_size_label(x) for x in position_sizes]
-    by_position_size: dict[str, dict[str, Any]] = {}
-    effective_reports: list[dict[str, Any]] = []
+    by_position_size: dict[str, JsonDict] = {}
+    effective_reports: list[Mapping[str, object]] = []
     for report in reports:
         reason_metrics = _dict_or_empty(report.get("reason_metrics"))
         if str(report.get("status") or "") == "ok" and bool(reason_metrics.get("all_position_sizes_effective")):
@@ -1231,7 +1260,7 @@ def build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, p
     }
 
 
-def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
+def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
     window_ends = _parse_window_ends(args)
     if not window_ends:
         raise RuntimeError("window_ends_empty")
@@ -1267,8 +1296,8 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
 
     batch_started_at = _utc_now_iso()
     batch_t0 = _utc_now_ts()
-    items: list[dict[str, Any]] = []
-    reports_for_summary: list[dict[str, Any]] = []
+    items: list[JsonDict] = []
+    reports_for_summary: list[JsonDict] = []
 
     window_days_by_end: dict[str, list[str]] = {}
     all_days: list[str] | None = None
@@ -1465,7 +1494,7 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         batch_dur = float(_utc_now_ts() - batch_t0)
         batch_id = uuid.uuid4().hex[:8]
         baseline_label = _position_size_label(position_sizes[0])
-        batch = {
+        batch: JsonDict = {
             "schema_version": 1,
             "batch_id": str(batch_id),
             "generated_at": _utc_now_iso(),
@@ -1534,7 +1563,7 @@ def generate_max_position_size_offline_compare_report(
     require_evidence: bool = False,
     plan_generation_workers: int = 1,
     print_json: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     args = argparse.Namespace(
         window_end=(str(window_end).strip() if window_end is not None and str(window_end).strip() else None),
         window_ends=(str(window_ends).strip() if window_ends is not None and str(window_ends).strip() else None),

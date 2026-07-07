@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+
+JsonDict = dict[str, object]
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "trading_policy_chain_last.json"
@@ -28,13 +30,13 @@ def _utc_now_iso() -> str:
     return now.replace(microsecond=0).isoformat()
 
 
-def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _safe_read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists() or not path.is_file():
             return None
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
+        return {str(key): value for key, value in obj.items()} if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
 
@@ -52,14 +54,14 @@ def _sha256_file(path: Path) -> str | None:
         return None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
 
 
-def generate_trading_policy_chain_evidence_report(*, write: bool = True) -> dict[str, Any]:
+def generate_trading_policy_chain_evidence_report(*, write: bool = True) -> JsonDict:
     """Generate facts-only TradingPolicy chain evidence report."""
     # Imports kept inside to avoid unnecessary import costs / cycles.
     try:
@@ -78,10 +80,18 @@ def generate_trading_policy_chain_evidence_report(*, write: bool = True) -> dict
     tuning_window_end = str(tuning.get("window_end") if isinstance(tuning, dict) else "") if tuning else ""
     evo_window_end = str(evo.get("window_end") if isinstance(evo, dict) else "") if evo else ""
 
-    best = tuning.get("best") if isinstance(tuning, dict) else None
-    best_cand = best.get("candidate") if isinstance(best, dict) else None
+    best_raw = tuning.get("best") if tuning else None
+    best = {str(key): value for key, value in best_raw.items()} if isinstance(best_raw, dict) else None
+    best_cand_raw = best.get("candidate") if best is not None else None
+    best_cand = (
+        {str(key): value for key, value in best_cand_raw.items()}
+        if isinstance(best_cand_raw, dict)
+        else None
+    )
+    acked_items = ack.get("acked_items") if ack else None
+    acked_items_count = len(acked_items) if isinstance(acked_items, list) else 0
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "run_id": "trading_policy_chain_last",
         "generated_at": _utc_now_iso(),
         "facts_only": True,
@@ -99,7 +109,7 @@ def generate_trading_policy_chain_evidence_report(*, write: bool = True) -> dict
         "policy_tuning": {
             "status": "present" if tuning else "missing",
             "window_end": tuning_window_end,
-            "best": best if isinstance(best, dict) else None,
+            "best": best,
         },
         "paper_auto_evolution": {
             "status": "present" if evo else "missing",
@@ -113,11 +123,11 @@ def generate_trading_policy_chain_evidence_report(*, write: bool = True) -> dict
             "status": "present" if active else "missing",
             "sha256": _sha256_file(Path(str(ACTIVE_POLICY_PATH))),
             "policy_window_end": str(active.get("window_end") or "") if isinstance(active, dict) else "",
-            "candidate": best_cand if isinstance(best_cand, dict) else None,
+            "candidate": best_cand,
         },
         "manual_ack": {
             "status": "present" if ack else "missing",
-            "items_count": len(ack.get("acked_items") or []) if isinstance(ack, dict) else 0,
+            "items_count": int(acked_items_count),
         },
         "consistency": {
             "offline_eval_vs_tuning_window_end_equal": bool(offline_window_end and offline_window_end == tuning_window_end)

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -25,6 +26,8 @@ READONLY_MARKET_ENV_PLAN_EXCEPTIONS = (
     KeyError,
 )
 
+JsonDict = dict[str, object]
+
 
 class _UnifiedDataManagerGetter(Protocol):
     def __call__(self) -> Any: ...
@@ -34,10 +37,8 @@ class _MarketEnvJudge(Protocol):
     def judge_market_state(self, *, index_data: Any) -> Any: ...
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        return {}
-    return dict(cast(dict[str, Any], value))
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(k): v for k, v in value.items()} if isinstance(value, Mapping) else {}
 
 
 def _float_or_default(value: object, default: float = 0.0) -> float:
@@ -57,7 +58,7 @@ def _float_or_default(value: object, default: float = 0.0) -> float:
     return float(default)
 
 
-def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
+def _try_read_json_dict(path: str | Path) -> JsonDict | None:
     try:
         p = Path(path)
         if not p.exists():
@@ -66,7 +67,7 @@ def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
         if not raw:
             return None
         obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
+        return _dict_or_empty(obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
@@ -76,10 +77,10 @@ def _norm_path(value: object) -> str | None:
     return s.replace("\\", "/") if s else None
 
 
-def _load_market_env_plan_metadata(*, market_env_evidence: dict[str, Any] | None) -> dict[str, Any]:
+def _load_market_env_plan_metadata(*, market_env_evidence: Mapping[str, object] | None) -> JsonDict:
     pointer_path = Path("runtime_data") / "market_env_daily_facts_last.json"
     pointer = _try_read_json_dict(pointer_path) or {}
-    evidence = dict(market_env_evidence or {})
+    evidence = _dict_or_empty(market_env_evidence)
     cache_diag = _dict_or_empty(evidence.get("cache_diag"))
     feature_profile = (
         str(pointer.get("model_feature_profile") or "").strip()
@@ -130,7 +131,7 @@ def _try_get_market_env_evidence(
     as_of_date: str,
     index_symbol: str = "000001.SH",
     lookback_days: int = 120,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Get MarketEnvJudge evidence using local index SSOT only (facts/evidence only)."""
     import zservices.trading.trading_plan_generation_service as svc
 
@@ -139,7 +140,7 @@ def _try_get_market_env_evidence(
     _load_active_market_env_daily_fact = svc.load_active_market_env_daily_fact
     _try_extract_df_max_date_yyyymmdd = svc.try_extract_df_max_date_yyyymmdd
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "status": "skipped",
         "as_of_date": str(as_of_date),
         "index_symbol": str(index_symbol),
@@ -212,7 +213,7 @@ def _try_get_market_env_evidence(
                 "model_version": str(cached_row.get("market_env_model_version_id") or cache_diag.get("model_version_id") or ""),
                 "processing_time_ms": 0.0,
                 "source": "market_env_daily_facts",
-                "cache_diag": dict(cache_diag),
+                "cache_diag": _dict_or_empty(cache_diag),
             }
         )
         return out
@@ -220,7 +221,7 @@ def _try_get_market_env_evidence(
         data_manager = _get_unified_data_manager()
     except READONLY_MARKET_ENV_PLAN_EXCEPTIONS as exc:
         out["reason"] = f"data_manager_load_error: {exc}"
-        out["cache_diag"] = dict(cache_diag)
+        out["cache_diag"] = _dict_or_empty(cache_diag)
         return out
 
     start_date = _date_minus_days(str(as_of_date), days=int(lookback_days))
@@ -235,12 +236,12 @@ def _try_get_market_env_evidence(
         )
     except READONLY_MARKET_ENV_PLAN_EXCEPTIONS as exc:
         out["reason"] = f"load_index_data_error: {exc}"
-        out["cache_diag"] = dict(cache_diag)
+        out["cache_diag"] = _dict_or_empty(cache_diag)
         return out
 
     if idx is None or getattr(idx, "empty", True):
         out["reason"] = "index_data_missing"
-        out["cache_diag"] = dict(cache_diag)
+        out["cache_diag"] = _dict_or_empty(cache_diag)
         return out
 
     # Contract expects trade_date; UnifiedDataManager provides `date` as Timestamp.
@@ -271,9 +272,9 @@ def _try_get_market_env_evidence(
             if int(len(df)) < int(min_bars):
                 out['status'] = 'failed'
                 out['reason'] = f"index_data_too_short:{len(df)}<{min_bars}"
-                out["cache_diag"] = dict(cache_diag)
+                out["cache_diag"] = _dict_or_empty(cache_diag)
                 return out
-            warnings = []
+            warnings: list[str] = []
             if int(len(df)) < int(warn_bars):
                 warnings.append(f"short_history:{len(df)}<{warn_bars}")
             if warnings:
@@ -295,7 +296,7 @@ def _try_get_market_env_evidence(
 
         judge_service = cast(_MarketEnvJudge, MarketEnvJudgeService(config=ServiceConfig()))
         state = judge_service.judge_market_state(index_data=df)
-        prob = {}
+        prob: dict[str, float] = {}
         try:
             for env, p in (state.probability_distribution or {}).items():
                 key = getattr(env, "value", None) or str(env)
@@ -353,24 +354,24 @@ def _try_get_market_env_evidence(
             "model_version": getattr(state, "model_version", None),
             "processing_time_ms": getattr(state, "processing_time_ms", None),
             "source": "recomputed_runtime",
-            "cache_diag": dict(cache_diag),
+            "cache_diag": _dict_or_empty(cache_diag),
         })
         return out
     except READONLY_MARKET_ENV_PLAN_EXCEPTIONS as exc:
         out["reason"] = f"market_env_judge_error: {exc}"
-        out["cache_diag"] = dict(cache_diag)
+        out["cache_diag"] = _dict_or_empty(cache_diag)
         return out
 
 
 
 
-def _suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None) -> float:
+def _suggest_cap_factor_from_market_env_evidence(evidence: Mapping[str, object] | None) -> float:
     """Suggest a conservative cap_factor from MarketEnv evidence (governed artifacts only).
 
     IMPORTANT: This must not change default consumer behavior by itself. It is only used
     to emit optional governed artifacts / diagnostics.
     """
-    e = evidence or {}
+    e = _dict_or_empty(evidence)
     if str(e.get("status") or "").lower() != "success":
         return 1.0
     gate = evaluate_market_env_behavior_gate(e)
@@ -402,9 +403,9 @@ def _merge_cap_factor(*, base: float, extra: float) -> float:
 def _derive_market_env_trader_suggestions_from_evidence(
     *,
     as_of_date: str,
-    evidence: dict[str, Any] | None,
+    evidence: Mapping[str, object] | None,
     traders: list[str],
-) -> dict[str, Any]:
+) -> JsonDict:
     """Evidence-only: per-trader adaptation suggestions derived from MarketEnv evidence.
 
     Design:
@@ -415,13 +416,13 @@ def _derive_market_env_trader_suggestions_from_evidence(
 
     _dedup_keep_order = svc.dedup_keep_order
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "status": "skipped",
         "as_of_date": str(as_of_date),
         "mapping_version": "local_prob_matrix_v1",
         "suggestions": {},
     }
-    e = evidence or {}
+    e = _dict_or_empty(evidence)
     if str(e.get("status") or "").lower() != "success":
         # Propagate the underlying reason (e.g., index_data_missing) for observability.
         out["reason"] = str(e.get("reason") or "market_env_evidence_missing_or_failed")
@@ -434,13 +435,10 @@ def _derive_market_env_trader_suggestions_from_evidence(
         except (TypeError, ValueError, OverflowError):
             pass
     prob_raw = e.get("probability_distribution")
-    prob = prob_raw if isinstance(prob_raw, dict) else {}
+    prob = _dict_or_empty(prob_raw)
 
     def _p(key: str) -> float:
-        try:
-            return float(prob.get(key, 0.0) or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            return 0.0
+        return _float_or_default(prob.get(key), 0.0)
 
     # Preference weights (business-owned, minimal, deterministic):
     # - stable: prefer low volatility / range-bound / neutral
@@ -464,7 +462,7 @@ def _derive_market_env_trader_suggestions_from_evidence(
         "explorer": {"high_volatility": 0.8, "trend_up": 0.6, "trend_down": 0.6},
     }
 
-    suggestions: dict[str, Any] = {}
+    suggestions: JsonDict = {}
     for tr in _dedup_keep_order([str(t) for t in traders if str(t)]):
         key = str(tr).strip().lower()
         w = prefs.get(key, {})

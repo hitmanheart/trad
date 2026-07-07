@@ -8,10 +8,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,7 @@ class TradingPolicyTuningConfig:
     max_candidates: int = 27
 
 
-def avg_nav(portfolio_history: list[dict[str, Any]]) -> float | None:
+def avg_nav(portfolio_history: Sequence[Mapping[str, object]]) -> float | None:
     vals: list[float] = []
     for row in portfolio_history or []:
         if not isinstance(row, dict):
@@ -51,12 +52,12 @@ def avg_nav(portfolio_history: list[dict[str, Any]]) -> float | None:
 
 def try_load_trading_policy_config_ssot(
     *,
-    read_json_dict: Callable[[Path], dict[str, Any] | None],
-) -> dict[str, Any]:
+    read_json_dict: Callable[[Path], Mapping[str, object] | None],
+) -> JsonDict:
     p = Path("config") / "system" / "trading_policy_config.json"
     raw = read_json_dict(p)
     if isinstance(raw, dict) and raw:
-        return dict(raw)
+        return {str(key): value for key, value in raw.items()}
     # Keep a deterministic fallback aligned with trading_policy_service.py
     return {
         "schema_version": 1,

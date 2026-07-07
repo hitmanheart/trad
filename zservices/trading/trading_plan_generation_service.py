@@ -136,7 +136,7 @@ class TradingPlanGenerationConfig:
     # Phase B2: evidence-driven arbitration (local SSOT only).
     enable_offline_eval_weights: bool = True
     offline_eval_report_path: str = "runtime_data/trading_plan_offline_eval_last.json"
-    offline_eval_horizon: int = 60
+    offline_eval_horizon: int = 25
     # If offline-eval evidence is too stale vs the current as_of_date, ignore it (facts-only safeguard).
     offline_eval_max_staleness_trading_days: int = 10
     # Deprecated compatibility field. Current formal fallback is equal-weight when offline-eval

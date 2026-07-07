@@ -4,23 +4,38 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping, Sequence
+
+JsonDict = dict[str, object]
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(k): v for k, v in value.items()} if isinstance(value, Mapping) else {}
+
+
+def _int_value(value: object) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float, str, bytes, bytearray)):
+        try:
+            return int(value or 0)
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    return 0
 
 
 def _build_trader_evidence_snapshot(
     *,
     as_of_date: str,
     trader_type: str,
-    plan_inputs: dict[str, Any] | None,
-    diagnostics: dict[str, Any] | None,
-    signals_list: list[dict[str, Any]],
-    trading_plan: dict[str, Any] | None,
-    governance: dict[str, Any] | None,
-) -> dict[str, Any]:
+    plan_inputs: Mapping[str, object] | None,
+    diagnostics: Mapping[str, object] | None,
+    signals_list: Sequence[Mapping[str, object]],
+    trading_plan: Mapping[str, object] | None,
+    governance: Mapping[str, object] | None,
+) -> JsonDict:
     """Build per-trader evidence snapshot (facts-only; stable contract).
 
     Notes:
@@ -34,35 +49,36 @@ def _build_trader_evidence_snapshot(
     extract_stock_selection_snapshot_path = svc.extract_stock_selection_snapshot_path
     build_plan_summary = svc.build_plan_summary
 
-
-    def _pick_keys(d: dict[str, Any], keys: list[str]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
+    def _pick_keys(d: Mapping[str, object], keys: list[str]) -> JsonDict:
+        out: JsonDict = {}
         for k in keys:
             if k in d:
                 out[k] = d.get(k)
         return out
-    def _shrink_seat_state_snapshot_row(seat_id: str, row: dict[str, Any] | None) -> dict[str, Any] | None:
-        payload = row if isinstance(row, dict) else {}
+
+    def _shrink_seat_state_snapshot_row(seat_id: str, row: Mapping[str, object] | None) -> JsonDict | None:
+        payload = _dict_or_empty(row)
         if not payload:
             return None
         evidence = _dict_or_empty(payload.get("evidence_source_summary"))
         positions_summary = _dict_or_empty(payload.get("positions_summary"))
         feature_snapshot = _dict_or_empty(payload.get("feature_snapshot"))
+        constraints_applied = payload.get("constraints_applied")
         return {
             "seat_id": str(seat_id),
             "owner_trader": payload.get("owner_trader"),
             "status": payload.get("status"),
-            "assigned_signal_count": int(payload.get("assigned_signal_count") or 0),
+            "assigned_signal_count": _int_value(payload.get("assigned_signal_count")),
             "deployable_cash": payload.get("deployable_cash"),
             "reserved_cash": payload.get("reserved_cash"),
             "committed_capital": payload.get("committed_capital"),
             "approved_buying_power": payload.get("approved_buying_power"),
-            "constraints_applied": list(payload.get("constraints_applied") or []),
+            "constraints_applied": list(constraints_applied) if isinstance(constraints_applied, list) else [],
             "performance_evidence_status": payload.get("performance_evidence_status"),
             "positions_summary": {
-                "symbol_count": int(positions_summary.get("symbol_count") or 0),
-                "sellable_symbol_count": int(positions_summary.get("sellable_symbol_count") or 0),
-                "locked_symbol_count": int(positions_summary.get("locked_symbol_count") or 0),
+                "symbol_count": _int_value(positions_summary.get("symbol_count")),
+                "sellable_symbol_count": _int_value(positions_summary.get("sellable_symbol_count")),
+                "locked_symbol_count": _int_value(positions_summary.get("locked_symbol_count")),
             },
             "feature_snapshot": {
                 "total_capital_estimate": feature_snapshot.get("total_capital_estimate"),
@@ -79,13 +95,13 @@ def _build_trader_evidence_snapshot(
             },
         }
 
-    def _shrink_seat_state_snapshot(v: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-        payload = v if isinstance(v, dict) else {}
+    def _shrink_seat_state_snapshot(v: Mapping[str, object] | None) -> tuple[JsonDict | None, JsonDict]:
+        payload = _dict_or_empty(v)
         if not payload:
             return None, {}
         seats = _dict_or_empty(payload.get("seats"))
         source_versions = _dict_or_empty(payload.get("source_versions"))
-        summary = {
+        summary: JsonDict = {
             "as_of_date": payload.get("as_of_date"),
             "facts_only": bool(payload.get("facts_only")),
             "read_only": bool(payload.get("read_only")),
@@ -97,19 +113,19 @@ def _build_trader_evidence_snapshot(
                 "budget_version": source_versions.get("budget_version"),
             },
         }
-        by_trader: dict[str, Any] = {}
+        by_trader: JsonDict = {}
         for seat_id, row in list(seats.items())[:20]:
-            shrunk = _shrink_seat_state_snapshot_row(str(seat_id), row if isinstance(row, dict) else None)
+            shrunk = _shrink_seat_state_snapshot_row(str(seat_id), row if isinstance(row, Mapping) else None)
             if isinstance(shrunk, dict):
                 by_trader[str(seat_id)] = shrunk
         return summary, by_trader
 
     # Resolve plan_inputs payload for this trader.
-    payload: dict[str, Any] | None = None
-    if isinstance(plan_inputs, dict):
+    payload: JsonDict | None = None
+    if isinstance(plan_inputs, Mapping):
         raw = plan_inputs.get(str(trader_type)) or plan_inputs.get("default")
-        if isinstance(raw, dict):
-            payload = raw
+        if isinstance(raw, Mapping):
+            payload = _dict_or_empty(raw)
 
     snapshot_path: str = ""
     try:
@@ -133,15 +149,15 @@ def _build_trader_evidence_snapshot(
     dm_diag = _dict_or_empty(diag.get("data_manager"))
 
     reason = str(trader_diag.get("reason") or diag.get("reason") or "")
-    plan_sum = build_plan_summary(trading_plan)
+    plan_sum = build_plan_summary(_dict_or_empty(trading_plan) if trading_plan is not None else None)
 
-    gov: dict[str, Any] = {}
-    if isinstance(governance, dict) and governance:
-        gov = _pick_keys(dict(governance), ["cap_factor", "market_env_cap_factor", "sources"])
+    gov: JsonDict = {}
+    if isinstance(governance, Mapping) and governance:
+        gov = _pick_keys(governance, ["cap_factor", "market_env_cap_factor", "sources"])
 
     seat_state_snapshot_summary, seat_state_snapshot_summary_by_trader = _shrink_seat_state_snapshot(seat_state_snapshot)
 
-    out = {
+    out: JsonDict = {
         "facts_only": True,
         "version": "v1",
         "as_of_date": str(as_of_date),
@@ -157,7 +173,7 @@ def _build_trader_evidence_snapshot(
         "diagnostics": {
             "reason": reason,
             "trader": _pick_keys(
-                dict(trader_diag),
+                trader_diag,
                 [
                     "reason",
                     "trader_type",
@@ -171,7 +187,7 @@ def _build_trader_evidence_snapshot(
                     "seat_state_action_summary",
                 ],
             ),
-            "data_manager": _pick_keys(dict(dm_diag), ["reason"]),
+            "data_manager": _pick_keys(dm_diag, ["reason"]),
         },
         "governance": gov,
         "source": "zservices.trading.trading_plan_generation_service",
@@ -180,14 +196,11 @@ def _build_trader_evidence_snapshot(
         out["seat_state_snapshot_summary"] = seat_state_snapshot_summary
     if seat_state_snapshot_summary_by_trader:
         out["seat_state_snapshot_summary_by_trader"] = seat_state_snapshot_summary_by_trader
-    held_action_same_direction_assist = (
-        diag.get("held_action_same_direction_assist")
-        if isinstance(diag.get("held_action_same_direction_assist"), dict)
-        else {}
-    )
+    held_action_raw = diag.get("held_action_same_direction_assist")
+    held_action_same_direction_assist = _dict_or_empty(held_action_raw)
     if held_action_same_direction_assist:
         out["held_action_same_direction_assist"] = _pick_keys(
-            dict(held_action_same_direction_assist),
+            held_action_same_direction_assist,
             [
                 "status",
                 "stage",

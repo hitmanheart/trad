@@ -6,8 +6,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 import pandas as pd
 
@@ -24,6 +25,8 @@ from zservices.preflight.style_fit_shadow_report_service import (
 from zservices.providers.stock_behavior_provider import StockBehaviorProvider
 from zservices.sector.sector_feature_provider import SectorFeatureProvider
 from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+JsonDict = dict[str, object]
 
 
 class _SectorFeatureProviderLike(Protocol):
@@ -44,50 +47,52 @@ class _StockBehaviorProviderLike(Protocol):
     def get_stock_behavior_features(self, *, symbol: str, trade_date: str) -> object: ...
 
 
-def _safe_dict(raw: object) -> dict[str, Any]:
-    return dict(raw) if isinstance(raw, dict) else {}
+def _safe_dict(raw: object) -> JsonDict:
+    return {str(key): value for key, value in raw.items()} if isinstance(raw, dict) else {}
 
 
 class ZServicesStyleFitShadowAdapter:
-    def load_current(self, *, runtime_dir: Path | None = None) -> dict[str, Any]:
+    def load_current(self, *, runtime_dir: Path | None = None) -> JsonDict:
         input_root = Path(runtime_dir or "runtime_data")
         registry = StockSelectorConfigRegistry(base_dir=str(input_root))
         registry.ensure_bootstrap_defaults(env_tag="global")
         current = registry.get_current("global") or {}
         metadata = _safe_dict(current.get("metadata"))
-        return load_current_supervised_style_fit_shadow_models(input_root=input_root, registry_meta=metadata)
+        return _safe_dict(load_current_supervised_style_fit_shadow_models(input_root=input_root, registry_meta=metadata))
 
     def predict(
         self,
         *,
-        shadow_models: dict[str, Any],
+        shadow_models: Mapping[str, object],
         trader_type: str,
         symbol: str,
         as_of_date: str,
-    ) -> dict[str, Any] | None:
-        return predict_supervised_style_fit_score(
+    ) -> JsonDict | None:
+        prediction = predict_supervised_style_fit_score(
             shadow_models=shadow_models,
             trader_type=trader_type,
             symbol=symbol,
             as_of_date=as_of_date,
         )
+        return _safe_dict(prediction) if isinstance(prediction, dict) else None
 
     def predict_from_ohlcv(
         self,
         *,
-        shadow_models: dict[str, Any],
+        shadow_models: Mapping[str, object],
         trader_type: str,
         symbol: str,
         as_of_date: str,
         ohlcv_df: pd.DataFrame,
-    ) -> dict[str, Any] | None:
-        return predict_supervised_style_fit_score_from_ohlcv(
+    ) -> JsonDict | None:
+        prediction = predict_supervised_style_fit_score_from_ohlcv(
             shadow_models=shadow_models,
             trader_type=trader_type,
             symbol=symbol,
             as_of_date=as_of_date,
             ohlcv_df=ohlcv_df,
         )
+        return _safe_dict(prediction) if isinstance(prediction, dict) else None
 
 
 class ZServicesSectorFeatureAdapter:
@@ -97,14 +102,14 @@ class ZServicesSectorFeatureAdapter:
     def warmup_day(self, *, provider: _SectorFeatureProviderLike, as_of_date: str) -> None:
         provider.warmup_day(as_of_date)
 
-    def build_summary_row(self, *, provider: _SectorFeatureProviderLike, as_of_yyyymmdd: str) -> dict[str, Any]:
+    def build_summary_row(self, *, provider: _SectorFeatureProviderLike, as_of_yyyymmdd: str) -> JsonDict:
         summary = provider.build_global_sector_summary_feature_frame(
             start_date=as_of_yyyymmdd,
             end_date=as_of_yyyymmdd,
             member_date=as_of_yyyymmdd,
         )
         if isinstance(summary, pd.DataFrame) and not summary.empty:
-            return {str(key): value for key, value in summary.tail(1).iloc[0].to_dict().items()}
+            return _safe_dict(summary.tail(1).iloc[0].to_dict())
         return {}
 
     def get_stock_sector_features(
@@ -124,12 +129,13 @@ class ZServicesMarketEnvDailyFactsAdapter:
         as_of_date: str,
         index_symbol: str,
         lookback_days: int,
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        return load_active_market_env_daily_fact(
+    ) -> tuple[JsonDict, JsonDict]:
+        context, facts = load_active_market_env_daily_fact(
             as_of_date=str(as_of_date),
             index_symbol=str(index_symbol),
             lookback_days=int(lookback_days),
         )
+        return _safe_dict(context), _safe_dict(facts)
 
 
 class ZServicesStockBehaviorAdapter:
@@ -142,7 +148,7 @@ class ZServicesStockBehaviorAdapter:
         provider: _StockBehaviorProviderLike,
         symbol: str,
         as_of_date: str,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         features = provider.get_stock_behavior_features(
             symbol=str(symbol),
             trade_date=as_of_date,
@@ -151,8 +157,8 @@ class ZServicesStockBehaviorAdapter:
 
 
 class ZServicesStructureIntentAdapter:
-    def build_row_from_ohlcv(self, *, ohlcv_df: pd.DataFrame, as_of_date: str) -> dict[str, Any]:
-        return build_structure_intent_row_from_ohlcv(ohlcv_df=ohlcv_df, as_of_date=as_of_date)
+    def build_row_from_ohlcv(self, *, ohlcv_df: pd.DataFrame, as_of_date: str) -> JsonDict:
+        return _safe_dict(build_structure_intent_row_from_ohlcv(ohlcv_df=ohlcv_df, as_of_date=as_of_date))
 
 
 class ZServicesLGBMRankerRuntimeAdapters:

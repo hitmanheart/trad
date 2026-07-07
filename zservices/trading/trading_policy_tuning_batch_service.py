@@ -22,9 +22,10 @@ import json
 import statistics
 import sys
 import uuid
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import SupportsFloat, SupportsIndex
 
 from zinfra.logging import get_logger
 
@@ -33,33 +34,39 @@ OUT_LAST = RUNTIME_DIR / "trading_policy_tuning_batch_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "trading_policy_tuning_batch_history"
 OUT_ONE_DIR = RUNTIME_DIR / "trading_policy_tuning_one_history"
 LOGGER = get_logger(__name__)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _json_dict(raw: Mapping[str, object]) -> JsonDict:
+    return {str(key): value for key, value in raw.items()}
+
+
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _safe_read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        return _json_dict(obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return _json_dict(value) if isinstance(value, dict) else {}
 
 
-def _dict_list_or_empty(value: object) -> list[dict[str, Any]]:
-    return [dict(x) for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+def _dict_list_or_empty(value: object) -> JsonRows:
+    return [_json_dict(x) for x in value if isinstance(x, dict)] if isinstance(value, list) else []
 
 
 def _try_float(x: object) -> float | None:
@@ -68,9 +75,9 @@ def _try_float(x: object) -> float | None:
     try:
         if isinstance(x, str | bytes | bytearray):
             return float(x)
-        if hasattr(x, "__float__"):
+        if isinstance(x, SupportsFloat):
             return float(x)
-        if hasattr(x, "__index__"):
+        if isinstance(x, SupportsIndex):
             return float(x)
     except (TypeError, ValueError, OverflowError):
         return None
@@ -102,7 +109,7 @@ def _parse_window_ends_file(path: str) -> list[str]:
     return out
 
 
-def _pick_baseline(results: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _pick_baseline(results: Sequence[Mapping[str, object]]) -> JsonDict | None:
     for r in results:
         c = _dict_or_empty(r.get("candidate"))
         if (
@@ -110,12 +117,12 @@ def _pick_baseline(results: list[dict[str, Any]]) -> dict[str, Any] | None:
             and _try_float(c.get("turnover_scale")) == 1.0
             and _try_float(c.get("entry_delta_shift")) == 0.0
         ):
-            return r
+            return _json_dict(r)
     return None
 
 
-def _extract_candidate_metrics(row: dict[str, Any] | None) -> dict[str, Any] | None:
-    if not isinstance(row, dict):
+def _extract_candidate_metrics(row: Mapping[str, object] | None) -> JsonDict | None:
+    if row is None:
         return None
     cand = _dict_or_empty(row.get("candidate"))
     mb = _dict_or_empty(row.get("metrics_basic"))
@@ -157,7 +164,7 @@ def generate_trading_policy_tuning_batch_report(
     resume: bool = False,
     continue_on_error: bool = False,
     print_json: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     ap = argparse.ArgumentParser()
     ap.add_argument("--plan-root", default="reports/position_sizing_mode_compare/plans_b", help="包含大量日度 plan 的根目录")
     ap.add_argument("--window-ends-file", required=True, help="每行一个 window_end（YYYY-MM-DD），支持 # 注释")
@@ -240,7 +247,7 @@ def generate_trading_policy_tuning_batch_report(
     batch_id = uuid.uuid4().hex[:8]
     started_at = _utc_now_iso()
 
-    items: list[dict[str, Any]] = []
+    items: JsonRows = []
     d_ret: list[float] = []
     d_dd: list[float] = []
     d_cash: list[float] = []
@@ -318,7 +325,8 @@ def generate_trading_policy_tuning_batch_report(
                 tuning=tuning_cfg,
             )
             results = _dict_list_or_empty(rep.get("results"))
-            best = rep.get("best") if isinstance(rep.get("best"), dict) else None
+            raw_best = rep.get("best")
+            best = _json_dict(raw_best) if isinstance(raw_best, dict) else None
             baseline = _pick_baseline(results)
 
             best_m = _extract_candidate_metrics(best)
@@ -347,7 +355,7 @@ def generate_trading_policy_tuning_batch_report(
                 if bc is not None and ac is not None:
                     dc = float(bc - ac)
 
-            one = {
+            one: JsonDict = {
                 "schema_id": "trading_policy_tuning_one_v1",
                 "generated_at": _utc_now_iso(),
                 "facts_only": True,
@@ -415,7 +423,7 @@ def generate_trading_policy_tuning_batch_report(
                 raise
 
     ended_at = _utc_now_iso()
-    batch = {
+    batch: JsonDict = {
         "schema_id": "trading_policy_tuning_batch_v1",
         "batch_id": str(batch_id),
         "generated_at": _utc_now_iso(),

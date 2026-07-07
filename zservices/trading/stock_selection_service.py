@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol, cast
+from collections.abc import Mapping
+from typing import Protocol, cast
 
 import pandas as pd
 
@@ -17,6 +18,11 @@ RECOVERABLE_STOCK_SELECTION_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+JsonDict = dict[str, object]
+
+
+def _json_dict(raw: Mapping[str, object]) -> JsonDict:
+    return {str(key): value for key, value in raw.items()}
 
 
 class _StockSelectorLike(Protocol):
@@ -29,7 +35,7 @@ class _StockSelectorLike(Protocol):
 
     def select_stocks(self, market_data: pd.DataFrame, trader_type: str = "stable") -> list[str] | None: ...
 
-    def get_last_selection_payload(self) -> dict[str, Any] | None: ...
+    def get_last_selection_payload(self) -> Mapping[str, object] | None: ...
 
 
 def _as_selector_like(selector: object) -> _StockSelectorLike:
@@ -42,8 +48,8 @@ def build_stock_selection_request(
     as_of_date: str,
     risk_profile: str = "neutral",
     universe: list[str] | None = None,
-    market_context: dict[str, Any] | None = None,
-    symbol_config: dict[str, Any] | None = None,
+    market_context: Mapping[str, object] | None = None,
+    symbol_config: Mapping[str, object] | None = None,
     trace_id: str | None = None,
 ) -> StockSelectionRequest:
     return StockSelectionRequest(
@@ -51,8 +57,8 @@ def build_stock_selection_request(
         as_of_date=str(as_of_date),
         risk_profile=str(risk_profile),
         universe=[str(s) for s in list(universe or [])],
-        market_context=dict(market_context) if market_context else None,
-        symbol_config=dict(symbol_config) if symbol_config else None,
+        market_context=_json_dict(market_context) if market_context else None,
+        symbol_config=_json_dict(symbol_config) if symbol_config else None,
         trace_id=str(trace_id) if trace_id is not None else None,
     )
 
@@ -105,19 +111,19 @@ def run_stock_selection(
 
     # scores/diagnostics：优先取 selector 暴露的“最后一次选股快照”，用于回放与解释。
     scores: list[float] = []
-    diagnostics: dict[str, Any] = {}
-    last_payload: dict[str, Any] | None = None
+    diagnostics: JsonDict = {}
+    last_payload: Mapping[str, object] | None = None
     if hasattr(selector, "get_last_selection_payload"):
         try:
             last_payload = selector_like.get_last_selection_payload()
         except RECOVERABLE_STOCK_SELECTION_EXCEPTIONS:
             last_payload = None
     if last_payload is None and isinstance(hist, list) and hist and isinstance(hist[-1], dict):
-        last_payload = hist[-1]
+        last_payload = _json_dict(hist[-1])
     if isinstance(last_payload, dict):
         raw_diag = last_payload.get("diagnostics")
         if isinstance(raw_diag, dict):
-            diagnostics.update(raw_diag)
+            diagnostics.update(_json_dict(raw_diag))
         raw_scores = last_payload.get("scores")
         raw_sel = last_payload.get("selections")
         if isinstance(raw_scores, list) and isinstance(raw_sel, list) and len(raw_scores) == len(raw_sel):
@@ -157,7 +163,7 @@ def _as_market_snapshot_df(market_data: object) -> pd.DataFrame:
         return market_data
 
     if isinstance(market_data, dict):
-        rows: list[dict[str, Any]] = []
+        rows: list[JsonDict] = []
         for sym, df in market_data.items():
             symbol = str(sym).strip()
             if not symbol or not isinstance(df, pd.DataFrame) or df.empty:
@@ -214,7 +220,7 @@ def filter_universe_tradable_as_of_snapshot(
     stk_limit: dict[str, dict[str, float]] | None = None,
     side: str = "buy",
     price_field: str = "open",
-) -> tuple[list[str], dict[str, Any]]:
+) -> tuple[list[str], JsonDict]:
     """Filter out non-tradable symbols on as_of_date based on the local market snapshot.
 
     Definition (CN A-share, minimal, facts-only):
@@ -228,7 +234,7 @@ def filter_universe_tradable_as_of_snapshot(
       Upstream may choose to fail-fast based on counts/ratios if needed.
     """
     uni = [str(s).strip() for s in (universe or []) if str(s).strip()]
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "status": "skipped",
         "as_of_date": str(as_of_date),
         "universe_size": int(len(uni)),

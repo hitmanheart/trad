@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pandas import DataFrame
+
+JsonDict = dict[str, object]
 
 RECOVERABLE_SIGNAL_GENERATION_EXCEPTIONS = (
     ImportError,
@@ -40,6 +43,25 @@ def _dedup_keep_order(symbols: list[str]) -> list[str]:
             seen.add(ss)
             out.append(ss)
     return out
+
+
+def _json_dict(raw: object) -> JsonDict:
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(key): value for key, value in raw.items()}
+
+
+def _float_value(raw: object, default: float = 0.0) -> float:
+    if isinstance(raw, bool):
+        return float(raw)
+    if isinstance(raw, int | float):
+        return float(raw)
+    if isinstance(raw, str):
+        try:
+            return float(raw)
+        except ValueError:
+            return default
+    return default
 
 
 def generate_signals_dataframe(
@@ -90,7 +112,7 @@ def generate_signals_dataframe(
 
 def export_signals_dataframe_from_trading_plan(
     *,
-    full_plan: dict[str, Any],
+    full_plan: Mapping[str, object],
     analysis_date: str,
 ) -> DataFrame:
     """从已落盘 TradingPlan（plan JSON）导出 signals DataFrame。"""
@@ -104,27 +126,19 @@ def export_signals_dataframe_from_trading_plan(
     except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
         raise RuntimeError("pandas is required for signal export") from exc
 
-    rows: list[dict[str, Any]] = []
+    rows: list[JsonDict] = []
     raw = full_plan.get("signals") or []
     if isinstance(raw, list):
         for item in raw:
-            if not isinstance(item, dict):
+            row = _json_dict(item)
+            if not row:
                 continue
-            sym = str(item.get("symbol") or "")
+            sym = str(row.get("symbol") or "")
             if not sym:
                 continue
-            try:
-                pos = float(item.get("target_position", 0.0) or 0.0)
-            except (TypeError, ValueError, OverflowError):
-                pos = 0.0
-            try:
-                strength = float(item.get("signal_strength", 0.0) or 0.0)
-            except (TypeError, ValueError, OverflowError):
-                strength = 0.0
-            try:
-                conf = float(item.get("confidence", 0.0) or 0.0)
-            except (TypeError, ValueError, OverflowError):
-                conf = 0.0
+            pos = _float_value(row.get("target_position"))
+            strength = _float_value(row.get("signal_strength"))
+            conf = _float_value(row.get("confidence"))
 
             rows.append(
                 {
@@ -132,20 +146,20 @@ def export_signals_dataframe_from_trading_plan(
                     "position_size": float(max(0.0, pos)),
                     "signal_strength": float(max(0.0, strength)),
                     "confidence": float(min(1.0, max(0.0, conf))),
-                    "strength_explanation_owner": item.get("strength_explanation_owner"),
-                    "strength_explanation_owner_status": item.get("strength_explanation_owner_status"),
-                    "strength_explanation_source": item.get("strength_explanation_source"),
-                    "effective_scores_strength_consumer_source": item.get(
+                    "strength_explanation_owner": row.get("strength_explanation_owner"),
+                    "strength_explanation_owner_status": row.get("strength_explanation_owner_status"),
+                    "strength_explanation_source": row.get("strength_explanation_source"),
+                    "effective_scores_strength_consumer_source": row.get(
                         "effective_scores_strength_consumer_source"
                     ),
-                    "effective_scores_strength_consumer_status": item.get(
+                    "effective_scores_strength_consumer_status": row.get(
                         "effective_scores_strength_consumer_status"
                     ),
                     "analysis_date": str(analysis_date),
-                    "source_traders": item.get("source_traders"),
-                    "owner_trader": item.get("owner_trader"),
-                    "seat_id": item.get("seat_id"),
-                    "supporting_traders": item.get("supporting_traders"),
+                    "source_traders": row.get("source_traders"),
+                    "owner_trader": row.get("owner_trader"),
+                    "seat_id": row.get("seat_id"),
+                    "supporting_traders": row.get("supporting_traders"),
                 }
             )
 
@@ -184,10 +198,11 @@ def export_signals_dataframe_from_trading_plan_file(
             full_plan = json.load(f)
     except RECOVERABLE_SIGNAL_GENERATION_EXCEPTIONS as exc:
         raise ValueError(f"load trading plan failed: {plan_path}: {exc}") from exc
-    if not isinstance(full_plan, dict):
+    full_plan_payload = _json_dict(full_plan)
+    if not full_plan_payload:
         raise ValueError(f"invalid trading plan json: {plan_path}")
     return export_signals_dataframe_from_trading_plan(
-        full_plan=full_plan,
+        full_plan=full_plan_payload,
         analysis_date=str(analysis_date),
     )
 

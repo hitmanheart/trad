@@ -1902,7 +1902,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `trading_plan_generation.max_candidate_eval_per_trader`：每个 trader 的候选评估上限（默认 `60`）
     - `trading_plan_generation.candidate_ohlcv_lookback_days`：本地 OHLCV 证据窗口（日历天，默认 `180`）
     - `trading_plan_generation.enable_offline_eval_weights`：是否启用 offline-eval 权重链（默认 `true`）
-    - `trading_plan_generation.offline_eval_horizon`：offline-eval 主窗口（默认 `60` 交易日）
+    - `trading_plan_generation.offline_eval_horizon`：offline-eval 权重主窗口（默认 `25` 交易日；用于 fair25d 当前强弱判断；Team Gate 权重计算只读取该窗口）
     - `trading_plan_generation.offline_eval_max_staleness_trading_days`：offline-eval 新鲜度门禁（默认 `10` 交易日）
     - `trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days`：兼容残留字段；当前正式权重证据缺失/过期/质量不足时直接等权 fallback，不再沿用旧权重
     - 不再提供 `trading_plan_generation.market_env_weight_policy_mode` 正式配置开关：生产链固定走受门禁的 apply，policy 缺失、过期、样本不足或行为门禁不通过时自动 no-op 并写 diagnostics；`off/shadow/apply` 只允许隔离 replay/compare 显式覆写。
@@ -1922,7 +1922,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `config/config.json::trading_plan_generation.candidate_ohlcv_lookback_days = 180`
     - `config/config.json::trading_plan_generation.enable_local_market_data_preflight = true`（当前视为生产底线护栏；缺数据宁可 fail-fast，也不生成误导性计划）
     - `config/config.json::trading_plan_generation.enable_offline_eval_weights = true`
-    - `config/config.json::trading_plan_generation.offline_eval_horizon = 60`
+    - `config/config.json::trading_plan_generation.offline_eval_horizon = 25`（fair25d 当前强弱判断主窗口；Team Gate 资金权重、席位预算与 trader 进入最终计划的机会倾斜只读取该窗口；scheduled offline-eval 默认也只持续跟踪该窗口）
     - `config/config.json::trading_plan_generation.offline_eval_max_staleness_trading_days = 10`
     - `config/config.json::trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days = 30`（兼容残留；当前正式 fallback 不使用旧权重 carry-forward）
   - 固定语义（防止把代码配置误解成"人工开关"）
@@ -1935,6 +1935,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 仲裁权重（输出，供计划生成读取）：`runtime_data/trading_plan_arbitration_weights_last.json`（+ history）
     - history：`runtime_data/trading_plan_arbitration_weights_history/*.json`
 - 使用规则（强约束，赚钱语义优先）
+  - Team Gate 权重计算采用 fair25d-only：只读取 `trading_plan_generation.offline_eval_horizon` 指定的公平对比窗口；scheduled offline-eval 默认也只持续跟踪该窗口。5/20/60 等其他窗口只有在显式诊断任务中才允许临时产出，且不得改变资金分配、席位预算或 trader 进入最终计划的机会。
   - 若离线评估证据满足新鲜度门槛（默认：`<= 10` 交易日滞后）且质量门槛满足：从离线评估计算权重并写入 weights SSOT；
     - 质量门槛：evidence_quality / data_quality / plan_coverage；
     - 允许最多 `<= 1` 个 trader 质量不足不阻断更新（默认常见是 `explorer`），超过则视为质量不足。

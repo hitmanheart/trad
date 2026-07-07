@@ -272,7 +272,7 @@ def test_execute_trader_plan_export_fails_closed_when_accounting_health_gate_fai
     assert task.metadata["accounting_health_gate"]["status"] == "fail"
 
 
-def test_execute_trader_plan_export_refreshes_paper_report_without_account_ledger_write(
+def test_execute_trader_plan_export_refreshes_paper_report_with_formal_account_ledger_write(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -359,7 +359,7 @@ def test_execute_trader_plan_export_refreshes_paper_report_without_account_ledge
     )
 
     task = DataUpdateTask(
-        task_id="plan_paper_refresh_no_ledger_write",
+        task_id="plan_paper_refresh_with_formal_ledger_write",
         task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
         metadata={
             "as_of_date": "2026-06-19",
@@ -368,9 +368,9 @@ def test_execute_trader_plan_export_refreshes_paper_report_without_account_ledge
         },
     )
 
-    ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-paper-refresh-no-ledger-write")
+    ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-paper-refresh-with-ledger-write")
 
     assert ok is True
     assert captured["window_end"] == "2026-06-19"
     assert captured["write"] is True
-    assert captured["allow_account_ledger_write"] is False
+    assert captured["allow_account_ledger_write"] is True

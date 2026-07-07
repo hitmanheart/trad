@@ -28,9 +28,10 @@ import os
 import sys
 import time
 import uuid
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TypeAlias
 
 from zinfra.logging import get_logger
 from zservices.trading.calendar_service import TradingCalendarService, get_calendar_service
@@ -52,9 +53,11 @@ OFF_EVAL_CACHE_ROOT_ENV = "POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_R
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "position_sizing_mode_offline_compare_off_eval_cache"
 VERBOSE_IO_LOGS_ENV = "POSITION_SIZING_MODE_COMPARE_VERBOSE_IO_LOGS"
 LOGGER = get_logger(__name__)
+JsonDict: TypeAlias = dict[str, object]
+JsonRows: TypeAlias = list[JsonDict]
 
 
-def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
+def _compare_usage_contract(*, compare_name: str) -> JsonDict:
     return {
         "result_usage_scope": "historical_attribution_only",
         "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
@@ -84,12 +87,12 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def try_read_json(path: Path) -> dict[str, Any] | None:
+def try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -102,11 +105,11 @@ def try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
@@ -155,7 +158,7 @@ def _dedup_keep_order(values: list[str]) -> list[str]:
     return out
 
 
-def build_compare_default_plan_inputs(*, snapshot_root: Path, day: str) -> dict[str, Any]:
+def build_compare_default_plan_inputs(*, snapshot_root: Path, day: str) -> JsonDict:
     snap = _snapshot_path_for(snapshot_root, day=str(day))
     snapshot = try_read_json(snap) or {}
     selected = [str(x) for x in _list_or_empty(snapshot.get("selected_symbols")) if str(x)]
@@ -197,7 +200,7 @@ def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | No
     return candidate if candidate.exists() else root
 
 
-def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
+def _snapshot_has_effective_account_context(snapshot: Mapping[str, object]) -> bool:
     cash = _to_float(snapshot.get("cash"))
     total_value = _to_float(snapshot.get("current_portfolio_value"))
     positions = _dict_or_empty(snapshot.get("positions"))
@@ -205,9 +208,13 @@ def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     for row in positions.values():
         try:
             if isinstance(row, dict):
-                qty = max(float(row.get("shares") or 0.0), float(row.get("shares_total") or 0.0))
+                row_payload = _dict_or_empty(row)
+                qty = max(
+                    _to_float(row_payload.get("shares")),
+                    _to_float(row_payload.get("shares_total")),
+                )
             else:
-                qty = float(row or 0.0)
+                qty = _to_float(row)
         except (TypeError, ValueError, OverflowError):
             qty = 0.0
         if qty > 0.0:
@@ -216,11 +223,11 @@ def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     return bool(cash > 0.0 or total_value > 0.0 or has_position)
 
 
-def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], source: str) -> dict[str, Any]:
+def _build_compare_account_config_from_snapshot(*, snapshot: Mapping[str, object], source: str) -> JsonDict:
     cash = _to_float(snapshot.get("cash"))
     total_value = _to_float(snapshot.get("current_portfolio_value"))
     positions = _dict_or_empty(snapshot.get("positions"))
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "as_of_date": str(snapshot.get("as_of_date") or ""),
         "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
         "source": str(source),
@@ -246,7 +253,7 @@ def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], sou
     return out
 
 
-def try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
+def try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> JsonDict:
     hist_dir = _resolve_account_snapshot_history_dir(account_snapshot_root)
     if hist_dir is not None:
         snap = try_read_json(hist_dir / f"{str(day)}_account_snapshot.json")
@@ -269,18 +276,18 @@ def try_build_compare_account_config(*, day: str, account_snapshot_root: str | P
         return {}
 
 
-def _sha1_12(payload: dict[str, Any]) -> str:
+def _sha1_12(payload: Mapping[str, object]) -> str:
     raw = json.dumps(payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
     return hashlib.sha1(raw).hexdigest()[:12]
 
 
 def _load_or_build_offline_eval_report(
     *,
-    cache_key: dict[str, Any] | None,
+    cache_key: Mapping[str, object] | None,
     plan_root: Path,
     window_end: str,
     hz: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     cache_path: Path | None = None
     if isinstance(cache_key, dict):
         cache_sha12 = _sha1_12(cache_key)
@@ -297,10 +304,11 @@ def _load_or_build_offline_eval_report(
         write=False,
         evidence_mode="backfill",
     )
-    payload = rep if isinstance(rep, dict) else {"error": "offline_eval_report_not_dict"}
-    payload.setdefault("notes", [])
-    if isinstance(payload.get("notes"), list):
-        payload["notes"].append("generated_for=position_sizing_mode_offline_compare_service off-eval cache (facts-only)")
+    payload = _dict_or_empty(rep) if isinstance(rep, dict) else {"error": "offline_eval_report_not_dict"}
+    notes = payload.get("notes")
+    notes_list: list[object] = notes if isinstance(notes, list) else []
+    payload["notes"] = notes_list
+    notes_list.append("generated_for=position_sizing_mode_offline_compare_service off-eval cache (facts-only)")
     if cache_path is not None:
         safe_write_json(cache_path, payload)
     return payload
@@ -313,7 +321,7 @@ def _build_off_eval_cache_key(
     apply_mode: str,
     eval_horizon_trading_days: int,
     max_trade_fraction_per_day: float,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "schema_version": 3,
         "cache_scope": "position_sizing_mode_single_arm_offline_eval_v3",
@@ -326,7 +334,7 @@ def _build_off_eval_cache_key(
     }
 
 
-def calibration_evidence_for_offline_compare() -> dict[str, Any] | None:
+def calibration_evidence_for_offline_compare() -> JsonDict | None:
     src = try_read_json(Path("runtime_data/score_return_calibration_last.json"))
     if not isinstance(src, dict):
         return None
@@ -462,7 +470,7 @@ def _is_path_equal_or_under(path: Path, root: Path) -> bool:
         return False
 
 
-def _validate_position_sizing_mode_compare_plan_roots(*, plan_root_a: Path, plan_root_b: Path) -> dict[str, Any]:
+def _validate_position_sizing_mode_compare_plan_roots(*, plan_root_a: Path, plan_root_b: Path) -> JsonDict:
     protected_roots = {
         "formal_trading_plan_root": Path("reports/trader_plans").resolve(),
         "formal_accounting_root": Path("runtime_data/accounting").resolve(),
@@ -486,7 +494,7 @@ def _validate_position_sizing_mode_compare_plan_roots(*, plan_root_a: Path, plan
     return {"ok": True, "facts_only": True}
 
 
-def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
+def _extract_metrics(rep: Mapping[str, object], *, trader_key: str) -> JsonDict:
     res = _dict_or_empty(rep.get("results"))
     blk = _dict_or_empty(res.get(trader_key))
     cand = _dict_or_empty(blk.get("candidate"))
@@ -517,7 +525,7 @@ def _delta(a: object, b: object) -> float | None:
     return float(b_f) - float(a_f)
 
 
-def _summarize_sizer_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
+def _summarize_sizer_effects_on_day(plan_path: Path) -> JsonDict | None:
     plan = try_read_json(plan_path)
     if not isinstance(plan, dict):
         return None
@@ -571,7 +579,7 @@ def _summarize_sizer_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
     }
 
 
-def _preflight_evidence() -> dict[str, Any]:
+def _preflight_evidence() -> JsonDict:
     calib_path = Path("runtime_data/score_return_calibration_last.json")
     post_path = Path("runtime_data/position_sizing_posterior_last.json")
     calib = try_read_json(calib_path) or {}
@@ -604,7 +612,7 @@ def _preflight_evidence() -> dict[str, Any]:
     }
 
 
-def inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
+def inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, JsonDict]:
     # Fingerprint should NOT include window_end, so resume works for batch loops.
     fp = {
         "schema_version": 2,
@@ -642,12 +650,12 @@ def _is_fair_replay_plan_for_mode(plan_path: Path, *, mode: str) -> bool:
     return True
 
 
-def baseline_signals_for_position_sizing(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def baseline_signals_for_position_sizing(plan: Mapping[str, object]) -> dict[str, JsonDict]:
     signals = _list_or_empty(plan.get("signals"))
     diag = _dict_or_empty(plan.get("diagnostics"))
     ps = _dict_or_empty(diag.get("position_sizing"))
     per = _dict_or_empty(ps.get("per_symbol"))
-    out: dict[str, dict[str, Any]] = {}
+    out: dict[str, JsonDict] = {}
     for row in signals:
         if not isinstance(row, dict):
             continue
@@ -663,12 +671,10 @@ def baseline_signals_for_position_sizing(plan: dict[str, Any]) -> dict[str, dict
             row.get("local_intended_target_position_before_position_sizing"),
             row.get("target_position"),
         ):
-            try:
-                if candidate is not None:
-                    base = float(candidate)
-                    break
-            except (TypeError, ValueError, OverflowError):
-                continue
+            coerced = _coerce_float(candidate)
+            if coerced is not None:
+                base = float(coerced)
+                break
         out_row = dict(row)
         if base is not None:
             out_row["target_position"] = float(max(0.0, base))
@@ -680,7 +686,7 @@ def baseline_signals_for_position_sizing(plan: dict[str, Any]) -> dict[str, dict
     return out
 
 
-def _vol_evidence_from_plan(plan: dict[str, Any]) -> dict[str, Any] | None:
+def _vol_evidence_from_plan(plan: Mapping[str, object]) -> JsonDict | None:
     diag = _dict_or_empty(plan.get("diagnostics"))
     preview = diag.get("position_sizing_preview") if isinstance(diag.get("position_sizing_preview"), dict) else None
     if isinstance(preview, dict) and preview.get("annualized_volatility_by_symbol"):
@@ -693,7 +699,8 @@ def _vol_evidence_from_plan(plan: dict[str, Any]) -> dict[str, Any] | None:
         if not isinstance(row, dict):
             continue
         try:
-            v = float(row.get("volatility_annualized") or 0.0)
+            row_payload = _dict_or_empty(row)
+            v = _to_float(row_payload.get("volatility_annualized"))
         except (TypeError, ValueError, OverflowError):
             continue
         if v > 0.0:
@@ -703,7 +710,7 @@ def _vol_evidence_from_plan(plan: dict[str, Any]) -> dict[str, Any] | None:
     return {"status": "success", "lookback_days": None, "annualized_volatility_by_symbol": vols}
 
 
-def _extract_shares_by_symbol_from_account_config(account_config: dict[str, Any] | None) -> dict[str, float]:
+def _extract_shares_by_symbol_from_account_config(account_config: Mapping[str, object] | None) -> dict[str, float]:
     positions = _dict_or_empty(account_config.get("positions") if isinstance(account_config, dict) else None)
     out: dict[str, float] = {}
     for sym_raw, row_raw in positions.items():
@@ -712,17 +719,14 @@ def _extract_shares_by_symbol_from_account_config(account_config: dict[str, Any]
         if not sym:
             continue
         for candidate in (row.get("shares"), row.get("shares_total"), row_raw):
-            try:
-                shares = float(candidate or 0.0)
-            except (TypeError, ValueError, OverflowError):
-                continue
+            shares = _to_float(candidate)
             if shares > 0.0:
                 out[sym] = float(shares)
                 break
     return out
 
 
-def _extract_shares_by_symbol_from_signals(signals: list[dict[str, Any]] | None) -> dict[str, float]:
+def _extract_shares_by_symbol_from_signals(signals: Sequence[Mapping[str, object]] | None) -> dict[str, float]:
     out: dict[str, float] = {}
     for row in signals or []:
         if not isinstance(row, dict):
@@ -730,14 +734,8 @@ def _extract_shares_by_symbol_from_signals(signals: list[dict[str, Any]] | None)
         sym = str(row.get("symbol") or "").strip()
         if not sym:
             continue
-        try:
-            sellable = float(row.get("sellable_shares") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            sellable = 0.0
-        try:
-            locked = float(row.get("locked_shares_today") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            locked = 0.0
+        sellable = _to_float(row.get("sellable_shares"))
+        locked = _to_float(row.get("locked_shares_today"))
         shares = float(max(0.0, sellable) + max(0.0, locked))
         if shares > 0.0:
             out[sym] = float(shares)
@@ -746,19 +744,16 @@ def _extract_shares_by_symbol_from_signals(signals: list[dict[str, Any]] | None)
 
 def _build_fair_replay_portfolio_context(
     *,
-    source_plan: dict[str, Any],
-    account_config: dict[str, Any] | None,
-) -> tuple[dict[str, Any], dict[str, float]]:
+    source_plan: Mapping[str, object],
+    account_config: Mapping[str, object] | None,
+) -> tuple[JsonDict, dict[str, float]]:
     trading_plan = _dict_or_empty(source_plan.get("trading_plan"))
     diagnostics = _dict_or_empty(source_plan.get("diagnostics"))
 
     total_value = trading_plan.get("total_value")
     if total_value is None and isinstance(account_config, dict):
         total_value = account_config.get("total_value")
-    try:
-        total_value_f = float(total_value or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        total_value_f = 0.0
+    total_value_f = _to_float(total_value)
 
     cash_value = None
     if isinstance(account_config, dict):
@@ -767,16 +762,16 @@ def _build_fair_replay_portfolio_context(
             cash_value = account_config.get("cash")
     if cash_value is None:
         cash_value = total_value_f
-    try:
-        cash_value_f = float(cash_value or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        cash_value_f = 0.0
+    cash_value_f = _to_float(cash_value)
 
     shares_by_symbol = _extract_shares_by_symbol_from_account_config(account_config)
     if not shares_by_symbol:
-        shares_by_symbol = _extract_shares_by_symbol_from_signals(
-            _list_or_empty(source_plan.get("signals"))
-        )
+        signal_rows = [
+            _dict_or_empty(row)
+            for row in _list_or_empty(source_plan.get("signals"))
+            if isinstance(row, dict)
+        ]
+        shares_by_symbol = _extract_shares_by_symbol_from_signals(signal_rows)
 
     positions_detected = ""
     port_diag = _dict_or_empty(diagnostics.get("portfolio"))
@@ -805,9 +800,9 @@ def write_fair_replay_position_sizing_plan(
     apply_mode: str,
     cfg: TradingPlanGenerationConfig,
     overwrite: bool,
-    calibration_evidence: dict[str, Any] | None = None,
-    posterior_evidence: dict[str, Any] | None = None,
-    account_config: dict[str, Any] | None = None,
+    calibration_evidence: Mapping[str, object] | None = None,
+    posterior_evidence: Mapping[str, object] | None = None,
+    account_config: Mapping[str, object] | None = None,
 ) -> None:
     if target_plan_path.exists() and not overwrite and _is_fair_replay_plan_for_mode(target_plan_path, mode=str(mode)):
         return
@@ -815,7 +810,7 @@ def write_fair_replay_position_sizing_plan(
     if not isinstance(src, dict):
         return
 
-    target: dict[str, Any] = copy.deepcopy(src)
+    target: JsonDict = copy.deepcopy(src)
     diagnostics = _dict_or_empty(target.get("diagnostics"))
     target["diagnostics"] = diagnostics
     source_diagnostics = _dict_or_empty(src.get("diagnostics"))
@@ -831,8 +826,8 @@ def write_fair_replay_position_sizing_plan(
             vol_evidence=_vol_evidence_from_plan(src),
             mode_requested=str(mode),
             apply_mode_requested=str(apply_mode),
-            calibration_evidence=calibration_evidence,
-            posterior_evidence=posterior_evidence,
+            calibration_evidence=dict(calibration_evidence) if calibration_evidence is not None else None,
+            posterior_evidence=dict(posterior_evidence) if posterior_evidence is not None else None,
         )
         target["signals"] = [dict(out_signals[s]) for s in signals.keys() if s in out_signals]
         diagnostics["position_sizing"] = dict(ps_diag)
@@ -933,7 +928,7 @@ def _find_latest_history_for_window_end(window_end: str) -> Path | None:
     return cands[-1]
 
 
-def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]) -> dict[str, Any] | None:
+def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: Mapping[str, object]) -> JsonDict | None:
     """
     若存在同 fingerprint 的 ok 结果，则直接返回该结果（用于 batch resume）。
     返回 None 表示不跳过。
@@ -981,7 +976,7 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
             return None
     # Attach artifact hint, but keep original payload mostly intact.
     prev = dict(prev)
-    prev["notes"] = list(prev.get("notes") or []) + [f"resume_hit:history={p.as_posix()}"]
+    prev["notes"] = _list_or_empty(prev.get("notes")) + [f"resume_hit:history={p.as_posix()}"]
     return prev
 
 
@@ -989,17 +984,17 @@ def _batch_item_from_result(
     *,
     window_end: str,
     status: str,
-    result: dict[str, Any],
+    result: Mapping[str, object],
     duration_sec: float,
     reason: str | None = None,
     used_history_path: object | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     reason_metrics = _dict_or_empty(result.get("reason_metrics"))
     metrics = _dict_or_empty(result.get("metrics"))
     metrics_a = _dict_or_empty(metrics.get("a"))
     metrics_b = _dict_or_empty(metrics.get("b"))
     artifacts = _dict_or_empty(result.get("artifacts"))
-    item: dict[str, Any] = {
+    item: JsonDict = {
         "window_end": str(window_end),
         "status": str(status),
         "reason": str(reason if reason is not None else result.get("reason") or ""),
@@ -1034,15 +1029,15 @@ def run_one(
     args: argparse.Namespace,
     window_end: str,
     fp_sha12: str,
-    fp_obj: dict[str, Any],
+    fp_obj: Mapping[str, object],
     cal_svc: TradingCalendarService,
     plan_cfg: TradingPlanGenerationConfig,
-    preflight: dict[str, Any],
+    preflight: Mapping[str, object],
     window_days_override: list[str] | None = None,
     skip_plan_generation: bool = False,
-    off_eval_cache_key_a: dict[str, Any] | None = None,
-    off_eval_cache_key_b: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    off_eval_cache_key_a: Mapping[str, object] | None = None,
+    off_eval_cache_key_b: Mapping[str, object] | None = None,
+) -> JsonDict:
     hz = int(args.eval_horizon_trading_days)
     mode_a = str(args.mode_a).strip()
     mode_b = str(args.mode_b).strip()
@@ -1056,15 +1051,23 @@ def run_one(
 
     # Evidence preflight: bayes_kelly requires both calibration + posterior to be ready.
     pre = dict(preflight)
+    calibration_preflight = _dict_or_empty(pre.get("calibration"))
+    posterior_preflight = _dict_or_empty(pre.get("posterior"))
     compare_calibration_evidence = calibration_evidence_for_offline_compare()
     compare_posterior_evidence = try_read_json(Path("runtime_data/position_sizing_posterior_last.json"))
     if bool(args.require_evidence):
         bayes_modes = {"bayes_kelly", "bayes_kelly_sizing_overlay_v0"}
         if mode_a in bayes_modes or mode_b in bayes_modes:
-            if not bool(pre["calibration"]["ready_for_governed_enforce"]):
-                raise RuntimeError(f"calibration_not_ready:{pre['calibration']['status']}:{pre['calibration']['reason']}")
-            if not bool(pre["posterior"]["ready_for_governed_enforce"]):
-                raise RuntimeError(f"posterior_not_ready:{pre['posterior']['status']}:{pre['posterior']['reason']}")
+            if not bool(calibration_preflight.get("ready_for_governed_enforce")):
+                raise RuntimeError(
+                    "calibration_not_ready:"
+                    f"{calibration_preflight.get('status')}:{calibration_preflight.get('reason')}"
+                )
+            if not bool(posterior_preflight.get("ready_for_governed_enforce")):
+                raise RuntimeError(
+                    "posterior_not_ready:"
+                    f"{posterior_preflight.get('status')}:{posterior_preflight.get('reason')}"
+                )
 
     # Resolve window days (allow precomputed to avoid O(windows*horizon) calendar calls in batch).
     if window_days_override is not None:
@@ -1146,7 +1149,7 @@ def run_one(
                 ),
             )
 
-    def _plan_generation_cost_for_root(*, plan_root: Path, days_to_build: list[str]) -> dict[str, Any]:
+    def _plan_generation_cost_for_root(*, plan_root: Path, days_to_build: list[str]) -> JsonDict:
         snapshot_days = 0
         existing = 0
         to_build = 0
@@ -1175,9 +1178,11 @@ def run_one(
 
     cost_a = _plan_generation_cost_for_root(plan_root=plan_root_a, days_to_build=list(window_days))
     cost_b = _plan_generation_cost_for_root(plan_root=plan_root_b, days_to_build=list(window_days))
-    total_planned_build_count = int(cost_a["planned_build_count"]) + int(cost_b["planned_build_count"])
+    total_planned_build_count = _to_int(cost_a.get("planned_build_count")) + _to_int(
+        cost_b.get("planned_build_count")
+    )
     max_plan_build_count = _to_int(getattr(args, "max_plan_build_count", 40), 40)
-    plan_generation_cost: dict[str, Any] = {
+    plan_generation_cost: JsonDict = {
         "a": dict(cost_a),
         "b": dict(cost_b),
         "total_planned_build_count": total_planned_build_count,
@@ -1251,7 +1256,7 @@ def run_one(
         f"delta_total_return={delta_total}; delta_max_drawdown={delta_dd}; delta_trade_count={delta_trades}"
     )
 
-    artifacts: dict[str, Any] = {
+    artifacts: JsonDict = {
         "window_days_count": int(window_td),
         "window_start": (str(window_days[0]) if window_days else None),
         "window_end": (str(window_days[-1]) if window_days else None),
@@ -1261,7 +1266,7 @@ def run_one(
         },
         "plan_generation_cost": dict(plan_generation_cost),
     }
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "schema_version": 1,
         "run_id": str(run_id),
         "generated_at": str(generated_at),
@@ -1318,7 +1323,7 @@ def run_one(
     return out
 
 
-def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
+def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
     quiet_noisy_compare_loggers()
 
     window_ends = _parse_window_ends(args)
@@ -1341,7 +1346,7 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         }
 
     fp_sha12, fp_obj = inputs_fingerprint_sha1_12(args=args)
-    off_eval_cache_key_a: dict[str, Any] | None = {
+    off_eval_cache_key_a: JsonDict | None = {
         **_build_off_eval_cache_key(
             plan_root=str(args.plan_root_a),
             mode=str(args.mode_a),
@@ -1350,7 +1355,7 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
         )
     }
-    off_eval_cache_key_b: dict[str, Any] | None = {
+    off_eval_cache_key_b: JsonDict | None = {
         **_build_off_eval_cache_key(
             plan_root=str(args.plan_root_b),
             mode=str(args.mode_b),
@@ -1377,7 +1382,7 @@ def run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
 
     batch_started_at = _utc_now_iso()
     batch_t0 = _utc_now_ts()
-    items: list[dict[str, Any]] = []
+    items: list[JsonDict] = []
 
     # Batch acceleration (high value, no business semantic change):
     # - Precompute each window_end's trading-day window once;
@@ -1686,7 +1691,7 @@ def generate_position_sizing_mode_offline_compare_report(
     max_trade_fraction_per_day: float = 0.5,
     require_evidence: bool = False,
     print_json: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     args = argparse.Namespace(
         window_end=(str(window_end).strip() if window_end is not None and str(window_end).strip() else None),
         window_ends=(str(window_ends).strip() if window_ends is not None and str(window_ends).strip() else None),

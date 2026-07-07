@@ -25,9 +25,10 @@ import os
 import statistics
 import sys
 import uuid
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TypeAlias
 
 from zinfra.logging import get_logger
 from zservices.trading.calendar_service import TradingCalendarService, get_calendar_service
@@ -50,9 +51,10 @@ OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 OFF_EVAL_CACHE_ROOT_ENV = "EXIT_POLICY_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT"
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "exit_policy_offline_compare_off_eval_cache"
 LOGGER = get_logger(__name__)
+JsonDict: TypeAlias = dict[str, object]
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
+def _safe_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
@@ -67,7 +69,7 @@ def _safe_float(value: object) -> float | None:
         return None
 
 
-def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
+def _compare_usage_contract(*, compare_name: str) -> JsonDict:
     return {
         "result_usage_scope": "historical_attribution_only",
         "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
@@ -90,12 +92,12 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _sha1_12(payload: dict[str, Any]) -> str:
+def _sha1_12(payload: Mapping[str, object]) -> str:
     raw = json.dumps(payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
     return hashlib.sha1(raw).hexdigest()[:12]
 
@@ -139,7 +141,7 @@ def _is_path_equal_or_under(path: Path, root: Path) -> bool:
         return False
 
 
-def _validate_exit_policy_compare_plan_roots(*, plan_root_off: Path, plan_root_on: Path) -> dict[str, Any]:
+def _validate_exit_policy_compare_plan_roots(*, plan_root_off: Path, plan_root_on: Path) -> JsonDict:
     protected_roots = {
         "formal_trading_plan_root": Path("reports/trader_plans").resolve(),
         "formal_accounting_root": Path("runtime_data/accounting").resolve(),
@@ -163,7 +165,7 @@ def _validate_exit_policy_compare_plan_roots(*, plan_root_off: Path, plan_root_o
     return {"ok": True, "facts_only": True}
 
 
-def _extract_metrics(off: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
+def _extract_metrics(off: Mapping[str, object], *, trader_key: str) -> JsonDict:
     res = _safe_dict(off.get("results"))
     blk = _safe_dict(res.get(trader_key))
     cand = _safe_dict(blk.get("candidate"))
@@ -190,7 +192,7 @@ def _delta(a: object, b: object) -> float | None:
     return right - left
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -321,6 +323,15 @@ def _rate(xs: list[bool]) -> float | None:
         return None
 
 
+def _numeric_values(rows: Sequence[Mapping[str, object]], key: str) -> list[float]:
+    values: list[float] = []
+    for row in rows:
+        value = _safe_float(row.get(key))
+        if value is not None:
+            values.append(value)
+    return values
+
+
 def _parse_window_ends(args: argparse.Namespace) -> list[str]:
     if getattr(args, "window_end", None):
         return [str(args.window_end).strip()]
@@ -371,7 +382,7 @@ def _resolve_window_days(*, cal_svc: TradingCalendarService, window_end: str, hz
     return days[-hz:] if len(days) > hz else list(days)
 
 
-def _index_positions(plan: dict[str, Any]) -> dict[str, float]:
+def _index_positions(plan: Mapping[str, object]) -> dict[str, float]:
     """Extract target_position by symbol from a plan payload (best-effort)."""
     sigs = plan.get("signals")
     if not isinstance(sigs, list):
@@ -393,7 +404,7 @@ def _index_positions(plan: dict[str, Any]) -> dict[str, float]:
     return out
 
 
-def _summarize_exit_policy_flags(plan_on: dict[str, Any]) -> dict[str, Any]:
+def _summarize_exit_policy_flags(plan_on: Mapping[str, object]) -> JsonDict:
     """Summarize ExitPolicy-applied markers emitted by the plan generator (facts-only)."""
     sigs = plan_on.get("signals")
     if not isinstance(sigs, list):
@@ -410,7 +421,7 @@ def _summarize_exit_policy_flags(plan_on: dict[str, Any]) -> dict[str, Any]:
     return {"exit_policy_applied_symbols_count": int(applied), "by_action": dict(by_action)}
 
 
-def _summarize_exit_effects(*, plan_off_path: Path, plan_on_path: Path) -> dict[str, Any] | None:
+def _summarize_exit_effects(*, plan_off_path: Path, plan_on_path: Path) -> JsonDict | None:
     """Compare a single-day plan to quantify ExitPolicy effects (facts-only)."""
     off = _try_read_json(plan_off_path)
     on = _try_read_json(plan_on_path)
@@ -545,11 +556,11 @@ def _generate_plans_for_days(
 
 def _load_or_build_off_eval_report(
     *,
-    cache_key: dict[str, Any],
+    cache_key: Mapping[str, object],
     plan_root: Path,
     window_end: str,
     hz: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     cache_sha12 = _sha1_12(cache_key)
     cache_path = _off_eval_cache_dir() / f"{window_end}_{cache_sha12}_trading_plan_offline_eval.json"
     cached = _try_read_json(cache_path)
@@ -563,10 +574,11 @@ def _load_or_build_off_eval_report(
         horizons=[int(hz)],
         write=False,
     )
-    payload = rep if isinstance(rep, dict) else {"error": "offline_eval_report_not_dict"}
-    payload.setdefault("notes", [])
-    if isinstance(payload.get("notes"), list):
-        payload["notes"].append("generated_for=exit_policy_offline_compare_service off-branch cache (facts-only)")
+    payload = _safe_dict(rep) if isinstance(rep, dict) else {"error": "offline_eval_report_not_dict"}
+    notes = payload.get("notes")
+    notes_list: list[object] = notes if isinstance(notes, list) else []
+    payload["notes"] = notes_list
+    notes_list.append("generated_for=exit_policy_offline_compare_service off-branch cache (facts-only)")
     _safe_write_json(cache_path, payload)
     return payload
 
@@ -580,14 +592,14 @@ def _run_one_window_end(
     plan_root_off: Path,
     plan_root_on: Path,
     overwrite: bool,
-    inputs_fingerprint: dict[str, Any],
+    inputs_fingerprint: Mapping[str, object],
     wes_sorted_asc: list[str],
     calib_cache: dict[str, Path],
     calib_min_samples_per_bucket: int,
     window_days_override: list[str] | None = None,
     skip_plan_generation: bool = False,
-    off_eval_cache_key: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    off_eval_cache_key: Mapping[str, object] | None = None,
+) -> JsonDict:
     cal = get_calendar_service()
     if window_days_override is not None:
         window_days = [str(x) for x in window_days_override if str(x)]
@@ -673,7 +685,7 @@ def _run_one_window_end(
         f"delta_total_return={delta_total}; delta_max_drawdown={delta_dd}; delta_trade_count={delta_trades}"
     )
 
-    out = {
+    out: JsonDict = {
         "schema_version": 1,
         "run_id": run_id,
         "generated_at": generated_at,
@@ -731,7 +743,7 @@ def _run_one_window_end(
     return out
 
 
-def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
+def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
     window_ends = _parse_window_ends(args=args)
     is_batch = len(window_ends) > 1
 
@@ -748,7 +760,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
 
     # Fingerprint: used for batch resume + isolated plan roots (avoid mixing across changes).
     calib = _try_read_json(RUNTIME_DIR / "score_return_calibration_last.json") or {}
-    fp_obj = {
+    calib_diag = _safe_dict(calib.get("diagnostics"))
+    fp_obj: JsonDict = {
         "eval_horizon_trading_days": int(hz),
         "exit_policy_horizon_days": int(ep_hz),
         "exit_policy_algo_version": "v1.2_tail_risk_guard_only",
@@ -768,14 +781,14 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         "score_return_calibration": {
             "window_end": str(calib.get("window_end") or ""),
             "generated_at": str(calib.get("generated_at") or ""),
-            "diagnostics_status": str((calib.get("diagnostics") or {}).get("status") or ""),
+            "diagnostics_status": str(calib_diag.get("status") or ""),
         },
     }
     fp_raw = json.dumps(fp_obj, ensure_ascii=True, sort_keys=True).encode("utf-8")
     fp_sha12 = hashlib.sha1(fp_raw).hexdigest()[:12]
-    fp = {"sha1_12": str(fp_sha12), "inputs": dict(fp_obj)}
+    fp: JsonDict = {"sha1_12": str(fp_sha12), "inputs": dict(fp_obj)}
 
-    off_fp_obj = {
+    off_fp_obj: JsonDict = {
         "baseline_off_semantics_version": "v1",
         "eval_horizon_trading_days": int(hz),
         "snapshot_root": str(snapshot_root).replace("\\", "/"),
@@ -784,7 +797,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         "fixed_rebalance_scheduler": {"mode_requested": "static_urgency_v1", "apply_mode_requested": "enforce", "max_trade_fraction_per_day": 0.5},
     }
     off_fp_sha12 = _sha1_12(off_fp_obj)
-    off_eval_cache_key = {
+    off_eval_cache_key: JsonDict = {
         "baseline_off_sha1_12": str(off_fp_sha12),
         "eval_horizon_trading_days": int(hz),
         "plan_root_off": None,
@@ -814,9 +827,10 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         }
     off_eval_cache_key["plan_root_off"] = str(plan_root_off).replace("\\", "/")
 
-    items: list[dict[str, Any]] = []
+    items: list[JsonDict] = []
     batch_started_at = _utc_now_iso()
     batch_t0 = datetime.now(tz=timezone.utc).timestamp()
+    last_out: JsonDict | None = None
 
     window_days_by_end: dict[str, list[str]] = {}
     all_days: list[str] | None = None
@@ -931,6 +945,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     "out_hist_path": out_artifacts.get("out_hist"),
                 }
             )
+            last_out = out
             if (not is_batch) or bool(args.print_json):
                 sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
             if is_batch:
@@ -971,9 +986,9 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         ok_or_skipped_items = [x for x in items if x.get("status") in ("ok", "skipped")]
         err_items = [x for x in items if x.get("status") == "error"]
 
-        dtr = [float(x["delta_total_return"]) for x in ok_or_skipped_items if x.get("delta_total_return") is not None]
-        ddd = [float(x["delta_max_drawdown"]) for x in ok_or_skipped_items if x.get("delta_max_drawdown") is not None]
-        dtc = [float(x["delta_trade_count"]) for x in ok_or_skipped_items if x.get("delta_trade_count") is not None]
+        dtr = _numeric_values(ok_or_skipped_items, "delta_total_return")
+        ddd = _numeric_values(ok_or_skipped_items, "delta_max_drawdown")
+        dtc = _numeric_values(ok_or_skipped_items, "delta_trade_count")
         dd_not_worse = [x >= -1e-12 for x in ddd]
         tr_better = [x > 0.0 for x in dtr]
         both_better = [tr_better[i] and dd_not_worse[i] for i in range(min(len(tr_better), len(dd_not_worse)))]
@@ -1009,7 +1024,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             f"rate_dd_not_worse={summary['rate_max_drawdown_not_worse']}"
         )
 
-        batch = {
+        batch: JsonDict = {
             "schema_version": 1,
             "batch_id": str(batch_id),
             "generated_at": _utc_now_iso(),
@@ -1044,7 +1059,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
 
     if is_batch:
         return batch
-    return out if "out" in locals() and isinstance(out, dict) else {"status": "error", "reason": "compare_output_missing"}
+    return last_out if last_out is not None else {"status": "error", "reason": "compare_output_missing"}
 
 
 def generate_exit_policy_offline_compare_report(
@@ -1062,7 +1077,7 @@ def generate_exit_policy_offline_compare_report(
     resume: bool = False,
     continue_on_error: bool = False,
     print_json: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     norm_window_ends: list[str] | str | None = None
     if isinstance(window_ends, list):
         norm_window_ends = [str(x).strip() for x in window_ends if str(x).strip()]

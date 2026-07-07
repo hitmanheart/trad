@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, cast
 
 import pytest
 
@@ -42,7 +41,9 @@ def test_market_env_trader_weight_policy_report_basic(tmp_path: Path, monkeypatc
     assert out.get("status") == "ok"
     pol = (out.get("policy") or {}).get("by_environment") if isinstance(out.get("policy"), dict) else {}
     assert isinstance(pol, dict) and "trend_down" in pol
-    env = cast(dict[str, Any], pol["trend_down"])
-    mult = cast(dict[str, Any], env.get("multipliers") or {})
+    env = pol["trend_down"]
+    assert isinstance(env, dict)
+    mult = env.get("multipliers")
+    assert isinstance(mult, dict)
     assert float(mult.get("stable") or 0.0) > 1.0
     assert float(mult.get("trend") or 0.0) < 1.0

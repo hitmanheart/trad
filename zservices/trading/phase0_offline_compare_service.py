@@ -23,9 +23,10 @@ import argparse
 import json
 import sys
 import uuid
+from collections.abc import Mapping
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TypeAlias
 
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
@@ -39,9 +40,11 @@ from zservices.trading.trading_plan_offline_evaluation_service import (
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "phase0_offline_compare_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "phase0_offline_compare_history"
+JsonDict: TypeAlias = dict[str, object]
+JsonList: TypeAlias = list[object]
 
 
-def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
+def _compare_usage_contract(*, compare_name: str) -> JsonDict:
     return {
         "result_usage_scope": "historical_attribution_only",
         "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
@@ -57,12 +60,12 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -75,11 +78,11 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> JsonList:
     return list(value) if isinstance(value, list) else []
 
 
@@ -189,7 +192,7 @@ def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | No
     return candidate if candidate.exists() else root
 
 
-def snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
+def snapshot_has_effective_account_context(snapshot: Mapping[str, object]) -> bool:
     cash = _to_float(snapshot.get("cash"))
     total_value = _to_float(snapshot.get("current_portfolio_value"))
     positions = _dict_or_empty(snapshot.get("positions"))
@@ -197,9 +200,13 @@ def snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     for row in positions.values():
         try:
             if isinstance(row, dict):
-                qty = max(float(row.get("shares") or 0.0), float(row.get("shares_total") or 0.0))
+                row_payload = _dict_or_empty(row)
+                qty = max(
+                    _to_float(row_payload.get("shares")),
+                    _to_float(row_payload.get("shares_total")),
+                )
             else:
-                qty = float(row or 0.0)
+                qty = _to_float(row)
         except (TypeError, ValueError, OverflowError):
             qty = 0.0
         if qty > 0.0:
@@ -208,11 +215,11 @@ def snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     return bool(cash > 0.0 or total_value > 0.0 or has_position)
 
 
-def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], source: str) -> dict[str, Any]:
+def _build_compare_account_config_from_snapshot(*, snapshot: Mapping[str, object], source: str) -> JsonDict:
     cash = _to_float(snapshot.get("cash"))
     total_value = _to_float(snapshot.get("current_portfolio_value"))
     positions = _dict_or_empty(snapshot.get("positions"))
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "as_of_date": str(snapshot.get("as_of_date") or ""),
         "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
         "source": str(source),
@@ -238,7 +245,7 @@ def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], sou
     return out
 
 
-def try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
+def try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> JsonDict:
     hist_dir = _resolve_account_snapshot_history_dir(account_snapshot_root)
     if hist_dir is not None:
         snap = _try_read_json(hist_dir / f"{str(day)}_account_snapshot.json")
@@ -269,7 +276,7 @@ def _is_path_equal_or_under(path: Path, root: Path) -> bool:
         return False
 
 
-def _validate_phase0_compare_plan_roots(*, plan_root_off: Path, plan_root_on: Path) -> dict[str, Any]:
+def _validate_phase0_compare_plan_roots(*, plan_root_off: Path, plan_root_on: Path) -> JsonDict:
     protected_roots = {
         "formal_trading_plan_root": Path("reports/trader_plans").resolve(),
         "formal_accounting_root": Path("runtime_data/accounting").resolve(),
@@ -293,7 +300,7 @@ def _validate_phase0_compare_plan_roots(*, plan_root_off: Path, plan_root_on: Pa
     return {"ok": True, "facts_only": True}
 
 
-def extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
+def extract_metrics(rep: Mapping[str, object], *, trader_key: str) -> JsonDict:
     res = _dict_or_empty(rep.get("results"))
     blk = _dict_or_empty(res.get(trader_key))
     cand = _dict_or_empty(blk.get("candidate"))
@@ -360,7 +367,7 @@ def _delta(a: object, b: object) -> float | None:
     return float(b_f) - float(a_f)
 
 
-def _summarize_rebalance_scheduler_diag(rs: dict[str, Any] | None) -> dict[str, Any] | None:
+def _summarize_rebalance_scheduler_diag(rs: Mapping[str, object] | None) -> JsonDict | None:
     if not isinstance(rs, dict):
         return None
     per = _dict_or_empty(rs.get("per_symbol"))
@@ -371,8 +378,11 @@ def _summarize_rebalance_scheduler_diag(rs: dict[str, Any] | None) -> dict[str, 
         if not isinstance(row, dict):
             continue
         try:
-            d = float(row.get("desired_delta_position", row.get("desired_delta")) or 0.0)
-            s = float(row.get("scheduled_delta_today") or 0.0)
+            row_payload = _dict_or_empty(row)
+            d = _to_float(
+                row_payload.get("desired_delta_position", row_payload.get("desired_delta"))
+            )
+            s = _to_float(row_payload.get("scheduled_delta_today"))
         except (TypeError, ValueError, OverflowError):
             continue
         total_abs_desired += abs(d)
@@ -398,9 +408,9 @@ def _summarize_rebalance_scheduler_diag(rs: dict[str, Any] | None) -> dict[str, 
 
 def _rebalance_scheduler_ab_diff(
     *,
-    off_rs: dict[str, Any] | None,
-    on_rs: dict[str, Any] | None,
-) -> dict[str, Any]:
+    off_rs: Mapping[str, object] | None,
+    on_rs: Mapping[str, object] | None,
+) -> JsonDict:
     off_per = _dict_or_empty(off_rs.get("per_symbol") if isinstance(off_rs, dict) else None)
     on_per = _dict_or_empty(on_rs.get("per_symbol") if isinstance(on_rs, dict) else None)
     symbols = sorted({str(x) for x in off_per.keys()} | {str(x) for x in on_per.keys()})
@@ -438,7 +448,7 @@ def _rebalance_scheduler_ab_diff(
     }
 
 
-def _order_value_by_symbol(plan: dict[str, Any]) -> dict[str, float]:
+def _order_value_by_symbol(plan: Mapping[str, object]) -> dict[str, float]:
     tp = _dict_or_empty(plan.get("trading_plan"))
     orders = _list_or_empty(tp.get("orders"))
     out: dict[str, float] = {}
@@ -457,7 +467,7 @@ def _order_value_by_symbol(plan: dict[str, Any]) -> dict[str, float]:
     return out
 
 
-def _order_ab_diff(*, off_plan: dict[str, Any], on_plan: dict[str, Any]) -> dict[str, Any]:
+def _order_ab_diff(*, off_plan: Mapping[str, object], on_plan: Mapping[str, object]) -> JsonDict:
     off_values = _order_value_by_symbol(off_plan)
     on_values = _order_value_by_symbol(on_plan)
     symbols = sorted(set(off_values) | set(on_values))
@@ -482,11 +492,11 @@ def _order_ab_diff(*, off_plan: dict[str, Any], on_plan: dict[str, Any]) -> dict
 
 def assess_phase0_compare_quality(
     *,
-    metrics_off: dict[str, Any],
-    metrics_on: dict[str, Any],
-    effects: dict[str, Any],
+    metrics_off: Mapping[str, object],
+    metrics_on: Mapping[str, object],
+    effects: Mapping[str, object],
     requested_rebalance_mode_on: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     reasons: list[str] = []
     auxiliary_reasons: list[str] = []
     required_metric_fields = [
@@ -505,11 +515,11 @@ def assess_phase0_compare_quality(
         for field in required_metric_fields:
             if metrics.get(field) is None:
                 reasons.append(f"{side}_{field}_missing")
-        try:
-            if float(metrics.get("trade_count") or 0.0) <= 0.0:
-                reasons.append(f"{side}_trade_count_zero")
-        except (TypeError, ValueError, OverflowError):
+        trade_count = _coerce_float(metrics.get("trade_count"))
+        if trade_count is None:
             reasons.append(f"{side}_trade_count_invalid")
+        elif trade_count <= 0.0:
+            reasons.append(f"{side}_trade_count_zero")
 
     rb_on = _dict_or_empty(effects.get("rebalance_scheduler_on") or effects.get("rebalance_scheduler"))
     requested_on = str(requested_rebalance_mode_on or "").strip()
@@ -559,14 +569,14 @@ def assess_phase0_compare_quality(
     }
 
 
-def _summarize_phase0_effects(*, plan_off_path: Path, plan_on_path: Path) -> dict[str, Any]:
+def _summarize_phase0_effects(*, plan_off_path: Path, plan_on_path: Path) -> JsonDict:
     """Quantify whether Phase0 modules actually took effect on window_end plan (operator-facing)."""
     off = _try_read_json(plan_off_path) or {}
     on = _try_read_json(plan_on_path) or {}
     off_diag = _dict_or_empty(off.get("diagnostics"))
     on_diag = _dict_or_empty(on.get("diagnostics"))
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "window_end_day": str(plan_off_path.parent.name),
         "position_sizing": None,
         "rebalance_scheduler": None,
@@ -584,8 +594,9 @@ def _summarize_phase0_effects(*, plan_off_path: Path, plan_on_path: Path) -> dic
             if not isinstance(row, dict):
                 continue
             try:
-                base = float(row.get("base_target_position") or 0.0)
-                fin = float(row.get("final_target_position") or 0.0)
+                row_payload = _dict_or_empty(row)
+                base = _to_float(row_payload.get("base_target_position"))
+                fin = _to_float(row_payload.get("final_target_position"))
             except (TypeError, ValueError, OverflowError):
                 continue
             if fin + 1e-9 < base:
@@ -643,7 +654,7 @@ def generate_phase0_offline_compare_report(
     rebalance_scheduler_apply_mode_off: str | None = None,
     rebalance_scheduler_apply_mode_on: str | None = None,
     print_json: bool = True,
-) -> dict[str, Any]:
+) -> JsonDict:
     args = argparse.Namespace(
         window_end=str(window_end),
         eval_horizon_trading_days=int(eval_horizon_trading_days),
@@ -724,7 +735,7 @@ def generate_phase0_offline_compare_report(
         rebalance_scheduler_apply_mode=args.rebalance_scheduler_apply_mode_on,
     )
 
-    def _plan_generation_cost_for_root(*, plan_root: Path, days_to_build: list[str]) -> dict[str, Any]:
+    def _plan_generation_cost_for_root(*, plan_root: Path, days_to_build: list[str]) -> JsonDict:
         snapshot_days = 0
         existing = 0
         to_build = 0
@@ -753,9 +764,11 @@ def generate_phase0_offline_compare_report(
 
     cost_off = _plan_generation_cost_for_root(plan_root=plan_root_off_path, days_to_build=list(window_days))
     cost_on = _plan_generation_cost_for_root(plan_root=plan_root_on_path, days_to_build=list(window_days))
-    total_planned_build_count = int(cost_off["planned_build_count"]) + int(cost_on["planned_build_count"])
+    total_planned_build_count = _to_int(cost_off.get("planned_build_count")) + _to_int(
+        cost_on.get("planned_build_count")
+    )
     max_plan_build_count_value = _to_int(args.max_plan_build_count, 40)
-    plan_generation_cost: dict[str, Any] = {
+    plan_generation_cost: JsonDict = {
         "off": dict(cost_off),
         "on": dict(cost_on),
         "total_planned_build_count": total_planned_build_count,

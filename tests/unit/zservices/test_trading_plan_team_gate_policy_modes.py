@@ -109,6 +109,79 @@ def test_offline_eval_reward_prefers_higher_return_and_lower_drawdown(tmp_path, 
     assert str(me.get("mode") or "") == "off"
 
 
+def test_offline_eval_team_gate_weights_use_fair25d_only(tmp_path, monkeypatch) -> None:
+    """Money-impacting Team Gate weights must ignore non-preferred diagnostic horizons."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+
+    offline_path = tmp_path / "offline_eval.json"
+    offline = _make_offline_eval_payload(
+        window_end="2026-02-14",
+        results={
+            "stable__25": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.20, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+            "trend__25": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+            "stable__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=-0.20, max_drawdown=-0.30)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+            "trend__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.40, max_drawdown=-0.05)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+        },
+    )
+    _write_json(offline_path, offline)
+
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(offline_path),
+        offline_eval_horizon=25,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_carry_forward_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.0,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=999,
+        offline_eval_weight_ema_alpha=1.0,
+        offline_eval_weight_max_delta_per_update=1.0,
+        market_env_weight_policy_mode="off",
+        enable_local_market_data_preflight=False,
+    )
+
+    weights, diag = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
+        cfg=cfg,
+        trader_types=["stable", "trend"],
+        as_of_date="2026-02-14",
+        market_env_trader_suggestions=None,
+    )
+
+    assert abs(sum(weights.values()) - 1.0) < 1e-12
+    assert float(weights["stable"]) > float(weights["trend"])
+    assert (diag or {}).get("horizons_to_try") == [25]
+    assert (diag or {}).get("horizon_weights") == {25: 1.0}
+    assert str((diag or {}).get("weight_horizon_mode") or "") == "preferred_horizon_only"
+    raw = (diag or {}).get("raw") or {}
+    stable_per_horizon = (raw.get("stable") or {}).get("per_horizon") or {}
+    trend_per_horizon = (raw.get("trend") or {}).get("per_horizon") or {}
+    assert list(stable_per_horizon.keys()) == ["25"]
+    assert list(trend_per_horizon.keys()) == ["25"]
+
+
 def test_offline_eval_weights_all_equal_when_metrics_identical(tmp_path, monkeypatch) -> None:
     """Boundary: all traders identical => equal weights (within tolerance)."""
     from zservices.trading import trading_plan_generation_service as m

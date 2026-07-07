@@ -545,29 +545,22 @@ def _load_trader_weights_from_offline_eval(
     raw_scores: dict[str, float] = {}
     raw_meta: dict[str, Any] = {}
 
-    # Long-term weights: blend multi-horizon evidence when available.
-    # Rationale:
-    # - 单一 horizon 容易被短期噪音/节假日扰动；
-    # - 5/20/60 是项目当前正式约束的最小集合（README / PROJECT_CONTRACTS 已固化），做加权融合更稳。
-    horizon_weights: dict[int, float] = {60: 0.5, 20: 0.3, 5: 0.2}
+    # Formal Team Gate weights are fair-window-only:
+    # - cfg.offline_eval_horizon is the money-impacting comparison window (currently fair25d).
+    # - Other horizons may exist in offline-eval reports for diagnostics, but must not alter
+    #   capital allocation or a trader's chance to enter the final team plan.
     try:
         preferred_h = int(cfg.offline_eval_horizon)
     except (TypeError, ValueError):
-        preferred_h = 60
-    if preferred_h not in horizon_weights:
-        # 若用户配置了非标准 horizon（例如 90），也允许参与，但权重保持保守。
-        horizon_weights[int(preferred_h)] = 0.5
-
-    horizons_to_try: list[int] = []
-    for h in [preferred_h, 60, 20, 5]:
-        try:
-            hh = int(h)
-        except (TypeError, ValueError):
-            continue
-        if hh not in horizons_to_try:
-            horizons_to_try.append(hh)
+        preferred_h = 25
+    horizon_weights: dict[int, float] = {int(preferred_h): 1.0}
+    horizons_to_try: list[int] = [int(preferred_h)]
     out_diag["horizons_to_try"] = list(horizons_to_try)
     out_diag["horizon_weights"] = dict(horizon_weights)
+    out_diag["weight_horizon_mode"] = "preferred_horizon_only"
+    out_diag["diagnostic_horizons_excluded_from_weighting"] = [
+        h for h in [5, 20, 60] if int(h) != int(preferred_h)
+    ]
 
     def _safe_metric(d: object, key: str) -> float | None:
         if not isinstance(d, dict):
@@ -744,7 +737,7 @@ def _load_trader_weights_from_offline_eval(
             raw_meta[tr] = {"reason": "ok", "per_horizon": per_horizon}
 
         # Evidence quality penalty:
-        # - If only short horizons (e.g., 5d) succeed while 20/60 fail, shrink hard.
+        # - Only the configured fair comparison horizon contributes to money-impacting weights.
         if attempted_weight_sum > 0.0:
             evidence_quality = float(success_weight_sum) / float(attempted_weight_sum)
         else:

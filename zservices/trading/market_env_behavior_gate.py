@@ -7,12 +7,19 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Any
+from collections.abc import Mapping
 
 from share.contracts.market_env_contracts import build_market_env_axis_probability_read
 
 MIN_BEHAVIOR_CONFIDENCE = 0.65
 MIN_BEHAVIOR_TOP2_MARGIN = 0.10
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 def _safe_float(value: object) -> float | None:
@@ -47,8 +54,8 @@ def _parse_probability_distribution(value: object) -> dict[str, float]:
     return out
 
 
-def evaluate_market_env_behavior_gate(evidence: dict[str, Any] | None) -> dict[str, Any]:
-    payload = evidence if isinstance(evidence, dict) else {}
+def evaluate_market_env_behavior_gate(evidence: Mapping[str, object] | None) -> JsonDict:
+    payload = _json_dict(evidence)
     status = str(payload.get("status") or "").strip().lower()
     confidence = _safe_float(
         payload.get("probability_combined_confidence")
@@ -62,9 +69,9 @@ def evaluate_market_env_behavior_gate(evidence: dict[str, Any] | None) -> dict[s
         or payload.get("market_env_probability_distribution_json")
     )
     top2_margin: float | None = None
-    axis_read: dict[str, Any] = {}
+    axis_read: JsonDict = {}
     if distribution:
-        axis_read = build_market_env_axis_probability_read(distribution)
+        axis_read = _json_dict(build_market_env_axis_probability_read(distribution))
         confidence = _safe_float(axis_read.get("probability_combined_confidence"))
         top2_margin = _safe_float(axis_read.get("probability_combined_margin"))
     else:
@@ -75,7 +82,7 @@ def evaluate_market_env_behavior_gate(evidence: dict[str, Any] | None) -> dict[s
             or payload.get("market_env_probability_top2_margin")
         )
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "allowed": True,
         "reason": "ok",
         "status": status or "unknown",
@@ -120,5 +127,5 @@ def evaluate_market_env_behavior_gate(evidence: dict[str, Any] | None) -> dict[s
     return out
 
 
-def is_market_env_behavior_allowed(evidence: dict[str, Any] | None) -> bool:
+def is_market_env_behavior_allowed(evidence: Mapping[str, object] | None) -> bool:
     return bool(evaluate_market_env_behavior_gate(evidence).get("allowed"))

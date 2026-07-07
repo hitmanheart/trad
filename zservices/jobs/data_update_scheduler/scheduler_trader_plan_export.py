@@ -1818,8 +1818,11 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
             plan_files=list(plan_files),
         )
 
-        # Monitoring-only: paper_trading replay summary (local SSOT only).
-        # - Does NOT affect plan generation or TradeGate decisions.
+        # Formal accounting materialization: the official default team plan is the
+        # only scheduler path allowed to write paper fills into the account ledger.
+        # The lower-level paper replay API remains read-only by default so research
+        # and non-official plan roots cannot mutate formal accounting by accident.
+        # - Does NOT affect plan generation or TradeGate decisions for this run.
         # - If data is missing, the artifact is written as status=no_data/error (fail-fast),
         #   but we do not crash the scheduler task.
         try:
@@ -1864,7 +1867,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     horizon=260,
                     retention_days=90,
                     write=True,
-                    allow_account_ledger_write=False,
+                    allow_account_ledger_write=True,
                 )
             if skip_paper_refresh_for_reset_seed:
                 task.metadata["paper_trading_refresh_skipped"] = {

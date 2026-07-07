@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+JsonDict = dict[str, object]
 
 
-def get_position_sizing_mode_governance_contract() -> dict[str, Any]:
+def get_position_sizing_mode_governance_contract() -> JsonDict:
     """
     我们想做什么（目标）：
     - 给 Bayes/Kelly 仓位治理提供唯一默认契约来源。

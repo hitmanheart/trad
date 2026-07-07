@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import asdict
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -13,6 +14,8 @@ if TYPE_CHECKING:
         CandidateGenerationRequest,
         CandidateGenerationResult,
     )
+
+JsonDict = dict[str, object]
 
 RECOVERABLE_CANDIDATE_GENERATION_EXCEPTIONS = (
     ImportError,
@@ -31,7 +34,7 @@ class _RankUniverseForTraderFn(Protocol):
         df: pd.DataFrame,
         *,
         trader_type: str,
-        policy_config: dict[str, Any] | None = None,
+        policy_config: Mapping[str, object] | None = None,
     ) -> tuple[pd.DataFrame, object]: ...
 
 
@@ -48,7 +51,7 @@ def generate_candidates_by_trader(
     request: CandidateGenerationRequest,
     *,
     stock_pool: pd.DataFrame,
-    config: dict[str, Any] | None = None,
+    config: Mapping[str, object] | None = None,
 ) -> CandidateGenerationResult:
     from share.contracts.candidate_generation_contracts import (
         CandidateGenerationResult,
@@ -60,7 +63,7 @@ def generate_candidates_by_trader(
     if stock_pool is None:
         raise ValueError("stock_pool is required")
 
-    cfg = dict(config) if isinstance(config, dict) else {}
+    cfg: JsonDict = dict(config) if isinstance(config, Mapping) else {}
     score_field = str(cfg.get("score_field") or "amount")
 
     df = stock_pool
@@ -112,7 +115,7 @@ def generate_candidates_by_trader(
 
     candidate_symbols_by_trader: dict[str, list[str]] = {}
     candidate_scores_by_trader: dict[str, list[CandidateScoreDict]] = {}
-    per_trader_diagnostics: dict[str, Any] = {}
+    per_trader_diagnostics: JsonDict = {}
 
     for trader_type in list(getattr(request, "trader_types", []) or []):
         tt = str(trader_type).lower()

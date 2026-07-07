@@ -73,6 +73,33 @@ def _list_or_empty(value: object) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+def _resolve_offline_eval_horizons(*, task_metadata: dict[str, Any]) -> list[int]:
+    """Resolve scheduled offline-eval horizons from the formal fair-window SSOT."""
+    horizons_set: set[int] = set()
+    try:
+        from zservices.trading.trading_plan_generation_service import (
+            try_build_trading_plan_generation_config_from_ssot,
+        )
+
+        cfg = try_build_trading_plan_generation_config_from_ssot()
+        preferred = int(getattr(cfg, "offline_eval_horizon", 25) or 25)
+        if preferred > 0:
+            horizons_set.add(preferred)
+    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS:
+        horizons_set.add(25)
+
+    raw_h = task_metadata.get("horizons") if isinstance(task_metadata, dict) else None
+    if isinstance(raw_h, list):
+        for x in raw_h:
+            try:
+                xx = int(x)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if xx > 0:
+                horizons_set.add(xx)
+    return sorted(horizons_set)
+
+
 def _maybe_backfill_recent_trader_plans_for_offline_eval(
     *,
     task: DataUpdateTask,
@@ -266,19 +293,10 @@ def _execute_trading_plan_offline_eval(
         precheck = should_generate_new_offline_eval(force_rerun=force_rerun)
         task.metadata["trading_plan_offline_eval_precheck"] = dict(precheck)
 
-        # 强约束：离线评估必须至少包含 5/20/60 三档窗口，避免"只跑 5 日"
-        # 导致 team pipeline 的权重证据（默认优先 horizon=60）永远缺失。
-        raw_h = task.metadata.get("horizons")
-        horizons_set: set[int] = {5, 20, 60}
-        if isinstance(raw_h, list):
-            for x in raw_h:
-                try:
-                    xx = int(x)
-                except (TypeError, ValueError, OverflowError):
-                    continue
-                if xx > 0:
-                    horizons_set.add(xx)
-        horizons = sorted(horizons_set)
+        # 强约束：默认只持续跟踪正式权重主窗口。
+        # 其他 horizon 仅在任务 metadata 显式要求时作为临时诊断窗口加入。
+        horizons = _resolve_offline_eval_horizons(task_metadata=dict(task.metadata))
+        task.metadata["trading_plan_offline_eval_horizons"] = list(horizons)
         trader_types = task.metadata.get("trader_types")
 
         if not bool(precheck.get("should_generate")):

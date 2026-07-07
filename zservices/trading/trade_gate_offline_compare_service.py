@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import TypeAlias
 
 import pandas as pd
 
@@ -29,6 +30,8 @@ from zinfra.logging import get_logger
 from zservices.trading.calendar_service import get_calendar_service
 
 logger = get_logger(__name__)
+JsonDict: TypeAlias = dict[str, object]
+SignalRows: TypeAlias = list[JsonDict]
 
 RECOVERABLE_TRADE_GATE_COMPARE_EXCEPTIONS = (
     RuntimeError,
@@ -47,7 +50,7 @@ OUT_LAST = RUNTIME_DIR / "trade_gate_offline_compare_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "trade_gate_offline_compare_history"
 
 
-def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
+def _compare_usage_contract(*, compare_name: str) -> JsonDict:
     return {
         "result_usage_scope": "historical_attribution_only",
         "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
@@ -63,7 +66,7 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _read_json(path: Path) -> dict[str, Any] | None:
+def _read_json(path: Path) -> JsonDict | None:
     try:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
@@ -72,7 +75,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -86,7 +89,7 @@ def _safe_float(value: object, default: float = 0.0) -> float:
         return float(default)
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
+def _safe_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
@@ -94,7 +97,7 @@ def _write_compare_report_snapshot(
     *,
     history_key: str,
     run_id: str,
-    payload: dict[str, Any],
+    payload: Mapping[str, object],
     log_write: bool = False,
 ) -> None:
     hist_path = OUT_HIST_DIR / f"{history_key}_{run_id}_trade_gate_offline_compare.json"
@@ -114,7 +117,7 @@ def _parse_history_filename(filename: str, *, suffix: str) -> tuple[str, str] | 
     return parts[0], parts[1]
 
 
-def _load_signals_for_day(csv_path: str) -> list[dict[str, Any]]:
+def _load_signals_for_day(csv_path: str) -> SignalRows:
     p = Path(csv_path)
     if not p.exists():
         raise FileNotFoundError(str(p))
@@ -125,7 +128,7 @@ def _load_signals_for_day(csv_path: str) -> list[dict[str, Any]]:
         raise ValueError(f"signals csv missing symbol column: {p}")
     if "position_size" not in df.columns:
         raise ValueError(f"signals csv missing position_size column: {p}")
-    out: list[dict[str, Any]] = []
+    out: SignalRows = []
     for _, row in df.iterrows():
         sym = str(row.get("symbol") or "").strip()
         if not sym:
@@ -156,21 +159,21 @@ class JoinedDay:
 class ReplaySignalsStrategy:
     """BacktestEngine adapter: return recorded target positions for each day."""
 
-    def __init__(self, *, signals_by_date: dict[str, list[dict[str, Any]]], name: str) -> None:
-        self._signals_by_date = signals_by_date
+    def __init__(self, *, signals_by_date: Mapping[str, SignalRows], name: str) -> None:
+        self._signals_by_date = dict(signals_by_date)
         self.name = name
 
     def generate_signals(
         self,
         ts: datetime,
-        market_snapshot: dict[str, Any],
+        market_snapshot: Mapping[str, object],
         market_data: object,
-    ) -> list[dict[str, Any]]:
+    ) -> SignalRows:
         key = ts.date().isoformat()
         return list(self._signals_by_date.get(key, []))
 
 
-def compute_basic_metrics(results: object) -> dict[str, Any]:
+def compute_basic_metrics(results: object) -> JsonDict:
     """Compute a compact metric set for evidence reports (facts-only).
 
     Migration note:
@@ -212,14 +215,16 @@ def compute_basic_metrics(results: object) -> dict[str, Any]:
     if not isinstance(results, dict):
         return {"success": False, "reason": "invalid_results_type"}
 
-    ph = results.get("portfolio_history") or []
+    payload = _safe_dict(results)
+    ph = payload.get("portfolio_history") or []
     if not isinstance(ph, list) or len(ph) < 2:
         return {"success": False, "reason": "insufficient_portfolio_history"}
 
     values: list[float] = []
     for row in ph:
         try:
-            values.append(float(row.get("portfolio_value") or 0.0))
+            row_payload = _safe_dict(row)
+            values.append(_safe_float(row_payload.get("portfolio_value"), 0.0))
         except (TypeError, ValueError, OverflowError):
             values.append(0.0)
     if len(values) < 2 or values[0] <= 0.0:
@@ -233,7 +238,7 @@ def compute_basic_metrics(results: object) -> dict[str, Any]:
     peak = s.cummax()
     dd = (s - peak) / peak
     max_drawdown = float(dd.min()) if len(dd) else 0.0
-    trade_history = results.get("trade_history") or []
+    trade_history = payload.get("trade_history") or []
     trade_count = len(trade_history) if isinstance(trade_history, list) else 0
     return {
         "success": True,
@@ -248,7 +253,7 @@ def compute_basic_metrics(results: object) -> dict[str, Any]:
     }
 
 
-def _extract_engine_facts_from_eval_result(v: object) -> dict[str, Any]:
+def _extract_engine_facts_from_eval_result(v: object) -> JsonDict:
     meta = getattr(v, "metadata", None)
     if not isinstance(meta, dict) or not meta:
         return {}
@@ -261,7 +266,7 @@ def _join_days_internal(
     window_days: int,
     allow_date_fallback: bool,
     allow_prefix_latest: bool = False,
-) -> tuple[list[JoinedDay], dict[str, Any]]:
+) -> tuple[list[JoinedDay], JsonDict]:
     # Research/offline evidence must preserve production workflow identity.
     # Date-only or prefix-latest joins can pair different workflow runs and are
     # therefore retired even if an old caller still passes the legacy flags.
@@ -287,15 +292,15 @@ def _join_days_internal(
         payload = _read_json(p)
         if not payload:
             continue
-        ss = payload.get("signals_summary") or {}
-        artifacts = ss.get("artifacts") or {}
+        ss = _safe_dict(payload.get("signals_summary"))
+        artifacts = _safe_dict(ss.get("artifacts"))
         csv_path = (
             str(artifacts.get("signals_csv_history") or "").strip()
             or str(artifacts.get("signals_csv") or "").strip()
         )
         if not csv_path:
             continue
-        gov = ss.get("governance") or {}
+        gov = _safe_dict(ss.get("governance"))
         cap_factor: float | None = None
         if isinstance(gov, dict) and "cap_factor" in gov:
             raw_cap_factor = gov.get("cap_factor")
@@ -314,9 +319,9 @@ def _join_days_internal(
         payload = _read_json(p)
         if not payload:
             continue
-        decision = payload.get("trade_gate_pre_execution") or {}
-        evidence = decision.get("evidence") or {}
-        rec = evidence.get("recommendation") or {}
+        decision = _safe_dict(payload.get("trade_gate_pre_execution"))
+        evidence = _safe_dict(decision.get("evidence"))
+        rec = _safe_dict(evidence.get("recommendation"))
         block = (
             bool(rec.get("recommended_trade_enabled") is False)
             and str(rec.get("recommended_decision") or "").upper() == "BLOCK"
@@ -441,7 +446,7 @@ def _join_days_internal(
     if window_days > 0 and len(joined_sorted) > window_days:
         joined_sorted = joined_sorted[-window_days:]
 
-    stats: dict[str, Any] = {
+    stats: JsonDict = {
         "date_fallback_enabled": bool(allow_date_fallback),
         "prefix_latest_enabled": bool(allow_prefix_latest),
         "exact_joined_days": int(sum(1 for d in joined_sorted if d.join_mode == "exact")),
@@ -481,12 +486,12 @@ def _expand_eval_window_if_too_short(
     window_start: str,
     window_end: str,
     min_trading_days: int = 10,
-) -> tuple[str, str, dict[str, Any]]:
+) -> tuple[str, str, JsonDict]:
     """Ensure evaluation window has enough bars for backtest engine stability.
 
     This is evidence-only; it must not change production behavior.
     """
-    meta: dict[str, Any] = {"adjusted": False}
+    meta: JsonDict = {"adjusted": False}
     try:
         if not window_start or not window_end:
             return window_start, window_end, meta
@@ -518,7 +523,7 @@ def _expand_eval_window_if_too_short(
     return window_start, window_end, meta
 
 
-def _scale_signals(signals: list[dict[str, Any]], *, cap_factor: float | None) -> list[dict[str, Any]]:
+def _scale_signals(signals: SignalRows, *, cap_factor: float | None) -> SignalRows:
     if cap_factor is None:
         return list(signals)
     try:
@@ -529,13 +534,13 @@ def _scale_signals(signals: list[dict[str, Any]], *, cap_factor: float | None) -
         return list(signals)
     if cap <= 0.0:
         return []
-    out: list[dict[str, Any]] = []
+    out: SignalRows = []
     for s in signals:
         sym = str(s.get("symbol") or "").strip()
         if not sym:
             continue
         try:
-            w = float(s.get("target_position") or 0.0)
+            w = _safe_float(s.get("target_position"), 0.0)
         except (TypeError, ValueError, OverflowError):
             w = 0.0
         w2 = w * cap
@@ -553,7 +558,7 @@ def generate_trade_gate_offline_compare_report(
     commission: float | None = None,
     slippage: float | None = None,
     write: bool = True,
-) -> dict[str, Any]:
+) -> JsonDict:
     # Collect joined history candidates. This function must be deterministic and
     # must NOT change production behavior; failures should be recorded as SSOT.
     days, join_stats = _join_days_internal(
@@ -574,7 +579,7 @@ def generate_trade_gate_offline_compare_report(
         window_end = days[-1].as_of_date
 
     if not days:
-        empty_report = {
+        empty_report: JsonDict = {
             "run_id": uuid.uuid4().hex[:12],
             "generated_at": _utc_now_iso(),
             "gate_version_id": "gate_v1_preview",
@@ -619,15 +624,15 @@ def generate_trade_gate_offline_compare_report(
     # Filter joined candidates by signals availability (avoid empty-universe crashes).
     # If multiple candidates exist per date, prefer: exact > date_only_unique > prefix_latest,
     # and prefer the candidate with more signals rows.
-    def _safe_load_signals(path: str) -> list[dict[str, Any]]:
+    def _safe_load_signals(path: str) -> SignalRows:
         try:
             return _load_signals_for_day(path)
         except (OSError, UnicodeDecodeError, FileNotFoundError, ValueError, TypeError, KeyError, AttributeError, pd.errors.EmptyDataError, pd.errors.ParserError):
             return []
 
     chosen_days: list[JoinedDay] = []
-    chosen_meta: dict[str, dict[str, Any]] = {}
-    by_date_candidates: dict[str, list[tuple[JoinedDay, list[dict[str, Any]]]]] = {}
+    chosen_meta: dict[str, JsonDict] = {}
+    by_date_candidates: dict[str, list[tuple[JoinedDay, SignalRows]]] = {}
     for d in days:
         sigs = _safe_load_signals(d.signals_csv)
         by_date_candidates.setdefault(d.as_of_date, []).append((d, sigs))
@@ -657,7 +662,7 @@ def generate_trade_gate_offline_compare_report(
         }
 
     if not chosen_days:
-        empty_signals_report = {
+        empty_signals_report: JsonDict = {
             "run_id": uuid.uuid4().hex[:12],
             "generated_at": _utc_now_iso(),
             "gate_version_id": "gate_v1_preview",
@@ -685,11 +690,11 @@ def generate_trade_gate_offline_compare_report(
     # Re-assign days to the chosen set (deterministic, bounded).
     days = sorted(chosen_days, key=lambda x: x.as_of_date)
 
-    baseline_by_date: dict[str, list[dict[str, Any]]] = {}
-    block_by_date: dict[str, list[dict[str, Any]]] = {}
-    governed_by_date: dict[str, list[dict[str, Any]]] = {}
-    block_governed_by_date: dict[str, list[dict[str, Any]]] = {}
-    per_day: list[dict[str, Any]] = []
+    baseline_by_date: dict[str, SignalRows] = {}
+    block_by_date: dict[str, SignalRows] = {}
+    governed_by_date: dict[str, SignalRows] = {}
+    block_governed_by_date: dict[str, SignalRows] = {}
+    per_day: list[JsonDict] = []
     universe: set[str] = set()
 
     for d in days:
@@ -722,7 +727,7 @@ def generate_trade_gate_offline_compare_report(
 
     universe_list = sorted([u for u in universe if u])
     if not universe_list:
-        empty_universe_report = {
+        empty_universe_report: JsonDict = {
             "run_id": uuid.uuid4().hex[:12],
             "generated_at": _utc_now_iso(),
             "gate_version_id": "gate_v1_preview",
@@ -784,7 +789,7 @@ def generate_trade_gate_offline_compare_report(
     run_id = uuid.uuid4().hex[:12]
     generated_at = _utc_now_iso()
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "run_id": run_id,
         "generated_at": generated_at,
         "gate_version_id": "gate_v1_preview",
@@ -828,7 +833,7 @@ def generate_trade_gate_offline_compare_report(
         out["calendar"] = {"error": str(exc)}
 
     try:
-        def _eval(signals_by_date: dict[str, list[dict[str, Any]]], *, name: str) -> EvaluationResult:
+        def _eval(signals_by_date: Mapping[str, SignalRows], *, name: str) -> EvaluationResult:
             req = EvaluationRequest(
                 config=cfg,
                 strategy_instance=ReplaySignalsStrategy(signals_by_date=signals_by_date, name=name),
@@ -852,7 +857,7 @@ def generate_trade_gate_offline_compare_report(
             _write_compare_report_snapshot(history_key=str(window_end), run_id=str(run_id), payload=out)
         return out
 
-    def _raw_fields(res: object) -> dict[str, Any]:
+    def _raw_fields(res: object) -> JsonDict:
         ef = _extract_engine_facts_from_eval_result(res)
         return {
             "start_date": getattr(res, "start_date", None) or ef.get("start_date") or str(eval_start),
@@ -862,7 +867,7 @@ def generate_trade_gate_offline_compare_report(
         }
 
     bm = compute_basic_metrics(baseline_res)
-    cand_metrics: dict[str, dict[str, Any]] = {
+    cand_metrics: dict[str, JsonDict] = {
         "block": compute_basic_metrics(block_res),
         "governed": compute_basic_metrics(governed_res),
         "block_governed": compute_basic_metrics(block_governed_res),
@@ -890,16 +895,16 @@ def generate_trade_gate_offline_compare_report(
     # Simple recommendation (does not auto-switch): pick best among candidates that satisfy hard constraints.
     # Hard constraints are recorded in docs/architecture/TRADE_GATE_GOVERNANCE.md and should remain aligned:
     #   mdd_improve >= 0.03 and return_not_worse_than -0.03.
-    recommended: dict[str, Any] = {"status": "needs_review", "recommended_candidate": None}
+    recommended: JsonDict = {"status": "needs_review", "recommended_candidate": None}
     if bm.get("success"):
-        baseline_mdd = float(bm.get("max_drawdown", 0.0) or 0.0)
-        baseline_ret = float(bm.get("total_return", 0.0) or 0.0)
+        baseline_mdd = _safe_float(bm.get("max_drawdown"), 0.0)
+        baseline_ret = _safe_float(bm.get("total_return"), 0.0)
         ok: list[tuple[str, float, float]] = []
         for name, m in cand_metrics.items():
             if not m.get("success"):
                 continue
-            cand_mdd = float(m.get("max_drawdown", 0.0) or 0.0)
-            cand_ret = float(m.get("total_return", 0.0) or 0.0)
+            cand_mdd = _safe_float(m.get("max_drawdown"), 0.0)
+            cand_ret = _safe_float(m.get("total_return"), 0.0)
             mdd_improve = baseline_mdd - cand_mdd
             ret_delta = cand_ret - baseline_ret
             if mdd_improve >= 0.03 and ret_delta >= -0.03:

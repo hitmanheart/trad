@@ -20,6 +20,7 @@ from zui.pages.trading_plan_page import (
     _build_distribution_t_track_formal_pre_review_readout,
     _build_executable_order_summary_rows,
     _build_final_plan_summary_rows,
+    _build_formal_plan_status_for_as_of_date,
     _build_opening_overview_readout,
     _build_same_day_plan_file_row,
     _build_same_day_workflow_plan_compare_readout,
@@ -1035,6 +1036,51 @@ def test_build_today_workflow_plan_status_marks_missing_when_no_formal_plan_even
     assert status["current_formal_exists"] is False
     assert status["today_formal_plan_status_kind"] == "missing"
     assert status["today_formal_plan_banner_level"] == "error"
+
+
+def test_build_formal_plan_status_warns_when_account_inputs_are_stale(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-07-06"
+    plan_dir.mkdir(parents=True)
+    write_json(
+        plan_dir / "trading_plan_final.json",
+        {
+            "diagnostics": {
+                "team_seat_budget": {
+                    "inputs": {
+                        "account_source": "ssot(runtime_data/accounting)",
+                        "available_cash": 100763.2272,
+                        "total_value": 189097.2272,
+                    }
+                }
+            },
+            "trading_plan": {"orders": []},
+        },
+    )
+    account_dir = tmp_path / "runtime_data" / "accounting"
+    account_dir.mkdir(parents=True)
+    write_json(
+        account_dir / "account_snapshot_last.json",
+        {
+            "cash": 53916.60192,
+            "current_portfolio_value": 192369.60192,
+        },
+    )
+
+    status = _build_formal_plan_status_for_as_of_date(
+        plan_root=tmp_path / "reports" / "trader_plans",
+        as_of_date="2026-07-06",
+    )
+
+    assert status["today_formal_plan_status_kind"] == "formal_exists_but_account_input_stale"
+    assert status["today_formal_plan_banner_level"] == "warning"
+    assert "账户输入已落后" in status["today_formal_plan_banner_text"]
+    freshness = status["formal_plan_account_input_freshness"]
+    assert freshness["status"] == "stale"
+    assert freshness["mismatch_count"] == 2
 
 
 def test_trading_plan_page_workflow_history_section_uses_warning_banner_for_recovered_today_plan() -> None:

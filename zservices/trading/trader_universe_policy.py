@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from math import log1p
-from typing import Any
 
 import pandas as pd
+
+JsonDict = dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -56,7 +58,7 @@ def _apply_contextual_zero_weight_gates(
     *,
     scored: pd.DataFrame,
     weights: dict[str, float],
-    cfg: dict[str, Any],
+    cfg: Mapping[str, object],
     degrade_reasons: list[str],
 ) -> dict[str, pd.Series]:
     """Apply lightweight per-row gates that can zero out specific policy weights.
@@ -265,7 +267,7 @@ def rank_universe_for_trader(
     df: pd.DataFrame,
     *,
     trader_type: str,
-    policy_config: dict[str, Any] | None = None,
+    policy_config: Mapping[str, object] | None = None,
 ) -> tuple[pd.DataFrame, TraderUniversePolicyDecision]:
     """Rank candidate universe by trader_type (no randomness, no fake data)."""
 
@@ -298,7 +300,7 @@ def rank_universe_for_trader(
             degrade_reason=f"missing required columns: {missing}",
         )
 
-    cfg = policy_config if isinstance(policy_config, dict) else {}
+    cfg: JsonDict = dict(policy_config) if isinstance(policy_config, Mapping) else {}
     role_contract_version, role_identity, divergence_seed_fields = _role_contract_fields_for_trader(tt)
 
     # 人类友好别名：允许用“万元”口径配置流动性阈值，避免业务侧被底层 amount 单位困扰。
@@ -354,12 +356,10 @@ def rank_universe_for_trader(
         ("max_volatility_20d", "<="),
     ):
         val = cfg.get(key)
-        if val is None:
+        val_float = _safe_float(val)
+        if val_float is None:
             continue
-        try:
-            thresholds.append((key, op, float(val)))
-        except (TypeError, ValueError, OverflowError):
-            continue
+        thresholds.append((key, op, val_float))
 
     filtered = work
     for key, op, val in thresholds:

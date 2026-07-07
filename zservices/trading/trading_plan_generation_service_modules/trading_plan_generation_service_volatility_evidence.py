@@ -4,12 +4,12 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pandas as pd
 
+JsonDict = dict[str, object]
 
-def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dict[str, Any]]:
+
+def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, JsonDict]:
     """Estimate trading days per year from local trading calendar SSOT.
 
     This is used for annualizing daily volatility without hardcoding 252.
@@ -18,7 +18,7 @@ def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dic
 
     _date_minus_days = svc.date_minus_days
 
-    diag: dict[str, Any] = {"status": "skipped", "as_of_date": str(as_of_date)}
+    diag: JsonDict = {"status": "skipped", "as_of_date": str(as_of_date)}
     try:
         from zservices.trading.calendar_service import get_calendar_service
 
@@ -49,12 +49,12 @@ def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dic
 
 def _compute_local_volatility_evidence(
     *,
-    data_manager: Any | None,
+    data_manager: object | None,
     symbols: list[str],
     as_of_date: str,
     lookback_days: int,
     min_return_obs: int = 20,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Compute realized volatility evidence from local OHLCV (local SSOT only).
 
     Output is facts/evidence only. It must be deterministic and must not pull remote data.
@@ -67,7 +67,7 @@ def _compute_local_volatility_evidence(
     _try_load_local_ohlcv = svc.try_load_local_ohlcv
     _try_extract_df_max_date_yyyymmdd = svc.try_extract_df_max_date_yyyymmdd
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "status": "skipped",
         "as_of_date": str(as_of_date),
         "lookback_days": int(lookback_days),
@@ -88,12 +88,12 @@ def _compute_local_volatility_evidence(
     out["end_date"] = str(as_of_date)
 
     tdpy, tdpy_diag = _estimate_trading_days_per_year(as_of_date=str(as_of_date))
-    out["annualization"] = dict(tdpy_diag)
+    annualization: JsonDict = dict(tdpy_diag)
+    out["annualization"] = annualization
     if tdpy is None or tdpy <= 0:
         out["status"] = "blocked"
         out["reason"] = "annualization_trading_days_missing"
-        out["annualization"] = dict(out["annualization"])
-        out["annualization"]["status"] = "blocked_missing_annualization"
+        annualization["status"] = "blocked_missing_annualization"
         return out
 
     ann_sqrt = float(tdpy) ** 0.5

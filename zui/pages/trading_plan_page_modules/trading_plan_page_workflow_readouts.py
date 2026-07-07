@@ -352,6 +352,92 @@ def _build_today_formal_plan_history_status(
     }
 
 
+def _build_formal_plan_account_input_freshness_status(
+    formal_plan_path: Path | None,
+) -> dict[str, Any]:
+    if formal_plan_path is None:
+        return {"status": "missing_plan", "mismatch_count": 0, "facts_only": True}
+    plan = _try_read_json_dict(formal_plan_path)
+    if not isinstance(plan, dict):
+        return {"status": "plan_unreadable", "mismatch_count": 0, "facts_only": True}
+    diagnostics = _dict_or_empty(plan.get("diagnostics"))
+    team_budget = _dict_or_empty(diagnostics.get("team_seat_budget"))
+    inputs = _dict_or_empty(team_budget.get("inputs"))
+    if not inputs:
+        return {"status": "plan_account_inputs_missing", "mismatch_count": 0, "facts_only": True}
+
+    account_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
+    account = _try_read_json_dict(account_path)
+    if not isinstance(account, dict):
+        return {
+            "status": "current_account_unavailable",
+            "account_snapshot_path": account_path.as_posix(),
+            "mismatch_count": 0,
+            "facts_only": True,
+        }
+
+    checks = [
+        (
+            "available_cash",
+            _to_float_or_none(inputs.get("available_cash")),
+            _to_float_or_none(account.get("cash") if account.get("cash") is not None else account.get("available_cash")),
+        ),
+        (
+            "total_value",
+            _to_float_or_none(inputs.get("total_value")),
+            _to_float_or_none(
+                account.get("current_portfolio_value")
+                if account.get("current_portfolio_value") is not None
+                else account.get("total_value")
+            ),
+        ),
+    ]
+    mismatches: list[dict[str, Any]] = []
+    for field, plan_value, current_value in checks:
+        if plan_value is None or current_value is None:
+            continue
+        diff = float(current_value) - float(plan_value)
+        if abs(diff) > 0.01:
+            mismatches.append(
+                {
+                    "field": field,
+                    "plan_value": float(plan_value),
+                    "current_value": float(current_value),
+                    "diff": float(diff),
+                }
+            )
+    status = "stale" if mismatches else "fresh"
+    return {
+        "status": status,
+        "account_snapshot_path": account_path.as_posix(),
+        "plan_account_source": str(inputs.get("account_source") or ""),
+        "mismatch_count": int(len(mismatches)),
+        "mismatches": mismatches[:5],
+        "facts_only": True,
+    }
+
+
+def _apply_formal_plan_account_input_freshness_status(
+    status: dict[str, Any],
+    *,
+    formal_plan_path: Path | None,
+) -> dict[str, Any]:
+    freshness = _build_formal_plan_account_input_freshness_status(formal_plan_path)
+    status["formal_plan_account_input_freshness"] = freshness
+    if (
+        formal_plan_path is not None
+        and str(freshness.get("status") or "") == "stale"
+        and int(freshness.get("mismatch_count") or 0) > 0
+    ):
+        status["today_formal_plan_status_kind"] = "formal_exists_but_account_input_stale"
+        status["today_formal_plan_banner_level"] = "warning"
+        status["today_formal_plan_banner_text"] = (
+            "今日正式计划文件已存在，但其账户输入已落后于当前正式账户；"
+            "涉及现金或总资产差异，使用前应重新生成正式计划，不可直接当作今日交易依据。"
+        )
+    return status
+
+
 def _build_formal_plan_status_for_as_of_date(
     *,
     plan_root: Path,
@@ -369,6 +455,10 @@ def _build_formal_plan_status_for_as_of_date(
     formal_plan_path = resolve_current_formal_team_plan_path(plan_dir) if plan_dir.exists() and plan_dir.is_dir() else None
     status = _build_today_formal_plan_history_status(
         as_of_date=day,
+        formal_plan_path=formal_plan_path,
+    )
+    status = _apply_formal_plan_account_input_freshness_status(
+        status,
         formal_plan_path=formal_plan_path,
     )
     status["current_formal_exists"] = formal_plan_path is not None
@@ -397,6 +487,10 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
     history_as_of_date = str(source_as_of_date or today_str)
     history_status = _build_today_formal_plan_history_status(
         as_of_date=history_as_of_date,
+        formal_plan_path=current_formal_plan_path,
+    )
+    history_status = _apply_formal_plan_account_input_freshness_status(
+        history_status,
         formal_plan_path=current_formal_plan_path,
     )
     if current_formal_exists and source_as_of_date and source_as_of_date != today_str:

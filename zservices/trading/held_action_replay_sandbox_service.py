@@ -12,9 +12,9 @@ from __future__ import annotations
 import json
 import uuid
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedgerService
 from zservices.preflight.held_action_formal_candidate_evidence_service import (
@@ -35,26 +35,29 @@ SUPPORTED_ROUND1_REPLAY_MODES = {
     "historical_artifacts_only",
 }
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _safe_dict(value: object) -> JsonDict:
+    return {str(k): v for k, v in value.items()} if isinstance(value, Mapping) else {}
 
 
 def _safe_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _dict_rows(value: object) -> list[dict[str, Any]]:
-    return [row for row in _safe_list(value) if isinstance(row, dict)]
+def _dict_rows(value: object) -> JsonRows:
+    return [_safe_dict(row) for row in _safe_list(value) if isinstance(row, Mapping)]
 
 
 def _is_path_equal_or_under(path: Path, root: Path) -> bool:
@@ -123,7 +126,7 @@ def _normalize_round1_replay_mode(round1_replay_mode: str | None) -> str:
     return mode
 
 
-def _build_paper_diagnostics_summary(paper_payload: dict[str, Any]) -> dict[str, Any]:
+def _build_paper_diagnostics_summary(paper_payload: Mapping[str, object]) -> JsonDict:
     inputs = _safe_dict(paper_payload.get("inputs"))
     result = _safe_dict(paper_payload.get("result"))
     execution = _safe_dict(result.get("execution_diagnostics"))
@@ -147,29 +150,29 @@ def _build_paper_diagnostics_summary(paper_payload: dict[str, Any]) -> dict[str,
         root_cause_tags.append("trade_history_empty")
     if portfolio_positions_nonzero_days == 0:
         root_cause_tags.append("portfolio_never_held")
-    if int(signals_window.get("days_with_any_signal") or 0) <= 1 and (
+    if _safe_int(signals_window.get("days_with_any_signal")) <= 1 and (
         int(len(trade_history)) == 0 or portfolio_positions_nonzero_days == 0
     ):
         root_cause_tags.append("signals_concentrated_or_sparse")
-    if int(order_history and len(order_history) or 0) == 0 and int(signals_last_day.get("nonzero_count") or 0) > 0:
+    if int(order_history and len(order_history) or 0) == 0 and _safe_int(signals_last_day.get("nonzero_count")) > 0:
         root_cause_tags.append("last_day_signals_not_filled_within_window")
-    if float(cash_utilization.get("avg_cash_ratio") or 0.0) >= 0.99:
+    if _safe_float(cash_utilization.get("avg_cash_ratio"), 0.0) >= 0.99:
         root_cause_tags.append("cash_almost_unused")
     return {
         "status": str(paper_payload.get("status") or ""),
         "window_end": str(paper_payload.get("window_end") or ""),
         "plan_root": str(inputs.get("plan_root") or ""),
-        "plan_days_available": int(inputs.get("plan_days_available") or 0),
-        "calendar_days_available": int(inputs.get("calendar_days_available") or 0),
+        "plan_days_available": _safe_int(inputs.get("plan_days_available")),
+        "calendar_days_available": _safe_int(inputs.get("calendar_days_available")),
         "portfolio_days": int(len(portfolio_history)),
         "portfolio_nonzero_position_days": int(portfolio_positions_nonzero_days),
         "trade_count": int(len(trade_history)),
         "order_count": int(len(order_history)),
-        "signals_days_total": int(signals_window.get("days_total") or 0),
-        "signals_days_with_any_signal": int(signals_window.get("days_with_any_signal") or 0),
-        "signals_last_day_nonzero_count": int(signals_last_day.get("nonzero_count") or 0),
-        "avg_cash_ratio": float(cash_utilization.get("avg_cash_ratio") or 0.0),
-        "avg_invested_ratio": float(cash_utilization.get("avg_invested_ratio") or 0.0),
+        "signals_days_total": _safe_int(signals_window.get("days_total")),
+        "signals_days_with_any_signal": _safe_int(signals_window.get("days_with_any_signal")),
+        "signals_last_day_nonzero_count": _safe_int(signals_last_day.get("nonzero_count")),
+        "avg_cash_ratio": _safe_float(cash_utilization.get("avg_cash_ratio"), 0.0),
+        "avg_invested_ratio": _safe_float(cash_utilization.get("avg_invested_ratio"), 0.0),
         "plan_window_start": str(plan_coverage.get("window_start") or ""),
         "plan_window_end": str(plan_coverage.get("window_end") or ""),
         "hints": [str(item) for item in hints[:5]],
@@ -177,8 +180,8 @@ def _build_paper_diagnostics_summary(paper_payload: dict[str, Any]) -> dict[str,
         "headline": (
             f"paper窗口 {str(plan_coverage.get('window_start') or '')}→"
             f"{str(plan_coverage.get('window_end') or str(paper_payload.get('window_end') or ''))}，"
-            f"信号日 {int(signals_window.get('days_with_any_signal') or 0)}/"
-            f"{int(signals_window.get('days_total') or 0)}，"
+            f"信号日 {_safe_int(signals_window.get('days_with_any_signal'))}/"
+            f"{_safe_int(signals_window.get('days_total'))}，"
             f"成交 {int(len(trade_history))} 笔，"
             f"持仓非空日 {int(portfolio_positions_nonzero_days)} 天"
         ),
@@ -197,6 +200,17 @@ def _safe_float(value: object, default: float = 0.0) -> float:
         return float(default)
 
 
+def _safe_int(value: object, default: int = 0) -> int:
+    try:
+        if value in {None, ""}:
+            return int(default)
+        if not isinstance(value, str | bytes | bytearray | int | float):
+            return int(default)
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
 def _list_formal_named_seats() -> list[str]:
     try:
         from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
@@ -206,7 +220,7 @@ def _list_formal_named_seats() -> list[str]:
         return []
 
 
-def _build_formal_named_seat_cash_map(*, total_cash: float) -> tuple[dict[str, float], dict[str, Any]]:
+def _build_formal_named_seat_cash_map(*, total_cash: float) -> tuple[dict[str, float], JsonDict]:
     formal_seats = _list_formal_named_seats()
     if not formal_seats:
         raise RuntimeError("formal_named_seats_missing_for_held_action_replay")
@@ -254,11 +268,11 @@ def _resolve_snapshot_owner_trader(*, owner_trader: str, formal_seats: set[str])
 
 def _build_remaining_purchase_lots_by_date(
     *,
-    order_history: list[dict[str, Any]],
+    order_history: Sequence[Mapping[str, object]],
     owner_trader: str,
-) -> dict[str, dict[str, list[dict[str, Any]]]]:
-    lots_by_symbol: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    lots_by_date: dict[str, dict[str, list[dict[str, Any]]]] = {}
+) -> dict[str, dict[str, JsonRows]]:
+    lots_by_symbol: defaultdict[str, JsonRows] = defaultdict(list)
+    lots_by_date: dict[str, dict[str, JsonRows]] = {}
     rows = sorted(
         [row for row in order_history if isinstance(row, dict)],
         key=lambda row: (
@@ -315,13 +329,13 @@ def _build_remaining_purchase_lots_by_date(
 
 def build_isolated_account_snapshots_from_portfolio_history(
     *,
-    portfolio_history: list[dict[str, Any]],
-    order_history: list[dict[str, Any]] | None = None,
+    portfolio_history: Sequence[Mapping[str, object]],
+    order_history: Sequence[Mapping[str, object]] | None = None,
     snapshot_root: Path,
     trace_id: str,
     paper_payload_path: str,
     owner_trader: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     snapshot_root.mkdir(parents=True, exist_ok=True)
     accounting_root = snapshot_root.parent
     seat_ledger_service = SeatLedgerService(paths=SeatLedgerPaths(base_dir=accounting_root))
@@ -362,15 +376,12 @@ def build_isolated_account_snapshots_from_portfolio_history(
         seat_reserved_cash_by_id = {seat_id: 0.0 for seat_id in seat_cash_by_id}
         seat_deployable_cash_by_id = {seat_id: float(value) for seat_id, value in seat_cash_by_id.items()}
         positions_raw = _safe_dict(row.get("positions"))
-        positions: dict[str, Any] = {}
+        positions: JsonDict = {}
         for symbol, qty in positions_raw.items():
             symbol_text = str(symbol or "").strip()
             if not symbol_text:
                 continue
-            try:
-                shares = float(qty or 0.0)
-            except (TypeError, ValueError):
-                shares = 0.0
+            shares = _safe_float(qty, 0.0)
             if shares <= 0.0:
                 continue
             purchase_lots = [
@@ -492,7 +503,7 @@ def run_held_action_replay_sandbox(
     paper_trader_type: str = "",
     enable_opportunistic_research_candidate_a: bool = False,
     trace_id: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     normalized_trace_id = _normalize_trace_id(trace_id)
     trader_types_resolved = _normalize_trader_types(trader_types)
     round1_replay_mode_resolved = _normalize_round1_replay_mode(round1_replay_mode)
@@ -604,7 +615,7 @@ def run_held_action_replay_sandbox(
     evidence_artifacts = _safe_dict(evidence.get("artifacts"))
     paper_summary = _build_paper_diagnostics_summary(paper_payload)
 
-    payload = {
+    payload: JsonDict = {
         "schema_version": "held_action_replay_sandbox_v0",
         "generated_at": _utc_now_iso(),
         "status": "ok",

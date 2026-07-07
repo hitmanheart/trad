@@ -771,8 +771,8 @@ def generate_weekly_governance_review_report(
         market_env_validation = generate_market_env_validation_report(write=True)
         results["market_env_validation"] = {
             "status": str(market_env_validation.get("status") or ""),
-            "summary": dict(market_env_validation.get("summary") or {}),
-            "recommendations": list(market_env_validation.get("recommendations") or [])[:3],
+            "summary": _safe_dict(market_env_validation.get("summary")),
+            "recommendations": _safe_list(market_env_validation.get("recommendations"))[:3],
             "facts_only": True,
         }
         artifacts["market_env_validation_last"] = str(MARKET_ENV_VALIDATION_LAST_PATH).replace("\\", "/")
@@ -794,9 +794,11 @@ def generate_weekly_governance_review_report(
         sector_env_validation = generate_sector_env_validation_report(write=True)
         results["sector_env_validation"] = {
             "status": str(sector_env_validation.get("status") or ""),
-            "summary": dict(sector_env_validation.get("summary") or {}),
-            "resonance_shadow_summary": dict(sector_env_validation.get("resonance_shadow_summary") or {}),
-            "recommendations": list(sector_env_validation.get("recommendations") or [])[:3],
+            "summary": _safe_dict(sector_env_validation.get("summary")),
+            "resonance_shadow_summary": _safe_dict(
+                sector_env_validation.get("resonance_shadow_summary")
+            ),
+            "recommendations": _safe_list(sector_env_validation.get("recommendations"))[:3],
             "facts_only": True,
         }
         artifacts["sector_env_validation_last"] = str(SECTOR_ENV_VALIDATION_LAST_PATH).replace("\\", "/")

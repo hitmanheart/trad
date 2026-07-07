@@ -106,7 +106,7 @@
   - 口径：是否启用 offline-eval 权重链
 - `offline_eval_horizon`
   - 现状：已接入 SSOT
-  - 口径：offline-eval 主窗口
+  - 口径：offline-eval 权重主窗口；当前按 fair25d 作为 Trader 当前强弱判断主窗口；Team Gate 权重计算只读取该窗口
 - `offline_eval_max_staleness_trading_days`
   - 现状：已接入 SSOT
   - 口径：offline-eval 新鲜度门禁
@@ -127,7 +127,7 @@
   - 口径：新鲜度门禁
 - 团队席位预算权重
   - 现状：不提供 SSOT 模式开关
-  - 口径：正式链固定读取同源 arbitration weights；证据可用则应用到 seat budget，证据不可用则等权保底并写 diagnostics
+  - 口径：正式链固定读取同源 arbitration weights；权重源为 fair25d-only；scheduled offline-eval 默认只持续跟踪该窗口；证据可用则应用到 seat budget，证据不可用则等权保底并写 diagnostics
   - 隔离验证：`production_aligned_replay` 研究通道可用 `offline_eval_report_override_path` 将既有 offline_eval 证据复制到隔离 root 后再生成计划；验证 fair25d 时同时用 `offline_eval_horizon_override=25` 对齐消费口径；official 通道禁止这些 override
 - MarketEnv->Trader 权重模式
   - 现状：不提供 SSOT 模式开关

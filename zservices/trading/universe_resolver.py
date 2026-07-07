@@ -8,19 +8,33 @@ UniverseResolver - 统一全市场标的解析服务
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Protocol, cast
+from collections.abc import Iterable
+from typing import Protocol, cast
 
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+
+
+class _StockPoolFrameLike(Protocol):
+    empty: bool
+
+    def iterrows(self) -> Iterable[tuple[object, "_StockRowLike"]]: ...
+
+
+class _StockRowLike(Protocol):
+    def get(self, key: str, default: object = None) -> object: ...
+
+    def __contains__(self, key: object) -> bool: ...
 
 
 class _StockPoolFullProvider(Protocol):
-    def get_all_stocks_full(self) -> Any: ...
+    def get_all_stocks_full(self) -> _StockPoolFrameLike: ...
 
 
 class _StockPoolProvider(Protocol):
-    def get_stock_pool(self) -> Any: ...
+    def get_stock_pool(self) -> _StockPoolFrameLike: ...
 
 
 class AssetType(Enum):
@@ -41,7 +55,7 @@ class AssetInfo:
     exchange: str  # 交易所（上交所/深交所）
     list_date: str | None = None  # 上市日期 YYYY-MM-DD
     delist_date: str | None = None  # 退市日期 YYYY-MM-DD
-    metadata: dict[str, Any] | None = None  # 额外元数据
+    metadata: JsonDict | None = None  # 额外元数据
 
     def __post_init__(self) -> None:
         if self.metadata is None:
@@ -74,7 +88,7 @@ class UniverseResolver:
         self._init_stock_pool_manager()
         logger.info("UniverseResolver初始化完成（简化版）")
 
-    def _format_date(self, date_value: str | None) -> str | None:
+    def _format_date(self, date_value: object | None) -> str | None:
         if not date_value:
             return None
         raw = str(date_value).strip()
@@ -115,8 +129,10 @@ class UniverseResolver:
             stock_assets = []
             for _, row in stock_pool.iterrows():
                 try:
-                    symbol = row.get("code", row.get("symbol", row.get("ts_code", "")))
-                    name = row.get("name", "")
+                    symbol = str(
+                        row.get("code", row.get("symbol", row.get("ts_code", ""))) or ""
+                    ).strip()
+                    name = str(row.get("name", "") or "")
 
                     if not symbol:
                         continue

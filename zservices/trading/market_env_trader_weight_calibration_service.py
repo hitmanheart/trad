@@ -15,21 +15,26 @@ from __future__ import annotations
 import json
 import math
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, cast
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "market_env_trader_weight_policy_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "market_env_trader_weight_policy_history"
+JsonDict = dict[str, object]
 
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _json_dict(raw: Mapping[str, object]) -> JsonDict:
+    return {str(key): value for key, value in raw.items()}
+
+
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -55,12 +60,12 @@ def _list_history_files(history_dir: Path) -> list[Path]:
     return out
 
 
-def _load_json(path: Path) -> dict[str, Any] | None:
+def _load_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        return _json_dict(obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
@@ -76,8 +81,8 @@ def _safe_float(v: object) -> float | None:
         return None
 
 
-def _safe_dict(v: object) -> dict[str, Any]:
-    return cast(dict[str, Any], v) if isinstance(v, dict) else {}
+def _safe_dict(v: object) -> JsonDict:
+    return _json_dict(v) if isinstance(v, dict) else {}
 
 
 @dataclass(frozen=True)
@@ -88,15 +93,16 @@ class TraderEnvStats:
     data_quality_mean: float
 
 
-def _get_market_env_key_for_date(as_of_date: str) -> tuple[str, dict[str, Any]]:
+def _get_market_env_key_for_date(as_of_date: str) -> tuple[str, JsonDict]:
     # Reuse the canonical MarketEnv evidence logic (local-only, deterministic).
     from zservices.trading.trading_plan_generation_service import try_get_market_env_evidence
 
     ev = try_get_market_env_evidence(as_of_date=str(as_of_date))
-    if not isinstance(ev, dict) or str(ev.get("status") or "").lower() != "success":
-        return "unknown", {"status": (ev or {}).get("status"), "reason": (ev or {}).get("reason")}
-    env = str(ev.get("environment") or "").strip() or "unknown"
-    return env, ev
+    ev_dict = _safe_dict(ev)
+    if not ev_dict or str(ev_dict.get("status") or "").lower() != "success":
+        return "unknown", {"status": ev_dict.get("status"), "reason": ev_dict.get("reason")}
+    env = str(ev_dict.get("environment") or "").strip() or "unknown"
+    return env, ev_dict
 
 
 def generate_market_env_trader_weight_policy_report(
@@ -106,7 +112,7 @@ def generate_market_env_trader_weight_policy_report(
     horizons: list[int] | None = None,
     retention_days: int = 180,
     write: bool = True,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Generate MarketEnv→Trader weight policy.
 
     Output SSOT:
@@ -122,7 +128,7 @@ def generate_market_env_trader_weight_policy_report(
     run_id = uuid.uuid4().hex[:12]
     generated_at = _utc_now_iso()
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "run_id": run_id,
         "generated_at": generated_at,
         "status": "no_data",
@@ -159,7 +165,7 @@ def generate_market_env_trader_weight_policy_report(
     # Accumulate per-env/per-trader samples.
     samples: dict[str, dict[str, list[tuple[float, float, float]]]] = {}
     window_ends: list[str] = []
-    env_evidence_by_window_end: dict[str, Any] = {}
+    env_evidence_by_window_end: dict[str, JsonDict] = {}
 
     for p in files:
         payload = _load_json(p)
@@ -253,7 +259,7 @@ def generate_market_env_trader_weight_policy_report(
     quality["window_end_latest"] = str(latest_we)
     quality["window_count"] = int(len(window_ends))
 
-    policy_by_env: dict[str, Any] = {}
+    policy_by_env: JsonDict = {}
     sample_count_by_env: dict[str, int] = {}
     sample_count_by_trader: dict[str, int] = {str(tr): 0 for tr in tt}
     for env_key, by_trader in sorted(samples.items(), key=lambda x: str(x[0])):
@@ -324,20 +330,22 @@ def generate_market_env_trader_weight_policy_report(
         }
 
     out["status"] = "ok" if policy_by_env else "no_data"
-    out["policy"]["by_environment"] = policy_by_env
-    if isinstance(quality, dict):
-        present_counts = [int(sample_count_by_trader.get(str(tr), 0)) for tr in tt]
-        min_count = min(present_counts) if present_counts else 0
-        quality["status"] = "ok" if policy_by_env else "no_data"
-        quality["environment_count"] = int(len(policy_by_env))
-        quality["sample_count_total"] = int(sum(sample_count_by_env.values()))
-        quality["sample_count_by_environment"] = dict(sample_count_by_env)
-        quality["sample_count_by_trader"] = dict(sample_count_by_trader)
-        quality["min_sample_count_by_trader"] = int(min_count)
-        quality["all_expected_traders_have_samples"] = bool(all(int(x) > 0 for x in present_counts)) if present_counts else False
-        quality["no_future_data_policy"] = "producer_uses_offline_eval_window_end_and_consumer_checks_window_end_latest_lag"
-        quality["noop_meaning"] = "consumer_keeps_existing_weights_when_quality_or_freshness_is_not_usable"
-        out["quality"] = quality
+    policy = _safe_dict(out.get("policy"))
+    policy["by_environment"] = policy_by_env
+    out["policy"] = policy
+
+    present_counts = [int(sample_count_by_trader.get(str(tr), 0)) for tr in tt]
+    min_count = min(present_counts) if present_counts else 0
+    quality["status"] = "ok" if policy_by_env else "no_data"
+    quality["environment_count"] = int(len(policy_by_env))
+    quality["sample_count_total"] = int(sum(sample_count_by_env.values()))
+    quality["sample_count_by_environment"] = dict(sample_count_by_env)
+    quality["sample_count_by_trader"] = dict(sample_count_by_trader)
+    quality["min_sample_count_by_trader"] = int(min_count)
+    quality["all_expected_traders_have_samples"] = bool(all(int(x) > 0 for x in present_counts)) if present_counts else False
+    quality["no_future_data_policy"] = "producer_uses_offline_eval_window_end_and_consumer_checks_window_end_latest_lag"
+    quality["noop_meaning"] = "consumer_keeps_existing_weights_when_quality_or_freshness_is_not_usable"
+    out["quality"] = quality
 
     # Cleanup history (best-effort).
     if retention_days > 0:
@@ -364,10 +372,10 @@ def generate_market_env_trader_weight_policy_report(
         OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
         hist_path = OUT_HIST_DIR / f"{latest_we}_{run_id}_market_env_trader_weight_policy.json"
         _safe_write_json(hist_path, out)
-        out.setdefault("artifacts", {})
-        if isinstance(out["artifacts"], dict):
-            out["artifacts"]["last"] = str(OUT_LAST).replace("\\", "/")
-            out["artifacts"]["history"] = str(hist_path).replace("\\", "/")
+        artifacts = _safe_dict(out.get("artifacts"))
+        artifacts["last"] = str(OUT_LAST).replace("\\", "/")
+        artifacts["history"] = str(hist_path).replace("\\", "/")
+        out["artifacts"] = artifacts
 
     return out
 

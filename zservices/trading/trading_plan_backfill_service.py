@@ -8,14 +8,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
 
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
+
+JsonDict = dict[str, object]
 
 DEFAULT_BACKFILL_TRADER_TYPES: tuple[str, ...] = (
     "default",
@@ -24,6 +26,10 @@ DEFAULT_BACKFILL_TRADER_TYPES: tuple[str, ...] = (
     "opportunistic",
     "explorer",
 )
+
+
+def _json_dict(raw: Mapping[str, object]) -> JsonDict:
+    return {str(key): value for key, value in raw.items()}
 
 
 def _parse_iso_date(value: str) -> date:
@@ -64,17 +70,18 @@ def build_historical_account_config_for_backfill_day(
     *,
     as_of_date: str,
     account_snapshot_root: str | None,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if not str(account_snapshot_root or "").strip():
         return None
     from zservices.trading.production_aligned_replay_service import (
         build_historical_account_config_for_replay_day,
     )
 
-    return build_historical_account_config_for_replay_day(
+    raw = build_historical_account_config_for_replay_day(
         as_of_date=str(as_of_date),
         account_snapshot_root=Path(str(account_snapshot_root)),
     )
+    return _json_dict(raw) if isinstance(raw, dict) else None
 
 
 @dataclass(frozen=True)
@@ -88,10 +95,11 @@ class BackfillResult:
     errors: int
 
 
-def build_plan_inputs_for_backfill_snapshot(snapshot_path: Path, trader_types: list[str]) -> dict[str, Any]:
+def build_plan_inputs_for_backfill_snapshot(snapshot_path: Path, trader_types: list[str]) -> JsonDict:
     from zservices.trading.production_aligned_replay_service import build_plan_inputs_for_snapshot
 
-    return build_plan_inputs_for_snapshot(snapshot_path, trader_types)
+    raw = build_plan_inputs_for_snapshot(snapshot_path, trader_types)
+    return _json_dict(raw) if isinstance(raw, dict) else {}
 
 
 def backfill_missing_trader_plans(
