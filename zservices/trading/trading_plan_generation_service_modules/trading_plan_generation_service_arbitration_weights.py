@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -152,233 +152,25 @@ def _load_trader_weights_from_offline_eval(
         env_key: str | None,
         market_env_trader_suggestions2: dict[str, Any] | None,
     ) -> tuple[dict[str, float], dict[str, Any]]:
-        """Apply MarketEnv->trader multipliers from calibrated SSOT (research-only by default).
-
-       赚钱语义优先：
-        - 正式生产默认 no-op，避免 MarketEnv 二次权重绕过 fair25d-only 主链；
-        - 显式研究 apply 时仍受样本量门禁 + multiplier clip + 新鲜度门禁约束；
-        - off/shadow 只保留给隔离 compare/单测显式覆写。
-        """
+        """Retired MarketEnv->trader policy hook; Team Gate weights are fair25d-only."""
         mode_raw = str(getattr(cfg, "market_env_weight_policy_mode", "off") or "off").lower().strip()
-        mode = mode_raw if mode_raw in {"off", "shadow", "apply"} else "off"
-
-        def _parse_ymd(s: object) -> date | None:
-            try:
-                ss = str(s or "").strip()
-                if not ss:
-                    return None
-                return date.fromisoformat(ss[:10])
-            except ValueError:
-                return None
-
-        def _parse_iso_dt(s: object) -> datetime | None:
-            try:
-                ss = str(s or "").strip()
-                if not ss:
-                    return None
-                if ss.endswith("Z"):
-                    ss = ss[:-1] + "+00:00"
-                return datetime.fromisoformat(ss)
-            except ValueError:
-                return None
-
+        requested_mode = mode_raw if mode_raw in {"off", "shadow", "apply"} else "off"
         diag: dict[str, Any] = {
-            "mode": mode,
+            "mode": "off",
+            "requested_mode": requested_mode,
             "env_key": str(env_key or "") or "unknown",
-            "status": "off" if mode == "off" else "skipped",
-            "reason": "disabled_by_config" if mode == "off" else None,
-            "policy_path": str(getattr(cfg, "market_env_weight_policy_path", "") or "").strip(),
-            "min_samples": int(max(0, int(getattr(cfg, "market_env_weight_policy_min_samples", 0) or 0))),
-            "clip": float(max(0.0, float(getattr(cfg, "market_env_weight_policy_clip", 0.0) or 0.0))),
-            "max_window_end_lag_days": int(
-                max(0, int(getattr(cfg, "market_env_weight_policy_max_window_end_lag_days", 0) or 0))
-            ),
-            # Evidence snapshot: base weights before any MarketEnv bias (facts-only).
-            # This makes off vs shadow/apply comparable in downstream governance reports.
+            "status": "retired",
+            "reason": "market_env_trader_weight_policy_retired_fair25d_only",
+            "policy_path": "",
+            "producer_status": "deleted",
+            "fair25d_only": True,
             "weights_base": dict(weights_in),
+            "weights_shadow": dict(weights_in),
             "multipliers": {},
             "multipliers_clipped": {},
+            "market_env_suggestions_available": bool(market_env_trader_suggestions2),
+            "trader_types": [str(tr) for tr in trader_types2],
         }
-        if mode == "off":
-            return dict(weights_in), diag
-        try:
-            from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
-
-            behavior_gate = evaluate_market_env_behavior_gate(
-                market_env_trader_suggestions2
-                if isinstance(market_env_trader_suggestions2, dict)
-                else None
-            )
-        except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
-            behavior_gate = {
-                "allowed": False,
-                "reason": f"market_env_behavior_gate_error:{exc}",
-            }
-        diag["market_env_behavior_gate"] = dict(behavior_gate)
-        if behavior_gate.get("allowed") is False:
-            diag["status"] = "skipped"
-            diag["reason"] = str(behavior_gate.get("reason") or "market_env_behavior_gate_noop")
-            return dict(weights_in), diag
-
-        p = Path(str(diag.get("policy_path") or "").strip())
-        if not str(p):
-            diag["status"] = "skipped"
-            diag["reason"] = "policy_path_empty"
-            return dict(weights_in), diag
-        if not p.exists():
-            diag["status"] = "skipped"
-            diag["reason"] = "policy_missing"
-            return dict(weights_in), diag
-
-        try:
-            obj = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            diag["status"] = "skipped"
-            diag["reason"] = f"policy_load_error:{exc}"
-            return dict(weights_in), diag
-        if not isinstance(obj, dict):
-            diag["status"] = "skipped"
-            diag["reason"] = "policy_invalid_type"
-            return dict(weights_in), diag
-        if str(obj.get("status") or "").lower() != "ok":
-            diag["status"] = "skipped"
-            diag["reason"] = f"policy_status:{obj.get('status')}"
-            return dict(weights_in), diag
-
-        policy = _dict_or_empty(obj.get("policy"))
-        by_env = _dict_or_empty(policy.get("by_environment"))
-        env = str(env_key or "").strip() or "unknown"
-        bucket = by_env.get(env)
-        if not isinstance(bucket, dict) or not bucket:
-            diag["status"] = "skipped"
-            diag["reason"] = "env_bucket_missing"
-            diag["available_env_keys_preview"] = sorted([str(k) for k in list(by_env.keys())])[:10]
-            return dict(weights_in), diag
-
-        multipliers_raw = _dict_or_empty(bucket.get("multipliers"))
-        traders_meta = _dict_or_empty(bucket.get("traders"))
-        min_samples = int(diag.get("min_samples") or 0)
-        clip = float(diag.get("clip") or 0.0)
-        lo = float(max(0.0, 1.0 - clip))
-        hi = float(1.0 + clip)
-
-        mult: dict[str, float] = {}
-        mult_clipped: dict[str, float] = {}
-        for tr in trader_types2:
-            tr2 = str(tr)
-            try:
-                m = float(multipliers_raw.get(tr2, 1.0) or 1.0)
-            except (TypeError, ValueError, OverflowError):
-                m = 1.0
-            # Sample gate (evidence-driven): low sample -> no-op.
-            try:
-                sc = int(_dict_or_empty(traders_meta.get(tr2)).get("sample_count") or 0)
-            except (AttributeError, TypeError, ValueError, OverflowError):
-                sc = 0
-            if min_samples > 0 and sc < min_samples:
-                m = 1.0
-            mult[tr2] = float(m)
-            if clip > 0.0:
-                m2 = float(min(hi, max(lo, float(m))))
-            else:
-                m2 = 1.0 if float(m) != 1.0 else float(m)
-            mult_clipped[tr2] = float(m2)
-
-        diag["multipliers"] = dict(mult)
-        diag["multipliers_clipped"] = dict(mult_clipped)
-        diag["policy_window_end_latest"] = obj.get("window_end_latest")
-        diag["policy_generated_at"] = obj.get("generated_at")
-        diag["status"] = "ok"
-
-        # Freshness gate (B1-3): do not suggest/apply policy if it is too old vs as_of_date.
-        # - Primary: window_end_latest lag.
-        # - Fallback: policy_generated_at age (date part).
-        #
-        # Notes:
-        # - shadow mode can still compute weights_shadow for observability, but should not
-        #   surface "apply_candidate" when stale (avoid misleading ops/AI).
-        # - apply mode must no-op when stale (fail-safe).
-        freshness_ok: bool | None = None
-        freshness_reason: str | None = None
-        lag_days: int | None = None
-        as_of_d = _parse_ymd(as_of_date)
-        we_d = _parse_ymd(diag.get("policy_window_end_latest"))
-        if as_of_d is not None and we_d is not None:
-            lag_days = int((as_of_d - we_d).days)
-        diag["policy_window_end_latest_lag_days"] = lag_days
-
-        max_lag = int(diag.get("max_window_end_lag_days") or 0)
-        if max_lag <= 0:
-            freshness_ok = None
-        else:
-            if lag_days is not None:
-                freshness_ok = bool(lag_days <= max_lag)
-                if not freshness_ok:
-                    freshness_reason = f"policy_window_end_latest_stale:{lag_days}>{max_lag}"
-            else:
-                gen_dt = _parse_iso_dt(diag.get("policy_generated_at"))
-                if as_of_d is not None and gen_dt is not None:
-                    age = int((as_of_d - gen_dt.date()).days)
-                    diag["policy_generated_at_age_days"] = age
-                    freshness_ok = bool(age <= max_lag)
-                    if not freshness_ok:
-                        freshness_reason = f"policy_generated_at_stale:{age}>{max_lag}"
-                else:
-                    freshness_ok = False
-                    freshness_reason = "policy_freshness_unknown"
-        diag["freshness_ok"] = freshness_ok
-        if freshness_reason:
-            diag["freshness_reason"] = freshness_reason
-
-        # Compute adjusted weights (always produce for diagnostics; apply depends on mode).
-        base = _normalize_weights_for_traders(weights_in, traders=trader_types2)
-        adjusted_raw = {tr: float(base.get(tr, 0.0)) * float(mult_clipped.get(tr, 1.0)) for tr in trader_types2}
-        adjusted = _normalize_weights_for_traders(adjusted_raw, traders=trader_types2)
-        diag["weights_shadow"] = dict(adjusted)
-
-        # Explicit reminder (non-interactive, evidence-driven):
-        # When running in shadow mode and the policy would materially change weights,
-        # produce a structured "apply_candidate" marker so UI/scheduler can surface it.
-        try:
-            deltas = [abs(float(adjusted.get(tr, 0.0)) - float(base.get(tr, 0.0))) for tr in trader_types2]
-            delta_max = float(max(deltas)) if deltas else 0.0
-        except (TypeError, ValueError, OverflowError):
-            delta_max = 0.0
-        try:
-            eff = [tr for tr in trader_types2 if abs(float(mult_clipped.get(tr, 1.0)) - 1.0) > 1e-9]
-        except (TypeError, ValueError, OverflowError):
-            eff = []
-        apply_candidate = bool(
-            mode == "shadow"
-            and diag.get("status") == "ok"
-            and eff
-            and delta_max >= 0.03
-            and (freshness_ok is not False)
-        )
-        diag["apply_candidate"] = bool(apply_candidate)
-        diag["apply_candidate_delta_max"] = float(delta_max)
-        diag["apply_candidate_effective_traders"] = list(eff)
-        if apply_candidate:
-            diag["apply_candidate_reason"] = "policy_has_effect_under_gates; consider_try_apply"
-            diag["apply_candidate_how_to_enable"] = {
-                "status": "retired",
-                "note": "formal production is already guarded apply; shadow/off are research-only overrides",
-            }
-        else:
-            if freshness_ok is False:
-                diag["apply_candidate_reason"] = "policy_stale_or_unknown_freshness"
-            else:
-                diag["apply_candidate_reason"] = "no_material_effect_or_not_shadow"
-        if mode == "shadow":
-            return dict(weights_in), diag
-        if mode == "apply":
-            if freshness_ok is False:
-                # Fail-safe: do not apply stale policy.
-                diag["status"] = "skipped"
-                diag["reason"] = str(freshness_reason or "policy_stale_or_unknown_freshness")
-                return dict(weights_in), diag
-            diag["weights_applied"] = dict(adjusted)
-            return dict(adjusted), diag
         return dict(weights_in), diag
 
     def _clip_delta(
@@ -914,12 +706,6 @@ def _load_trader_weights_from_offline_eval(
     # same-run safety behavior and must not overwrite the formal weight history.
     try:
         mode = "offline_eval_applied"
-        try:
-            me = out_diag.get("market_env_bias")
-            if isinstance(me, dict) and str(me.get("mode") or "").lower() == "apply" and str(me.get("status") or "") == "ok":
-                mode = "offline_eval_applied_market_env_policy"
-        except AttributeError:
-            mode = "offline_eval_applied"
         artifacts = _persist_weights(
             mode=str(mode),
             window_end=str(rep_end or ""),

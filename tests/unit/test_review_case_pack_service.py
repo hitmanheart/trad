@@ -608,26 +608,6 @@ def test_review_case_pack_report_aggregates_existing_ssot(
         },
     )
     _write_json(
-        tmp_path / "runtime_data" / "market_env_trader_weight_policy_last.json",
-        {
-            "generated_at": "2026-03-03T01:05:00+00:00",
-            "status": "ok",
-            "window_end_latest": as_of,
-            "inputs": {"trader_types": ["stable", "trend", "opportunistic", "explorer"]},
-            "market_env_latest": {
-                "environment": "trend_down",
-                "risk_level": "medium",
-                "model_version": "market_env_demo_v5",
-            },
-            "policy": {
-                "by_environment": {
-                    "trend_down": {"multipliers": {"stable": 1.1, "trend": 0.9}},
-                    "trend_up": {"multipliers": {"stable": 0.9, "trend": 1.1}},
-                }
-            },
-        },
-    )
-    _write_json(
         tmp_path / "runtime_data" / "team_seat_budget_last.json",
         {
             "generated_at": "2026-03-03T01:06:00+00:00",
@@ -899,7 +879,8 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert layer3["ready_for_governed_enforce"] is False
     assert layer3["blockers"] == []
     team_gate_context = out["governance_summary"]["team_gate_context"]
-    assert team_gate_context["policy_status"] == "ok"
+    assert team_gate_context["policy_status"] == "retired"
+    assert team_gate_context["policy_retired"] is True
     assert team_gate_context["seat_budget_status"] == "success"
     layer4 = out["governance_summary"]["responsibility_layer_4_completion"]
     assert layer4["responsibility_layer"] == "layer_4_team_gate_trader_weight_coordination"
@@ -990,9 +971,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert str(out["input_sources"]["held_action_formal_candidate_evidence_last"]).endswith(
         "runtime_data/tmp/held_action_formal_candidate_evidence_last.json"
     )
-    assert str(out["input_sources"]["market_env_trader_weight_policy_last"]).endswith(
-        "runtime_data/market_env_trader_weight_policy_last.json"
-    )
+    assert "market_env_trader_weight_policy_last" not in out["input_sources"]
     assert str(out["input_sources"]["team_seat_budget_last"]).endswith(
         "runtime_data/team_seat_budget_last.json"
     )

@@ -162,7 +162,7 @@ class TradingPlanGenerationConfig:
     # Formal production defaults to off; research compare may still override this
     # field locally for off/shadow/apply A/B evidence.
     market_env_weight_policy_mode: str = "off"
-    market_env_weight_policy_path: str = "runtime_data/market_env_trader_weight_policy_last.json"
+    market_env_weight_policy_path: str = ""
     market_env_weight_policy_min_samples: int = 5
     market_env_weight_policy_clip: float = 0.25
     # Freshness gate: if the calibrated policy is too old vs the current as_of_date,
@@ -400,31 +400,6 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
     try:
         from config.unified_config_v2 import get_config_value
 
-        raw_me_path = get_config_value(
-            "trading_plan_generation.market_env_weight_policy_path",
-            getattr(cfg, "market_env_weight_policy_path", "runtime_data/market_env_trader_weight_policy_last.json"),
-        )
-        me_path = str(raw_me_path or getattr(cfg, "market_env_weight_policy_path", "") or "").strip()
-
-        raw_me_min_samples = get_config_value(
-            "trading_plan_generation.market_env_weight_policy_min_samples",
-            int(getattr(cfg, "market_env_weight_policy_min_samples", 5)),
-        )
-        me_min_samples = _coerce_int(raw_me_min_samples, int(cfg.market_env_weight_policy_min_samples), min_value=0)
-
-        raw_me_clip = get_config_value(
-            "trading_plan_generation.market_env_weight_policy_clip",
-            float(getattr(cfg, "market_env_weight_policy_clip", 0.25)),
-        )
-        me_clip = _coerce_float(raw_me_clip, float(cfg.market_env_weight_policy_clip))
-        me_clip = float(max(0.0, min(1.0, me_clip)))
-
-        raw_me_lag = get_config_value(
-            "trading_plan_generation.market_env_weight_policy_max_window_end_lag_days",
-            int(getattr(cfg, "market_env_weight_policy_max_window_end_lag_days", 21)),
-        )
-        me_lag = _coerce_int(raw_me_lag, int(cfg.market_env_weight_policy_max_window_end_lag_days), min_value=0)
-
         raw_trader_rl_registry_path = get_config_value(
             "trading_plan_generation.trader_rl_serving_registry_path",
             getattr(cfg, "trader_rl_serving_registry_path", "runtime_data/trader_rl_incumbent_registry.json"),
@@ -542,10 +517,6 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
                 30,
                 min_value=0,
             ),
-            "market_env_weight_policy_path": str(me_path),
-            "market_env_weight_policy_min_samples": int(me_min_samples),
-            "market_env_weight_policy_clip": float(me_clip),
-            "market_env_weight_policy_max_window_end_lag_days": int(me_lag),
             "trader_rl_serving_registry_path": str(trader_rl_registry_path),
             "rl_serving_readonly_candidate_shadow_field": str(rl_shadow_field),
             "h3_formal_apply_mode": str(h3_apply_mode),

@@ -94,7 +94,7 @@ _RESPONSIBILITY_SPLIT_SUMMARY: tuple[JsonDict, ...] = (
     {
         "responsibility_layer": "team_gate",
         "summary": "再看团队调权和治理证据，确认是不是该信谁的判断出了偏差。",
-        "primary_sources": ["market_env_trader_weight_policy", "weekly_governance_review"],
+        "primary_sources": ["trading_plan_arbitration_weights", "weekly_governance_review"],
     },
     {
         "responsibility_layer": "execution_constraints",
@@ -960,10 +960,6 @@ def generate_review_case_pack_report(
         relative_path=Path("position_sizing_posterior_last.json"),
         preferred_root=out_root,
     )
-    market_env_trader_weight_policy = _try_read_runtime_json(
-        relative_path=Path("market_env_trader_weight_policy_last.json"),
-        preferred_root=out_root,
-    )
     team_seat_budget = _try_read_runtime_json(
         relative_path=Path("team_seat_budget_last.json"),
         preferred_root=out_root,
@@ -1121,7 +1117,7 @@ def generate_review_case_pack_report(
         position_sizing_posterior=posterior_evidence,
     )
     team_gate_context = build_team_gate_context_summary(
-        market_env_trader_weight_policy,
+        None,
         team_seat_budget,
     )
     responsibility_layer_4_completion = build_responsibility_layer_4_completion_summary(
@@ -1173,11 +1169,6 @@ def generate_review_case_pack_report(
             "stock_selector_factor_matrix": (
                 (_RUNTIME_ROOT / "stock_selector_factor_matrix.json").as_posix()
                 if isinstance(stock_selector_factor_matrix, dict)
-                else None
-            ),
-            "market_env_trader_weight_policy_last": (
-                (_RUNTIME_ROOT / "market_env_trader_weight_policy_last.json").as_posix()
-                if isinstance(market_env_trader_weight_policy, dict)
                 else None
             ),
             "team_seat_budget_last": (

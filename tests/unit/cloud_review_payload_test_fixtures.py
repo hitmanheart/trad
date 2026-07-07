@@ -819,19 +819,6 @@ def seed_training_post_eval_cloud_review_inputs(input_root: Path) -> None:
         },
     )
     write_json(
-        input_root / "market_env_trader_weight_policy_last.json",
-        {
-            "generated_at": "2026-03-28T03:08:00+00:00",
-            "status": "ok",
-            "window_end_latest": "2026-03-28",
-            "market_env_latest": {
-                "environment": "trend_down",
-                "risk_level": "medium",
-                "model_version": "market_env_demo_v5",
-            },
-        },
-    )
-    write_json(
         input_root / "team_seat_budget_last.json",
         {
             "generated_at": "2026-03-28T03:09:00+00:00",

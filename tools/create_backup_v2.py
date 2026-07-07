@@ -229,12 +229,10 @@ class ProjectBackupV2:
 
     def _collect_market_env_files(self) -> tuple[list[Path], dict[str, Any]]:
         pointer_path = self.project_root / "runtime_data" / "market_env_daily_facts_last.json"
-        weight_policy_path = self.project_root / "runtime_data" / "market_env_trader_weight_policy_last.json"
         files: list[Path] = []
         seen: set[Path] = set()
         groups: dict[str, Any] = {"paths": []}
         self._append_existing_file(files, seen, pointer_path, group_entries=groups["paths"])
-        self._append_existing_file(files, seen, weight_policy_path, group_entries=groups["paths"])
 
         pointer = self._read_json_if_exists(pointer_path)
         model_version_id = str(pointer.get("model_version_id") or "").strip()

@@ -155,7 +155,6 @@
   - `universe_resolver.py`
 - `offline_eval_compare`
   - `exit_policy_offline_compare_service.py`
-  - `market_env_trader_weight_calibration_service.py`
   - `max_position_size_offline_compare_service.py`
   - `offline_eval_history_source_policy.py`
   - `phase0_offline_compare_service.py`

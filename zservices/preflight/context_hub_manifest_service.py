@@ -281,18 +281,6 @@ _ASSET_SPECS: tuple[ContextHubAssetSpec, ...] = (
         "upstream_ssot": ["trading_policy_chain"],
     },
     {
-        "key": "market_env_trader_weight_policy",
-        "topic": "policy",
-        "snapshot_path": Path("market_env_trader_weight_policy_last.json"),
-        "history_dir": Path("market_env_trader_weight_policy_history"),
-        "required": False,
-        "priority": 40,
-        "summary": "MarketEnv 权重策略快照。",
-        "tags": ["policy", "market_env", "formal"],
-        "upstream_ssot": ["market_env_trader_weight_policy"],
-        "rootcause_layers": ["team_gate"],
-    },
-    {
         "key": "position_sizing_mode_policy",
         "topic": "policy",
         "snapshot_path": Path("position_sizing_mode_policy_last.json"),

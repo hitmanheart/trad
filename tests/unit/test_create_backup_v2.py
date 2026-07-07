@@ -45,7 +45,6 @@ def test_collect_key_model_files_reads_current_incumbents_and_env_models(tmp_pat
             "artifact_path": "runtime_data/sector_env_training_runs/sector_env_demo/manifest.json",
         },
     )
-    _write_json(tmp_path / "runtime_data/market_env_trader_weight_policy_last.json", {"status": "ok"})
     for artifact_id in ("trader_rl_stable_demo", "trader_rl_trend_demo"):
         (tmp_path / "models/models" / f"{artifact_id}.zip").parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "models/models" / f"{artifact_id}.zip").write_bytes(b"PK\x03\x04demo")
@@ -87,7 +86,7 @@ def test_collect_key_model_files_reads_current_incumbents_and_env_models(tmp_pat
     assert "runtime_data/training_runs/rl_stable_demo/manifest.json" in rels
     assert "models/registry/models/market_env_demo.pkl" in rels
     assert "runtime_data/market_env_daily_facts_last.json" in rels
-    assert "runtime_data/market_env_trader_weight_policy_last.json" in rels
+    assert "runtime_data/market_env_trader_weight_policy_last.json" not in rels
     assert "runtime_data/sector_env_model_last.json" in rels
     assert "runtime_data/sector_env_training_runs/sector_env_demo/manifest.json" in rels
     assert "models/stock_selection_lgbm_ranker/stable__demo.pkl" in rels

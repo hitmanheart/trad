@@ -285,7 +285,7 @@ def _humanize_team_scope(scope: object) -> str:
 def _humanize_weights_source_mode(mode: object) -> str:
     mapping = {
         "offline_eval_applied": "离线评估权重已接入",
-        "market_env_policy": "市场环境权重策略",
+        "market_env_policy": "旧 MarketEnv 权重策略（已退役）",
         "static": "固定权重",
         "fallback": "回退权重",
         "default": "默认权重",
@@ -311,28 +311,16 @@ def _build_runtime_fact_rows(
     weights: dict[str, Any] | None,
 ) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
-    if isinstance(policy, dict):
-        rows.append(
-            {
-                "事实项": "MarketEnv 权重策略",
-                "状态": _humanize_runtime_status(policy.get("status")),
-                "关键日期/窗口": str(policy.get("window_end_latest") or policy.get("window_end") or "-"),
-                "生成时间": str(policy.get("generated_at") or "-"),
-                "人话说明": "历史/研究证据；当前正式默认与长窗研究都不再用它改 Team Gate 权重。",
-                "SSOT": "runtime_data/market_env_trader_weight_policy_last.json",
-            }
-        )
-    else:
-        rows.append(
-            {
-                "事实项": "MarketEnv 权重策略",
-                "状态": "未生成",
-                "关键日期/窗口": "-",
-                "生成时间": "-",
-                "人话说明": "未找到 policy_last；该产物已从正式默认刷新和长窗研究子链退役。",
-                "SSOT": "runtime_data/market_env_trader_weight_policy_last.json",
-            }
-        )
+    rows.append(
+        {
+            "事实项": "MarketEnv 权重策略",
+            "状态": "已退役",
+            "关键日期/窗口": "-",
+            "生成时间": "-",
+            "人话说明": "producer 已删除；Team Gate 权重只读取 fair25d offline_eval/arbitration weights。",
+            "SSOT": "无当前 SSOT",
+        }
+    )
 
     if isinstance(offline_eval, dict):
         rows.append(
@@ -542,22 +530,15 @@ class TradeSwitchesPage(ZBasePage):
         st.markdown("---")
         st.subheader("运行时事实（用来判断开关是否真在起作用）")
 
-        pol = _try_read_json_dict(Path("runtime_data") / "market_env_trader_weight_policy_last.json")
         off = _try_read_json_dict(Path("runtime_data") / "trading_plan_offline_eval_last.json")
         w = _try_read_json_dict(Path("runtime_data") / "trading_plan_arbitration_weights_last.json")
-        pol_payload = pol if isinstance(pol, dict) else {}
         off_payload = off if isinstance(off, dict) else {}
         weights_payload = w if isinstance(w, dict) else {}
-        runtime_rows = _build_runtime_fact_rows(policy=pol, offline_eval=off, weights=w)
+        runtime_rows = _build_runtime_fact_rows(policy=None, offline_eval=off, weights=w)
         st.dataframe(pd.DataFrame(runtime_rows), use_container_width=True, hide_index=True)
         with st.expander("开发用原始运行时字段（保留事实追溯）", expanded=False):
             st.json(
                 {
-                    "market_env_trader_weight_policy_last": {
-                        k: pol_payload.get(k)
-                        for k in ["generated_at", "window_end_latest", "window_end", "status", "facts_only"]
-                        if k in pol_payload
-                    },
                     "trading_plan_offline_eval_last": {
                         k: off_payload.get(k)
                         for k in ["generated_at", "window_end", "as_of_date", "status", "facts_only"]

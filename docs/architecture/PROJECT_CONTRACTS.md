@@ -577,8 +577,8 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - `payload.estimated_duration_hint`：str；由提交脚本按当前口径写入，用于提示大致时长，避免把小时级与天级任务混为一谈
     - 模式语义（稳定口径）：
       - `full_research`：完整长窗研究链；必须按两档理解，禁止再把它简化成单一 on/off 对照
-        - `capability_validation`：能力复核，确认分批加减仓、目标仓位字段、收益/回撤/换手指标是否贯通；当前命中 `request_purpose/request_preset=opportunistic_held_add_c2` 时，按这档执行，不默认要求 off/apply 多窗口 compare
-        - `publish_compare`：发布级对照，确认多窗口后是否优于当前基线；这档才保留 off/apply、多窗口 compare、双路 paper replay 等重型要求
+        - `capability_validation`：能力复核，确认分批加减仓、目标仓位字段、收益/回撤/换手指标是否贯通；当前命中 `request_purpose/request_preset=opportunistic_held_add_c2` 时，按这档执行，不默认要求 MarketEnv policy 多窗口 compare
+        - `fair25d_current_review`：当前长窗研究档，确认 fair25d Team Gate 当前链路、订单传导、收益/回撤/换手指标是否可解释；MarketEnv policy off/apply、多窗口 compare、双路 paper replay 子链已退役
       - `decision_fast`：只读现有正式 SSOT（如 `trading_plan_offline_eval_last.json` / `promotion_evidence_last.json` / `paper_trading_last.json`），生成当前版本是否值得继续投入的轻量结论
       - `summary_only`：只整理当前 sandbox 已有产物；若缺少最终重报告，允许输出 `status=partial` 的阶段总结
     - 统一结果口径（强约束）：
@@ -1203,13 +1203,13 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 第 4 层当前阶段完成卡（2026-04-21，强约束）
     - 固定读板：`formal_evidence_summary.responsibility_layer_4_completion`、`trading_plan_brief_last.json.responsibility_layer_4_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_4_completion`。
     - 固定状态锚点：`complete_readonly_team_coordination_strict_apply_split`。
-    - 固定读法：该卡表示 Team Gate 已承接团队协调、席位预算和风险边界解释职责，路径属于 `apply_path=bounded_responsibility_transfer`；当前生产链默认不再 apply `market_env_trader_weight_policy`，default/team 融合权重以 fair25d offline_eval 为准。不得读成风险硬线行为或无护栏订单/仓位变化已放行。
-    - 完成含义：Team Gate 已承担 `market_env_trader_weight_policy / team_seat_budget / risk_hard_limits` 的团队协调解释职责；当前正式默认不再保留 `shadow` 观察口径配置开关。这不等于允许风险硬线行为变化。
-    - Team Gate policy producer 质量契约（已退为显式研究入口）：`market_env_trader_weight_calibration_service.generate_market_env_trader_weight_policy_report()` 若被显式研究调用，必须在 policy 产物输出 `quality` 区块，至少包含 `source_type=governed_safe_offline_eval_history / window_end_latest / window_count / sample_count_total / sample_count_by_environment / sample_count_by_trader / min_sample_count_by_trader / all_expected_traders_have_samples / producer_contract=market_env_trader_weight_policy_quality_v1`。人话：默认正式链不再刷新/消费该 policy；研究入口若运行，仍必须把样本来源、覆盖和新鲜度说清楚。
+    - 固定读法：该卡表示 Team Gate 已承接团队协调、席位预算和风险边界解释职责，路径属于 `apply_path=bounded_responsibility_transfer`；当前生产链不再 apply `market_env_trader_weight_policy`，default/team 融合权重以 fair25d offline_eval / arbitration weights 为准。不得读成风险硬线行为或无护栏订单/仓位变化已放行。
+    - 完成含义：Team Gate 已承担 `team_seat_budget / risk_hard_limits` 的团队协调解释职责；`market_env_trader_weight_policy` producer 已删除，旧字段只作为 retired/no-op 审计口径保留。这不等于允许风险硬线行为变化。
+    - Team Gate policy producer：已删除；历史 `runtime_data/market_env_trader_weight_policy_last.json` / history 若仍存在，只能视为本地陈旧遗留，不再维护、不再作为当前证据输入。
     - 风险边界口径：若 `risk_hard_limits.status=risk_capped`，仍可视为"风险边界已被 Team Gate 读到并纳入协调"，不得单独把第 4 层当前阶段完成卡打回未完成；若 seat budget 已给出 `risk_hard_limits.status=unknown` 但同时明确 `permission_mode=normal/capped_reentry*`、`allow_new_buy=true`、`global_risk_blocked=false`，只可视为"边界可读但状态需观察"，不得放行席位预算或风险硬线行为变化。真正继续冻结的，是 `formal_seat_budget_behavior_change_allowed=false` 与 `formal_risk_hard_limits_behavior_change_allowed=false`；当前默认团队权重以 fair25d offline_eval 为准，MarketEnv policy 默认 no-op。只有风险边界缺失、异常、权限摘要不可读、全局风险阻断或 seat budget 证据本身未就绪，才阻断这张完成卡。
     - 第 4 层 RL I/O 审计固定读法（2026-05-02 修订）：Team Gate 接走的是下游团队协调职责，不是 RL 局部交易意图。正式学习意图主读口为 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders`；旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback。`market_env_trader_weight_policy / team_seat_budget / risk_hard_limits / performance_evidence_status / team_gate_loss_attribution` 不得回灌成 RL reward、observation、action_space、serving 默认输入或 training label；`held_keep / held_reduce / held_exit / held_add` 继续按 H3 owner handoff 与共享契约边界处理。
-    - 严格边界：当前默认 Team Gate 权重模式固定为 `shadow`；只有显式恢复 `apply` 且仍使用新鲜、可解释、受 clip 限制的 `market_env_trader_weight_policy` 时，才允许真的改动团队正式计划权重。`formal_seat_budget_behavior_change_allowed=false` 与 `formal_risk_hard_limits_behavior_change_allowed=false` 必须保留。席位预算行为、风险硬线行为和无护栏订单/仓位变化仍需另行签出。
-    - 人话：这张卡证明"当前市场该更信谁、谁受席位限制、风险边界在哪里"已经有 Team Gate 承担；但当前正式默认只旁观，不自动微调团队权重，更不能顺手改席位、风控硬线或订单仓位。
+    - 严格边界：当前默认 Team Gate 权重固定 fair25d-only；旧 `apply/shadow` 请求统一 no-op。`formal_seat_budget_behavior_change_allowed=false` 与 `formal_risk_hard_limits_behavior_change_allowed=false` 必须保留。席位预算行为、风险硬线行为和无护栏订单/仓位变化仍需另行签出。
+    - 人话：这张卡证明"当前该更信谁、谁受席位限制、风险边界在哪里"已经有 Team Gate 承担；其中“更信谁”的资金/机会分配来自 fair25d 权重，不再来自 MarketEnv policy 文件，更不能顺手改席位、风控硬线或订单仓位。
   - 第 5 层当前阶段完成卡（2026-04-21，强约束）
     - 固定读板：`formal_evidence_summary.responsibility_layer_5_completion`、`trading_plan_brief_last.json.responsibility_layer_5_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_5_completion`。
     - 固定状态锚点：`complete_rl_retention_boundary_readonly`。
@@ -1886,13 +1886,13 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - offline-eval（证据输入）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - 仲裁权重（输出，供计划生成读取）：`runtime_data/trading_plan_arbitration_weights_last.json`（+ history）
     - history：`runtime_data/trading_plan_arbitration_weights_history/*.json`
-  - MarketEnv->Trader 权重校准策略（默认正式刷新/生效已退役；隔离研究可做 off/shadow/apply 对照）：`runtime_data/market_env_trader_weight_policy_last.json`（+ history）
+  - MarketEnv->Trader 权重校准策略：producer 已删除；历史 `runtime_data/market_env_trader_weight_policy_last.json`（+ history）若仍存在，只是本地陈旧遗留，不再维护、不再作为当前证据输入。
 - Team gate diagnostics（facts-only，防脑裂）
   - `trading_plan_final.json.diagnostics.team_gate`
     - 历史目录若仍是 `trading_plan_default.json`，只按已退役历史物理文件事实理解，不再作为运行时读回入口
     - 语义：解释"今天为什么更听谁/听多少"（仅解释，不强制改变行为）
     - scope 约束：只影响团队正式计划的融合；不改写 `trading_plan_{trader}.json`（每个 trader 的独立计划作为原始观点/证据保留）
-- MarketEnv 权重策略模式（SSOT 配置；不允许 UI 临时发明）
+- Team Gate fair25d-only 权重策略模式（SSOT 配置；不允许 UI 临时发明）
   - SSOT：`config/config.json`
     - `trading_plan_generation.max_position_size`：单票仓位上限（默认 `0.1`）
     - `trading_plan_generation.target_gross_exposure`：目标总暴露（默认 `1.0`）
@@ -1905,10 +1905,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `trading_plan_generation.offline_eval_horizon`：offline-eval 权重主窗口（默认 `25` 交易日；用于 fair25d 当前强弱判断；Team Gate 权重计算只读取该窗口）
     - `trading_plan_generation.offline_eval_max_staleness_trading_days`：offline-eval 新鲜度门禁（默认 `10` 交易日）
     - `trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days`：兼容残留字段；当前正式权重证据缺失/过期/质量不足时直接等权 fallback，不再沿用旧权重
-    - 不再提供 `trading_plan_generation.market_env_weight_policy_mode` 正式配置开关：正式默认固定 no-op；`off/shadow/apply` 只允许隔离 replay/compare 显式覆写，不得把研究 apply 当成正式默认。
-    - `trading_plan_generation.market_env_weight_policy_min_samples`：显式研究 apply 的环境桶样本量门禁（默认 5）
-    - `trading_plan_generation.market_env_weight_policy_clip`：显式研究 apply 的 multiplier 上下界（默认 0.25 -> [0.75,1.25]）
-    - `trading_plan_generation.market_env_weight_policy_max_window_end_lag_days`：显式研究 apply 的新鲜度门禁（默认 21 天；policy 太旧则禁止 apply/不提示 apply_candidate）
+    - 不再提供 `trading_plan_generation.market_env_weight_policy_mode` 或 MarketEnv policy 参数正式配置开关：producer 已删除；正式默认固定 no-op；Team Gate 长窗研究也固定 no-op，不再跑 `off/shadow/apply` 对照。
     - 团队席位预算不提供 `equal|shadow|apply` 人工模式开关：正式链固定读取同一份 `trading_plan_arbitration_weights_last.json`；证据可用则用于预算倾斜，证据缺失/过期/质量不足则等权保底并写 diagnostics。
   - 默认策略（单一路径）
     - 当 SSOT 未配置 mode 时，系统默认受门禁 `apply`；正式配置面不再允许通过 mode 切换为 `off/shadow`。
@@ -1946,7 +1943,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 平滑/限幅后必须归一化（sum=1.0），保证 deterministic。
 - 影响范围（边界）
   - 影响"team plan 信号融合（arbitration_weights）"与团队席位预算的资金倾斜，不改变各 trader 自身计划的生成逻辑；
-  - MarketEnv->Trader policy 不再作为正式权重链上的默认二次调整；证据可用也只在显式研究 apply 中生效，不得改变当前 Team Gate/trader 机会分配；
+  - MarketEnv->Trader policy 不再作为正式权重链上的默认二次调整；Team Gate 长窗研究也不再消费它，不得改变当前 Team Gate/trader 机会分配；
   - 团队席位预算固定读取同源 arbitration weights：有证据则应用到 `nav_target_ratio / max_new_risk_this_cycle / deployable_cash_limit_value`，无证据则等权保底并在 `diagnostics.team_seat_budget.arbitration_weights` 留痕；不得再恢复 `equal/shadow/apply` 运行时开关。
   - `production_aligned_replay` 研究通道允许显式传入 `offline_eval_report_override_path`，服务必须先把该报告复制到隔离 `generated_plan_root/runtime_data/trading_plan_offline_eval_last.json`，再调用正式 `generate_trading_plan_for_date()`；若验证 fair25d 证据，必须同时显式传入 `offline_eval_horizon_override=25` 对齐消费口径。official 通道禁止这些 override，避免正式 runtime_data 或权重证据被隔离实验污染。
   - 任何权重生效/沿用/回退都必须写入计划 diagnostics（可读、可回放、可审计）。
@@ -2251,7 +2248,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - 这些增强项若进入 trader / RL observation，必须满足 3 条：`facts-only`、可回放、可写 manifest 覆盖率留痕。
           - 日频 / 周频时序也写死：市场与板块 `facts` 按交易日每日提供；`sector model` 默认先按双周刷新、证据充分后可升到单周；`market model` 默认按双周刷新；trader 生成策略前与 RL 训练运行时都只读取"最新已发布环境模型 + 当日 facts"，禁止在调用链里临时触发训练。
           - 以下字段或同语义字段禁止进入 trader / RL observation：`market_env_trader_suggestion`、`market_recommended_position_size`、`market_suggested_cap_factor`。
-          - `trading_plan_generation_service_market_env.py`、`market_env_trader_weight_calibration_service.py`、`market_env_gating_adapter.py` 当前都不属于 trader RL 正式输入主线；它们只允许继续服务治理/计划/监控/MoE 适配，不得反向成为 RL 输入增强落点。
+          - `trading_plan_generation_service_market_env.py`、`market_env_gating_adapter.py` 当前都不属于 trader RL 正式输入主线；它们只允许继续服务治理/计划/监控/MoE 适配，不得反向成为 RL 输入增强落点。`market_env_trader_weight_calibration_service.py` 已删除。
           - `MarketEnvJudgeService.analyze_sector_heat()` 与 `zservices/market_env/data_adapters.py::SectorHeatAnalyzer` 当前只属于兼容/展示入口，不属于 `sector_env` summary facts 或 RL 14 维正式生成主链；在仍被接口层引用前不得直接删除，但禁止继续扩散新正式消费者。
           - 若未来新增 `sector summary facts` 字段，必须先更新 `README.md / PROJECT_CONTRACTS.md / docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`，再改训练代码与 Docker 测试；禁止先偷偷加 observation 字段再补文档。
           - 若删除历史市场/板块脚本或旧测试，必须同步删除旧引用与旧断言，禁止测试为了兼容旧实现把建议型字段或非主链脚本重新带回 trader / RL 主线。

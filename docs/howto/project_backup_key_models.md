@@ -48,7 +48,6 @@
   - 收集：
     - `models/registry/models/<model_version_id>.pkl`
     - `runtime_data/market_env_daily_facts_last.json`
-    - `runtime_data/market_env_trader_weight_policy_last.json`
 - 板块环境产物
   - 来源：`runtime_data/sector_env_model_last.json`
   - 收集：

@@ -235,11 +235,6 @@ def generate_trading_plan_briefing_report(
         preferred_root=out_root,
         try_read_json=_try_read_json,
     )
-    market_env_trader_weight_policy = _try_read_runtime_json(
-        relative_path=Path("market_env_trader_weight_policy_last.json"),
-        preferred_root=out_root,
-        try_read_json=_try_read_json,
-    )
     team_seat_budget = _try_read_runtime_json(
         relative_path=Path("team_seat_budget_last.json"),
         preferred_root=out_root,
@@ -401,7 +396,7 @@ def generate_trading_plan_briefing_report(
         position_sizing_posterior=posterior_evidence,
     )
     team_gate_context = build_team_gate_context_summary(
-        market_env_trader_weight_policy,
+        None,
         team_seat_budget,
     )
     responsibility_layer_4_completion = build_responsibility_layer_4_completion_summary(
@@ -514,11 +509,6 @@ def generate_trading_plan_briefing_report(
             "stock_selector_factor_matrix": (
                 (_RUNTIME_ROOT / "stock_selector_factor_matrix.json").as_posix()
                 if isinstance(stock_selector_factor_matrix, dict)
-                else None
-            ),
-            "market_env_trader_weight_policy": (
-                (_RUNTIME_ROOT / "market_env_trader_weight_policy_last.json").as_posix()
-                if isinstance(market_env_trader_weight_policy, dict)
                 else None
             ),
             "team_seat_budget": (

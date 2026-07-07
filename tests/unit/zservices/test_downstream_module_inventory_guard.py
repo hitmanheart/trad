@@ -414,11 +414,11 @@ def test_readme_and_contracts_lock_market_env_weight_policy_default_retired() ->
     config_text = Path("config/config.json").read_text(encoding="utf-8")
 
     readme_snippets = [
-        "MarketEnv policy 默认正式刷新/生效已退役",
-        "正式语义：默认不读取 `market_env_trader_weight_policy_last.json` 来改变 default/team 信号融合权重",
+        "MarketEnv policy producer 已删除",
+        "正式语义：不读取 `market_env_trader_weight_policy_last.json` 来改变 default/team 信号融合权重",
     ]
     contract_snippets = [
-        "默认正式刷新/生效已退役",
+        "producer 已删除",
         "正式默认固定 no-op",
         "不得改变当前 Team Gate/trader 机会分配",
     ]

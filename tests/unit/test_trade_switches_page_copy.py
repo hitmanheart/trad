@@ -59,7 +59,7 @@ def test_default_plan_readable_snapshot_uses_chinese_rows_and_order_preview() ->
             "diagnostics": {
                 "team_gate": {
                     "scope": "default_team",
-                    "weights_source_mode": "market_env_policy",
+                    "weights_source_mode": "offline_eval_applied",
                     "weights_by_trader": {"stable": 0.6, "trend": 0.4},
                     "market_env_bias": {
                         "mode": "shadow",
@@ -80,8 +80,8 @@ def test_default_plan_readable_snapshot_uses_chinese_rows_and_order_preview() ->
     assert next(row for row in summary if row["项目"] == "正式状态")["当前事实"] == "recovered_after_failed_daily_workflow"
     assert next(row for row in summary if row["项目"] == "计划状态")["当前事实"] == "没有新的交易信号"
     assert next(row for row in summary if row["项目"] == "Trader 权重")["当前事实"] == "stable=60.0%；trend=40.0%"
-    assert next(row for row in summary if row["项目"] == "权重来源模式")["当前事实"] == "市场环境权重策略"
-    assert "原始字段：market_env_policy" in next(row for row in summary if row["项目"] == "权重来源模式")["人话说明"]
+    assert next(row for row in summary if row["项目"] == "权重来源模式")["当前事实"] == "离线评估权重已接入"
+    assert "原始字段：offline_eval_applied" in next(row for row in summary if row["项目"] == "权重来源模式")["人话说明"]
     assert next(row for row in summary if row["项目"] == "Team Gate 作用范围")["当前事实"] == "默认团队计划"
     assert next(row for row in summary if row["项目"] == "Trade Gate")["当前事实"] == "通过"
     market_env_row = next(row for row in summary if row["项目"] == "MarketEnv 是否改权重")
@@ -102,8 +102,8 @@ def test_runtime_fact_rows_are_chinese_and_include_ssot_paths() -> None:
     )
 
     assert rows[0]["事实项"] == "MarketEnv 权重策略"
-    assert rows[0]["状态"] == "正常"
-    assert "市场环境" in rows[0]["人话说明"]
+    assert rows[0]["状态"] == "已退役"
+    assert "fair25d" in rows[0]["人话说明"]
     assert rows[1]["状态"] == "已完成"
     assert rows[2]["事实项"] == "当前融合权重"
     assert rows[2]["状态"] == "未生成"

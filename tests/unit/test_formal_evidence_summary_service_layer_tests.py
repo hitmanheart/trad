@@ -426,7 +426,7 @@ def test_build_responsibility_layer_4_completion_keeps_team_gate_apply_strict() 
     assert out["formal_team_gate_behavior_release_decision"] == "market_env_weight_default_retired_fair25d_only"
     io_audit = out["rl_io_migration_audit"]
     assert io_audit["status"] == "field_level_review_ready_team_gate_downstream_only"
-    assert "market_env_trader_weight_policy" in io_audit["transferred_responsibilities"]
+    assert "market_env_trader_weight_policy_retired_noop" in io_audit["transferred_responsibilities"]
     assert "team_gate_loss_attribution" in io_audit["transferred_responsibilities"]
     assert {"team_seat_budget", "risk_hard_limits"}.issubset(
         {row["field"] for row in io_audit["team_gate_downstream_coordination_fields"]}
@@ -477,31 +477,7 @@ def test_build_responsibility_layer_4_completion_accepts_risk_capped_for_readonl
     assert "frozen_seat_count=4" in out["soft_warnings"]
 
 
-def test_build_team_gate_context_summary_surfaces_policy_quality_metadata() -> None:
-    policy_raw = {
-        "status": "ok",
-        "generated_at": "2026-02-14T00:00:00Z",
-        "window_end_latest": "2026-02-14",
-        "market_env_latest": {
-            "environment": "TREND_UP",
-            "risk_level": "medium",
-            "model_version": "quality_v1",
-        },
-        "quality": {
-            "status": "ok",
-            "source_type": "governed_safe_offline_eval_history",
-            "window_end_latest": "2026-02-14",
-            "window_count": 3,
-            "sample_count_total": 6,
-            "sample_count_by_environment": {"TREND_UP": 6},
-            "sample_count_by_trader": {"stable": 2, "trend": 2, "opportunistic": 1, "explorer": 1},
-            "min_sample_count_by_trader": 1,
-            "all_expected_traders_have_samples": True,
-            "producer_contract": "market_env_trader_weight_policy_quality_v1",
-        },
-        "policy": {"by_environment": {"TREND_UP": {"stable": 1}}},
-        "inputs": {"trader_types": ["stable", "trend", "opportunistic", "explorer"]},
-    }
+def test_build_team_gate_context_summary_tolerates_retired_market_env_policy() -> None:
     seat_budget_raw = {
         "status": "success",
         "apply_mode_effective": "preview",
@@ -523,29 +499,19 @@ def test_build_team_gate_context_summary_surfaces_policy_quality_metadata() -> N
         },
     }
 
-    team_gate_context = build_team_gate_context_summary(policy_raw, seat_budget_raw)
+    team_gate_context = build_team_gate_context_summary(None, seat_budget_raw)
     assert team_gate_context is not None
-    assert team_gate_context["policy_quality_status"] == "ok"
-    assert team_gate_context["policy_quality_source_type"] == "governed_safe_offline_eval_history"
-    assert team_gate_context["policy_quality_window_end_latest"] == "2026-02-14"
-    assert team_gate_context["policy_quality_sample_count_total"] == 6
-    assert team_gate_context["policy_quality_sample_count_by_environment"] == {"TREND_UP": 6}
-    assert team_gate_context["policy_quality_sample_count_by_trader"] == {
-        "stable": 2,
-        "trend": 2,
-        "opportunistic": 1,
-        "explorer": 1,
-    }
-    assert team_gate_context["policy_quality_all_expected_traders_have_samples"] is True
-    assert team_gate_context["policy_quality_producer_contract"] == "market_env_trader_weight_policy_quality_v1"
+    assert team_gate_context["policy_status"] == "retired"
+    assert team_gate_context["policy_retired"] is True
+    assert team_gate_context["policy_quality_status"] == "retired"
+    assert team_gate_context["policy_quality_sample_count_total"] == 0
 
     out = build_responsibility_layer_4_completion_summary(team_gate_context=team_gate_context)
-    assert out["policy_quality_status"] == "ok"
-    assert out["policy_quality_source_type"] == "governed_safe_offline_eval_history"
-    assert out["policy_quality_window_end_latest"] == "2026-02-14"
-    assert out["policy_quality_sample_count_total"] == 6
-    assert out["policy_quality_all_expected_traders_have_samples"] is True
-    assert out["policy_quality_producer_contract"] == "market_env_trader_weight_policy_quality_v1"
+    assert out["status"] == "complete_readonly_team_coordination_strict_apply_split"
+    assert out["policy_retired"] is True
+    assert out["policy_quality_status"] == "retired"
+    assert "market_env_trader_weight_policy_not_ok" not in out["blockers"]
+    assert "market_env_policy_environment_buckets_missing" not in out["blockers"]
 
 
 def test_build_responsibility_layer_4_completion_accepts_readable_unknown_normal_risk_for_readonly_stage() -> None:

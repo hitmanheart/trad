@@ -1,9 +1,9 @@
-# RFC 0004: MarketEnv→Trader 权重影响（历史方案；当前默认退役）
+# RFC 0004: MarketEnv→Trader 权重影响（历史方案；已退役）
 
-> 当前状态（2026-07-07）：MarketEnv→Trader policy 默认正式刷新/生效已退役；Team Gate/trader 机会分配以 fair25d offline_eval 权重为准。本文仅保留为历史设计和显式研究参考，不得读成当前正式 guarded apply 方案。
+> 当前状态（2026-07-07）：MarketEnv→Trader policy producer 已删除，Team Gate 长窗研究子链也已退役；Team Gate/trader 机会分配以 fair25d offline_eval / arbitration weights 为准。本文仅保留为历史设计参考，不得读成当前正式 guarded apply 或显式研究 apply 方案。
 
 - 结论小结
-  - 本 RFC 定义“市场环境（MarketEnv）如何影响 Trader 权重”的历史方案：由历史证据校准并落盘为 SSOT；当前生产默认不再消费该 policy，显式研究 apply 仍必须受证据不足、过期、样本不足或行为门禁保护。
+  - 本 RFC 定义“市场环境（MarketEnv）如何影响 Trader 权重”的历史方案：由历史证据校准并落盘为 SSOT；当前生产和 Team Gate 长窗研究默认不再消费该 policy。
   - 禁止固定 multiplier/拍脑袋映射（例如 0.5+score、或固定 0.9-1.1）：证据不足时自然退化为 multiplier=1.0（不依赖 enabled 开关）。
   - 处理真实市场常见缺口（停牌/缺 bar）：离线评估必须输出真实可用结果（partial_data），并把 data_quality 纳入权重证据的收缩/惩罚，避免虚高。
 
@@ -43,9 +43,8 @@
 - 输入 SSOT
   - 离线评估历史：`runtime_data/trading_plan_offline_eval_history/*_trading_plan_offline_eval.json`
   - MarketEnv 证据：通过本地指数 SSOT 推导（与生产链路一致的 MarketEnv judge）。
-- 输出 SSOT
-  - 最新：`runtime_data/market_env_trader_weight_policy_last.json`
-  - 历史：`runtime_data/market_env_trader_weight_policy_history/{window_end}_{run_id}_market_env_trader_weight_policy.json`
+- 输出 SSOT（历史）
+  - producer 已删除；历史 `runtime_data/market_env_trader_weight_policy_last.json` / history 若仍存在，只是本地陈旧遗留，不再维护、不再作为当前证据输入。
 - 输出 schema（最小稳定口径）
   - `status`: ok/no_data/error
   - `generated_at`(UTC), `run_id`

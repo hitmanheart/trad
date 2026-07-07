@@ -10,10 +10,24 @@ import json
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
-def _write_json_payload(*, path: Path, payload: dict[str, Any], trailing_newline: bool = True) -> str:
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _int_value(value: object) -> int:
+    return int(value) if isinstance(value, int | float | str) and str(value).strip() else 0
+
+
+def _write_json_payload(*, path: Path, payload: JsonDict, trailing_newline: bool = True) -> str:
     text = json.dumps(payload, ensure_ascii=False, indent=2)
     if trailing_newline:
         text += "\n"
@@ -35,7 +49,7 @@ def finalize_ssot_ranker_training_outputs(
     style_fit_shadow_label_version: str,
     style_fit_shadow_artifact_path: str,
     style_fit_shadow_pending_status: str,
-    models: list[dict[str, Any]],
+    models: JsonRows,
     trader_types: list[str],
     feature_cols: list[str],
     risk_adjusted_label: bool,
@@ -50,31 +64,31 @@ def finalize_ssot_ranker_training_outputs(
     sample_time_decay_weight_max: float,
     market_state_weight_enabled: bool,
     market_state_weight_profile: str,
-    window_cfg: dict[str, Any],
-    training_parameter_snapshot: dict[str, Any],
-    stock_behavior_preflight: dict[str, Any],
-    ds_by_trader: dict[str, Any],
-    label_distribution_by_trader: dict[str, Any],
-    market_state_slice_diagnostics_by_trader: dict[str, Any],
-    feature_scope_tracking: dict[str, Any],
-    shared_dataset_build_reuse: dict[str, Any],
-    normalized_label_spec_overrides_by_trader: dict[str, Any],
-    quality_inputs_by_trader: dict[str, Any],
-    baseline_quality_by_trader: dict[str, Any],
-    baseline_quality_payload: dict[str, Any] | None,
-    data_quality_alerts: list[dict[str, Any]],
-    build_quality_snapshot_from_ranker_parts: Callable[..., Any],
+    window_cfg: JsonDict,
+    training_parameter_snapshot: JsonDict,
+    stock_behavior_preflight: JsonDict,
+    ds_by_trader: JsonDict,
+    label_distribution_by_trader: JsonDict,
+    market_state_slice_diagnostics_by_trader: JsonDict,
+    feature_scope_tracking: JsonDict,
+    shared_dataset_build_reuse: JsonDict,
+    normalized_label_spec_overrides_by_trader: JsonDict,
+    quality_inputs_by_trader: JsonDict,
+    baseline_quality_by_trader: JsonDict,
+    baseline_quality_payload: JsonDict | None,
+    data_quality_alerts: JsonRows,
+    build_quality_snapshot_from_ranker_parts: Callable[..., object],
     persist_quality_snapshot: Callable[..., dict[str, str]],
-    generate_quality_weekly_rollup: Callable[..., Any],
-    generate_quality_regime_slice: Callable[..., Any],
-    generate_factor_governance: Callable[..., Any],
-    build_trader_quality_manifest_summary: Callable[..., dict[str, Any]],
-    merge_quality_snapshot_by_trader: Callable[..., dict[str, Any]],
-    validate_shared_dataset_stats_integrity: Callable[..., dict[str, Any] | None],
+    generate_quality_weekly_rollup: Callable[..., object],
+    generate_quality_regime_slice: Callable[..., object],
+    generate_factor_governance: Callable[..., object],
+    build_trader_quality_manifest_summary: Callable[..., JsonDict],
+    merge_quality_snapshot_by_trader: Callable[..., JsonDict],
+    validate_shared_dataset_stats_integrity: Callable[..., JsonDict | None],
     quality_gate_exceptions: tuple[type[BaseException], ...],
-) -> dict[str, Any]:
+) -> JsonDict:
     quality_artifact_paths: dict[str, str] = {}
-    quality_summary_by_trader: dict[str, Any] = {}
+    quality_summary_by_trader: JsonDict = {}
     quality_generation_error = ""
     frozen_quality_snapshot_path = ""
     quality_last_path = ""
@@ -144,26 +158,30 @@ def finalize_ssot_ranker_training_outputs(
             continue
         trader_key = str(model_entry.get("trader_type") or "")
         if trader_key and trader_key in quality_summary_by_trader:
-            model_entry["stock_selection_quality_summary"] = dict(quality_summary_by_trader.get(trader_key) or {})
+            model_entry["stock_selection_quality_summary"] = _as_dict(quality_summary_by_trader.get(trader_key))
         if quality_artifact_paths:
             model_entry["stock_selection_quality_snapshot_path"] = str(quality_last_path or "")
             model_entry["stock_selection_quality_frozen_snapshot_path"] = str(frozen_quality_snapshot_path or "")
 
+    feature_scope_by_trader = _as_dict(feature_scope_tracking.get("feature_scope_by_trader"))
+    feature_scope_signature_by_trader = _as_dict(feature_scope_tracking.get("feature_scope_signature_by_trader"))
+    feature_scope_details_by_trader = _as_dict(feature_scope_tracking.get("feature_scope_details_by_trader"))
+    scope_evidence_run_ids = _as_list(feature_scope_tracking.get("scope_evidence_run_ids"))
     manifest_feature_col_set = {
         str(col)
-        for scope in list((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).values())
+        for scope in list(feature_scope_details_by_trader.values())
         if isinstance(scope, dict)
-        for col in list(scope.get("feature_cols") or [])
+        for col in _as_list(scope.get("feature_cols"))
     }
     manifest_feature_cols = [str(col) for col in list(feature_cols) if str(col) in manifest_feature_col_set]
     success_feature_cols = [
-        list(model_entry.get("effective_feature_cols") or [])
+        _as_list(model_entry.get("effective_feature_cols"))
         for model_entry in models
-        if isinstance(model_entry, dict) and bool(model_entry.get("success")) and list(model_entry.get("effective_feature_cols") or [])
+        if isinstance(model_entry, dict) and bool(model_entry.get("success")) and _as_list(model_entry.get("effective_feature_cols"))
     ]
     if success_feature_cols:
-        first_cols = list(success_feature_cols[0])
-        if all(list(cols) == first_cols for cols in success_feature_cols[1:]):
+        first_cols = [str(col) for col in success_feature_cols[0]]
+        if all([str(col) for col in cols] == first_cols for cols in success_feature_cols[1:]):
             manifest_feature_cols = list(first_cols)
     manifest_industry_neutral_flags = [
         bool(m.get("industry_neutral_label"))
@@ -181,7 +199,7 @@ def finalize_ssot_ranker_training_outputs(
     manifest_dir = Path(runtime_dir) / "stock_selection_lgbm_ranker"
     manifest_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = manifest_dir / f"{as_of_date}_lgbm_ranker_manifest__{job_id}.json"
-    manifest_payload = {
+    manifest_payload: JsonDict = {
         "timestamp": datetime.now().isoformat(),
         "as_of_date": as_of_date,
         "job_id": job_id,
@@ -198,10 +216,10 @@ def finalize_ssot_ranker_training_outputs(
         "style_fit_shadow_trained_at": str(style_fit_shadow_trained_at),
         "style_fit_shadow_status": str(style_fit_shadow_pending_status),
         "training_parameter_snapshot": dict(training_parameter_snapshot),
-        "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
-        "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
-        "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
-        "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+        "feature_scope_by_trader": dict(feature_scope_by_trader),
+        "feature_scope_signature_by_trader": dict(feature_scope_signature_by_trader),
+        "feature_scope_details_by_trader": dict(feature_scope_details_by_trader),
+        "scope_evidence_run_ids": list(scope_evidence_run_ids),
         "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
         "paired_control_run_id": str(feature_scope_tracking.get("paired_control_run_id") or ""),
         "paired_control_role": str(feature_scope_tracking.get("paired_control_role") or ""),
@@ -224,14 +242,14 @@ def finalize_ssot_ranker_training_outputs(
         "market_state_weight_enabled": bool(market_state_weight_enabled),
         "market_state_weight_profile": str(market_state_weight_profile or ""),
         "train_window_bounds": {
-            "train_month_start": int(window_cfg["train_month_start"]),
-            "train_month_end": int(window_cfg["train_month_end"]),
-            "val_month_start": int(window_cfg["val_month_start"]),
-            "val_month_end": int(window_cfg["val_month_end"]),
-            "test_month_start": int(window_cfg["test_month_start"]),
-            "test_month_end": int(window_cfg["test_month_end"]),
-            "start_yyyymmdd": str(window_cfg["start_yyyymmdd"]),
-            "end_yyyymmdd": str(window_cfg["end_yyyymmdd"]),
+            "train_month_start": _int_value(window_cfg.get("train_month_start")),
+            "train_month_end": _int_value(window_cfg.get("train_month_end")),
+            "val_month_start": _int_value(window_cfg.get("val_month_start")),
+            "val_month_end": _int_value(window_cfg.get("val_month_end")),
+            "test_month_start": _int_value(window_cfg.get("test_month_start")),
+            "test_month_end": _int_value(window_cfg.get("test_month_end")),
+            "start_yyyymmdd": str(window_cfg.get("start_yyyymmdd") or ""),
+            "end_yyyymmdd": str(window_cfg.get("end_yyyymmdd") or ""),
         },
         "stock_behavior_preflight": dict(stock_behavior_preflight),
         "label_family_by_trader": {
@@ -252,7 +270,7 @@ def finalize_ssot_ranker_training_outputs(
         "dataset_stats_by_trader": ds_by_trader,
         "label_distribution_by_trader": dict(label_distribution_by_trader),
         "future_return_diagnostics_by_trader": {
-            str(m.get("trader_type") or ""): dict(m.get("future_return_diagnostics") or {})
+            str(m.get("trader_type") or ""): _as_dict(m.get("future_return_diagnostics"))
             for m in models
             if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
         },
@@ -315,15 +333,15 @@ def finalize_ssot_ranker_training_outputs(
         "style_fit_shadow_status": str(style_fit_shadow_pending_status),
         "training_parameter_snapshot": dict(training_parameter_snapshot),
         "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
-        "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
-        "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
-        "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+        "feature_scope_by_trader": dict(feature_scope_by_trader),
+        "feature_scope_signature_by_trader": dict(feature_scope_signature_by_trader),
+        "feature_scope_details_by_trader": dict(feature_scope_details_by_trader),
         "industry_neutral_label_by_trader": {
             str(m.get("trader_type") or ""): bool(m.get("industry_neutral_label"))
             for m in models
             if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
         },
-        "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+        "scope_evidence_run_ids": list(scope_evidence_run_ids),
         "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
         "paired_control_run_id": str(feature_scope_tracking.get("paired_control_run_id") or ""),
         "paired_control_role": str(feature_scope_tracking.get("paired_control_role") or ""),
@@ -340,7 +358,7 @@ def finalize_ssot_ranker_training_outputs(
     }
 
 
-def _build_horizon_days_by_trader(models: list[dict[str, Any]]) -> dict[str, int]:
+def _build_horizon_days_by_trader(models: JsonRows) -> dict[str, int]:
     result: dict[str, int] = {}
     for model in models:
         if not isinstance(model, dict):
@@ -348,5 +366,5 @@ def _build_horizon_days_by_trader(models: list[dict[str, Any]]) -> dict[str, int
         trader_type = str(model.get("trader_type") or "").strip()
         horizon_days = model.get("horizon_days")
         if trader_type and horizon_days is not None:
-            result[trader_type] = int(horizon_days)
+            result[trader_type] = _int_value(horizon_days)
     return result

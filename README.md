@@ -284,10 +284,9 @@
     - TradingPolicy 多窗口证据（facts-only；用于验证"不是只碰巧一周赚钱"）
       - 批量汇总：`runtime_data/trading_policy_tuning_batch_last.json`（+ history）
       - 批量入口：`python tools/submit_trading_policy_tuning_batch_request.py --window-ends-file runtime_data/window_ends_position_sizing_last12.txt`
-  - MarketEnv->Trader 权重影响策略（默认正式刷新/生效已退役；显式研究入口保留）
-    - `runtime_data/market_env_trader_weight_policy_last.json`（+ history）
-    - 默认不再刷新、也不再影响 Team Gate/trader 资金或机会分配；历史 last/history 只作为只读追溯或显式研究输入。
-    - 显式研究证据窗口：跟随 `trading_plan_generation.offline_eval_horizon`，当前为 fair25d-only；旧 5/20/60 只允许显式研究入口请求。
+  - MarketEnv->Trader 权重影响策略（已退役）
+    - producer 已删除；`runtime_data/market_env_trader_weight_policy_last.json` / history 若仍存在，只是本地陈旧遗留，不再维护、不再备份、不再作为当前证据输入。
+    - Team Gate/trader 资金或机会分配只读取 fair25d offline_eval / arbitration weights。
   - 校准层（Score->Return）（facts-only；供 exit_policy/门禁/仓位策略消费）
     - `runtime_data/score_return_calibration_last.json`（+ history）
       - 官方闭环 howto：`docs/howto/bayes_evidence_maintenance.md`
@@ -302,17 +301,13 @@
         - 显式研究若需要 UI 通知，必须单独设计并通过契约确认
       - 常见卡点（人话）：Bayes/Kelly 研究若显式使用 60d，最近几周 window_end 可能因为未来价格尚未发生而无法计算；这不能反推 fair25d Team Gate 证据无效。
       - 证据补样本必须走 governed-safe `replay_weekly` 纪律；具体命令与验收顺序统一看 `docs/howto/bayes_evidence_maintenance.md` 和 `tools/readme-tools.md`。
-- Team/default 交易团队权重门控（MarketEnv policy）
-  - 背景：MarketEnv policy 默认正式刷新/生效已退役，避免绕过 fair25d-only 主权重链。
-    - 正式语义：默认不读取 `market_env_trader_weight_policy_last.json` 来改变 default/team 信号融合权重；Team Gate/trader 机会分配以 fair25d offline_eval 权重为准。
-    - 显式研究：隔离 replay/compare 可显式传 `market_env_weight_policy_mode=apply|shadow` 评估影响；不得把研究结果冒充正式默认。
-    - 不再提供 `off|shadow|apply` 正式配置开关。
-    - `off/shadow/apply` 只保留给离线 replay/compare 的显式研究对照，不再进入 `config/config.json` 正式配置面。
+- Team/default 交易团队权重门控（fair25d-only）
+  - 背景：MarketEnv policy producer 已删除，避免绕过 fair25d-only 主权重链。
+    - 正式语义：不读取 `market_env_trader_weight_policy_last.json` 来改变 default/team 信号融合权重；Team Gate/trader 机会分配以 fair25d offline_eval 权重为准。
+    - 不再提供 `off|shadow|apply` 正式配置开关；旧 `market_env_weight_policy_mode=apply|shadow` 请求统一 no-op。
+    - Team Gate 长窗研究固定按 fair25d/current no-op 口径。
   - UI（只读面板）：可在 Web UI 的"交易开关"页面查看当前状态与其影响（避免靠人记开关）。
-  - 配置（研究/兼容参数；正式默认不生效）
-    - `trading_plan_generation.market_env_weight_policy_path`（默认：`runtime_data/market_env_trader_weight_policy_last.json`）
-    - `trading_plan_generation.market_env_weight_policy_min_samples`（默认：5）
-    - `trading_plan_generation.market_env_weight_policy_clip`（默认：0.25，表示 multiplier 限制在 [0.75, 1.25]）
+  - 配置：不再读取 MarketEnv policy 相关 SSOT 配置；dataclass 旧字段仅为兼容旧调用，正式语义固定 no-op。
   - 回退方式
     - 自动回退：证据缺失/过期/质量不足时 no-op；若要人工回退业务方案，走项目 checkpoint/代码回滚，不再依赖隐藏 mode 开关。
   - 周评审一键治理产物（facts-only, monitoring-only；不自动改生产配置/权重；不再默认刷新 MarketEnv policy）
@@ -425,7 +420,7 @@
   - `docs/archive/ai_role_evolution_history.md`
   - `docs/archive/config_path_governance_history_archive.md`
 - 技术实现与操作指南（以代码事实为准）：docs/（优先看 docs/architecture/*、docs/howto/*、docs/quality/*）
-  - MarketEnv->Trader 权重影响（默认退役；显式研究保留）：`docs/rfc/0004-market-env-trader-weight-calibration.md`
+  - MarketEnv->Trader 权重影响（默认退役；长窗研究子链已退役）：`docs/rfc/0004-market-env-trader-weight-calibration.md`
   - 新增数据类型工作清单（防漏频控/漏日更/漏消费者）：`docs/howto/add_new_data_type_checklist.md`
 ## 7) 能力索引（按目录）
 - 调度与任务：`zservices/jobs/data_update_scheduler/`

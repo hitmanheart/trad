@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Protocol, runtime_checkable
 
 from config.path_manager import get_path_manager
 from zinfra.logging import get_logger
@@ -18,6 +18,14 @@ from zinfra.logging import get_logger
 from ..state_store import DataUpdateTask
 
 logger = get_logger(__name__)
+
+JsonDict = dict[str, object]
+JsonList = list[object]
+
+
+@runtime_checkable
+class _Closeable(Protocol):
+    def close(self) -> object: ...
 
 LGBM_WEEKLY_ASSET_INDEX_RECONCILE_EXCEPTIONS = (
     ImportError,
@@ -65,11 +73,11 @@ def _list_stock_daily_snapshot_days(*, daily_dir: Path) -> list[str]:
     return sorted(set(days))
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> JsonList:
     return list(value) if isinstance(value, list) else []
 
 
@@ -88,7 +96,7 @@ def _to_iso_date(yyyymmdd: str) -> str:
     return datetime.strptime(str(yyyymmdd), "%Y%m%d").date().isoformat()
 
 
-def _reconcile_trad_data_asset_index_best_effort() -> dict[str, Any]:
+def _reconcile_trad_data_asset_index_best_effort() -> JsonDict:
     try:
         from zservices.data.trad_data_asset_index.index_service import (
             get_trad_data_asset_index_collection,
@@ -105,7 +113,8 @@ def _reconcile_trad_data_asset_index_best_effort() -> dict[str, Any]:
                 include_derived=True,
             )
         finally:
-            client.close()
+            if isinstance(client, _Closeable):
+                client.close()
         return dict(result)
     except LGBM_WEEKLY_ASSET_INDEX_RECONCILE_EXCEPTIONS as exc:  # pragma: no cover - best-effort
         return {
@@ -132,7 +141,7 @@ def _execute_stock_behavior_weekly_prepare(
             allow_refresh=True,
             refresh_reason="weekly_lgbm_stock_behavior_prepare",
         )
-        prep_meta = dict(prep)
+        prep_meta: JsonDict = dict(prep)
         prep_meta.update(
             {
                 "latest_trade_date": str(end_ymd),
@@ -212,7 +221,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         )
         models = _as_list(result.get("models"))
         success_trader_count = sum(1 for model in models if isinstance(model, dict) and bool(model.get("success")))
-        train_meta = {
+        train_meta: JsonDict = {
             "success": bool(result.get("success")),
             "error": str(result.get("error") or ""),
             "job_id": str(job_id),
@@ -234,10 +243,10 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             "success_trader_count": int(success_trader_count),
             "stock_behavior_preflight": _as_dict(result.get("stock_behavior_preflight")),
         }
-        auto_promotion_meta: dict[str, Any] | None = None
+        auto_promotion_meta: JsonDict | None = None
         requested_trader_scope = sorted(trader_list) if trader_list else list(REQUIRED_TRADERS)
         is_full_formal_scope = sorted(requested_trader_scope) == sorted(REQUIRED_TRADERS)
-        style_fit_shadow_maintenance: dict[str, Any] | None = None
+        style_fit_shadow_maintenance: JsonDict | None = None
         full_successful_traders_ready = int(success_trader_count) >= int(len(REQUIRED_TRADERS))
         if (
             is_full_formal_scope

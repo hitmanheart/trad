@@ -1064,7 +1064,7 @@ def _build_full_research_execution_profile(
             force_trader_types=("opportunistic",),
             acceptance_profile="capability_validation",
             headline="当前 full_research 按 D0 能力复核执行",
-            note="重点先看动作表达、目标仓位、收益/回撤/换手三件套是否完整，不默认要求 off/apply 多窗口对照。",
+            note="重点先看动作表达、目标仓位、收益/回撤/换手三件套是否完整，不默认要求 MarketEnv policy 多窗口对照。",
         )
     traders = tuple(str(x).strip() for x in trader_types if str(x).strip())
     return FullResearchExecutionProfile(
@@ -1887,7 +1887,7 @@ def _build_invalid_policy_evidence_summary(
                 "note": full_research_profile.note,
             },
             "decision": "blocked_invalid_policy_evidence",
-            "summary_headline": "Team Gate policy 没有可用环境权重样本，本轮不能作为 apply/off 收益证据",
+            "summary_headline": "MarketEnv policy 对照已退役，本轮不能作为 policy apply/off 收益证据",
             "summary_note": "offline_eval 没有成功样本，policy.by_environment 为空；继续长窗 compare 只会得到 apply 退化为 off 的无差异结果。",
             "next_focus": "优先修复 per-trader offline_eval 的 empty_universe 来源，再重建 policy/default plan/paper replay。",
             "policy_viability": dict(policy_viability),
@@ -2674,7 +2674,7 @@ def _generate_default_plans_for_days(
         offline_eval_min_plan_coverage=0.0,
         offline_eval_max_low_quality_traders=9999,
         market_env_weight_policy_min_samples=1,
-        market_env_weight_policy_mode=str(mode),
+        market_env_weight_policy_mode="off",
         market_env_weight_policy_path=str(policy_last_path).replace("\\\\", "/") if policy_last_path is not None else "",
         arbitration_weights_last_path_override=str(plan_root_out / "runtime_data" / "trading_plan_arbitration_weights_last.json").replace("\\\\", "/"),
         arbitration_weights_history_dir_override=str(plan_root_out / "runtime_data" / "trading_plan_arbitration_weights_history").replace("\\\\", "/"),
@@ -2731,6 +2731,8 @@ def _generate_default_plans_for_days(
         "finished_at": utc_now_iso(),
         "counts": counts,
         "errors_tail": errors[-50:],
+        "requested_market_env_policy_mode": str(mode),
+        "effective_market_env_policy_mode": "off",
         "facts_only": True,
     }
     _safe_write_json(progress_path, {"stage": f"generate_default_plans:{mode}", "result": out, "generated_at": utc_now_iso()})

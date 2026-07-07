@@ -40,6 +40,7 @@ class PositionSizingPosteriorCompact(TypedDict):
 class TeamGateContextCompact(TypedDict):
     generated_at: str
     policy_status: str
+    policy_retired: bool
     window_end_latest: str
     policy_quality_status: str
     policy_quality_source_type: str
@@ -152,9 +153,10 @@ def _build_team_gate_context_compact(
     trader_types = _as_list(policy_inputs.get("trader_types"))
     return {
         "generated_at": str(policy.get("generated_at") or seat_budget.get("generated_at") or ""),
-        "policy_status": str(policy.get("status") or ""),
+        "policy_status": str(policy.get("status") or "retired"),
+        "policy_retired": not isinstance(policy_raw, dict),
         "window_end_latest": str(policy.get("window_end_latest") or ""),
-        "policy_quality_status": str(policy_quality.get("status") or ""),
+        "policy_quality_status": str(policy_quality.get("status") or "retired"),
         "policy_quality_source_type": str(policy_quality.get("source_type") or ""),
         "policy_quality_window_end_latest": str(policy_quality.get("window_end_latest") or ""),
         "policy_quality_window_count": _coerce_int(policy_quality.get("window_count")),

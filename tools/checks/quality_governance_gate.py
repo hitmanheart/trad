@@ -461,7 +461,6 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "zservices/trading/held_action_replay_sandbox_service.py",
     "zservices/trading/lgbm_ranker_runtime_adapters.py",
     "zservices/trading/market_env_behavior_gate.py",
-    "zservices/trading/market_env_trader_weight_calibration_service.py",
     "zservices/trading/max_position_size_offline_compare_service.py",
     "zservices/trading/offline_eval_history_source_policy.py",
     "zservices/trading/exit_policy_offline_compare_service.py",

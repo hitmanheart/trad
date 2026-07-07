@@ -113,25 +113,16 @@
 - `offline_eval_carry_forward_max_staleness_trading_days`
   - 现状：已接入 SSOT
   - 口径：兼容残留字段；当前正式 fallback 不再沿用旧权重，离线评估缺失/过期/质量不足时直接等权
-- `market_env_weight_policy_path`
-  - 现状：已接入 SSOT
-  - 口径：显式研究/兼容 policy 产物路径；正式默认不消费该 policy 改权重
-- `market_env_weight_policy_min_samples`
-  - 现状：已接入 SSOT
-  - 口径：显式研究 apply 的样本量门禁
-- `market_env_weight_policy_clip`
-  - 现状：已接入 SSOT
-  - 口径：显式研究 apply 的权重乘数上下界
-- `market_env_weight_policy_max_window_end_lag_days`
-  - 现状：已接入 SSOT
-  - 口径：显式研究 apply 的新鲜度门禁
+- MarketEnv policy 相关字段
+  - 现状：不再接入 SSOT；producer 已删除，旧 dataclass 字段仅兼容旧调用且固定 no-op
+  - 口径：Team Gate 权重计算只读取 fair25d offline_eval / arbitration weights
 - 团队席位预算权重
   - 现状：不提供 SSOT 模式开关
   - 口径：正式链固定读取同源 arbitration weights；权重源为 fair25d-only；scheduled offline-eval 默认只持续跟踪该窗口；证据可用则应用到 seat budget，证据不可用则等权保底并写 diagnostics
   - 隔离验证：`production_aligned_replay` 研究通道可用 `offline_eval_report_override_path` 将既有 offline_eval 证据复制到隔离 root 后再生成计划；验证 fair25d 时同时用 `offline_eval_horizon_override=25` 对齐消费口径；official 通道禁止这些 override
 - MarketEnv->Trader 权重模式
   - 现状：不提供 SSOT 模式开关
-  - 口径：正式默认 no-op，不再刷新/消费 MarketEnv policy 改 Team Gate 权重；显式研究 apply/shadow 仍可用 fair25d 或显式窗口做隔离对照；旧 5/20/60 只允许隔离 replay/compare 显式覆写
+  - 口径：正式默认 no-op，不再刷新/消费 MarketEnv policy 改 Team Gate 权重；Team Gate 长窗研究子链也不再 apply/shadow；旧 5/20/60 和 policy 参数仅保留历史兼容/删除前审计，不作为新研究入口
 
 ### B1 类：生产路径已收口，下一步重点减少裸实例化
 

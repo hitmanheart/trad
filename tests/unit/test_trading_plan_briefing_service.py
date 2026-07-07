@@ -49,8 +49,13 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
                     "facts_only": True,
                     "scope": "default_team_only",
                     "weights_by_trader": {"stable": 0.55, "trend": 0.45},
-                    "weights_source_mode": "offline_eval_applied_market_env_policy",
-                    "market_env_bias": {"mode": "shadow", "status": "ok", "reason": "policy_has_effect_under_gates"},
+                    "weights_source_mode": "offline_eval_applied",
+                    "market_env_bias": {
+                        "mode": "off",
+                        "requested_mode": "shadow",
+                        "status": "retired",
+                        "reason": "market_env_trader_weight_policy_retired_fair25d_only",
+                    },
                 },
                 "trade_gate": {"trade_enabled": True},
                 "executable_orders": {"status": "ok"},
@@ -182,26 +187,6 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
                     "horizon": 20,
                     "candidate": {"metrics": {"success": True, "total_return": 0.08}},
                     "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
-                }
-            },
-        },
-    )
-    write_json(
-        tmp_path / "runtime_data" / "test" / "market_env_trader_weight_policy_last.json",
-        {
-            "generated_at": "2026-03-03T01:05:00+00:00",
-            "status": "ok",
-            "window_end_latest": as_of,
-            "inputs": {"trader_types": ["stable", "trend", "opportunistic", "explorer"]},
-            "market_env_latest": {
-                "environment": "trend_down",
-                "risk_level": "medium",
-                "model_version": "market_env_demo_v5",
-            },
-            "policy": {
-                "by_environment": {
-                    "trend_down": {"multipliers": {"stable": 1.1, "trend": 0.9}},
-                    "trend_up": {"multipliers": {"stable": 0.9, "trend": 1.1}},
                 }
             },
         },
@@ -724,9 +709,9 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert "top_picks" not in out
     stable_weight_source = out["team_weights"]["stable"]["weight_source_summary"]
     assert stable_weight_source["scope"] == "default_team_only"
-    assert stable_weight_source["weights_source_mode"] == "offline_eval_applied_market_env_policy"
+    assert stable_weight_source["weights_source_mode"] == "offline_eval_applied"
     assert stable_weight_source["team_gate_weight"] == 0.55
-    assert stable_weight_source["market_env_bias_mode"] == "shadow"
+    assert stable_weight_source["market_env_bias_mode"] == "off"
     assert out["active_experience_warnings"][0]["code"] == "low_conviction_or_no_valid_order"
     assert out["active_experience_warnings"][0]["responsibility_layer"] == "upstream_selection"
     assert out["active_experience_warnings"][0]["owner_module"] == "zservices/training/stock_selection_quality_service.py"
@@ -910,7 +895,8 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert layer3["formal_position_sizing_enforce_allowed"] is True
     assert layer3["blockers"] == []
     team_gate_context = out["team_gate_context"]
-    assert team_gate_context["policy_status"] == "ok"
+    assert team_gate_context["policy_status"] == "retired"
+    assert team_gate_context["policy_retired"] is True
     assert team_gate_context["seat_budget_status"] == "success"
     layer4 = out["responsibility_layer_4_completion"]
     assert layer4["responsibility_layer"] == "layer_4_team_gate_trader_weight_coordination"
@@ -1003,9 +989,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert str(out["input_sources"]["held_action_formal_candidate_evidence"]).endswith(
         "runtime_data/tmp/held_action_formal_candidate_evidence_last.json"
     )
-    assert str(out["input_sources"]["market_env_trader_weight_policy"]).endswith(
-        "runtime_data/market_env_trader_weight_policy_last.json"
-    )
+    assert "market_env_trader_weight_policy" not in out["input_sources"]
     assert str(out["input_sources"]["team_seat_budget"]).endswith(
         "runtime_data/team_seat_budget_last.json"
     )

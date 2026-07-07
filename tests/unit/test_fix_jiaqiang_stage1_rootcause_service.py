@@ -246,10 +246,6 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
         },
     )
     _write_json(
-        runtime_root / "market_env_trader_weight_policy_last.json",
-        {"status": "ok", "generated_at": "2026-04-11T21:40:03+00:00"},
-    )
-    _write_json(
         runtime_root / "stock_selector_factor_matrix.json",
         {
             "current_production": {

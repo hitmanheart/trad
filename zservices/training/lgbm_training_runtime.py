@@ -875,8 +875,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     )
     if paired_control_frozen_traders and not baseline_bundle:
         return _failure_payload("paired_control_baseline_missing")
-    baseline_manifest = dict((baseline_bundle or {}).get("manifest") or {})
-    baseline_quality_payload = dict((baseline_bundle or {}).get("quality_payload") or {})
+    baseline_manifest = _dict_or_empty((baseline_bundle or {}).get("manifest"))
+    baseline_quality_payload = _dict_or_empty((baseline_bundle or {}).get("quality_payload"))
     baseline_models_by_trader = {
         str(item.get("trader_type") or ""): dict(item)
         for item in list(baseline_manifest.get("models") or [])
@@ -1112,13 +1112,14 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 trader_types=[str(req.trader_type) for req in group_requests],
             )
             if isinstance(integrity, dict):
+                integrity_rows = integrity.get("by_trader")
                 invalid_map = {
                     str(item.get("trader_type") or ""): dict(item)
-                    for item in list(integrity.get("by_trader") or [])
+                    for item in (list(integrity_rows) if isinstance(integrity_rows, list) else [])
                     if isinstance(item, dict) and str(item.get("trader_type") or "").strip()
                 }
                 for trader_key in [str(req.trader_type) for req in group_requests]:
-                    node = dict((group_stats or {}).get(trader_key) or {})
+                    node = _dict_or_empty((group_stats or {}).get(trader_key))
                     node["success"] = False
                     node["error"] = str(integrity.get("error") or "shared_dataset_build_incomplete")
                     node["shared_dataset_build_validation"] = dict(invalid_map.get(trader_key) or {})

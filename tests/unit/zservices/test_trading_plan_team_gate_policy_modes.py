@@ -37,7 +37,7 @@ def _make_ok_metrics(*, total_return: float, max_drawdown: float) -> dict:
 
 
 def _make_policy_payload(*, env_key: str, multipliers: dict[str, float], sample_count: int = 999) -> dict:
-    # Minimal compatible SSOT payload produced by market_env_trader_weight_calibration_service.py
+    # Historical MarketEnv policy payload kept for retired no-op compatibility tests.
     traders_meta = {str(k): {"sample_count": int(sample_count)} for k in multipliers.keys()}
     return {
         "status": "ok",
@@ -497,7 +497,10 @@ def test_market_env_weight_policy_shadow_does_not_change_generated_signals(tmp_p
 
     assert (tg_off.get("weights_by_trader") or {}) == (tg_shadow.get("weights_by_trader") or {})
     assert str((tg_off.get("market_env_bias") or {}).get("mode") or "") == "off"
-    assert str((tg_shadow.get("market_env_bias") or {}).get("mode") or "") == "shadow"
+    shadow_bias = tg_shadow.get("market_env_bias") or {}
+    assert str(shadow_bias.get("mode") or "") == "off"
+    assert str(shadow_bias.get("requested_mode") or "") == "shadow"
+    assert str(shadow_bias.get("status") or "") == "retired"
 
 
 def test_market_env_weight_policy_defaults_to_noop_even_when_policy_exists(tmp_path, monkeypatch) -> None:
@@ -569,14 +572,14 @@ def test_market_env_weight_policy_defaults_to_noop_even_when_policy_exists(tmp_p
         market_env_trader_suggestions={"environment": "TREND_UP"},
     )
 
-    assert weights_default != weights_apply
+    assert weights_default == weights_apply
     assert "market_env_policy" not in str((diag_default or {}).get("mode") or "")
     me = (diag_default or {}).get("market_env_bias") or {}
     assert str(me.get("mode") or "") == "off"
 
 
-def test_market_env_weight_policy_apply_changes_weights_when_policy_is_fresh(tmp_path, monkeypatch) -> None:
-    """Explicit research apply may change Team Gate weights, with diagnostics."""
+def test_market_env_weight_policy_apply_is_retired_noop(tmp_path, monkeypatch) -> None:
+    """Explicit research apply is retired; Team Gate weights remain fair25d-only."""
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.chdir(tmp_path)
@@ -646,12 +649,12 @@ def test_market_env_weight_policy_apply_changes_weights_when_policy_is_fresh(tmp
     )
 
     assert abs(sum(weights_apply.values()) - 1.0) < 1e-12
-    assert weights_apply != weights_off
+    assert weights_apply == weights_off
     me = (diag_apply or {}).get("market_env_bias") or {}
-    assert str(me.get("mode") or "") == "apply"
-    assert str(me.get("status") or "") == "ok"
-    assert bool(me.get("freshness_ok")) is True
-    assert me.get("weights_applied") == weights_apply
+    assert str(me.get("mode") or "") == "off"
+    assert str(me.get("requested_mode") or "") == "apply"
+    assert str(me.get("status") or "") == "retired"
+    assert str(me.get("reason") or "") == "market_env_trader_weight_policy_retired_fair25d_only"
 
 
 def test_market_env_weight_policy_apply_noops_when_market_env_low_confidence(tmp_path, monkeypatch) -> None:
@@ -726,10 +729,9 @@ def test_market_env_weight_policy_apply_noops_when_market_env_low_confidence(tmp
 
     assert weights_apply == weights_off
     me = (diag_apply or {}).get("market_env_bias") or {}
-    assert str(me.get("mode") or "") == "apply"
-    assert str(me.get("status") or "") == "skipped"
-    gate = me.get("market_env_behavior_gate") or {}
-    assert gate.get("allowed") is False
+    assert str(me.get("mode") or "") == "off"
+    assert str(me.get("requested_mode") or "") == "apply"
+    assert str(me.get("status") or "") == "retired"
 
 
 def test_market_env_weight_policy_apply_noops_when_policy_is_stale(tmp_path, monkeypatch) -> None:
@@ -847,50 +849,6 @@ def test_market_env_weight_policy_apply_noops_when_policy_is_stale(tmp_path, mon
 
     tg_apply = ((p_apply.get("diagnostics") or {}).get("team_gate") or {})
     me = (tg_apply.get("market_env_bias") or {})
-    assert str(me.get("mode") or "") == "apply"
-    assert str(me.get("status") or "") in {"skipped", "ok"}
-    assert bool(me.get("freshness_ok") is False)
-
-
-def test_market_env_weight_policy_producer_writes_quality_metadata(tmp_path, monkeypatch) -> None:
-    from zservices.trading import market_env_trader_weight_calibration_service as svc
-
-    hist = tmp_path / "hist"
-    payload = _make_offline_eval_payload(
-        window_end="2026-02-14",
-        results={
-            "stable__60": {
-                "candidate": {"metrics": _make_ok_metrics(total_return=0.10, max_drawdown=-0.05)},
-                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.05)}},
-                "universe_drop_ratio": 0.0,
-            },
-            "trend__60": {
-                "candidate": {"metrics": _make_ok_metrics(total_return=0.02, max_drawdown=-0.05)},
-                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.05)}},
-                "universe_drop_ratio": 0.0,
-            },
-        },
-    )
-    _write_json(hist / "2026-02-14_unit_trading_plan_offline_eval.json", payload)
-    monkeypatch.setattr(
-        svc,
-        "_get_market_env_key_for_date",
-        lambda as_of_date: ("TREND_UP", {"status": "success", "environment": "TREND_UP"}),
-    )
-
-    out = svc.generate_market_env_trader_weight_policy_report(
-        offline_eval_history_dir=str(hist),
-        trader_types=["stable", "trend"],
-        horizons=[60],
-        write=False,
-    )
-
-    quality = out["quality"]
-    assert quality["status"] == "ok"
-    assert quality["source_type"] == "governed_safe_offline_eval_history"
-    assert quality["window_end_latest"] == "2026-02-14"
-    assert quality["sample_count_total"] == 2
-    assert quality["sample_count_by_environment"] == {"TREND_UP": 2}
-    assert quality["sample_count_by_trader"] == {"stable": 1, "trend": 1}
-    assert quality["all_expected_traders_have_samples"] is True
-    assert quality["producer_contract"] == "market_env_trader_weight_policy_quality_v1"
+    assert str(me.get("mode") or "") == "off"
+    assert str(me.get("requested_mode") or "") == "apply"
+    assert str(me.get("status") or "") == "retired"

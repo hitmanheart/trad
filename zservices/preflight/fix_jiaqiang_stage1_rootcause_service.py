@@ -936,7 +936,6 @@ def _build_downstream_section(
     seat_budget: Mapping[str, object] | None,
     posterior: Mapping[str, object] | None,
     mode_policy: Mapping[str, object] | None,
-    team_policy: Mapping[str, object] | None,
 ) -> JsonDict:
     offline_eval_payload = _safe_dict(offline_eval)
     promotion_payload = _safe_dict(promotion)
@@ -944,7 +943,6 @@ def _build_downstream_section(
     seat_budget_payload = _safe_dict(seat_budget)
     posterior_payload = _safe_dict(posterior)
     mode_policy_payload = _safe_dict(mode_policy)
-    team_policy_payload = _safe_dict(team_policy)
     profit_results = _safe_dict(profit_path_payload.get("results"))
     profit_summary = _safe_dict(profit_path_payload.get("summary"))
     seat_summary = _safe_dict(profit_results.get("seat_capacity_pressure"))
@@ -966,8 +964,8 @@ def _build_downstream_section(
         "posterior_diagnostics": _safe_dict(posterior_payload.get("diagnostics")),
         "mode_policy_decision": _safe_dict(mode_policy_payload.get("decision")),
         "mode_policy_diagnostics": _safe_dict(mode_policy_payload.get("diagnostics")),
-        "team_policy_status": str(team_policy_payload.get("status") or ""),
-        "team_policy_generated_at": str(team_policy_payload.get("generated_at") or ""),
+        "team_policy_status": "retired",
+        "team_policy_generated_at": "",
     }
 
 
@@ -1193,7 +1191,6 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
     offline_eval = _try_read_json(input_root / "trading_plan_offline_eval_last.json")
     promotion = _try_read_json(input_root / "promotion_evidence_last.json")
     profit_path = _try_read_json(input_root / "profit_path_diagnostics_last.json")
-    team_policy = _try_read_json(input_root / "market_env_trader_weight_policy_last.json")
     posterior = _try_read_json(input_root / "position_sizing_posterior_last.json")
     mode_policy = _try_read_json(input_root / "position_sizing_mode_policy_last.json")
     seat_budget = _try_read_json(input_root / "team_seat_budget_last.json")
@@ -1231,7 +1228,6 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
         seat_budget=seat_budget,
         posterior=posterior,
         mode_policy=mode_policy,
-        team_policy=team_policy,
     )
     boundary_section = _build_boundary_section(repo_root)
     stage2_split = _build_stage2_split(
@@ -1335,7 +1331,6 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
             "sources": [
                 "runtime_data/team_seat_budget_last.json",
                 "runtime_data/profit_path_diagnostics_last.json",
-                "runtime_data/market_env_trader_weight_policy_last.json",
             ],
         },
     ]
@@ -1411,7 +1406,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
                 "score_return_calibration -> position_sizing_posterior -> position_sizing_mode_policy",
                 "profit_path_diagnostics",
                 "stock_selection_quality / stock_selector_factor_matrix",
-                "MarketEnv->Trader 权重 policy（默认正式退役；shadow/apply 仅隔离 compare）",
+                "trading_plan_arbitration_weights（Team Gate fair25d-only 权重来源）",
             ],
             "extend": [
                 "profit_path_diagnostics 只读分层损耗字段",
@@ -1436,7 +1431,6 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
             "team_seat_budget_last": (input_root / "team_seat_budget_last.json").as_posix() if seat_budget else None,
             "position_sizing_posterior_last": (input_root / "position_sizing_posterior_last.json").as_posix() if posterior else None,
             "position_sizing_mode_policy_last": (input_root / "position_sizing_mode_policy_last.json").as_posix() if mode_policy else None,
-            "market_env_trader_weight_policy_last": (input_root / "market_env_trader_weight_policy_last.json").as_posix() if team_policy else None,
             "stock_selector_factor_matrix": (input_root / "stock_selector_factor_matrix.json").as_posix() if factor_matrix else None,
             "stock_selector_quality_repair_last": (input_root / "stock_selector_quality_repair_last.json").as_posix() if selector_repair else None,
             "latest_signal_homogeneity_plan": latest_plan_path or None,

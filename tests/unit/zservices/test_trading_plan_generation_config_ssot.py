@@ -41,10 +41,6 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
         "trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days": 33,
         "trading_plan_generation.trader_rl_serving_registry_path": "runtime_data/custom_trader_rl_registry.json",
         "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": "ranked_symbols",
-        "trading_plan_generation.market_env_weight_policy_path": "runtime_data/custom_market_env_policy.json",
-        "trading_plan_generation.market_env_weight_policy_min_samples": 8,
-        "trading_plan_generation.market_env_weight_policy_clip": 0.35,
-        "trading_plan_generation.market_env_weight_policy_max_window_end_lag_days": 14,
     }
 
     monkeypatch.setattr(
@@ -53,9 +49,11 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
     )
 
     from zservices.trading.trading_plan_generation_service import (
+        TradingPlanGenerationConfig,
         try_build_trading_plan_generation_config_from_ssot,
     )
 
+    default_cfg = TradingPlanGenerationConfig()
     cfg = try_build_trading_plan_generation_config_from_ssot()
 
     assert float(cfg.max_position_size) == 0.22
@@ -75,10 +73,12 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
     assert str(cfg.trader_rl_serving_registry_path) == "runtime_data/custom_trader_rl_registry.json"
     assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "ranked_symbols"
     assert str(cfg.market_env_weight_policy_mode) == "off"
-    assert str(cfg.market_env_weight_policy_path) == "runtime_data/custom_market_env_policy.json"
-    assert int(cfg.market_env_weight_policy_min_samples) == 8
-    assert float(cfg.market_env_weight_policy_clip) == 0.35
-    assert int(cfg.market_env_weight_policy_max_window_end_lag_days) == 14
+    assert str(cfg.market_env_weight_policy_path) == str(default_cfg.market_env_weight_policy_path)
+    assert int(cfg.market_env_weight_policy_min_samples) == int(default_cfg.market_env_weight_policy_min_samples)
+    assert float(cfg.market_env_weight_policy_clip) == float(default_cfg.market_env_weight_policy_clip)
+    assert int(cfg.market_env_weight_policy_max_window_end_lag_days) == int(
+        default_cfg.market_env_weight_policy_max_window_end_lag_days
+    )
     assert not hasattr(cfg, "team_seat_budget_weight_mode")
 
 
@@ -101,7 +101,6 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
         "trading_plan_generation.trader_rl_serving_registry_path": "",
         "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": "weird",
         "trading_plan_generation.h3_formal_apply_mode": "all_traders",
-        "trading_plan_generation.market_env_weight_policy_clip": "2.0",
     }
 
     monkeypatch.setattr(
@@ -137,7 +136,7 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
     assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "off"
     assert str(cfg.h3_formal_apply_mode) == "off"
     assert str(cfg.market_env_weight_policy_mode) == "off"
-    assert float(cfg.market_env_weight_policy_clip) == 1.0
+    assert float(cfg.market_env_weight_policy_clip) == float(default_cfg.market_env_weight_policy_clip)
     assert not hasattr(cfg, "team_seat_budget_weight_mode")
 
 

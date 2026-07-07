@@ -158,7 +158,7 @@ def _build_formal_evidence_base_summary(
         "profit_path": _build_profit_path_compact(raw_inputs.get("profit_path")),
         "rl_closure_readiness": _build_rl_closure_readiness_compact(raw_inputs.get("rootcause")),
         "team_gate_context": _build_team_gate_context_compact(
-            raw_inputs.get("market_env_trader_weight_policy"),
+            None,
             raw_inputs.get("team_seat_budget"),
         ),
         "upstream_selection_repair_priority_summary": build_upstream_selection_repair_priority_summary(

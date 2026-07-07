@@ -2902,13 +2902,15 @@
 - 当前效果
   - `trading_policy_tuning_batch_service.py` 显式 `dict[str, Any]` / `Any` 粗略计数：8 -> 0。
   - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3332 -> 3324。
-- 未治理项及原因
-  - `market_env_trader_weight_calibration_service.py` 仍有动态 policy SSOT payload，但它生产 MarketEnv->Trader 权重策略产物；后续如治理，需要单独 no-write 检查消费者和契约，不与 TradingPolicy tuning batch facts-only 报告混改。
+- 后续状态
+  - `market_env_trader_weight_calibration_service.py` 已在后续删除；MarketEnv->Trader policy 不再生产、不再作为当前证据输入。
 
-### `market_env_trader_weight_calibration_service.py` MarketEnv->Trader 权重 policy SSOT 类型边界专项（2026-07-07，北京时间）
+### `market_env_trader_weight_calibration_service.py` MarketEnv->Trader 权重 policy SSOT 类型边界专项（历史记录，后续已删除；2026-07-07，北京时间）
 
 - 我们想做什么
-  - 在不改变 MarketEnv->Trader 权重 policy 的质量契约、样本统计、multipliers 算法、history/last 写盘路径、retention 或显式研究消费口径的前提下，收窄 policy producer 的 JSON-like 类型边界；正式 Team Gate 默认不再消费该 policy 改权重。
+  - 在不改变 MarketEnv->Trader 权重 policy 的质量契约、样本统计、multipliers 算法、history/last 写盘路径、retention 或历史兼容消费口径的前提下，收窄 policy producer 的 JSON-like 类型边界；正式 Team Gate 默认不再消费该 policy 改权重。
+- 后续状态
+  - producer 已删除；本节仅作为历史治理记录，不再代表当前活代码。
 - 治理内容
   - 新增 `JsonDict = dict[str, object]` 与 `_json_dict()`，将 `_safe_write_json()`、`_load_json()`、`_safe_dict()`、`_get_market_env_key_for_date()`、`generate_market_env_trader_weight_policy_report()` 返回值从 `dict[str, Any]` 收窄为 JSON-like payload / 只读 `Mapping`。
   - 将 `env_evidence_by_window_end`、`policy_by_env`、`out`、`quality`、`policy`、`artifacts` 显式收窄，避免直接对 `object` 链式索引或继续依赖 `cast(dict[str, Any])`。
@@ -3141,6 +3143,108 @@
   - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2838 -> 2837。
 - 未治理项及原因
   - `scheduler_trading_account_reset.py`、`scheduler_training_mixin_market_env_training.py`、`stock_selection_quality_service.py`、`promotion_evidence_service.py` 与 RL metadata/eval 相关文件仍需单独专项；它们分别涉及账户维护、数据写入、正式证据或训练/模型边界，不适合混入本批轻量 wrapper 治理。
+
+### `scheduler_training_mixin_lgbm_weekly_training.py` LGBM weekly scheduler wrapper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 stock behavior weekly prepare、LGBM 周训调用、style-fit shadow 维护、auto-promotion 决策或 scheduler 失败阻断条件的前提下，收窄该 scheduler wrapper 的 metadata/readout 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonList`，将 `_as_dict()`、`_as_list()`、`_reconcile_trad_data_asset_index_best_effort()`、prepare/training metadata、`auto_promotion_meta` 与 `style_fit_shadow_maintenance` 从 `dict[str, Any]` / `list[Any]` 收窄为 JSON-like payload。
+  - 新增最小 `_Closeable` Protocol 表达 asset-index reconcile 返回 client 的 `close()` 能力，修掉之前被 `Any` 遮住的 `close()` 边界。
+  - 保留 `ensure_stock_behavior_range_ready()`、`_train_lgbm_ranker_models_from_ssot_daily_snapshots()`、`train_style_fit_shadow_supervised()`、`update_selector_manifest_style_fit_shadow_metadata()` 与 `auto_promote_stock_selector_manifest()` 的调用顺序和参数不变。
+- 验证结果
+  - Docker/app：targeted `ruff`、`mypy` 通过。
+  - Docker/app：LGBM weekly scheduler、asset-index reconcile、training schedule 与 quality gate targeted `pytest` 通过，25 passed。
+- 影响面确认
+  - 不改变 `stock_behavior_weekly_prepare`、`trad_data_asset_index_reconcile`、`lgbm_weekly_training`、`auto_promotion`、`style_fit_shadow_maintenance` 等 metadata 字段。
+  - 不改变 LGBM 模型训练、manifest/latest/history、style-fit shadow 产物更新、auto-promotion 采用/失败规则、scheduler request 或正式交易语义；本批只治理 scheduler wrapper 的类型边界。
+- 当前效果
+  - `scheduler_training_mixin_lgbm_weekly_training.py` 显式 `dict[str, Any]` / `list[Any]` / `Any` 粗略计数：4 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2837 -> 2833。
+- 未治理项及原因
+  - `lgbm_training_runtime.py`、`lgbm_training_runtime_ranker_config.py`、`lgbm_training_runtime_output_helpers.py` 仍是高密度热点，但它们直接承载训练参数、训练输出和质量证据；后续应按 output helper / shared dataset helper / ranker config 子专项逐个 no-write，不应一轮大扫。
+
+### `lgbm_training_runtime_output_helpers.py` LGBM 训练输出/manifest helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 LGBM 训练、训练参数、质量快照生成、manifest 字段、result 字段或模型产物路径的前提下，收窄训练输出 helper 的 JSON-like 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows` 与 `_as_dict()`、`_as_list()`、`_int_value()`，将 `_write_json_payload()`、`finalize_ssot_ranker_training_outputs()`、`_build_horizon_days_by_trader()` 的显式 `dict[str, Any]` / `list[Any]` / `Any` 清零。
+  - 将 quality snapshot builder、weekly/regime/factor governance、quality summary、merge、shared dataset integrity 等 callable 边界从 `Any` 收窄到 `object` / JSON-like 返回值。
+  - 对 `feature_scope_tracking`、`window_cfg`、`future_return_diagnostics`、`effective_feature_cols`、`horizon_days` 等动态 JSON 节点先显式收窄后写入 manifest/result。
+- 验证结果
+  - Docker/app：targeted `ruff`、目标文件 `mypy`、调用方 `lgbm_training_runtime.py` + output helper `mypy` 通过。
+  - Docker/app：LGBM runtime 与 quality gate targeted `pytest` 通过，45 passed。
+- 影响面确认
+  - 不改变 `stock_selection_lgbm_ranker` manifest 文件名、写盘路径、`training_parameter_snapshot`、`feature_scope_*`、`train_window_bounds`、`models`、`dataset_stats_by_trader`、quality artifact path 或 result payload 字段。
+  - 不改变 LGBM 训练算法、训练样本、模型 latest/history/manifest 指针、quality snapshot 生成顺序、auto-promotion 或正式 scheduler 消费语义；本批只治理训练输出 JSON/manifest helper 的类型边界。
+- 当前效果
+  - `lgbm_training_runtime_output_helpers.py` 显式 `dict[str, Any]` / `list[Any]` / `Any` 粗略计数：21 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2833 -> 2812。
+- 未治理项及原因
+  - `lgbm_training_runtime.py` 与 `lgbm_training_runtime_ranker_config.py` 仍有训练参数、数据集构建、模型对象和 sklearn/lightgbm 动态边界；后续应继续按 shared dataset helper、ranker config 输出块、质量诊断块分别治理，不能一次性重塑训练主链。
+
+### `lgbm_training_runtime_shared_dataset_helpers.py` shared dataset cache/report 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 paired-control shared dataset cache、numpy/pickle cache parts、训练样本重编码、multi-horizon label 或 cache reuse 语义的前提下，收窄 shared dataset helper 中 JSON/cache key/quality merge/integrity report 的类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows` 与 `_as_dict()`、`_as_list()`、`_int_or_zero()`，将 stable payload hash、JSON 读取、baseline bundle、quality snapshot merge、cache group key、label distribution、cache compatibility 与 integrity report 的 `dict[str, Any]` 边界收窄到 JSON-like payload。
+  - 调用方 `lgbm_training_runtime.py` 对 baseline bundle 的 `manifest/quality_payload` 与 integrity `by_trader` 先显式收窄，再继续按原字段读取。
+  - 保留 `_reencode_cached_shared_dataset_for_request()`、`_persist_paired_control_shared_dataset_cache()`、`_try_load_paired_control_shared_dataset_cache()` 等 numpy/pickle/cache parts 动态边界不动，避免为了数字改写训练数据主链。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`lgbm_training_runtime_shared_dataset_helpers.py` + `lgbm_training_runtime.py` targeted `mypy` 通过。
+  - Docker/app：LGBM runtime shared dataset/cache 与 quality gate targeted `pytest` 通过，45 passed。
+- 影响面确认
+  - 不改变 `paired_control_shared_dataset_build_v2` cache schema、cache key 字段、request signature、baseline quality merge 字段、`shared_dataset_build_incomplete` 错误码、integrity `by_trader` 字段或 cache recovery 行为。
+  - 不改变训练样本生成、训练数据内容、模型 latest/history/manifest、reward/observation/action、正式 scheduler 或 auto-promotion 语义；本批只治理 JSON/cache/report 外壳类型边界。
+- 当前效果
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2812 -> 2786。
+- 未治理项及原因
+  - 该文件剩余动态类型集中在 `request` 动态协议、numpy arrays parts、pickle cache payload、cache merge 和 cleanup result；这些直接承载训练数据复用和缓存恢复，应继续按单独小专项治理，不能在本批中一口气改完。
+
+### `lgbm_training_runtime_shared_dataset_helpers.py` shared dataset cache resolve/persist 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 shared dataset cache 命中、feature projection、multi-horizon reencode、pickle payload 内容或 cache capacity recovery 行为的前提下，继续收窄 cache resolve/load/persist 外壳的类型边界。
+- 治理内容
+  - 将 `_try_resolve_paired_control_shared_dataset_cache_payload()`、`_try_load_paired_control_shared_dataset_cache()`、`_recover_paired_control_shared_dataset_cache_capacity()`、`_persist_paired_control_shared_dataset_cache()` 的事件/结果返回收窄为 `JsonDict` 或 `dict[str, object]` 外层。
+  - 对 `cache_group_key_payload`、`request_signatures_by_trader`、`parts_by_trader`、`stats_by_trader`、existing cache payload 与 feature cols 读取先显式收窄，再进行原有比较和 merge。
+  - 调用方 `lgbm_training_runtime.py` 对 integrity failure 时的 group stats 节点使用既有 `_dict_or_empty()` 收窄，避免 `object` 直接 `dict()`。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`lgbm_training_runtime_shared_dataset_helpers.py` + `lgbm_training_runtime.py` targeted `mypy` 通过。
+  - Docker/app：LGBM runtime shared dataset/cache 与 quality gate targeted `pytest` 通过，45 passed。
+- 影响面确认
+  - 不改变 `paired_control_shared_dataset_build_v2` cache schema、exact hit、projected feature view、reencoded hit、requested cache key/path、capacity recovery 或 cache write retry 行为。
+  - 不改变 numpy arrays parts、pickle 序列化内容、训练样本重编码、模型 latest/history/manifest、reward/observation/action、正式 scheduler 或 auto-promotion 语义；本批只治理 cache 外壳类型边界。
+- 当前效果
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2786 -> 2773。
+- 未治理项及原因
+  - 该文件剩余动态类型主要在 `_try_reencode_cached_multi_horizon_dataset_parts()` 的 numpy arrays parts、multi-horizon label 重算和 `request` 动态协议；后续若继续治理，需要先定义最小 Protocol/TypedDict，不应直接改写训练数据结构。
+
+### `lgbm_training_runtime_shared_dataset_helpers.py` shared dataset reencode 外层类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 multi-horizon label 重算、numpy array 切片、样本过滤、industry neutralization 或 cache hit/reencode 行为的前提下，收窄 shared dataset reencode 函数的外层容器类型边界。
+- 治理内容
+  - 将 `_try_reencode_cached_multi_horizon_dataset_parts()` 的 `cached_parts`、`cached_stats` 和返回值从 `dict[str, Any]` 收窄为 `JsonDict`。
+  - 将 `parts_X`、`group_symbols`、`group_as_of_dates`、future return/drawdown parts 的读取统一经过 `_as_dict()` / `_as_list()`，并把输出 accumulator 拆成明确的本地 typed dict/list 容器。
+  - 将 `industry_by_symbol` 显式收窄为 `dict[str, str]`，匹配 `neutralize_labels_by_industry()` 的真实契约；不改变行业中性化启用条件。
+  - 同步 `tests/tools/test_quality_governance_gate.py` 的 production true strict 计数基线：625 -> 624。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`lgbm_training_runtime_shared_dataset_helpers.py` + `lgbm_training_runtime.py` targeted `mypy` 通过。
+  - Docker/app：LGBM runtime shared dataset/cache 与 quality gate targeted `pytest` 通过，45 passed。
+- 影响面确认
+  - 不改变 `build_ranker_label_from_multi_horizon_outcomes()`、`neutralize_labels_by_industry()`、`request.encode_relevance()`、feature projection、reencoded hit、dropped rows/groups 计数或 cache payload 字段。
+  - 不改变训练样本内容、模型 latest/history/manifest、reward/observation/action、正式 scheduler 或 auto-promotion 语义；本批只治理 reencode 函数的外层类型边界。
+- 当前效果
+  - `lgbm_training_runtime_shared_dataset_helpers.py` 已无显式 `dict[str, Any]` / `list[Any]`，仅保留 `request` 动态协议相关 `Any`。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2773 -> 2763。
+- 未治理项及原因
+  - 该文件剩余 `Any` 是 request/cfg 动态协议；后续如果治理，应先抽最小 Protocol 表达 `cfg` 与 `encode_relevance()`，并确认不会破坏 runtime 中现有 `_SharedDatasetRequestLike` 兼容面。
 
 ## 历史归档索引
 

@@ -1098,10 +1098,7 @@ def build_responsibility_layer_4_completion_summary(
     blockers: list[str] = []
     if not team_gate:
         blockers.append("team_gate_context_missing")
-    if policy_status != "ok":
-        blockers.append("market_env_trader_weight_policy_not_ok")
-    if policy_environment_count <= 0:
-        blockers.append("market_env_policy_environment_buckets_missing")
+    policy_retired = bool(team_gate.get("policy_retired")) or policy_status in {"retired", "deleted"}
     if seat_budget_status not in {"success", "ok"}:
         blockers.append("team_seat_budget_not_ready")
     if seat_count <= 0:
@@ -1129,7 +1126,7 @@ def build_responsibility_layer_4_completion_summary(
         )
     if frozen_seat_count > 0:
         soft_warnings.append(f"frozen_seat_count={frozen_seat_count}")
-    if len(policy_trader_types) and len(policy_trader_types) < 4:
+    if not policy_retired and len(policy_trader_types) and len(policy_trader_types) < 4:
         soft_warnings.append(f"policy_trader_type_count={len(policy_trader_types)}")
 
     team_gate_coordination_review_ready = not blockers
@@ -1143,7 +1140,7 @@ def build_responsibility_layer_4_completion_summary(
         "scope": "layer_4_team_gate_trader_weight_coordination",
         "rule": "team_gate_handoff_does_not_make_rl_responsible_for_final_team_decision",
         "transferred_responsibilities": [
-            "market_env_trader_weight_policy",
+            "market_env_trader_weight_policy_retired_noop",
             "team_seat_budget_coordination",
             "risk_hard_limits_coordination",
             "performance_evidence_status_readout",
@@ -1152,8 +1149,8 @@ def build_responsibility_layer_4_completion_summary(
         "team_gate_downstream_coordination_fields": [
             {
                 "field": "market_env_trader_weight_policy",
-                "current_decision": "owned_by_team_gate_not_rl",
-                "reason": "environment_level_trader_weighting_is_team_coordination_not_single_trader_intent",
+                "current_decision": "retired_noop_fair25d_only",
+                "reason": "team_gate_weights_now_use_fair25d_arbitration_weights_without_market_env_policy_file",
             },
             {
                 "field": "team_seat_budget",
@@ -1348,6 +1345,7 @@ def build_responsibility_layer_4_completion_summary(
         "policy_quality_min_sample_count_by_trader": policy_quality_min_sample_count_by_trader,
         "policy_quality_all_expected_traders_have_samples": policy_quality_all_expected_traders_have_samples,
         "policy_quality_producer_contract": policy_quality_producer_contract,
+        "policy_retired": policy_retired,
         "policy_environment_count": policy_environment_count,
         "policy_trader_types": policy_trader_types,
         "environment": str(team_gate.get("environment") or ""),
