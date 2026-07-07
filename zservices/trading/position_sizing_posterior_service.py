@@ -131,7 +131,7 @@ class PositionSizingPosteriorInputs:
     max_windows: int = 52
     retention_days: int = 400
 
-    horizons_days: list[int] | None = None  # default [5,20,60]
+    horizons_days: list[int] | None = None  # default [25]
     trader_types: list[str] | None = None  # default inferred from history keys
 
     # Readiness / stale guards
@@ -414,7 +414,7 @@ def generate_position_sizing_posterior_report(
         return _pick_best_payload_by_mode(candidates=list(with_key), prefer_modes=None)
 
     # Infer trader_types/horizons if not provided.
-    horizons = inputs.horizons_days or [5, 20, 60]
+    horizons = inputs.horizons_days or [25]
     horizons = [int(x) for x in horizons if int(x) > 0]
     trader_types = [str(x) for x in (inputs.trader_types or []) if str(x)]
     if not trader_types:

@@ -1232,7 +1232,7 @@ def build_responsibility_layer_4_completion_summary(
             "unbounded_formal_team_weight_change_allowed",
         ],
         "ws4_formal_weight_and_seat_behavior_boundary_review": {
-            "status": "completed_guarded_apply_default_no_mode_switch",
+            "status": "completed_market_env_policy_default_retired_noop",
             "scope": "team_gate_market_env_weight_apply_and_seat_budget_behavior_boundary",
             "team_gate_coordination_owner": "team_gate",
             "formal_team_weight_change_allowed": True,
@@ -1263,21 +1263,21 @@ def build_responsibility_layer_4_completion_summary(
             ],
             "long_window_compare_required_before_unbounded_behavior_release": True,
             "formal_release_confirmation": {
-                "status": "guarded_apply_default_released",
-                "pre_release_review_status": "default_guarded_apply_active",
-                "candidate_release_mode": "formal_single_path_guarded_apply",
-                "release_preconditions_status": "default_guarded_apply_no_mode_switch",
+                "status": "market_env_policy_default_retired",
+                "pre_release_review_status": "default_noop_active",
+                "candidate_release_mode": "explicit_research_only",
+                "release_preconditions_status": "default_noop_no_mode_switch",
                 "existing_long_window_evidence_review": {
                     "status": "not_sufficient_for_formal_release",
                     "current_formal_final_summary_attached": False,
                     "temp_research_artifacts_found": True,
                     "temp_research_artifacts_release_basis": False,
                     "latest_formal_profit_path_team_gate_loss_status": "ready_watch_for_money_behavior",
-                    "decision": "guarded_apply_default_active_keep_unbounded_scope_frozen",
+                    "decision": "market_env_policy_default_noop_keep_unbounded_scope_frozen",
                 },
-                "release_decision": "market_env_weight_guarded_apply_default_released",
+                "release_decision": "market_env_weight_default_retired_fair25d_only",
                 "user_confirmation_recorded": True,
-                "confirmed_scope": "layer4_team_gate_guarded_apply_default_no_mode_switch",
+                "confirmed_scope": "layer4_team_gate_fair25d_only_market_env_policy_noop",
                 "minimum_before_unbounded_release": [
                     "long_window_compare_reviewed_for_unbounded_weight_or_seat_behavior",
                     "bottom_safety_gates_passed_for_orders_positions_and_risk",
@@ -1286,7 +1286,7 @@ def build_responsibility_layer_4_completion_summary(
                     "manual_backup_restore_available",
                 ],
                 "allowed_default_release_work": [
-                    "monitor_guarded_apply_policy_quality_and_freshness",
+                    "monitor_only_when_explicit_research_refreshes_policy",
                     "review_existing_team_gate_long_window_compare_before_any_unbounded_release",
                     "keep_existing_seat_budget_order_guards",
                     "confirm_reward_observation_action_space_training_label_unchanged",
@@ -1298,7 +1298,7 @@ def build_responsibility_layer_4_completion_summary(
                     "orders_or_positions_change",
                     "team_gate_loss_feedback_to_rl",
                 ],
-                "default_safe_behavior": "apply_market_env_weight_policy_when_fresh_else_noop_keep_existing_seat_budget_order_guards",
+                "default_safe_behavior": "ignore_market_env_weight_policy_keep_fair25d_weights_and_existing_seat_budget_order_guards",
                 "does_not_release": [
                     "seat_budget_behavior_change",
                     "risk_hard_limits_behavior_change",
@@ -1310,7 +1310,7 @@ def build_responsibility_layer_4_completion_summary(
             "profitability_rule": (
                 "advisory_for_responsibility_handoff;hard_only_for_unbounded_formal_team_weight_or_seat_behavior_release"
             ),
-            "decision": "team_gate_default_weight_guarded_apply_keep_seat_and_risk_behavior_frozen",
+            "decision": "team_gate_fair25d_weight_only_keep_market_env_policy_retired",
             "next_allowed_action": "ws5_orders_positions_target_position_wider_release_scope_review",
             "must_not_read_as": [
                 "unbounded_team_weight_change_without_freshness_sample_clip_gates",
@@ -1333,9 +1333,9 @@ def build_responsibility_layer_4_completion_summary(
         "team_gate_coordination_review_ready": team_gate_coordination_review_ready,
         "formal_team_weight_change_allowed": True,
         "formal_seat_budget_behavior_change_allowed": False,
-        "formal_team_gate_behavior_release_status": "default_market_env_weight_guarded_apply",
+        "formal_team_gate_behavior_release_status": "default_market_env_weight_policy_retired_noop",
         "formal_team_gate_behavior_release_decision": (
-            "market_env_weight_guarded_apply_default_released"
+            "market_env_weight_default_retired_fair25d_only"
         ),
         "policy_status": policy_status,
         "policy_quality_status": policy_quality_status,
@@ -1366,11 +1366,11 @@ def build_responsibility_layer_4_completion_summary(
         "risk_hard_limits_readable": risk_hard_limits_readable,
         "rl_io_migration_audit": rl_io_migration_audit,
         "behavior_delta_scope": (
-            "default_market_env_weight_policy_guarded_apply;"
+            "market_env_weight_policy_default_noop;"
             "seat_budget_and_risk_behavior_change_stay_strict"
         ),
         "risk_bounds": [
-            "market_env_weight_policy_guarded_apply_no_mode_switch",
+            "market_env_weight_policy_default_noop_no_mode_switch",
             "formal_seat_budget_behavior_change_allowed=false",
             "no_order_change",
             "no_target_position_change",
@@ -1385,7 +1385,7 @@ def build_responsibility_layer_4_completion_summary(
         "blockers": blockers,
         "soft_warnings": soft_warnings,
         "headline": (
-            "第 4 层当前阶段已完成：Team Gate 已有市场环境权重策略、席位预算和风险边界职责；当前默认团队权重走受门禁 apply，席位和风险硬线继续冻结。"
+            "第 4 层当前阶段已完成：Team Gate 已有 fair25d 权重、席位预算和风险边界职责；MarketEnv 权重策略默认退役/no-op，席位和风险硬线继续冻结。"
             if team_gate_coordination_review_ready
             else "第 4 层当前阶段尚未完成：先补齐市场环境权重策略、席位预算和风险边界读板。"
         ),
@@ -2136,7 +2136,7 @@ def build_responsibility_layers_completion_overview(
                 "effective_scores_rank_based_strength_wiring_landed_not_deletion;"
                 "learning_intent_successor_behavior_source_released;"
                 "h3_guarded_all_held_signals_owner_handoff;"
-                "team_gate_default_weight_guarded_apply;"
+                "team_gate_fair25d_weight_only_market_env_policy_noop;"
                 "position_sizing_default_auto_fail_safe"
             ),
             "scoped_formal_behavior_release_allowed": True,

@@ -134,16 +134,6 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
 
     monkeypatch.setattr(psc, "generate_position_sizing_mode_offline_compare_report", _fake_compare_report)
 
-    # Patch MarketEnv policy service.
-    import zservices.trading.market_env_trader_weight_calibration_service as me
-
-    monkeypatch.setattr(me, "OUT_LAST", tmp_path / "market_env_trader_weight_policy_last.json")
-
-    def _fake_me_report(*, write: bool = True, **_kw):
-        return {"status": "ok", "window_end_latest": "2026-02-05", "artifacts": {"last": str(me.OUT_LAST)}}
-
-    monkeypatch.setattr(me, "generate_market_env_trader_weight_policy_report", _fake_me_report)
-
     import zservices.market_env.validation_report_service as mev
 
     monkeypatch.setattr(mev, "MARKET_ENV_VALIDATION_LAST_PATH", tmp_path / "market_env_validation_last.json")
@@ -294,6 +284,10 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert "sector_env_validation_last" in arts
 
     res = obj.get("results") if isinstance(obj.get("results"), dict) else {}
+    market_env_policy = res.get("market_env_trader_weight_policy") if isinstance(res, dict) else None
+    assert isinstance(market_env_policy, dict)
+    assert market_env_policy.get("status") == "skipped"
+    assert market_env_policy.get("reason") == "market_env_trader_policy_default_refresh_retired"
     market_breadth = res.get("market_breadth_crosscheck") if isinstance(res, dict) else None
     assert isinstance(market_breadth, dict)
     assert market_breadth.get("status") == "ready"
@@ -332,8 +326,9 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     ps_result = res.get("position_sizing_mode_offline_compare_batch") if isinstance(res, dict) else None
     assert isinstance(ps_result, dict)
     assert ps_result.get("facts_only") is True
-    assert ps_result.get("status") in {"ok", "partial", "partial_error", "missing", "error"}  # tolerate future expansions
-    assert (ps_result.get("usage_contract") or {}).get("result_usage_scope") == "historical_attribution_only"
+    assert ps_result.get("status") == "skipped"
+    assert ps_result.get("reason") == "bayes_kelly_default_maintenance_retired"
+    assert (ps_result.get("usage_contract") or {}).get("result_usage_scope") == "explicit_research_only"
     rm_obj = ps_result.get("reason_metrics")
     rm = rm_obj if isinstance(rm_obj, dict) else {}
     assert int(rm.get("n_total") or 0) >= 0
@@ -341,22 +336,22 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     pol = res.get("position_sizing_mode_policy") if isinstance(res, dict) else None
     assert isinstance(pol, dict)
     assert pol.get("facts_only") is True
-    assert pol.get("status") in {"ok", "partial_error", "error"}
-    assert (pol.get("usage_contract") or {}).get("result_usage_scope") == "position_sizing_mode_auto_policy_only"
-    assert (
-        ((pol.get("usage_contract") or {}).get("source_compare_usage_contract") or {}).get("result_usage_scope")
-        == "historical_attribution_only"
-    )
+    assert pol.get("status") == "skipped"
+    assert pol.get("reason") == "bayes_kelly_default_maintenance_retired"
+    assert (pol.get("usage_contract") or {}).get("result_usage_scope") == "explicit_auto_bayes_research_only"
     auto_review = res.get("position_sizing_auto_review") if isinstance(res, dict) else None
     assert isinstance(auto_review, dict)
     assert auto_review.get("facts_only") is True
+    assert auto_review.get("status") == "skipped"
+    trader_style = res.get("trader_style_snapshot") if isinstance(res, dict) else None
+    assert isinstance(trader_style, dict)
+    assert trader_style.get("status") == "skipped"
+    assert trader_style.get("reason") == "retired_human_readboard_only"
     compare_refresh = res.get("position_sizing_mode_compare_refresh") if isinstance(res, dict) else None
     assert isinstance(compare_refresh, dict)
-    assert compare_refresh.get("refresh_mode") == "weekly_auto_compare"
-    assert compare_refresh.get("compare_contract", {}).get("cadence_weeks") == 1
-    assert compare_refresh.get("window_ends_roll", {}).get("window_end_added") == "2026-02-06"
-    assert written_alerts
-    assert written_alerts[0]["source"] == "weekly_governance_review.position_sizing_auto_review"
+    assert compare_refresh.get("status") == "skipped"
+    assert compare_refresh.get("reason") == "bayes_kelly_default_maintenance_retired"
+    assert not written_alerts
 
     hist_dir = tmp_path / "weekly_governance_review_history"
     assert hist_dir.exists()

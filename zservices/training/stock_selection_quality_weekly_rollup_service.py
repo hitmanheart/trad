@@ -13,7 +13,7 @@ import json
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
 
@@ -35,17 +35,20 @@ _PANDERA_WARNING_ONLY = "warning-only"
 _PANDERA_FAIL_FAST = "fail-fast"
 logger = get_logger(__name__)
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -55,15 +58,15 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
-def _set_or_empty(value: object) -> set[Any]:
+def _set_or_empty(value: object) -> set[object]:
     return set(value) if isinstance(value, set) else set()
 
 
@@ -76,7 +79,25 @@ def _float_or_default(value: object, default: float = 0.0) -> float:
         return float(default)
 
 
-def _append_float_metric(payload: dict[str, Any], key: str, value: object) -> None:
+def _int_or_default(value: object, default: int = 0) -> int:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return int(default)
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+def _float_list(value: object) -> list[float]:
+    return [_float_or_default(item, 0.0) for item in _list_or_empty(value)]
+
+
+def _mean_float_list(value: object) -> float:
+    values = _float_list(value)
+    return float(sum(values) / len(values)) if values else 0.0
+
+
+def _append_float_metric(payload: JsonDict, key: str, value: object) -> None:
     values = payload.get(key)
     if not isinstance(values, list):
         values = []
@@ -84,7 +105,7 @@ def _append_float_metric(payload: dict[str, Any], key: str, value: object) -> No
     values.append(_float_or_default(value, 0.0))
 
 
-def _add_source(payload: dict[str, Any], source: object) -> None:
+def _add_source(payload: JsonDict, source: object) -> None:
     values = payload.get("sources")
     if not isinstance(values, set):
         values = set()
@@ -102,7 +123,7 @@ def _parse_iso_date(text: str) -> date | None:
         return None
 
 
-def _resolve_lane(payload: dict[str, Any]) -> str:
+def _resolve_lane(payload: JsonDict) -> str:
     source = str(payload.get("source") or "").strip()
     execution_mode = str(payload.get("execution_mode") or "").strip()
     if source == "candidate_history_live_scores":
@@ -114,7 +135,7 @@ def _resolve_lane(payload: dict[str, Any]) -> str:
     return ""
 
 
-def _week_meta(as_of_date: str) -> dict[str, Any] | None:
+def _week_meta(as_of_date: str) -> JsonDict | None:
     parsed = _parse_iso_date(as_of_date)
     if parsed is None:
         return None
@@ -130,14 +151,11 @@ def _week_meta(as_of_date: str) -> dict[str, Any] | None:
     }
 
 
-def _weighted_mean(rows: list[dict[str, Any]], key: str, weight_key: str = "sample_days_total") -> float:
+def _weighted_mean(rows: JsonRows, key: str, weight_key: str = "sample_days_total") -> float:
     weighted_values: list[tuple[float, float]] = []
     for row in rows:
-        try:
-            value = float(row.get(key) or 0.0)
-            weight = float(row.get(weight_key) or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            continue
+        value = _float_or_default(row.get(key), 0.0)
+        weight = _float_or_default(row.get(weight_key), 0.0)
         if weight > 0.0:
             weighted_values.append((value, weight))
     if weighted_values:
@@ -146,19 +164,16 @@ def _weighted_mean(rows: list[dict[str, Any]], key: str, weight_key: str = "samp
             return float(sum(value * weight for value, weight in weighted_values) / total_weight)
     plain_values: list[float] = []
     for row in rows:
-        try:
-            plain_values.append(float(row.get(key) or 0.0))
-        except (TypeError, ValueError, OverflowError):
-            continue
+        plain_values.append(_float_or_default(row.get(key), 0.0))
     return float(sum(plain_values) / len(plain_values)) if plain_values else 0.0
 
 
-def _build_window_summaries(weekly_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+def _build_window_summaries(weekly_rows: JsonRows) -> JsonRows:
+    grouped: dict[tuple[str, str, str], JsonRows] = defaultdict(list)
     for row in weekly_rows:
         grouped[(str(row.get("lane") or ""), str(row.get("trader_type") or ""), str(row.get("horizon") or ""))].append(row)
 
-    out: list[dict[str, Any]] = []
+    out: JsonRows = []
     for (lane, trader_type, horizon), rows in grouped.items():
         ordered = sorted(rows, key=lambda item: (str(item.get("week_end") or ""), str(item.get("latest_as_of_date") or "")))
         for weeks_requested in WINDOW_WEEKS:
@@ -181,8 +196,8 @@ def _build_window_summaries(weekly_rows: list[dict[str, Any]]) -> list[dict[str,
                     "avg_decile_spread": _weighted_mean(chosen, "decile_spread"),
                     "avg_topk_avg_return": _weighted_mean(chosen, "topk_avg_return"),
                     "avg_topk_q10_return": _weighted_mean(chosen, "topk_q10_return"),
-                    "worst_topk_max_loss": float(min(float(item.get("worst_topk_max_loss") or 0.0) for item in chosen)),
-                    "total_sample_days": int(sum(int(item.get("sample_days_total") or 0) for item in chosen)),
+                    "worst_topk_max_loss": float(min(_float_or_default(item.get("worst_topk_max_loss"), 0.0) for item in chosen)),
+                    "total_sample_days": int(sum(_int_or_default(item.get("sample_days_total"), 0) for item in chosen)),
                 }
             )
     return sorted(
@@ -191,7 +206,7 @@ def _build_window_summaries(weekly_rows: list[dict[str, Any]]) -> list[dict[str,
             LANE_ORDER.index(str(item.get("lane") or "")) if str(item.get("lane") or "") in LANE_ORDER else 99,
             str(item.get("trader_type") or ""),
             str(item.get("horizon") or ""),
-            int(item.get("weeks_requested") or 0),
+            _int_or_default(item.get("weeks_requested"), 0),
         ),
     )
 
@@ -207,8 +222,8 @@ def _emit_weekly_rollup_pandera_alert(
     *,
     runtime_root: Path,
     as_of_date: str,
-    weekly_rows: list[dict[str, Any]],
-    window_summaries: list[dict[str, Any]],
+    weekly_rows: JsonRows,
+    window_summaries: JsonRows,
     enabled: bool | None = None,
     strictness: str = _PANDERA_WARNING_ONLY,
 ) -> str | None:
@@ -217,7 +232,7 @@ def _emit_weekly_rollup_pandera_alert(
         ("stock_selection_quality_weekly_rollup_window_summaries", window_summaries),
     ]
     report_paths: list[str] = []
-    failures: list[tuple[str, Any]] = []
+    failures: list[tuple[str, object]] = []
     for contract_name, rows in contracts:
         if not rows:
             continue
@@ -247,13 +262,14 @@ def _emit_weekly_rollup_pandera_alert(
     if not failures:
         return None
     first_contract, first_report = failures[0]
-    messages = [str(getattr(issue, "message", "")).strip() for issue in first_report.issues[:5]]
+    report_issues = _list_or_empty(getattr(first_report, "issues", []))
+    messages = [str(getattr(issue, "message", "")).strip() for issue in report_issues[:5]]
     preview = "; ".join(msg for msg in messages if msg) or "unknown validation error"
     resolved_report_path = report_paths[0] if report_paths else ""
     if strictness == _PANDERA_FAIL_FAST:
         raise ValueError(
             "stock_selection_quality_weekly_rollup Pandera 契约校验失败并按 fail-fast 中止 "
-            f"[as_of_date={as_of_date}, contract={first_contract}, errors={int(first_report.error_files)}, preview={preview}, report_path={resolved_report_path}]"
+            f"[as_of_date={as_of_date}, contract={first_contract}, errors={_int_or_default(getattr(first_report, 'error_files', 0))}, preview={preview}, report_path={resolved_report_path}]"
         )
     logger.warning(
         "stock_selection quality weekly rollup Pandera 契约校验发现问题，但当前保持只读告警 "
@@ -272,7 +288,7 @@ def generate_stock_selection_quality_weekly_rollup(
     write: bool = False,
     pandera_enabled: bool | None = None,
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
-) -> dict[str, Any]:
+) -> JsonDict:
     runtime_root = Path(runtime_dir)
     history_dir = runtime_root / "stock_selection_quality_history"
     out_last = runtime_root / "stock_selection_quality_weekly_rollup_last.json"
@@ -282,7 +298,7 @@ def generate_stock_selection_quality_weekly_rollup(
 
     files = sorted(history_dir.glob("*.json")) if history_dir.exists() else []
     if not files:
-        payload = {
+        payload: JsonDict = {
             "schema_version": SCHEMA_VERSION,
             "generated_at": _utc_now_iso(),
             "status": "missing_stock_selection_quality_history",
@@ -307,7 +323,7 @@ def generate_stock_selection_quality_weekly_rollup(
             _safe_write_json(out_hist_dir / f"unknown__{stamp}.json", payload)
         return payload
 
-    aggregates: dict[tuple[str, int, int, str, str], dict[str, Any]] = {}
+    aggregates: dict[tuple[str, int, int, str, str], JsonDict] = {}
     latest_as_of_date = ""
     lane_snapshot_counts: dict[str, int] = defaultdict(int)
     included_snapshot_count = 0
@@ -336,14 +352,16 @@ def generate_stock_selection_quality_weekly_rollup(
             for horizon_key, rank_payload in rank_map.items():
                 if not isinstance(rank_payload, dict):
                     continue
-                group_key = (lane, int(week_info["iso_year"]), int(week_info["iso_week"]), str(trader_type), str(horizon_key))
+                iso_year = _int_or_default(week_info.get("iso_year"), 0)
+                iso_week = _int_or_default(week_info.get("iso_week"), 0)
+                group_key = (lane, iso_year, iso_week, str(trader_type), str(horizon_key))
                 current = aggregates.setdefault(
                     group_key,
                     {
                         "lane": lane,
                         "lane_label": str(LANE_LABELS.get(lane) or lane),
-                        "iso_year": int(week_info["iso_year"]),
-                        "iso_week": int(week_info["iso_week"]),
+                        "iso_year": int(iso_year),
+                        "iso_week": int(iso_week),
                         "week_key": str(week_info["week_key"]),
                         "week_start": str(week_info["week_start"]),
                         "week_end": str(week_info["week_end"]),
@@ -363,8 +381,8 @@ def generate_stock_selection_quality_weekly_rollup(
                         "sources": set(),
                     },
                 )
-                current["snapshot_count"] = int(current["snapshot_count"]) + 1
-                current["sample_days_total"] = int(current["sample_days_total"]) + int(rank_payload.get("sample_days") or 0)
+                current["snapshot_count"] = _int_or_default(current.get("snapshot_count"), 0) + 1
+                current["sample_days_total"] = _int_or_default(current.get("sample_days_total"), 0) + _int_or_default(rank_payload.get("sample_days"), 0)
                 _append_float_metric(current, "rank_ic_values", rank_payload.get("rank_ic_mean"))
                 _append_float_metric(current, "ic_ir_values", rank_payload.get("ic_ir"))
                 _append_float_metric(current, "positive_rate_values", rank_payload.get("positive_rate"))
@@ -378,31 +396,31 @@ def generate_stock_selection_quality_weekly_rollup(
                 current["latest_as_of_date"] = max(str(current["latest_as_of_date"] or ""), str(snapshot_payload.get("as_of_date") or ""))
                 _add_source(current, snapshot_payload.get("source"))
 
-    weekly_rows: list[dict[str, Any]] = []
+    weekly_rows: JsonRows = []
     for current in aggregates.values():
         weekly_rows.append(
             {
                 "lane": str(current["lane"]),
                 "lane_label": str(current["lane_label"]),
-                "iso_year": int(current["iso_year"]),
-                "iso_week": int(current["iso_week"]),
+                "iso_year": _int_or_default(current.get("iso_year"), 0),
+                "iso_week": _int_or_default(current.get("iso_week"), 0),
                 "week_key": str(current["week_key"]),
                 "week_start": str(current["week_start"]),
                 "week_end": str(current["week_end"]),
                 "trader_type": str(current["trader_type"]),
                 "horizon": str(current["horizon"]),
-                "snapshot_count": int(current["snapshot_count"]),
-                "sample_days_total": int(current["sample_days_total"]),
-                "rank_ic_mean": float(sum(current["rank_ic_values"]) / len(current["rank_ic_values"])) if current["rank_ic_values"] else 0.0,
-                "ic_ir": float(sum(current["ic_ir_values"]) / len(current["ic_ir_values"])) if current["ic_ir_values"] else 0.0,
-                "positive_rate": float(sum(current["positive_rate_values"]) / len(current["positive_rate_values"])) if current["positive_rate_values"] else 0.0,
-                "coverage": float(sum(current["coverage_values"]) / len(current["coverage_values"])) if current["coverage_values"] else 0.0,
-                "decile_spread": float(sum(current["decile_spread_values"]) / len(current["decile_spread_values"])) if current["decile_spread_values"] else 0.0,
-                "topk_avg_return": float(sum(current["topk_avg_return_values"]) / len(current["topk_avg_return_values"])) if current["topk_avg_return_values"] else 0.0,
-                "topk_q10_return": float(sum(current["topk_q10_return_values"]) / len(current["topk_q10_return_values"])) if current["topk_q10_return_values"] else 0.0,
-                "worst_topk_max_loss": float(min(current["topk_max_loss_values"])) if current["topk_max_loss_values"] else 0.0,
+                "snapshot_count": _int_or_default(current.get("snapshot_count"), 0),
+                "sample_days_total": _int_or_default(current.get("sample_days_total"), 0),
+                "rank_ic_mean": _mean_float_list(current.get("rank_ic_values")),
+                "ic_ir": _mean_float_list(current.get("ic_ir_values")),
+                "positive_rate": _mean_float_list(current.get("positive_rate_values")),
+                "coverage": _mean_float_list(current.get("coverage_values")),
+                "decile_spread": _mean_float_list(current.get("decile_spread_values")),
+                "topk_avg_return": _mean_float_list(current.get("topk_avg_return_values")),
+                "topk_q10_return": _mean_float_list(current.get("topk_q10_return_values")),
+                "worst_topk_max_loss": float(min(_float_list(current.get("topk_max_loss_values")), default=0.0)),
                 "latest_as_of_date": str(current["latest_as_of_date"]),
-                "sources": sorted(str(x) for x in current["sources"] if str(x)),
+                "sources": sorted(str(x) for x in _set_or_empty(current.get("sources")) if str(x)),
             }
         )
     weekly_rows.sort(
@@ -437,7 +455,7 @@ def generate_stock_selection_quality_weekly_rollup(
             "skipped_file_count": int(skipped_files),
             "lane_snapshot_counts": {str(k): int(v) for k, v in lane_snapshot_counts.items()},
             "lane_week_counts": {
-                lane: int(len({(int(row["iso_year"]), int(row["iso_week"])) for row in weekly_rows if str(row.get("lane") or "") == lane}))
+                lane: int(len({(_int_or_default(row.get("iso_year"), 0), _int_or_default(row.get("iso_week"), 0)) for row in weekly_rows if str(row.get("lane") or "") == lane}))
                 for lane in LANE_ORDER
             },
             "pandera_readonly_alerts_path": pandera_alerts_path,

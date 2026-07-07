@@ -159,9 +159,9 @@ class TradingPlanGenerationConfig:
     arbitration_weights_last_path_override: str | None = None
     arbitration_weights_history_dir_override: str | None = None
     # Phase B3-x: MarketEnv -> trader weight policy.
-    # Formal production is a single guarded apply path; research compare may still
-    # override this field locally for off/shadow/apply A/B evidence.
-    market_env_weight_policy_mode: str = "apply"  # formal fixed apply; research-only overrides may use off/shadow
+    # Formal production defaults to off; research compare may still override this
+    # field locally for off/shadow/apply A/B evidence.
+    market_env_weight_policy_mode: str = "off"
     market_env_weight_policy_path: str = "runtime_data/market_env_trader_weight_policy_last.json"
     market_env_weight_policy_min_samples: int = 5
     market_env_weight_policy_clip: float = 0.25

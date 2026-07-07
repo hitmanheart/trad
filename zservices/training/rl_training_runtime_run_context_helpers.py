@@ -8,14 +8,67 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Protocol, TypedDict
 
 from zinfra.utils.run_receipts import RunReceiptPayload, RunReceiptWriter
+
+if TYPE_CHECKING:
+    from zservices.training.rl_training_runtime_progress import (
+        _AppendVectorEnvNote,
+        _ProgressHelpers,
+        _ProgressWriter,
+        _TimingRecorder,
+        _TimingSegmentSetter,
+        _VectorEnvStageRecorder,
+    )
+
+JsonDict = dict[str, object]
+
+
+class _BuildTrainingRuntimeProgressHelpers(Protocol):
+    def __call__(
+        self,
+        *,
+        meta: JsonDict,
+        runtime_timing: JsonDict,
+        progress_path: Path,
+        manifest_path: Path,
+        run_id: str,
+        trader_type: str,
+        as_of_date: str,
+        window_days: int,
+        env_family: str,
+        action_space_family: str,
+    ) -> _ProgressHelpers: ...
+
+
+class _BuildInitialProgressPayload(Protocol):
+    def __call__(
+        self,
+        *,
+        started_at_utc: str,
+        progress_path: Path,
+        manifest_path: Path,
+        stage1_steps: int,
+        stage2_steps: int,
+        eval_episodes: int,
+    ) -> JsonDict: ...
+
+
+class TrainingRunContext(TypedDict):
+    receipt_id: str
+    progress_path: Path
+    runtime_timing: JsonDict
+    write_progress: _ProgressWriter
+    record_timing: _TimingRecorder
+    set_timing_segment: _TimingSegmentSetter
+    append_vector_env_note: _AppendVectorEnvNote
+    record_vector_env_stage: _VectorEnvStageRecorder
 
 
 def initialize_training_run_context(
     *,
-    meta: dict[str, Any],
+    meta: JsonDict,
     runtime_dir: Path,
     run_dir: Path,
     run_id: str,
@@ -41,17 +94,17 @@ def initialize_training_run_context(
     enable_market_env_raw_facts_effective: bool,
     enable_market_env_raw_breadth_requested: bool,
     enable_market_env_raw_breadth_effective: bool,
-    vector_env_config: dict[str, Any],
-    build_training_runtime_progress_helpers_fn: Any,
+    vector_env_config: JsonDict,
+    build_training_runtime_progress_helpers_fn: _BuildTrainingRuntimeProgressHelpers,
     best_effort_write_run_receipt_fn: RunReceiptWriter,
     build_run_receipt_start_payload_fn: Callable[..., RunReceiptPayload],
-    build_initial_progress_payload_fn: Any,
-) -> dict[str, Any]:
+    build_initial_progress_payload_fn: _BuildInitialProgressPayload,
+) -> TrainingRunContext:
     progress_dir = runtime_dir / "tmp" / "rl_training_progress"
     progress_dir.mkdir(parents=True, exist_ok=True)
     progress_path = progress_dir / f"{run_id}.json"
 
-    runtime_timing: dict[str, Any] = {
+    runtime_timing: JsonDict = {
         "schema_version": 1,
         "started_at_utc": started_at,
         "segments": {},
@@ -142,8 +195,8 @@ def initialize_training_run_context(
 def collect_strategy_snapshot(
     *,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> dict[str, Any]:
-    strategy_snapshot: dict[str, Any] = {"active": [], "pending": []}
+) -> JsonDict:
+    strategy_snapshot: JsonDict = {"active": [], "pending": []}
     try:
         from share.types.business_types import StrategyStatus
         from strategies.strategy_registry import get_registry

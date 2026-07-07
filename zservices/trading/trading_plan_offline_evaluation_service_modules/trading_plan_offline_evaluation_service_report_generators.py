@@ -1114,10 +1114,10 @@ def generate_trading_plan_offline_evaluation_report(
     # keep deterministic
     trader_types_norm = _svc_helper("_dedup_keep_order")([str(x) for x in tt if str(x)]) or ["default"]
 
-    hz = horizons or [5, 20, 60]
+    hz = horizons or [25]
     horizons_norm = [int(x) for x in hz if int(x) > 0]
     if not horizons_norm:
-        horizons_norm = [20]
+        horizons_norm = [25]
 
     ew_cfg = equal_weight or svc.EqualWeightConfig()
 

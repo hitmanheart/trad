@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -58,6 +58,8 @@ _BASELINE_FEATURES: tuple[str, ...] = (
     "sector_concentration_hhi",
 )
 _COMPARE_FEATURES: tuple[str, ...] = _CANDIDATE_FEATURES + _DEPRECATED_FEATURES + _BASELINE_FEATURES
+
+JsonDict = dict[str, object]
 
 
 def _utc_now_iso() -> str:
@@ -143,21 +145,79 @@ def _calc_pairwise_corr(frame: pd.DataFrame) -> dict[str, dict[str, float | None
     return out
 
 
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(default)
+        return float(value)
+    except READONLY_SECTOR_RESEARCH_EXCEPTIONS:
+        return float(default)
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return int(default)
+        return int(float(value))
+    except READONLY_SECTOR_RESEARCH_EXCEPTIONS:
+        return int(default)
+
+
+def _array_parts_by_split(value: object) -> dict[str, list[np.ndarray]]:
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, list[np.ndarray]] = {}
+    for split, arrays in value.items():
+        if isinstance(arrays, list):
+            out[str(split)] = [np.asarray(item) for item in arrays]
+    return out
+
+
+def _future_return_parts_by_split(value: object) -> dict[str, dict[str, list[np.ndarray]]]:
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, dict[str, list[np.ndarray]]] = {}
+    for split, horizons in value.items():
+        if not isinstance(horizons, dict):
+            continue
+        out[str(split)] = _array_parts_by_split(horizons)
+    return out
+
+
+def _string_parts_by_split(value: object) -> dict[str, list[str]]:
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for split, items in value.items():
+        if isinstance(items, list):
+            out[str(split)] = [str(item) for item in items]
+    return out
+
+
 def _screen_feature(
     *,
     feature_name: str,
-    quality: dict[str, Any],
+    quality: JsonDict,
     redundancy: dict[str, dict[str, float | None]],
-) -> dict[str, Any]:
-    horizons = dict(quality.get("horizons") or {})
-    non_nan_ratio = float(quality.get("non_nan_ratio") or 0.0)
-    distinct_days = int(quality.get("distinct_days") or 0)
-    sample_days_max = max(int((dict(v or {})).get("sample_days") or 0) for v in horizons.values()) if horizons else 0
-    best_abs_ic = max(abs(float((dict(v or {})).get("rank_ic_mean") or 0.0)) for v in horizons.values()) if horizons else 0.0
-    best_abs_ir = max(abs(float((dict(v or {})).get("ic_ir") or 0.0)) for v in horizons.values()) if horizons else 0.0
-    best_abs_spread = max(abs(float((dict(v or {})).get("decile_spread") or 0.0)) for v in horizons.values()) if horizons else 0.0
-    worst_topk_q10 = min(float((dict(v or {})).get("topk_q10_return") or 0.0) for v in horizons.values()) if horizons else 0.0
-    worst_topk_max_loss = min(float((dict(v or {})).get("topk_max_loss") or 0.0) for v in horizons.values()) if horizons else 0.0
+) -> JsonDict:
+    horizons = _dict_or_empty(quality.get("horizons"))
+    horizon_payloads = [_dict_or_empty(item) for item in horizons.values()]
+    non_nan_ratio = _float_or_default(quality.get("non_nan_ratio"), 0.0)
+    distinct_days = _int_or_default(quality.get("distinct_days"), 0)
+    sample_days_max = max((_int_or_default(item.get("sample_days"), 0) for item in horizon_payloads), default=0)
+    best_abs_ic = max((abs(_float_or_default(item.get("rank_ic_mean"), 0.0)) for item in horizon_payloads), default=0.0)
+    best_abs_ir = max((abs(_float_or_default(item.get("ic_ir"), 0.0)) for item in horizon_payloads), default=0.0)
+    best_abs_spread = max(
+        (abs(_float_or_default(item.get("decile_spread"), 0.0)) for item in horizon_payloads), default=0.0
+    )
+    worst_topk_q10 = min((_float_or_default(item.get("topk_q10_return"), 0.0) for item in horizon_payloads), default=0.0)
+    worst_topk_max_loss = min(
+        (_float_or_default(item.get("topk_max_loss"), 0.0) for item in horizon_payloads), default=0.0
+    )
     redundant_pairs = {
         str(k): float(v)
         for k, v in dict(redundancy.get(feature_name) or {}).items()
@@ -196,8 +256,8 @@ def build_sector_moneyflow_feature_research_snapshot_from_parts(
     group_as_of_dates: dict[str, list[str]],
     include_splits: tuple[str, ...] = ("val", "test"),
     topk: int = 10,
-    metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    metadata: JsonDict | None = None,
+) -> JsonDict:
     feature_names = [str(x) for x in list(feature_cols or [])]
     feature_index = {name: idx for idx, name in enumerate(feature_names)}
     total_days = 0
@@ -268,9 +328,9 @@ def build_sector_moneyflow_feature_research_snapshot_from_parts(
 
     pooled = pd.concat(pooled_rows, ignore_index=True) if pooled_rows else pd.DataFrame(columns=feature_names)
     redundancy = _calc_pairwise_corr(pooled[list(feature_names)]) if not pooled.empty else {}
-    features_payload: dict[str, Any] = {}
+    features_payload: JsonDict = {}
     for name in feature_names:
-        horizons_payload: dict[str, Any] = {}
+        horizons_payload: JsonDict = {}
         for horizon in _CANONICAL_HORIZONS:
             horizon_key = f"{int(horizon)}d"
             ic_values = np.asarray(per_horizon_ic[name][horizon_key], dtype=float)
@@ -345,7 +405,7 @@ def build_sector_moneyflow_feature_research_snapshot(
     as_of_date: str | None = None,
     include_splits: tuple[str, ...] = ("val", "test"),
     topk: int = 10,
-) -> dict[str, Any]:
+) -> JsonDict:
     resolved_as_of = _resolve_as_of_date(as_of_date)
     cfg = _build_research_dataset_config(as_of_date=resolved_as_of)
     request = SharedTraderDatasetRequest(
@@ -355,19 +415,19 @@ def build_sector_moneyflow_feature_research_snapshot(
         include_splits=tuple(str(x) for x in include_splits if str(x)),
     )
     parts_by_trader, stats_by_trader = build_ssot_ranker_datasets_shared_scan(requests=[request], progress_callback=None)
-    parts = dict(parts_by_trader.get(_RESEARCH_TRADER) or {})
+    parts = _dict_or_empty(parts_by_trader.get(_RESEARCH_TRADER))
     if not parts:
         raise ValueError("sector_moneyflow_research_empty_parts")
     return build_sector_moneyflow_feature_research_snapshot_from_parts(
         as_of_date=resolved_as_of,
         feature_cols=list(cfg.feature_cols),
-        parts_X=dict(parts.get("parts_X") or {}),
-        future_return_parts=dict(parts.get("future_return_parts") or {}),
-        group_as_of_dates=dict(parts.get("group_as_of_dates") or {}),
+        parts_X=_array_parts_by_split(parts.get("parts_X")),
+        future_return_parts=_future_return_parts_by_split(parts.get("future_return_parts")),
+        group_as_of_dates=_string_parts_by_split(parts.get("group_as_of_dates")),
         include_splits=tuple(str(x) for x in include_splits if str(x)),
         topk=int(topk),
         metadata={
-            "dataset_stats": dict(stats_by_trader.get(_RESEARCH_TRADER) or {}),
+            "dataset_stats": _dict_or_empty(stats_by_trader.get(_RESEARCH_TRADER)),
             "window_bounds": {
                 "train_month_start": int(cfg.train_month_start),
                 "train_month_end": int(cfg.train_month_end),
@@ -385,7 +445,7 @@ def build_sector_moneyflow_feature_research_snapshot(
 def persist_sector_moneyflow_feature_research_snapshot(
     *,
     runtime_dir: Path | str,
-    snapshot: dict[str, Any],
+    snapshot: JsonDict,
     history_only: bool = False,
 ) -> dict[str, str]:
     base_dir = Path(runtime_dir)

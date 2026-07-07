@@ -1,7 +1,7 @@
 # Team Gate 回放对比入口（给新 AI/新人用，避免再造回测工具）
 
 - 当前定位
-  - 复用现有正式 SSOT 验证 Team Gate 的正式 guarded apply，以及研究隔离 `off|shadow|apply` 对照是否仍有分析价值。
+  - 复用现有正式 SSOT 验证 Team Gate 的 fair25d 权重主链，以及研究隔离 `off|shadow|apply` 对照是否仍有分析价值。
   - 本文只说明 Team Gate 回放、长窗 compare、研究入口和正式读法，不新增第二套回测工具。
   - 固定读法：`stock_selection_quality / position_sizing_posterior / Team Gate compare / profit_path_diagnostics`，并与 `promotion_evidence` 对齐。
 
@@ -17,7 +17,7 @@
 
 - 目标
   - 复用现有 SSOT（plans/offline_eval/weekly_review）跑一遍"交易团队融合（default/team）"的回放证据链
-  - 验证正式 guarded apply 的传导效果；必要时在隔离 replay/compare 中显式对照 `off|shadow|apply`
+  - 验证 fair25d 权重主链的传导效果；必要时在隔离 replay/compare 中显式对照 `off|shadow|apply`
   - 默认不引入新口径、不再造回测工具（防脑裂）
 
 - 产物（SSOT）
@@ -36,18 +36,18 @@
       - `scope=default_team_only`（只影响 default/team 融合；不改 per-trader 计划）
       - `weights_by_trader`（最终融合权重）
       - `weights_source_mode`（权重来源：disabled/carry_forward/offline_eval_applied/...）
-      - `market_env_bias.mode=apply`（正式默认；`off/shadow` 只应出现在隔离研究对照）
-      - `market_env_bias.apply_candidate=true|false`（研究对照时的系统提醒信号；正式生产已经是 guarded apply）
+      - `market_env_bias.mode=off`（当前正式默认；`shadow/apply` 只应出现在隔离研究对照）
+      - `market_env_bias.apply_candidate=true|false`（仅用于显式研究对照时的系统提醒信号；正式生产默认不 apply）
   - 离线评估报告：
     - `trading_plan_offline_eval_last.json.inputs.team_arbitration_weight_policy_compare`
   - 周评审报告：
     - `weekly_governance_review_last.json.results.team_arbitration_weight_policy_compare`
 
 - MarketEnv->Trader 权重 policy 的刷新与样本边界
-  - 当前定位：`market_env_trader_weight_policy_last.json` 是证据校准产物，不是硬编码规则表；它根据 `offline_eval_history` 中不同 MarketEnv 下各 trader 相对基线的表现生成 multiplier。
-  - 自动刷新：周度 `trading_plan_offline_eval` 成功后会 best-effort 刷新一次；`weekly_governance_review`、`backfill_weekly_offline_eval_history.py`、`replay_weekly_offline_eval_history.py` 也会触发或补刷。
+  - 当前定位：`market_env_trader_weight_policy_last.json` 是历史/研究证据校准产物，不是当前正式权重来源；默认不再刷新，也不再改变 Team Gate/trader 机会分配。
+  - 自动刷新：已退役；只有显式研究入口或 Team Gate 长窗研究流程才允许刷新。
   - 当前历史读取口径：policy 生成器读取 `runtime_data/trading_plan_offline_eval_history/*` 中已存在的历史窗口；输出 policy history 默认按约 180 天清理，回填/重放工具常用 400 天保留口径。
-  - 业务含义：样本越多越稳，但太旧的市场会稀释新市场；样本太少又容易误判。正式链已走 guarded apply，但必须持续看样本数、MarketEnv 判断质量和长窗 compare，而不是只看一次 multiplier。
+  - 业务含义：样本越多越稳，但太旧的市场会稀释新市场；样本太少又容易误判。当前正式链默认不 apply MarketEnv multiplier，只有显式研究时才看样本数、MarketEnv 判断质量和长窗 compare。
   - 人话：它会按历史自动学"这种市场更该信谁"，但市场分类没稳定或样本太薄时，生产侧会自动 no-op。
 
 - RL 职责迁移阶段固定读板顺序

@@ -335,9 +335,9 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
                 "generated_at": "2026-01-09T00:00:00Z",
                 "window_end": "2026-01-08",
                 "results": {
-                    "stable__5": {"candidate": {"metrics": {"success": True, "total_return": 0.10, "max_drawdown": -0.03, "sharpe_ratio": 1.2, "trade_count": 3}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.06}}}},
+                    "stable__25": {"candidate": {"metrics": {"success": True, "total_return": 0.10, "max_drawdown": -0.03, "sharpe_ratio": 1.2, "trade_count": 3}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.06}}}},
                     "stable__20": {"candidate": {"metrics": {"success": True, "total_return": 0.20, "max_drawdown": -0.05, "sharpe_ratio": 1.5, "trade_count": 8}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.12}}}},
-                    "trend__5": {"candidate": {"metrics": {"success": True, "total_return": 0.04, "max_drawdown": -0.02, "sharpe_ratio": 0.8, "trade_count": 2}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}}},
+                    "trend__25": {"candidate": {"metrics": {"success": True, "total_return": 0.04, "max_drawdown": -0.02, "sharpe_ratio": 0.8, "trade_count": 2}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}}},
                 },
             },
             ensure_ascii=False,
@@ -364,8 +364,8 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
     stable_perf = (out.get("seats") or {}).get("stable", {}).get("performance_evidence") or {}
     assert perf.get("status") == "ok"
     assert perf.get("window_end") == "2026-01-08"
-    assert stable_perf.get("available_horizons") == [5, 20]
-    assert ((stable_perf.get("horizons") or {}).get("5") or {}).get("delta_vs_equal_weight") == 0.04
+    assert stable_perf.get("available_horizons") == [25]
+    assert ((stable_perf.get("horizons") or {}).get("25") or {}).get("delta_vs_equal_weight") == 0.04
     evidence_src = out.get("evidence_source_summary") or {}
     change_summary = out.get("change_reason_summary") or {}
     assert ((evidence_src.get("seat_ledger") or {}).get("status")) == "ok"
@@ -596,7 +596,7 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_p
                 "generated_at": "2026-01-09T00:00:00Z",
                 "window_end": "2026-01-08",
                 "results": {
-                    "stable__5": {"candidate": {"metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.03, "sharpe_ratio": 1.0, "trade_count": 2}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}}},
+                    "stable__25": {"candidate": {"metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.03, "sharpe_ratio": 1.0, "trade_count": 2}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}}},
                     "trend__20": {"candidate": {"metrics": {"success": True, "total_return": 0.11, "max_drawdown": -0.04, "sharpe_ratio": 1.1, "trade_count": 5}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.09}}}},
                 },
             },
@@ -672,7 +672,7 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_p
     budget_seats = _as_dict(budget.get("seats"))
     stable_budget = _as_dict(budget_seats.get("stable"))
     assert _as_dict(budget.get("performance_evidence")).get("window_end") == "2026-01-08"
-    assert _as_dict(stable_budget.get("performance_evidence")).get("available_horizons") == [5]
+    assert _as_dict(stable_budget.get("performance_evidence")).get("available_horizons") == [25]
     assert set(budget_seats.keys()) >= {"stable", "trend", "opportunistic", "explorer"}
     per_trader = _as_dict(diag.get("per_trader"))
     stable_diag = _as_dict(per_trader.get("stable"))

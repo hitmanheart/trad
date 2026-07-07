@@ -2,8 +2,8 @@
 文件路径：zservices/trading/team_gate_long_window_compare_service.py
 文件名：team_gate_long_window_compare_service.py
 文件职责：
-- 用“18 个月历史窗口”的本地数据，离线验证 Team Gate 的 MarketEnv 权重策略是否值得从 shadow 提升到 apply。
-- 目标是回答一个业务问题：开启 apply（会影响 default/team 计划融合权重）后，长期是否更赚钱/更稳。
+- 用长窗本地数据维护 Team Gate / fair25d 当前团队协调能力的 sandbox 研究读板。
+- 历史 MarketEnv 权重策略 apply/off 对照已退役；当前不再主动生成或消费 MarketEnv->Trader policy。
 
 设计约束（防脑裂/语义优先）：
 - 全程本地离线：禁止隐式下载；
@@ -17,7 +17,7 @@
 - 使用方式：由 scheduler manual task / CLI thin wrapper 调用；默认只写 sandbox。
 
 模式说明（当前 fix-rl-2 正式口径）：
-- `full_research`：完整长窗 apply/off 研究链；适合重大发布级研究。
+- `full_research`：长窗 fair25d 当前能力研究链；不再跑 MarketEnv policy apply/off 对照。
 - `decision_fast`：只读现有正式 SSOT，快速判断“当前实现值不值得继续做”。
 - `summary_only`：只整理当前 sandbox 已有产物；若重 run 未完成，可输出 `status=partial` 阶段总结。
 """
@@ -33,7 +33,7 @@ import time
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex
 
 from zinfra.logging import get_logger
 from zservices.trading.team_gate_long_window_compare_summary.index_service import (
@@ -51,7 +51,18 @@ from zservices.trading.trading_plan_generation_shared import (
     resolve_workflow_visible_formal_team_plan_path,
 )
 
+if TYPE_CHECKING:
+    from pandas import DataFrame
+
 logger = get_logger(__name__)
+
+JsonDict = dict[str, object]
+JsonList = list[object]
+
+
+class _MarketDataManager(Protocol):
+    def load_equity_market_data(self, *, as_of_date: str, universe: list[str]) -> object: ...
+
 
 RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS = (
     RuntimeError,
@@ -63,16 +74,16 @@ RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS = (
 )
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _json_dumps_stable(payload: dict[str, Any]) -> str:
+def _json_dumps_stable(payload: JsonDict) -> str:
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _fingerprint_payload(payload: dict[str, Any]) -> str:
+def _fingerprint_payload(payload: JsonDict) -> str:
     raw = _json_dumps_stable(payload).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
@@ -81,11 +92,11 @@ def _write_stage_progress(
     path: Path,
     *,
     stage: str,
-    result: dict[str, Any],
+    result: JsonDict,
     stage_input_fingerprint: str | None = None,
-    artifact_summary: dict[str, Any] | None = None,
+    artifact_summary: JsonDict | None = None,
 ) -> None:
-    payload: dict[str, Any] = {
+    payload: JsonDict = {
         "stage": str(stage),
         "result": dict(result or {}),
         "generated_at": utc_now_iso(),
@@ -97,7 +108,7 @@ def _write_stage_progress(
     _safe_write_json(path, payload)
 
 
-def _load_stage_progress(path: Path) -> dict[str, Any] | None:
+def _load_stage_progress(path: Path) -> JsonDict | None:
     payload = _load_json(path)
     return payload if isinstance(payload, dict) else None
 
@@ -132,7 +143,7 @@ def _is_stage_progress_reusable(
     *,
     stage: str,
     stage_input_fingerprint: str,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     payload = _load_stage_progress(path)
     if not isinstance(payload, dict):
         return None
@@ -162,7 +173,7 @@ def _ymd(d: date) -> str:
     return d.isoformat()
 
 
-def _load_json(path: Path) -> dict[str, Any] | None:
+def _load_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -172,11 +183,11 @@ def _load_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> JsonList:
     return list(value) if isinstance(value, list) else []
 
 
@@ -208,16 +219,16 @@ class _SelectionRunnerContext:
     """仅为 Team Gate sandbox 回放复用重对象，避免长窗阶段重复初始化。"""
 
     universe: list[str]
-    data_manager: Any
-    stock_pool: Any | None
-    selector_cache: dict[str, Any]
-    selector_config: dict[str, Any]
+    data_manager: _MarketDataManager
+    stock_pool: DataFrame | None
+    selector_cache: JsonDict
+    selector_config: JsonDict
     selector_version_id: str
 
 
-def _symbols_from_stock_pool(stock_pool: Any) -> list[str]:
+def _symbols_from_stock_pool(stock_pool: object | None) -> list[str]:
     """Extract ordered symbols from the canonical stock pool object."""
-    raw: list[Any] = []
+    raw: JsonList = []
     if stock_pool is None:
         return []
 
@@ -226,7 +237,10 @@ def _symbols_from_stock_pool(stock_pool: Any) -> list[str]:
             cols = {str(c) for c in list(getattr(stock_pool, "columns", []))}
             for col in ("ts_code", "symbol"):
                 if col in cols:
-                    raw = list(stock_pool[col].tolist())
+                    column_getter = getattr(stock_pool, "__getitem__", None)
+                    column = column_getter(col) if callable(column_getter) else None
+                    tolist = getattr(column, "tolist", None)
+                    raw = list(tolist()) if callable(tolist) else []
                     break
         except (TypeError, ValueError, AttributeError, KeyError):
             raw = []
@@ -238,7 +252,7 @@ def _symbols_from_stock_pool(stock_pool: Any) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for item in raw:
-        value: Any = item
+        value: object = item
         if isinstance(item, dict):
             value = item.get("ts_code") or item.get("symbol") or item.get("code")
         sym = str(value or "").strip()
@@ -360,7 +374,7 @@ def _run_sl_selection(
     trader_type: str,
     trace_id: str,
     runner_ctx: _SelectionRunnerContext | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """复用正式 SL 选股链生成可回放快照，避免 Team Gate 继续依赖退役 MOE service。"""
     try:
         from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
@@ -415,7 +429,7 @@ def _run_sl_selection(
 
     candidate_universe_raw = [str(x) for x in list(candidate_universe or []) if str(x).strip()]
     raw_universe_size = int(len(candidate_universe))
-    universe_exclusions: dict[str, Any] | None = None
+    universe_exclusions: JsonDict | None = None
 
     try:
         snap = coerce_market_snapshot_df(market_data)
@@ -526,14 +540,15 @@ def _replay_stock_selection_history_for_days(
     overwrite: bool,
     progress_path: Path | None,
     stage_input_fingerprint: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """在 Team Gate 内部复用正式 SL 选股链写历史快照，避免继续依赖退役 MOE service。"""
     t0 = time.perf_counter()
     trace_id = f"team_gate_apply_18m:{utc_now_iso()}"
     snapshot_out_dir.mkdir(parents=True, exist_ok=True)
     runner_ctx = _build_selection_runner_context(trace_id=trace_id)
     selector_version_id = str(getattr(runner_ctx, "selector_version_id", "") or "")
-    res: dict[str, Any] = {
+    errors: list[JsonDict] = []
+    res: JsonDict = {
         "success": True,
         "generated_at": utc_now_iso(),
         "trace_id": str(trace_id),
@@ -544,7 +559,7 @@ def _replay_stock_selection_history_for_days(
         "written": {"sl": 0, "moe_shadow": 0},
         "skipped": {"sl": 0, "moe_shadow": 0},
         "failed_days": 0,
-        "errors": [],
+        "errors": errors,
         "stage": "replay_stock_selection_history",
         "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),
     }
@@ -565,11 +580,11 @@ def _replay_stock_selection_history_for_days(
         sl_path = snapshot_out_dir / f"{day}_stock_selection_by_trader.json"
         if sl_path.exists() and not overwrite:
             skipped = _dict_or_empty(res.get("skipped"))
-            skipped["sl"] = int(skipped.get("sl") or 0) + 1
+            skipped["sl"] = _to_int(skipped.get("sl")) + 1
             res["skipped"] = skipped
             continue
 
-        by_trader_sl: dict[str, Any] = {}
+        by_trader_sl: JsonDict = {}
         cand_union_raw: list[str] = []
         cand_union_tradable: list[str] = []
         day_ok = True
@@ -587,7 +602,7 @@ def _replay_stock_selection_history_for_days(
 
             if not isinstance(trader_res, dict) or not bool(trader_res.get("success", False)):
                 day_ok = False
-                res["errors"].append(
+                errors.append(
                     {
                         "as_of_date": str(day),
                         "trader_type": str(trader_type),
@@ -597,13 +612,14 @@ def _replay_stock_selection_history_for_days(
                 )
                 continue
 
-            selected = [str(x) for x in (trader_res.get("selected_symbols") or []) if str(x).strip()]
+            selected_raw = trader_res.get("selected_symbols")
+            selected = [str(x) for x in selected_raw if str(x).strip()] if isinstance(selected_raw, list) else []
             raw_scores = trader_res.get("scores") or []
             scores = [float(x) for x in raw_scores] if isinstance(raw_scores, list) else []
             aligned_scores = scores[: len(selected)]
             if len(aligned_scores) < len(selected):
                 aligned_scores.extend([0.0] * (len(selected) - len(aligned_scores)))
-            row: dict[str, Any] = {
+            row: JsonDict = {
                 "trader_type": str(trader_type),
                 "selection_count": int(len(selected)),
                 "selected_symbols": selected,
@@ -613,31 +629,27 @@ def _replay_stock_selection_history_for_days(
                 "used_moe": bool(trader_res.get("used_moe", False)),
                 "trace_id": str(trader_res.get("trace_id") or f"{trace_id}:{day}:{trader_type}"),
             }
-            if isinstance(trader_res.get("candidate_universe"), list):
-                cand = [str(x) for x in (trader_res.get("candidate_universe") or []) if str(x).strip()]
+            candidate_universe = trader_res.get("candidate_universe")
+            if isinstance(candidate_universe, list):
+                cand = [str(x) for x in candidate_universe if str(x).strip()]
                 row["candidate_universe"] = cand
                 cand_union_raw.extend(cand)
-            if isinstance(trader_res.get("candidate_universe_tradable"), list):
-                kept = [str(x) for x in (trader_res.get("candidate_universe_tradable") or []) if str(x).strip()]
+            candidate_universe_tradable = trader_res.get("candidate_universe_tradable")
+            if isinstance(candidate_universe_tradable, list):
+                kept = [str(x) for x in candidate_universe_tradable if str(x).strip()]
                 row["candidate_universe_tradable"] = kept
                 cand_union_tradable.extend(kept)
             if "universe_size_raw" in trader_res:
-                try:
-                    row["universe_size_raw"] = int(trader_res.get("universe_size_raw") or 0)
-                except (TypeError, ValueError, OverflowError):
-                    pass
+                row["universe_size_raw"] = _to_int(trader_res.get("universe_size_raw"))
             if "universe_excluded_not_tradable" in trader_res:
-                try:
-                    row["universe_excluded_not_tradable"] = int(trader_res.get("universe_excluded_not_tradable") or 0)
-                except (TypeError, ValueError, OverflowError):
-                    pass
+                row["universe_excluded_not_tradable"] = _to_int(trader_res.get("universe_excluded_not_tradable"))
             if "universe_exclusions" in trader_res and isinstance(trader_res.get("universe_exclusions"), dict):
                 row["universe_exclusions"] = _dict_or_empty(trader_res.get("universe_exclusions"))
 
             by_trader_sl[str(trader_type)] = row
 
         if by_trader_sl:
-            payload: dict[str, Any] = {
+            payload: JsonDict = {
                 "as_of_date": str(day),
                 "generated_at": utc_now_iso(),
                 "trace_id": str(trace_id),
@@ -649,11 +661,11 @@ def _replay_stock_selection_history_for_days(
                 "replay": {"mode": "sl", "trader_types": list(trader_types)},
             }
             try:
-                ue_by_trader: dict[str, Any] = {}
-                for trader_type, row in dict(by_trader_sl).items():
-                    if not isinstance(row, dict):
+                ue_by_trader: JsonDict = {}
+                for trader_type, trader_row in dict(by_trader_sl).items():
+                    if not isinstance(trader_row, dict):
                         continue
-                    universe_exclusions = row.get("universe_exclusions")
+                    universe_exclusions = trader_row.get("universe_exclusions")
                     if isinstance(universe_exclusions, dict) and universe_exclusions:
                         ue_by_trader[str(trader_type)] = dict(universe_exclusions)
                 if ue_by_trader:
@@ -667,13 +679,13 @@ def _replay_stock_selection_history_for_days(
                 pass
             sl_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             written = _dict_or_empty(res.get("written"))
-            written["sl"] = int(written.get("sl") or 0) + 1
+            written["sl"] = _to_int(written.get("sl")) + 1
             res["written"] = written
         else:
             day_ok = False
 
         if not day_ok:
-            res["failed_days"] = int(res.get("failed_days") or 0) + 1
+            res["failed_days"] = _to_int(res.get("failed_days")) + 1
 
     res["elapsed_sec"] = float(time.perf_counter() - t0)
     if progress_path is not None:
@@ -696,11 +708,11 @@ def _migrate_snapshots_to_v2(
     backup_dir: Path,
     progress_path: Path,
     stage_input_fingerprint: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Ensure snapshot schema matches what tp_v2_team_pipeline expects.
 
     If snapshots remain in legacy score-row schema, plan generation will fail-fast and emit no_signals,
-    making any off/apply compare meaningless (paper trading trade_count=0).
+    making any long-window capital readout meaningless (paper trading trade_count=0).
 
     We reuse the canonical migration tool rather than re-implementing logic here (防脑裂).
     """
@@ -768,15 +780,15 @@ def _mk_plan_inputs_for_snapshot(
     *,
     trader_type: str,
     request_preset: str | None = None,
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {
+) -> JsonDict:
+    payload: JsonDict = {
         "candidate_pool": {
             "stock_selection_snapshot_paths": {
                 "runtime_history": str(snapshot_path).replace("\\\\", "/"),
             }
         }
     }
-    out: dict[str, Any] = {str(trader_type): dict(payload)}
+    out: JsonDict = {str(trader_type): dict(payload)}
     preset_key = str(request_preset or "").strip().lower()
     trader_key = str(trader_type or "").strip().lower()
     if preset_key == "opportunistic_held_add_c2" and trader_key == "opportunistic":
@@ -797,13 +809,23 @@ def _to_float(value: object, default: float = 0.0) -> float:
     return float(coerced)
 
 
+def _to_int(value: object, default: int = 0) -> int:
+    coerced = _coerce_float(value)
+    if coerced is None:
+        return int(default)
+    try:
+        return int(coerced)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
 def _with_research_account_seat_state_snapshot(
     *,
-    plan_inputs: dict[str, Any],
+    plan_inputs: JsonDict,
     as_of_date: str,
     trader_types: list[str],
-    account_config: dict[str, Any] | None,
-) -> dict[str, Any]:
+    account_config: JsonDict | None,
+) -> JsonDict:
     """Attach a facts-only account seat snapshot for Team Gate research replay.
 
     The long-window compare runs per-trader plans before owner signals exist. The
@@ -834,7 +856,7 @@ def _with_research_account_seat_state_snapshot(
     seat_ledger_meta = _dict_or_empty(account_config.get("seat_ledger"))
     seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip() or None
 
-    seats: dict[str, Any] = {}
+    seats: JsonDict = {}
     for trader in traders:
         seats[str(trader)] = {
             "owner_trader": str(trader),
@@ -906,7 +928,7 @@ def _generate_per_trader_plans(
     request_preset: str | None = None,
     stage_input_fingerprint: str | None = None,
     account_snapshot_root: Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Generate trading_plan_{trader}.json for each day, using the per-day snapshot as candidate pool input."""
     from zservices.trading.production_aligned_replay_service import (
         build_historical_account_config_for_replay_day,
@@ -914,14 +936,14 @@ def _generate_per_trader_plans(
     from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
 
     started = utc_now_iso()
-    counts: dict[str, Any] = {"days": 0, "written": 0, "skipped": 0, "errors": 0, "written_by_trader": {}}
-    errors: list[dict[str, Any]] = []
+    counts: JsonDict = {"days": 0, "written": 0, "skipped": 0, "errors": 0, "written_by_trader": {}}
+    errors: list[JsonDict] = []
 
     for d in [str(x) for x in trading_days if str(x)]:
-        counts["days"] = int(counts["days"]) + 1
+        counts["days"] = _to_int(counts.get("days")) + 1
         snap = _snapshot_path(snapshot_dir, day=d)
         if not snap.exists():
-            counts["errors"] = int(counts["errors"]) + 1
+            counts["errors"] = _to_int(counts.get("errors")) + 1
             errors.append({"as_of_date": d, "error": "missing_snapshot", "path": str(snap).replace("\\\\", "/")})
             continue
 
@@ -930,7 +952,7 @@ def _generate_per_trader_plans(
             out_dir.mkdir(parents=True, exist_ok=True)
             out_path = _plan_path(plan_root, day=d, trader_type=str(tr))
             if out_path.exists() and not overwrite:
-                counts["skipped"] = int(counts["skipped"]) + 1
+                counts["skipped"] = _to_int(counts.get("skipped")) + 1
                 continue
 
             try:
@@ -958,15 +980,18 @@ def _generate_per_trader_plans(
                     prefer_governed_output=False,
                 )
                 if out_path.exists():
-                    counts["written"] = int(counts["written"]) + 1
-                    counts["written_by_trader"][str(tr)] = int(counts["written_by_trader"].get(str(tr), 0)) + 1
+                    counts["written"] = _to_int(counts.get("written")) + 1
+                    written_by_trader = _dict_or_empty(counts.get("written_by_trader"))
+                    written_by_trader[str(tr)] = _to_int(written_by_trader.get(str(tr))) + 1
+                    counts["written_by_trader"] = written_by_trader
                 else:
-                    counts["errors"] = int(counts["errors"]) + 1
+                    counts["errors"] = _to_int(counts.get("errors")) + 1
                     errors.append({"as_of_date": d, "trader_type": str(tr), "error": "plan_not_written"})
             except RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS as exc:  # noqa: BLE001
-                counts["errors"] = int(counts["errors"]) + 1
+                counts["errors"] = _to_int(counts.get("errors")) + 1
                 errors.append({"as_of_date": d, "trader_type": str(tr), "error": f"exception:{exc!s}"})
-        if int(counts["days"]) == 1 or int(counts["days"]) % 10 == 0 or str(d) == str(trading_days[-1]):
+        days_count = _to_int(counts.get("days"))
+        if days_count == 1 or days_count % 10 == 0 or str(d) == str(trading_days[-1]):
             _write_stage_progress(
                 progress_path,
                 stage="generate_per_trader_plans",
@@ -1043,14 +1068,14 @@ def _build_full_research_execution_profile(
         )
     traders = tuple(str(x).strip() for x in trader_types if str(x).strip())
     return FullResearchExecutionProfile(
-        profile_name="publish_compare",
-        compare_required=True,
-        multi_window_compare=True,
-        paper_off_required=True,
+        profile_name="fair25d_current_review",
+        compare_required=False,
+        multi_window_compare=False,
+        paper_off_required=False,
         force_trader_types=traders,
-        acceptance_profile="publish_compare",
-        headline="当前 full_research 按发布级长窗对照执行",
-        note="保留 off/apply 与多窗口 compare，用于回答市场状态权重是否值得正式升级。",
+        acceptance_profile="fair25d_current_review",
+        headline="当前 full_research 按 fair25d 当前能力研究执行",
+        note="MarketEnv policy apply/off 对照已退役；当前只验证 fair25d Team Gate 长窗证据与订单传导读板。",
     )
 
 
@@ -1060,7 +1085,7 @@ def _effective_full_research_flags(*, mode: str, resume: bool, reuse_existing_ar
     return True, True
 
 
-def _build_acceptance_focus(profile: FullResearchExecutionProfile) -> dict[str, Any]:
+def _build_acceptance_focus(profile: FullResearchExecutionProfile) -> JsonDict:
     if profile.acceptance_profile == "capability_validation":
         return {
             "profile": profile.acceptance_profile,
@@ -1074,15 +1099,15 @@ def _build_acceptance_focus(profile: FullResearchExecutionProfile) -> dict[str, 
     return {
         "profile": profile.acceptance_profile,
         "must_have": [
-            "off/apply 同口径长窗结果可复现",
-            "project_compare_ready_windows >= 3",
-            "project_compare_positive_delta_windows >= 2",
+            "fair25d 当前团队权重证据可复现",
+            "default plan 订单/信号传导证据完整",
+            "收益/回撤/换手/费用读板可解释",
         ],
-        "stop_rule": "若多窗口大多不占优或 compare 指标不完整，不升级发布级 apply 决策。",
+        "stop_rule": "若当前 fair25d 证据或订单传导不完整，先修数据/读板，不恢复 MarketEnv policy apply/off 对照。",
     }
 
 
-def _summarize_offline_eval_empty_universe(report: dict[str, Any] | None) -> dict[str, Any]:
+def _summarize_offline_eval_empty_universe(report: JsonDict | None) -> JsonDict:
     results = _dict_or_empty(report.get("results") if isinstance(report, dict) else None)
     items = 0
     candidate_success = 0
@@ -1135,7 +1160,7 @@ def _summarize_offline_eval_empty_universe(report: dict[str, Any] | None) -> dic
     }
 
 
-def _summarize_policy_viability(policy: dict[str, Any] | None) -> dict[str, Any]:
+def _summarize_policy_viability(policy: JsonDict | None) -> JsonDict:
     policy_payload = _dict_or_empty(policy)
     policy_section = _dict_or_empty(policy_payload.get("policy"))
     by_environment = _dict_or_empty(policy_section.get("by_environment"))
@@ -1147,7 +1172,7 @@ def _summarize_policy_viability(policy: dict[str, Any] | None) -> dict[str, Any]
         "policy_environment_count": int(len(by_environment)),
         "has_policy_by_environment": bool(by_environment),
         "quality_status": str(quality.get("status") or ""),
-        "quality_sample_count_total": int(quality.get("sample_count_total") or 0),
+        "quality_sample_count_total": _to_int(quality.get("sample_count_total")),
         "quality_sample_count_by_trader": dict(sample_count_by_trader),
         "quality_sample_count_by_environment": dict(sample_count_by_environment),
         "facts_only": True,
@@ -1156,16 +1181,16 @@ def _summarize_policy_viability(policy: dict[str, Any] | None) -> dict[str, Any]
 
 def _build_policy_viability_diagnostics(
     *,
-    offline_eval_report: dict[str, Any] | None,
-    policy_report: dict[str, Any] | None,
+    offline_eval_report: JsonDict | None,
+    policy_report: JsonDict | None,
     window_end: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     offline_summary = _summarize_offline_eval_empty_universe(offline_eval_report)
     policy_summary = _summarize_policy_viability(policy_report)
     blocked = (
         policy_summary.get("has_policy_by_environment") is not True
-        and int(offline_summary.get("result_items") or 0) > 0
-        and int(offline_summary.get("both_success_items") or 0) == 0
+        and _to_int(offline_summary.get("result_items")) > 0
+        and _to_int(offline_summary.get("both_success_items")) == 0
     )
     reason = None
     if blocked and offline_summary.get("all_items_empty_universe") is True:
@@ -1186,7 +1211,7 @@ def _collect_missing_snapshot_days(*, snapshot_dir: Path, trading_days: list[str
     return [str(day) for day in trading_days if not _snapshot_path(snapshot_dir, day=str(day)).exists()]
 
 
-def _inspect_snapshot_migration_status(snapshot_root: Path) -> dict[str, Any]:
+def _inspect_snapshot_migration_status(snapshot_root: Path) -> JsonDict:
     from tools.migrate_stock_selection_snapshots_to_v2 import _convert_trader_payload_scores_to_v2, _safe_read_json
 
     files = sorted([p for p in snapshot_root.glob("*_stock_selection_by_trader.json") if p.is_file()])
@@ -1233,9 +1258,9 @@ def _write_loop_progress(
     completed: int,
     total: int,
     current_item: str | None,
-    extra: dict[str, Any] | None = None,
+    extra: JsonDict | None = None,
 ) -> None:
-    result_payload: dict[str, Any] = {
+    result_payload: JsonDict = {
         "profile": profile.profile_name,
         "acceptance_profile": profile.acceptance_profile,
         "completed": int(completed),
@@ -1245,7 +1270,7 @@ def _write_loop_progress(
     }
     if isinstance(extra, dict) and extra:
         result_payload.update(dict(extra))
-    payload: dict[str, Any] = {
+    payload: JsonDict = {
         "stage": str(stage),
         "generated_at": utc_now_iso(),
         "result": result_payload,
@@ -1253,7 +1278,7 @@ def _write_loop_progress(
     _safe_write_json(path, payload)
 
 
-def _build_skipped_report(*, status: str, reason: str) -> dict[str, Any]:
+def _build_skipped_report(*, status: str, reason: str) -> JsonDict:
     return {
         "status": str(status),
         "reason": str(reason),
@@ -1270,7 +1295,7 @@ def _is_path_equal_or_under(path: Path, root: Path) -> bool:
         return False
 
 
-def _validate_team_gate_long_window_sandbox_root(sandbox_root: str) -> dict[str, Any]:
+def _validate_team_gate_long_window_sandbox_root(sandbox_root: str) -> JsonDict:
     sandbox = Path(str(sandbox_root)).resolve()
     protected_roots = {
         "formal_trading_plan_root": Path("reports/trader_plans").resolve(),
@@ -1311,7 +1336,7 @@ def _build_inputs_payload(
     request_source: str | None,
     request_purpose: str | None,
     request_preset: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "sandbox_root": str(sandbox),
         "months": int(months),
@@ -1332,7 +1357,7 @@ def _build_inputs_payload(
     }
 
 
-def _extract_progress_entry(path: Path) -> dict[str, Any]:
+def _extract_progress_entry(path: Path) -> JsonDict:
     payload = _load_json(path)
     payload_dict = _dict_or_empty(payload)
     result = _dict_or_empty(payload_dict.get("result"))
@@ -1396,9 +1421,9 @@ def _build_summary_only_report(
     *,
     exp_root: Path,
     final_summary_path: Path,
-    inputs_payload: dict[str, Any],
+    inputs_payload: JsonDict,
     mode: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     progress_dir = exp_root / "progress"
     snapshot_dir = exp_root / "stock_selection_history"
     backups_dir = exp_root / "snapshot_backups"
@@ -1411,7 +1436,7 @@ def _build_summary_only_report(
     summary_status = "ok" if isinstance(existing_final, dict) and str(existing_final.get("status") or "").strip() else "partial"
     if not isinstance(existing_final, dict):
         summary_status = "partial"
-    summary = {
+    summary: JsonDict = {
         "status": summary_status if summary_status == "ok" else "partial",
         "generated_at": utc_now_iso(),
         "started_at": (existing_final or {}).get("started_at") if isinstance(existing_final, dict) else None,
@@ -1453,7 +1478,7 @@ def _build_summary_only_report(
     return summary
 
 
-def _load_latest_phase25_note(*, trader_type: str) -> dict[str, Any]:
+def _load_latest_phase25_note(*, trader_type: str) -> JsonDict:
     min_as_of_date = _load_current_formal_account_epoch_reset_at()
     candidates = _iter_workflow_visible_formal_plan_paths(
         Path("reports") / "trader_plans",
@@ -1485,7 +1510,7 @@ def _load_latest_phase25_note(*, trader_type: str) -> dict[str, Any]:
     }
 
 
-def _load_paper_trading_summary() -> dict[str, Any]:
+def _load_paper_trading_summary() -> JsonDict:
     payload = _load_json(Path("runtime_data") / "paper_trading_last.json")
     payload_dict = _dict_or_empty(payload)
     result = _dict_or_empty(payload_dict.get("result"))
@@ -1522,7 +1547,7 @@ def _resolve_focus_trader(*, trader_types: list[str], request_preset: str | None
     return traders[0] if traders else "opportunistic"
 
 
-def _extract_focus_promotion_gate(*, focus_trader: str) -> dict[str, Any]:
+def _extract_focus_promotion_gate(*, focus_trader: str) -> JsonDict:
     payload = _load_json(Path("runtime_data") / "promotion_evidence_last.json")
     gate_key = f"{str(focus_trader).strip()}_held_add_gate"
     payload_dict = _dict_or_empty(payload)
@@ -1549,7 +1574,7 @@ def _extract_focus_promotion_gate(*, focus_trader: str) -> dict[str, Any]:
     }
 
 
-def _derive_decision_fast_conclusion(*, offline_item: dict[str, Any], promotion_gate: dict[str, Any]) -> tuple[str, str]:
+def _derive_decision_fast_conclusion(*, offline_item: JsonDict, promotion_gate: JsonDict) -> tuple[str, str]:
     decision = str(offline_item.get("decision") or "").strip()
     reason = str(offline_item.get("candidate_reason") or "").strip()
     delta = offline_item.get("candidate_minus_equal_weight_total_return")
@@ -1564,11 +1589,9 @@ def _derive_decision_fast_conclusion(*, offline_item: dict[str, Any], promotion_
     if decision == "fail" and reason == "empty_universe":
         return "blocked_by_data", "当前先卡在本地数据覆盖，不宜把缺数据误判成策略无效"
     if decision == "defer":
-        try:
-            if delta is not None and float(delta) <= 0.0:
-                return "pause_for_performance", "当前收益没有跑赢equal_weight，继续重研究性价比不高"
-        except (TypeError, ValueError, OverflowError):
-            pass
+        delta_value = _coerce_float(delta)
+        if delta_value is not None and delta_value <= 0.0:
+            return "pause_for_performance", "当前收益没有跑赢equal_weight，继续重研究性价比不高"
     return "observe_only", "当前证据不足以支持继续加大投入，建议先看轻量读板再决定"
 
 
@@ -1577,10 +1600,10 @@ def _build_decision_fast_report(
     sandbox: Path,
     exp_root: Path,
     final_summary_path: Path,
-    inputs_payload: dict[str, Any],
+    inputs_payload: JsonDict,
     trader_types: list[str],
     request_preset: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     from zservices.trading.trading_plan_generation_service import (
         TradingPlanGenerationConfig,
         load_team_offline_eval_verify_summary,
@@ -1625,7 +1648,7 @@ def _build_decision_fast_report(
         or str(business_readout.get("next_focus") or "").strip()
         or str(recommendation_reason or "").strip()
     )
-    summary = {
+    summary: JsonDict = {
         "status": "decision_fast",
         "generated_at": utc_now_iso(),
         "started_at": utc_now_iso(),
@@ -1683,7 +1706,7 @@ def _build_decision_fast_report(
     return summary
 
 
-def _extract_plan_trade_lists(payload: dict[str, Any]) -> tuple[list[Any], list[Any], str | None]:
+def _extract_plan_trade_lists(payload: JsonDict) -> tuple[JsonList, JsonList, str | None]:
     trading_plan = _dict_or_empty(payload.get("trading_plan"))
     raw_signals = payload.get("signals")
     if raw_signals is None:
@@ -1699,7 +1722,7 @@ def _extract_plan_trade_lists(payload: dict[str, Any]) -> tuple[list[Any], list[
     return signals, orders, str(reason) if reason is not None else None
 
 
-def _summarize_default_plan_trade_evidence(plan_root: Path) -> dict[str, Any]:
+def _summarize_default_plan_trade_evidence(plan_root: Path) -> JsonDict:
     plan_paths: list[Path] = []
     for day_dir in sorted((p for p in Path(plan_root).iterdir() if p.is_dir()), key=lambda p: p.name):
         resolved = resolve_current_formal_team_plan_path(day_dir)
@@ -1751,19 +1774,19 @@ def _build_insufficient_trade_evidence_summary(
     final_summary_path: Path,
     started: str,
     trading_days: list[str],
-    inputs_payload: dict[str, Any],
+    inputs_payload: JsonDict,
     full_research_profile: FullResearchExecutionProfile,
     last_offline_last: Path | None,
     last_policy_last: Path | None,
-    replay_res: dict[str, Any],
-    trader_plan_res: dict[str, Any],
-    off_runs: list[dict[str, Any]],
-    apply_runs: list[dict[str, Any]],
-    plan_trade_evidence: dict[str, Any],
+    replay_res: JsonDict,
+    trader_plan_res: JsonDict,
+    off_runs: list[JsonDict],
+    apply_runs: list[JsonDict],
+    plan_trade_evidence: JsonDict,
     window_count: int,
-    execution_diagnostics: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    summary = {
+    execution_diagnostics: JsonDict | None = None,
+) -> JsonDict:
+    summary: JsonDict = {
         "status": "insufficient_trade_evidence",
         "reason": "default_plans_have_no_signals_or_orders",
         "generated_at": utc_now_iso(),
@@ -1787,13 +1810,13 @@ def _build_insufficient_trade_evidence_summary(
                 "note": full_research_profile.note,
             },
             "decision": "blocked_insufficient_trade_evidence",
-            "summary_headline": "default 计划没有形成信号或订单，本轮不能作为 apply/off 收益证据",
+            "summary_headline": "default 计划没有形成信号或订单，本轮不能作为 fair25d 当前链路收益证据",
             "summary_note": "paper replay 已跳过；需要先修复信号/订单生成覆盖率，再比较 Team Gate 权重策略。",
             "next_focus": "优先排查 stock_selection 快照、per-trader 计划和 default/team 融合为何全部 no_signals。",
             "plan_trade_evidence": dict(plan_trade_evidence),
             "execution_diagnostics": dict(execution_diagnostics or {}),
             "diff": {
-                "compare_mode": "off_apply_compare" if bool(full_research_profile.compare_required) else "apply_only",
+                "compare_mode": "off_apply_compare" if bool(full_research_profile.compare_required) else "fair25d_current_only",
                 "status": "blocked_insufficient_trade_evidence",
             },
             "compare_scorecard": {
@@ -1827,20 +1850,20 @@ def _build_invalid_policy_evidence_summary(
     final_summary_path: Path,
     started: str,
     trading_days: list[str],
-    inputs_payload: dict[str, Any],
+    inputs_payload: JsonDict,
     full_research_profile: FullResearchExecutionProfile,
     last_offline_last: Path | None,
     last_policy_last: Path | None,
-    replay_res: dict[str, Any],
-    trader_plan_res: dict[str, Any],
-    off_runs: list[dict[str, Any]],
-    apply_runs: list[dict[str, Any]],
-    policy_viability: dict[str, Any],
+    replay_res: JsonDict,
+    trader_plan_res: JsonDict,
+    off_runs: list[JsonDict],
+    apply_runs: list[JsonDict],
+    policy_viability: JsonDict,
     window_count: int,
-    execution_diagnostics: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    execution_diagnostics: JsonDict | None = None,
+) -> JsonDict:
     reason = str(policy_viability.get("reason") or "market_env_trader_weight_policy_not_usable")
-    summary = {
+    summary: JsonDict = {
         "status": "invalid_policy_evidence",
         "reason": reason,
         "generated_at": utc_now_iso(),
@@ -1870,7 +1893,7 @@ def _build_invalid_policy_evidence_summary(
             "policy_viability": dict(policy_viability),
             "execution_diagnostics": dict(execution_diagnostics or {}),
             "diff": {
-                "compare_mode": "off_apply_compare" if bool(full_research_profile.compare_required) else "apply_only",
+                "compare_mode": "off_apply_compare" if bool(full_research_profile.compare_required) else "fair25d_current_only",
                 "status": "blocked_invalid_policy_evidence",
             },
             "compare_scorecard": {
@@ -1916,7 +1939,7 @@ def generate_team_gate_long_window_compare_report(
     request_source: str | None = None,
     request_purpose: str | None = None,
     request_preset: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     sandbox_validation = _validate_team_gate_long_window_sandbox_root(sandbox_root)
     if sandbox_validation.get("ok") is not True:
         return {
@@ -1926,7 +1949,16 @@ def generate_team_gate_long_window_compare_report(
             "reason": sandbox_validation.get("reason"),
             "error": sandbox_validation,
         }
-    sandbox = sandbox_validation["sandbox"]
+    sandbox_obj = sandbox_validation.get("sandbox")
+    if not isinstance(sandbox_obj, Path):
+        return {
+            "generated_at": utc_now_iso(),
+            "facts_only": True,
+            "status": "error",
+            "reason": "invalid_sandbox_root_payload",
+            "error": sandbox_validation,
+        }
+    sandbox = sandbox_obj
     sandbox.mkdir(parents=True, exist_ok=True)
     resolved_mode = _normalize_mode(mode)
     raw_traders = list(trader_types or ["stable", "trend", "opportunistic", "explorer"])
@@ -2205,10 +2237,10 @@ def generate_team_gate_long_window_compare_report(
 
     last_offline_last: Path | None = None
     last_policy_last: Path | None = None
-    off_runs: list[dict[str, Any]] = []
-    apply_runs: list[dict[str, Any]] = []
-    policy_viability_last: dict[str, Any] | None = None
-    invalid_policy_windows: list[dict[str, Any]] = []
+    off_runs: list[JsonDict] = []
+    apply_runs: list[JsonDict] = []
+    policy_viability_last: JsonDict | None = None
+    invalid_policy_windows: list[JsonDict] = []
 
     prev_idx = 0
     windows_progress_path = progress_dir / "04_window_loop_progress.json"
@@ -2244,9 +2276,10 @@ def generate_team_gate_long_window_compare_report(
         if offline_policy_cached:
             artifact_summary = _dict_or_empty(offline_policy_cached.get("artifact_summary"))
             offline_last_candidate = Path(str(artifact_summary.get("offline_last_path") or ""))
-            policy_last_candidate = Path(str(artifact_summary.get("policy_last_path") or ""))
-            if offline_last_candidate.exists() and policy_last_candidate.exists():
-                offline_last, policy_last = offline_last_candidate, policy_last_candidate
+            policy_last_raw = str(artifact_summary.get("policy_last_path") or "").strip()
+            policy_last_candidate = Path(policy_last_raw) if policy_last_raw else None
+            if offline_last_candidate.exists():
+                offline_last, policy_last = offline_last_candidate, policy_last_candidate if policy_last_candidate and policy_last_candidate.exists() else None
             else:
                 offline_last, policy_last = _generate_offline_eval_and_policy(
                     plan_root_traders=plan_root_traders,
@@ -2272,7 +2305,7 @@ def generate_team_gate_long_window_compare_report(
         last_offline_last = offline_last
         last_policy_last = policy_last
         offline_eval_payload = _load_json(offline_last)
-        policy_payload = _load_json(policy_last)
+        policy_payload = _load_json(policy_last) if policy_last is not None else None
         policy_viability_last = _build_policy_viability_diagnostics(
             offline_eval_report=offline_eval_payload,
             policy_report=policy_payload,
@@ -2310,7 +2343,7 @@ def generate_team_gate_long_window_compare_report(
                 end_idx_exclusive=int(end_exclusive),
                 snapshot_dir=snapshot_dir,
                 plan_root_out=plan_root_apply,
-                mode="apply",
+                mode="off",
                 offline_eval_last_path=offline_last,
                 policy_last_path=policy_last,
                 progress_path=progress_dir / f"05_generate_default_plans_apply_{window_end}.json",
@@ -2332,7 +2365,7 @@ def generate_team_gate_long_window_compare_report(
             trader_plan_res=dict(trader_plan_res or {}),
             off_runs=list(off_runs),
             apply_runs=list(apply_runs),
-            policy_viability=dict(last_invalid.get("policy_viability") or policy_viability_last or {}),
+            policy_viability=_dict_or_empty(last_invalid.get("policy_viability") or policy_viability_last),
             window_count=int(len(idxs)),
             execution_diagnostics={
                 "stage_timings": dict(stage_timings),
@@ -2410,7 +2443,7 @@ def generate_team_gate_long_window_compare_report(
         )
     if not full_research_profile.paper_off_required:
         stage_started_monotonic = time.perf_counter()
-        rep_off = _build_skipped_report(status="skipped_compare_not_requested", reason="current_full_research_profile_is_apply_only")
+        rep_off = _build_skipped_report(status="skipped_compare_not_requested", reason="current_full_research_profile_is_fair25d_current_only")
         _write_stage_progress(
             paper_off_progress_path,
             stage="paper_trading_replay",
@@ -2519,15 +2552,17 @@ def generate_team_gate_long_window_compare_report(
         compare_required=bool(full_research_profile.compare_required),
         order_sensitivity=dict(order_sensitivity),
     )
+    summary_results = _dict_or_empty(summary.get("results"))
     compare_readout = _build_full_research_compare_readout(
-        results=summary["results"],
+        results=summary_results,
         compare_required=bool(full_research_profile.compare_required),
     )
-    summary["results"]["summary_headline"] = compare_readout.get("summary_headline")
-    summary["results"]["summary_note"] = compare_readout.get("summary_note")
-    summary["results"]["decision"] = compare_readout.get("decision")
-    summary["results"]["next_focus"] = compare_readout.get("next_focus")
-    summary["results"]["compare_scorecard"] = compare_readout.get("compare_scorecard")
+    summary_results["summary_headline"] = compare_readout.get("summary_headline")
+    summary_results["summary_note"] = compare_readout.get("summary_note")
+    summary_results["decision"] = compare_readout.get("decision")
+    summary_results["next_focus"] = compare_readout.get("next_focus")
+    summary_results["compare_scorecard"] = compare_readout.get("compare_scorecard")
+    summary["results"] = summary_results
     _safe_write_json(final_summary_path, summary)
     return summary
 
@@ -2542,11 +2577,8 @@ def _generate_offline_eval_and_policy(
     policy_out_dir: Path,
     progress_path: Path | None = None,
     stage_input_fingerprint: str | None = None,
-) -> tuple[Path, Path]:
-    """Generate offline_eval_last + market_env_policy_last for this window_end (no lookahead, local-only)."""
-    from zservices.trading.market_env_trader_weight_calibration_service import (
-        generate_market_env_trader_weight_policy_report,
-    )
+) -> tuple[Path, Path | None]:
+    """Generate sandbox offline_eval_last for this window_end (no lookahead, local-only)."""
     from zservices.trading.trading_plan_offline_evaluation_service import (
         generate_trading_plan_offline_evaluation_report,
     )
@@ -2575,24 +2607,9 @@ def _generate_offline_eval_and_policy(
     _safe_write_json(offline_last, rep if isinstance(rep, dict) else {"status": "error", "reason": "invalid_report"})
     _safe_write_json(hist_path, rep if isinstance(rep, dict) else {"status": "error", "reason": "invalid_report"})
 
-    # 2) market_env policy from offline_eval_history_dir (only includes what we generated so far)
-    pol = generate_market_env_trader_weight_policy_report(
-        offline_eval_history_dir=str(hist_dir).replace("\\\\", "/"),
-        trader_types=list(trader_types),
-        horizons=list(horizons),
-        retention_days=540,
-        write=False,
-    )
-    policy_last = policy_out_dir / "market_env_trader_weight_policy_last.json"
-    p_hist_dir = policy_out_dir / "market_env_trader_weight_policy_history"
-    p_hist_dir.mkdir(parents=True, exist_ok=True)
-    p_run_id = str(pol.get("run_id") or "unknown")
-    p_hist_path = p_hist_dir / f"{window_end}_{p_run_id}_market_env_trader_weight_policy.json"
-    _safe_write_json(policy_last, pol if isinstance(pol, dict) else {"status": "error", "reason": "invalid_policy"})
-    _safe_write_json(p_hist_path, pol if isinstance(pol, dict) else {"status": "error", "reason": "invalid_policy"})
     policy_viability = _build_policy_viability_diagnostics(
         offline_eval_report=rep if isinstance(rep, dict) else None,
-        policy_report=pol if isinstance(pol, dict) else None,
+        policy_report=None,
         window_end=str(window_end),
     )
 
@@ -2603,7 +2620,9 @@ def _generate_offline_eval_and_policy(
             result={
                 "window_end": str(window_end),
                 "offline_eval_run_id": str(run_id),
-                "policy_run_id": str(p_run_id),
+                "policy_run_id": None,
+                "policy_generated": False,
+                "policy_retired_reason": "market_env_trader_policy_long_window_subchain_retired",
                 "policy_viability": dict(policy_viability),
                 "facts_only": True,
             },
@@ -2611,12 +2630,12 @@ def _generate_offline_eval_and_policy(
             artifact_summary={
                 "offline_last_path": str(offline_last).replace("\\", "/"),
                 "offline_hist_path": str(hist_path).replace("\\", "/"),
-                "policy_last_path": str(policy_last).replace("\\", "/"),
-                "policy_hist_path": str(p_hist_path).replace("\\", "/"),
+                "policy_last_path": None,
+                "policy_hist_path": None,
             },
         )
 
-    return offline_last, policy_last
+    return offline_last, None
 
 
 def _generate_default_plans_for_days(
@@ -2628,10 +2647,10 @@ def _generate_default_plans_for_days(
     plan_root_out: Path,
     mode: str,
     offline_eval_last_path: Path,
-    policy_last_path: Path,
+    policy_last_path: Path | None,
     progress_path: Path,
     account_snapshot_root: Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     from zservices.trading.production_aligned_replay_service import (
         build_historical_account_config_for_replay_day,
     )
@@ -2642,7 +2661,7 @@ def _generate_default_plans_for_days(
 
     started = utc_now_iso()
     counts = {"days": 0, "written": 0, "skipped": 0, "errors": 0}
-    errors: list[dict[str, Any]] = []
+    errors: list[JsonDict] = []
 
     cfg = build_trading_plan_generation_config_with_overrides(
         enable_offline_eval_weights=True,
@@ -2656,7 +2675,7 @@ def _generate_default_plans_for_days(
         offline_eval_max_low_quality_traders=9999,
         market_env_weight_policy_min_samples=1,
         market_env_weight_policy_mode=str(mode),
-        market_env_weight_policy_path=str(policy_last_path).replace("\\\\", "/"),
+        market_env_weight_policy_path=str(policy_last_path).replace("\\\\", "/") if policy_last_path is not None else "",
         arbitration_weights_last_path_override=str(plan_root_out / "runtime_data" / "trading_plan_arbitration_weights_last.json").replace("\\\\", "/"),
         arbitration_weights_history_dir_override=str(plan_root_out / "runtime_data" / "trading_plan_arbitration_weights_history").replace("\\\\", "/"),
     )
@@ -2726,7 +2745,7 @@ def _paper_trading_replay(
     out_path: Path,
     progress_path: Path | None = None,
     stage_input_fingerprint: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     from zservices.trading.trading_plan_offline_evaluation_service import generate_paper_trading_last_report
 
     rep = generate_paper_trading_last_report(

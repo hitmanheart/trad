@@ -152,15 +152,15 @@ def _load_trader_weights_from_offline_eval(
         env_key: str | None,
         market_env_trader_suggestions2: dict[str, Any] | None,
     ) -> tuple[dict[str, float], dict[str, Any]]:
-        """Apply MarketEnv->trader multipliers from calibrated SSOT (optional).
+        """Apply MarketEnv->trader multipliers from calibrated SSOT (research-only by default).
 
        赚钱语义优先：
-        - 正式生产固定走 guarded apply：在样本量门禁 + multiplier clip 后应用；
-        - policy 缺失、样本不足、过旧或行为门禁不通过时自动 no-op；
+        - 正式生产默认 no-op，避免 MarketEnv 二次权重绕过 fair25d-only 主链；
+        - 显式研究 apply 时仍受样本量门禁 + multiplier clip + 新鲜度门禁约束；
         - off/shadow 只保留给隔离 compare/单测显式覆写。
         """
-        mode_raw = str(getattr(cfg, "market_env_weight_policy_mode", "apply") or "apply").lower().strip()
-        mode = mode_raw if mode_raw in {"off", "shadow", "apply"} else "apply"
+        mode_raw = str(getattr(cfg, "market_env_weight_policy_mode", "off") or "off").lower().strip()
+        mode = mode_raw if mode_raw in {"off", "shadow", "apply"} else "off"
 
         def _parse_ymd(s: object) -> date | None:
             try:

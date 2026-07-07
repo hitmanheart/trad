@@ -13,7 +13,7 @@ import os
 import uuid
 from collections import deque
 from dataclasses import fields
-from typing import Any, Protocol
+from typing import Protocol
 
 from .runner import enqueue_task
 from .state_store import DataUpdateTask
@@ -21,6 +21,8 @@ from .task_defs import _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS, DataUpdateTaskTy
 
 TaskQueueMap = dict[TaskPriority, deque[DataUpdateTask]]
 TaskMap = dict[str, DataUpdateTask]
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class _LoggerLike(Protocol):
@@ -111,20 +113,20 @@ class SchedulerTaskStateService:
         *,
         priority: TaskPriority = TaskPriority.NORMAL,
         depends_on: list[str] | None = None,
-        metadata: dict[str, Any] | None = None,
+        metadata: JsonDict | None = None,
         **kwargs: object,
     ) -> str:
         host = self._host
         task_field_names = {field.name for field in fields(DataUpdateTask)}
-        task_field_kwargs: dict[str, Any] = {}
-        extra_metadata: dict[str, Any] = {}
+        task_field_overrides: JsonDict = {}
+        extra_metadata: JsonDict = {}
         for key, value in kwargs.items():
             if key in task_field_names and key not in {"task_id", "task_type", "priority", "metadata", "depends_on"}:
-                task_field_kwargs[key] = value
+                task_field_overrides[key] = value
             else:
                 extra_metadata[key] = value
 
-        merged_metadata = dict(_TASK_TYPE_PARAMS.get(task_type, _DEFAULT_TASK_PARAMS))
+        merged_metadata: JsonDict = dict(_TASK_TYPE_PARAMS.get(task_type, _DEFAULT_TASK_PARAMS))
         merged_metadata.update(extra_metadata)
         merged_metadata.update(metadata or {})
         merged_metadata["scheduler_boot_id"] = str(
@@ -141,8 +143,9 @@ class SchedulerTaskStateService:
             priority=priority,
             metadata=merged_metadata,
             depends_on=depends_on or [],
-            **task_field_kwargs,
         )
+        for key, value in task_field_overrides.items():
+            setattr(task, key, value)
         with host.lock:
             enqueue_task(host, task)
             if task.depends_on:
@@ -167,7 +170,7 @@ class SchedulerTaskStateService:
         host.logger.warning("未找到需要取消的任务: %s", task_id)
         return False
 
-    def get_task_status(self, task_id: str) -> dict[str, Any] | None:
+    def get_task_status(self, task_id: str) -> JsonDict | None:
         host = self._host
         with host.lock:
             for queue in host.task_queues.values():
@@ -185,7 +188,7 @@ class SchedulerTaskStateService:
         *,
         task_type: DataUpdateTaskType | None = None,
         limit: int = 50,
-    ) -> list[dict[str, Any]]:
+    ) -> JsonRows:
         host = self._host
         limit = max(int(limit), 0)
         with host.lock:
@@ -203,7 +206,7 @@ class SchedulerTaskStateService:
             tasks = tasks[:limit]
         return [self.task_to_dict(task) for task in tasks]
 
-    def task_to_dict(self, task: DataUpdateTask) -> dict[str, Any]:
+    def task_to_dict(self, task: DataUpdateTask) -> JsonDict:
         return {
             "task_id": task.task_id,
             "task_type": task.task_type.value,

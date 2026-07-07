@@ -24,8 +24,9 @@ def test_market_env_weight_policy_mode_is_not_shown_as_formal_switch() -> None:
     rows = _build_switch_rows(raw_cfg={})
 
     assert all(r.switch_id != "trading_plan_generation.market_env_weight_policy_mode" for r in rows)
-    assert any(r.switch_id == "trading_plan_generation.market_env_weight_policy_min_samples" for r in rows)
-    assert any(r.switch_id == "trading_plan_generation.market_env_weight_policy_clip" for r in rows)
+    assert all(r.switch_id != "trading_plan_generation.market_env_weight_policy_min_samples" for r in rows)
+    assert all(r.switch_id != "trading_plan_generation.market_env_weight_policy_clip" for r in rows)
+    assert all(r.switch_id != "trading_plan_generation.market_env_weight_policy_max_window_end_lag_days" for r in rows)
 
 
 def test_local_market_preflight_copy_marks_fixed_production_guardrail() -> None:

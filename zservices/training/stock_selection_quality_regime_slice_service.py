@@ -13,7 +13,7 @@ import json
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
 
@@ -45,17 +45,20 @@ _PANDERA_WARNING_ONLY = "warning-only"
 _PANDERA_FAIL_FAST = "fail-fast"
 logger = get_logger(__name__)
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -69,8 +72,16 @@ def _mean(values: list[float]) -> float:
     return float(sum(values) / len(values)) if values else 0.0
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _set_or_empty(value: object) -> set[object]:
+    return set(value) if isinstance(value, set) else set()
 
 
 def _float_or_default(value: object, default: float = 0.0) -> float:
@@ -82,7 +93,24 @@ def _float_or_default(value: object, default: float = 0.0) -> float:
         return float(default)
 
 
-def _append_float_metric(payload: dict[str, Any], key: str, value: object) -> None:
+def _int_or_default(value: object, default: int = 0) -> int:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return int(default)
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+def _float_list(value: object) -> list[float]:
+    return [_float_or_default(item, 0.0) for item in _list_or_empty(value)]
+
+
+def _mean_float_list(value: object) -> float:
+    return _mean(_float_list(value))
+
+
+def _append_float_metric(payload: JsonDict, key: str, value: object) -> None:
     values = payload.get(key)
     if not isinstance(values, list):
         values = []
@@ -90,7 +118,7 @@ def _append_float_metric(payload: dict[str, Any], key: str, value: object) -> No
     values.append(_float_or_default(value, 0.0))
 
 
-def _add_resolved_trade_date(payload: dict[str, Any], value: object) -> None:
+def _add_resolved_trade_date(payload: JsonDict, value: object) -> None:
     values = payload.get("resolved_trade_dates")
     if not isinstance(values, set):
         values = set()
@@ -98,30 +126,24 @@ def _add_resolved_trade_date(payload: dict[str, Any], value: object) -> None:
     values.add(str(value or ""))
 
 
-def _weighted_mean(rows: list[dict[str, Any]], key: str, weight_key: str = "sample_days_total") -> float:
+def _weighted_mean(rows: JsonRows, key: str, weight_key: str = "sample_days_total") -> float:
     weighted_values: list[tuple[float, float]] = []
     for row in rows:
-        try:
-            value = float(row.get(key) or 0.0)
-            weight = float(row.get(weight_key) or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            continue
+        value = _float_or_default(row.get(key), 0.0)
+        weight = _float_or_default(row.get(weight_key), 0.0)
         if weight > 0.0:
             weighted_values.append((value, weight))
     if weighted_values:
         total_weight = sum(weight for _value, weight in weighted_values)
         if total_weight > 0.0:
             return float(sum(value * weight for value, weight in weighted_values) / total_weight)
-    plain_values = []
+    plain_values: list[float] = []
     for row in rows:
-        try:
-            plain_values.append(float(row.get(key) or 0.0))
-        except (TypeError, ValueError, OverflowError):
-            continue
+        plain_values.append(_float_or_default(row.get(key), 0.0))
     return float(sum(plain_values) / len(plain_values)) if plain_values else 0.0
 
 
-def _pick_index_symbol(files_by_symbol: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def _pick_index_symbol(files_by_symbol: JsonDict) -> tuple[str, JsonDict]:
     for symbol in DEFAULT_INDEX_SYMBOL_ORDER:
         payload = files_by_symbol.get(symbol)
         if isinstance(payload, dict):
@@ -132,7 +154,7 @@ def _pick_index_symbol(files_by_symbol: dict[str, Any]) -> tuple[str, dict[str, 
     return "", {}
 
 
-def _load_market_env_frame(runtime_root: Path) -> tuple[pd.DataFrame, dict[str, Any]]:
+def _load_market_env_frame(runtime_root: Path) -> tuple[pd.DataFrame, JsonDict]:
     pointer_path = runtime_root / "market_env_daily_facts_last.json"
     pointer = _try_read_json(pointer_path)
     if not isinstance(pointer, dict):
@@ -175,7 +197,7 @@ def _load_market_env_frame(runtime_root: Path) -> tuple[pd.DataFrame, dict[str, 
     }
 
 
-def _resolve_anchor_date(payload: dict[str, Any]) -> pd.Timestamp | None:
+def _resolve_anchor_date(payload: JsonDict) -> pd.Timestamp | None:
     for key in ("window_end", "as_of_date"):
         raw = str(payload.get(key) or "").strip()
         if not raw:
@@ -187,7 +209,7 @@ def _resolve_anchor_date(payload: dict[str, Any]) -> pd.Timestamp | None:
     return None
 
 
-def _snapshot_dedupe_key(payload: dict[str, Any]) -> tuple[str, ...]:
+def _snapshot_dedupe_key(payload: JsonDict) -> tuple[str, ...]:
     return (
         str(payload.get("source") or ""),
         str(payload.get("execution_mode") or ""),
@@ -200,8 +222,8 @@ def _snapshot_dedupe_key(payload: dict[str, Any]) -> tuple[str, ...]:
     )
 
 
-def _build_deduped_snapshots(files: list[Path]) -> tuple[list[dict[str, Any]], int]:
-    latest_by_key: dict[tuple[str, ...], tuple[str, dict[str, Any]]] = {}
+def _build_deduped_snapshots(files: list[Path]) -> tuple[JsonRows, int]:
+    latest_by_key: dict[tuple[str, ...], tuple[str, JsonDict]] = {}
     invalid_count = 0
     for path in files:
         payload = _try_read_json(path)
@@ -292,7 +314,7 @@ def _emit_regime_slice_pandera_alert(
     *,
     runtime_root: Path,
     as_of_date: str,
-    slice_rows: list[dict[str, Any]],
+    slice_rows: JsonRows,
     enabled: bool | None = None,
     strictness: str = _PANDERA_WARNING_ONLY,
 ) -> str | None:
@@ -318,18 +340,19 @@ def _emit_regime_slice_pandera_alert(
         },
         runtime_root=runtime_root,
     )
-    messages = [str(getattr(issue, "message", "")).strip() for issue in report.issues[:5]]
+    report_issues = _list_or_empty(getattr(report, "issues", []))
+    messages = [str(getattr(issue, "message", "")).strip() for issue in report_issues[:5]]
     preview = "; ".join(msg for msg in messages if msg) or "unknown validation error"
     if strictness == _PANDERA_FAIL_FAST:
         raise ValueError(
             "stock_selection_quality_regime_slice Pandera 契约校验失败并按 fail-fast 中止 "
-            f"[as_of_date={as_of_date}, errors={int(report.error_files)}, preview={preview}, report_path={report_path or ''}]"
+            f"[as_of_date={as_of_date}, errors={_int_or_default(getattr(report, 'error_files', 0))}, preview={preview}, report_path={report_path or ''}]"
         )
     logger.warning(
         "stock_selection quality regime slice Pandera 契约校验发现问题，但当前保持只读告警 "
         "[as_of_date=%s, errors=%s, preview=%s, report_path=%s]",
         str(as_of_date or ""),
-        int(report.error_files),
+        _int_or_default(getattr(report, "error_files", 0)),
         preview,
         str(report_path or ""),
     )
@@ -342,7 +365,7 @@ def generate_stock_selection_quality_regime_slice(
     write: bool = False,
     pandera_enabled: bool | None = None,
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
-) -> dict[str, Any]:
+) -> JsonDict:
     runtime_root = Path(runtime_dir)
     history_dir = runtime_root / "stock_selection_quality_history"
     out_last = runtime_root / "stock_selection_quality_regime_slice_last.json"
@@ -352,7 +375,7 @@ def generate_stock_selection_quality_regime_slice(
 
     files = sorted(history_dir.glob("*.json")) if history_dir.exists() else []
     if not files:
-        missing_payload: dict[str, Any] = {
+        missing_payload: JsonDict = {
             "schema_version": SCHEMA_VERSION,
             "generated_at": _utc_now_iso(),
             "status": "missing_stock_selection_quality_history",
@@ -379,7 +402,7 @@ def generate_stock_selection_quality_regime_slice(
 
     market_env_frame, market_env_meta = _load_market_env_frame(runtime_root)
     if market_env_frame.empty:
-        missing_market_env_payload: dict[str, Any] = {
+        missing_market_env_payload: JsonDict = {
             "schema_version": SCHEMA_VERSION,
             "generated_at": _utc_now_iso(),
             "status": str(market_env_meta.get("status") or "missing_market_env_daily_facts"),
@@ -410,8 +433,8 @@ def generate_stock_selection_quality_regime_slice(
 
     snapshots, invalid_file_count = _build_deduped_snapshots(files)
     latest_as_of_date = ""
-    aggregates: dict[tuple[str, str, str, str], dict[str, Any]] = {}
-    resolved_snapshots: list[dict[str, Any]] = []
+    aggregates: dict[tuple[str, str, str, str], JsonDict] = {}
+    resolved_snapshots: JsonRows = []
     included_snapshot_count = 0
     unresolved_snapshot_count = 0
 
@@ -481,8 +504,8 @@ def generate_stock_selection_quality_regime_slice(
                             "latest_as_of_date": "",
                         },
                     )
-                    current["snapshot_count"] = int(current["snapshot_count"]) + 1
-                    current["sample_days_total"] = int(current["sample_days_total"]) + int(rank_payload.get("sample_days") or 0)
+                    current["snapshot_count"] = _int_or_default(current.get("snapshot_count"), 0) + 1
+                    current["sample_days_total"] = _int_or_default(current.get("sample_days_total"), 0) + _int_or_default(rank_payload.get("sample_days"), 0)
                     _append_float_metric(current, "rank_ic_values", rank_payload.get("rank_ic_mean"))
                     _append_float_metric(current, "ic_ir_values", rank_payload.get("ic_ir"))
                     _append_float_metric(current, "positive_rate_values", rank_payload.get("positive_rate"))
@@ -497,7 +520,7 @@ def generate_stock_selection_quality_regime_slice(
                         str(snapshot_payload.get("as_of_date") or ""),
                     )
 
-    slice_rows: list[dict[str, Any]] = []
+    slice_rows: JsonRows = []
     for current in aggregates.values():
         slice_rows.append(
             {
@@ -506,17 +529,17 @@ def generate_stock_selection_quality_regime_slice(
                 "slice_value": str(current["slice_value"]),
                 "trader_type": str(current["trader_type"]),
                 "horizon": str(current["horizon"]),
-                "snapshot_count": int(current["snapshot_count"]),
-                "sample_days_total": int(current["sample_days_total"]),
-                "resolved_trade_day_count": int(len(current["resolved_trade_dates"])),
-                "rank_ic_mean": _mean(list(current["rank_ic_values"])),
-                "ic_ir": _mean(list(current["ic_ir_values"])),
-                "positive_rate": _mean(list(current["positive_rate_values"])),
-                "coverage": _mean(list(current["coverage_values"])),
-                "decile_spread": _mean(list(current["decile_spread_values"])),
-                "topk_avg_return": _mean(list(current["topk_avg_return_values"])),
-                "topk_q10_return": _mean(list(current["topk_q10_return_values"])),
-                "worst_topk_max_loss": float(min(current["topk_max_loss_values"])) if current["topk_max_loss_values"] else 0.0,
+                "snapshot_count": _int_or_default(current.get("snapshot_count"), 0),
+                "sample_days_total": _int_or_default(current.get("sample_days_total"), 0),
+                "resolved_trade_day_count": int(len(_set_or_empty(current.get("resolved_trade_dates")))),
+                "rank_ic_mean": _mean_float_list(current.get("rank_ic_values")),
+                "ic_ir": _mean_float_list(current.get("ic_ir_values")),
+                "positive_rate": _mean_float_list(current.get("positive_rate_values")),
+                "coverage": _mean_float_list(current.get("coverage_values")),
+                "decile_spread": _mean_float_list(current.get("decile_spread_values")),
+                "topk_avg_return": _mean_float_list(current.get("topk_avg_return_values")),
+                "topk_q10_return": _mean_float_list(current.get("topk_q10_return_values")),
+                "worst_topk_max_loss": float(min(_float_list(current.get("topk_max_loss_values")), default=0.0)),
                 "latest_as_of_date": str(current["latest_as_of_date"]),
             }
         )
@@ -529,8 +552,8 @@ def generate_stock_selection_quality_regime_slice(
         )
     )
 
-    kind_summaries = []
-    grouped_kind_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    kind_summaries: JsonRows = []
+    grouped_kind_rows: dict[str, JsonRows] = defaultdict(list)
     for row in slice_rows:
         grouped_kind_rows[str(row.get("slice_kind") or "")].append(row)
     for slice_kind, rows in grouped_kind_rows.items():
@@ -557,7 +580,7 @@ def generate_stock_selection_quality_regime_slice(
         strictness=pandera_mode,
     )
 
-    payload: dict[str, Any] = {
+    payload: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok",

@@ -10,17 +10,13 @@ import json
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
 
 if TYPE_CHECKING:
-
-    class _StableBaseCallback:
-        num_timesteps: int = 0
-
-        def __init__(self) -> None:
-            return None
+    from stable_baselines3.common.base_class import BaseAlgorithm as _TrainableModel
+    from stable_baselines3.common.callbacks import BaseCallback as _StableBaseCallback
 
 else:
     try:
@@ -43,6 +39,8 @@ RL_RUNTIME_PROGRESS_EXCEPTIONS = (
     AttributeError,
     IndexError,
 )
+
+JsonDict = dict[str, object]
 
 
 class _SupportsNumEnvs(Protocol):
@@ -78,7 +76,7 @@ class _TrainingProgressCallback(Protocol):
 
     def done_stage(self) -> int: ...
 
-    def timing_summary(self) -> dict[str, object]: ...
+    def timing_summary(self) -> JsonDict: ...
 
 
 class _ProgressCallbackFactory(Protocol):
@@ -92,20 +90,38 @@ class _ProgressCallbackFactory(Protocol):
     ) -> _TrainingProgressCallback: ...
 
 
-class _TrainableModel(Protocol):
-    def learn(
-        self,
-        total_timesteps: int,
-        callback: Any | None = None,
-        log_interval: int = 100,
-        tb_log_name: str = "run",
-        reset_num_timesteps: bool = True,
-        progress_bar: bool = False,
-    ) -> object: ...
-
-
 class _UtcNowIsoFn(Protocol):
     def __call__(self) -> str: ...
+
+
+class _ProgressHelpers(TypedDict):
+    write_progress: _ProgressWriter
+    record_timing: _TimingRecorder
+    set_timing_segment: _TimingSegmentSetter
+    append_vector_env_note: _AppendVectorEnvNote
+    record_vector_env_stage: _VectorEnvStageRecorder
+
+
+class _AppendVectorEnvNote(Protocol):
+    def __call__(self, note: str) -> None: ...
+
+
+def _dict_child(payload: JsonDict, key: str) -> JsonDict:
+    raw = payload.get(key)
+    if isinstance(raw, dict):
+        return cast(JsonDict, raw)
+    child: JsonDict = {}
+    payload[key] = child
+    return child
+
+
+def _list_child(payload: JsonDict, key: str) -> list[object]:
+    raw = payload.get(key)
+    if isinstance(raw, list):
+        return raw
+    child: list[object] = []
+    payload[key] = child
+    return child
 
 
 def _float_or_default(value: object, default: float = 0.0) -> float:
@@ -134,8 +150,8 @@ def _utc_now_iso() -> str:
 
 def _build_training_runtime_progress_helpers(
     *,
-    meta: dict[str, Any],
-    runtime_timing: dict[str, Any],
+    meta: JsonDict,
+    runtime_timing: JsonDict,
     progress_path: Path,
     manifest_path: Path,
     run_id: str,
@@ -144,8 +160,8 @@ def _build_training_runtime_progress_helpers(
     window_days: int,
     env_family: str,
     action_space_family: str,
-) -> dict[str, Any]:
-    def _best_effort_write_progress(payload: dict[str, Any]) -> None:
+) -> _ProgressHelpers:
+    def _best_effort_write_progress(payload: JsonDict) -> None:
         try:
             body = dict(payload or {})
             body.setdefault("facts_only", True)
@@ -166,7 +182,7 @@ def _build_training_runtime_progress_helpers(
             seg: dict[str, object] = {"seconds": float(max(0.0, time.perf_counter() - float(started_perf)))}
             if extra:
                 seg.update({str(k): v for k, v in extra.items()})
-            runtime_timing.setdefault("segments", {})[str(name)] = seg
+            _dict_child(runtime_timing, "segments")[str(name)] = seg
             meta["runtime_timing"] = runtime_timing
         except RL_RUNTIME_PROGRESS_EXCEPTIONS:
             pass
@@ -176,25 +192,20 @@ def _build_training_runtime_progress_helpers(
             seg: dict[str, object] = {"seconds": float(max(0.0, float(seconds or 0.0)))}
             if extra:
                 seg.update({str(k): v for k, v in extra.items()})
-            runtime_timing.setdefault("segments", {})[str(name)] = seg
+            _dict_child(runtime_timing, "segments")[str(name)] = seg
             meta["runtime_timing"] = runtime_timing
         except RL_RUNTIME_PROGRESS_EXCEPTIONS:
             pass
 
     def _append_vector_env_note(note: str) -> None:
         try:
-            node = meta.setdefault(
-                "vector_env_consistency",
-                {
-                    "observation_contract_check_passed": True,
-                    "action_space_contract_check_passed": True,
-                    "env_family": str(_normalize_env_family_id(env_family)),
-                    "action_space_family": str(action_space_family),
-                    "diagnostic_notes": [],
-                },
-            )
-            notes = node.setdefault("diagnostic_notes", [])
-            if isinstance(notes, list) and str(note).strip():
+            node = _dict_child(meta, "vector_env_consistency")
+            node.setdefault("observation_contract_check_passed", True)
+            node.setdefault("action_space_contract_check_passed", True)
+            node.setdefault("env_family", str(_normalize_env_family_id(env_family)))
+            node.setdefault("action_space_family", str(action_space_family))
+            notes = _list_child(node, "diagnostic_notes")
+            if str(note).strip():
                 notes.append(str(note))
         except RL_RUNTIME_PROGRESS_EXCEPTIONS:
             pass
@@ -208,15 +219,15 @@ def _build_training_runtime_progress_helpers(
         env_obj: _SupportsNumEnvs | None = None,
     ) -> None:
         try:
-            node = runtime_timing.setdefault("vector_env", {})
-            stage_breakdown = node.setdefault("stage_breakdown", {})
-            stage_node = stage_breakdown.setdefault(str(stage_name), {})
+            node = _dict_child(runtime_timing, "vector_env")
+            stage_breakdown = _dict_child(node, "stage_breakdown")
+            stage_node = _dict_child(stage_breakdown, str(stage_name))
             if build_sec is not None:
                 stage_node["env_build_sec"] = float(build_sec)
-                node["env_build_sec"] = float(node.get("env_build_sec") or 0.0) + float(build_sec)
+                node["env_build_sec"] = _float_or_default(node.get("env_build_sec"), 0.0) + float(build_sec)
             if learn_sec is not None:
                 stage_node["learn_wall_time_sec"] = float(learn_sec)
-                node["learn_wall_time_sec"] = float(node.get("learn_wall_time_sec") or 0.0) + float(learn_sec)
+                node["learn_wall_time_sec"] = _float_or_default(node.get("learn_wall_time_sec"), 0.0) + float(learn_sec)
                 if timesteps is not None and float(learn_sec) > 0.0:
                     stage_node["steps_per_sec"] = float(timesteps) / float(learn_sec)
             if env_obj is not None:
@@ -260,9 +271,13 @@ def _run_training_stage_with_progress(
         base_offset=int(base_offset),
     )
     if reset_num_timesteps:
-        model.learn(total_timesteps=int(stage_total), callback=progress_callback)
+        model.learn(total_timesteps=int(stage_total), callback=cast(_StableBaseCallback, progress_callback))
     else:
-        model.learn(total_timesteps=int(stage_total), reset_num_timesteps=False, callback=progress_callback)
+        model.learn(
+            total_timesteps=int(stage_total),
+            reset_num_timesteps=False,
+            callback=cast(_StableBaseCallback, progress_callback),
+        )
     actual_steps = int(progress_callback.done_stage())
     learn_sec = float(max(0.0, time.perf_counter() - learn_started))
     record_timing(
@@ -375,7 +390,7 @@ def _build_progress_callback_factory(
                 self._write_count += 1
                 self._write_wall_time_sec += float(max(0.0, time.perf_counter() - write_started))
 
-        def timing_summary(self) -> dict[str, Any]:
+        def timing_summary(self) -> JsonDict:
             return {
                 "write_count": int(self._write_count),
                 "write_wall_time_sec": float(max(0.0, self._write_wall_time_sec)),

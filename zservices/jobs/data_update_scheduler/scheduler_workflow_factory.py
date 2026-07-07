@@ -11,7 +11,7 @@ import datetime
 import json
 from pathlib import Path
 from threading import Lock
-from typing import Any, Protocol
+from typing import Protocol
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from share.types import TaskStatus
@@ -21,6 +21,7 @@ from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
 
 SCHEDULER_WORKFLOW_DATE_PARSE_EXCEPTIONS = (TypeError, ValueError)
 SCHEDULER_TRAINING_SCHEDULE_EXCEPTIONS = (
@@ -49,7 +50,7 @@ class _WorkflowFactoryHost(Protocol):
         task_type: DataUpdateTaskType,
         *,
         priority: TaskPriority,
-        metadata: dict[str, Any] | None = None,
+        metadata: JsonDict | None = None,
         **kwargs: object,
     ) -> str: ...
 
@@ -321,10 +322,10 @@ class SchedulerWorkflowFactory:
         *,
         as_of_date: str | None = None,
         trigger_source: str = "training_schedule_runner",
-        base_metadata: dict[str, Any] | None = None,
+        base_metadata: JsonDict | None = None,
     ) -> int:
         try:
-            schedule_cfg: dict[str, Any] = {}
+            schedule_cfg: JsonDict = {}
             schedule_path = Path("config") / "training_schedule.json"
             if schedule_path.exists():
                 raw = schedule_path.read_text(encoding="utf-8").strip()
@@ -361,7 +362,7 @@ class SchedulerWorkflowFactory:
                 elif frequency != "daily":
                     continue
 
-                metadata: dict[str, Any] = dict(base_metadata or {})
+                metadata: JsonDict = dict(base_metadata or {})
                 metadata["schedule_source"] = "training_schedule.json"
                 metadata["training_schedule_trigger_source"] = str(
                     trigger_source or "training_schedule_runner"

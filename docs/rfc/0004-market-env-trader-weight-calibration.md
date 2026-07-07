@@ -1,7 +1,9 @@
-# RFC 0004: MarketEnv→Trader 权重影响（证据闭环校准，Guarded Apply）
+# RFC 0004: MarketEnv→Trader 权重影响（历史方案；当前默认退役）
+
+> 当前状态（2026-07-07）：MarketEnv→Trader policy 默认正式刷新/生效已退役；Team Gate/trader 机会分配以 fair25d offline_eval 权重为准。本文仅保留为历史设计和显式研究参考，不得读成当前正式 guarded apply 方案。
 
 - 结论小结
-  - 本 RFC 定义“市场环境（MarketEnv）如何影响 Trader 权重”的长期方案：必须由历史证据校准并落盘为 SSOT；生产消费固定走 guarded apply，证据不足、过期、样本不足或行为门禁不通过时自动 no-op。
+  - 本 RFC 定义“市场环境（MarketEnv）如何影响 Trader 权重”的历史方案：由历史证据校准并落盘为 SSOT；当前生产默认不再消费该 policy，显式研究 apply 仍必须受证据不足、过期、样本不足或行为门禁保护。
   - 禁止固定 multiplier/拍脑袋映射（例如 0.5+score、或固定 0.9-1.1）：证据不足时自然退化为 multiplier=1.0（不依赖 enabled 开关）。
   - 处理真实市场常见缺口（停牌/缺 bar）：离线评估必须输出真实可用结果（partial_data），并把 data_quality 纳入权重证据的收缩/惩罚，避免虚高。
 

@@ -13,12 +13,17 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
 
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
 
-def compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
+JsonDict = dict[str, object]
+JsonList = list[object]
+JsonRows = list[JsonDict]
+
+
+def compare_usage_contract(*, compare_name: str) -> JsonDict:
     return {
         "result_usage_scope": "historical_attribution_only",
         "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
@@ -34,19 +39,17 @@ def utc_now_iso() -> str:
     return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
 
 
-def extract_metric(report: dict[str, Any], *path_keys: str, default: float | None = None) -> float | None:
-    cur: Any = report
+def extract_metric(report: JsonDict, *path_keys: str, default: float | None = None) -> float | None:
+    cur: object = report
     for key in path_keys:
         if not isinstance(cur, dict):
             return default
         cur = cur.get(key)
-    try:
-        return float(cur)
-    except (TypeError, ValueError):
-        return default
+    coerced = _coerce_float(cur)
+    return coerced if coerced is not None else default
 
 
-def extract_paper_replay_summary(report: dict[str, Any]) -> dict[str, Any]:
+def extract_paper_replay_summary(report: JsonDict) -> JsonDict:
     total_return = extract_metric(report, "result", "metrics_basic", "total_return")
     return {
         "status": str(report.get("status") or ""),
@@ -77,7 +80,7 @@ def extract_paper_replay_summary(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _load_json(path: Path) -> dict[str, Any] | None:
+def _load_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -87,7 +90,7 @@ def _load_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
@@ -121,7 +124,7 @@ def _compare_team_plan_map(root: Path) -> dict[str, Path]:
     return {path.parent.name: path for path in _iter_compare_team_plan_paths(root)}
 
 
-def extract_plan_trade_lists(payload: dict[str, Any]) -> tuple[list[Any], list[Any], str | None]:
+def extract_plan_trade_lists(payload: JsonDict) -> tuple[JsonList, JsonList, str | None]:
     trading_plan = _dict_or_empty(payload.get("trading_plan"))
     raw_signals = payload.get("signals")
     if raw_signals is None:
@@ -137,8 +140,8 @@ def extract_plan_trade_lists(payload: dict[str, Any]) -> tuple[list[Any], list[A
     return signals, orders, str(reason) if reason is not None else None
 
 
-def orders_signature(orders: list[Any]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+def orders_signature(orders: JsonList) -> JsonRows:
+    out: JsonRows = []
     for item in orders:
         if not isinstance(item, dict):
             continue
@@ -161,20 +164,20 @@ def orders_signature(orders: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
-def signals_by_symbol(signals: list[Any]) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+def signals_by_symbol(signals: JsonList) -> dict[str, JsonDict]:
+    out: dict[str, JsonDict] = {}
     for item in signals:
         if not isinstance(item, dict):
             continue
         symbol = str(item.get("symbol") or "").strip()
         if symbol:
-            out[symbol] = item
+            out[symbol] = _dict_or_empty(item)
     return out
 
 
 def _max_abs_signal_delta(
-    off_signals: dict[str, dict[str, Any]],
-    apply_signals: dict[str, dict[str, Any]],
+    off_signals: dict[str, JsonDict],
+    apply_signals: dict[str, JsonDict],
     field: str,
 ) -> float:
     max_delta = 0.0
@@ -187,7 +190,7 @@ def _max_abs_signal_delta(
     return float(max_delta)
 
 
-def summarize_team_gate_order_sensitivity(*, plan_root_off: Path, plan_root_apply: Path) -> dict[str, Any]:
+def summarize_team_gate_order_sensitivity(*, plan_root_off: Path, plan_root_apply: Path) -> JsonDict:
     off_paths = _compare_team_plan_map(Path(plan_root_off))
     apply_paths = _compare_team_plan_map(Path(plan_root_apply))
     common_days = sorted(set(off_paths) & set(apply_paths))
@@ -200,7 +203,7 @@ def summarize_team_gate_order_sensitivity(*, plan_root_off: Path, plan_root_appl
     max_target_position_delta = 0.0
     max_local_intent_delta = 0.0
     max_weight_delta = 0.0
-    sample_changed_days: list[dict[str, Any]] = []
+    sample_changed_days: JsonRows = []
 
     for day in common_days:
         off_payload = _load_json(off_paths[day])
@@ -303,10 +306,11 @@ def summarize_team_gate_order_sensitivity(*, plan_root_off: Path, plan_root_appl
     }
 
 
-def _compare_side_for_metric(delta: float | None, *, better_when: str) -> str:
-    if delta is None:
+def _compare_side_for_metric(delta: object, *, better_when: str) -> str:
+    coerced = _coerce_float(delta)
+    if coerced is None:
         return "unknown"
-    dv = float(delta)
+    dv = float(coerced)
     if abs(dv) <= 1e-12:
         return "tie"
     if str(better_when) == "lower":
@@ -314,26 +318,27 @@ def _compare_side_for_metric(delta: float | None, *, better_when: str) -> str:
     return "apply" if dv > 0.0 else "off"
 
 
-def _delta_direction(delta: float | None) -> str:
-    if delta is None:
+def _delta_direction(delta: object) -> str:
+    coerced = _coerce_float(delta)
+    if coerced is None:
         return "unknown"
-    dv = float(delta)
+    dv = float(coerced)
     if abs(dv) <= 1e-12:
         return "flat"
     return "higher" if dv > 0.0 else "lower"
 
 
-def build_full_research_compare_readout(*, results: dict[str, Any], compare_required: bool) -> dict[str, Any]:
+def build_full_research_compare_readout(*, results: JsonDict, compare_required: bool) -> JsonDict:
     diff = _dict_or_empty(results.get("diff"))
     order_sensitivity = _dict_or_empty(results.get("order_sensitivity"))
     if not compare_required:
         return {
-            "summary_headline": "当前研究档位只跑 apply 单路，暂不提供 off/apply 正式结论",
-            "decision": "observe_apply_only",
-            "next_focus": "如需判断 Team Gate 是否值得正式启用，改走 compare 型 full_research。",
-            "summary_note": "当前结果更适合看能力复核，不适合作为开关晋级证据。",
+            "summary_headline": "当前研究档位只跑 fair25d 当前链路，MarketEnv policy apply/off 对照已退役",
+            "decision": "observe_fair25d_current_only",
+            "next_focus": "先看动作表达、订单传导和收益/回撤/换手三件套是否完整。",
+            "summary_note": "当前结果更适合看能力复核，不适合作为 MarketEnv policy 开关晋级证据。",
             "compare_scorecard": {
-                "mode": "apply_only",
+                "mode": "fair25d_current_only",
                 "status": "not_requested_for_current_research_profile",
             },
         }
@@ -387,7 +392,7 @@ def build_full_research_compare_readout(*, results: dict[str, Any], compare_requ
         summary_headline = "apply/off 对照结果分裂，不能只看单一收益字段下结论"
         next_focus = "优先结合多窗口分布、成本和仓位变化做人审复核。"
 
-    compare_scorecard = {
+    compare_scorecard: JsonDict = {
         "mode": "off_apply_compare",
         "economic_quality": {
             "net_total_return_after_cost": {
@@ -453,15 +458,19 @@ def build_full_research_compare_readout(*, results: dict[str, Any], compare_requ
     }
 
 
+def _metric_value(summary: JsonDict, key: str) -> float:
+    return _coerce_float(summary.get(key)) or 0.0
+
+
 def build_results_diff(
     *,
     compare_required: bool,
-    apply_summary: dict[str, Any],
-    off_summary: dict[str, Any],
-) -> dict[str, Any]:
+    apply_summary: JsonDict,
+    off_summary: JsonDict,
+) -> JsonDict:
     if not compare_required:
         return {
-            "compare_mode": "apply_only",
+            "compare_mode": "fair25d_current_only",
             "status": "not_requested_for_current_research_profile",
             "final_value_delta": None,
             "total_return_delta": None,
@@ -478,26 +487,26 @@ def build_results_diff(
 
     return {
         "compare_mode": "off_apply_compare",
-        "final_value_delta": float((apply_summary.get("final_value") or 0.0) - (off_summary.get("final_value") or 0.0)),
-        "total_return_delta": float((apply_summary.get("total_return") or 0.0) - (off_summary.get("total_return") or 0.0)),
+        "final_value_delta": float(_metric_value(apply_summary, "final_value") - _metric_value(off_summary, "final_value")),
+        "total_return_delta": float(_metric_value(apply_summary, "total_return") - _metric_value(off_summary, "total_return")),
         "net_total_return_after_cost_delta": float(
-            (apply_summary.get("net_total_return_after_cost") or 0.0)
-            - (off_summary.get("net_total_return_after_cost") or 0.0)
+            _metric_value(apply_summary, "net_total_return_after_cost")
+            - _metric_value(off_summary, "net_total_return_after_cost")
         ),
-        "sharpe_ratio_delta": float((apply_summary.get("sharpe_ratio") or 0.0) - (off_summary.get("sharpe_ratio") or 0.0)),
-        "max_drawdown_delta": float((apply_summary.get("max_drawdown") or 0.0) - (off_summary.get("max_drawdown") or 0.0)),
-        "trade_count_delta": float((apply_summary.get("trade_count") or 0.0) - (off_summary.get("trade_count") or 0.0)),
-        "turnover_delta": float((apply_summary.get("turnover") or 0.0) - (off_summary.get("turnover") or 0.0)),
-        "fees_total_delta": float((apply_summary.get("fees_total") or 0.0) - (off_summary.get("fees_total") or 0.0)),
+        "sharpe_ratio_delta": float(_metric_value(apply_summary, "sharpe_ratio") - _metric_value(off_summary, "sharpe_ratio")),
+        "max_drawdown_delta": float(_metric_value(apply_summary, "max_drawdown") - _metric_value(off_summary, "max_drawdown")),
+        "trade_count_delta": float(_metric_value(apply_summary, "trade_count") - _metric_value(off_summary, "trade_count")),
+        "turnover_delta": float(_metric_value(apply_summary, "turnover") - _metric_value(off_summary, "turnover")),
+        "fees_total_delta": float(_metric_value(apply_summary, "fees_total") - _metric_value(off_summary, "fees_total")),
         "slippage_cost_abs_delta": float(
-            (apply_summary.get("slippage_cost_abs") or 0.0) - (off_summary.get("slippage_cost_abs") or 0.0)
+            _metric_value(apply_summary, "slippage_cost_abs") - _metric_value(off_summary, "slippage_cost_abs")
         ),
         "avg_invested_ratio_delta": float(
-            (apply_summary.get("avg_invested_ratio") or 0.0) - (off_summary.get("avg_invested_ratio") or 0.0)
+            _metric_value(apply_summary, "avg_invested_ratio") - _metric_value(off_summary, "avg_invested_ratio")
         ),
         "avg_sum_target_position_delta": float(
-            (apply_summary.get("avg_sum_target_position") or 0.0)
-            - (off_summary.get("avg_sum_target_position") or 0.0)
+            _metric_value(apply_summary, "avg_sum_target_position")
+            - _metric_value(off_summary, "avg_sum_target_position")
         ),
     }
 
@@ -508,19 +517,19 @@ def build_full_research_summary(
     started_at: str,
     window_start: str,
     window_end: str,
-    inputs_payload: dict[str, Any],
-    artifacts: dict[str, Any],
-    execution_profile: dict[str, Any],
-    acceptance_focus: dict[str, Any],
-    off_summary: dict[str, Any],
-    apply_summary: dict[str, Any],
-    execution_diagnostics: dict[str, Any],
-    progress: dict[str, Any],
-    usage_contract: dict[str, Any],
+    inputs_payload: JsonDict,
+    artifacts: JsonDict,
+    execution_profile: JsonDict,
+    acceptance_focus: JsonDict,
+    off_summary: JsonDict,
+    apply_summary: JsonDict,
+    execution_diagnostics: JsonDict,
+    progress: JsonDict,
+    usage_contract: JsonDict,
     compare_required: bool,
-    order_sensitivity: dict[str, Any],
-) -> dict[str, Any]:
-    results = {
+    order_sensitivity: JsonDict,
+) -> JsonDict:
+    results: JsonDict = {
         "execution_profile": dict(execution_profile),
         "acceptance_focus": dict(acceptance_focus),
         "off": dict(off_summary),

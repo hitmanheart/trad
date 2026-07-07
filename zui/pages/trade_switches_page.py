@@ -101,35 +101,6 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
 
     rows: list[SwitchRow] = []
 
-    # 交易融合/Team Gate（影响 default/team 的信号融合口径；不等于最终仓位/最终预算）
-    rows.append(
-        SwitchRow(
-            switch_id="trading_plan_generation.market_env_weight_policy_min_samples",
-            current_value=str(_v("trading_plan_generation.market_env_weight_policy_min_samples", 5)),
-            configured=_has_key(raw_cfg, "trading_plan_generation.market_env_weight_policy_min_samples"),
-            effect="policy 需要至少多少样本才允许 apply（样本不足时 multiplier=1.0）",
-            notes="这是固定阈值，不是日常人工开关；数值越大越稳健但更难触发，过小可能受噪声影响。",
-        )
-    )
-    rows.append(
-        SwitchRow(
-            switch_id="trading_plan_generation.market_env_weight_policy_clip",
-            current_value=str(_v("trading_plan_generation.market_env_weight_policy_clip", 0.25)),
-            configured=_has_key(raw_cfg, "trading_plan_generation.market_env_weight_policy_clip"),
-            effect="apply 时 multiplier 偏离 1.0 的最大幅度（例如 0.25 => 0.75~1.25）",
-            notes="这是固定阈值，不是日常人工开关；用于防极端权重导致过拟合/爆仓式倾斜。",
-        )
-    )
-    rows.append(
-        SwitchRow(
-            switch_id="trading_plan_generation.market_env_weight_policy_max_window_end_lag_days",
-            current_value=str(_v("trading_plan_generation.market_env_weight_policy_max_window_end_lag_days", 21)),
-            configured=_has_key(raw_cfg, "trading_plan_generation.market_env_weight_policy_max_window_end_lag_days"),
-            effect="policy 最新 window_end 距离今天太久则不允许 apply（只做 no-op）",
-            notes="这是固定阈值，不是日常人工开关；用于避免「旧环境-权重关系」被误用于新行情。",
-        )
-    )
-
     # 数据门禁（直接影响 plan 是否 fail-fast / 是否输出误导性计划）
     rows.append(
         SwitchRow(
@@ -347,7 +318,7 @@ def _build_runtime_fact_rows(
                 "状态": _humanize_runtime_status(policy.get("status")),
                 "关键日期/窗口": str(policy.get("window_end_latest") or policy.get("window_end") or "-"),
                 "生成时间": str(policy.get("generated_at") or "-"),
-                "人话说明": "市场环境对各 Trader 融合权重的建议来源；过旧或样本不足时应自动 no-op。",
+                "人话说明": "历史/研究证据；当前正式默认与长窗研究都不再用它改 Team Gate 权重。",
                 "SSOT": "runtime_data/market_env_trader_weight_policy_last.json",
             }
         )
@@ -358,7 +329,7 @@ def _build_runtime_fact_rows(
                 "状态": "未生成",
                 "关键日期/窗口": "-",
                 "生成时间": "-",
-                "人话说明": "未找到 policy_last，说明该辅助证据当前不可用或尚未生成。",
+                "人话说明": "未找到 policy_last；该产物已从正式默认刷新和长窗研究子链退役。",
                 "SSOT": "runtime_data/market_env_trader_weight_policy_last.json",
             }
         )
@@ -487,7 +458,7 @@ def _build_default_plan_readable_snapshot(
                 "项目": "MarketEnv 是否改权重",
                 "当前事实": f"{_humanize_market_env_mode(mode)}；{_humanize_runtime_status(status)}",
                 "人话说明": (
-                    "MarketEnv 权重策略只有在正式应用且门禁通过时才会改权重；"
+                    "MarketEnv 权重策略当前正式默认 no-op；"
                     f"原始字段：mode={mode or '-'}，status={status or '-'}；本次原因：{reason}。"
                 ),
             }
@@ -548,8 +519,8 @@ class TradeSwitchesPage(ZBasePage):
     def render_content(self) -> None:
         st.info("这是只读页面：展示真实 SSOT 配置与运行落盘事实，避免靠人记开关；这里只展示当前固定策略状态，不是人工日常切换入口。")
         st.info(
-            "当前固定路线：MarketEnv 权重策略走受门禁 apply、`enable_local_market_data_preflight=True`；"
-            "其余阈值项是固定配置，不是给人每天开/关的操作项。`off/shadow/apply` 仅保留给离线回放/测试对照。"
+            "当前固定路线：Team Gate 权重按 fair25d/offline_eval，MarketEnv 权重策略默认 no-op；"
+            "`enable_local_market_data_preflight=True` 仍是生产固定护栏。"
         )
 
         raw_cfg = _get_raw_config()

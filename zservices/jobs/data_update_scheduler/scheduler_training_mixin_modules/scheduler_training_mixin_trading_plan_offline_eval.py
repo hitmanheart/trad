@@ -630,43 +630,15 @@ def _execute_trading_plan_offline_eval(
                 "error": str(exc),
             }
 
-        # PositionSizing 后验（facts-only）：把 offline_eval_history 汇总成"各 trader_type 的超额收益/胜率后验"，
-        # 供 position_sizing(bayes_kelly) 做仓位缩放（默认保守以缩仓为主；证据极强时允许小幅加仓，且仍受 cap 约束）。
-        # 证据不足/过期必须 fail-closed。
-        try:
-            from zservices.trading.position_sizing_posterior_service import (
-                OUT_LAST as PS_POST_LAST,
-                PositionSizingPosteriorInputs,
-                generate_position_sizing_posterior_report,
-            )
-
-            rep = generate_position_sizing_posterior_report(
-                inputs=PositionSizingPosteriorInputs(
-                    max_windows=52,
-                    retention_days=400,
-                    # fix-RL-1：与校准层/标签分桶一致，默认覆盖 5/20/60 交易日，
-                    # 便于 PositionSizer 在不同"持有周期"口径下做证据选择与解释。
-                    horizons_days=[5, 20, 60],
-                ),
-                write=True,
-            )
-            diag = _dict_or_empty(rep.get("diagnostics"))
-            gov = _dict_or_empty(rep.get("governed"))
-            gov_diagnostics = _dict_or_empty(gov.get("diagnostics"))
-            task.metadata["position_sizing_posterior"] = {
-                "generated": True,
-                "output_path": str(PS_POST_LAST).replace("\\", "/"),
-                "status": str(diag.get("status") or ""),
-                "reason": str(diag.get("reason") or ""),
-                "window_end_latest": gov.get("window_end_latest"),
-                "n_windows": int(gov_diagnostics.get("n_windows") or 0),
-                "ready_for_governed_enforce": bool(diag.get("ready_for_governed_enforce")),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
-            task.metadata["position_sizing_posterior"] = {
-                "generated": False,
-                "error": str(exc),
-            }
+        task.metadata["position_sizing_posterior"] = {
+            "generated": False,
+            "status": "skipped",
+            "reason": "bayes_kelly_default_maintenance_retired",
+            "explicit_refresh_entrypoints": [
+                "tools/refresh_bayes_evidence_closure.py",
+                "tools/update_position_sizing_posterior_once.py",
+            ],
+        }
 
         # Paper 自动进化（周频，scheduled-only）：基于 tuning 证据自动落地到 runtime_data/paper_active/。
         # 注意：UI/CLI 触发的补跑不应自动 apply（避免误操作导致频繁抖动/不可归因）。
@@ -777,28 +749,12 @@ def _execute_trading_plan_offline_eval(
                 "error": str(exc),
             }
 
-        # MarketEnv->Trader 权重影响校准策略（monitoring-only, facts-only）：
-        # - 基于 offline_eval_history × MarketEnv evidence 的证据闭环产出 SSOT；
-        # - 当前阶段不改写生产权重，仅用于审计/后续 governed artifacts；
-        # - 不依赖 enabled 开关：证据不足时策略自然退化为 multiplier=1.0。
-        try:
-            from zservices.trading.market_env_trader_weight_calibration_service import (
-                OUT_LAST as POLICY_LAST,
-                generate_market_env_trader_weight_policy_report,
-            )
-
-            pol = generate_market_env_trader_weight_policy_report(write=True)
-            task.metadata["market_env_trader_weight_policy"] = {
-                "generated": True,
-                "output_path": str(POLICY_LAST).replace("\\", "/"),
-                "status": str(pol.get("status") or ""),
-                "window_end_latest": pol.get("window_end_latest"),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
-            task.metadata["market_env_trader_weight_policy"] = {
-                "generated": False,
-                "error": str(exc),
-            }
+        task.metadata["market_env_trader_weight_policy"] = {
+            "generated": False,
+            "status": "skipped",
+            "reason": "market_env_trader_policy_default_refresh_retired",
+            "explicit_refresh_entrypoints": [],
+        }
 
         # 周度证据进度（facts-only）：用于 Web 展示"距离 min_weeks 还差多少周"
         # 不阻塞生产链路。

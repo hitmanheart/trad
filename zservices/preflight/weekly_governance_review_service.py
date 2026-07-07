@@ -3,10 +3,10 @@
 文件名: weekly_governance_review_service.py
 主要功能/职责:
 - 生成"周评审一键治理产物"SSOT（facts-only）：
-  - MarketEnv->Trader 权重影响校准策略（生产链 guarded apply 输入，证据不足自动 no-op）
+  - MarketEnv->Trader 权重影响校准策略（默认刷新已退役；显式研究入口保留）
   - Walk-forward 治理统计（基于 trading_plan_offline_eval_history）
   - TradingPolicy tuning（facts-only 网格扫描；不自动写入生产配置）
-  - PositionSizing Bayes/Kelly 周度自动复评（统一 compare 契约 + policy SSOT + UI 通知事实）
+  - PositionSizing Bayes/Kelly 周度自动复评（默认已退役；显式研究入口保留）
 
 重要约束:
 - 本服务不修改生产交易语义：不改写 config/system/*.json，不直接改写生产权重，仅产出事实与建议。
@@ -688,78 +688,11 @@ def generate_weekly_governance_review_report(
         "facts_only": True,
     }
 
-    # 1) MarketEnv->Trader 权重影响校准策略（formal guarded-apply input）
-    try:
-        from zservices.trading.market_env_trader_weight_calibration_service import (
-            OUT_LAST as POLICY_LAST,
-            generate_market_env_trader_weight_policy_report,
-        )
-
-        pol = generate_market_env_trader_weight_policy_report(write=True)
-        results["market_env_trader_weight_policy"] = {
-            "status": str(pol.get("status") or ""),
-            "window_end_latest": pol.get("window_end_latest"),
-        }
-        artifacts["market_env_trader_weight_policy_last"] = str(POLICY_LAST).replace(
-            "\\", "/"
-        )
-
-        try:
-            # Re-read the policy SSOT (local only).
-            p_obj = json.loads(Path(str(POLICY_LAST)).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            p_obj = None
-
-        try:
-            policy = _safe_dict(p_obj.get("policy")) if isinstance(p_obj, dict) else {}
-            if (
-                isinstance(p_obj, dict)
-                and str(p_obj.get("status") or "").lower() == "ok"
-                and policy
-            ):
-                latest_ev = _safe_dict(p_obj.get("market_env_latest"))
-                env = str(latest_ev.get("environment") or "").strip() or "unknown"
-                by_env = _safe_dict(policy.get("by_environment"))
-                bucket = _safe_dict(by_env.get(env))
-                mult = _safe_dict(bucket.get("multipliers"))
-                traders = _safe_dict(bucket.get("traders"))
-                if mult:
-                    # Candidate if at least one multiplier differs from 1.0 materially and has evidence.
-                    eff = []
-                    for tr, m in mult.items():
-                        try:
-                            mv = _json_float_or_raise(m, 1.0)
-                        except (TypeError, ValueError, OverflowError):
-                            continue
-                        try:
-                            sc = _json_int_or_raise(_safe_dict(traders.get(tr)).get("sample_count"), 0)
-                        except (TypeError, ValueError, OverflowError):
-                            sc = 0
-                        if abs(mv - 1.0) >= 0.05 and sc >= 5:
-                            eff.append(str(tr))
-                    if eff:
-                        item = {
-                            "id": "market_env_weight_policy_guarded_apply_monitor",
-                            "status": "active_under_guarded_apply",
-                            "environment": env,
-                            "effective_traders": eff[:10],
-                            "evidence": {
-                                "policy_last": str(POLICY_LAST).replace("\\", "/"),
-                                "policy_window_end_latest": p_obj.get("window_end_latest"),
-                                "policy_generated_at": p_obj.get("generated_at"),
-                            },
-                            "facts_only": True,
-                            "note": "Formal production is already guarded apply. This monitor only records material multipliers; per-trader plans remain unchanged.",
-                        }
-                        action_items.append(item)
-        except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
-            # Never fail governance report due to reminder logic.
-            action_items.append(
-                {"id": "market_env_weight_policy_guarded_apply_monitor", "status": "error", "error": str(exc), "facts_only": True}
-            )
-    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
-        out["status"] = "partial_error"
-        results["market_env_trader_weight_policy"] = {"status": "error", "error": str(exc)}
+    results["market_env_trader_weight_policy"] = {
+        "status": "skipped",
+        "reason": "market_env_trader_policy_default_refresh_retired",
+        "facts_only": True,
+    }
 
     # 2) MarketEnv 验证闭环摘要（facts-only）
     try:
@@ -930,81 +863,37 @@ def generate_weekly_governance_review_report(
             "facts_only": True,
         }
 
-    # 6) PositionSizing 模式对照摘要（fix-RL-1 Phase 1.5/2 的证据链；facts-only）
-    #    Source-of-truth: runtime_data/position_sizing_mode_offline_compare_batch_last.json
-    try:
-        batch_last = RUNTIME_DIR / "position_sizing_mode_offline_compare_batch_last.json"
-        artifacts["position_sizing_mode_offline_compare_batch_last"] = str(batch_last).replace("\\", "/")
-        refresh_summary = _refresh_position_sizing_mode_compare_for_weekly_review(current_window_end=window_end) if window_end else {
-            "status": "skipped",
-            "reason": "missing_window_end_for_weekly_compare",
+    batch_last = RUNTIME_DIR / "position_sizing_mode_offline_compare_batch_last.json"
+    artifacts["position_sizing_mode_offline_compare_batch_last"] = str(batch_last).replace("\\", "/")
+    results["position_sizing_mode_compare_refresh"] = {
+        "status": "skipped",
+        "reason": "bayes_kelly_default_maintenance_retired",
+        "facts_only": True,
+    }
+    results["position_sizing_mode_offline_compare_batch"] = {
+        "status": "skipped",
+        "reason": "bayes_kelly_default_maintenance_retired",
+        "facts_only": True,
+        "usage_contract": {
+            "result_usage_scope": "explicit_research_only",
             "facts_only": True,
-        }
-        results["position_sizing_mode_compare_refresh"] = dict(refresh_summary)
-        b = _try_read_json(batch_last)
-        if isinstance(b, dict):
-            results["position_sizing_mode_offline_compare_batch"] = _summarize_position_sizing_mode_compare_batch(batch=b)
-        else:
-            results["position_sizing_mode_offline_compare_batch"] = {
-                "status": "missing",
-                "reason": "batch_last_missing_or_invalid_json",
-                "facts_only": True,
-            }
-    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
-        out["status"] = "partial_error"
-        results["position_sizing_mode_offline_compare_batch"] = {
-            "status": "error",
-            "error": str(exc),
+        },
+    }
+    results["position_sizing_mode_policy"] = {
+        "status": "skipped",
+        "reason": "bayes_kelly_default_maintenance_retired",
+        "usage_contract": {
+            "result_usage_scope": "explicit_auto_bayes_research_only",
+            "current_promote_guidance": "not_general_current_promote_evidence",
             "facts_only": True,
-        }
-
-    # 6.1) PositionSizing 模式自动选择策略（fix-RL-1 建议2；facts-only）
-    #      Source-of-truth: compare_batch_last + objective(gate) -> policy SSOT。
-    try:
-        from zservices.trading.position_sizing_mode_policy_service import (
-            OUT_LAST as PS_POLICY_LAST,
-            generate_position_sizing_mode_policy_report,
-        )
-
-        previous_policy = _try_read_json(PS_POLICY_LAST)
-        pol = generate_position_sizing_mode_policy_report(
-            compare_batch_last_path=str(batch_last).replace("\\", "/"),
-            write=True,
-            context={"source": "weekly_governance_review"},
-        )
-        decision = _safe_dict(pol.get("decision"))
-        usage_contract = _safe_dict(pol.get("usage_contract"))
-        if not usage_contract:
-            usage_contract = {
-                "result_usage_scope": "position_sizing_mode_auto_policy_only",
-                "current_promote_guidance": "not_general_current_promote_evidence",
-                "facts_only": True,
-            }
-        policy_summary = {
-            "status": str(pol.get("status") or ""),
-            "mode_selected": decision.get("mode_selected"),
-            "reason": decision.get("reason_human"),
-            "reason_metrics": decision.get("reason_metrics"),
-            "usage_contract": usage_contract,
-            "facts_only": True,
-        }
-        results["position_sizing_mode_policy"] = policy_summary
-        artifacts["position_sizing_mode_policy_last"] = str(PS_POLICY_LAST).replace("\\", "/")
-        auto_review = _build_position_sizing_auto_review_summary(
-            refresh_summary=_safe_dict(results.get("position_sizing_mode_compare_refresh")),
-            policy_summary=policy_summary,
-            previous_policy=previous_policy,
-        )
-        results["position_sizing_auto_review"] = auto_review
-        if window_end:
-            results["position_sizing_auto_review_alert"] = _emit_position_sizing_auto_review_alert(
-                window_end=window_end,
-                auto_review=auto_review,
-            )
-    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
-        out["status"] = "partial_error"
-        results["position_sizing_mode_policy"] = {"status": "error", "error": str(exc), "facts_only": True}
-        results["position_sizing_auto_review"] = {"status": "error", "error": str(exc), "facts_only": True}
+        },
+        "facts_only": True,
+    }
+    results["position_sizing_auto_review"] = {
+        "status": "skipped",
+        "reason": "bayes_kelly_default_maintenance_retired",
+        "facts_only": True,
+    }
 
     # 6.2) ExitPolicy 离线对照 batch 摘要（fix-RL-1 Phase 1 验收证据；facts-only）
     #      Source-of-truth: runtime_data/exit_policy_offline_compare_batch_last.json
@@ -1024,17 +913,11 @@ def generate_weekly_governance_review_report(
         out["status"] = "partial_error"
         results["exit_policy_offline_compare_batch"] = {"status": "error", "error": str(exc), "facts_only": True}
 
-    # 7) Trader 风格快照（fix-RL-1 Phase 2 证据链；facts-only）
-    #    Source-of-truth: runtime_data/trading_plan_offline_eval_last.json（由 offline_eval 生成）
-    try:
-        off_last = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
-        obj = _try_read_json(off_last)
-        results["trader_style_snapshot"] = (
-            _summarize_trader_style_from_offline_eval_last(offline_eval_last=obj) if isinstance(obj, dict) else {"status": "missing", "reason": "offline_eval_last_missing", "facts_only": True}
-        )
-    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as exc:
-        out["status"] = "partial_error"
-        results["trader_style_snapshot"] = {"status": "error", "error": str(exc), "facts_only": True}
+    results["trader_style_snapshot"] = {
+        "status": "skipped",
+        "reason": "retired_human_readboard_only",
+        "facts_only": True,
+    }
 
     # Stable top-level window_end for indexing/history file name.
     out["window_end"] = window_end or ""

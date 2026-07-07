@@ -1,10 +1,11 @@
 # 文件路径：docs/howto/bayes_evidence_maintenance.md
 # 文件名：bayes_evidence_maintenance.md
-# 文件职责：Bayes 仓位证据维护最小闭环说明书，统一正式入口、产物与验收口径。
+# 文件职责：Bayes 仓位证据维护说明书，统一显式研究入口、产物与验收口径。
 ## 1. 当前正式语义
 - Bayes/Kelly 是中游证据治理层，负责可信度、调仓证据与仓位缩放。
 - Bayes/Kelly 不替代上游选股，不替代 RL 在 trader 内的局部动作决策，也不是第二套 trader 主脑。
-- 正式维护入口：`tools/refresh_bayes_evidence_closure.py`
+- 当前默认状态：Bayes/Kelly 自动维护已退役；`scheduled trading_plan_offline_eval`、`backfill_weekly_offline_eval_history.py --refresh-derived` 和 `replay_weekly_offline_eval_history.py --refresh-derived` 不再自动刷新 `position_sizing_posterior_last.json`。
+- 显式研究入口：`tools/refresh_bayes_evidence_closure.py`、`tools/update_position_sizing_posterior_once.py` 以及仓位模式 compare 工具仍可用于人工授权的研究/对照，不得被误读成正式默认仓位链路。
 - 正式闭环产物：
   - `runtime_data/weekly_evidence_progress_last.json`
   - `runtime_data/score_return_calibration_last.json`
@@ -13,7 +14,7 @@
 - 当前正式默认边界：
   - 当前正式默认 `PositionSizing` 仍以 `config/config.json::trading_plan_generation.position_sizing.mode_requested=market_regime_position_overlay_v1` 为准；
   - `position_sizing_mode_policy_last.json` 主要服务治理读板、周评审与显式 `mode_requested=auto` 请求，不应误读成"今天正式默认已经切到 auto/Bayes"。
-- 业务收益：让仓位在有证据时可为 `auto/Bayes` 提供可审计放行依据，证据不足时能明确降级原因，避免长期误退回 `kelly_cap_only` 或把噪声放大成真钱仓位。
+- 业务收益：保留 `auto/Bayes` 的可审计研究证据，同时避免默认周链继续维护一条当前正式默认不用的仓位缩放证据链，减少噪声和误读。
 ## 2. 固定验收口径
 - 看 `runtime_data/score_return_calibration_last.json`
   - `diagnostics.ready_for_governed_enforce == true`
@@ -55,10 +56,10 @@
   - 不能直接拿来声称"生产证据已成熟"。
 - **人话结论**
   - 以后想补正式 Bayes 证据，优先用 `replay_weekly`，不要拿 `backfill` 冒充正式成熟度。
-## 6. 正式推荐入口（一键闭环）
+## 6. 显式研究入口（一键闭环）
 - **推荐容器**
   - 长跑统一用：`scheduler_iofast`
-- **正式命令**
+- **研究命令**
   - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/refresh_bayes_evidence_closure.py --start-day <YYYY-MM-DD> --end-day <YYYY-MM-DD> --plan-root reports/trader_plans"`
 - **这条命令实际会做 5 件事**
   - 用 `replay_weekly_offline_eval_history` 补 governed-safe 周度 history
@@ -79,18 +80,18 @@
   - 该门槛用于避免"收益只多一点点，但回撤先变差"的假晋级，减少真钱仓位被噪声放大的风险。
 - **固定一致性检查**
   - `weekly_governance_review` 和 `refresh_bayes_evidence_closure` 产出的 `position_sizing_mode_policy_last.json`，在同一份 compare 证据下必须给出同一结论。
-## 6.2 现在自动复评怎么跑
+## 6.2 当前自动复评状态
 - **频率**
-  - 每周一次，挂在 `weekly_governance_review`
+  - 默认自动复评已退役；周治理不再把 Bayes/Kelly 证据维护当成默认必跑链路。
 - **默认 compare 窗口**
-  - `runtime_data/window_ends_position_sizing_52.txt`
+  - 默认周治理不再维护 compare 窗口；显式研究时仍可使用 `runtime_data/window_ends_position_sizing_52.txt`
 - **窗口维护方式**
-  - 周评审会把最新 `window_end` 滚入该文件，再按 `resume` 口径重跑 compare
+  - 显式研究入口按工具参数维护；周评审不再自动滚入最新 `window_end`
 - **人话**
-  - 以后不用再靠人记得"这周要不要再测一次 Bayes/Kelly"；系统会自己复评，看它有没有资格晋级。
+  - 现在默认不再为 Bayes/Kelly 自动消耗周度维护成本；只有明确要重新研究 `auto/Bayes` 是否值得恢复时，才显式运行本节研究入口。
 - **UI 通知**
-  - 复评完成后会写入统一告警事实（Alert SSOT）
-  - 你可以在"告警中心"或"交易计划页的仓位原因解释"里看到结果
+  - 默认周治理不再发送 Bayes/Kelly 自动复评告警
+  - 显式研究若需要 UI 通知，必须单独设计并通过契约确认
 ## 7. 什么时候该跑这条闭环
 - **场景 1：Bayes 经常降级**
   - 看到 `missing_score_return_calibration`

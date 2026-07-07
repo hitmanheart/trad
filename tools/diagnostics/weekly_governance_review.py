@@ -6,10 +6,10 @@
 - "周评审"一键产物：把本周需要的 governance 证据产物一次性生成并落盘（facts-only）。
 
 本脚本会做（均为 monitoring-only，不自动修改生产语义/生产配置）：
-- MarketEnv->Trader 校准策略（monitoring-only SSOT）
+- MarketEnv->Trader 校准策略默认刷新已退役；显式研究入口保留
 - Walk-forward 治理汇总（基于 offline_eval_history 的事实统计）
 - TradingPolicy tuning（facts-only 网格扫描，输出 best candidate；不自动写入 production config）
-- PositionSizing Bayes/Kelly 周度自动复评（统一 52 窗口 compare + policy SSOT + UI 通知事实）
+- PositionSizing Bayes/Kelly 周度自动复评默认已退役；显式研究入口保留
 - 生成"周评审一键治理回执"SSOT：runtime_data/weekly_governance_review_last.json（+ history；facts-only）
 
 运行位置：
@@ -94,12 +94,11 @@ def main() -> int:
         return 0
 
     if not args.skip_market_env:
-        from zservices.trading.market_env_trader_weight_calibration_service import (
-            generate_market_env_trader_weight_policy_report,
-        )
-
-        me = generate_market_env_trader_weight_policy_report(write=True)
-        out["results"]["market_env_trader_weight_policy"] = _short(me)
+        out["results"]["market_env_trader_weight_policy"] = {
+            "status": "skipped",
+            "reason": "market_env_trader_policy_default_refresh_retired",
+            "facts_only": True,
+        }
 
     if not args.skip_walk_forward:
         from tools.diagnostics.walk_forward_governance_report import (

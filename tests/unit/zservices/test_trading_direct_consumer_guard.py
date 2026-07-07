@@ -15,8 +15,6 @@ def test_trading_direct_service_consumers_stay_explicitly_allowlisted() -> None:
     root = Path(__file__).resolve().parents[3]
     allowed_direct_imports = {
         ("tools/audit_trading_plan_exposure.py", "zservices.trading.trading_policy_service"),
-        ("tools/backfill_weekly_offline_eval_history.py", "zservices.trading.market_env_trader_weight_calibration_service"),
-        ("tools/backfill_weekly_offline_eval_history.py", "zservices.trading.position_sizing_posterior_service"),
         ("tools/backfill_weekly_offline_eval_history.py", "zservices.trading.promotion_evidence_service"),
         ("tools/backfill_weekly_offline_eval_history.py", "zservices.trading.score_return_calibration_service"),
         ("tools/backfill_weekly_offline_eval_history.py", "zservices.trading.trading_plan_offline_evaluation_service"),
@@ -29,13 +27,10 @@ def test_trading_direct_service_consumers_stay_explicitly_allowlisted() -> None:
         ("tools/diagnostics/build_selection_score_saturation_diagnostics.py", "zservices.trading.trading_plan_generation_service"),
         ("tools/diagnostics/compare_raw_vs_formal_plan_smoke.py", "zservices.trading.trading_plan_offline_evaluation_service"),
         ("tools/diagnostics/walk_forward_governance_report.py", "zservices.trading.trading_plan_generation_service"),
-        ("tools/diagnostics/weekly_governance_review.py", "zservices.trading.market_env_trader_weight_calibration_service"),
         ("tools/diagnostics/weekly_governance_review.py", "zservices.trading.trading_plan_offline_evaluation_service"),
         ("tools/refresh_bayes_evidence_closure.py", "zservices.trading.position_sizing_mode_policy_service"),
         ("tools/refresh_bayes_evidence_closure.py", "zservices.trading.position_sizing_posterior_service"),
         ("tools/refresh_bayes_evidence_closure.py", "zservices.trading.score_return_calibration_service"),
-        ("tools/replay_weekly_offline_eval_history.py", "zservices.trading.market_env_trader_weight_calibration_service"),
-        ("tools/replay_weekly_offline_eval_history.py", "zservices.trading.position_sizing_posterior_service"),
         ("tools/replay_weekly_offline_eval_history.py", "zservices.trading.promotion_evidence_service"),
         ("tools/replay_weekly_offline_eval_history.py", "zservices.trading.score_return_calibration_service"),
         ("tools/replay_weekly_offline_eval_history.py", "zservices.trading.trading_plan_offline_evaluation_service"),
@@ -59,7 +54,7 @@ def test_trading_direct_service_consumers_stay_explicitly_allowlisted() -> None:
     }
     allowed_direct_import_reasons = {
         "tools/audit_trading_plan_exposure.py": "只读交易策略暴露诊断，暂不扩大 policy canonical 面。",
-        "tools/backfill_weekly_offline_eval_history.py": "周度离线评估回填编排，横跨校准、posterior 与 promotion 证据，需单独领域复核。",
+        "tools/backfill_weekly_offline_eval_history.py": "周度离线评估回填编排，横跨校准与 promotion 证据，需单独领域复核。",
         "tools/calibrate_score_return_once.py": "单次校准 CLI，属于 score-return 校准边界，暂不纳入 replay/readout 收口。",
         "tools/checks/check_position_sizing_auto_once.py": "仓位 sizing 自动检查相邻入口，触碰正式计划生成配置，暂停强迁。",
         "tools/diagnostics/analyze_raw_vs_formal_research.py": "raw-vs-formal 研究诊断，直接消费离线评估只读报告口径。",
@@ -71,7 +66,7 @@ def test_trading_direct_service_consumers_stay_explicitly_allowlisted() -> None:
         "tools/diagnostics/walk_forward_governance_report.py": "walk-forward 治理诊断，依赖交易计划生成 SSOT 配置构造。",
         "tools/diagnostics/weekly_governance_review.py": "周治理聚合，横跨校准与离线评估产物，不能按单一 readout 强迁。",
         "tools/refresh_bayes_evidence_closure.py": "Bayes evidence closure，触碰 posterior、score-return 与 sizing policy 证据链。",
-        "tools/replay_weekly_offline_eval_history.py": "周度离线评估重放编排，横跨校准、posterior 与 promotion 证据。",
+        "tools/replay_weekly_offline_eval_history.py": "周度离线评估重放编排，横跨校准与 promotion 证据。",
         "tools/replay_weekly_stock_selection_history.py": "Team Gate 长窗 compare 重放入口，涉及 Team Gate research compare。",
         "tools/rl_evaluation_p1_facts.py": "RL evaluation facts 读取离线评估事实，未定义独立 facts canonical 前保留。",
         "tools/rl_training_schedule_audit_helpers.py": "训练计划一致性刷新相邻链路；backfill 已收口，plan generation/offline eval 暂停。",

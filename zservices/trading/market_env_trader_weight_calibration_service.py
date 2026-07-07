@@ -85,6 +85,21 @@ def _safe_dict(v: object) -> JsonDict:
     return _json_dict(v) if isinstance(v, dict) else {}
 
 
+def _resolve_default_horizons() -> list[int]:
+    try:
+        from zservices.trading.trading_plan_generation_service import (
+            try_build_trading_plan_generation_config_from_ssot,
+        )
+
+        cfg = try_build_trading_plan_generation_config_from_ssot()
+        preferred = int(getattr(cfg, "offline_eval_horizon", 25) or 25)
+        if preferred > 0:
+            return [preferred]
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+        pass
+    return [25]
+
+
 @dataclass(frozen=True)
 class TraderEnvStats:
     sample_count: int
@@ -120,8 +135,18 @@ def generate_market_env_trader_weight_policy_report(
     - runtime_data/market_env_trader_weight_policy_history/{window_end}_{runid}_market_env_trader_weight_policy.json
     """
     tt = trader_types or ["stable", "trend", "opportunistic", "explorer"]
-    hz = horizons or [5, 20, 60]
-    horizon_weights: dict[int, float] = {60: 0.5, 20: 0.3, 5: 0.2}
+    hz_raw = horizons or _resolve_default_horizons()
+    hz: list[int] = []
+    for item in hz_raw:
+        try:
+            value = int(item)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if value > 0:
+            hz.append(value)
+    if not hz:
+        hz = [25]
+    horizon_weights: dict[int, float] = {int(h): 1.0 for h in hz}
 
     hist_dir = Path(offline_eval_history_dir)
     files = _list_history_files(hist_dir)
@@ -137,6 +162,7 @@ def generate_market_env_trader_weight_policy_report(
             "file_count": int(len(files)),
             "trader_types": list(tt),
             "horizons": list(hz),
+            "horizon_mode": "fair_window_preferred_only" if horizons is None else "explicit_request",
         },
         "quality": {
             "status": "no_data",

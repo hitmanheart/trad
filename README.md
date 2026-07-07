@@ -149,9 +149,9 @@
   - 组合层证据（facts-only，便于"为什么敢加仓/为什么要收缩仓位"）
     - Score->Return 校准（把分数对齐到扣费后期望收益 + 不确定性）：`runtime_data/score_return_calibration_last.json`
       - Horizon 成熟口径：Bayes/Kelly 只消费已经走完、样本达标、未过期的历史 horizon；`60d` 未成熟不得硬阻断 `5d/20d` 的 shadow/paper 验证，禁止偷看未来。
-    - PositionSizing 后验（把各 trader_type 的"超额收益/胜率"汇总成后验，供 bayes_kelly 缩放用）：`runtime_data/position_sizing_posterior_last.json`
+    - PositionSizing 后验（把各 trader_type 的"超额收益/胜率"汇总成后验，供显式研究态 bayes_kelly 缩放用）：`runtime_data/position_sizing_posterior_last.json`
       - 验收（看哪些字段）：`diagnostics.ready_for_governed_enforce=true` + `governed.window_start/window_end_latest`（人话：用了多久数据）
-    - Bayes / PositionSizing 证据维护命令、容器选择、governed-safe replay 和验收顺序统一看 `docs/howto/bayes_evidence_maintenance.md`；README 不再维护一次性生成命令。
+    - Bayes / PositionSizing 默认自动维护已退役；需要重新研究 `auto/Bayes` 时，显式维护命令、容器选择、governed-safe replay 和验收顺序统一看 `docs/howto/bayes_evidence_maintenance.md`；README 不再维护一次性生成命令。
   - 门禁对照（facts-only）：`zservices/trading/trade_gate_offline_compare_service.py`
   - 选股正式主链（facts-only）
     - 当前正式主线：`18m LGBM ranker`
@@ -284,36 +284,38 @@
     - TradingPolicy 多窗口证据（facts-only；用于验证"不是只碰巧一周赚钱"）
       - 批量汇总：`runtime_data/trading_policy_tuning_batch_last.json`（+ history）
       - 批量入口：`python tools/submit_trading_policy_tuning_batch_request.py --window-ends-file runtime_data/window_ends_position_sizing_last12.txt`
-  - MarketEnv->Trader 权重影响策略（正式 guarded apply，证据不足自动 no-op）
+  - MarketEnv->Trader 权重影响策略（默认正式刷新/生效已退役；显式研究入口保留）
     - `runtime_data/market_env_trader_weight_policy_last.json`（+ history）
+    - 默认不再刷新、也不再影响 Team Gate/trader 资金或机会分配；历史 last/history 只作为只读追溯或显式研究输入。
+    - 显式研究证据窗口：跟随 `trading_plan_generation.offline_eval_horizon`，当前为 fair25d-only；旧 5/20/60 只允许显式研究入口请求。
   - 校准层（Score->Return）（facts-only；供 exit_policy/门禁/仓位策略消费）
     - `runtime_data/score_return_calibration_last.json`（+ history）
       - 官方闭环 howto：`docs/howto/bayes_evidence_maintenance.md`
       - 统一默认契约：`zservices/trading/position_sizing_mode_governance_contract.py`
         - 人话：Bayes/Kelly 的 compare 窗口、自动晋级门槛、周频复评节奏，现在都只认这一处默认值。
-      - 自动复评：
-        - `weekly_governance_review` 会按周自动重跑 `runtime_data/window_ends_position_sizing_52.txt` 这批窗口的 compare（`resume` 口径）
-        - 合格后自动更新 `runtime_data/position_sizing_mode_policy_last.json`
-        - 若 `config/config.json -> trading_plan_generation.position_sizing.mode_requested = auto`，后续正式计划会自动读这个 policy 生效
+      - Bayes/Kelly 自动复评：
+        - 默认已退役；`weekly_governance_review` 不再把 `position_sizing_posterior_last.json` 或 Bayes/Kelly 模式复评作为默认必跑链路
+        - 只有显式研究/人工授权时，才运行 Bayes evidence closure 或仓位模式 compare
+        - 若未来重新启用 `config/config.json -> trading_plan_generation.position_sizing.mode_requested = auto`，必须先重新跑出模式一致、门槛达标、未过期的 policy 证据
       - UI 通知：
-        - 周评审完成后会写一条 `Alert SSOT`
-        - 入口：告警中心 + 交易计划页"仓位原因解释"
-      - 常见卡点（人话）：如果 `samples_by_horizon.60 == 0` 且 `exit_day_in_future` 很高，说明 60 天需要"未来价格"，最近几周 window_end 无法计算。
+        - 默认周评审不再发送 Bayes/Kelly 自动复评告警
+        - 显式研究若需要 UI 通知，必须单独设计并通过契约确认
+      - 常见卡点（人话）：Bayes/Kelly 研究若显式使用 60d，最近几周 window_end 可能因为未来价格尚未发生而无法计算；这不能反推 fair25d Team Gate 证据无效。
       - 证据补样本必须走 governed-safe `replay_weekly` 纪律；具体命令与验收顺序统一看 `docs/howto/bayes_evidence_maintenance.md` 和 `tools/readme-tools.md`。
 - Team/default 交易团队权重门控（MarketEnv policy）
-  - 背景：生产链固定走受门禁的 apply，避免长期留下"要不要启用"的正式配置开关。
-    - 正式语义：读取 `market_env_trader_weight_policy_last.json` 后，只在样本量、新鲜度、clip 与行为门禁通过时影响 default/team 的信号融合权重。
-    - 失败保底：policy 缺失、过期、样本不足或行为门禁不通过时自动 no-op，不改权重，并写 diagnostics。
+  - 背景：MarketEnv policy 默认正式刷新/生效已退役，避免绕过 fair25d-only 主权重链。
+    - 正式语义：默认不读取 `market_env_trader_weight_policy_last.json` 来改变 default/team 信号融合权重；Team Gate/trader 机会分配以 fair25d offline_eval 权重为准。
+    - 显式研究：隔离 replay/compare 可显式传 `market_env_weight_policy_mode=apply|shadow` 评估影响；不得把研究结果冒充正式默认。
     - 不再提供 `off|shadow|apply` 正式配置开关。
     - `off/shadow/apply` 只保留给离线 replay/compare 的显式研究对照，不再进入 `config/config.json` 正式配置面。
   - UI（只读面板）：可在 Web UI 的"交易开关"页面查看当前状态与其影响（避免靠人记开关）。
-  - 配置（SSOT：`config/config.json`）
+  - 配置（研究/兼容参数；正式默认不生效）
     - `trading_plan_generation.market_env_weight_policy_path`（默认：`runtime_data/market_env_trader_weight_policy_last.json`）
     - `trading_plan_generation.market_env_weight_policy_min_samples`（默认：5）
     - `trading_plan_generation.market_env_weight_policy_clip`（默认：0.25，表示 multiplier 限制在 [0.75, 1.25]）
   - 回退方式
     - 自动回退：证据缺失/过期/质量不足时 no-op；若要人工回退业务方案，走项目 checkpoint/代码回滚，不再依赖隐藏 mode 开关。
-  - 周评审一键治理产物（facts-only, monitoring-only；不自动改生产配置/权重）
+  - 周评审一键治理产物（facts-only, monitoring-only；不自动改生产配置/权重；不再默认刷新 MarketEnv policy）
     - `runtime_data/weekly_governance_review_last.json`（+ history；聚合指向 walk_forward/policy_tuning/market_env_policy 等产物）
       - MarketEnv 验证闭环摘要（facts-only）：`results.market_env_validation`
       - 对应产物指针：`artifacts.market_env_validation_last`
@@ -423,7 +425,7 @@
   - `docs/archive/ai_role_evolution_history.md`
   - `docs/archive/config_path_governance_history_archive.md`
 - 技术实现与操作指南（以代码事实为准）：docs/（优先看 docs/architecture/*、docs/howto/*、docs/quality/*）
-  - MarketEnv->Trader 权重影响（证据闭环校准，正式 guarded apply）：`docs/rfc/0004-market-env-trader-weight-calibration.md`
+  - MarketEnv->Trader 权重影响（默认退役；显式研究保留）：`docs/rfc/0004-market-env-trader-weight-calibration.md`
   - 新增数据类型工作清单（防漏频控/漏日更/漏消费者）：`docs/howto/add_new_data_type_checklist.md`
 ## 7) 能力索引（按目录）
 - 调度与任务：`zservices/jobs/data_update_scheduler/`

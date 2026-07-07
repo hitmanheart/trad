@@ -24,27 +24,11 @@ def _refresh_derived_reports() -> None:
     """Refresh facts-only derived SSOTs after replay writes new history windows."""
 
     from zservices.preflight.readout.index_service import generate_weekly_evidence_progress_report
-    from zservices.trading.market_env_trader_weight_calibration_service import (
-        generate_market_env_trader_weight_policy_report,
-    )
-    from zservices.trading.position_sizing_posterior_service import (
-        PositionSizingPosteriorInputs,
-        generate_position_sizing_posterior_report,
-    )
     from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
     from zservices.trading.score_return_calibration_service import generate_score_return_calibration_report
 
     generate_weekly_evidence_progress_report(write=True)
-    generate_market_env_trader_weight_policy_report(write=True)
     generate_score_return_calibration_report(write=True)
-    generate_position_sizing_posterior_report(
-        inputs=PositionSizingPosteriorInputs(
-            max_windows=52,
-            retention_days=400,
-            horizons_days=[5, 20, 60],
-        ),
-        write=True,
-    )
     generate_promotion_evidence_report(write=True)
 
 

@@ -6,13 +6,13 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from zinfra.logging import get_logger
 
 from ..state_store import DataUpdateTask
 
 logger = get_logger(__name__)
+
+JsonDict = dict[str, object]
 
 SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
     ImportError,
@@ -25,7 +25,7 @@ SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
 )
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 

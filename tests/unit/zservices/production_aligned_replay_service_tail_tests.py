@@ -18,6 +18,12 @@ def _write_replay_plan_file(plan_root: Path, day: str, trader_type: str) -> None
     write_plan_file(plan_root, day, trader_type)
 
 
+def test_production_aligned_replay_default_horizons_use_fair25d() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    assert svc._normalize_horizons(None) == [25]
+
+
 def test_production_aligned_replay_account_snapshot_root_accepts_accounting_dir(
     tmp_path: Path,
 ) -> None:
@@ -62,7 +68,7 @@ def test_production_aligned_replay_request_fingerprint_includes_account_snapshot
         "start_date": "2026-01-05",
         "end_date": "2026-01-05",
         "trader_types": ["default", "stable"],
-        "horizons": [5, 20, 60],
+        "horizons": [25],
         "replay_mode": "rebuild_all_with_current_incumbents",
         "window_sampling": "latest_only",
         "plan_root": "reports/trader_plans",

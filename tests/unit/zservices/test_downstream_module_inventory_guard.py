@@ -408,19 +408,19 @@ def test_readme_and_contracts_lock_effective_generation_limits_as_budget_only_bo
         assert snippet in contracts
 
 
-def test_readme_and_contracts_lock_market_env_weight_policy_fixed_guarded_apply() -> None:
+def test_readme_and_contracts_lock_market_env_weight_policy_default_retired() -> None:
     readme = Path("README.md").read_text(encoding="utf-8")
     contracts = Path("docs/architecture/PROJECT_CONTRACTS.md").read_text(encoding="utf-8")
     config_text = Path("config/config.json").read_text(encoding="utf-8")
 
     readme_snippets = [
-        "生产链固定走受门禁的 apply",
-        "不再提供 `off|shadow|apply` 正式配置开关",
+        "MarketEnv policy 默认正式刷新/生效已退役",
+        "正式语义：默认不读取 `market_env_trader_weight_policy_last.json` 来改变 default/team 信号融合权重",
     ]
     contract_snippets = [
-        "生产链固定走受门禁的 apply",
-        "不再提供 `trading_plan_generation.market_env_weight_policy_mode` 正式配置开关",
-        "policy 缺失、过期、样本不足或行为门禁不通过时自动 no-op",
+        "默认正式刷新/生效已退役",
+        "正式默认固定 no-op",
+        "不得改变当前 Team Gate/trader 机会分配",
     ]
     forbidden_contract_snippets = [
         "`market_env_weight_policy_mode=apply` 可作为 SSOT 默认权重发布入口",

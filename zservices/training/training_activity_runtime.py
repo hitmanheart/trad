@@ -12,7 +12,6 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from time import sleep
-from typing import Any
 
 from zinfra.logging import get_logger
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
@@ -31,12 +30,15 @@ _RL_TERMINAL_STATUSES = {"finished", "failed", "blocked", "success", "completed"
 _STALE_RUNNING_GRACE_SECONDS = 15 * 60
 _LOGGER = get_logger(__name__)
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _read_json_dict(path: Path) -> dict[str, Any]:
+def _read_json_dict(path: Path) -> JsonDict:
     try:
         if not path.exists():
             return {}
@@ -46,7 +48,7 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
         return {}
 
 
-def _write_json_dict(path: Path, payload: dict[str, Any]) -> None:
+def _write_json_dict(path: Path, payload: JsonDict) -> None:
     # facts-only runtime state: tracking write failures must not abort training.
     path.parent.mkdir(parents=True, exist_ok=True)
     content = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
@@ -85,11 +87,11 @@ def _parse_utc_timestamp(raw: object) -> datetime | None:
         return None
 
 
-def _task_activity_timestamp(item: dict[str, Any]) -> datetime | None:
+def _task_activity_timestamp(item: JsonDict) -> datetime | None:
     return _parse_utc_timestamp(item.get("updated_at_utc")) or _parse_utc_timestamp(item.get("started_at_utc"))
 
 
-def _read_result_runtime_status(path_s: str) -> dict[str, Any]:
+def _read_result_runtime_status(path_s: str) -> JsonDict:
     raw = str(path_s or "").strip()
     if not raw:
         return {}
@@ -108,7 +110,7 @@ def _read_result_runtime_status(path_s: str) -> dict[str, Any]:
     }
 
 
-def _read_training_run_runtime_status(path_s: str) -> dict[str, Any]:
+def _read_training_run_runtime_status(path_s: str) -> JsonDict:
     payload = _read_json_dict(Path(str(path_s or "").strip()))
     if not payload:
         return {}
@@ -118,13 +120,17 @@ def _read_training_run_runtime_status(path_s: str) -> dict[str, Any]:
     }
 
 
-def _read_batch_child_runtime_statuses(path_s: str) -> list[dict[str, Any]]:
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _read_batch_child_runtime_statuses(path_s: str) -> JsonRows:
     payload = _read_json_dict(Path(str(path_s or "").strip()))
     results_by_trader_value = payload.get("results_by_trader_type")
-    results_by_trader: dict[str, Any] = (
+    results_by_trader: JsonDict = (
         results_by_trader_value if isinstance(results_by_trader_value, dict) else {}
     )
-    out: list[dict[str, Any]] = []
+    out: JsonRows = []
     for node in results_by_trader.values():
         if not isinstance(node, dict):
             continue
@@ -167,7 +173,7 @@ def _are_all_rl_batch_locks_free(targets: list[str]) -> bool:
                 pass
 
 
-def _load_active_tasks_payload(path: Path = _ACTIVE_TASKS_PATH) -> dict[str, Any]:
+def _load_active_tasks_payload(path: Path = _ACTIVE_TASKS_PATH) -> JsonDict:
     payload = _read_json_dict(path)
     payload.setdefault("schema_version", 1)
     payload.setdefault("updated_at_utc", "")
@@ -181,14 +187,14 @@ def prune_stale_active_training_tasks(
     *,
     path: Path = _ACTIVE_TASKS_PATH,
     stale_running_grace_seconds: int = _STALE_RUNNING_GRACE_SECONDS,
-) -> dict[str, Any]:
+) -> JsonDict:
     state = _load_active_tasks_payload(path)
     tasks_value = state.get("tasks")
-    tasks: dict[str, Any] = tasks_value if isinstance(tasks_value, dict) else {}
+    tasks: JsonDict = tasks_value if isinstance(tasks_value, dict) else {}
     now = datetime.now(tz=timezone.utc)
-    kept: dict[str, dict[str, Any]] = {}
-    removed: list[dict[str, Any]] = []
-    running_rl_batches: list[tuple[str, dict[str, Any]]] = []
+    kept: dict[str, JsonDict] = {}
+    removed: JsonRows = []
+    running_rl_batches: list[tuple[str, JsonDict]] = []
 
     for key, node in tasks.items():
         item = dict(node) if isinstance(node, dict) else {}
@@ -212,7 +218,7 @@ def prune_stale_active_training_tasks(
         )
         remove_reason = ""
         if not remove_reason and job_key in _RL_BATCH_JOB_KEYS and task_status == "running":
-            targets = [str(x).strip() for x in (item.get("targets") or []) if str(x).strip()]
+            targets = [str(x).strip() for x in _list_or_empty(item.get("targets")) if str(x).strip()]
             current_ts = _task_activity_timestamp(item)
             if targets and current_ts is not None:
                 for other_key, other_item in running_rl_batches:
@@ -222,7 +228,7 @@ def prune_stale_active_training_tasks(
                         continue
                     other_targets = [
                         str(x).strip()
-                        for x in (other_item.get("targets") or [])
+                        for x in _list_or_empty(other_item.get("targets"))
                         if str(x).strip()
                     ]
                     if not (set(targets) & set(other_targets)):
@@ -241,7 +247,7 @@ def prune_stale_active_training_tasks(
         elif child_terminal:
             remove_reason = "child_training_runs_terminal"
         elif job_key in _RL_BATCH_JOB_KEYS:
-            targets = [str(x).strip() for x in (item.get("targets") or []) if str(x).strip()]
+            targets = [str(x).strip() for x in _list_or_empty(item.get("targets")) if str(x).strip()]
             started_at = _parse_utc_timestamp(item.get("started_at_utc")) or _parse_utc_timestamp(item.get("updated_at_utc"))
             age_seconds = (now - started_at).total_seconds() if started_at is not None else None
             if targets and age_seconds is not None and age_seconds >= float(stale_running_grace_seconds):
@@ -276,8 +282,8 @@ def _normalize_task_payload(
     *,
     job_key: str,
     task_id: str,
-    payload: dict[str, Any],
-) -> dict[str, Any]:
+    payload: JsonDict,
+) -> JsonDict:
     out = dict(payload or {})
     out["job_key"] = str(job_key)
     out["task_id"] = str(task_id)
@@ -290,13 +296,13 @@ def upsert_active_training_task(
     *,
     job_key: str,
     task_id: str,
-    payload: dict[str, Any],
+    payload: JsonDict,
     path: Path = _ACTIVE_TASKS_PATH,
-) -> dict[str, Any]:
+) -> JsonDict:
     prune_stale_active_training_tasks(path=path)
     state = _load_active_tasks_payload(path)
     tasks_value = state.get("tasks")
-    tasks: dict[str, Any] = tasks_value if isinstance(tasks_value, dict) else {}
+    tasks: JsonDict = tasks_value if isinstance(tasks_value, dict) else {}
     normalized = _normalize_task_payload(job_key=job_key, task_id=task_id, payload=payload)
     tasks[f"{job_key}:{task_id}"] = normalized
     state["tasks"] = dict(tasks)
@@ -314,18 +320,18 @@ def remove_active_training_task(
     prune_stale_active_training_tasks(path=path)
     state = _load_active_tasks_payload(path)
     tasks_value = state.get("tasks")
-    tasks: dict[str, Any] = tasks_value if isinstance(tasks_value, dict) else {}
+    tasks: JsonDict = tasks_value if isinstance(tasks_value, dict) else {}
     tasks.pop(f"{job_key}:{task_id}", None)
     state["tasks"] = dict(tasks)
     state["updated_at_utc"] = _utc_now_iso()
     _write_json_dict(path, state)
 
 
-def list_active_training_tasks(*, path: Path = _ACTIVE_TASKS_PATH) -> list[dict[str, Any]]:
+def list_active_training_tasks(*, path: Path = _ACTIVE_TASKS_PATH) -> JsonRows:
     prune_stale_active_training_tasks(path=path)
     state = _load_active_tasks_payload(path)
     tasks_value = state.get("tasks")
-    tasks: dict[str, Any] = tasks_value if isinstance(tasks_value, dict) else {}
+    tasks: JsonDict = tasks_value if isinstance(tasks_value, dict) else {}
     rows = [dict(node) for node in tasks.values() if isinstance(node, dict)]
     rows.sort(
         key=lambda item: (

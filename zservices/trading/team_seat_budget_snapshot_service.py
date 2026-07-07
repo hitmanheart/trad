@@ -137,7 +137,7 @@ def _load_offline_eval_performance_evidence(
     *,
     trader_types: list[str] | None,
     report_path: str | None = None,
-    horizons: tuple[int, ...] = (5, 20, 60, 120),
+    horizons: tuple[int, ...] = (25,),
 ) -> tuple[dict[str, Any], str | None]:
     target_path = Path(str(report_path or "").strip() or "runtime_data/trading_plan_offline_eval_last.json")
     payload = _read_json_dict(target_path)

@@ -12,7 +12,6 @@ import json
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from zinfra.persistence.model_persistence_factory import ModelPersistenceFactory
 
@@ -20,12 +19,19 @@ _LOCAL_ROOT = Path("runtime_data/model_snapshots/rl_trader")
 _GIT_EXPORT_ROOT = Path("serving_model_snapshots/rl_trader")
 _INDEX_FILE = "index.json"
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _read_json_dict(path: Path) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _read_json_dict(path: Path) -> JsonDict:
     try:
         if not path.exists():
             return {}
@@ -35,7 +41,7 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
         return {}
 
 
-def _write_json_dict(path: Path, payload: dict[str, Any]) -> None:
+def _write_json_dict(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -53,7 +59,7 @@ def _sanitize_stamp(value: str) -> str:
     )
 
 
-def _load_index(path: Path) -> dict[str, Any]:
+def _load_index(path: Path) -> JsonDict:
     payload = _read_json_dict(path)
     payload.setdefault("schema_version", 1)
     payload.setdefault("updated_at_utc", "")
@@ -64,15 +70,15 @@ def _load_index(path: Path) -> dict[str, Any]:
     return payload
 
 
-def _load_trader_rows(index_payload: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+def _load_trader_rows(index_payload: JsonDict) -> dict[str, JsonRows]:
     traders_raw = index_payload.get("traders")
     if not isinstance(traders_raw, dict):
         return {}
-    trader_rows: dict[str, list[dict[str, Any]]] = {}
+    trader_rows: dict[str, JsonRows] = {}
     for trader_type, rows_raw in traders_raw.items():
         if not isinstance(rows_raw, list):
             continue
-        rows = [dict(row) for row in rows_raw if isinstance(row, dict)]
+        rows = [_dict_or_empty(row) for row in rows_raw if isinstance(row, dict)]
         if rows:
             trader_rows[str(trader_type)] = rows
     return trader_rows
@@ -89,27 +95,21 @@ def _extract_candidate_from_registries(
     *,
     trader_type: str,
     runtime_dir: Path,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     incumbent_path, bootstrap_path = _resolve_registry_paths(runtime_dir)
     incumbent_payload = _read_json_dict(incumbent_path)
     bootstrap_payload = _read_json_dict(bootstrap_path)
 
-    incumbent = (
-        ((incumbent_payload.get("incumbents") or {}).get(str(trader_type)))
-        if isinstance(incumbent_payload.get("incumbents"), dict)
-        else None
-    )
-    if isinstance(incumbent, dict) and str(incumbent.get("artifact_id") or "").strip():
+    incumbents = _dict_or_empty(incumbent_payload.get("incumbents"))
+    incumbent = _dict_or_empty(incumbents.get(str(trader_type)))
+    if str(incumbent.get("artifact_id") or "").strip():
         out = dict(incumbent)
         out["source_registry"] = "incumbent"
         return out
 
-    bootstrap = (
-        ((bootstrap_payload.get("incumbents") or {}).get(str(trader_type)))
-        if isinstance(bootstrap_payload.get("incumbents"), dict)
-        else None
-    )
-    if isinstance(bootstrap, dict) and str(bootstrap.get("artifact_id") or "").strip():
+    bootstrap_incumbents = _dict_or_empty(bootstrap_payload.get("incumbents"))
+    bootstrap = _dict_or_empty(bootstrap_incumbents.get(str(trader_type)))
+    if str(bootstrap.get("artifact_id") or "").strip():
         out = dict(bootstrap)
         out["source_registry"] = "bootstrap_incumbent"
         return out
@@ -123,7 +123,7 @@ def _resolve_artifact_paths(artifact_id: str) -> tuple[Path, Path]:
     return model_path, metadata_path
 
 
-def _resolve_snapshot_id(candidate: dict[str, Any]) -> str:
+def _resolve_snapshot_id(candidate: JsonDict) -> str:
     artifact_id = str(candidate.get("artifact_id") or "").strip()
     stamp = _sanitize_stamp(str(candidate.get("updated_at_utc") or candidate.get("as_of_date") or _utc_now_iso()))
     return f"{stamp}__{artifact_id}"
@@ -151,7 +151,7 @@ def _resolve_host_path(path: Path) -> Path:
     return path
 
 
-def _row_looks_live(row: dict[str, Any], *, runtime_dir: Path) -> bool:
+def _row_looks_live(row: JsonDict, *, runtime_dir: Path) -> bool:
     manifest_raw = str(row.get("manifest_path") or "").strip()
     if not manifest_raw:
         return False
@@ -169,10 +169,10 @@ def _row_looks_live(row: dict[str, Any], *, runtime_dir: Path) -> bool:
 def _build_snapshot_entry(
     *,
     trader_type: str,
-    candidate: dict[str, Any],
+    candidate: JsonDict,
     local_root: Path,
     git_root: Path,
-) -> dict[str, Any]:
+) -> JsonDict:
     artifact_id = str(candidate.get("artifact_id") or "").strip()
     manifest_path = Path(str(candidate.get("manifest_path") or "").strip())
     if not artifact_id or not str(manifest_path).strip():
@@ -194,7 +194,7 @@ def _build_snapshot_entry(
         if run_dir.exists():
             _copy_tree(run_dir, root / "training_run")
 
-    metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+    metadata = _dict_or_empty(manifest.get("metadata"))
     return {
         "snapshot_id": str(snapshot_id),
         "trader_type": str(trader_type),
@@ -204,17 +204,17 @@ def _build_snapshot_entry(
         "source_registry": str(candidate.get("source_registry") or ""),
         "updated_at_utc": str(candidate.get("updated_at_utc") or ""),
         "as_of_date": str(candidate.get("as_of_date") or ""),
-        "observation_schema_version": str((metadata or {}).get("observation_schema_version") or ""),
-        "feature_set_id": str((metadata or {}).get("feature_set_id") or ""),
+        "observation_schema_version": str(metadata.get("observation_schema_version") or ""),
+        "feature_set_id": str(metadata.get("feature_set_id") or ""),
         "compare_score": candidate.get("compare_score"),
-        "summary": dict(candidate.get("summary") or {}) if isinstance(candidate.get("summary"), dict) else {},
+        "summary": _dict_or_empty(candidate.get("summary")),
         "local_snapshot_path": str(local_dir.as_posix()),
         "git_export_path": str(git_dir.as_posix()),
         "created_at_utc": _utc_now_iso(),
     }
 
 
-def _remove_snapshot_entry_files(entry: dict[str, Any]) -> None:
+def _remove_snapshot_entry_files(entry: JsonDict) -> None:
     for key in ("local_snapshot_path", "git_export_path"):
         raw = str(entry.get(key) or "").strip()
         if not raw:
@@ -224,8 +224,8 @@ def _remove_snapshot_entry_files(entry: dict[str, Any]) -> None:
             shutil.rmtree(path, ignore_errors=True)
 
 
-def _persist_index(*, root: Path, trader_rows: dict[str, list[dict[str, Any]]]) -> None:
-    payload = {
+def _persist_index(*, root: Path, trader_rows: dict[str, JsonRows]) -> None:
+    payload: JsonDict = {
         "schema_version": 1,
         "family": "rl_trader",
         "updated_at_utc": _utc_now_iso(),
@@ -241,7 +241,7 @@ def sync_rl_serving_model_snapshots_for_trader(
     local_root: Path | None = None,
     git_root: Path | None = None,
     keep_last_n: int = 2,
-) -> dict[str, Any]:
+) -> JsonDict:
     trader_key = str(trader_type or "").strip()
     if not trader_key:
         return {"status": "skipped", "reason": "empty_trader_type"}
@@ -278,7 +278,7 @@ def sync_rl_serving_model_snapshots_for_trader(
         matched["updated_at_utc"] = str(candidate.get("updated_at_utc") or matched.get("updated_at_utc") or "")
         matched["as_of_date"] = str(candidate.get("as_of_date") or matched.get("as_of_date") or "")
         matched["compare_score"] = candidate.get("compare_score", matched.get("compare_score"))
-        matched["summary"] = dict(candidate.get("summary") or matched.get("summary") or {})
+        matched["summary"] = _dict_or_empty(candidate.get("summary") or matched.get("summary"))
         existing_rows = [dict(matched)] + [row for row in existing_rows if str(row.get("artifact_id") or "") != artifact_id]
 
     keep = max(int(keep_last_n), 1)

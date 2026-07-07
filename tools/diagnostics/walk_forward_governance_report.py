@@ -261,8 +261,18 @@ def generate_walk_forward_governance_report(
     write: bool = True,
 ) -> dict[str, Any]:
     tt = trader_types or ["stable", "trend", "opportunistic", "explorer"]
-    hz = horizons or [5, 20, 60]
-    horizon_weights: dict[int, float] = {60: 0.5, 20: 0.3, 5: 0.2}
+    hz_raw = horizons or [25]
+    hz: list[int] = []
+    for item in hz_raw:
+        try:
+            value = int(item)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if value > 0:
+            hz.append(value)
+    if not hz:
+        hz = [25]
+    horizon_weights: dict[int, float] = {int(h): 1.0 for h in hz}
 
     files = _list_history_files(Path(offline_eval_history_dir))
     files = files[-int(max(1, max_files)) :]

@@ -227,7 +227,7 @@ def _normalize_trader_types(trader_types: list[str] | None) -> list[str]:
 
 
 def _normalize_horizons(horizons: list[int] | None) -> list[int]:
-    raw = horizons or [5, 20, 60]
+    raw = horizons or [25]
     out: list[int] = []
     seen: set[int] = set()
     for item in raw:
@@ -239,7 +239,7 @@ def _normalize_horizons(horizons: list[int] | None) -> list[int]:
             continue
         seen.add(value)
         out.append(value)
-    return sorted(out) or [5, 20, 60]
+    return sorted(out) or [25]
 
 
 def _normalize_readonly_candidate_shadow_field(raw: str | None) -> str:
